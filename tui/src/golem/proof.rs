@@ -46,7 +46,7 @@ fn step(node: &Value) -> FlowStep {
 
 /// `None` when the report was made without taint analysis: `--dataflow none` leaves the section
 /// out, and `--dataflow crypto` traces only cryptographic material.
-fn flows(report: &Value) -> Option<Flows> {
+pub fn flows(report: &Value) -> Option<Flows> {
     let df = &report["dataFlow"];
     if !matches!(text(&df["mode"]), "security" | "all") {
         return None;

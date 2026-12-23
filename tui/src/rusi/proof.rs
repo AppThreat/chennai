@@ -44,7 +44,7 @@ fn step(node: &Value) -> FlowStep {
 }
 
 /// `None` when the report was made without data-flow analysis.
-fn flows(report: &Value) -> Option<Flows> {
+pub fn flows(report: &Value) -> Option<Flows> {
     let df = &report["data_flow"];
     if !matches!(text(&df["mode"]), "security" | "security-deps") {
         return None;

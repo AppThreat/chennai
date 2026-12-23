@@ -30,7 +30,7 @@ const LOOPS: [Loop; 5] = [
 
 fn context(provider: Recorder, cancel: Arc<AtomicBool>, root: &std::path::Path) -> AgentCtx {
     AgentCtx {
-        provider: Box::new(provider),
+        provider: std::sync::Arc::new(provider),
         engine: None,
         backend: None,
         source_root: Some(root.to_str().unwrap().to_string()),

@@ -15,4 +15,6 @@ Read [reference/safety.md](../../reference/safety.md) first and follow its rules
 5. Check that the path is gone. The old analysis still describes the old code, so it has to be made again: with the person's consent, move the old analysis files aside, run `chennai analyze`, open the project and report the same claim. The answer should be "refuted". A fix that validates the value can leave the flow in place; then say that the flow remains and which check stops it.
 6. Give the change to the `patch-reviewer` agent, with the finding id and the diff.
 
+`chennai patch <finding id> <project>` is the standalone form: it writes and checks patch files without editing the project, with its own model and key. Start it only when the person asks for it.
+
 Do not commit, push or publish unless the person asks for it. Describe a security fix in public only as far as the person wants.

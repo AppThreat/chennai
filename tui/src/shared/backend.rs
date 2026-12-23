@@ -1,4 +1,4 @@
-use crate::agent::proof::{Claim, Proof, ProofKind, ProofState};
+use crate::agent::proof::{Claim, FlowPath, Proof, ProofKind, ProofState};
 use serde_json::Value;
 
 /// Shared anti-hallucination block injected into every agent system prompt
@@ -134,6 +134,11 @@ pub trait Backend: Send + Sync {
             format!("{} reports cannot be checked against a claim", self.backend_name()),
             None,
         )
+    }
+    /// Every data-flow path of the report, and whether the analyzer left nothing out. `None` when
+    /// the report has no data flow.
+    fn paths(&self) -> Option<(Vec<FlowPath>, bool)> {
+        None
     }
     /// Clone this backend into a new boxed trait object.
     fn clone_box(&self) -> Box<dyn Backend>;

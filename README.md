@@ -525,6 +525,37 @@ finding is newly asserted. It never calls a missing finding fixed, because a mod
 found before: the finding is "no longer reported" when the new run was complete and had the same
 stages, and "not seen" otherwise.
 
+### Patches (`chennai patch`)
+
+```bash
+chennai patch F-89064c1a984ea133 ./app
+chennai patch F-89064c1a ./app --test-command "npm test"
+```
+
+`chennai patch` writes up to three different fixes for one finding of a saved `report.json`. It works on
+copies in a temporary directory and changes nothing in the project. One agent writes the fixes. Code
+then applies each to a copy and analyzes that copy again, and a second agent, which is not told what the
+first one thought, looks for a reason against it. The patches go to `patches/<finding>/` in the reports
+directory, with `patches.md` and `patches.json`. Nothing is committed or pushed.
+
+Each patch has one of these states:
+
+- `verified`: the analyzer no longer finds the path, and the reviewer found nothing against the patch.
+- `reviewed`: the reviewer found nothing against it and named the line that stops the attack, but the
+  analyzer cannot confirm it. Data flow does not see that a value was checked before it was used, so a
+  correct check leaves the path in place.
+- `rejected`: the patch does not parse, removes a function or the operation itself, gives the dangerous
+  call another name, adds a new path to a dangerous call, breaks the tests, or the reviewer found a
+  reason against it. The reason is stated.
+- `not reviewed`: no second agent gave an answer, for example because the run was stopped.
+
+`--max-patches` (1 to 3, default 3) limits the number of patches and `--token-budget` (default 400000) what
+they may cost, `--report` names another saved report, and the model options of `chennai audit` work here
+too. The project's own tests run only with `--test-command`, with a shell and outside a container, because they
+run code of the project. Keys of the model provider are not passed on to them. When the project has a file
+`.chennai/patch-guidelines.md`, the first agent follows it for style and method. The command exits with
+status 1 when no patch is verified or reviewed. Read every patch before you use it.
+
 ### JSON output
 
 `--json` works with `chennai audit` and with `--ask`, with or without `--orchestrate`. Stdout

@@ -67,7 +67,7 @@ fn step(node: &Value) -> FlowStep {
 }
 
 /// `None` when the report has no slice list.
-fn flows(dataflows: &Value) -> Option<Flows> {
+pub fn flows(dataflows: &Value) -> Option<Flows> {
     let slices = dataflows["Slices"].as_array()?;
     let nodes: HashMap<&str, &Value> =
         list(&dataflows["Nodes"]).iter().map(|n| (text(&n["Id"]), n)).collect();

@@ -731,7 +731,7 @@ mod tests {
             status: StageStatus::Completed,
         });
         AgentCtx {
-            provider: Box::new(NoProvider),
+            provider: std::sync::Arc::new(NoProvider),
             engine: None,
             backend: None,
             source_root: None,
@@ -1088,7 +1088,7 @@ mod tests {
         {
             let mut ctx = empty_run();
             ctx.run_profile = Default::default();
-            ctx.provider = Box::new(Ends(reason));
+            ctx.provider = std::sync::Arc::new(Ends(reason));
             ctx.orchestrate = orchestrate;
             let dir = tempfile::tempdir().unwrap();
             let result = crate::agent::run_headless(&ctx, "audit", Some(dir.path()), false);
@@ -1107,7 +1107,7 @@ mod tests {
         for (reason, complete) in [("end_turn", true), ("refusal", false)] {
             let mut ctx = empty_run();
             ctx.run_profile = Default::default();
-            ctx.provider = Box::new(Ends(Some(reason)));
+            ctx.provider = std::sync::Arc::new(Ends(Some(reason)));
             let dir = tempfile::tempdir().unwrap();
             let pipeline = ["recon".to_string(), "reporter".to_string()];
             let outcome = crate::agent::audit::run_audit(

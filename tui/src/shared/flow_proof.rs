@@ -41,6 +41,11 @@ impl Flows {
     }
 }
 
+/// What a backend answers for all of its paths.
+pub fn all_paths(flows: Option<Flows>) -> Option<(Vec<FlowPath>, bool)> {
+    flows.map(|f| (f.paths, f.gaps.is_empty()))
+}
+
 /// The string in `value`, or an empty one.
 pub fn text(value: &serde_json::Value) -> &str {
     value.as_str().unwrap_or("")

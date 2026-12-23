@@ -305,7 +305,7 @@ fn sink_matches_nothing(engine: &Arc<Mutex<Engine>>, expr: &str) -> bool {
 }
 
 /// The paths of a `flows` reply that started at offset 0, and whether they are all there are.
-fn read_flows(data: &Value) -> Result<(CachedPaths, bool), String> {
+pub(super) fn read_flows(data: &Value) -> Result<(CachedPaths, bool), String> {
     let flows = data
         .get("flows")
         .and_then(Value::as_array)

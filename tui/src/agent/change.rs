@@ -136,7 +136,7 @@ impl Change {
 }
 
 /// Files that chennai and its tools write into a project.
-fn is_output(file: &str) -> bool {
+pub fn is_output(file: &str) -> bool {
     let name = file.rsplit('/').next().unwrap_or(file);
     file.split('/').any(|part| part == ".chen")
         || name.ends_with(".atom")

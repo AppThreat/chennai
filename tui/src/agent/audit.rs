@@ -661,7 +661,7 @@ mod tests {
 
     fn make_ctx(provider: Box<dyn LlmProvider + Send + Sync>) -> AgentCtx {
         AgentCtx {
-            provider,
+            provider: provider.into(),
             engine: None,
             backend: None,
             source_root: None,

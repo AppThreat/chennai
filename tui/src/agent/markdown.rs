@@ -546,7 +546,7 @@ fn coverage_section(out: &mut String, coverage: &Coverage, entries: usize) {
     }
 }
 
-fn capitalized(text: &str) -> String {
+pub fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),

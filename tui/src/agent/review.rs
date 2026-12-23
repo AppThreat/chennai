@@ -769,7 +769,7 @@ pub(crate) mod tests {
     pub fn ctx(root: Option<&Path>, script: Script) -> (AgentCtx, Arc<Mutex<Vec<Seen>>>) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let ctx = AgentCtx {
-            provider: Box::new(Scripted { script, seen: seen.clone() }),
+            provider: std::sync::Arc::new(Scripted { script, seen: seen.clone() }),
             engine: None,
             backend: None,
             source_root: root.map(|r| r.to_str().unwrap().to_string()),

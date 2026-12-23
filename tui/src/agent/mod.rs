@@ -41,6 +41,7 @@ pub mod roles;
 pub(crate) mod seal;
 pub(crate) mod change;
 pub(crate) mod scope;
+pub mod patch;
 pub use debug_log::DebugLogger;
 
 use crate::config::{Config, ProviderKind};
@@ -293,7 +294,7 @@ pub const ROLE_TURN_DEFAULTS: &[(&str, u32)] = &[
 // Provider factory
 // ---------------------------------------------------------------------------
 
-pub fn create_provider(config: &Config) -> Result<Box<dyn LlmProvider + Send + Sync>, ProviderError> {
+pub fn create_provider(config: &Config) -> Result<Arc<dyn LlmProvider + Send + Sync>, ProviderError> {
     let key = config.api_key.as_ref().ok_or_else(|| ProviderError::Config(
         "no API key configured; set ANTHROPIC_API_KEY or OPENAI_API_KEY".into()
     ))?;
@@ -310,9 +311,9 @@ pub fn create_provider(config: &Config) -> Result<Box<dyn LlmProvider + Send + S
                 Some(base_url) => anthropic::AnthropicProvider::with_base_url(key.clone(), config.model.clone(), base_url.clone()),
                 None => anthropic::AnthropicProvider::new(key.clone(), config.model.clone()),
             };
-            Ok(Box::new(provider.with_settings(settings)))
+            Ok(Arc::new(provider.with_settings(settings)))
         }
-        ProviderKind::OpenAI => Ok(Box::new(
+        ProviderKind::OpenAI => Ok(Arc::new(
             openai::OpenAIProvider::new(key.clone(), config.model.clone(), config.base_url.clone())
                 .with_settings(settings),
         )),
@@ -324,7 +325,7 @@ pub fn create_provider(config: &Config) -> Result<Box<dyn LlmProvider + Send + S
 // ---------------------------------------------------------------------------
 
 pub struct AgentCtx {
-    pub provider: Box<dyn LlmProvider + Send + Sync>,
+    pub provider: Arc<dyn LlmProvider + Send + Sync>,
     pub engine: Option<Arc<Mutex<Engine>>>,
     /// Optional loaded backend analysis context (rusi/golem/kosi/dosai/blint).
     pub backend: Option<Box<dyn Backend>>,
@@ -2185,7 +2186,7 @@ mod tests {
     #[test]
     fn dispatch_tool_unknown_tool_returns_error() {
         let ctx = AgentCtx {
-            provider: Box::new(crate::agent::anthropic::AnthropicProvider::new("test".into(), "test".into())),
+            provider: std::sync::Arc::new(crate::agent::anthropic::AnthropicProvider::new("test".into(), "test".into())),
             engine: None,
             backend: None,
             source_root: None,
@@ -2307,7 +2308,7 @@ mod tests {
     #[test]
     fn dispatch_tool_bom_query_without_source_returns_message() {
         let ctx = AgentCtx {
-            provider: Box::new(crate::agent::anthropic::AnthropicProvider::new("test".into(), "test".into())),
+            provider: std::sync::Arc::new(crate::agent::anthropic::AnthropicProvider::new("test".into(), "test".into())),
             engine: None,
             backend: None,
             source_root: None,

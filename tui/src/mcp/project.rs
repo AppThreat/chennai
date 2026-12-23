@@ -72,7 +72,7 @@ impl Project {
             ..Default::default()
         };
         let ctx = AgentCtx {
-            provider: Box::new(NoModel),
+            provider: std::sync::Arc::new(NoModel),
             engine,
             backend,
             source_root: (!is_bom || text("source").is_some()).then(|| source.to_string_lossy().into_owned()),
