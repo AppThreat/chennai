@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/AppThreat/chennai/blob/main/docs/schema/chennai.audit.v2.schema.json",
   "title": "chennai.audit.v2",
-  "description": "The document that chennai prints with --json, in the audit, orchestrate and single modes.",
+  "description": "The document that chennai prints with --json and writes to report.json, in the audit, orchestrate and single modes. Secrets in its strings are replaced with ***redacted***.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -17,7 +17,8 @@
     "stages",
     "profile",
     "groups",
-    "threat_model"
+    "threat_model",
+    "coverage"
   ],
   "properties": {
     "schema": {
@@ -152,9 +153,83 @@
           "type": "null"
         }
       ]
+    },
+    "coverage": {
+      "$ref": "#/$defs/coverage"
     }
   },
   "$defs": {
+    "coverage": {
+      "description": "What the run assessed, and what it did not. An empty list of findings says nothing about what was not assessed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "complete",
+        "languages",
+        "analyzers",
+        "entry_points",
+        "stages",
+        "not_assessed"
+      ],
+      "properties": {
+        "complete": {
+          "type": "boolean",
+          "description": "Every stage of the run completed, an analyzer was loaded and none of its checks failed."
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "analyzers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/analyzer"
+          }
+        },
+        "entry_points": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Where the analyzers started, as far as they list it."
+        },
+        "stages": {
+          "type": "array",
+          "description": "Every stage of the run, the coordinator of a run without a pipeline included. A stage of the pipeline that did not run is not_run.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "status"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "completed",
+                  "truncated",
+                  "refused",
+                  "failed",
+                  "cancelled",
+                  "not_run"
+                ]
+              }
+            }
+          }
+        },
+        "not_assessed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "analyzer": {
       "type": "object",
       "additionalProperties": false,

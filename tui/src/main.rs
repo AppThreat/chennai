@@ -15,6 +15,7 @@ mod rusi;
 mod shared;
 mod ui;
 
+use agent::report::{ExportFormat, MinSeverity, Report, ReportFormat, ReportSettings, View};
 use agent::{report::SchemaVersion, finding::FindingSet, finding::RunProfile, finding::TokenLedger, process_note::ProcessNote, AgentCtx, DebugLogger};
 use app::{App, BgStatus, BgTaskInfo, InitPhase, Panel};
 use bom::{find_existing_boms, BomStore};
@@ -117,6 +118,14 @@ struct Args {
     /// Shape of the --json document: v2, or v1 for consumers of the old shape.
     #[arg(long, value_enum, default_value_t = SchemaVersion::V2)]
     schema: SchemaVersion,
+    /// Also write these exports into the reports directory in headless runs: sarif, vdr
+    /// (CycloneDX) and advisory (a draft per confirmed finding, for a person to send).
+    #[arg(long, value_enum, value_delimiter = ',')]
+    export: Vec<ExportFormat>,
+    /// Leave findings below this severity out of the Markdown reports and the exports. The number
+    /// left out is printed, and report.json keeps all.
+    #[arg(long, value_enum)]
+    min_severity: Option<MinSeverity>,
     /// Subcommand to run instead of launching the TUI.
     #[command(subcommand)]
     command: Option<CliCommand>,
@@ -247,7 +256,49 @@ enum CliCommand {
         /// confidence) in the Markdown report. report.json always includes all.
         #[arg(long, default_value_t = false)]
         include_low_value: bool,
+        /// Also write these exports into the reports directory: sarif, vdr (CycloneDX) and
+        /// advisory (a draft per confirmed finding, for a person to send).
+        #[arg(long, value_enum, value_delimiter = ',')]
+        export: Vec<ExportFormat>,
+        /// Leave findings below this severity out of the Markdown reports and the exports. The
+        /// number left out is printed, and report.json keeps all.
+        #[arg(long, value_enum)]
+        min_severity: Option<MinSeverity>,
     },
+    /// Render a report.json again, without a model.
+    Report {
+        /// The report.json of a run.
+        #[arg()]
+        report: PathBuf,
+        #[arg(long, value_enum, default_value_t = ReportFormat::Short)]
+        format: ReportFormat,
+        /// A file, or a directory to write into. Without it the result goes to stdout.
+        #[arg(short = 'o', long)]
+        output: Option<PathBuf>,
+        /// Leave findings below this severity out.
+        #[arg(long, value_enum)]
+        min_severity: Option<MinSeverity>,
+        /// Show findings that are not asserted in the short form too.
+        #[arg(long, default_value_t = false)]
+        include_low_value: bool,
+    },
+    /// Compare two report.json files by fingerprint.
+    Diff {
+        old: PathBuf,
+        new: PathBuf,
+        /// Print the difference as JSON.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+        /// Exit with status 1 when the new report asserts a finding that the old one did not.
+        #[arg(long, value_enum)]
+        fail_on: Option<FailOn>,
+    },
+}
+
+/// What makes `chennai diff` fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum FailOn {
+    New,
 }
 
 /// Print to stderr only when debug mode is active.
@@ -330,8 +381,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let source_root = args.source.clone();
     let json = args.json.then_some(args.schema);
 
+    configure_reports(path, args.min_severity, &args.export);
+
     let source_dir = source_root.as_ref().map(PathBuf::from).unwrap_or_else(|| path.to_path_buf());
     if let Some(language) = analysis::language_without_atom(path, &source_dir) {
+        // Without an atom the document names the source directory.
+        configure_reports(&source_dir, args.min_severity, &args.export);
         return run_non_atom_mode(
             &source_root, &source_dir, &language, &config, &theme,
             custom_system_prompt, args.ask.clone(), args.reports_dir.clone(), json,
@@ -2202,6 +2257,8 @@ fn run_audit_subcommand(
     skip_missing_roles: bool,
     resume: bool,
     include_low_value: bool,
+    min_severity: Option<MinSeverity>,
+    exports: &[ExportFormat],
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Resolve path (default: cwd).
     let path_buf = match path {
@@ -2210,6 +2267,7 @@ fn run_audit_subcommand(
     };
     let path_buf = std::fs::canonicalize(&path_buf).unwrap_or(path_buf);
     let path = &path_buf;
+    configure_reports(path, min_severity, exports);
 
     // Load config (orchestrate=false — the audit driver is code-driven, not LLM-driven).
     let config = Config::load_with_base_url(provider, model, api_key, base_url, no_thinking, effort, false, None, turn_budget, token_budget);
@@ -2359,6 +2417,8 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             skip_missing_roles,
             resume,
             include_low_value,
+            export,
+            min_severity,
         } => run_audit_subcommand(
             path.as_deref(),
             source.as_deref(),
@@ -2381,8 +2441,58 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             *skip_missing_roles,
             *resume,
             *include_low_value,
+            *min_severity,
+            export,
         ),
+        CliCommand::Report { report, format, output, min_severity, include_low_value } => {
+            let view = View {
+                min_severity: min_severity.map(Into::into),
+                include_low_value: *include_low_value,
+            };
+            let (text, notes) = agent::report::rerender(report, *format, output.as_deref(), &view)
+                .unwrap_or_else(|e| exit_unreadable(&e));
+            print!("{text}");
+            for note in notes {
+                eprintln!("[report] {note}");
+            }
+            Ok(())
+        }
+        CliCommand::Diff { old, new, json, fail_on } => {
+            let read = |path: &Path| Report::read(path).unwrap_or_else(|e| exit_unreadable(&e)).0;
+            let (old, new) = (read(old), read(new));
+            let diff = agent::diff::diff(&old, &new);
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&diff)?);
+            } else {
+                print!("{}", diff.render_text());
+            }
+            if *fail_on == Some(FailOn::New) {
+                if !diff.new_complete {
+                    eprintln!("[diff] The new run is incomplete, so it may have missed findings.");
+                }
+                if diff.newly_asserted > 0 {
+                    eprintln!("[diff] {} newly asserted finding(s).", diff.newly_asserted);
+                    std::process::exit(1);
+                }
+            }
+            Ok(())
+        }
     }
+}
+
+/// Leave with status 2 when a report cannot be read, apart from the 1 of `--fail-on`.
+fn exit_unreadable(error: &str) -> ! {
+    eprintln!("error: {error}");
+    std::process::exit(2);
+}
+
+/// Tell the report writer what the command line asked for.
+fn configure_reports(path: &Path, min_severity: Option<MinSeverity>, exports: &[ExportFormat]) {
+    agent::report::configure(ReportSettings {
+        path: Some(path.to_string_lossy().into_owned()),
+        min_severity: min_severity.map(Into::into),
+        exports: exports.to_vec(),
+    });
 }
 
 /// Build the full system prompt for a given project path (dump mode — no BOM enrichment).

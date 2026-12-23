@@ -292,6 +292,7 @@ dependencies = [
  "crossterm",
  "jsonschema",
  "ratatui",
+ "regex",
  "serde",
  "serde_json",
  "serde_norway",

@@ -24,6 +24,10 @@ pub mod finding;
 pub mod memory;
 pub mod audit;
 pub(crate) mod budget;
+pub mod coverage;
+pub mod diff;
+pub mod export;
+pub mod redact;
 mod markdown;
 mod record;
 pub mod orchestrator;
@@ -36,6 +40,8 @@ use crate::engine::Engine;
 use crate::shared::backend::{Backend, backend_command};
 use finding::{FindingSet, RunProfile, TokenLedger};
 use process_note::ProcessNote;
+use record::StageStatus;
+use redact::redact_secrets;
 use provider::{
     AgentEvent, ChannelSink, ContentBlock, EventSink, LlmProvider, ProviderError, TurnRequest,
 };
@@ -45,7 +51,6 @@ use std::sync::mpsc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use provider::{ModelSettings, TurnOutcome};
-use record::StageStatus;
 use transcript::Transcript;
 
 // Embedded slash-command prompt templates. These are markdown-with-frontmatter files stored
@@ -1119,75 +1124,6 @@ projection appears empty). Do NOT infer structural/reachability properties from 
         _ => "NOTE: No call-tree data is available for this node. Do NOT infer call \
 relationships you cannot ground in another tool result.",
     })
-}
-
-/// Remove secrets from a string before it is shown to the user or written to a report.
-///
-/// Redacts:
-/// 1. Any `sk-` prefixed token (e.g. API keys like `sk-4cb8be...`).
-/// 2. Values of environment variables whose name ends with common secret suffixes
-///    (token, key, pass, cred, secret, etc.), so config/error output is sanitised.
-///
-/// Conservative and dependency-free.
-pub fn redact_secrets(s: &str) -> String {
-    let secret_values = load_secret_env_values();
-    let mut result = s.to_string();
-    // Redact env-var-derived secrets first (wider matches).
-    for val in &secret_values {
-        if val.len() < 8 {
-            continue;
-        }
-        result = result.replace(val, "***redacted***");
-    }
-    // Then redact sk-… tokens (which may appear inline without an env-var trigger).
-    result = redact_sk_tokens(&result);
-    result
-}
-
-/// Collect values from environment variables whose name ends with a known
-/// secret suffix.  The check is case-insensitive.
-fn load_secret_env_values() -> Vec<String> {
-    let suffixes = [
-        "token", "tokens",
-        "key", "keys", "api_key", "api_key_secret", "apikey",
-        "pass", "password", "passwd", "secret", "secrets",
-        "cred", "creds", "credential", "credentials",
-        "signing_key", "private_key", "access_key", "secret_key",
-    ];
-    let mut values = Vec::new();
-    for (name, val) in std::env::vars() {
-        let lower = name.to_ascii_lowercase();
-        if suffixes.iter().any(|s| lower.ends_with(s)) && !val.is_empty() {
-            values.push(val);
-        }
-    }
-    values
-}
-
-/// Redact inline `sk-<token>` patterns (e.g. OpenAI-style API keys).
-fn redact_sk_tokens(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i..].starts_with(b"sk-") {
-            let mut j = i + 3;
-            while j < bytes.len()
-                && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_' || bytes[j] == b'-')
-            {
-                j += 1;
-            }
-            if j - i >= 12 {
-                out.push_str("sk-***redacted***");
-                i = j;
-                continue;
-            }
-        }
-        let ch_len = s[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
-        out.push_str(&s[i..i + ch_len]);
-        i += ch_len;
-    }
-    out
 }
 
 fn truncate_content(text: &str, max_bytes: usize) -> String {
@@ -2331,44 +2267,6 @@ mod tests {
         assert!(note.unwrap().contains("data-flow"));
         let none = analysis_unavailable_note("flows", &serde_json::json!({"flows": [{"id": 1}]}));
         assert!(none.is_none());
-    }
-
-    #[test]
-    fn redact_secrets_scrubs_api_keys() {
-        let s = "error with key sk-abcdefghij in body";
-        let r = redact_secrets(s);
-        assert!(!r.contains("abcdefghij"));
-        assert!(r.contains("sk-***redacted***"));
-        assert_eq!(redact_secrets("sk-ab"), "sk-ab");
-    }
-
-    #[test]
-    fn redact_secrets_scrubs_env_var_values() {
-        // SAFETY: single-threaded test, no concurrent env access.
-        unsafe { std::env::set_var("_CHENNAI_CHENNAI_TOKEN", "s3cr3t-t0k3n-value") };
-        unsafe { std::env::set_var("_CHENNAI_CHENNAI_PASS", "hunter2-pass") };
-        unsafe { std::env::set_var("_CHENNAI_CHENNAI_API_KEY", "a1b2c3d4e5f6-key") };
-        unsafe { std::env::set_var("_CHENNAI_CHENNAI_NOTE", "abc") };
-
-        let s = "connect with s3cr3t-t0k3n-value and hunter2-pass and key a1b2c3d4e5f6-key and abc";
-        let r = redact_secrets(s);
-        assert!(!r.contains("s3cr3t-t0k3n-value"), "token leaked: {r}");
-        assert!(!r.contains("hunter2-pass"), "password leaked: {r}");
-        assert!(!r.contains("a1b2c3d4e5f6-key"), "api key leaked: {r}");
-        // Short values (< 8 chars) are skipped.
-        assert!(r.contains("abc"), "short value should not be redacted: {r}");
-        assert!(r.contains("***redacted***"));
-
-        unsafe { std::env::remove_var("_CHENNAI_CHENNAI_TOKEN") };
-        unsafe { std::env::remove_var("_CHENNAI_CHENNAI_PASS") };
-        unsafe { std::env::remove_var("_CHENNAI_CHENNAI_API_KEY") };
-        unsafe { std::env::remove_var("_CHENNAI_CHENNAI_NOTE") };
-    }
-
-    #[test]
-    fn redact_secrets_normal_text_unaffected() {
-        let s = "the quick brown fox jumps over the lazy dog";
-        assert_eq!(redact_secrets(s), s);
     }
 
     #[test]

@@ -292,7 +292,8 @@ impl FindingSet {
             .join(", ")
     }
 
-    /// Render all findings, asserted or not, for `report.json`.
+    /// All findings, asserted or not, with their counts.
+    #[cfg(test)]
     pub fn render_json(&self) -> serde_json::Value {
         serde_json::json!({
             "findings": self.findings,
