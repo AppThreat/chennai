@@ -160,7 +160,7 @@ fn a_correct_fix_is_verified_and_applies() {
     std::fs::write(project.path().join("app.py"), APP).unwrap();
     let applied = Command::new("git")
         .current_dir(project.path())
-        .arg("apply")
+        .args(["-c", "core.autocrlf=false", "apply"])
         .arg(tried.out.path().join("1.patch"))
         .status()
         .unwrap();
