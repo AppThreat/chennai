@@ -102,6 +102,9 @@ impl Backend for GolemCtx {
         proof::flows(&self.report.report)
     }
 
+    fn view(&self, view: crate::views::View) -> crate::views::Shown {
+        crate::views::golem(&self.report.report, &self.source_root, view)
+    }
     fn clone_box(&self) -> Box<dyn Backend> { Box::new(self.clone()) }
 }
 

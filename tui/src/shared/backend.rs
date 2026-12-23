@@ -2,6 +2,7 @@ use super::facts::Fact;
 use super::flow_proof::{Flows, all_paths};
 use crate::agent::finding::Location;
 use crate::agent::proof::{Analyzer, Claim, FlowPath, Proof, ProofKind, ProofState};
+use crate::views::{Shown, View};
 use serde_json::Value;
 
 /// Shared anti-hallucination block injected into every agent system prompt
@@ -141,6 +142,11 @@ pub trait Backend: Send + Sync {
     /// The data-flow section of the report. `None` when it has none.
     fn flows(&self) -> Option<Flows> {
         None
+    }
+    /// One of the views every analysis has, built from the report. The data flows are asked for
+    /// with [`Backend::flows`].
+    fn view(&self, view: View) -> Shown {
+        Shown::Nothing(view.title(), format!("{} reports have no such view.", self.backend_name()))
     }
     /// What the analyzer objects to at one place, without a path.
     fn facts(&self) -> Vec<Fact> {

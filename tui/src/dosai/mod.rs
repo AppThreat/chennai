@@ -386,6 +386,10 @@ impl Backend for DosaiCtx {
         methods.chain(self.crypto.iter().flat_map(|c| facts::of_dosai_crypto(&c.report))).collect()
     }
 
+    fn view(&self, view: crate::views::View) -> crate::views::Shown {
+        let (methods, crypto) = (self.methods.as_ref(), self.crypto.as_ref());
+        crate::views::dosai(&self.dataflows.report, methods.map(|r| &r.report), crypto.map(|r| &r.report), view)
+    }
     fn clone_box(&self) -> Box<dyn Backend> { Box::new(self.clone()) }
 }
 

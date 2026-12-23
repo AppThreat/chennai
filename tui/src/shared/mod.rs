@@ -3,6 +3,23 @@ pub mod facts;
 pub mod flow_proof;
 pub mod slice_fmt;
 
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether the interface has the screen, or is about to.
+static SCREEN_IN_USE: AtomicBool = AtomicBool::new(false);
+
+/// Keep what analyzers print off the screen from now on.
+pub fn keep_screen_clean() {
+    SCREEN_IN_USE.store(true, Ordering::Relaxed);
+}
+
+/// Where an analyzer writes its messages: to standard error, or nowhere while the interface is
+/// drawn, because they would be written across it.
+pub fn messages() -> Stdio {
+    if SCREEN_IN_USE.load(Ordering::Relaxed) { Stdio::null() } else { std::io::stderr().into() }
+}
+
 pub use slice_fmt::{
     field_i64, field_str, make_tool, pattern_match, ListHeader, LoadedReport,
 };

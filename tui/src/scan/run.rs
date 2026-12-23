@@ -255,7 +255,7 @@ fn open_atom(atom: &Path, source: &Path, engine: Option<&str>) -> Result<Engine,
 }
 
 /// Say which source files the analysis does not have. Returns whether it has all in its language.
-fn compare_files(ctx: &AgentCtx) -> bool {
+pub fn compare_files(ctx: &AgentCtx) -> bool {
     let (Some(root), Some(reports_dir)) = (&ctx.source_root, &ctx.reports_dir) else { return true };
     let root = Path::new(root);
     let analyzed = if let Some(engine) = &ctx.engine {

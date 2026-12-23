@@ -8,7 +8,9 @@ mod config;
 mod dosai;
 mod engine;
 mod evidence;
+mod findings;
 mod golem;
+mod keys;
 mod kosi;
 mod mcp;
 mod model;
@@ -17,6 +19,7 @@ mod rusi;
 mod scan;
 mod shared;
 mod ui;
+mod views;
 
 use agent::report::{ExportFormat, MinSeverity, Report, ReportFormat, ReportSettings, View};
 use agent::{report::SchemaVersion, finding::FindingSet, finding::RunProfile, finding::TokenLedger, process_note::ProcessNote, AgentCtx, DebugLogger};
@@ -32,8 +35,7 @@ use ui::theme::Theme;
 use clap::Parser;
 use crossterm::{
     event::{
-        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
-        KeyModifiers, MouseButton, MouseEventKind,
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind,
     },
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
@@ -644,6 +646,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(cmd) = &args.command {
         return run_subcommand(cmd);
     }
+    use_rules(&[]);
 
     eprintln!(
         r#"
@@ -972,6 +975,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
 
         // Spawn background generation tasks.
+        shared::keep_screen_clean();
         let bg_progress = Arc::new(Mutex::new(Vec::new()));
 
         // cdxgen task.
@@ -1154,6 +1158,7 @@ fn run_non_atom_mode(
 
     // Slow path: spawn background tasks for cdxgen and/or analysis tool.
     let source_root_str = source_root.clone().unwrap_or_else(|| project_root(source_dir).to_string_lossy().to_string());
+    shared::keep_screen_clean();
     let bg_progress = Arc::new(Mutex::new(Vec::new()));
 
     // cdxgen task (if no BOM loaded).
@@ -1814,7 +1819,8 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
         }
 
         // Check if the agent just asked to start (execute() set agent_active but no rx yet).
-        if app.agent_active && app.agent_rx.is_none() {
+        // It waits for the engine, which the scan may have, without keeping the interface from drawing.
+        if app.agent_active && app.agent_rx.is_none() && !app.engine_is_busy() {
             // Recreate agent context if it was consumed by a previous run.
             if agent_ctx.is_none() && config.enabled
                 && let Ok(provider) = agent::create_provider(&config) {
@@ -1952,30 +1958,9 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
             }
         }
 
-        // Background flow query result (from dataflows/reachables/cryptos).
-        if let Some(ref rx) = app.flow_result_rx {
-            match rx.try_recv() {
-                Ok(outcome) => {
-                    let entry_idx = app.pending.as_ref().map(|p| p.entry_idx);
-                    let (ok, status) = app.apply_flow_outcome(outcome);
-                    if let Some(idx) = entry_idx
-                        && let Some(e) = app.repl.entries.get_mut(idx) {
-                            e.status = status.clone();
-                            e.ok = ok;
-                    }
-                    app.status = status;
-                    if ok { app.focus = Panel::Output; }
-                    app.flow_result_rx = None;
-                    app.flow_cancel = None;
-                    app.pending = None;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    app.flow_result_rx = None;
-                    app.flow_cancel = None;
-                    app.pending = None;
-                }
-            }
+        app.poll_result();
+        if app.init_phase == InitPhase::Ready {
+            app.poll_findings(source_root.as_deref(), &reports_dir);
         }
 
         if !event::poll(std::time::Duration::from_millis(50))? {
@@ -1983,227 +1968,10 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
         }
 
         match event::read()? {
-            Event::Key(key) if key.kind == KeyEventKind::Press => {
-                // Ctrl+S saves the current report regardless of panel focus.
-                if key.code == KeyCode::Char('s') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    app.save_report(&reports_dir);
-                } else {
-                    handle_key(app, key);
-                }
-            }
-            Event::Mouse(m) => handle_mouse(app, m),
+            Event::Key(key) if key.kind == KeyEventKind::Press => keys::handle_key(app, key, &reports_dir),
+            Event::Mouse(m) => keys::handle_mouse(app, m),
             _ => {}
         }
-    }
-}
-
-fn handle_key(app: &mut App, key: KeyEvent) {
-    if app.focus == Panel::Repl {
-        handle_repl_key(app, key);
-        return;
-    }
-
-    let code = key.code;
-
-    // Agent view: c = cancel, arrow keys scroll.
-    if (app.agent_active || (!app.agent_transcript.is_empty() && app.output.is_none() && app.flows.is_none()))
-        && app.focus == Panel::Output
-    {
-        match code {
-            KeyCode::Char('c') | KeyCode::Char('C') => {
-                if app.agent_active {
-                    app.cancel_agent();
-                    app.status = "agent cancelled".into();
-                }
-                return;
-            }
-            KeyCode::Char('t') | KeyCode::Char('T') => {
-                app.agent_thinking_expanded = !app.agent_thinking_expanded;
-                app.status = if app.agent_thinking_expanded { "thinking: expanded" } else { "thinking: collapsed" }.into();
-                return;
-            }
-            KeyCode::Char('e') | KeyCode::Char('E') => {
-                // Exit agent transcript view and show normal output panel.
-                app.agent_transcript.clear();
-                app.agent_scroll = 0;
-                app.status = "agent view cleared".into();
-                return;
-            }
-            KeyCode::Up | KeyCode::Char('k') => { app.agent_scroll_up(); return; }
-            KeyCode::Down | KeyCode::Char('j') => { app.agent_scroll_down(); return; }
-            KeyCode::PageUp | KeyCode::Char('b') => { app.agent_page_up(); return; }
-            KeyCode::PageDown | KeyCode::Char(' ') => { app.agent_page_down(); return; }
-            KeyCode::Home | KeyCode::Char('g') => { app.agent_scroll = 0; app.agent_auto_scroll = false; return; }
-            KeyCode::End | KeyCode::Char('G') => { app.agent_auto_scroll = true; return; }
-            KeyCode::Esc => {
-                if app.flow_cancel.is_some() {
-                    app.cancel_flow();
-                    app.status = "cancelled".into();
-                } else if app.agent_active {
-                    app.cancel_agent();
-                    app.status = "agent cancelled".into();
-                } else {
-                    // Clear agent transcript and go back to normal view.
-                    app.agent_transcript.clear();
-                    app.agent_scroll = 0;
-                }
-                return;
-            }
-            _ => {}
-        }
-    }
-
-    // Filter / sort for the focused Output table.
-    if app.focus == Panel::Output && app.output.is_some() {
-        if app.table_filter_edit {
-            match code {
-                KeyCode::Esc => app.clear_table_filter(),
-                KeyCode::Enter => app.end_table_filter(),
-                KeyCode::Backspace => app.table_filter_backspace(),
-                KeyCode::Char(c) => app.table_filter_input(c),
-                _ => {}
-            }
-            return;
-        }
-        match code {
-            KeyCode::Char('/') => { app.start_table_filter(); return; }
-            KeyCode::Char(d @ '1'..='9') => {
-                let col = d as usize - '1' as usize;
-                if col < app.table_columns() { app.sort_by_column(col); }
-                return;
-            }
-            _ => {}
-        }
-    }
-
-    if app.focus == Panel::Output && app.detail_focused {
-        match code {
-            KeyCode::Up | KeyCode::Char('k') => app.detail_scroll_up(),
-            KeyCode::Down | KeyCode::Char('j') => app.detail_scroll_down(),
-            KeyCode::Left | KeyCode::Char('h') => app.toggle_detail_focus(),
-            KeyCode::Esc => app.close_detail(),
-            KeyCode::Tab => app.focus = app.focus.next(app.non_atom),
-            KeyCode::BackTab => app.focus = app.focus.prev(app.non_atom),
-            _ => {}
-        }
-        return;
-    }
-
-    if app.focus == Panel::Output && app.detail.is_some() {
-        match code {
-            KeyCode::Esc => { app.close_detail(); return; }
-            KeyCode::Right | KeyCode::Char('l') => { app.toggle_detail_focus(); return; }
-            _ => {}
-        }
-    }
-
-    let page = 10usize;
-    match code {
-        KeyCode::Char('c') | KeyCode::Char('C') if app.flow_cancel.is_some() => {
-            app.cancel_flow();
-            app.status = "cancelled".into();
-        }
-        KeyCode::Char('q') | KeyCode::Char('Q') => app.should_quit = true,
-        KeyCode::Esc => {
-            if app.flow_cancel.is_some() {
-                app.cancel_flow();
-                app.status = "cancelled".into();
-            } else if app.agent_active {
-                app.cancel_agent();
-                app.status = "agent cancelled".into();
-            } else {
-                app.should_quit = true;
-            }
-        }
-        KeyCode::Tab => app.focus = app.focus.next(app.non_atom),
-        KeyCode::BackTab => app.focus = app.focus.prev(app.non_atom),
-
-        KeyCode::Up | KeyCode::Char('k') => {
-            if let Some((s, _)) = app.focused_list() { s.up(); }
-        }
-        KeyCode::Down | KeyCode::Char('j') => {
-            if let Some((s, len)) = app.focused_list() { s.down(len); }
-        }
-        KeyCode::PageUp | KeyCode::Char('b') => {
-            if let Some((s, _)) = app.focused_list() { s.page_up(page); }
-        }
-        KeyCode::PageDown | KeyCode::Char(' ') => {
-            if let Some((s, len)) = app.focused_list() { s.page_down(page, len); }
-        }
-        KeyCode::Home | KeyCode::Char('g') => {
-            if let Some((s, _)) = app.focused_list() { s.home(); }
-        }
-        KeyCode::End | KeyCode::Char('G') => {
-            if let Some((s, len)) = app.focused_list() { s.end(len); }
-        }
-        KeyCode::Enter => app.on_enter(),
-
-        KeyCode::Right | KeyCode::Char('l') if app.focus == Panel::Output => {
-            app.toggle_detail_focus();
-        }
-        KeyCode::Char('s') => app.toggle_subflows(),
-        KeyCode::Char('m') => app.toggle_mitigated(),
-        KeyCode::Char('d') | KeyCode::Char('D') => app.run_dataflows(),
-        KeyCode::Char('r') | KeyCode::Char('R') => app.run_reachables(),
-        _ => {}
-    }
-}
-
-fn handle_repl_key(app: &mut App, key: KeyEvent) {
-    let code = key.code;
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-
-    let is_complete_trigger = (ctrl && matches!(code, KeyCode::Char(' ') | KeyCode::Char('@')))
-        || code == KeyCode::Null;
-    if is_complete_trigger {
-        app.request_completions();
-        return;
-    }
-
-    if app.repl.is_completing() {
-        match code {
-            KeyCode::Up => app.repl.completion_up(),
-            KeyCode::Down => app.repl.completion_down(),
-            KeyCode::Tab | KeyCode::Enter => app.repl.accept_completion(),
-            KeyCode::Esc => app.repl.close_completion(),
-            _ => {
-                app.repl.close_completion();
-                handle_repl_edit(app, code);
-            }
-        }
-        return;
-    }
-
-    match code {
-        KeyCode::Esc => app.should_quit = true,
-        KeyCode::Tab => app.focus = app.focus.next(app.non_atom),
-        KeyCode::BackTab => app.focus = app.focus.prev(app.non_atom),
-        KeyCode::Enter => app.on_enter(),
-        _ => handle_repl_edit(app, code),
-    }
-}
-
-fn handle_repl_edit(app: &mut App, code: KeyCode) {
-    match code {
-        KeyCode::Char(c) => app.repl.insert(c),
-        KeyCode::Backspace => app.repl.backspace(),
-        KeyCode::Delete => app.repl.delete(),
-        KeyCode::Left => app.repl.left(),
-        KeyCode::Right => app.repl.right(),
-        KeyCode::Home => app.repl.home(),
-        KeyCode::End => app.repl.end(),
-        KeyCode::Up => app.repl.recall_prev(),
-        KeyCode::Down => app.repl.recall_next(),
-        _ => {}
-    }
-}
-
-fn handle_mouse(app: &mut App, m: crossterm::event::MouseEvent) {
-    match m.kind {
-        MouseEventKind::Down(MouseButton::Left) => app.on_click(m.column, m.row),
-        MouseEventKind::ScrollDown => app.scroll_at(m.column, m.row, true),
-        MouseEventKind::ScrollUp   => app.scroll_at(m.column, m.row, false),
-        _ => {}
     }
 }
 

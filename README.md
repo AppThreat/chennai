@@ -811,7 +811,7 @@ Two processes communicate over NDJSON on stdin/stdout.
 
 A native image cannot run the Scala compiler, so the native engine carries its own jars. The first free-form REPL query, completion or data-flow expression unpacks them into the cache, starts them on a Java 23+ runtime it finds on the machine, and hands the open atom to that process, which answers every request from then on. Without a Java runtime those commands report what is missing and the rest of the engine keeps working.
 
-**TUI (chennai):** The TUI is a Rust application using ratatui and crossterm. It spawns the engine as a child process, opens the atom file, and presents a three-panel interface: a summary panel with row counts, a REPL panel for input, and an output panel for results. The TUI auto-detects the engine binary location -- by default it looks for chennai-engine in the same directory, then checks the standard development build paths.
+**TUI (chennai):** The TUI is a Rust application using ratatui and crossterm. It spawns the engine as a child process, opens the atom file, and presents the findings of its rules first, with a summary panel, a REPL panel for input, and an output panel for results. The TUI auto-detects the engine binary location -- by default it looks for chennai-engine in the same directory, then checks the standard development build paths.
 
 ### Rust mode (rusi)
 
@@ -821,13 +821,52 @@ The agent has access to six rusi tools: `rusi_summary`, `rusi_query`, `rusi_call
 
 ## User interface
 
-The TUI has three panels navigated with Tab and Shift+Tab.
+The first screen shows findings. When the analysis of a project is open, the rules of `chennai scan` are applied to it in the background, without a model and without a key, and their findings appear in the output panel. Everything else can be used in the meantime. A query to an atom that is entered while the rules use the engine runs as soon as they are done.
+
+`?` shows all keys, and Ctrl+P opens a palette in which you can search all views, commands and tools by what they do, so you do not have to know their names.
+
+The TUI has an output panel, a REPL below it and, for an atom, a summary panel above it. Tab and Shift+Tab go from one to the next.
+
+### Findings
+
+The list is grouped by the dangerous call. Each call has its file, line and code, and below it the rules that apply with their severity, CWE and title and with the number of places that input comes from. Next to each other below the list, or beside it when the terminal has 150 columns or more, are the path of the chosen finding and the code around the chosen step.
+
+Enter or the right arrow goes from the list into the path and then into the code, and Esc or the left arrow goes back. `n` and `p` go through the steps without leaving the list. Code is read from the project folder only, and only from files up to 2 MiB.
+
+Most findings say that a path was found. Others are about a single call or a record of the analyzer, and have one place and no path. Nobody has reviewed them. The last entry of the list says what was left out, for example paths with a check that the rules cannot judge or files that the analyzer could not read, and the title says when the scan is not complete. When there are no findings, the screen says what was looked at. blint does not follow values through a binary, so for binaries the findings are the weaknesses that blint reports, and when there are none the first screen shows its other records.
+
+You can decide about the chosen finding, as [`chennai triage`](#triage) does, and the list changes at once:
+
+- `e` tells the finding in words, with the usual fix, as [`chennai explain`](#explain) does. `e` or Esc goes back.
+- `a` accepts it. It is real and stays in the list.
+- `x` dismisses it. The reason is asked for, because others have to be able to follow the decision.
+- `z` postpones it for 30 days.
+- `u` takes the decision back.
+
+Findings that are dismissed, postponed or in a baseline are at the end of the list, under a line of their own. The decisions are the same ones that the commands use, so the next `chennai scan` applies them. Your rules in `~/.config/chennai/rules.toml` are used here too.
+
+`f` brings the findings back from any other view.
+
+### Views
+
+Every analysis has the same views, whether it is an atom or the report of rusi, golem, kosi, dosai or blint. `v` goes through them and `V` goes back. Each can also be opened from the palette or with a word in the REPL:
+
+| Word         | View                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------ |
+| `findings`   | What the rules found                                                                       |
+| `summary`    | What was analyzed, with counts. For an atom this is the summary panel                      |
+| `dataflows`  | The paths from inputs to dangerous calls                                                   |
+| `callgraph`  | Which function calls which, and where                                                      |
+| `endpoints`  | Routes with their method, path and handler. For a binary, the functions that it exports    |
+| `packages`   | The packages that the code uses, how often, and where first                                |
+| `cryptos`    | Algorithms and cryptographic libraries. For an atom, the data flows that have to do with them |
+| `signals`    | What the analyzer itself marks as risky. For an atom, its tags                             |
+
+When a report cannot have a view, such as data flows of a binary, the view says why.
 
 ### Summary panel
 
-In atom mode, displays the atom summary: language, version, and row counts for files, methods, calls, literals, namespaces, annotations, config files, and dependencies. Pressing Enter on a row runs a query for that type and displays results in the output panel.
-
-In Rust mode, the summary panel shows placeholder data since there is no engine. The AI agent is the primary interface for exploring the rusi analysis report.
+For an atom, this shows its language, version, and row counts for files, methods, calls, literals, namespaces, annotations, config files, and dependencies. Pressing Enter on a row runs a query for that type and displays the results in the output panel. The other analyses have no such panel, and `summary` shows their counts.
 
 ### REPL panel
 
@@ -836,7 +875,8 @@ A command-line input at the bottom of the screen. Enter queries here to run them
 - Command labels: `files`, `methods`, `calls`, `external methods`, `internal methods`, `namespaces`, `annotations`, `imports`, `literals`, `config files`
 - DSL expressions: any chen DSL expression such as `atom.method.name(".*Handler")` (atom mode only)
 - Tag queries: `atom.tag.name("crypto.*")` (atom mode only)
-- Flow presets: `dataflows`, `reachables`, `cryptos` (atom mode only)
+- Views: `findings`, `summary`, `callgraph`, `endpoints`, `packages`, `signals` (see [Views](#views))
+- Flow presets: `dataflows`, `reachables`, `cryptos`. Arguments such as `take=200` are for an atom only
 - Custom flow DSL: expressions containing `reachableByFlows` or `.df(` (atom mode only)
 - DSL prefix with `=`: forces raw eval mode (atom mode only)
 - BOM commands: `bom` or `bom <query>` for dependency display
@@ -845,11 +885,11 @@ A command-line input at the bottom of the screen. Enter queries here to run them
 
 Tab completions are available with Ctrl+Space, including tool names and argument keys for `:tool` commands. Command history is accessible with Up and Down arrows.
 
-In Rust mode, the agent is the recommended interaction method. The rusi tools (`rusi_summary`, `rusi_query`, `rusi_callgraph`, `rusi_flows`, `rusi_detail`, `rusi_crypto`, `rusi_endpoints`) are available to the agent for structured analysis, and can also be run directly from the REPL with `:rusi_*` (see [Running tools directly](#running-tools-directly-tool)).
+The tools of the other analyzers, such as `rusi_summary`, `rusi_query` and `rusi_flows`, can be run from the REPL as `:rusi_summary` and so on, or be chosen in the palette (see [Running tools directly](#running-tools-directly-tool)). Their answer is shown in the output panel.
 
 ### Output panel
 
-Displays query results. The output panel has several display modes:
+Shows the findings until there is another result. The other results have these display modes:
 
 **Table view**: Query results are shown as a scrollable, sortable table. Columns are sorted by pressing 1 through 9. Filter rows with /. Press Enter to open a detail pane for a row. The detail pane shows node properties, a child table (arguments, parameters, locals), and source code side by side.
 
@@ -859,19 +899,31 @@ Displays query results. The output panel has several display modes:
 
 ### Keybindings
 
-| Key                          | Action                              |
-| ---------------------------- | ----------------------------------- |
-| q                            | Quit                                |
-| Tab / Shift+Tab              | Cycle panels forward/backward       |
-| Up/Down (or j/k)             | Navigate lists, scroll output       |
-| PageUp/PageDown (or b/Space) | Page through lists                  |
-| Enter                        | Open detail or execute command      |
-| /                            | Filter table in output panel        |
-| 1-9                          | Sort table by column                |
-| s                            | Toggle sub-flows in flow view       |
-| m                            | Toggle mitigated flows in flow view |
-| d / r                        | Run dataflows or reachables preset  |
-| Ctrl+S                       | Save report to markdown file        |
+These are the most important keys. `?` lists all of them, also those that only apply in one place. In the REPL, `?` is a question mark when there is text before it.
+
+| Key                          | Action                                                      |
+| ---------------------------- | ----------------------------------------------------------- |
+| ?                            | Show all keys and the commands for the REPL                 |
+| Ctrl+P                       | Search all views, commands and tools                        |
+| f                            | Show the findings                                           |
+| v / V                        | Go to the next or the previous view                         |
+| n / p                        | Next or previous step of the path of a finding              |
+| e                            | Tell the finding in words                                   |
+| a / x / z                    | Accept, dismiss or postpone the finding                     |
+| u                            | Take the decision about the finding back                    |
+| Tab / Shift+Tab              | Cycle panels forward/backward                               |
+| Up/Down (or j/k)             | Navigate lists, scroll output                               |
+| PageUp/PageDown (or b/Space) | Page through lists                                          |
+| Enter                        | Open a row, or run the command in the REPL                  |
+| Esc                          | Go back or stop what is running, and quit when nothing is   |
+| c                            | Stop a query or the agent                                   |
+| /                            | Filter table in output panel                                |
+| 1-9                          | Sort table by column                                        |
+| s                            | Toggle sub-flows in flow view                               |
+| m                            | Toggle mitigated flows in flow view                         |
+| d / r                        | Run dataflows or reachables preset                          |
+| Ctrl+S                       | Save report to markdown file                                |
+| q                            | Quit                                                        |
 
 ## DSL queries and traversals (atom mode)
 
@@ -1008,7 +1060,7 @@ The **backend** tools (`blint_*`, `rusi_*`, `golem_*`, `kosi_*`, `dosai_*`) inst
 
 ### Offline operation
 
-The agent is optional. When no API key is set, chennai operates as a fully offline code analysis tool with all query, data-flow, and algorithm features available through the REPL (atom mode) or through the agent-based interface (Rust mode). The slash commands and free-text agent features only activate when a provider is configured.
+The agent is optional. When no API key is set, chennai operates as a fully offline code analysis tool with the findings, all views, and all query, data-flow, and algorithm features available through the keyboard, the palette and the REPL. The slash commands and free-text agent features only activate when a provider is configured.
 
 ## Configuration
 
@@ -1107,7 +1159,7 @@ These rules mean the agent operates within a strict trust boundary. It is author
 
 ### Offline-first, agent-optional
 
-The agent is a feature of chennai, not the product. Every analysis capability -- queries, data-flows, algorithms, graph traversals -- works offline with no API key, no network, and no LLM. In atom mode, the TUI is a fully functional static analysis environment by itself. In Rust mode, the rusi report is loaded and available for agent-driven analysis. The agent layer adds natural-language orchestration on top, but it is strictly additive.
+The agent is a feature of chennai, not the product. Every analysis capability -- queries, data-flows, algorithms, graph traversals -- works offline with no API key, no network, and no LLM. In atom mode, the TUI is a fully functional static analysis environment by itself. For the other analyzers, the findings and the same views are built from their reports. The agent layer adds natural-language orchestration on top, but it is strictly additive.
 
 This means you can:
 

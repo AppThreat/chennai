@@ -54,7 +54,7 @@ pub fn run_kosi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
         .arg("--out")
         .arg(&out_path)
         .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
+        .stderr(crate::shared::messages())
         .status()
         .map_err(|e| format!("failed to execute kosi: {e}"))?;
 

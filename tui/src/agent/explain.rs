@@ -169,6 +169,13 @@ fn happens(stop: &Stop<'_>, before: &Stop<'_>, code: &str) -> String {
 }
 
 pub fn explain(finding: &Finding, root: Option<&str>) -> String {
+    let id = &finding.id;
+    let how = format!("chennai triage accept {id}, or chennai triage dismiss {id} --reason \"...\"");
+    explain_with(finding, root, &how)
+}
+
+/// [`explain`], where `how` says how a decision is recorded.
+pub fn explain_with(finding: &Finding, root: Option<&str>, how: &str) -> String {
     let mut sources = Sources::new(root);
     let mut code_at = |file: &str, line: Option<u32>, or: &str| {
         let code = line.map(|l| sources.statement_at(file, l)).filter(|c| !c.trim().is_empty());
@@ -262,7 +269,7 @@ pub fn explain(finding: &Finding, root: Option<&str>) -> String {
             }
             _ => "  Check whether the code runs in production and whether the value there needs protection.".into(),
         });
-        out.push(format!("  Then record it: chennai triage accept {0}, or chennai triage dismiss {0} --reason \"...\"", f.id));
+        out.push(format!("  Then record it: {how}"));
     }
     out.iter().map(|line| visible(line)).collect::<Vec<_>>().join("\n")
 }

@@ -9,7 +9,7 @@
 mod facts;
 mod files;
 pub mod own;
-mod rules;
+pub mod rules;
 pub mod run;
 pub mod source;
 pub mod surface;

@@ -235,8 +235,8 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
         .arg(output_path.to_str().unwrap_or("app.atom"))
         .arg(source_dir.to_str().unwrap_or("."))
         // Stdout belongs to the JSON document of a run.
-        .stdout(std::io::stderr())
-        .stderr(std::process::Stdio::inherit())
+        .stdout(crate::shared::messages())
+        .stderr(crate::shared::messages())
         .status()
         .map_err(|e| format!("failed to execute atom CLI: {e}"))?;
 
