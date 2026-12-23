@@ -1,7 +1,7 @@
 //! Checking a claim against the data-flow slices of a rusi report.
 
 use crate::agent::proof::{Analyzer, Claim, FlowStep, Proof};
-use crate::shared::flow_proof::{Flows, bounded_roots, prove_flow, slice_steps};
+use crate::shared::flow_proof::{Flows, bounded_roots, list, prove_flow, slice_steps, text};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -13,14 +13,6 @@ pub fn prove(report: &Value, claim: Claim<'_>, reference: Option<&str>) -> Proof
         flows(report),
         "rusi_flows prints the id of each slice",
     )
-}
-
-fn text(value: &Value) -> &str {
-    value.as_str().unwrap_or("")
-}
-
-fn list(value: &Value) -> &[Value] {
-    value.as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
 /// The entry points rusi found, or else the workspace's crates.

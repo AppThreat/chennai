@@ -2,7 +2,7 @@
 
 use super::query::golem_loc;
 use crate::agent::proof::{Analyzer, Claim, FlowStep, Proof};
-use crate::shared::flow_proof::{Flows, bounded_roots, prove_flow, slice_steps};
+use crate::shared::flow_proof::{Flows, bounded_roots, list, prove_flow, slice_steps, text};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -14,14 +14,6 @@ pub fn prove(report: &Value, claim: Claim<'_>, reference: Option<&str>) -> Proof
         flows(report),
         "golem_flows prints the id of each slice",
     )
-}
-
-fn text(value: &Value) -> &str {
-    value.as_str().unwrap_or("")
-}
-
-fn list(value: &Value) -> &[Value] {
-    value.as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
 /// The HTTP routes golem found, or else the root modules.

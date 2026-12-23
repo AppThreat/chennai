@@ -41,6 +41,16 @@ impl Flows {
     }
 }
 
+/// The string in `value`, or an empty one.
+pub fn text(value: &serde_json::Value) -> &str {
+    value.as_str().unwrap_or("")
+}
+
+/// The elements of the array in `value`, or none.
+pub fn list(value: &serde_json::Value) -> &[serde_json::Value] {
+    value.as_array().map(Vec::as_slice).unwrap_or(&[])
+}
+
 /// The steps of a slice: the source, what lies between, and the sink. The ends come from the
 /// slice's source and sink ids, because a long node list may be cut short.
 pub fn slice_steps(
