@@ -38,6 +38,7 @@ pub mod threat_model;
 pub mod orchestrator;
 pub mod transcript;
 pub mod roles;
+pub(crate) mod seal;
 pub use debug_log::DebugLogger;
 
 use crate::config::{Config, ProviderKind};

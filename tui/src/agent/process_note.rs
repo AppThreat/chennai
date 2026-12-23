@@ -105,22 +105,18 @@ impl ProcessNote {
         std::fs::create_dir_all(&dir).map_err(|e| format!("create agent-state dir: {e}"))?;
         let path = dir.join("process_note.json");
         let json = serde_json::to_string_pretty(self).map_err(|e| format!("serialize: {e}"))?;
-        std::fs::write(&path, json).map_err(|e| format!("write process_note: {e}"))?;
+        super::seal::write(&path, &json).map_err(|e| format!("write process_note: {e}"))?;
         Ok(())
     }
 
     /// Load from `<source_root>/.chen/agent-state/process_note.json`.
-    /// Returns an empty note when the file is missing or unreadable.
+    /// Returns an empty note when the file is missing, unreadable or not written by chennai.
     pub fn load(source_root: Option<&str>) -> Self {
         let path = match source_root {
             Some(s) => std::path::Path::new(s).join(".chen").join("agent-state").join("process_note.json"),
             None => return Self::default(),
         };
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => return Self::default(),
-        };
-        serde_json::from_str(&content).unwrap_or_default()
+        super::seal::read(&path).and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default()
     }
 
     /// Persist a FindingSet.
@@ -129,7 +125,7 @@ impl ProcessNote {
         let dir = std::path::Path::new(base).join(".chen").join("agent-state");
         std::fs::create_dir_all(&dir).map_err(|e| format!("create agent-state dir: {e}"))?;
         let json = serde_json::to_string_pretty(&findings.findings).map_err(|e| format!("serialize findings: {e}"))?;
-        std::fs::write(dir.join("findings.json"), json).map_err(|e| format!("write findings: {e}"))?;
+        super::seal::write(&dir.join("findings.json"), &json).map_err(|e| format!("write findings: {e}"))?;
         Ok(())
     }
 }

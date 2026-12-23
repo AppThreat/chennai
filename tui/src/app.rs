@@ -731,15 +731,21 @@ impl App {
                 ("", _) | ("list", _) => {
                     match crate::agent::memory::FactStore::open(self.source_root.as_deref()) {
                         Some(s) => {
-                            let facts = s.list();
-                            if facts.is_empty() {
-                                ("no facts stored".into(), true)
-                            } else {
-                                let lines: Vec<String> = facts.iter()
-                                    .map(|f| format!("{} ({}) — {}", f.name, f.fact_type.as_str(), f.description))
-                                    .collect();
-                                (lines.join("\n"), true)
+                            let mut lines: Vec<String> = s.list().iter()
+                                .map(|f| format!("{} ({}) — {}", f.name, f.fact_type.as_str(), f.description))
+                                .collect();
+                            if lines.is_empty() {
+                                lines.push("no facts stored".into());
                             }
+                            let foreign = s.foreign();
+                            if !foreign.is_empty() {
+                                lines.push(format!(
+                                    "not used, because chennai did not write them for you: {} \
+                                     (read the file, then `:memory trust <name>`)",
+                                    foreign.join(", ")
+                                ));
+                            }
+                            (lines.join("\n"), true)
                         }
                         None => ("fact store not available".into(), false),
                     }
@@ -758,6 +764,13 @@ impl App {
                     }
                 }
                 ("prune", None) => ("fact store not available".into(), false),
+                (sub, Some(s)) if sub.starts_with("trust ") => {
+                    let name = sub["trust ".len()..].trim();
+                    match s.trust(name) {
+                        Ok(()) => (format!("fact '{name}' is trusted from now on"), true),
+                        Err(e) => (format!("failed to trust '{name}': {e}"), false),
+                    }
+                }
                 (sub, Some(s)) if sub.starts_with("show ") || sub.starts_with("forget ") => {
                     let parts: Vec<&str> = sub.splitn(2, ' ').collect();
                     let action = parts[0];
@@ -819,7 +832,7 @@ impl App {
                 (sub, _) if sub == "save" || sub.starts_with("save ") => {
                     ("fact store not available".into(), false)
                 }
-                (sub, _) => (format!("unknown :memory subcommand '{sub}' — try list, show <name>, forget <name>, prune, save [<name>]"), false),
+                (sub, _) => (format!("unknown :memory subcommand '{sub}' — try list, show <name>, forget <name>, trust <name>, prune, save [<name>]"), false),
             };
             self.repl.record(&t, status.clone(), ok);
             self.status = status;

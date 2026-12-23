@@ -385,8 +385,8 @@ impl FindingSet {
     }
 
     /// Load a FindingSet from `<source_root>/.chen/agent-state/findings.json`.
-    /// The proof cache starts empty. Returns an empty set when the file is missing or
-    /// unparseable.
+    /// The proof cache starts empty. Returns an empty set when the file is missing,
+    /// unparseable or not written by chennai.
     pub fn load(source_root: Option<&str>) -> Self {
         let mut set = Self::new();
         let Some(root) = source_root else {
@@ -396,8 +396,7 @@ impl FindingSet {
             .join(".chen")
             .join("agent-state")
             .join("findings.json");
-        let records: Vec<serde_json::Value> = std::fs::read_to_string(path)
-            .ok()
+        let records: Vec<serde_json::Value> = super::seal::read(&path)
             .and_then(|content| serde_json::from_str(&content).ok())
             .unwrap_or_default();
         for finding in records.into_iter().filter_map(|r| Finding::from_record(r, source_root)) {
@@ -689,7 +688,7 @@ impl RunProfile {
         std::fs::create_dir_all(&dir).map_err(|e| format!("create agent-state dir: {e}"))?;
         let json = serde_json::to_string_pretty(&self.to_json())
             .map_err(|e| format!("serialize profile: {e}"))?;
-        std::fs::write(dir.join("profile.json"), json)
+        super::seal::write(&dir.join("profile.json"), &json)
             .map_err(|e| format!("write profile: {e}"))?;
         Ok(())
     }
@@ -751,12 +750,13 @@ impl AuditProgress {
         std::fs::create_dir_all(&dir).map_err(|e| format!("create agent-state dir: {e}"))?;
         let path = dir.join("audit-progress.json");
         let json = serde_json::to_string_pretty(self).map_err(|e| format!("serialize audit progress: {e}"))?;
-        std::fs::write(&path, json).map_err(|e| format!("write audit progress: {e}"))?;
+        super::seal::write(&path, &json).map_err(|e| format!("write audit progress: {e}"))?;
         Ok(())
     }
 
     /// Load from `<source_root>/.chen/agent-state/audit-progress.json`.
-    /// Returns an empty record when the file is missing or unparseable.
+    /// Returns an empty record when the file is missing, unparseable or not written
+    /// by chennai.
     pub fn load(source_root: Option<&str>) -> Self {
         let path = match source_root {
             Some(s) => std::path::Path::new(s)
@@ -765,11 +765,7 @@ impl AuditProgress {
                 .join("audit-progress.json"),
             None => return Self::default(),
         };
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => return Self::default(),
-        };
-        serde_json::from_str(&content).unwrap_or_default()
+        super::seal::read(&path).and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default()
     }
 }
 
@@ -1357,7 +1353,7 @@ mod tests {
             })
         };
         let records = serde_json::json!([old("verified", "b.py", "Confirmed", true), old("failed", "c.py", "Low", false)]);
-        std::fs::write(state.join("findings.json"), records.to_string()).unwrap();
+        crate::agent::seal::write(&state.join("findings.json"), &records.to_string()).unwrap();
 
         let loaded = FindingSet::load(dir.path().to_str());
         let summary: Vec<_> = loaded

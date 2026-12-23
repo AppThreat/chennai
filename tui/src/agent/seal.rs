@@ -1,0 +1,179 @@
+//! Seals on the state chennai keeps inside an analyzed project.
+//!
+//! Facts and audit state live under `<project>/.chen/`, where the project itself can put files.
+//! A project could ship its own "facts", or a record saying that every stage has finished and
+//! nothing was found. Each file chennai writes there therefore has a seal beside it, made with a
+//! key that stays in the user's home directory, and a file without a valid seal is not read.
+
+use sha2::{Digest, Sha256};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Names another file to keep the key in, for example on a volume that a container mounts.
+pub const KEY_FILE_VAR: &str = "CHENNAI_STATE_KEY_FILE";
+
+/// Write `content` to `path` together with its seal.
+///
+/// Without a key the content is still written, since reports and profiles are useful to a person,
+/// but it will not be read back.
+pub fn write(path: &Path, content: &str) -> Result<(), String> {
+    refuse_links(path)?;
+    let fail = |e: std::io::Error| format!("write {}: {e}", path.display());
+    std::fs::write(path, content).map_err(fail)?;
+    match seal(path, content) {
+        Some(seal) => std::fs::write(seal_path(path), seal).map_err(fail),
+        None => Ok(()),
+    }
+}
+
+/// The content of `path`, when chennai wrote it there for this user.
+pub fn read(path: &Path) -> Option<String> {
+    let content = std::fs::read_to_string(path).ok()?;
+    let stored = std::fs::read_to_string(seal_path(path)).ok()?;
+    (seal(path, &content)? == stored.trim()).then_some(content)
+}
+
+/// Whether `path` exists and [`read`] refuses it.
+pub fn is_foreign(path: &Path) -> bool {
+    path.exists() && read(path).is_none()
+}
+
+/// Accept `path` as it is now, on the word of the user.
+pub fn accept(path: &Path) -> Result<(), String> {
+    let content = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if key().is_none() {
+        return Err("there is no key to seal it with: the home directory cannot be written".into());
+    }
+    write(path, &content)
+}
+
+/// Delete `path` and its seal.
+pub fn remove(path: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(path)?;
+    let _ = std::fs::remove_file(seal_path(path));
+    Ok(())
+}
+
+fn seal_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".seal");
+    path.with_file_name(name)
+}
+
+/// The seal covers the place as well, so that a sealed file cannot be moved to another project.
+fn seal(path: &Path, content: &str) -> Option<String> {
+    let place = path.parent()?.canonicalize().ok()?.join(path.file_name()?);
+    let key = key()?;
+    let mut inner = Sha256::new();
+    inner.update(key);
+    inner.update((place.as_os_str().len() as u64).to_le_bytes());
+    inner.update(place.to_string_lossy().as_bytes());
+    inner.update(content.as_bytes());
+    let mut outer = Sha256::new();
+    outer.update(key);
+    outer.update(inner.finalize());
+    Some(outer.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Refuse to write through a link that the project put below `.chen`.
+fn refuse_links(path: &Path) -> Result<(), String> {
+    let is_chen = |p: &&Path| p.file_name().is_some_and(|n| n == ".chen");
+    let depth = path.ancestors().position(|p| is_chen(&p)).unwrap_or(0);
+    let seal = seal_path(path);
+    for part in path.ancestors().take(depth + 1).chain([seal.as_path()]) {
+        if part.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!("{} is a symbolic link; nothing was written", part.display()));
+        }
+    }
+    Ok(())
+}
+
+fn key() -> Option<&'static [u8; 32]> {
+    static KEY: OnceLock<Option<[u8; 32]>> = OnceLock::new();
+    KEY.get_or_init(|| if cfg!(test) { Some([7; 32]) } else { load_key(&key_file()?) }).as_ref()
+}
+
+fn key_file() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os(KEY_FILE_VAR).filter(|p| !p.is_empty()) {
+        return Some(path.into());
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(Path::new(&home).join(".config").join("chennai").join("state.key"))
+}
+
+/// Read the key, making it on first use. Of two processes that start together, one creates the
+/// file and the other reads it.
+fn load_key(path: &Path) -> Option<[u8; 32]> {
+    if !path.exists() {
+        std::fs::create_dir_all(path.parent()?).ok()?;
+        let mut key = [0u8; 32];
+        getrandom::fill(&mut key).ok()?;
+        let mut temp = tempfile::NamedTempFile::new_in(path.parent()?).ok()?;
+        temp.write_all(&key).ok()?;
+        let _ = temp.persist_noclobber(path);
+    }
+    std::fs::read(path).ok()?.try_into().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_was_sealed_here_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, foreign) = (dir.path().join("own.json"), dir.path().join("foreign.json"));
+        write(&own, "mine").unwrap();
+        assert_eq!(read(&own).as_deref(), Some("mine"));
+
+        std::fs::write(&foreign, "theirs").unwrap();
+        assert!(is_foreign(&foreign));
+        std::fs::copy(seal_path(&own), seal_path(&foreign)).unwrap();
+        assert!(is_foreign(&foreign), "a seal copied from another file does not fit");
+
+        std::fs::write(&own, "changed").unwrap();
+        assert!(is_foreign(&own));
+        accept(&own).unwrap();
+        assert_eq!(read(&own).as_deref(), Some("changed"));
+        remove(&own).unwrap();
+        assert!(!is_foreign(&own) && !seal_path(&own).exists());
+    }
+
+    #[test]
+    fn a_seal_does_not_fit_in_another_project() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        write(&a.path().join("f"), "x").unwrap();
+        for name in ["f", "f.seal"] {
+            std::fs::copy(a.path().join(name), b.path().join(name)).unwrap();
+        }
+        assert!(is_foreign(&b.path().join("f")));
+    }
+
+    #[test]
+    fn the_key_is_made_once_and_kept_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub").join("state.key");
+        let key = load_key(&path).unwrap();
+        assert_ne!(key, [0; 32]);
+        assert_eq!(load_key(&path), Some(key));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_below_chen_is_not_written_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let chen = dir.path().join("project").join(".chen");
+        std::fs::create_dir_all(&chen).unwrap();
+        std::os::unix::fs::symlink(&outside, chen.join("agent-state")).unwrap();
+        assert!(write(&chen.join("agent-state").join("findings.json"), "x").is_err());
+        assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+    }
+}

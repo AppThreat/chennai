@@ -241,7 +241,11 @@ entrypoints, auth boundaries, confirmed/refuted findings, user corrections) unde
   and **recalls** full fact bodies on demand via the `project_memory` tool.
 - Use the `:memory` REPL command to inspect and manage stored facts:
   `:memory list`, `:memory show <name>`, `:memory forget <name>`,
-  `:memory prune`, `:memory rebuild`.
+  `:memory prune`, `:memory trust <name>`.
+- Only facts that chennai wrote for you are used. A project can put files in this folder too, so
+  each fact has a seal made with a key in `~/.config/chennai/state.key`. `:memory list` names the
+  files without a valid seal, which includes facts of chennai 1.x and ones edited by hand. Read
+  such a file before you accept it with `:memory trust <name>`.
 - Facts are auto-pruned at session start and after each save (de-duplication,
   staleness demotion, eviction of low-priority facts when over budget).
 
@@ -405,7 +409,8 @@ chennai audit ./obom.cdx.json
 - `--resume` skips stages that already completed in a prior run and restores findings/notes
   from `.chen/agent-state/`, so interrupted or truncated audits can pick up where they left off.
   Stage progress is saved incrementally after each completed stage.
-  Use it only for runs of your own, since it trusts that folder.
+  State that chennai did not write for the same user is ignored with a warning. In a container, set
+  `CHENNAI_STATE_KEY_FILE` to a file on a volume to resume in a later container.
 - `--include-low-value` also shows the findings that are not asserted in `report.md`.
   `report.json` always includes all findings.
 - `--json` prints the [JSON document](#json-output) on stdout.
