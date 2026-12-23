@@ -109,7 +109,7 @@ object FlowHandler:
     )
 
     /** Per-step identity used for whole-flow dedup + sub-flow detection. */
-    def fingerprint: String = s"$method|$symbol|$line"
+    def fingerprint: String = s"$file|$method|$symbol|$line"
   end Step
 
   private def buildSteps(path: Path): List[Step] =
@@ -172,7 +172,7 @@ object FlowHandler:
     * @param doesNotPassThrough
     *   optional substring — exclude flows whose steps include a match.
     */
-  private def toFlowSet(
+  private[engine] def toFlowSet(
     title: String,
     paths: List[Path],
     offset: Int,
