@@ -1,0 +1,31 @@
+tui/src/rusi/fixtures/calls-4.7.0.json
+  s_99149a04ea4a5d::t_9e538acb329f6e 1-3649
+tui/src/rusi/proof.rs
+  s_99149a04ea4a5d::t_f0b8912842d91d 145
+  s_99149a04ea4a5d::t_5c832b54f0ac46 75-96,100-144,146,148-163,220-226,228-241,253
+  s_99149a04ea4a5d::t_110550a10acd64 227,242-252
+  s_99149a04ea4a5d::t_9e538acb329f6e 147
+  s_99149a04ea4a5d::t_731b5873ded897 254
+tui/agents/roles/sink-hunter.md
+  s_99149a04ea4a5d::t_afafebc4da13dd 12-13
+tui/agents/roles/taint-prover.md
+  s_99149a04ea4a5d::t_579515ff2df172 10-11
+tui/src/agent/tools.rs
+  s_99149a04ea4a5d::t_35f09d13323202 858-861
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "021638c548148adf51c7dc21132c5d3d9fbd9fbe",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
