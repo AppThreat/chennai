@@ -9,7 +9,7 @@ Read the code along the claimed path and around it. Look for a reason the claim 
 
 - `sanitized`: the value is validated, escaped or bound as a parameter in a way that stops this weakness.
 - `authorized`: only a caller who is already allowed to do this can reach the code.
-- `dead_code`: nothing calls or registers the code.
+- `dead_code`: nothing calls or registers the code, and nobody outside the project can. A public function of a library, such as an exported HTTP handler in a project without a main program, is called by its users and is not dead.
 - `test_code`: the code only runs in tests or examples.
 - `trusted_input`: the value comes from someone the attacker is not, such as an administrator's own configuration.
 - `duplicate`: another listed claim is the same weakness at the same place. Cite that claim's sink.

@@ -47,6 +47,7 @@ pub fn report_finding(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
 
     let claim = Claim { source: &source, sink: &sink };
     let (proof, returned) = check(env, claim, given("proof_expr"), given("proof_ref"));
+    let proof = proof.limit_to(given("cwe"));
     let state = proof.state;
 
     let mut finding = Finding {

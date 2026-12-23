@@ -32,7 +32,7 @@ impl StageStatus {
     pub fn words(self) -> &'static str {
         match self {
             StageStatus::Completed => "completed",
-            StageStatus::Truncated => "cut off by its budget",
+            StageStatus::Truncated => "cut off by a limit",
             StageStatus::Refused => "declined by the model",
             StageStatus::Failed => "failed",
             StageStatus::Cancelled => "cancelled",

@@ -450,8 +450,19 @@ fn parse_review(
 }
 
 /// A line of a regular file inside the source root, reached without a symlink or `..`.
+///
+/// A path that an analyzer reported relative to a module is accepted when one file fits it.
 pub fn check_citation(root: Option<&str>, file: &str, line: u64) -> Result<Location, String> {
     let root = root.ok_or("there is no source root")?;
+    if !Path::new(root).join(file).exists()
+        && let Some(found) = super::shell::find_by_tail(Path::new(root), file)
+    {
+        return cited_line(root, &found.to_string_lossy(), line);
+    }
+    cited_line(root, file, line)
+}
+
+fn cited_line(root: &str, file: &str, line: u64) -> Result<Location, String> {
     let root_real = Path::new(root).canonicalize().map_err(|_| "there is no source root")?;
     let path = Path::new(file);
     let relative: &Path = if path.is_absolute() {

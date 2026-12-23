@@ -249,7 +249,7 @@ fn a_cut_off_turn_runs_no_tools_and_is_not_completed() {
     for reason in ["max_tokens", "model_context_window_exceeded", "something_new"] {
         let dir = tempfile::tempdir().unwrap();
         let provider = Recorder::new(move |number, _| {
-            Ok(if number == 0 {
+            Ok(if number < 3 {
                 (reason, note_turn(number).1)
             } else {
                 ("end_turn", vec![ContentBlock::Text("Done.".into())])
@@ -258,6 +258,9 @@ fn a_cut_off_turn_runs_no_tools_and_is_not_completed() {
         let bodies = provider.bodies.clone();
         let ctx = context(provider, Default::default(), dir.path());
         let (events, history) = prompt(&ctx, "first", Vec::new());
+        // Only a reply that reached the output limit is continued, and only twice.
+        let turns = if reason == "max_tokens" { 3 } else { 1 };
+        assert_eq!(bodies.lock().unwrap().len(), turns, "{reason}");
         assert!(ctx.process_note.lock().unwrap().render().is_empty(), "{reason}: the tool ran");
         assert!(events.iter().any(|e| matches!(e, AgentEvent::Error(_))), "{reason}");
         prompt(&ctx, "second", history);
@@ -523,4 +526,24 @@ fn an_audit_whose_stages_all_fail_assessed_nothing() {
     assert_eq!(failed.stages.last().unwrap().status, StageStatus::Completed);
     assert!(failed.assessed_nothing());
     assert!(!run(1).assessed_nothing());
+}
+
+#[test]
+fn a_reply_that_reached_the_output_limit_is_continued() {
+    for refuses in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = Recorder::new(move |number, _| match number {
+            0 => Ok(("length", vec![ContentBlock::Text("The first half".into())])),
+            _ if refuses => Err(ProviderError::Api { status: 400, body: "max_tokens too large".into() }),
+            _ => Ok(("end_turn", vec![ContentBlock::Text("and the rest.".into())])),
+        });
+        let (bodies, openai) = (provider.bodies.clone(), provider.openai_bodies.clone());
+        let ctx = context(provider, Default::default(), dir.path());
+        let result = orchestrator::run_subagent(&ctx, "recon", "objective", Limits::turns(3));
+        let expected = if refuses { StageStatus::Truncated } else { StageStatus::Completed };
+        assert_eq!(result.status, expected);
+        let openai = openai.lock().unwrap();
+        assert!(openai[1]["max_tokens"].as_u64() > openai[0]["max_tokens"].as_u64());
+        assert!(texts(&bodies.lock().unwrap()[1]).iter().any(|t| t.starts_with("## Reply cut off")));
+    }
 }

@@ -28,6 +28,7 @@ serde_norway = "0.9"
 chrono = "0.4"
 sha2 = "0.11"
 regex = "1"
+ctrlc = { version = "3.5.4", features = ["termination"] }
 
 [dev-dependencies]
 jsonschema = { version = "0.67", default-features = false }

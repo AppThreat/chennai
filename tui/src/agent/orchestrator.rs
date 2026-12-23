@@ -231,6 +231,11 @@ pub fn run_subagent_with(
     if isolated.is_some() {
         user_msg = objective.to_string();
     }
+    user_msg.push_str(&format!(
+        "\n\nYou have at most {} turns. Calls made together in one turn count as one, so make \
+         independent calls together.",
+        limits.max_turns
+    ));
     transcript.push_user(&user_msg);
 
     // Build toolset scoped to the role's allowlist.

@@ -1364,9 +1364,32 @@ fn run_headless_agent(
         token_budget: config.token_budget,
     };
     debug_eprintln!(config.debug, "Asking: {question}");
+    stop_on_signal(&ctx.cancel);
     let result = agent::run_headless(&ctx, &question, Some(&reports_dir), json.is_some())?;
 
     print_headless_result(&ctx, &config, json, path, &result)
+}
+
+/// End a headless run in order on Ctrl-C or a termination signal: the model is stopped and the
+/// reports are written for what was done. A second signal ends the process at once.
+fn stop_on_signal(cancel: &Arc<AtomicBool>) {
+    let cancel = cancel.clone();
+    let mut first: Option<std::time::Instant> = None;
+    let handler = move || {
+        if let Some(first) = first {
+            // `timeout` signals the process and then its group, which is one request to stop.
+            if first.elapsed() > std::time::Duration::from_secs(1) {
+                std::process::exit(130);
+            }
+            return;
+        }
+        first = Some(std::time::Instant::now());
+        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        eprintln!("\nStopping. The reports are written for what was done so far; signal again to end at once.");
+    };
+    if let Err(e) = ctrlc::set_handler(handler) {
+        eprintln!("Cannot handle Ctrl-C: {e}");
+    }
 }
 
 /// Print a headless run's answer, or with `--json` the document about it.
@@ -1436,6 +1459,7 @@ fn run_headless_agent_non_atom(
         token_budget: config.token_budget,
     };
     debug_eprintln!(config.debug, "Asking: {question}");
+    stop_on_signal(&ctx.cancel);
     let result = agent::run_headless(&ctx, &question, Some(&reports_dir), json.is_some())?;
     print_headless_result(&ctx, config, json, path, &result)
 }
@@ -2366,6 +2390,7 @@ fn run_audit_subcommand(
     // `--turn-budget` on the audit subcommand is a per-stage override, applied to
     // every role in the pipeline (falling back to per-role defaults when unset).
     let stage_turn_budget = turn_budget.map(|t| t.min(u64::from(agent::HARD_TURN_CEILING)) as u32);
+    stop_on_signal(&ctx.cancel);
     let outcome = agent::audit::run_audit_with(
         &ctx, objective, pipeline.map(|v| v.as_ref()), Some(&reports_dir), stage_turn_budget,
         skip_missing_roles, include_low_value, resume, verify,
@@ -2381,6 +2406,9 @@ fn run_audit_subcommand(
                 println!("{output}");
             }
             eprintln!("[audit] Done. {} findings ({} confirmed).", outcome.total_findings, outcome.confirmed_findings);
+            if ctx.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("the audit was stopped; the reports cover what was done until then".into());
+            }
             if outcome.assessed_nothing() {
                 return Err("every stage of the audit failed or was refused, so nothing was assessed".into());
             }

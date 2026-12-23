@@ -4,6 +4,7 @@
 //! of them starts at the claimed source and ends at the claimed sink. An analyzer that returns
 //! some path has not proven a claim about another one.
 
+use super::cwe::cwe_family;
 use super::finding::Location;
 use serde::{Deserialize, Serialize};
 
@@ -91,7 +92,8 @@ pub struct Proof {
     pub reason: String,
     /// The number of paths or records the analyzer returned.
     pub path_count: usize,
-    /// The path that matches the claim. Set only for a proven data flow.
+    /// The path that connects the claimed places. Set for a proven data flow, and for one that
+    /// does not show the claimed kind of weakness.
     pub witness: Option<FlowPath>,
     pub analyzer: Option<Analyzer>,
 }
@@ -122,6 +124,43 @@ impl Proof {
 pub struct Claim<'a> {
     pub source: &'a Location,
     pub sink: &'a Location,
+}
+
+/// Whether a data flow from source to sink can show a weakness with this CWE. It shows that input
+/// arrives somewhere. It does not show that a check is missing, that an algorithm is weak or that
+/// a call can fail.
+fn shown_by_data_flow(cwe: &str) -> bool {
+    match cwe_family(cwe).as_str() {
+        "command-injection" | "sql-injection" | "xss" | "code-injection" | "crlf-injection"
+        | "ldap-injection" | "xxe" | "path-traversal" | "deserialization" | "ssrf"
+        | "open-redirect" | "info-leak" | "resource-exhaustion" | "memory-bounds"
+        | "integer-overflow" => true,
+        // Improper input validation and injection in general, then XML, file inclusion, format
+        // strings, uploads, reflection, XPath, mass assignment and prototype pollution.
+        other => matches!(
+            other,
+            "CWE-20" | "CWE-74" | "CWE-91" | "CWE-98" | "CWE-99" | "CWE-134" | "CWE-434"
+                | "CWE-470" | "CWE-643" | "CWE-915" | "CWE-1321"
+        ),
+    }
+}
+
+impl Proof {
+    /// Take back a proof by data flow when the claimed weakness is not one that a flow can show.
+    pub fn limit_to(mut self, cwe: Option<&str>) -> Self {
+        if let Some(cwe) = cwe
+            && self.kind == ProofKind::Dataflow
+            && self.state == ProofState::Proven
+            && !shown_by_data_flow(cwe)
+        {
+            self.state = ProofState::NotAssessed;
+            self.reason = format!(
+                "a path connects the claimed places, but a data flow does not show {}",
+                cwe_family(cwe)
+            );
+        }
+        self
+    }
 }
 
 /// Check `paths` against `claim`. `complete` is false when the analyzer had more paths than it
@@ -244,6 +283,19 @@ mod tests {
         assert_eq!(p.state, ProofState::Proven);
         assert_eq!(p.witness.as_ref(), Some(&paths[1]));
         assert_eq!(p.path_count, 2);
+    }
+
+    #[test]
+    fn a_flow_proves_only_what_a_flow_can_show() {
+        let proven = || check(loc("a.py", 1), loc("a.py", 9), &[path(("a.py", 1), ("a.py", 9))], true);
+        for cwe in [None, Some("CWE-78"), Some("22"), Some("CWE-1321")] {
+            assert_eq!(proven().limit_to(cwe).state, ProofState::Proven, "{cwe:?}");
+        }
+        for cwe in ["CWE-306", "CWE-862", "CWE-248", "CWE-328", "CWE-9999", "a weakness"] {
+            let proof = proven().limit_to(Some(cwe));
+            assert_eq!(proof.state, ProofState::NotAssessed, "{cwe}");
+            assert!(proof.witness.is_some());
+        }
     }
 
     #[test]

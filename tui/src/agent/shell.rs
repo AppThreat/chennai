@@ -13,6 +13,45 @@ use std::time::Duration;
 const MAX_OUTPUT_BYTES: usize = 32 * 1024; // 32 KiB per tool call
 const TOOL_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The one file below `root` whose path ends with `path`, as a path relative to `root`.
+///
+/// Analyzers report paths relative to a module or a crate, which need not be the source root.
+/// Nothing is returned when several files fit, or when the project is too large to look through.
+pub(crate) fn find_by_tail(root: &Path, path: &str) -> Option<PathBuf> {
+    const MAX_ENTRIES: usize = 50_000;
+    let tail = Path::new(path);
+    let plain = |c| matches!(c, std::path::Component::Normal(_));
+    if path.is_empty() || !tail.components().all(plain) {
+        return None;
+    }
+    let mut dirs = vec![root.to_path_buf()];
+    let mut found = None;
+    let mut seen = 0;
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > MAX_ENTRIES {
+                return None;
+            }
+            // The type of the entry itself, so symlinks are neither followed nor returned.
+            let Ok(kind) = entry.file_type() else { continue };
+            let name = entry.file_name();
+            if kind.is_dir() {
+                let skip = [".git", ".chen", "node_modules", "target"];
+                if !skip.iter().any(|s| name == *s) {
+                    dirs.push(entry.path());
+                }
+            } else if kind.is_file() && entry.path().ends_with(tail) {
+                if found.is_some() {
+                    return None;
+                }
+                found = entry.path().strip_prefix(root).ok().map(Path::to_path_buf);
+            }
+        }
+    }
+    found
+}
+
 /// Canonicalise `path` relative to `root` and verify it stays within `root`.
 pub(crate) fn confine_path(root: &Path, path_str: &str) -> Result<PathBuf, String> {
     let root_canon = root.canonicalize().map_err(|e| format!("cannot resolve root: {e}"))?;
@@ -107,7 +146,11 @@ fn floor_char_boundary(s: &str, max: usize) -> usize {
 
 pub fn read_file(source_root: &Path, args: &serde_json::Value) -> Result<String, String> {
     let path_str = args.get("path").and_then(Value::as_str).ok_or("read_file requires 'path'")?;
-    let confined = confine_path(source_root, path_str)?;
+    let confined = confine_path(source_root, path_str).or_else(|e| {
+        find_by_tail(source_root, path_str)
+            .and_then(|p| confine_path(source_root, &p.to_string_lossy()).ok())
+            .ok_or(e)
+    })?;
 
     let content = std::fs::read_to_string(&confined)
         .map_err(|e| format!("cannot read file: {e}"))?;
@@ -250,6 +293,21 @@ mod tests {
         let result = read_file(&root, &args).unwrap();
         assert!(result.starts_with("line1"));
         assert!(result.contains("line5"));
+    }
+
+    #[test]
+    fn a_path_relative_to_a_module_is_found_when_one_file_fits() {
+        let (_dir, root) = test_root();
+        for dir in ["src/handler", "a", "b"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("src/handler/view.go"), "package handler").unwrap();
+        std::fs::write(root.join("a/same.go"), "").unwrap();
+        std::fs::write(root.join("b/same.go"), "").unwrap();
+        let read = |p: &str| read_file(&root, &serde_json::json!({ "path": p }));
+        assert_eq!(read("handler/view.go").unwrap(), "package handler");
+        assert!(read("same.go").is_err() && read("ler/view.go").is_err());
+        assert!(find_by_tail(&root, "../view.go").is_none());
     }
 
     #[test]

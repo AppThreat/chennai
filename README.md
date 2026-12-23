@@ -343,6 +343,10 @@ last turn to record its results. A stage that was cut off, refused by the model 
 the report, and the run counts as incomplete. When every stage failed or was refused, the command
 exits with status 1.
 
+A data flow proves injection-like weaknesses only. A missing authentication check or a weak algorithm
+that sits on a proven path is still reported as not assessed by the analyzer. Ctrl-C stops the audit in
+order: the reports are written for what was done, and `--resume` goes on from there.
+
 - `--pipeline recon,sink-hunter,reporter` overrides the default sequence (names must be discovered
   roles; `reporter` should stay last or you get a warning).
 - `--skip-missing-roles` drops unknown role names with a warning instead of erroring.

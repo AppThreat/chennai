@@ -20,6 +20,8 @@ const SUMMARY_PREFIX: &str = "## Summary of earlier work";
 const SUMMARY_FINDINGS: &str = "\n### Findings already recorded\n";
 /// The first line of the message that asks a stage for its result when its limit is reached.
 pub const LIMIT_PREFIX: &str = "## Limit reached";
+/// The first line of the message that asks for the rest of a reply that was cut off.
+pub const CUT_PREFIX: &str = "## Reply cut off";
 /// The role of the message that carries a [`Header`] in a saved history.
 const HEADER_ROLE: &str = "conversation";
 
@@ -190,7 +192,7 @@ impl Transcript {
         let is_request = |m: &&Message| {
             let text = text_of(m);
             m.role == "user"
-                && ![PROCESS_NOTE_PREFIX, SUMMARY_PREFIX, LIMIT_PREFIX].iter().any(|p| text.starts_with(p))
+                && ![PROCESS_NOTE_PREFIX, SUMMARY_PREFIX, LIMIT_PREFIX, CUT_PREFIX].iter().any(|p| text.starts_with(p))
         };
         let latest = rest.iter().rposition(|m| is_request(&m));
 

@@ -1278,6 +1278,12 @@ pub(crate) type ToolCall = (String, String, Value);
 /// The tools a stage may still call once it has reached its limit: the ones that record results.
 const RESULT_TOOLS: &[&str] = &["report_finding", "process_note"];
 
+/// How often a run asks for the rest of a reply that reached the output limit.
+const MAX_CONTINUATIONS: u32 = 2;
+/// The least output limit after such a reply. Models that reason at length need it, and some
+/// endpoints refuse it from the start.
+const CONTINUED_MAX_TOKENS: u32 = 32_768;
+
 /// How a built-in stage such as the refuter gives its answer.
 #[derive(Clone, Copy)]
 pub(crate) struct Answering<'a> {
@@ -1342,6 +1348,8 @@ pub(crate) fn drive(
     let result_tools: &[&str] = answer_tool.as_ref().map_or(RESULT_TOOLS, |t| t);
     let mut turn = 0;
     let mut last_turn = false;
+    let mut max_tokens = ctx.max_tokens;
+    let mut continued = 0;
     if turns.limits.is_some_and(|l| l.max_turns == 0 || l.max_tokens == Some(0)) {
         return ending;
     }
@@ -1375,7 +1383,7 @@ pub(crate) fn drive(
                 system: turns.system,
                 tools: turns.tools,
                 messages: transcript.messages(),
-                max_tokens: ctx.max_tokens,
+                max_tokens,
                 no_thinking: ctx.no_thinking,
                 effort: turns.effort,
                 model: turns.model,
@@ -1388,6 +1396,9 @@ pub(crate) fn drive(
             Err(e) => {
                 if ctx.cancel.load(Ordering::Relaxed) {
                     ending.status = StageStatus::Cancelled;
+                } else if continued > 0 && matches!(e, ProviderError::Api { status: 400, .. }) {
+                    // The endpoint does not allow the longer reply, so the cut one is what there is.
+                    ending.status = StageStatus::Truncated;
                 } else {
                     ending.status = StageStatus::Failed;
                     ending.error = Some(e);
@@ -1437,6 +1448,20 @@ pub(crate) fn drive(
             TurnOutcome::Stop(status) => {
                 for (id, _, _) in &calls {
                     transcript.push_tool_result(id, "Not run: the turn ended before the call could be made.", true);
+                }
+                if status == StageStatus::Truncated
+                    && ending.stop_reason != "model_context_window_exceeded"
+                    && !last_turn
+                    && continued < MAX_CONTINUATIONS
+                {
+                    continued += 1;
+                    max_tokens = max_tokens.max(CONTINUED_MAX_TOKENS);
+                    transcript.push_user(&format!(
+                        "{}\nYour last reply reached the output limit. Go on from where it stopped, \
+                         and keep your reasoning short.",
+                        transcript::CUT_PREFIX
+                    ));
+                    continue;
                 }
                 ending.status = if last_turn && status.is_completed() { StageStatus::Truncated } else { status };
                 break;
