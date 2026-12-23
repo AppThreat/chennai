@@ -274,6 +274,11 @@ enum CliCommand {
         /// rules of a threat model still apply.
         #[arg(long, default_value_t = false)]
         no_refute: bool,
+        /// How many findings the refuter reviews at the same time. Use 1 when the provider limits
+        /// parallel requests.
+        #[arg(long, value_name = "N", default_value_t = 4,
+              value_parser = clap::value_parser!(u64).range(1..=16))]
+        refute_jobs: u64,
         /// Let the model write tests for the findings and run them in a container without a
         /// network. Needs docker or podman.
         #[arg(long, default_value_t = false)]
@@ -2642,6 +2647,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             export,
             min_severity,
             no_refute,
+            refute_jobs,
             reproduce,
             reproduce_image,
             reproduce_timeout,
@@ -2672,6 +2678,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             export,
             &agent::audit::Verification {
                 refute: !no_refute,
+                refute_jobs: *refute_jobs as usize,
                 reproduce: reproduce.then(|| agent::reproduce::Options {
                     image: reproduce_image.clone(),
                     timeout: std::time::Duration::from_secs(*reproduce_timeout),

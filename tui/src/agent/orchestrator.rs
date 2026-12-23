@@ -100,6 +100,8 @@ pub struct SubAgentResult {
     pub error: Option<String>,
     /// Token and turn difference consumed by this sub-agent.
     pub tokens: LedgerDelta,
+    /// Weighted tokens of its own conversation, also when others run at the same time.
+    pub used: u64,
     /// Wall-clock time spent on this sub-agent.
     pub elapsed: std::time::Duration,
 }
@@ -215,6 +217,7 @@ pub fn run_subagent_with(
             status: StageStatus::Failed,
             error: Some(format!("Unknown role: {role_name}")),
             tokens: LedgerDelta::default(),
+            used: 0,
             elapsed: start.elapsed(),
         },
     };
@@ -314,6 +317,7 @@ pub fn run_subagent_with(
         status: ending.status,
         error,
         tokens,
+        used: ending.used,
         elapsed,
     }
 }
@@ -842,6 +846,7 @@ fn handle_spawn_subagent(
         error: _,
         tokens,
         elapsed,
+        ..
     } = run_subagent(ctx, role_name, objective, Limits::turns(effective_turns));
 
     // Build a label with the sub-agent index for disambiguation when the same

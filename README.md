@@ -414,6 +414,7 @@ chennai audit ./obom.cdx.json
 - `--include-low-value` also shows the findings that are not asserted in `report.md`.
   `report.json` always includes all findings.
 - `--json` prints the [JSON document](#json-output) on stdout.
+- `--refute-jobs N` sets how many findings the refuter reviews at the same time (4 by default).
 - `--no-refute` skips the refuter, and `--reproduce` adds the reproducer (see below).
 - `--role-model role=model` and `--role-effort role=effort` set the model and effort of one role.
   Both can be repeated.

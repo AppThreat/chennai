@@ -46,13 +46,15 @@ const VERIFICATION_STAGES: [&str; 2] = ["refuter", "reproducer"];
 #[derive(Debug, Clone)]
 pub struct Verification {
     pub refute: bool,
+    /// How many findings the refuter reviews at the same time.
+    pub refute_jobs: usize,
     /// Set by `--reproduce`, which is the consent to run tests the model writes.
     pub reproduce: Option<reproduce::Options>,
 }
 
 impl Default for Verification {
     fn default() -> Self {
-        Verification { refute: true, reproduce: None }
+        Verification { refute: true, refute_jobs: 1, reproduce: None }
     }
 }
 
@@ -442,7 +444,7 @@ pub fn run_audit_with(
     if verify.refute {
         let max_turns = turns("refuter", include_str!("../../agents/roles/refuter.md"));
         let stage = verification_stage(ctx, "refuter", &budget, &mut audit_progress, |allowance| {
-            review::run(ctx, threat_model.as_ref(), allowance, max_turns)
+            review::run(ctx, threat_model.as_ref(), allowance, max_turns, verify.refute_jobs)
         });
         stages.push(stage);
     } else {
@@ -1126,7 +1128,7 @@ mod tests {
     fn without_the_refuter_nothing_is_reviewed_and_the_stage_says_so() {
         let dir = project();
         let (ctx, _) = scripted(Some(dir.path()), Box::new(auditor) as Script);
-        let verify = Verification { refute: false, reproduce: None };
+        let verify = Verification { refute: false, refute_jobs: 1, reproduce: None };
         let outcome = audit(&ctx, dir.path(), false, &verify);
         assert_eq!(outcome.stages[1].status, StageStatus::NotRun);
         let findings = ctx.findings.lock().unwrap();
@@ -1166,6 +1168,7 @@ mod tests {
         let (ctx, _) = scripted(Some(dir.path()), Box::new(auditor) as Script);
         let verify = Verification {
             refute: true,
+            refute_jobs: 1,
             reproduce: Some(reproduce::Options {
                 image: Some("--privileged".into()),
                 ..Default::default()

@@ -1285,15 +1285,18 @@ fn source_root_path(env: &ToolEnv) -> std::path::PathBuf {
 /// so token accounting is centralised.
 struct TokenLedgerSink<S: EventSink> {
     inner: S,
+    /// What this conversation used, while others may add to the shared ledger at the same time.
+    own: TokenLedger,
     ledger: Arc<Mutex<TokenLedger>>,
 }
 
 impl<S: EventSink> EventSink for TokenLedgerSink<S> {
     fn emit(&mut self, event: AgentEvent) {
-        if let AgentEvent::Usage { input_tokens, output_tokens, cache_read_tokens } = &event
-            && let Ok(mut ledger) = self.ledger.lock()
-        {
-            ledger.record_usage(*input_tokens, *output_tokens, *cache_read_tokens);
+        if let AgentEvent::Usage { input_tokens, output_tokens, cache_read_tokens } = &event {
+            self.own.record_usage(*input_tokens, *output_tokens, *cache_read_tokens);
+            if let Ok(mut ledger) = self.ledger.lock() {
+                ledger.record_usage(*input_tokens, *output_tokens, *cache_read_tokens);
+            }
         }
         self.inner.emit(event);
     }
@@ -1375,6 +1378,8 @@ pub(crate) struct Ending {
     /// The text of all turns, and of the last one that had any. A refused turn's text is left out.
     pub text: String,
     pub last_text: String,
+    /// Weighted tokens of this conversation.
+    pub used: u64,
     pub error: Option<ProviderError>,
 }
 
@@ -1395,14 +1400,18 @@ pub(crate) fn drive(
     );
     let tools_size: usize = turns.tools.iter().map(|t| t.to_string().len()).sum();
     let overhead = (turns.system.len() + tools_size) / 4;
-    let used_before = budget::weighted_tokens(&ctx.token_ledger.lock().unwrap().snapshot());
-    let mut sink = TokenLedgerSink { inner: Forward(sink), ledger: ctx.token_ledger.clone() };
+    let mut sink = TokenLedgerSink {
+        inner: Forward(sink),
+        own: TokenLedger::default(),
+        ledger: ctx.token_ledger.clone(),
+    };
 
     let mut ending = Ending {
         status: StageStatus::Truncated,
         stop_reason: String::new(),
         text: String::new(),
         last_text: String::new(),
+        used: 0,
         error: None,
     };
     let answer_tool = turns.answer.map(|a| [a.tool]);
@@ -1554,13 +1563,13 @@ pub(crate) fn drive(
                     break;
                 }
                 if let Some(limits) = turns.limits {
-                    let used = budget::weighted_tokens(&ctx.token_ledger.lock().unwrap().snapshot())
-                        .saturating_sub(used_before);
+                    let used = budget::weighted_tokens(&sink.own.snapshot());
                     last_turn = turn >= limits.max_turns || limits.max_tokens.is_some_and(|max| used >= max);
                 }
             }
         }
     }
+    ending.used = budget::weighted_tokens(&sink.own.snapshot());
     ending
 }
 
