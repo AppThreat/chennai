@@ -5,7 +5,7 @@ description: "Hunts for missing or wrong authentication and authorization in sou
 
 # Hunt for broken access control
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 Data flows do not show a check that is absent. This work rests on comparing places that should be alike.
 

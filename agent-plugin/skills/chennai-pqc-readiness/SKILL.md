@@ -5,7 +5,7 @@ description: "Finds where a program depends on RSA, Diffie-Hellman and elliptic 
 
 # Assess post-quantum readiness in the code
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 Nothing here is a vulnerability today, and `report_finding` refuses it. The result is a plan.
 

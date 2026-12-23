@@ -5,7 +5,7 @@ description: "Starts from one known bug, a fix commit, a CVE or a confirmed find
 
 # Hunt for variants of a known bug
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Learn the mistake, not the symptom. Read the fix with `git show`, or the vulnerable code, and write one sentence: "the length comes from the packet and is used before the check". Name the source, the missing step and the dangerous operation.
 2. Test the fix first. Does it cover every caller, every branch, every encoding of the input and the error path? An incomplete fix is the most likely variant.

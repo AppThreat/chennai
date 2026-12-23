@@ -5,7 +5,7 @@ description: "Hunts for weaknesses in how a program handles files: path traversa
 
 # Hunt for unsafe file handling
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Find the operations with `callsites`: open, read, write, delete, move, send file, extract, include. Ask `flows` for each, since a file name can come from a route, a form, an archive entry or a database.
 2. Read how the path is made. These checks look right and are not:

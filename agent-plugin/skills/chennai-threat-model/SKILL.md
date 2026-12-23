@@ -5,7 +5,7 @@ description: "Writes or revises the threat model that chennai audits use, .chenn
 
 # Write a threat model
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules.
 
 A threat model decides which findings count, so its owner has to agree with it. Ask instead of guessing.
 

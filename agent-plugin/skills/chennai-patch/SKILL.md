@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Fix a proven finding
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules.
 
 1. Take one finding that is proven and was not refuted. For anything else, use chennai-prove first.
 2. Find the cause. Fix the place that every path goes through, and look for the same mistake nearby with `callsites`. Prefer what the project already uses, such as its own query builder or escaping function.

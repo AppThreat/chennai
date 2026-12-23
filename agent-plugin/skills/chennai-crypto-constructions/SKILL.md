@@ -5,7 +5,7 @@ description: "Reviews how primitives are combined: cipher modes, nonces, authent
 
 # Review a cryptographic construction
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Write the scheme down before you judge it, one line per message or stored record: `nonce || AEAD(key, nonce, plaintext, associated data)`. Take it from the code and not from the documentation. State what it should guarantee, and against whom.
 2. Check encryption:

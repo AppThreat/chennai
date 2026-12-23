@@ -5,7 +5,7 @@ description: "Hunts for memory-safety defects in C and C++ and at the unsafe bor
 
 # Hunt for memory-safety defects
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Call `open_project`. For C and C++, find where outside bytes enter: file and packet parsers, decoders, IPC and command lines. For Rust and Go, `query` with the kinds the project has for security signals, and search for `unsafe`, raw pointers and foreign functions.
 2. In C and C++, start from the operations: copies, allocations, array indexes and pointer arithmetic. Use `callsites` for `memcpy`, `strcpy`, `sprintf`, `malloc`, `realloc`, `free` and the project's own wrappers. Ask `flows` whether the length or the index comes from input.

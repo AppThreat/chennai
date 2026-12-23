@@ -5,7 +5,7 @@ description: "Reviews a diff, a branch or a pull request for the security effect
 
 # Review the security of a change
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Get the change with `git diff` against the merge base. Read the description last, so that it does not steer you.
 2. Sort the files by effect: entry points, authentication, parsing, cryptography, queries, build and release files, dependencies, and the rest.

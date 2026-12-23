@@ -5,7 +5,7 @@ description: "Answers questions about how a program works from an analysis of it
 
 # Explore a program
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Call `open_project` with the project's absolute path. If it says "Not analyzed", tell the person that `chennai analyze` makes the analysis and what it writes, and ask whether to run it. Then open the project again.
 2. Choose the tool that answers the question directly:

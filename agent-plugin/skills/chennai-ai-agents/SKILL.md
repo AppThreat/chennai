@@ -5,7 +5,7 @@ description: "Reviews code that uses language models, agents, tools and MCP serv
 
 # Review an AI application or agent
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Call `open_project`, then `evidence_query` with the kinds `ai` and `service`. Add `callsites` for the model clients, and find where tools are declared.
 2. Draw the loop for each agent: what text enters the context, which tools can run, with whose rights, and what happens to the reply. Web pages, documents, e-mails, tool results, file names and other agents' messages are all untrusted text.

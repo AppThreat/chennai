@@ -5,7 +5,7 @@ description: "Reviews how a project is built and released for ways to take it ov
 
 # Review the build and release pipeline
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 Most of this is configuration that the analyzers do not read, so say that the answer rests on reading.
 

@@ -5,7 +5,7 @@ description: "Hunts for ways to exhaust a service with little input: slow regula
 
 # Hunt for resource exhaustion
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. List what an unauthenticated caller can reach, and start there.
 2. Look for work that grows faster than the input:

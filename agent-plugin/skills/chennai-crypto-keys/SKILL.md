@@ -5,7 +5,7 @@ description: "Reviews the life of keys, passwords and random values in source co
 
 # Review keys, passwords and randomness
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Call `open_project`, then `evidence_query` with kind `crypto`. Add `callsites` for key generation, key loading, derivation, hashing and random functions.
 2. For each key, fill in one line: what it protects, where it comes from, how long it is, where it is stored, who can read it, and how it is replaced. The empty cells are your leads.

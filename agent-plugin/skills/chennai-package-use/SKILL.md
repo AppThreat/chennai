@@ -5,7 +5,7 @@ description: "Finds out where the project uses a third-party package, which of i
 
 # Find where a package is used
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Take the package and, for an advisory, the affected function and versions from the advisory itself. Do not fill in a function from memory: when the advisory names none, say so.
 2. Get the installed version from `bom_query`.

@@ -5,7 +5,7 @@ description: "Takes a second, skeptical look at security findings that chennai r
 
 # Try to disprove findings
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules.
 
 An agent that did not make the finding should do this. In Claude Code, start the `finding-refuter` agent once for each finding, with the finding id only. Elsewhere, work through these steps yourself, and tell the person that the same agent found and reviewed the weakness.
 

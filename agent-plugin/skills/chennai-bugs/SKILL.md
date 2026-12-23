@@ -5,7 +5,7 @@ description: "Hunts for bugs that are not typical injection flaws: wrong error h
 
 # Hunt for bugs
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 Choose one module at a time. Depth finds bugs, and breadth finds style.
 

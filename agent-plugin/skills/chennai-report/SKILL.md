@@ -5,7 +5,7 @@ description: "Writes up anything that chennai listed, including its post-quantum
 
 # Report findings
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules.
 
 - Findings of this session: `get_report` gives the text in the wanted format. Write a file only when the person asks for one, and where they ask for it.
 - A saved audit is `.chen/chennai-reports/report.json` in the project. Render it again without a model:
