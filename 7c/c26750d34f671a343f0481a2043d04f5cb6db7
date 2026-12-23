@@ -1,0 +1,175 @@
+agent-plugin/skills/chennai-malicious-code/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-20
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-indicators/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-21
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-dos/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-22
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-threat-model/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 8
+tui/agents/roles/reproducer.md
+  s_99149a04ea4a5d::t_5693b702e72786 2,14
+agent-plugin/skills/chennai-report/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 8,23
+  s_99149a04ea4a5d::t_c58ca027e8c59d 3
+agent-plugin/skills/chennai-build-pipeline/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 8
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-27
+agent-plugin/skills/chennai-pqc-readiness/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-23
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/README.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 13-28,31-36
+  s_99149a04ea4a5d::t_698d0baf7ca8b4 69
+agent-plugin/skills/chennai-attack-surface/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 3,13
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-crypto-protocols/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-17
+  s_99149a04ea4a5d::t_5671a4da234626 8
+tui/src/agent/tools.rs
+  s_99149a04ea4a5d::t_5693b702e72786 128-131
+agent-plugin/skills/chennai-prove/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-data-exposure/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 8
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-17
+agent-plugin/skills/chennai-ai-agents/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-19
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-bugs/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-24
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-variants/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-20
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-binary/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 8
+tui/src/agent/reproduce.rs
+  s_99149a04ea4a5d::t_5693b702e72786 18,670
+agent-plugin/skills/chennai-file-access/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-20
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-crypto-constructions/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-21
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-host/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 8
+tui/src/agent/openai.rs
+  s_99149a04ea4a5d::t_5693b702e72786 344-348,350,352,354,502-523
+  s_99149a04ea4a5d::t_df5c80308caf63 524-525
+agent-plugin/skills/chennai-crypto-keys/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-24
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-ssrf/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-21
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-access-control/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 8
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-22
+agent-plugin/skills/chennai-concurrency/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-23
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-change-review/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 8
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-18
+agent-plugin/skills/chennai-refute/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-memory-safety/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 8
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-17
+agent-plugin/reference/safety.md
+  s_99149a04ea4a5d::t_698d0baf7ca8b4 9-10,13
+agent-plugin/skills/chennai-audit/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 14
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-crypto/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-explore/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-deserialization/SKILL.md
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-17
+  s_99149a04ea4a5d::t_5671a4da234626 8
+agent-plugin/skills/chennai-patch/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 9
+tui/agents/roles/refuter.md
+  s_99149a04ea4a5d::t_5693b702e72786 2
+  s_145e8a11342662::t_308b72b1628797 8,18
+tui/src/agent/review.rs
+  s_99149a04ea4a5d::t_dd202d23a3157b 396-402,408-414,883-902
+  s_99149a04ea4a5d::t_5693b702e72786 387-395,403-407,415-456,466,903
+  s_99149a04ea4a5d::t_508eab2fa15d0c 904
+agent-plugin/skills/chennai-injection/SKILL.md
+  s_99149a04ea4a5d::t_5671a4da234626 8
+  s_99149a04ea4a5d::t_c74486efcb9e01 1-7,9-21
+agent-plugin/evals/select-chennai-access-control/graders/skill.md
+  s_948658681fcb92::t_692504e232aed8 1-5
+agent-plugin/evals/select-chennai-access-control/prompt.md
+  s_948658681fcb92::t_48bf726b64c7d0 1-8
+agent-plugin/evals/select-chennai-bugs/graders/skill.md
+  s_948658681fcb92::t_50f85b35113ec8 1-5
+agent-plugin/evals/select-chennai-bugs/prompt.md
+  s_948658681fcb92::t_230a5eed378723 1-8
+agent-plugin/evals/select-chennai-crypto-constructions/graders/skill.md
+  s_948658681fcb92::t_dd252ddc49f752 1-5
+agent-plugin/evals/select-chennai-crypto-constructions/prompt.md
+  s_948658681fcb92::t_2d939d2ba7421c 1-8
+agent-plugin/evals/select-chennai-crypto-protocols/graders/skill.md
+  s_948658681fcb92::t_723d7e07855c56 1-5
+agent-plugin/evals/select-chennai-crypto-protocols/prompt.md
+  s_948658681fcb92::t_68fe36ca6b3100 1-8
+agent-plugin/evals/select-chennai-indicators/graders/skill.md
+  s_948658681fcb92::t_9a96f6759a27ac 1-5
+agent-plugin/evals/select-chennai-indicators/prompt.md
+  s_948658681fcb92::t_5352c6cc7e8d0f 1-8
+agent-plugin/evals/select-chennai-malicious-code/graders/skill.md
+  s_948658681fcb92::t_7deb83710291e5 1-5
+agent-plugin/evals/select-chennai-malicious-code/prompt.md
+  s_948658681fcb92::t_cfbb296e932903 1-8
+agent-plugin/evals/select-chennai-pqc-readiness/graders/skill.md
+  s_948658681fcb92::t_9b09ac5b5c14f3 1-5
+agent-plugin/evals/select-chennai-pqc-readiness/prompt.md
+  s_948658681fcb92::t_37b978c4af9663 1-8
+agent-plugin/evals/select-chennai-variants/graders/skill.md
+  s_948658681fcb92::t_bf5e96853d9e93 1-5
+agent-plugin/evals/select-chennai-variants/prompt.md
+  s_948658681fcb92::t_64d439f3fb45a7 1-8
+ci/Dockerfile
+  s_948658681fcb92::t_8b0db69f3b7380 80
+ci/agent_plugin.py
+  s_948658681fcb92::t_87c5b5cdce5e5f 191
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7cc26750d34f671a343f0481a2043d04f5cb6db7",
+  "prompts": {},
+  "sessions": {
+    "s_145e8a11342662": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9cf35589-d87d-46a1-a345-bc044ab7949b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    },
+    "s_948658681fcb92": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0ddbbb49-ac0f-4ed8-abef-7a84ca5a0a1b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    },
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
