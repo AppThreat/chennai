@@ -1,11 +1,13 @@
 # What `chennai scan` finds in the corpus. `chennai-bench score --expect scan-expected.toml` fails when
 # an entry is lost or a case has more false positives than here.
 #
-# Not found, because no rule covers them: model-output-python, overflow-c and password-hash-python.
+# Not found: overflow-c, because `atom memory-safety` does not follow the length to the copy.
 mode = "scan"
 found = [
     "cmdi-node GT-001",
     "cmdi-rust GT-001",
+    "model-output-python GT-001",
+    "password-hash-python GT-001",
     "path-traversal-dotnet GT-001",
     "path-traversal-go GT-001",
     "sqli-java GT-001",

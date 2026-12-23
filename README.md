@@ -158,8 +158,63 @@ A finding says that a path exists, not that the project can be attacked: it carr
 the state `not reviewed`. Paths that end at the same call are one finding with its other sources listed. The
 rules leave a path out when they cannot tell, for example when the value is checked on the way, is bound to a
 statement, or comes from the person who runs the program. The report names those calls and the reason under what
-was not assessed, so that you can look at them. Weaknesses that are not a path from input to a call, such as a
-missing permission check or a memory error, need [`chennai audit`](#deterministic-audits-chennai-audit) or a person.
+was not assessed, so that you can look at them.
+
+A second set of rules needs no path: a password hashed with a fast algorithm, an outdated cipher, a certificate
+check that is switched off, a token that is not verified, a secret from a predictable generator, and a debug
+server. The records of the analyzers are used too: the cryptography findings of dosai, golem, rusi and kosi, the
+memory errors that atom finds in C, and what blint says about a binary. A digest of a file or a random delay
+protects nothing, so such places are named under what was not assessed. A missing permission check needs
+[`chennai audit`](#deterministic-audits-chennai-audit) or a person.
+
+#### Rules of your own
+
+A TOML file adds rules, names sources and validators that only your project has, and switches built-in rules off:
+
+```toml
+disable = ["debug-server"]
+
+# A path from input to a call.
+[[rule]]
+id = "audit-log-forging"
+cwe = "CWE-117"
+severity = "medium"
+reaches = "the audit log"
+sink = [{ calls = ["write_audit"], arguments = [1] }]
+checks = ["one_line"]
+remediation = "Take line breaks out of the value."
+
+# A call that is a weakness wherever it stands. The patterns are regular expressions on its code.
+[[call]]
+id = "old-client"
+cwe = "CWE-477"
+severity = "low"
+title = "The old client is used"
+calls = ["LegacyClient"]
+code = ['LegacyClient\(']
+
+# A call that returns input.
+[[source]]
+calls = ["read_queue"]
+
+# A call that makes a value safe, for these rules or for all of them.
+[[validator]]
+calls = ["clean_path"]
+rules = ["path-traversal"]
+```
+
+`chennai scan . --rules team.toml` uses the file, and so does `chennai audit`. Rules in
+`~/.config/chennai/rules.toml` are always used. A project can hide its weaknesses behind such a file, so
+`.chennai/rules.toml` in the project is used only when `--rules` names it, and the report says which files were
+in use. A sink with `calls` alone and the `[[source]]` entries work for the languages of atom; for another
+analyzer, a sink names it and one of its categories, such as `{ analyzer = "golem", tag = "command" }`.
+
+Mark the lines that have to be found in a directory of samples with a comment `scan: audit-log-forging`, and
+check that the rules find those lines and no others:
+
+```bash
+chennai test-rules ./samples --rules team.toml
+```
 
 In a build, look only at what changed and fail on serious findings:
 

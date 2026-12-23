@@ -187,6 +187,9 @@ enum CliCommand {
     /// per-stage text is not. Recommend `--effort high` (or `--effort max`) and
     /// temperature 0 where supported for maximum reproducibility.
     Audit {
+        /// Also use the scan rules of this TOML file. Can be given more than once.
+        #[arg(long, value_name = "FILE")]
+        rules: Vec<PathBuf>,
         /// Project path (directory, .atom file or binary) to analyse.
         #[arg()]
         path: Option<PathBuf>,
@@ -333,9 +336,29 @@ enum CliCommand {
         /// Exit with status 1 when there is a finding of at least this severity.
         #[arg(long, value_enum, value_name = "SEVERITY")]
         fail_on: Option<MinSeverity>,
+        /// Also use the rules of this TOML file. Can be given more than once. The file
+        /// ~/.config/chennai/rules.toml is always used.
+        #[arg(long, value_name = "FILE")]
+        rules: Vec<PathBuf>,
         /// Print the rules and exit.
         #[arg(long, default_value_t = false)]
         list_rules: bool,
+    },
+    /// Check rules of your own against samples.
+    ///
+    /// Scans a copy of a directory and compares the findings with its marks. A comment
+    /// `scan: <rule>` marks the line of a call that has to be found. With --rules, only the rules of
+    /// those files are compared.
+    #[command(name = "test-rules")]
+    TestRules {
+        /// The directory with the samples of one language.
+        samples: PathBuf,
+        /// The rule file to test. Can be given more than once.
+        #[arg(long, value_name = "FILE")]
+        rules: Vec<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
     },
     /// Write patches for one finding of a saved report, each checked on a copy of the project.
     ///
@@ -2867,6 +2890,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         }
         CliCommand::Audit {
+            rules,
             path,
             source,
             engine,
@@ -2898,7 +2922,9 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             reproduce,
             reproduce_image,
             reproduce_timeout,
-        } => run_audit_subcommand(
+        } => {
+            use_rules(rules);
+            run_audit_subcommand(
             path.as_deref(),
             source.as_deref(),
             engine.as_deref(),
@@ -2932,10 +2958,12 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                     timeout: std::time::Duration::from_secs(*reproduce_timeout),
                 }),
             },
-        ),
+        )
+        }
         CliCommand::Scan {
-            path, source, engine, since, reports_dir, json, export, min_severity, fail_on, list_rules,
+            path, source, engine, since, reports_dir, json, export, min_severity, fail_on, rules, list_rules,
         } => {
+            use_rules(rules);
             if *list_rules {
                 println!("{}", scan::list_rules());
                 return Ok(());
@@ -2963,6 +2991,17 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                     eprintln!("[scan] {count} path(s) found that nobody has reviewed; --fail-on applies.");
                     std::process::exit(1);
                 }
+            }
+            Ok(())
+        }
+        CliCommand::TestRules { samples, rules, engine } => {
+            let set = scan::own::RuleSet::with(rules).unwrap_or_else(|e| exit_unreadable(&e));
+            scan::own::activate(set);
+            let (text, same) =
+                scan::own::test(samples, engine.clone()).unwrap_or_else(|e| exit_unreadable(&e));
+            println!("{text}");
+            if !same {
+                std::process::exit(1);
             }
             Ok(())
         }
@@ -3063,6 +3102,13 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Leave with status 2 when a report cannot be read, apart from the 1 of `--fail-on`.
+/// Add the user's own rule file and `files` to the built-in rules.
+fn use_rules(files: &[PathBuf]) {
+    let files: Vec<PathBuf> = scan::own::user_file().into_iter().chain(files.iter().cloned()).collect();
+    let set = scan::own::RuleSet::with(&files).unwrap_or_else(|e| exit_unreadable(&e));
+    scan::own::activate(set);
+}
+
 fn exit_unreadable(error: &str) -> ! {
     eprintln!("error: {error}");
     std::process::exit(2);

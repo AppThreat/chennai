@@ -3,6 +3,7 @@
 //! A rule is data. It names the calls that are dangerous, as each analyzer calls them, and what has
 //! to be true about a path before it is worth reporting. Nothing in a rule is evaluated as code.
 
+use super::own::ANY_TAG;
 use crate::agent::finding::Severity;
 
 /// Whose input a rule is about.
@@ -356,6 +357,11 @@ pub const RULES: &[Rule] = &[
                 .calls(&["redirect", "redirect_to", "sendRedirect", "HttpResponseRedirect", "RedirectResponse"])
                 .arguments(&[1, 2], &["location", "url", "redirect_to"])
                 .need(Need::FreeStart),
+            // Without a tag in Python.
+            sink("atom", ANY_TAG)
+                .calls(&["redirect", "HttpResponseRedirect", "RedirectResponse"])
+                .arguments(&[1, 2], &["location", "url", "redirect_to"])
+                .need(Need::FreeStart),
             sink("golem", "redirect").need(Need::FreeStart),
             sink("kosi", "open-redirect").need(Need::FreeStart),
             sink("dosai", "redirect").except(&["LocalRedirect"]).need(Need::FreeStart),
@@ -370,7 +376,13 @@ pub const RULES: &[Rule] = &[
         severity: Severity::High,
         reaches: "an LDAP filter",
         origin: Origin::Remote,
-        sinks: &[sink("atom", "ldap").except(&["initialize", "open"]), sink("dosai", "ldap")],
+        sinks: &[
+            sink("atom", "ldap").except(&["initialize", "open"]),
+            sink("atom", ANY_TAG)
+                .calls(&["search_s", "search_st", "search_ext", "search_ext_s", "ldap_search"])
+                .arguments(&[1, 3], &["base", "filterstr"]),
+            sink("dosai", "ldap"),
+        ],
         checks: checks!["escape_filter_chars(", "ldap_escape(", "filter_format(", "encodeForLDAP("],
         remediation: "Escape the value for LDAP filters before it is put into one.",
     },
@@ -418,8 +430,8 @@ const PROCESS_CALLS: &[&str] = &[
 
 /// The tags to ask an atom for, in the order of the rules, and the names of the calls that the rules
 /// are about. No names means all calls with the tag.
-pub fn atom_tags() -> Vec<(&'static str, Vec<&'static str>)> {
-    let sinks = || RULES.iter().flat_map(|r| r.sinks).filter(|s| s.analyzer == "atom");
+pub fn atom_tags(rules: &[&'static Rule]) -> Vec<(&'static str, Vec<&'static str>)> {
+    let sinks = || rules.iter().flat_map(|r| r.sinks).filter(|s| s.analyzer == "atom");
     let mut tags: Vec<(&str, Vec<&str>)> = Vec::new();
     for tag in sinks().map(|s| s.category) {
         if tags.iter().any(|(known, _)| *known == tag) {
@@ -444,6 +456,8 @@ pub fn atom_tags() -> Vec<(&'static str, Vec<&'static str>)> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
     Remote,
+    /// What a language model answers. Whoever writes a part of the prompt has a say in it.
+    Model,
     Local,
     /// A parameter, whose callers are not known.
     Parameter,
@@ -455,10 +469,17 @@ pub enum Input {
     Other,
 }
 
+/// The tag of an atom for a call of a language model.
+pub const MODEL_TAG: &str = "ai-invoke";
+
 /// What the analyzer's name for a source means. Tags of an atom come as one text.
 pub fn input(source: &str) -> Input {
     let has = |names: &[&str]| names.iter().any(|n| source.contains(n));
-    if has(&["http", "framework-", "untrusted-input", "proxy-derived", "webforms", "serverless", "rpc",
+    if source == super::own::DECLARED {
+        Input::Remote
+    } else if source == MODEL_TAG {
+        Input::Model
+    } else if has(&["http", "framework-", "untrusted-input", "proxy-derived", "webforms", "serverless", "rpc",
         "message", "mcp", "llm", "android-intent", "websocket", "graphql"])
     {
         Input::Remote

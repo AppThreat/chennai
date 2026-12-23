@@ -1,3 +1,4 @@
+use super::facts::Fact;
 use super::flow_proof::{Flows, all_paths};
 use crate::agent::finding::Location;
 use crate::agent::proof::{Analyzer, Claim, FlowPath, Proof, ProofKind, ProofState};
@@ -140,6 +141,10 @@ pub trait Backend: Send + Sync {
     /// The data-flow section of the report. `None` when it has none.
     fn flows(&self) -> Option<Flows> {
         None
+    }
+    /// What the analyzer objects to at one place, without a path.
+    fn facts(&self) -> Vec<Fact> {
+        Vec::new()
     }
     /// Every data-flow path of the report, and whether the analyzer left nothing out.
     fn paths(&self) -> Option<(Vec<FlowPath>, bool)> {

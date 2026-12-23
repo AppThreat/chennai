@@ -1,4 +1,5 @@
 pub mod backend;
+pub mod facts;
 pub mod flow_proof;
 pub mod slice_fmt;
 

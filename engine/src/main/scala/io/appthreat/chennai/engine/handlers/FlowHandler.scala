@@ -284,6 +284,14 @@ object FlowHandler:
 
   // Default source/sink tag sets, mirrored from io.appthreat.atom Atom.DEFAULT_SOURCE_TAGS /
   // DEFAULT_SINK_TAGS so the `reachables` preset reproduces atom's reachable-slice queries.
+  /** Stands for calls that are chosen by their name alone. */
+  private val AnyTag = Seq("*")
+
+  /** What atom calls a call of a language model. */
+  private val ModelCallTag = "ai-invoke"
+  private val FieldAccess =
+      Set("<operator>.fieldAccess", "<operator>.indexAccess", "<operator>.indirectFieldAccess")
+
   private val DefaultSourceTags = Seq(
     "framework-input",
     "framework-route",
@@ -457,7 +465,7 @@ object FlowHandler:
   ): Json =
     val names = sinkNames.toSet + "import"
     val calls =
-        if sinkNames.isEmpty then Nil
+        if sinkNames.isEmpty || sinkTags == AnyTag then Nil
         else
           cpg.tag.name(tagRegex(sinkTags)).call
               .filterNot(c => c.name.isEmpty || c.name.startsWith("<") || names.contains(c.name))
@@ -465,6 +473,22 @@ object FlowHandler:
               .name.l
     val counts = calls.groupBy(identity).toSeq.sortBy(_._1)
     Json.obj(counts.map((name, all) => name -> Json.fromInt(all.size))*)
+
+  /** The fields of a model's answer, such as `reply.choices[0].message.content`. The engine does
+    * not follow a value into the fields of its fields.
+    */
+  private def answerFields(cpg: Cpg)(using EngineContext): Iterator[Call] =
+    def outermost(node: AstNode): Option[Call] =
+        node._astIn.collectFirst { case c: Call => c } match
+          case Some(c)
+              if FieldAccess.contains(c.name) && c.argument.argumentIndex(1).l == List(node) =>
+              outermost(c).orElse(Some(c))
+          case _ => None
+    val calls   = cpg.tag.name(ModelCallTag).call.l
+    val methods = calls.map(_.method.fullName).toSet
+    val answers = cpg.identifier.filter(i => methods.contains(i.method.fullName))
+        .reachableByFlows(calls.iterator).flatMap(_.elements.lastOption)
+    answers.flatMap(outermost).toList.distinct.iterator
 
   /** The paths that end at a call with one of `sinkTags`, and with one of `sinkNames` when there
     * are any. They start at what carries one of `srcTags`, or at the parameters of the project's
@@ -476,7 +500,8 @@ object FlowHandler:
     srcTags: Seq[String],
     sinkTags: Seq[String],
     sinkNames: Seq[String],
-    publicParameters: Boolean
+    publicParameters: Boolean,
+    sourceNames: Seq[String]
   ): List[Path] =
     given EngineContext = EngineContexts.forGraph(cpg)
     // An empty answer from such a graph would look like code without a path.
@@ -486,9 +511,10 @@ object FlowHandler:
       throw IllegalStateException(
         "the atom has no data dependencies (made without --with-data-deps)"
       )
-    val srcRe = tagRegex(srcTags)
-    val names = sinkNames.toSet
-    val sinks = cpg.tag.name(tagRegex(sinkTags)).call
+    val srcRe  = tagRegex(srcTags)
+    val names  = sinkNames.toSet
+    val tagged = if sinkTags == AnyTag then cpg.call else cpg.tag.name(tagRegex(sinkTags)).call
+    val sinks = tagged
         .filter(c => names.isEmpty || names.contains(c.name))
     val paths =
         if publicParameters then
@@ -497,7 +523,9 @@ object FlowHandler:
           sinks.reachableByFlows(
             cpg.tag.name(srcRe).parameter,
             cpg.tag.name(srcRe).identifier,
-            cpg.tag.name(srcRe).call
+            cpg.tag.name(srcRe).call,
+            cpg.call.nameExact(sourceNames*),
+            if srcTags.contains(ModelCallTag) then answerFields(cpg) else Iterator.empty[Call]
           )
     paths.take(take.max(0)).toList
   end computeSinks
@@ -568,6 +596,7 @@ object FlowHandler:
 
     val sinkNames        = args.get[Seq[String]]("sinkNames").getOrElse(Nil)
     val coveredTags      = args.get[Seq[String]]("coveredTags").getOrElse(Nil).toSet
+    val sourceNames      = args.get[Seq[String]]("sourceNames").getOrElse(Nil)
     val publicParameters = args.get[Boolean]("publicParameters").getOrElse(false)
 
     // A preset enumeration is "capped" when it produced exactly `take` paths — there may be more.
@@ -599,7 +628,8 @@ object FlowHandler:
           Try(computeCryptos(cpg, take)).toEither.left.map(_.getMessage)
               .map(p => shaped("Crypto flows", p, purlOnly = false, fromPreset = true))
       case (_, Some("sinks"), _, _) =>
-          Try(computeSinks(cpg, take, srcTags, sinkTags, sinkNames, publicParameters)).toEither.left
+          Try(computeSinks(cpg, take, srcTags, sinkTags, sinkNames, publicParameters, sourceNames))
+              .toEither.left
               .map(e => Option(e.getMessage).getOrElse(e.toString))
               .map(p =>
                   shaped("Paths to sinks", p, purlOnly = false, fromPreset = true, subFlows = false)

@@ -130,7 +130,7 @@ def xml_closed():
 def person():
     name = request.args.get("name")
     query = "(uid=" + name + ")"
-    return str(ldap.initialize("ldap://localhost").search_s("dc=example", ldap.SCOPE_SUBTREE, query))  # not reported: atom has no tag for this call
+    return str(ldap.initialize("ldap://localhost").search_s("dc=example", ldap.SCOPE_SUBTREE, query))  # scan: ldap-injection
 
 
 @app.route("/person-escaped")
@@ -149,8 +149,7 @@ def calc():
 @app.route("/go")
 def go():
     target = request.args.get("next")
-    # atom has no tag for this call, so no path to it is listed.
-    return redirect(target)
+    return redirect(target)  # scan: open-redirect
 
 
 @app.route("/go-item")

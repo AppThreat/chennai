@@ -162,7 +162,11 @@ enum Opened {
 fn open(path: &Path, source: &Path, reports_dir: &Path, engine: Option<&str>) -> Result<Opened, String> {
     if path.is_file() {
         return match analysis::language_without_atom(path, source) {
-            Some(language) => analysis::load_or_run(&language, path, reports_dir).map(Opened::Report),
+            Some(language) => {
+                eprintln!("[scan] Analyzing {} with blint...", path.display());
+                crate::blint::runner::run_blint(path, reports_dir, false)?;
+                analysis::load_or_run(&language, path, reports_dir).map(Opened::Report)
+            }
             None => open_atom(path, source, engine).map(Opened::Atom),
         };
     }

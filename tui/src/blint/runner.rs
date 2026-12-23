@@ -61,7 +61,8 @@ pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<
     }
     let status = Command::new(&blint_bin)
         .args(&scan_args)
-        .stdout(std::process::Stdio::inherit())
+        // Stdout belongs to the JSON document of a run.
+        .stdout(std::io::stderr())
         .stderr(std::process::Stdio::inherit())
         .status()
         .map_err(|e| format!("failed to execute blint scan: {e}"))?;
