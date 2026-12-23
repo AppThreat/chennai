@@ -17,7 +17,7 @@ use super::roles::{self, OrchestrateManifest};
 use super::tools::{self, spawn_subagent_tool};
 use super::transcript::Transcript;
 use super::{
-    dispatch_tool, filter_tools, friendly_provider_error, resolve_turn_budget, AgentCtx,
+    dispatch_tool, filter_tools, friendly_provider_error, print_text, resolve_turn_budget, AgentCtx,
     ToolExecResult, TokenLedgerSink,
 };
 use serde_json::Value;
@@ -102,6 +102,20 @@ pub struct SubAgentResult {
     pub elapsed: std::time::Duration,
 }
 
+/// The session's tools that an allowlist names. Roles name atom tools, so without an atom a
+/// list that names any also gets the tools of the loaded analysis backend.
+fn scoped_tools(ctx: &AgentCtx, allowed: Option<&[String]>) -> Vec<Value> {
+    let mut defs = filter_tools(tools::session_tool_definitions(ctx), allowed);
+    let wants_analysis = allowed.is_some_and(|a| a.iter().any(|n| n.starts_with("atom_")));
+    if wants_analysis
+        && ctx.engine.is_none()
+        && let Some(backend) = &ctx.backend
+    {
+        defs.extend(backend.tool_definitions());
+    }
+    defs
+}
+
 /// Run a single sub-agent to completion. The sub-agent shares the same `findings`,
 /// `process_note`, and `token_ledger` from `ctx` but uses its own fresh `Transcript`
 /// and scoped toolset.
@@ -156,8 +170,7 @@ pub fn run_subagent(
     transcript.push_user(&user_msg);
 
     // Build toolset scoped to the role's allowlist.
-    let base_tools = tools::all_tool_definitions();
-    let tool_defs = filter_tools(base_tools, role_def.tools.as_deref());
+    let tool_defs = scoped_tools(ctx, role_def.tools.as_deref());
 
     let effort: &str = role_def.effort.as_deref().unwrap_or(&ctx.effort);
     let cancel: &AtomicBool = &ctx.cancel;
@@ -297,8 +310,7 @@ fn record_orchestrator_segment(ctx: &AgentCtx, run_start: Instant, label: &str) 
 }
 
 /// Build the orchestrator's tool definitions: scoped set plus spawn_subagent.
-fn orchestrator_tool_definitions() -> Vec<Value> {
-    let all = tools::all_tool_definitions();
+fn orchestrator_tool_definitions(ctx: &AgentCtx) -> Vec<Value> {
     // Tools the orchestrator is allowed to use directly.
     let allowed = [
         "atom_summary",
@@ -311,16 +323,9 @@ fn orchestrator_tool_definitions() -> Vec<Value> {
         "git_diff",
         "git_log",
         "git_show",
-    ];
-    let mut defs: Vec<Value> = all
-        .into_iter()
-        .filter(|d| {
-            d.get("name")
-                .and_then(Value::as_str)
-                .map(|n| allowed.contains(&n))
-                .unwrap_or(false)
-        })
-        .collect();
+    ]
+    .map(String::from);
+    let mut defs = scoped_tools(ctx, Some(&allowed));
     // Inject spawn_subagent (not in the standard sets).
     defs.push(spawn_subagent_tool());
     defs
@@ -332,16 +337,13 @@ fn orchestrator_tool_definitions() -> Vec<Value> {
 
 struct OrchestratorHeadlessSink {
     ledger: Arc<Mutex<TokenLedger>>,
+    text_to_stderr: bool,
 }
 
 impl EventSink for OrchestratorHeadlessSink {
     fn emit(&mut self, event: AgentEvent) {
         match &event {
-            AgentEvent::TextDelta(t) => {
-                print!("{}", t);
-                use std::io::Write;
-                std::io::stdout().flush().ok();
-            }
+            AgentEvent::TextDelta(t) => print_text(t, self.text_to_stderr),
             AgentEvent::ThinkingDelta(t) => {
                 eprint!("[thinking: {}]", t);
             }
@@ -376,6 +378,7 @@ pub fn run_orchestrator(
     ctx: &AgentCtx,
     input: &str,
     reports_dir: Option<&Path>,
+    json: bool,
 ) -> Result<String, Box<dyn std::error::Error>> {
     // Load persisted Process Note so interrupted runs resume with working memory.
     {
@@ -398,12 +401,13 @@ pub fn run_orchestrator(
     };
     let system_prompt = build_orchestrator_prompt(&base, &manifest, &discovered_names);
 
-    let tool_defs = orchestrator_tool_definitions();
+    let tool_defs = orchestrator_tool_definitions(ctx);
     let mut transcript = Transcript::new();
     transcript.push_user(input);
     let mut final_text = String::new();
     let mut sink = OrchestratorHeadlessSink {
         ledger: ctx.token_ledger.clone(),
+        text_to_stderr: json,
     };
     let cancel: &AtomicBool = &ctx.cancel;
     let mut subagent_count = 0;
@@ -524,7 +528,7 @@ pub fn finalize_run(
 }
 
 /// Like [`finalize_run`] but exposes the `include_low_value` toggle that
-/// controls whether low-confidence/unreachable findings appear in report.md.
+/// controls whether findings that are not asserted appear in report.md.
 /// `report.json` always includes ALL findings regardless.
 pub fn finalize_run_with_options(
     ctx: &AgentCtx,
@@ -534,7 +538,7 @@ pub fn finalize_run_with_options(
     include_low_value: bool,
 ) {
     // --- Write reports ---
-    let (total, confirmed) = {
+    let (total, confirmed, hidden) = {
         let findings = ctx.findings.lock().unwrap();
         let t = findings.findings.len();
         let c = findings.confirmed_count();
@@ -550,7 +554,7 @@ pub fn finalize_run_with_options(
                 let _ = std::fs::write(dir.join("report.json"), &json_str);
             }
         }
-        (t, c)
+        (t, c, findings.hidden_summary())
     }; // findings lock released here
 
     // --- Persist Process Note ---
@@ -568,11 +572,17 @@ pub fn finalize_run_with_options(
     // --- Print ledger summary ---
     {
         let ledger = ctx.token_ledger.lock().unwrap();
+        let hidden = if hidden.is_empty() {
+            String::new()
+        } else {
+            format!(", not asserted: {hidden}")
+        };
         eprintln!(
-            "\n[{} | {} findings: {} confirmed]",
+            "\n[{} | {} findings: {} confirmed{}]",
             ledger.summary(),
             total,
-            confirmed
+            confirmed,
+            hidden
         );
     } // ledger lock released here
 
@@ -626,7 +636,7 @@ pub fn run_orchestrator_async(
     };
     let system_prompt = build_orchestrator_prompt(&base, &manifest, &discovered_names);
 
-    let tool_defs = orchestrator_tool_definitions();
+    let tool_defs = orchestrator_tool_definitions(ctx);
     let mut transcript = Transcript::with_initial(history);
     transcript.push_user(user_input);
     let mut final_text = String::new();
@@ -1450,7 +1460,7 @@ mod tests {
         // Must return (not hang): the post-run ledger summary and the profile
         // finalizer both touch the token ledger, so a held lock would deadlock here.
         // Returning at all is the assertion (a held ledger lock would deadlock here).
-        run_orchestrator(&ctx, "Audit", None).expect("headless run should succeed");
+        run_orchestrator(&ctx, "Audit", None, false).expect("headless run should succeed");
 
         let profile_path = dir.path().join(".chen").join("agent-state").join("profile.json");
         assert!(profile_path.exists(), "profile.json should be written on the headless path");

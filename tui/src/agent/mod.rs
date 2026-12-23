@@ -9,10 +9,13 @@
 
 pub mod anthropic;
 pub mod cwe;
+pub mod fingerprint;
 pub mod debug_log;
 pub mod openai;
 pub mod process_note;
 pub mod proof;
+pub mod report;
+pub mod submit;
 pub mod provider;
 pub mod render;
 pub mod shell;
@@ -28,7 +31,7 @@ pub use debug_log::DebugLogger;
 use crate::config::{Config, ProviderKind};
 use crate::engine::Engine;
 use crate::shared::backend::Backend;
-use finding::{Finding, FindingSet, RunProfile, TokenLedger};
+use finding::{FindingSet, RunProfile, TokenLedger};
 use process_note::ProcessNote;
 use provider::{
     AgentEvent, ChannelSink, ContentBlock, EventSink, LlmProvider, ProviderError, TurnRequest,
@@ -538,7 +541,9 @@ bounds + dedups the result automatically. Reserve atom_dsl_eval for traversals t
    the source text supports, and mark every finding LOW confidence.
 6. For each security finding give: file:line, the concrete tainted path (when available),
    sanitizer check, and a confidence grounded in the tool evidence. Refuse to report what
-   you could not trace.
+   you could not trace. Record each finding with report_finding, giving the expression that
+   traces it as `proof_expr`; it is proven only when a returned path starts at your source and
+   ends at your sink.
 7. When available, use the CycloneDX SBOM (Software Bill of Materials) above to understand
    third-party dependencies, their licenses, and known vulnerabilities. Cross-reference
    dependency data with data-flow findings to identify vulnerable packages that are
@@ -670,13 +675,7 @@ pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) ->
         }
         "atom_detail" => engine_request(env, call_id, "detail", input),
         "atom_algorithms" => engine_request(env, call_id, "algo", input),
-        "report_finding" => {
-            if env.engine.is_none() {
-                ToolExecResult { call_id: call_id.into(), content: "engine not available for proof re-execution".into(), is_error: true }
-            } else {
-                report_finding_dispatch(env, call_id, input)
-            }
-        }
+        "report_finding" => submit::report_finding(env, call_id, input),
         // Backend-specific tool dispatch: tools named <backend>_<command>
         _ if name.starts_with("rusi_") => backend_dispatch(env, call_id, name.strip_prefix("rusi_").unwrap(), input),
         _ if name.starts_with("golem_") => backend_dispatch(env, call_id, name.strip_prefix("golem_").unwrap(), input),
@@ -1193,143 +1192,6 @@ fn floor_char_boundary(s: &str, max: usize) -> usize {
     idx
 }
 
-// ---------------------------------------------------------------------------
-// report_finding dispatch
-// ---------------------------------------------------------------------------
-
-/// Dispatch a `report_finding` tool call.
-///
-/// 1. Parses the finding from the model's input (title, severity, confidence,
-///    source, sink, proof_expr, remediation).
-/// 2. When `proof_expr` is non-empty and an engine is available, re-runs the
-///    expression deterministically via the `flows` verb. If the engine returns
-///    ≥1 path the proof is `verified`; if 0 paths or an error, confidence is
-///    demoted to `Low` and a warning note is appended.
-/// 3. Accumulates the finding on the shared `FindingSet` via `env.findings`.
-/// 4. Returns a short confirmation string to the model.
-fn report_finding_dispatch(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecResult {
-    let findings_arc = match env.findings {
-        Some(f) => f,
-        None => return ToolExecResult {
-            call_id: call_id.into(),
-            content: "findings accumulator not available".into(),
-            is_error: true,
-        },
-    };
-
-    let title = input.get("title").and_then(Value::as_str).unwrap_or("Untitled Finding");
-    let severity = finding::parse_severity(input.get("severity").and_then(Value::as_str).unwrap_or("Medium"));
-    let cwe = input.get("cwe").and_then(Value::as_str).map(String::from);
-    let mut confidence = finding::parse_confidence(input.get("confidence").and_then(Value::as_str).unwrap_or("Low"));
-    let remediation = input.get("remediation").and_then(Value::as_str).map(String::from);
-    let grounded_by = input.get("grounded_by").and_then(Value::as_str).map(String::from);
-    // Accept sanitizers_checked as either a JSON array of strings or a single
-    // comma/semicolon-separated string (the schema advertises a string).
-    let sanitizers_checked: Vec<String> = match input.get("sanitizers_checked") {
-        Some(Value::Array(arr)) => arr.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
-        Some(Value::String(s)) => s.split([',', ';'])
-            .map(|p| p.trim().to_string())
-            .filter(|p| !p.is_empty())
-            .collect(),
-        _ => Vec::new(),
-    };
-    let proof_expr = input.get("proof_expr").and_then(Value::as_str).unwrap_or("");
-
-    let source = match finding::parse_location(input.get("source")) {
-        Ok(s) => s,
-        Err(e) => return ToolExecResult { call_id: call_id.into(), content: format!("bad source: {e}"), is_error: true },
-    };
-    let sink = match finding::parse_location(input.get("sink")) {
-        Ok(s) => s,
-        Err(e) => return ToolExecResult { call_id: call_id.into(), content: format!("bad sink: {e}"), is_error: true },
-    };
-
-    // ID generated deterministically so repeated submissions collide at dedupe.
-    let id = finding::finding_id(title, &source, &sink);
-
-    // --- Proof re-execution (deterministic) ---
-    let (verified, path_count, demoted) = {
-        // Check cache first (holding the lock briefly).
-        let fs = findings_arc.lock().unwrap();
-        if let Some(&cached) = fs.proof_cache.get(proof_expr) {
-            if cached {
-                (true, 1, false)
-            } else {
-                (false, 0, true)
-            }
-        } else {
-            drop(fs); // release lock before potentially-slow engine call
-
-            let engine = env.engine.filter(|_| !proof_expr.is_empty());
-            if let Some(engine) = engine {
-                let mut eng = engine.lock().unwrap();
-                let engine_result = eng.request::<Value>("flows", json!({"expr": proof_expr, "limit": 5}));
-                match engine_result {
-                    Ok(data) => {
-                        let count = finding::count_flow_paths(&data);
-                        let reachable = count > 0;
-                        // Cache for subsequent calls.
-                        let mut fs = findings_arc.lock().unwrap();
-                        fs.proof_cache.insert(proof_expr.to_string(), reachable);
-                        if reachable {
-                            (true, count, false)
-                        } else {
-                            (false, 0, true)
-                        }
-                    }
-                    Err(_) => {
-                        let mut fs = findings_arc.lock().unwrap();
-                        fs.proof_cache.insert(proof_expr.to_string(), false);
-                        (false, 0, true)
-                    }
-                }
-            } else {
-                // No proof expression, or no engine available → cannot verify, so demote.
-                (false, 0, true)
-            }
-        }
-    };
-
-    if demoted {
-        confidence = finding::Confidence::Low;
-    }
-
-    let finding = Finding {
-        id: id.clone(),
-        title: title.to_string(),
-        severity,
-        cwe,
-        confidence: confidence.clone(),
-        source,
-        sink,
-        proof: finding::Proof {
-            expr: proof_expr.to_string(),
-            path_count,
-            verified,
-        },
-        reachable: verified,
-        sanitizers_checked,
-        grounded_by,
-        remediation,
-    };
-
-    // Accumulate.
-    {
-        let mut fs = findings_arc.lock().unwrap();
-        fs.add(finding);
-    }
-
-    let verified_str = if verified { "verified" } else { "unverified" };
-    let mut content = format!("Finding {id} submitted ({confidence:?}, {verified_str})");
-    if demoted && !proof_expr.is_empty() {
-        content.push_str(
-            "; proof did not resolve — reported as LOW / not-exploitable; \
-             do not claim a taint path the engine won't reproduce.",
-        );
-    }
-    ToolExecResult { call_id: call_id.into(), content, is_error: false }
-}
-
 /// Dispatch a `process_note` tool call.
 fn process_note_dispatch(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecResult {
     let note_arc = match env.process_note {
@@ -1465,15 +1327,7 @@ pub fn run_agent(
     let mut transcript = Transcript::with_initial(history);
     transcript.push_user(user_input);
 
-    // Select the appropriate tool definitions based on the analysis mode.
-    let base_tools = match (ctx.engine.is_some(), ctx.backend.as_ref()) {
-        // Atom + backend (e.g. APK/JAR with both atom and blint): atom-primary, both toolsets.
-        (true, Some(backend)) => tools::atom_plus_backend_tool_definitions(backend),
-        (false, Some(backend)) => tools::backend_tool_definitions(backend),
-        (true, None) => tools::all_tool_definitions(),
-        (false, None) => tools::non_atom_tool_definitions(),
-    };
-    let tool_defs = filter_tools(base_tools, ctx.allowed_tools.as_deref());
+    let tool_defs = filter_tools(tools::session_tool_definitions(ctx), ctx.allowed_tools.as_deref());
 
     loop {
         if ctx.cancel.load(Ordering::Relaxed) {
@@ -1593,17 +1447,26 @@ authorized review of your own code.".into(),
 // Headless mode (for --ask)
 // ---------------------------------------------------------------------------
 
+/// Stream the model's text of a headless run.
+fn print_text(text: &str, to_stderr: bool) {
+    use std::io::Write;
+    if to_stderr {
+        eprint!("{text}");
+    } else {
+        print!("{text}");
+        std::io::stdout().flush().ok();
+    }
+}
+
 struct HeadlessSink {
     ledger: Arc<Mutex<TokenLedger>>,
+    /// Stdout carries only the JSON document of `--json`, so the model's text goes to stderr.
+    text_to_stderr: bool,
 }
 impl EventSink for HeadlessSink {
     fn emit(&mut self, event: AgentEvent) {
         match &event {
-            AgentEvent::TextDelta(t) => {
-                print!("{}", t);
-                use std::io::Write;
-                std::io::stdout().flush().ok();
-            }
+            AgentEvent::TextDelta(t) => print_text(t, self.text_to_stderr),
             AgentEvent::ThinkingDelta(t) => {
                 eprint!("[thinking: {}]", t);
             }
@@ -1625,9 +1488,14 @@ impl EventSink for HeadlessSink {
     }
 }
 
-pub fn run_headless(ctx: &AgentCtx, input: &str, reports_dir: Option<&Path>) -> Result<String, Box<dyn std::error::Error>> {
+pub fn run_headless(
+    ctx: &AgentCtx,
+    input: &str,
+    reports_dir: Option<&Path>,
+    json: bool,
+) -> Result<String, Box<dyn std::error::Error>> {
     if ctx.orchestrate {
-        return orchestrator::run_orchestrator(ctx, input, reports_dir);
+        return orchestrator::run_orchestrator(ctx, input, reports_dir, json);
     }
 
     // Load persisted Process Note so interrupted runs resume with working memory.
@@ -1640,18 +1508,11 @@ pub fn run_headless(ctx: &AgentCtx, input: &str, reports_dir: Option<&Path>) -> 
         }
     }
 
-    let base_tools = match (ctx.engine.is_some(), ctx.backend.as_ref()) {
-        // Atom + backend (e.g. APK/JAR with both atom and blint): atom-primary, both toolsets.
-        (true, Some(backend)) => tools::atom_plus_backend_tool_definitions(backend),
-        (false, Some(backend)) => tools::backend_tool_definitions(backend),
-        (true, None) => tools::all_tool_definitions(),
-        (false, None) => tools::non_atom_tool_definitions(),
-    };
-    let tool_defs = filter_tools(base_tools, ctx.allowed_tools.as_deref());
+    let tool_defs = filter_tools(tools::session_tool_definitions(ctx), ctx.allowed_tools.as_deref());
     let mut transcript = Transcript::new();
     transcript.push_user(input);
     let mut final_text = String::new();
-    let mut sink = HeadlessSink { ledger: ctx.token_ledger.clone() };
+    let mut sink = HeadlessSink { ledger: ctx.token_ledger.clone(), text_to_stderr: json };
     let cancel: &AtomicBool = &ctx.cancel;
     let run_start = std::time::Instant::now();
 
@@ -2236,136 +2097,6 @@ mod tests {
         assert!(out.contains("TRUNCATED"));
         // Valid UTF-8 by construction (String), and no char was split.
         assert!(out.starts_with("café"));
-    }
-
-    // -----------------------------------------------------------------------
-    // report_finding dispatch tests
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn report_finding_without_engine_returns_error() {
-        let findings = Arc::new(Mutex::new(FindingSet::new()));
-        let env = ToolEnv {
-            engine: None,
-            backend: None,
-            source_root: None,
-            debug_logger: None,
-            findings: Some(&findings),
-            process_note: None,
-        };
-        let input = json!({
-            "title": "Test",
-            "severity": "High",
-            "confidence": "Confirmed",
-            "source": {"file": "a.py", "line": 1},
-            "sink": {"file": "b.py", "line": 10},
-            "proof_expr": "some.flow()",
-        });
-        let result = dispatch_tool(&env, "id1", "report_finding", &input);
-        assert!(result.is_error);
-        assert!(result.content.contains("engine not available"));
-    }
-
-    #[test]
-    fn report_finding_empty_proof_demotes_to_low() {
-        let findings = Arc::new(Mutex::new(FindingSet::new()));
-        let env = ToolEnv {
-            engine: None,
-            backend: None,
-            source_root: None,
-            debug_logger: None,
-            findings: Some(&findings),
-            process_note: None,
-        };
-        let input = json!({
-            "title": "Empty proof test",
-            "severity": "Critical",
-            "confidence": "Confirmed",
-            "source": {"file": "in.py", "line": 1, "tag": "cli-source"},
-            "sink": {"file": "out.py", "line": 42},
-            "proof_expr": "",
-        });
-        let result = report_finding_dispatch(&env, "id1", &input);
-        assert!(!result.is_error, "{}", result.content);
-        assert!(result.content.contains("unverified"));
-        let fs = findings.lock().unwrap();
-        assert_eq!(fs.findings.len(), 1);
-        assert_eq!(fs.findings[0].confidence, finding::Confidence::Low);
-        assert!(!fs.findings[0].proof.verified);
-        assert_eq!(fs.findings[0].proof.path_count, 0);
-    }
-
-    #[test]
-    fn report_finding_accumulates_and_dedupes() {
-        let findings = Arc::new(Mutex::new(FindingSet::new()));
-        let env = ToolEnv {
-            engine: None,
-            backend: None,
-            source_root: None,
-            debug_logger: None,
-            findings: Some(&findings),
-            process_note: None,
-        };
-
-        // Submit two findings with same (source.tag, sink.file, sink.line).
-        let input1 = json!({
-            "title": "Duplicate A",
-            "severity": "High",
-            "confidence": "Plausible",
-            "source": {"file": "a.py", "line": 1, "tag": "cli"},
-            "sink": {"file": "b.py", "line": 10},
-            "proof_expr": "",
-        });
-        let input2 = json!({
-            "title": "Duplicate B (better)",
-            "severity": "Critical",
-            "confidence": "Confirmed",
-            "source": {"file": "a.py", "line": 1, "tag": "cli"},
-            "sink": {"file": "b.py", "line": 10},
-            "proof_expr": "",
-        });
-        report_finding_dispatch(&env, "id1", &input1);
-        report_finding_dispatch(&env, "id2", &input2);
-
-        let fs = findings.lock().unwrap();
-        // Dedupe collapsed to 1 — the higher severity+confidence should win.
-        assert_eq!(fs.findings.len(), 1);
-        assert_eq!(fs.findings[0].title, "Duplicate B (better)");
-        assert_eq!(fs.findings[0].severity, finding::Severity::Critical);
-    }
-
-    #[test]
-    fn report_finding_proof_cache_hits_without_engine() {
-        let findings = Arc::new(Mutex::new(FindingSet::new()));
-        // Pre-cache an expression as reachable.
-        {
-            let mut fs = findings.lock().unwrap();
-            fs.proof_cache.insert("already.proven.flow()".into(), true);
-        }
-        let env = ToolEnv {
-            engine: None,
-            backend: None,
-            source_root: None,
-            debug_logger: None,
-            findings: Some(&findings),
-            process_note: None,
-        };
-        let input = json!({
-            "title": "Cached reachable",
-            "severity": "High",
-            "confidence": "Confirmed",
-            "source": {"file": "a.py", "line": 1},
-            "sink": {"file": "b.py", "line": 10},
-            "proof_expr": "already.proven.flow()",
-        });
-        let result = report_finding_dispatch(&env, "id1", &input);
-        assert!(!result.is_error);
-        // Cached as reachable → verified, confidence kept.
-        assert!(result.content.contains("verified"));
-        let fs = findings.lock().unwrap();
-        assert_eq!(fs.findings.len(), 1);
-        assert!(fs.findings[0].proof.verified);
-        assert_eq!(fs.findings[0].confidence, finding::Confidence::Confirmed);
     }
 
     // -----------------------------------------------------------------------

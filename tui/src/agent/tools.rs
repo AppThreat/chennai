@@ -5,6 +5,18 @@
 
 use serde_json::{json, Value};
 
+/// The tools a session offers: atom's when an atom is open, the loaded backend's, and the shared
+/// ones.
+pub fn session_tool_definitions(ctx: &crate::agent::AgentCtx) -> Vec<Value> {
+    match (ctx.engine.is_some(), ctx.backend.as_ref()) {
+        // Atom + backend (e.g. APK/JAR with both atom and blint): atom-primary, both toolsets.
+        (true, Some(backend)) => atom_plus_backend_tool_definitions(backend),
+        (false, Some(backend)) => backend_tool_definitions(backend),
+        (true, None) => all_tool_definitions(),
+        (false, None) => non_atom_tool_definitions(),
+    }
+}
+
 /// Return the tool definitions for a given backend (shell + backend-specific).
 #[allow(clippy::borrowed_box)]
 pub fn backend_tool_definitions(backend: &Box<dyn crate::shared::backend::Backend>) -> Vec<Value> {
@@ -64,6 +76,7 @@ pub fn all_tool_definitions() -> Vec<Value> {
 pub fn non_atom_tool_definitions() -> Vec<Value> {
     vec![
         project_memory(),
+        report_finding_tool(),
         process_note_tool(),
         bom_query(),
         ripgrep_tool(),
@@ -717,23 +730,21 @@ Fields:\n\
     })
 }
 
-/// Tool for submitting a structured security finding with deterministic proof
-/// re-execution. The model provides the finding details and a chen DSL expression
-/// that proves reachability; the tool re-runs the expression via the engine,
-/// stamps `verified`/`unverified`, demotes confidence when the proof fails, and
-/// accumulates the finding for final reporting.
+/// Tool for submitting a structured security finding. An analyzer checks that the proof
+/// connects the claimed source to the claimed sink; see [`crate::agent::submit`].
 fn report_finding_tool() -> Value {
     json!({
         "name": "report_finding",
-        "description": "Submit a structured security finding with deterministic proof re-execution. \
-Provide the finding details (title, severity, confidence, cwe, source, sink) and a chen DSL \
-expression (proof_expr) that PROVES reachability — typically the expression you would pass to \
-atom_reaches or atom_flows. The tool RE-RUNS the expression against the engine: if ≥1 flow path \
-resolves, the finding is marked verified and keeps its confidence; if 0 paths resolve (or the \
-engine errors), confidence is demoted to LOW with a warning note to not claim an unproven taint \
-path. Use this to conclude a finding chain: after atom_callsites + atom_reaches prove a real \
-source→sink path, call report_finding to record it. Do NOT report a finding as HIGH/Confirmed \
-unless the proof re-executed successfully.",
+        "description": "Record a security finding and have it checked. Give the title, severity, confidence, \
+CWE, source and sink, and what proves them: `proof_expr`, a chen data-flow expression, when an atom \
+is open (the expression you would give atom_reaches or atom_flows), or `proof_ref`, the slice or \
+evidence id another analyzer reported. The result is one of: proven (a path starts at your source \
+and ends at your sink, within two lines; your confidence stands), mismatch (paths came back, none of \
+them this one), refuted (the analyzer found nothing), error (the analyzer failed; nothing is known \
+and you may retry), or not assessed (nothing could check it, or there were too many paths to search). \
+Mismatch and refuted findings are recorded as Low and left out of the report. Error and not assessed \
+findings are at most Plausible, and neither means the path is unreachable. Use full file paths and \
+line numbers: a path that only starts or ends somewhere nearby does not count.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -748,18 +759,18 @@ unless the proof re-executed successfully.",
                 },
                 "cwe": {
                     "type": "string",
-                    "description": "Optional CWE identifier, e.g. 'CWE-78'"
+                    "description": "CWE identifier, e.g. 'CWE-78'. Give one whenever it applies; it tells findings on one line apart."
                 },
                 "confidence": {
                     "type": "string",
-                    "description": "Your confidence BEFORE re-execution: Confirmed | Plausible | Low. The tool may demote to Low if proof fails.",
+                    "description": "Your confidence before the check: Confirmed | Plausible | Low. The check may lower it.",
                     "enum": ["Confirmed", "Plausible", "Low"]
                 },
                 "source": {
                     "type": "object",
-                    "description": "The untrusted-input / source location",
+                    "description": "Where the untrusted input enters",
                     "properties": {
-                        "file": { "type": "string" },
+                        "file": { "type": "string", "description": "Path relative to the source root" },
                         "line": { "type": "integer" },
                         "tag": { "type": "string" }
                     },
@@ -767,9 +778,9 @@ unless the proof re-executed successfully.",
                 },
                 "sink": {
                     "type": "object",
-                    "description": "The vulnerable sink location",
+                    "description": "The vulnerable sink",
                     "properties": {
-                        "file": { "type": "string" },
+                        "file": { "type": "string", "description": "Path relative to the source root" },
                         "line": { "type": "integer" },
                         "tag": { "type": "string" }
                     },
@@ -777,7 +788,11 @@ unless the proof re-executed successfully.",
                 },
                 "proof_expr": {
                     "type": "string",
-                    "description": "The chen DSL expression that proves reachability, e.g. 'atom.call.name(\"system\").reachableByFlows(...)'. The tool re-runs this against the engine. If empty, confidence is demoted to LOW."
+                    "description": "A chen data-flow expression, e.g. 'atom.call.name(\"system\").reachableByFlows(...)'. Run against the open atom."
+                },
+                "proof_ref": {
+                    "type": "string",
+                    "description": "The slice or evidence id from another analyzer's report that supports the finding. Leave out to have that analyzer search its report for the claim."
                 },
                 "sanitizers_checked": {
                     "type": "string",

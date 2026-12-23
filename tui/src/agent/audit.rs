@@ -10,7 +10,7 @@
 //!
 //!   recon → sink-hunter → taint-prover → auth-boundary → supply-chain → reporter
 
-use super::finding::{ProfileSegment, RunProfile};
+use super::finding::ProfileSegment;
 use super::orchestrator::{finalize_run_with_options, run_subagent};
 use super::process_note::ProcessNote;
 use super::roles::{discover_roles, is_valid_role_name, resolve_role};
@@ -57,9 +57,6 @@ pub struct AuditOutcome {
     pub total_findings: usize,
     /// Number of confirmed findings after the run.
     pub confirmed_findings: usize,
-    /// The run profile with per-segment data.
-    #[serde(skip)]
-    pub profile: RunProfile,
 }
 
 /// Run the deterministic audit pipeline (strict mode): a pipeline containing an
@@ -350,38 +347,18 @@ fn run_audit_impl(
         let f = ctx.findings.lock().unwrap();
         (f.findings.len(), f.confirmed_count())
     };
-    let profile = ctx.run_profile.lock().unwrap().clone();
-
     Ok(AuditOutcome {
         pipeline: pipeline_names,
         stages,
         total_findings,
         confirmed_findings,
-        profile,
-    })
-}
-
-/// Render the `chennai.audit.v1` JSON schema for the audit outcome.
-pub fn render_audit_json(outcome: &AuditOutcome, path: Option<&str>) -> serde_json::Value {
-    serde_json::json!({
-        "schema": "chennai.audit.v1",
-        "path": path,
-        "mode": "audit",
-        "pipeline": outcome.pipeline,
-        "findings": serde_json::Value::Null, // Populated by caller from FindingSet
-        "totals": {
-            "findings": outcome.total_findings,
-            "confirmed": outcome.confirmed_findings,
-        },
-        "stages": outcome.stages,
-        "profile": outcome.profile.to_json(),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::finding::{FindingSet, TokenLedger};
+    use crate::agent::finding::{FindingSet, RunProfile, TokenLedger};
     use crate::agent::process_note::ProcessNote;
     use crate::agent::provider::{ContentBlock, LlmProvider, TurnResult};
     use std::sync::atomic::AtomicBool;
@@ -550,7 +527,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         ctx.source_root = Some(dir.path().to_str().unwrap().to_string());
 
-        let outcome = run_audit(
+        run_audit(
             &ctx,
             None,
             Some(&["recon".to_string()]),
@@ -567,7 +544,7 @@ mod tests {
             l.total_tokens()
         };
         assert_eq!(
-            outcome.profile.total_tokens(),
+            ctx.run_profile.lock().unwrap().total_tokens(),
             ledger_total,
             "profile total must reconcile with ledger total"
         );
@@ -673,41 +650,6 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Audit JSON schema v1 shape
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn audit_json_schema_v1_shape() {
-        let stages = vec![StageResult {
-            role: "recon".to_string(),
-            summary: "Found 3 entrypoints.".to_string(),
-            findings_delta: 3,
-            completed: true,
-            tokens: 160,
-            elapsed_secs: 5.0,
-        }];
-        let outcome = AuditOutcome {
-            pipeline: vec!["recon".to_string()],
-            stages: stages.clone(),
-            total_findings: 3,
-            confirmed_findings: 2,
-            profile: RunProfile::new(),
-        };
-
-        let json = render_audit_json(&outcome, Some("/path/to/project"));
-
-        // Check required top-level keys.
-        assert_eq!(json["schema"].as_str().unwrap(), "chennai.audit.v1");
-        assert_eq!(json["mode"].as_str().unwrap(), "audit");
-        assert_eq!(json["path"].as_str().unwrap(), "/path/to/project");
-        assert!(json["pipeline"].is_array());
-        assert!(json["totals"]["findings"].is_number());
-        assert!(json["totals"]["confirmed"].is_number());
-        assert!(json["stages"].is_array());
-        assert!(json["profile"].is_object());
-    }
-
-    // -----------------------------------------------------------------------
     // Resume tests
     // -----------------------------------------------------------------------
 
@@ -754,37 +696,21 @@ mod tests {
     fn resume_restores_findings() {
         let dir = tempfile::tempdir().unwrap();
         // Seed findings.json with a pre-existing finding.
-        let finding = super::super::finding::Finding {
-            id: "F-prev-01".to_string(),
-            title: "Pre-existing finding".to_string(),
-            severity: super::super::finding::Severity::High,
-            cwe: Some("CWE-78".to_string()),
-            confidence: super::super::finding::Confidence::Confirmed,
-            source: super::super::finding::Location {
-                file: "src/cmd.rs".to_string(),
-                line: Some(10),
-                tag: Some("cli".to_string()),
-            },
-            sink: super::super::finding::Location {
-                file: "src/exec.rs".to_string(),
-                line: Some(20),
-                tag: None,
-            },
-            proof: super::super::finding::Proof {
-                expr: "test".to_string(),
-                path_count: 1,
-                verified: true,
-            },
-            reachable: true,
-            sanitizers_checked: vec![],
-            grounded_by: None,
-            remediation: None,
-        };
-        let set = super::super::finding::FindingSet {
-            findings: vec![finding],
-            proof_cache: std::collections::HashMap::new(),
-        };
-        ProcessNote::save_findings(Some(dir.path().to_str().unwrap()), &set).unwrap();
+        let finding = serde_json::json!({
+            "id": "F-prev-01",
+            "title": "Pre-existing finding",
+            "severity": "High",
+            "cwe": "CWE-78",
+            "confidence": "Confirmed",
+            "source": {"file": "src/cmd.rs", "line": 10, "tag": "cli"},
+            "sink": {"file": "src/exec.rs", "line": 20, "tag": null},
+            "proof": {"expr": "test", "path_count": 1, "verified": true},
+            "reachable": true,
+            "remediation": null,
+        });
+        let state = dir.path().join(".chen").join("agent-state");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("findings.json"), serde_json::json!([finding]).to_string()).unwrap();
 
         // Seed audit-progress with ALL stages completed.
         let mut progress = super::super::finding::AuditProgress::new();
@@ -809,10 +735,10 @@ mod tests {
         )
         .expect("resume with all stages complete should succeed");
 
-        // All stages should be skipped, but the outcome should reflect the
-        // restored finding.
+        // All stages are skipped, but the outcome reflects the restored finding. A 1.x record
+        // was never checked against its claim, so it is not confirmed.
         assert_eq!(outcome.total_findings, 1, "restored findings should appear in outcome");
-        assert_eq!(outcome.confirmed_findings, 1);
+        assert_eq!(outcome.confirmed_findings, 0);
     }
 
     #[test]

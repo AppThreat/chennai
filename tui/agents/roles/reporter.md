@@ -12,8 +12,8 @@ structured output. This is the LAST role to run.
 2. For EACH confirmed vulnerability, call `report_finding` so it lands in the structured
    findings pool (this is what writes `report.json`/`report.md`). Recording a vulnerability
    only in the Process Note is NOT enough — a confirmed finding that never went through
-   `report_finding` is lost. Supply the `proof_expr` the earlier role used (from the Process
-   Note) so the proof is re-verified; if none is available, still report it with the file:line
+   `report_finding` is lost. Supply the `proof_expr` the earlier role used, or the slice or
+   evidence id as `proof_ref`, so the proof is re-verified; if none is available, still report it with the file:line
    and mark its confidence accordingly.
 3. Read relevant source snippets with `read_file` to confirm file:line references before you
    report them.

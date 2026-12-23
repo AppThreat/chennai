@@ -14,7 +14,7 @@ const MAX_OUTPUT_BYTES: usize = 32 * 1024; // 32 KiB per tool call
 const TOOL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Canonicalise `path` relative to `root` and verify it stays within `root`.
-fn confine_path(root: &Path, path_str: &str) -> Result<PathBuf, String> {
+pub(crate) fn confine_path(root: &Path, path_str: &str) -> Result<PathBuf, String> {
     let root_canon = root.canonicalize().map_err(|e| format!("cannot resolve root: {e}"))?;
     let joined = root_canon.join(path_str);
     let canon = joined.canonicalize().map_err(|e| format!("path does not exist or is inaccessible: {e}"))?;

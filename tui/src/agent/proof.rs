@@ -37,6 +37,19 @@ pub enum ProofKind {
     Evidence,
 }
 
+impl ProofState {
+    /// The state as reports say it. Only `Refuted` says that no path was found.
+    pub fn words(self) -> &'static str {
+        match self {
+            ProofState::Proven => "proven",
+            ProofState::Refuted => "refuted (no path found)",
+            ProofState::Mismatch => "mismatch (what was found does not match the claim)",
+            ProofState::Error => "error (the analyzer failed, nothing is known)",
+            ProofState::NotAssessed => "not assessed (the claim was not checked)",
+        }
+    }
+}
+
 /// The analyzer behind a proof.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Analyzer {

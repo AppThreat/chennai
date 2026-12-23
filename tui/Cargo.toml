@@ -26,6 +26,8 @@ ureq = "3"
 toml = "1"
 serde_norway = "0.9"
 chrono = "0.4"
+sha2 = "0.11"
 
 [dev-dependencies]
+jsonschema = { version = "0.67", default-features = false }
 tempfile = "3"

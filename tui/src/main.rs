@@ -13,7 +13,7 @@ mod rusi;
 mod shared;
 mod ui;
 
-use agent::{finding::FindingSet, finding::RunProfile, finding::TokenLedger, process_note::ProcessNote, AgentCtx, DebugLogger};
+use agent::{report::SchemaVersion, finding::FindingSet, finding::RunProfile, finding::TokenLedger, process_note::ProcessNote, AgentCtx, DebugLogger};
 use app::{App, BgStatus, BgTaskInfo, InitPhase, Panel};
 use bom::{find_existing_boms, BomStore};
 use config::Config;
@@ -105,10 +105,13 @@ struct Args {
     /// the orchestrator but sub-agents are still spawned (default 256,000).
     #[arg(long)]
     token_budget: Option<u64>,
-    /// Emit structured JSON on stdout (schema: chennai.audit.v1).
+    /// Emit structured JSON on stdout (schema: chennai.audit.v2, see --schema).
     /// Applies to --ask (headless) and --orchestrate (headless) modes.
     #[arg(long, default_value_t = false)]
     json: bool,
+    /// Shape of the --json document: v2, or v1 for consumers of the old shape.
+    #[arg(long, value_enum, default_value_t = SchemaVersion::V2)]
+    schema: SchemaVersion,
     /// Subcommand to run instead of launching the TUI.
     #[command(subcommand)]
     command: Option<CliCommand>,
@@ -191,9 +194,12 @@ enum CliCommand {
         /// Omit the thinking block from the LLM request body.
         #[arg(long, default_value_t = false)]
         no_thinking: bool,
-        /// Emit structured JSON on stdout (schema: chennai.audit.v1).
+        /// Emit structured JSON on stdout (schema: chennai.audit.v2, see --schema).
         #[arg(long, default_value_t = false)]
         json: bool,
+        /// Shape of the --json document: v2, or v1 for consumers of the old shape.
+        #[arg(long, value_enum, default_value_t = SchemaVersion::V2)]
+        schema: SchemaVersion,
         /// Enable debug logging of tool calls.
         #[arg(long, default_value_t = false)]
         debug: bool,
@@ -204,8 +210,8 @@ enum CliCommand {
         /// and restore prior findings/notes from .chen/agent-state/.
         #[arg(long, default_value_t = false)]
         resume: bool,
-        /// Include low-confidence and unreachable findings in the human Markdown
-        /// report. By default report.md hides these (report.json always includes all).
+        /// Include findings that are not asserted (refuted, mismatched, or unchecked with low
+        /// confidence) in the Markdown report. report.json always includes all.
         #[arg(long, default_value_t = false)]
         include_low_value: bool,
     },
@@ -287,6 +293,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     config.debug = args.debug;
     let theme = match args.theme.as_str() { "light" => Theme::light(), _ => Theme::dark() };
     let source_root = args.source.clone();
+    let json = args.json.then_some(args.schema);
 
     // Detect the language to decide the analysis mode.
     // For file targets, check if it is a binary artifact (APK, IPA, ELF, PE, etc.).
@@ -302,7 +309,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if is_non_atom {
         return run_non_atom_mode(
             path, &source_root, &source_dir, &language, &config, &theme,
-            custom_system_prompt, args.ask.clone(), args.reports_dir.clone(),
+            custom_system_prompt, args.ask.clone(), args.reports_dir.clone(), json,
         );
     }
 
@@ -338,7 +345,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 });
                 PathBuf::from(base).join(".chen").join("chennai-reports")
             });
-            return run_headless_agent(config, eng, agent_source_root, summary, question, reports_dir, args.json);
+            return run_headless_agent(config, eng, agent_source_root, summary, question, reports_dir, json, path);
         }
 
         let engine_arc = Arc::new(Mutex::new(eng));
@@ -730,6 +737,7 @@ fn run_non_atom_mode(
     custom_system_prompt: Option<String>,
     ask: Option<String>,
     reports_dir_cli: Option<PathBuf>,
+    json: Option<SchemaVersion>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let reports_dir = reports_dir_cli.unwrap_or_else(|| {
         PathBuf::from(source_dir).join(".chen").join("chennai-reports")
@@ -790,7 +798,7 @@ fn run_non_atom_mode(
         return finish_non_atom_startup(
             source_dir, source_root, language, config, theme,
             custom_system_prompt, ask, reports_dir,
-            bom_store, existing_backend,
+            bom_store, existing_backend, json,
         );
     }
 
@@ -817,7 +825,7 @@ fn run_non_atom_mode(
         return finish_non_atom_startup(
             source_dir, source_root, language, config, theme,
             custom_system_prompt, ask, reports_dir,
-            bom_store, backend,
+            bom_store, backend, json,
         );
     }
 
@@ -1026,6 +1034,7 @@ fn finish_non_atom_startup(
     reports_dir: PathBuf,
     bom_store: BomStore,
     backend: Option<BackendCtx>,
+    json: Option<SchemaVersion>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let source_root_str = source_root.clone().unwrap_or_else(|| source_dir.to_string_lossy().to_string());
     let bom_summary = if bom_store.loaded { bom_store.summary() } else { String::new() };
@@ -1063,7 +1072,7 @@ fn finish_non_atom_startup(
     };
 
     if let Some(question) = ask {
-        return run_headless_agent_non_atom(config, backend, source_root_str, system_prompt, question, reports_dir);
+        return run_headless_agent_non_atom(config, backend, source_root_str, system_prompt, question, reports_dir, json, source_dir);
     }
 
     let mut app = App::new(None, source_dir.to_string_lossy().to_string(), Summary::default(), source_root.clone());
@@ -1378,7 +1387,8 @@ No structured analysis data is available for this language. You must explore the
 - ripgrep: Search source code with regex (confined to the project root).
 - read_file: Read source files (use line ranges for precise context).
 - git_diff / git_log / git_show: Read-only git history.
-- bom_query: Query the CycloneDX SBOM for dependency information.{bom_section}
+- bom_query: Query the CycloneDX SBOM for dependency information.
+- report_finding: Record a finding with its source and sink. No analyzer can check it here, so it is recorded as not assessed.{bom_section}
 
 ## How to analyze
 1. Use ripgrep to find relevant code patterns, imports, and function definitions.
@@ -1404,6 +1414,7 @@ You are an authorized red-team review of the user's own code. Analyze it adversa
 "#)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_headless_agent(
     config: Config,
     mut engine: Engine,
@@ -1411,7 +1422,8 @@ fn run_headless_agent(
     summary: Summary,
     question: String,
     reports_dir: PathBuf,
-    json: bool,
+    json: Option<SchemaVersion>,
+    path: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !config.enabled {
         eprintln!("AI agent is not enabled. Set ANTHROPIC_API_KEY or OPENAI_API_KEY to enable.");
@@ -1448,54 +1460,32 @@ fn run_headless_agent(
         token_budget: config.token_budget,
     };
     debug_eprintln!(config.debug, "Asking: {question}");
-    let result = agent::run_headless(&ctx, &question, Some(&reports_dir))?;
+    let result = agent::run_headless(&ctx, &question, Some(&reports_dir), json.is_some())?;
 
-    // Emit chennai.audit.v1 JSON on stdout when --json is set.
-    if json {
-        let findings = ctx.findings.lock().unwrap();
-        let total = findings.findings.len();
-        let confirmed = findings.confirmed_count();
-        let profile = ctx.run_profile.lock().unwrap();
-        let mode = if config.orchestrate { "orchestrate" } else { "single" };
-        // Synthetic driver segments capture coordinator/flat-loop overhead and are
-        // not real pipeline stages, so exclude them from `pipeline` and `stages`.
-        let is_driver = |label: &str| matches!(label, "orchestrator" | "audit-driver" | "single");
-        let pipeline: Vec<String> = profile.segments.iter()
-            .filter(|s| !is_driver(&s.label))
-            .map(|s| s.label.clone())
-            .collect();
-        let json_obj = serde_json::json!({
-            "schema": "chennai.audit.v1",
-            "mode": mode,
-            "pipeline": pipeline,
-            "findings": findings.render_json(),
-            "totals": {
-                "findings": total,
-                "confirmed": confirmed,
-            },
-            "stages": profile.segments.iter()
-                .filter(|s| !is_driver(&s.label))
-                .map(|s| serde_json::json!({
-                    "role": s.label,
-                    "summary": "",
-                    "findings_delta": s.findings_delta,
-                    "completed": s.completed,
-                    "tokens": s.tokens.total_tokens(),
-                    "elapsed_secs": s.elapsed.as_secs_f64(),
-                })).collect::<Vec<_>>(),
-            "profile": profile.to_json(),
-        });
-        drop(findings);
-        let output = serde_json::to_string_pretty(&json_obj)
-            .map_err(|e| format!("serialize JSON: {e}"))?;
-        println!("{output}");
-    } else {
-        println!("\n{}", result);
-    }
+    print_headless_result(&ctx, &config, json, path, &result)
+}
+
+/// Print a headless run's answer, or with `--json` the document about it.
+fn print_headless_result(
+    ctx: &AgentCtx,
+    config: &Config,
+    json: Option<SchemaVersion>,
+    path: &Path,
+    answer: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(schema) = json else {
+        println!("\n{answer}");
+        return Ok(());
+    };
+    let mode = if config.orchestrate { "orchestrate" } else { "single" };
+    let document = agent::report::render(schema, ctx, mode, Some(&path.to_string_lossy()), None);
+    let output = serde_json::to_string_pretty(&document).map_err(|e| format!("serialize JSON: {e}"))?;
+    println!("{output}");
     Ok(())
 }
 
 /// Headless agent for non-atom modes (rusi or agent-only).
+#[allow(clippy::too_many_arguments)]
 fn run_headless_agent_non_atom(
     config: &Config,
     backend: Option<BackendCtx>,
@@ -1503,6 +1493,8 @@ fn run_headless_agent_non_atom(
     system_prompt: String,
     question: String,
     reports_dir: PathBuf,
+    json: Option<SchemaVersion>,
+    path: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !config.enabled {
         eprintln!("AI agent is not enabled. Set ANTHROPIC_API_KEY or OPENAI_API_KEY to enable.");
@@ -1532,9 +1524,8 @@ fn run_headless_agent_non_atom(
         token_budget: config.token_budget,
     };
     debug_eprintln!(config.debug, "Asking: {question}");
-    let result = agent::run_headless(&ctx, &question, Some(&reports_dir))?;
-    println!("\n{}", result);
-    Ok(())
+    let result = agent::run_headless(&ctx, &question, Some(&reports_dir), json.is_some())?;
+    print_headless_result(&ctx, config, json, path, &result)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2355,7 +2346,7 @@ fn run_audit_subcommand(
     base_url: Option<&str>,
     effort: Option<&str>,
     no_thinking: bool,
-    json: bool,
+    json: Option<SchemaVersion>,
     debug: bool,
     skip_missing_roles: bool,
     resume: bool,
@@ -2476,16 +2467,10 @@ fn run_audit_subcommand(
 
     match outcome {
         Ok(outcome) => {
-            if json {
-                // Emit chennai.audit.v1 JSON on stdout.
-                let findings = ctx.findings.lock().unwrap();
-                let mut json_obj = agent::audit::render_audit_json(
-                    &outcome,
-                    Some(&path.to_string_lossy()),
-                );
-                json_obj["findings"] = findings.render_json();
-                drop(findings); // Release before serializing (not strictly needed here but good practice).
-                let output = serde_json::to_string_pretty(&json_obj)
+            if let Some(schema) = json {
+                let path = path.to_string_lossy();
+                let document = agent::report::render(schema, &ctx, "audit", Some(&path), Some(&outcome));
+                let output = serde_json::to_string_pretty(&document)
                     .map_err(|e| format!("serialize audit JSON: {e}"))?;
                 println!("{output}");
             }
@@ -2552,6 +2537,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             effort,
             no_thinking,
             json,
+            schema,
             debug,
             skip_missing_roles,
             resume,
@@ -2571,7 +2557,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             base_url.as_deref(),
             effort.as_deref(),
             *no_thinking,
-            *json,
+            json.then_some(*schema),
             *debug,
             *skip_missing_roles,
             *resume,
