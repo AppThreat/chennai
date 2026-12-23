@@ -477,6 +477,10 @@ pub fn run_audit_with(
             eprintln!("\n[audit] Rules of {} refuted {refuted} finding(s).", model.path);
         }
     }
+    let decided = super::triage::apply_to(ctx).hidden;
+    if decided > 0 {
+        eprintln!("\n[audit] {decided} finding(s) are set aside by earlier decisions.");
+    }
     let turns = |role: &str, frontmatter: &str| {
         super::resolve_turn_budget(stage_turn_budget, role, super::parse_frontmatter(frontmatter).max_turns)
     };

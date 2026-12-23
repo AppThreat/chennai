@@ -27,6 +27,11 @@ pub fn write(path: &Path, content: &str) -> Result<(), String> {
     }
 }
 
+/// Write the seal of a file that already has `content`. Without a key there is none.
+pub fn write_seal(path: &Path, content: &str) -> std::io::Result<()> {
+    seal(path, content).map_or(Ok(()), |seal| super::report::write_file(&seal_path(path), &seal))
+}
+
 /// The content of `path`, when chennai wrote it there for this user.
 pub fn read(path: &Path) -> Option<String> {
     let content = std::fs::read_to_string(path).ok()?;

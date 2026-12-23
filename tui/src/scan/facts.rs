@@ -1,0 +1,481 @@
+//! Weaknesses that one place in the code shows, without a path that leads to it: weak cryptography,
+//! checks that are switched off, memory errors in C and missing protection of a binary.
+//!
+//! The analyzers record most of them. For the languages of atom, a [`CallRule`] names the calls and
+//! what their code has to say.
+
+use super::source::Sources;
+use super::{MAX_PLACES, is_test};
+use crate::agent::AgentCtx;
+use crate::agent::cwe::cwe_family;
+use crate::agent::finding::{Confidence, Finding, Location, Severity};
+use crate::agent::fingerprint::relative_file;
+use crate::agent::markdown::{clip, visible};
+use crate::agent::proof::{Analyzer, Proof, ProofKind, ProofState};
+use crate::bom;
+use crate::evidence::{self, Kind};
+use crate::shared::facts::{self, Fact};
+use regex::Regex;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::LazyLock;
+
+/// The most calls to read for the rules.
+const MAX_CALLS: usize = 20_000;
+/// The report of `atom memory-safety` in the reports directory.
+const MEMORY_REPORT: &str = "memory-safety.json";
+
+/// A rule about calls that are weak by what they say.
+pub struct CallRule {
+    pub id: &'static str,
+    pub cwe: &'static str,
+    pub severity: Severity,
+    pub title: &'static str,
+    /// The names of the calls.
+    pub calls: &'static [&'static str],
+    /// Patterns that must all match the statement of the call.
+    pub code: &'static [&'static str],
+    /// Patterns of which none may match it.
+    pub unless: &'static [&'static str],
+    pub remediation: &'static str,
+}
+
+pub const CALL_RULES: &[CallRule] = &[
+    CallRule {
+        id: "weak-password-hash",
+        cwe: "CWE-916",
+        severity: Severity::High,
+        title: "A password is hashed with a fast algorithm",
+        calls: &[
+            "md5", "sha1", "sha224", "sha256", "sha384", "sha512", "createHash", "update", "digest", "hash",
+            "md5Hex", "sha1Hex", "sha256Hex", "sha512Hex",
+        ],
+        code: &[r"(?i)(^|[^a-z0-9])(md5|sha[-_]?(1|224|256|384|512))", r"(?i)(passw|passphrase|\bpwd\b)"],
+        unless: &[r"(?i)bcrypt|scrypt|argon|pbkdf|hmac|pwned"],
+        remediation: "Hash passwords with Argon2id, scrypt or bcrypt and a salt for each of them.",
+    },
+    CallRule {
+        id: "weak-cipher",
+        cwe: "CWE-327",
+        severity: Severity::High,
+        title: "Data is encrypted with a broken cipher or in ECB mode",
+        calls: &["getInstance", "createCipheriv", "createCipher", "new", "ECB", "openssl_encrypt"],
+        code: &[concat!(
+            r#"(?i)Cipher\.getInstance\(\s*"(DES|RC2|RC4|ARCFOUR|Blowfish|AES"|[^"/]*/ECB)"#,
+            r#"|createCipheriv\(\s*['"](des|rc2|rc4|bf|[^'"]*-ecb)|createCipher\("#,
+            r"|\b(DES3?|ARC2|ARC4|Blowfish)\.new\(|\.MODE_ECB\b|\bmodes\.ECB\(",
+            r#"|openssl_encrypt\([^,]+,\s*['"](des|rc2|rc4|bf|[^'"]*-ecb)"#
+        )],
+        // "ECB" in the name of a transformation of RSA has no meaning.
+        unless: &[r#""RSA/"#],
+        remediation: "Use an authenticated mode such as AES-GCM with a new nonce for each message.",
+    },
+    CallRule {
+        id: "certificate-check-off",
+        cwe: "CWE-295",
+        severity: Severity::High,
+        title: "The certificate of the other side is not checked",
+        calls: &[
+            "get", "post", "put", "patch", "delete", "head", "options", "request", "stream", "Session", "Client",
+            "AsyncClient", "_create_unverified_context", "Agent", "connect", "createConnection", "curl_setopt",
+            "setHostnameVerifier", "setSSLHostnameVerifier", "setDefaultHostnameVerifier", "<init>",
+            "<operator>.new",
+        ],
+        code: &[concat!(
+            r"\bverify\s*=\s*False\b|_create_unverified_context\(|\brejectUnauthorized\s*:\s*false\b",
+            r"|CURLOPT_SSL_VERIFY(PEER|HOST)\s*,\s*(0|false)\b",
+            r"|HostnameVerifier\([^;]*(ALLOW_ALL|Noop|->\s*true)"
+        )],
+        unless: &[],
+        remediation: "Keep the check on, and add the certificate of a private authority to the trusted ones.",
+    },
+    CallRule {
+        id: "token-not-verified",
+        cwe: "CWE-347",
+        severity: Severity::High,
+        title: "A signed token is accepted without a check of its signature",
+        calls: &["decode"],
+        code: &[r#"(?i)jwt"#, r#"\bverify_signature['"]?\s*:\s*False|\bverify\s*=\s*False"#],
+        unless: &[],
+        remediation: "Verify the signature with the key of the issuer and a fixed list of algorithms.",
+    },
+    CallRule {
+        id: "predictable-secret",
+        cwe: "CWE-338",
+        severity: Severity::Medium,
+        title: "A secret is made from predictable random numbers",
+        calls: &[
+            "random", "randint", "choice", "choices", "randrange", "getrandbits", "sample", "rand", "mt_rand",
+            "uniqid",
+        ],
+        code: &[
+            r"\brandom\.|Math\.random\(|\b(mt_)?rand\(|\buniqid\(",
+            r#"(?i)(token|secret|passw(or)?d|session_?id|otp|csrf|api_?key)\w*['"\])]*\s*(:\s*\w+\s*)?=[^=]"#,
+        ],
+        unless: &[r"\bsecrets\.|SystemRandom|crypto\.|(?i)(max|num|count|next|n)_?tokens?|tokens?_?(count|index)"],
+        remediation: "Use the random numbers for cryptography: secrets, crypto.randomBytes or random_bytes.",
+    },
+    CallRule {
+        id: "debug-server",
+        cwe: "CWE-489",
+        severity: Severity::Medium,
+        title: "The web server is started with its debugger",
+        calls: &["run"],
+        code: &[r"\.run\([^#]*\bdebug\s*=\s*True\b"],
+        unless: &[],
+        remediation: "Take the debug mode from a setting that is off by default.",
+    },
+];
+
+/// What was found, with sentences on what was not.
+#[derive(Default)]
+pub struct Facts {
+    pub findings: Vec<Finding>,
+    pub left_out: Vec<String>,
+    /// Something could not be looked at.
+    pub incomplete: bool,
+}
+
+/// The words of a statement by which a digest protects something.
+fn protects(statement: &str) -> bool {
+    static WORDS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)passw|passphrase|\bpwd\b|secret|token|hmac|signature|\bsign|credential|private_?key").unwrap()
+    });
+    WORDS.is_match(statement)
+}
+
+/// The CWE of an objection to cryptography that names none.
+fn crypto_cwe(text: &str) -> &'static str {
+    let text = text.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if has(&["skip-verify", "verify-replaced", "custom-verify", "certificate verif", "trust-all", "hostname"]) {
+        "CWE-295"
+    } else if has(&["literal", "hardcoded", "hard-coded", "embedded key"]) {
+        "CWE-321"
+    } else if has(&["random", "prng", "-rng"]) {
+        "CWE-338"
+    } else if is_digest(&text) {
+        "CWE-328"
+    } else {
+        "CWE-327"
+    }
+}
+
+fn is_digest(text: &str) -> bool {
+    static DIGEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bmd[245]\b|\bsha-?1\b|digest").unwrap());
+    DIGEST.is_match(text)
+}
+
+fn severity(text: &str) -> Severity {
+    match text.to_lowercase().as_str() {
+        "critical" => Severity::Critical,
+        "high" | "error" => Severity::High,
+        "medium" | "moderate" | "warning" => Severity::Medium,
+        "low" => Severity::Low,
+        _ => Severity::Info,
+    }
+}
+
+/// The findings of one run, one for a rule and a place, and what was left out with the reason.
+struct Collector<'a> {
+    root: Option<&'a str>,
+    sources: Sources<'a>,
+    found: BTreeMap<(String, String, Option<u32>), Finding>,
+    left_out: BTreeMap<(String, &'static str), BTreeSet<String>>,
+}
+
+impl<'a> Collector<'a> {
+    fn new(root: Option<&'a str>) -> Self {
+        Collector { root, sources: Sources::new(root), found: BTreeMap::new(), left_out: BTreeMap::new() }
+    }
+
+    /// Why an objection to cryptography is not worth reporting. Analyzers also list digests that
+    /// only name a file, random numbers for a delay and constants whose names have "key" in them.
+    fn harmless(&mut self, fact: &Fact, file: &str) -> Option<&'static str> {
+        static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["'`]([A-Za-z0-9+/=_-]{16,})["'`]"#).unwrap());
+        let words = format!("{} {}", fact.rule, fact.title).to_lowercase();
+        let statement = fact.line.map(|l| self.sources.statement_at(file, l)).unwrap_or_default();
+        if words.contains("password") {
+            None
+        } else if (is_digest(&words) || words.contains("random")) && !protects(&statement) {
+            Some("nothing in the statement says that it protects something")
+        } else if (words.contains("literal") || words.contains("hardcoded") && words.contains("material"))
+            && !KEY.captures_iter(&statement).any(|c| {
+                let has = |test: fn(&char) -> bool| c[1].chars().any(|c| test(&c));
+                has(char::is_ascii_digit) && has(char::is_ascii_alphabetic)
+            })
+        {
+            Some("no text in the statement looks like a key")
+        } else {
+            None
+        }
+    }
+
+    fn add(&mut self, fact: Fact, analyzer: &Analyzer, crypto: bool) {
+        let file = relative_file(self.root, &fact.file);
+        let place = |line: Option<u32>| line.map_or(file.clone(), |l| format!("{file}:{l}"));
+        let is_binary = analyzer.name == "blint";
+        let reason = if is_test(&file) {
+            Some("the place is in a test")
+        } else if self.sources.is_generated(&file) {
+            Some("the place is in a generated file")
+        } else if !is_binary && super::is_elsewhere(self.root, &file) {
+            Some("the place is in a dependency")
+        } else if let Some(reason) = crypto.then(|| self.harmless(&fact, &file)).flatten() {
+            Some(reason)
+        } else if matches!(severity(&fact.severity), Severity::Low | Severity::Info) {
+            Some("its severity is low")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            self.left_out.entry((fact.rule, reason)).or_default().insert(place(fact.line));
+            return;
+        }
+        let at = Location { file: file.clone(), line: fact.line, tag: None };
+        let mut proof = Proof::without_witness(
+            ProofKind::Evidence,
+            ProofState::Proven,
+            &fact.reference,
+            format!("{} matched at this place", fact.rule),
+            Some(analyzer.clone()),
+        );
+        proof.path_count = 1;
+        let mut finding = Finding {
+            id: String::new(),
+            fingerprint: String::new(),
+            title: clip(&visible(&fact.title), 200),
+            severity: severity(&fact.severity),
+            cwe: fact.cwe.filter(|c| c.starts_with("CWE-")),
+            confidence: if fact.unsure { Confidence::Low } else { Confidence::Plausible },
+            asserted: false,
+            source: at.clone(),
+            sink: at,
+            other_sources: Vec::new(),
+            other_sinks: Vec::new(),
+            proof,
+            sanitizers_checked: Vec::new(),
+            grounded_by: Some(format!("the rule {} of {}", fact.rule, analyzer.name)),
+            remediation: fact.advice.map(|a| clip(&visible(&a), 400)),
+            review: None,
+            reproduction: None,
+            rating: None,
+            group: None,
+            scope: Default::default(),
+            triage: None,
+            code_digest: None,
+        };
+        finding.settle(self.root);
+        let family = finding.cwe.as_deref().map(cwe_family).unwrap_or(fact.rule);
+        // Two analyzers, or two rules of one, can object to the same line.
+        self.found.entry((family, file, fact.line)).or_insert(finding);
+    }
+
+    fn add_all(&mut self, facts: Vec<Fact>, analyzer: &Analyzer) {
+        for fact in facts {
+            let crypto = fact.rule.to_lowercase().contains("crypto");
+            self.add(fact, analyzer, crypto);
+        }
+    }
+
+    fn finish(self, result: &mut Facts) {
+        result.findings.extend(self.found.into_values());
+        for ((rule, reason), places) in self.left_out {
+            let shown: Vec<_> = places.iter().take(MAX_PLACES).cloned().collect();
+            let more = places.len().saturating_sub(MAX_PLACES);
+            let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+            result.left_out.push(format!(
+                "The check {} matched {} time(s) and was not reported, because {reason}: {}{more}.",
+                clip(&visible(&rule), 80),
+                places.len(),
+                shown.join(", ")
+            ));
+        }
+    }
+}
+
+/// The findings that the records of an analyzer give.
+#[cfg(test)]
+pub fn collect(facts: Vec<Fact>, analyzer: &Analyzer, root: Option<&str>) -> Facts {
+    let mut result = Facts::default();
+    let mut all = Collector::new(root);
+    all.add_all(facts, analyzer);
+    all.finish(&mut result);
+    result
+}
+
+/// Look for the weaknesses that need no path. `calls` are the rules about calls, for an atom.
+pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
+    let root = ctx.source_root.as_deref();
+    let mut result = Facts::default();
+    let mut all = Collector::new(root);
+    if ctx.engine.is_some() {
+        match named_calls(ctx, calls) {
+            Ok((rows, capped)) => {
+                if capped {
+                    result.incomplete = true;
+                    result.left_out.push(format!(
+                        "There are more than {MAX_CALLS} calls with a name that a rule asks about, and only that \
+                         many were read."
+                    ));
+                }
+                let analyzer = Analyzer { name: "chennai".into(), version: None, roots: Vec::new() };
+                for fact in calls_that_match(&rows, calls, root, &mut all.sources) {
+                    all.add(fact, &analyzer, false);
+                }
+            }
+            Err(e) => {
+                result.incomplete = true;
+                result.left_out.push(format!("The rules about single calls were not applied: {e}"));
+            }
+        }
+        if is_c(ctx) {
+            match memory_safety(ctx) {
+                Ok(facts) => {
+                    let analyzer = Analyzer { name: "atom".into(), version: None, roots: Vec::new() };
+                    facts.into_iter().for_each(|f| all.add(f, &analyzer, false));
+                }
+                Err(e) => {
+                    result.incomplete = true;
+                    result.left_out.push(format!("Memory errors were not looked for: {e}"));
+                }
+            }
+        }
+    }
+    if let Some(backend) = &ctx.backend {
+        all.add_all(backend.facts(), &backend.analyzer());
+    }
+    let evidence = ctx.run.lock().unwrap().evidence.clone();
+    for record in evidence.iter().flat_map(|e| &e.records) {
+        let placed = record.places.first().filter(|p| p.line.is_some());
+        let (evidence::Claim::Lead, Some(place), false) = (record.claim, placed, record.from_project) else {
+            continue;
+        };
+        if record.kind == Kind::Package {
+            continue;
+        }
+        let rule = record.rule.clone().unwrap_or_default();
+        let crypto = record.kind == Kind::Crypto;
+        let message = record.message.clone().unwrap_or_else(|| record.name.clone());
+        let fact = Fact {
+            cwe: crypto.then(|| crypto_cwe(&format!("{rule} {} {message}", record.name)).to_string()),
+            severity: record.severity.clone().unwrap_or_default(),
+            unsure: false,
+            title: message,
+            file: place.file.clone(),
+            line: place.line,
+            advice: record.advice.clone(),
+            reference: record.id.clone(),
+            rule,
+        };
+        all.add(fact, &record.analyzer(), crypto);
+    }
+    all.finish(&mut result);
+    result
+}
+
+/// A call of the code: its name, its code, and where it is.
+pub struct Call {
+    pub name: String,
+    pub code: String,
+    pub file: String,
+    pub line: u32,
+}
+
+/// The calls with a name that one of `rules` asks about, and whether there are more.
+fn named_calls(ctx: &AgentCtx, rules: &[&CallRule]) -> Result<(Vec<Call>, bool), String> {
+    let names: BTreeSet<String> = rules.iter().flat_map(|r| r.calls).map(|n| regex::escape(n)).collect();
+    if names.is_empty() {
+        return Ok((Vec::new(), false));
+    }
+    let pattern = names.into_iter().collect::<Vec<_>>().join("|");
+    let engine = ctx.engine.as_ref().ok_or("no atom is open")?;
+    let ask = json!({"kind": "namedCalls", "pattern": pattern, "limit": MAX_CALLS});
+    let reply: Value = engine.lock().unwrap().request("query", ask).map_err(|e| e.to_string())?;
+    let calls = reply["rows"].as_array().ok_or("the engine's reply has no rows")?;
+    let calls = calls
+        .iter()
+        .filter_map(|row| {
+            let cell = |i: usize| row[i]["v"].as_str().unwrap_or_default().to_string();
+            Some(Call { name: cell(0), code: cell(1), file: cell(2), line: cell(3).parse().ok()? })
+        })
+        .collect();
+    Ok((calls, reply["total"].as_u64().unwrap_or(0) as usize > MAX_CALLS))
+}
+
+/// The rules that a call breaks. The statement in the source is read as well, because the analyzer
+/// splits long ones and leaves out the name that gets the value.
+pub fn calls_that_match(
+    calls: &[Call],
+    rules: &[&CallRule],
+    root: Option<&str>,
+    sources: &mut Sources,
+) -> Vec<Fact> {
+    let compile = |patterns: &[&str]| patterns.iter().filter_map(|p| Regex::new(p).ok()).collect::<Vec<_>>();
+    let compiled: Vec<_> = rules.iter().map(|r| (*r, compile(r.code), compile(r.unless))).collect();
+    let mut facts = Vec::new();
+    for call in calls {
+        let file = relative_file(root, &call.file);
+        let mut text = None;
+        for (rule, code, unless) in compiled.iter().filter(|(r, ..)| r.calls.contains(&call.name.as_str())) {
+            let text = text.get_or_insert_with(|| match sources.statement_at(&file, call.line) {
+                statement if statement.is_empty() => call.code.clone(),
+                statement => statement,
+            });
+            if code.iter().all(|p| p.is_match(text)) && !unless.iter().any(|p| p.is_match(text)) {
+                facts.push(Fact {
+                    rule: rule.id.to_string(),
+                    cwe: Some(rule.cwe.to_string()),
+                    severity: format!("{:?}", rule.severity),
+                    unsure: false,
+                    title: rule.title.to_string(),
+                    file: file.clone(),
+                    line: Some(call.line),
+                    advice: Some(rule.remediation.to_string()),
+                    reference: format!("rule {}", rule.id),
+                });
+            }
+        }
+    }
+    facts
+}
+
+fn is_c(ctx: &AgentCtx) -> bool {
+    let engine = ctx.engine.as_ref().map(|e| e.lock().unwrap());
+    let language = engine.and_then(|e| e.atom.as_ref().map(|a| a.language.to_uppercase()));
+    matches!(language.as_deref(), Some("C" | "NEWC" | "CPP" | "C++"))
+}
+
+/// Run `atom memory-safety` on the open atom, which stays as it is.
+fn memory_safety(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
+    let (Some(root), Some(reports_dir)) = (&ctx.source_root, &ctx.reports_dir) else {
+        return Err("the source directory is not known".into());
+    };
+    let engine = ctx.engine.as_ref().map(|e| e.lock().unwrap());
+    let atom = engine.and_then(|e| e.atom.as_ref().map(|a| a.path.clone())).ok_or("the atom file is not known")?;
+    let out = Path::new(reports_dir).join(MEMORY_REPORT);
+    if out.exists() {
+        std::fs::remove_file(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    }
+    let status = std::process::Command::new(bom::atom_gen::find_atom()?)
+        .args(["memory-safety", "--reuse-atom", "--language", "c", "--output"])
+        .arg(&atom)
+        .arg("--slice-outfile")
+        .arg(&out)
+        .arg(root)
+        .stdout(std::io::stderr())
+        .status()
+        .map_err(|e| format!("atom did not start: {e}"))?;
+    let text = std::fs::read_to_string(&out).map_err(|_| format!("atom memory-safety gave no report ({status})"))?;
+    let report: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut found = facts::of_memory_safety(&report);
+    // atom names files with the name of the analyzed directory before them.
+    let directory = Path::new(root).file_name().map(|n| format!("{}/", n.to_string_lossy())).unwrap_or_default();
+    for fact in &mut found {
+        if let Some(inner) = fact.file.strip_prefix(&directory).filter(|f| Path::new(root).join(f).is_file()) {
+            fact.file = inner.to_string();
+        }
+    }
+    Ok(found)
+}

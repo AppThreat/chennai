@@ -1,8 +1,10 @@
+use super::facts::{Call, CALL_RULES, calls_that_match};
+use super::own::{RuleSet, copy, marks, rule_of};
 use super::rules::{self, Input, Need, Origin, RULES};
 use super::*;
 use crate::agent::report::ExportFormat;
 use crate::agent::proof::FlowStep;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn step(file: &str, line: u32, code: &str) -> FlowStep {
     FlowStep { file: file.into(), line: Some(line), method: String::new(), code: code.into() }
@@ -32,12 +34,7 @@ fn analyzer(name: &str) -> Analyzer {
 fn judge_text(name: &str, text: &str, candidates: Vec<Candidate>) -> Scan {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("app.js"), text).unwrap();
-    apply(candidates, &analyzer(name), dir.path().to_str())
-}
-
-fn rule_of(finding: &Finding) -> String {
-    let by = finding.grounded_by.as_deref().unwrap();
-    by.trim_start_matches("the rule ").trim_end_matches(" of chennai scan").to_string()
+    apply(candidates, &analyzer(name), dir.path().to_str(), &RuleSet::built_in())
 }
 
 /// Code at the sink that has what the rule needs, and code that has not.
@@ -97,7 +94,7 @@ fn the_ids_of_the_rules_are_unique_and_listed() {
     let ids: BTreeSet<&str> = RULES.iter().map(|r| r.id).collect();
     assert_eq!(ids.len(), RULES.len());
     let list = list_rules();
-    assert_eq!(list.lines().count(), RULES.len());
+    assert_eq!(list.lines().count(), RULES.len() + CALL_RULES.len());
     assert!(ids.iter().all(|id| list.contains(id)));
 }
 
@@ -162,10 +159,10 @@ fn paths_to_one_call_are_one_finding_with_the_shortest_as_proof() {
             at("framework-input", &[(3, "c"), (20, SQL)]),
         ]
     };
-    let forward = apply(candidates(), &analyzer("atom"), None);
+    let forward = apply(candidates(), &analyzer("atom"), None, &RuleSet::built_in());
     let mut turned = candidates();
     turned.reverse();
-    let backward = apply(turned, &analyzer("atom"), None);
+    let backward = apply(turned, &analyzer("atom"), None, &RuleSet::built_in());
     assert_eq!(
         serde_json::to_string(&forward.findings).unwrap(),
         serde_json::to_string(&backward.findings).unwrap()
@@ -181,9 +178,9 @@ fn paths_to_one_call_are_one_finding_with_the_shortest_as_proof() {
 fn what_is_left_out_is_named_once_and_not_beside_a_finding() {
     let bound = || path(ends("framework-input", "sql", "query", Some((2, None))), &["a", "b", SQL]);
     let hit = path(ends("framework-input", "sql", "query", Some((1, None))), &["a", "b", SQL]);
-    let both = apply(vec![bound(), hit], &analyzer("atom"), None);
+    let both = apply(vec![bound(), hit], &analyzer("atom"), None, &RuleSet::built_in());
     assert_eq!((both.findings.len(), both.left_out.len()), (1, 0));
-    let left = apply(vec![bound(), bound()], &analyzer("atom"), None);
+    let left = apply(vec![bound(), bound()], &analyzer("atom"), None, &RuleSet::built_in());
     assert_eq!(left.left_out.len(), 1);
     assert!(left.left_out[0].contains("1 call(s)") && left.left_out[0].contains("app.js:3"));
 
@@ -194,13 +191,13 @@ fn what_is_left_out_is_named_once_and_not_beside_a_finding() {
             candidate
         })
         .collect();
-    assert!(apply(many, &analyzer("atom"), None).left_out[0].ends_with("and 3 more."));
+    assert!(apply(many, &analyzer("atom"), None, &RuleSet::built_in()).left_out[0].ends_with("and 3 more."));
 }
 
 #[test]
 fn paths_without_a_rule_are_counted() {
     let run = |sink: &str, source: &str| {
-        apply(vec![path(ends(source, sink, "f", None), &["a", "b"])], &analyzer("golem"), None).left_out
+        apply(vec![path(ends(source, sink, "f", None), &["a", "b"])], &analyzer("golem"), None, &RuleSet::built_in()).left_out
     };
     assert_eq!(run("logging", "http-input"), ["No rule covers the paths to these calls: logging f (1)."]);
     assert!(run("filesystem", "crypto-material")[0].contains("filesystem f from crypto-material (1)"));
@@ -223,11 +220,11 @@ fn tests_dependencies_and_unfinished_paths_are_no_findings() {
         ("node_modules/a/i.js", 0),
         ("/usr/lib/go/src/a.go", 0),
     ] {
-        assert_eq!(apply(vec![at(file)], &analyzer("kosi"), None).findings.len(), reported, "{file}");
+        assert_eq!(apply(vec![at(file)], &analyzer("kosi"), None, &RuleSet::built_in()).findings.len(), reported, "{file}");
     }
     let mut goes_on = at("a.kt");
     goes_on.ends.goes_on = true;
-    let result = apply(vec![goes_on], &analyzer("kosi"), None);
+    let result = apply(vec![goes_on], &analyzer("kosi"), None, &RuleSet::built_in());
     assert!(result.findings.is_empty() && result.left_out.is_empty());
 }
 
@@ -236,7 +233,7 @@ fn a_parameter_of_a_library_needs_text_that_is_put_together() {
     let run = |builds_text, name: &str| {
         let mut candidate = path(ends("parameter", "sql", "executeQuery", Some((1, None))), &["a", "b", SQL]);
         candidate.builds_text = builds_text;
-        apply(vec![candidate], &analyzer(name), None).findings
+        apply(vec![candidate], &analyzer(name), None, &RuleSet::built_in()).findings
     };
     let found = run(true, "atom");
     assert_eq!(found[0].confidence, Confidence::Low);
@@ -316,6 +313,154 @@ fn a_check_inside_the_same_expression_counts() {
     assert_eq!(run("join(D, request.args['f'])"), 1);
 }
 
+fn broken(text: &str, name: &str) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.py"), text).unwrap();
+    let root = dir.path().to_str();
+    let call = Call { name: name.into(), code: text.into(), file: "a.py".into(), line: 1 };
+    let rules: Vec<_> = CALL_RULES.iter().collect();
+    let found = calls_that_match(&[call], &rules, root, &mut source::Sources::new(root));
+    found.into_iter().map(|f| f.rule).collect()
+}
+
+#[test]
+fn a_call_that_is_weak_by_its_code_is_found() {
+    for (rule, name, weak, strong) in [
+        ("weak-password-hash", "md5", "h = hashlib.md5(password.encode())", "h = hashlib.md5(body)"),
+        ("weak-password-hash", "update", "createHash('sha1').update(user.password)", "createHmac('sha1', k).update(b)"),
+        ("weak-password-hash", "sha256", "k = sha256(passphrase)", "bcrypt.hashpw(sha256(password).digest(), salt)"),
+        ("weak-cipher", "getInstance", "Cipher.getInstance(\"DES/CBC/PKCS5Padding\")", "Cipher.getInstance(\"AES/GCM/NoPadding\")"),
+        ("weak-cipher", "getInstance", "Cipher.getInstance(\"AES\")", "Cipher.getInstance(\"RSA/ECB/OAEPPadding\")"),
+        ("weak-cipher", "createCipheriv", "createCipheriv('aes-128-ecb', k, null)", "createCipheriv('aes-256-gcm', k, iv)"),
+        ("weak-cipher", "new", "AES.new(key, AES.MODE_ECB)", "AES.new(key, AES.MODE_GCM)"),
+        ("weak-cipher", "openssl_encrypt", "openssl_encrypt($d, 'des-cbc', $k)", "openssl_encrypt($d, 'aes-256-gcm', $k)"),
+        ("certificate-check-off", "get", "requests.get(url, verify=False)", "requests.get(url, verify=ca)"),
+        ("certificate-check-off", "request", "request({url, rejectUnauthorized: false})", "request({url})"),
+        ("certificate-check-off", "curl_setopt", "curl_setopt($c, CURLOPT_SSL_VERIFYPEER, false)", "curl_setopt($c, CURLOPT_SSL_VERIFYPEER, true)"),
+        ("token-not-verified", "decode", "jwt.decode(t, options={'verify_signature': False})", "jwt.decode(t, key, algorithms=['ES256'])"),
+        ("predictable-secret", "random", "const token = Math.random().toString(36)", "const jitter = Math.random() * 10"),
+        ("predictable-secret", "choice", "reset_token = random.choice(letters)", "token = secrets.choice(letters)"),
+        ("predictable-secret", "randint", "session_id: str = random.randint(1, 9)", "num_tokens = random.randint(1, 9)"),
+        ("debug-server", "run", "app.run(host='0.0.0.0', debug=True)", "app.run(debug=settings.DEBUG)"),
+    ] {
+        assert_eq!(broken(weak, name), [rule], "{weak}");
+        assert!(broken(strong, name).is_empty(), "{strong}");
+        assert!(broken(weak, "other").is_empty());
+    }
+    let ids: BTreeSet<&str> = RULES.iter().map(|r| r.id).chain(CALL_RULES.iter().map(|r| r.id)).collect();
+    assert_eq!(ids.len(), RULES.len() + CALL_RULES.len());
+    for rule in CALL_RULES {
+        assert!(rule.code.iter().chain(rule.unless).all(|p| regex::Regex::new(p).is_ok()), "{}", rule.id);
+    }
+}
+
+#[test]
+fn an_objection_to_cryptography_needs_something_to_protect() {
+    use crate::shared::facts::Fact;
+    let dir = tempfile::tempdir().unwrap();
+    let run = |rule: &str, title: &str, code: &str| {
+        std::fs::write(dir.path().join("a.go"), code).unwrap();
+        let fact = Fact {
+            rule: rule.into(), title: title.into(), severity: "high".into(), file: "a.go".into(), line: Some(1),
+            ..Default::default()
+        };
+        facts::collect(vec![fact], &analyzer("golem"), dir.path().to_str())
+    };
+    let md5 = ("GOLEM-CRYPTO-WEAK-MD5", "MD5 cryptographic primitive detected.");
+    assert_eq!(run(md5.0, md5.1, "sum := md5.Sum(token)").findings.len(), 1);
+    assert!(run(md5.0, md5.1, "name := md5.Sum(body)").left_out[0].contains("protects something"));
+    let key = ("GOLEM-CRYPTO-LITERAL-MATERIAL", "Potential hardcoded material");
+    assert_eq!(run(key.0, key.1, "key := []byte(\"9f8a7b6c5d4e3f2a1b0c\")").findings.len(), 1);
+    assert!(run(key.0, key.1, "key := \"Authorization\"").left_out[0].contains("looks like a key"));
+    assert_eq!(run("GOLEM-CRYPTO-WEAK-DES", "DES cipher", "c, _ := des.NewCipher(k)").findings.len(), 1);
+}
+
+const OWN: &str = r#"
+disable = ["debug-server"]
+
+[[rule]]
+id = "audit-log-forging"
+cwe = "CWE-117"
+severity = "medium"
+reaches = "the audit log"
+sink = [{ calls = ["writeAudit"], arguments = [1] }]
+checks = ["oneLine"]
+
+[[call]]
+id = "old-client"
+cwe = "CWE-477"
+severity = "low"
+title = "The old client is used"
+calls = ["LegacyClient"]
+code = ['LegacyClient\(']
+
+[[source]]
+calls = ["readQueue"]
+
+[[validator]]
+calls = ["cleanPath"]
+rules = ["path-traversal"]
+"#;
+
+#[test]
+fn a_rule_file_adds_rules_and_switches_them_off() {
+    let mut set = RuleSet::built_in();
+    set.add(OWN, "team.toml").unwrap();
+    assert_eq!(set.rules.len(), RULES.len() + 1);
+    // One is new and one is off.
+    assert_eq!(set.calls.len(), CALL_RULES.len());
+    assert_eq!(set.sources, ["readQueue"]);
+    assert_eq!(set.validators("path-traversal"), ["cleanPath("]);
+    assert!(set.validators("sql-injection").is_empty());
+    assert!(set.notes[0].contains("team.toml") && set.notes[1].contains("debug-server"));
+    let tags = rules::atom_tags(&set.rules);
+    assert!(tags.iter().any(|(tag, names)| *tag == "*" && names.contains(&"writeAudit")));
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_str();
+    let run = |code: &str, category: &str, call: &str| {
+        std::fs::write(dir.path().join("app.js"), format!("x\n{code}\n")).unwrap();
+        let ends = ends("http", category, call, Some((1, None)));
+        let inner = &code[code.find('(').unwrap() + 1..code.len() - 1];
+        apply(vec![path(ends, &["input", inner, code])], &analyzer("atom"), root, &set)
+    };
+    assert_eq!(rule_of(&run("writeAudit(v)", "*", "writeAudit").findings[0]), "audit-log-forging");
+    assert!(run("writeAudit(oneLine(v))", "*", "writeAudit").findings.is_empty());
+    let checked = run("open(cleanPath(v))", "file-io", "open");
+    assert!(checked.findings.is_empty() && checked.left_out[0].contains("declares it as a validator"));
+}
+
+#[test]
+fn a_wrong_rule_file_is_refused_with_the_reason() {
+    let refused = |text: &str| RuleSet::built_in().add(text, "a.toml").unwrap_err();
+    let rule = |id: &str, cwe: &str, severity: &str, sink: &str| {
+        format!("[[rule]]\nid='{id}'\ncwe='{cwe}'\nseverity='{severity}'\nreaches='x'\nsink=[{sink}]\n")
+    };
+    let sink = "{tag='sql'}";
+    assert!(refused(&rule("sql-injection", "CWE-1", "low", sink)).contains("already"));
+    assert!(refused(&rule("A b", "CWE-1", "low", sink)).contains("not an identifier"));
+    assert!(refused(&rule("a", "1", "low", sink)).contains("not a CWE"));
+    assert!(refused(&rule("a", "CWE-1", "bad", sink)).contains("not a severity"));
+    assert!(refused(&rule("a", "CWE-1", "low", "{analyzer='grep', tag='x'}")).contains("not one of"));
+    assert!(refused(&rule("a", "CWE-1", "low", "{}")).contains("needs a `tag`"));
+    assert!(refused(&rule("a", "CWE-1", "low", "")).contains("needs a [[rule.sink]]"));
+    assert!(refused("disable = ['nothing']").contains("no rule `nothing`"));
+    assert!(refused("[[validator]]\ncalls=['a']\nrules=['nothing']").contains("no rule `nothing`"));
+    assert!(refused("[[rules]]\nid='a'").contains("unknown field"));
+    let call = "[[call]]\nid='a'\ncwe='CWE-1'\nseverity='low'\ntitle='x'\ncalls=['f']\ncode=['(']\n";
+    assert!(refused(call).contains("not a pattern"));
+}
+
+#[test]
+fn a_generated_file_is_set_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.go"), "// Code generated by x. DO NOT EDIT.\npackage a\n").unwrap();
+    std::fs::write(dir.path().join("b.go"), "package b\n").unwrap();
+    let mut sources = source::Sources::new(dir.path().to_str());
+    assert!(sources.is_generated("a.go") && sources.is_generated("x.pb.go"));
+    assert!(!sources.is_generated("b.go"));
+}
+
 #[test]
 fn files_that_were_not_analyzed_are_named() {
     let dir = tempfile::tempdir().unwrap();
@@ -393,7 +538,7 @@ fn a_file_outside_the_project_is_not_read() {
     std::fs::write(dir.path().join("out.js"), format!("value = input\nif (!A.test(value)) return\n{SQL}\n")).unwrap();
     let mut candidate = path(ends("framework-input", "sql", "query", Some((1, None))), &["input", "value", SQL]);
     candidate.path.steps.iter_mut().for_each(|s| s.file = "../out.js".into());
-    let found = apply(vec![candidate], &analyzer("atom"), dir.path().join("in").to_str());
+    let found = apply(vec![candidate], &analyzer("atom"), dir.path().join("in").to_str(), &RuleSet::built_in());
     assert_eq!(found.findings.len(), 1);
 }
 
@@ -414,49 +559,21 @@ fn the_reply_of_the_engine_becomes_a_path() {
     assert_eq!(candidate(&flow, "sql", true).input, Input::Parameter);
 }
 
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-
-/// The marked lines of a sample: the rule, the file and the line.
-fn marks(dir: &Path, root: &Path, found: &mut BTreeSet<(String, String, u32)>) {
-    for entry in std::fs::read_dir(dir).unwrap().flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            marks(&path, root, found);
-            continue;
-        }
-        let file = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
-        for (line, n) in std::fs::read_to_string(&path).unwrap_or_default().lines().zip(1..) {
-            if let Some((_, rule)) = line.split_once("scan: ") {
-                found.insert((rule.trim().to_string(), file.clone(), n));
-            }
-        }
-    }
-}
-
 fn scan_sample(language: &str) {
     let samples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/scan");
     let dir = tempfile::tempdir().unwrap();
-    // The analyzers name files by their real paths.
-    let root = dir.path().canonicalize().unwrap();
-    copy(&samples.join(language), &root);
+    // The analyzers name files by their real paths. The analyzer of C leaves out directories whose name starts with a dot.
+    let root = dir.path().canonicalize().unwrap().join("project");
+    copy(&samples.join(language), &root).unwrap();
     let mut expected = BTreeSet::new();
     marks(&root, &root, &mut expected);
     assert!(!expected.is_empty());
 
-    let options = run::Options { path: root.clone(), source: None, engine: None, since: None, reports_dir: None };
+    let options = run::Options { path: root.clone(), ..Default::default() };
     let view = crate::agent::report::View { min_severity: None, include_low_value: false };
     let outcome = run::run(&options, &view, &[]).unwrap();
     assert_eq!(outcome.failed, None);
+    crate::agent::report::tests::assert_valid(&outcome.document);
     let text = |v: &Value| v.as_str().unwrap().to_string();
     let found: BTreeSet<(String, String, u32)> = outcome.document["findings"]
         .as_array()
@@ -475,6 +592,19 @@ fn scan_sample(language: &str) {
     let again = run::run(&options, &view, &[]).unwrap();
     assert_eq!(document.to_string(), again.document.to_string());
     assert_eq!(markdown, again.markdown);
+    drop(again);
+
+    let surface = run::surface(&options).unwrap();
+    // A dangerous call is a mark on the path that a surface lists as well.
+    let reached: BTreeSet<(&str, Option<u32>)> =
+        surface.entries.iter().flat_map(|e| &e.reaches).map(|r| (r.file.as_str(), r.line)).collect();
+    for f in document["findings"].as_array().unwrap() {
+        if f["proof"]["witness"]["steps"].as_array().is_some_and(|s| s.len() > 1) {
+            let sink = (f["sink"]["file"].as_str().unwrap(), f["sink"]["line"].as_u64().map(|l| l as u32));
+            assert!(reached.contains(&sink), "{language}: {sink:?} is not in the surface");
+        }
+    }
+    assert!(!surface.render().is_empty());
 }
 
 macro_rules! samples {
@@ -491,6 +621,7 @@ samples! {
     the_python_sample: "python", "needs atom and the engine";
     the_node_sample: "node", "needs atom and the engine";
     the_java_sample: "java", "needs atom and the engine";
+    the_c_sample: "c", "needs atom and the engine";
     the_php_sample: "php", "needs atom and the engine";
     the_go_sample: "go", "needs golem";
     the_kotlin_sample: "kotlin", "needs kosi";
@@ -503,13 +634,13 @@ samples! {
 fn an_atom_that_cannot_show_a_path_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let samples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/scan/node");
-    copy(&samples, dir.path());
+    copy(&samples, dir.path()).unwrap();
     let atom = crate::bom::atom_gen::find_atom().unwrap();
     let mut command = std::process::Command::new(atom);
     command.args(["-l", "javascript", "-o", "app.atom", "."]).current_dir(dir.path());
     assert!(command.output().unwrap().status.success());
     let path = dir.path().join("app.atom");
-    let options = run::Options { path, source: None, engine: None, since: None, reports_dir: None };
+    let options = run::Options { path, ..Default::default() };
     let view = crate::agent::report::View { min_severity: None, include_low_value: false };
     let outcome = run::run(&options, &view, &[]).unwrap();
     assert!(outcome.failed.unwrap().contains("no data dependencies"));
@@ -524,10 +655,8 @@ fn what_could_not_be_analyzed_is_in_the_report() {
     std::fs::write(dir.path().join("app.atom"), "not an atom").unwrap();
     let options = run::Options {
         path: dir.path().join("app.atom"),
-        source: None,
         engine: Some("/nonexistent/chennai-engine".into()),
-        since: None,
-        reports_dir: None,
+        ..Default::default()
     };
     let view = crate::agent::report::View { min_severity: None, include_low_value: false };
     let outcome = run::run(&options, &view, &[ExportFormat::Sarif]).unwrap();
@@ -543,7 +672,7 @@ fn a_bom_and_a_missing_directory_are_refused() {
     std::fs::write(&bom, r#"{"bomFormat": "CycloneDX", "specVersion": "1.6", "components": []}"#).unwrap();
     let view = crate::agent::report::View { min_severity: None, include_low_value: false };
     let run = |path: PathBuf| {
-        let options = run::Options { path, source: None, engine: None, since: None, reports_dir: None };
+        let options = run::Options { path, ..Default::default() };
         run::run(&options, &view, &[]).err().unwrap()
     };
     assert!(run(bom).contains("is a BOM"));

@@ -6,10 +6,13 @@
 //! written down with the place, so that nothing disappears without a word. A finding of the scan
 //! says that a path exists. Nobody has reviewed it.
 
+mod facts;
 mod files;
+pub mod own;
 pub mod rules;
 pub mod run;
-mod source;
+pub mod source;
+pub mod surface;
 #[cfg(test)]
 mod tests;
 
@@ -21,7 +24,9 @@ use crate::agent::scope::is_dependency;
 use crate::agent::submit::flow_steps;
 use crate::engine::Engine;
 use crate::shared::flow_proof::Ends;
-use rules::{Input, Origin, RULES, Rule};
+use own::RuleSet;
+use rules::{Origin, Rule};
+pub use rules::{Input, input};
 use serde_json::{Value, json};
 use source::Sources;
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,19 +60,33 @@ pub struct Scan {
     pub complete: bool,
 }
 
-/// Apply the rules to the project that is open in `ctx`.
-pub fn scan(ctx: &AgentCtx) -> Result<Scan, String> {
-    let root = ctx.source_root.as_deref();
-    let mut notes = Vec::new();
-    let complete;
-    let (analyzer, candidates, gaps) = match (&ctx.engine, &ctx.backend) {
+/// What the analyzer of the open project lists.
+struct Listed {
+    analyzer: Analyzer,
+    candidates: Vec<Candidate>,
+    gaps: Vec<String>,
+    /// What was not asked about, in sentences.
+    notes: Vec<String>,
+    /// Whether all paths were read.
+    complete: bool,
+}
+
+fn listed(ctx: &AgentCtx, set: &RuleSet) -> Result<Listed, String> {
+    match (&ctx.engine, &ctx.backend) {
         (Some(engine), _) => {
-            let AtomPaths { candidates, gaps, notes: other, capped } = atom_paths(&mut engine.lock().unwrap())?;
-            complete = !capped;
-            notes = other;
+            let AtomPaths { candidates, gaps, notes, capped } = atom_paths(&mut engine.lock().unwrap(), set)?;
             let roots = SOURCE_TAGS.split('|').map(String::from).collect();
-            (Analyzer { name: "atom".into(), version: None, roots }, candidates, gaps)
+            let analyzer = Analyzer { name: "atom".into(), version: None, roots };
+            Ok(Listed { analyzer, candidates, gaps, notes, complete: !capped })
         }
+        // A binary has no source, so there are only the records of blint.
+        (None, Some(backend)) if backend.backend_name() == "blint" => Ok(Listed {
+            analyzer: backend.analyzer(),
+            candidates: Vec::new(),
+            gaps: Vec::new(),
+            notes: Vec::new(),
+            complete: true,
+        }),
         (None, Some(backend)) => {
             let flows = backend
                 .flows()
@@ -76,25 +95,37 @@ pub fn scan(ctx: &AgentCtx) -> Result<Scan, String> {
                 .paths
                 .into_iter()
                 .zip(flows.ends)
-                .map(|(path, ends)| Candidate {
-                    input: rules::input(&ends.source),
-                    path,
-                    ends,
-                    builds_text: false,
-                })
+                .map(|(path, ends)| Candidate { input: input(&ends.source), path, ends, builds_text: false })
                 .collect();
             // rusi notes each macro it does not expand and each file no crate uses, which is normal.
             let is_normal = |g: &String| {
                 g.contains("bodies were not analyzed") || g.contains("not reachable from any crate root")
             };
-            complete = flows.gaps.iter().all(is_normal);
-            (backend.analyzer(), candidates, flows.gaps)
+            let complete = flows.gaps.iter().all(is_normal);
+            Ok(Listed { analyzer: backend.analyzer(), candidates, gaps: flows.gaps, notes: Vec::new(), complete })
         }
-        (None, None) => return Err("there is no analysis of the code".into()),
-    };
-    let mut result = apply(candidates, &analyzer, root);
-    result.complete = complete;
+        (None, None) => Err("there is no analysis of the code".into()),
+    }
+}
+
+/// Apply the rules to the project that is open in `ctx`.
+pub fn scan(ctx: &AgentCtx) -> Result<Scan, String> {
+    let set = own::active();
+    let root = ctx.source_root.as_deref();
+    let Listed { analyzer, candidates, gaps, notes, complete } = listed(ctx, set)?;
+    let mut result = apply(candidates, &analyzer, root, set);
+    let facts = facts::facts(ctx, &set.calls);
+    result.findings.extend(facts.findings);
+    result.left_out.extend(facts.left_out);
+    result.complete = complete && !facts.incomplete;
     result.left_out.extend(notes);
+    result.left_out.extend(set.notes.iter().cloned());
+    if root.is_some_and(|r| std::path::Path::new(r).join(own::PROJECT_FILE).exists()) {
+        result.left_out.push(format!(
+            "The project has rules of its own in {}. They were used only if --rules names them.",
+            own::PROJECT_FILE
+        ));
+    }
     let gaps: BTreeSet<String> = gaps.into_iter().collect();
     result.left_out.extend(gaps.into_iter().map(|g| format!("{}: {g}", analyzer.name)));
     Ok(result)
@@ -120,10 +151,11 @@ fn counted(kinds: BTreeMap<String, usize>) -> String {
     format!("{}{more}", shown.join(", "))
 }
 
-fn atom_paths(engine: &mut Engine) -> Result<AtomPaths, String> {
-    let tags: Value =
+fn atom_paths(engine: &mut Engine, set: &RuleSet) -> Result<AtomPaths, String> {
+    let tags = rules::atom_tags(&set.rules);
+    let known: Value =
         engine.request("query", json!({"kind": "tagNames", "limit": 1000})).map_err(|e| e.to_string())?;
-    let present: BTreeSet<&str> = tags["rows"]
+    let present: BTreeSet<&str> = known["rows"]
         .as_array()
         .into_iter()
         .flatten()
@@ -132,22 +164,24 @@ fn atom_paths(engine: &mut Engine) -> Result<AtomPaths, String> {
     // Asked first, because the engine refuses it for an atom that cannot show a path.
     let probe = json!({"preset": "sinks", "sinkTags": "sql", "take": 1, "limit": 1});
     engine.request::<Value>("flows", probe).map_err(|e| e.to_string())?;
-    let library = !SOURCE_TAGS.split('|').any(|t| present.contains(t));
+    let library = set.sources.is_empty() && !SOURCE_TAGS.split('|').any(|t| present.contains(t));
     let (mut found, mut gaps, mut notes) = (Vec::new(), Vec::new(), Vec::new());
     let (mut skipped, mut others) = (Vec::new(), BTreeMap::new());
-    for (tag, names) in rules::atom_tags() {
-        if !present.contains(tag) {
+    for (tag, names) in &tags {
+        let tag = *tag;
+        let named = tag == own::ANY_TAG;
+        if !named && !present.contains(tag) {
             continue;
         }
-        if library && !LIBRARY_TAGS.contains(&tag) {
+        if library && !named && !LIBRARY_TAGS.contains(&tag) {
             skipped.push(tag);
             continue;
         }
         let args = json!({
             "preset": "sinks", "sinkTags": tag, "sourceTags": SOURCE_TAGS, "publicParameters": library,
-            "sinkNames": names,
+            "sinkNames": names, "sourceNames": set.sources,
             // Calls with these tags are asked about by their tag alone.
-            "coveredTags": rules::atom_tags().iter().filter(|t| t.1.is_empty()).map(|t| t.0).collect::<Vec<_>>(),
+            "coveredTags": tags.iter().filter(|t| t.1.is_empty()).map(|t| t.0).collect::<Vec<_>>(),
             "take": MAX_PATHS, "limit": MAX_PATHS,
         });
         let reply: Value = engine.request("flows", args).map_err(|e| e.to_string())?;
@@ -158,7 +192,33 @@ fn atom_paths(engine: &mut Engine) -> Result<AtomPaths, String> {
             gaps.push(format!("there are more than {MAX_PATHS} paths to `{tag}` calls, and only that many were read"));
         }
         for flow in reply["flows"].as_array().ok_or("the engine's reply has no flows")? {
-            found.push(candidate(flow, tag, library));
+            let mut candidate = candidate(flow, tag, library);
+            let declared = |s: &str| set.sources.iter().any(|name| name == s);
+            if flow["steps"][0]["symbol"].as_str().is_some_and(declared) {
+                candidate.ends.source = own::DECLARED.into();
+                candidate.input = Input::Remote;
+            }
+            found.push(candidate);
+        }
+    }
+    // A model's answer is input as well, and it matters where it is run.
+    if present.contains(rules::MODEL_TAG) {
+        for (tag, names) in &tags {
+            let tag = *tag;
+            if !present.contains(tag) || !LIBRARY_TAGS.contains(&tag) {
+                continue;
+            }
+            let args = json!({
+                "preset": "sinks", "sinkTags": tag, "sourceTags": rules::MODEL_TAG, "sinkNames": names,
+                "take": MAX_PATHS, "limit": MAX_PATHS,
+            });
+            let reply: Value = engine.request("flows", args).map_err(|e| e.to_string())?;
+            for flow in reply["flows"].as_array().ok_or("the engine's reply has no flows")? {
+                let mut from_model = candidate(flow, tag, false);
+                from_model.input = Input::Model;
+                from_model.ends.source = rules::MODEL_TAG.into();
+                found.push(from_model);
+            }
         }
     }
     if !skipped.is_empty() {
@@ -231,7 +291,7 @@ enum Answer {
 /// The findings that end at one call, with the paths of each.
 type Place = (&'static str, String, u32);
 
-fn apply(candidates: Vec<Candidate>, analyzer: &Analyzer, root: Option<&str>) -> Scan {
+fn apply(candidates: Vec<Candidate>, analyzer: &Analyzer, root: Option<&str>, set: &RuleSet) -> Scan {
     let mut sources = Sources::new(root);
     let mut groups: BTreeMap<Place, (&'static Rule, Vec<Candidate>)> = BTreeMap::new();
     let mut left_out: BTreeMap<(&'static str, String), BTreeSet<(String, u32)>> = BTreeMap::new();
@@ -241,12 +301,12 @@ fn apply(candidates: Vec<Candidate>, analyzer: &Analyzer, root: Option<&str>) ->
             step.file = relative_file(root, &step.file);
         }
         let place = candidate.path.steps.last().map(|s| (s.file.clone(), s.line.unwrap_or(0))).unwrap_or_default();
-        if analyzer.name == "atom" && candidate.input == Input::Remote
+        if analyzer.name == "atom" && candidate.input == Input::Remote && candidate.ends.source != own::DECLARED
             && let Some(first) = candidate.path.steps.first()
         {
             candidate.input = sources.confirm(first, &candidate.ends.source);
         }
-        match judge(&candidate, &analyzer.name, root, &mut sources) {
+        match judge(&candidate, &analyzer.name, root, &mut sources, set) {
             Answer::Report(rule) => {
                 let key = (rule.id, place.0, place.1);
                 groups.entry(key).or_insert((rule, Vec::new())).1.push(candidate);
@@ -295,7 +355,13 @@ fn apply(candidates: Vec<Candidate>, analyzer: &Analyzer, root: Option<&str>) ->
     result
 }
 
-fn judge(candidate: &Candidate, analyzer: &str, root: Option<&str>, sources: &mut Sources) -> Answer {
+fn judge(
+    candidate: &Candidate,
+    analyzer: &str,
+    root: Option<&str>,
+    sources: &mut Sources,
+    set: &RuleSet,
+) -> Answer {
     let Candidate { path, ends, input, .. } = candidate;
     let (Some(first), Some(last)) = (path.steps.first(), path.steps.last()) else { return Answer::Nothing };
     if ends.goes_on || path.steps.len() < 2 || ends.call.starts_with("<operator>.assignment") {
@@ -304,7 +370,7 @@ fn judge(candidate: &Candidate, analyzer: &str, root: Option<&str>, sources: &mu
     let mut covered = false;
     let mut chosen = None;
     let mut other_argument = None;
-    for rule in RULES {
+    for rule in set.rules.iter().copied() {
         for sink in rule.sinks.iter().filter(|s| s.is(analyzer, &ends.sink, &ends.call)) {
             covered = true;
             if !sink.takes(ends.argument.as_ref()) {
@@ -332,7 +398,10 @@ fn judge(candidate: &Candidate, analyzer: &str, root: Option<&str>, sources: &mu
     if is_test(&last.file) {
         return no("the call is in a test");
     }
-    if last.file.starts_with('/') || is_dependency(root, &last.file) {
+    if sources.is_generated(&last.file) {
+        return no("the call is in a generated file");
+    }
+    if is_elsewhere(root, &last.file) {
         return no("the call is in a dependency");
     }
     match input {
@@ -353,10 +422,19 @@ fn judge(candidate: &Candidate, analyzer: &str, root: Option<&str>, sources: &mu
     if let Some(reason) = text.unmet(need, ends.argument.as_ref(), &ends.call) {
         return no(&reason);
     }
+    if let Some((check, at)) = text.check(&set.validators(rule.id), &ends.call) {
+        return no(&format!("`{check}` is used on the value first ({at}), and a rule file declares it as a validator"));
+    }
     if let Some((check, at)) = text.check(rule.checks, &ends.call) {
         return Answer::LeftOut(rule, format!("`{check}` is used on the value first ({at}) and a rule cannot tell if that is enough"));
     }
     Answer::Report(rule)
+}
+
+/// Whether a file is outside the project or in a dependency that lies in it.
+fn is_elsewhere(root: Option<&str>, file: &str) -> bool {
+    let has_drive = file.as_bytes().get(1..3) == Some(b":/");
+    file.starts_with('/') || has_drive || is_dependency(root, file)
 }
 
 /// Whether a file holds tests, going by the names that test runners look for.
@@ -364,7 +442,7 @@ fn is_test(file: &str) -> bool {
     let mut parts: Vec<&str> = file.split('/').collect();
     let name = parts.pop().unwrap_or("");
     let stem = name.split('.').next().unwrap_or("");
-    parts.iter().any(|d| matches!(*d, "test" | "tests" | "__tests__" | "spec"))
+    parts.iter().any(|d| matches!(*d, "test" | "tests" | "__tests__" | "spec" | "testdata" | "fixtures" | "__fixtures__"))
         || stem.starts_with("test_")
         || stem.ends_with("_test")
         || name.contains(".test.")
@@ -377,8 +455,9 @@ fn finding(rule: &Rule, mut paths: Vec<Candidate>, analyzer: &Analyzer, root: Op
     let order = |c: &Candidate| {
         let trust = match c.input {
             Input::Remote => 0,
-            Input::Local => 1,
-            _ => 2,
+            Input::Model => 1,
+            Input::Local => 2,
+            _ => 3,
         };
         let steps: Vec<_> = c.path.steps.iter().map(|s| (s.file.clone(), s.line, s.code.clone())).collect();
         (trust, steps.len(), steps, c.path.id.clone())
@@ -401,6 +480,7 @@ fn finding(rule: &Rule, mut paths: Vec<Candidate>, analyzer: &Analyzer, root: Op
 
     let (title, confidence) = match best.input {
         Input::Remote => (format!("Untrusted input reaches {}", rule.reaches), Confidence::Plausible),
+        Input::Model => (format!("The answer of a language model reaches {}", rule.reaches), Confidence::Plausible),
         Input::Local => (format!("Input of the person who runs the program reaches {}", rule.reaches), Confidence::Low),
         _ => (
             format!("A parameter of a public method reaches {}; where its value comes from is not known", rule.reaches),
@@ -432,15 +512,23 @@ fn finding(rule: &Rule, mut paths: Vec<Candidate>, analyzer: &Analyzer, root: Op
         rating: None,
         group: None,
         scope: Default::default(),
+        triage: None,
+        code_digest: None,
     };
     finding.settle(root);
     finding
 }
 
+/// The built-in rules with their CWE.
+#[cfg(test)]
+pub fn rule_classes() -> impl Iterator<Item = (&'static str, &'static str)> {
+    rules::RULES.iter().map(|r| (r.id, r.cwe)).chain(facts::CALL_RULES.iter().map(|r| (r.id, r.cwe)))
+}
+
 /// The rules, one line each, for `chennai scan --list-rules`.
 pub fn list_rules() -> String {
     let mut lines = Vec::new();
-    for rule in RULES {
+    for rule in &own::active().rules {
         let mut analyzers: Vec<&str> = rule.sinks.iter().map(|s| s.analyzer).collect();
         analyzers.dedup();
         let severity: &Severity = &rule.severity;
@@ -452,6 +540,10 @@ pub fn list_rules() -> String {
             rule.reaches,
             analyzers.join(", ")
         ));
+    }
+    for rule in &own::active().calls {
+        let severity = format!("{:?}", rule.severity);
+        lines.push(format!("{:<24} {:<9} {severity:<7} {} (atom)", rule.id, rule.cwe, rule.title));
     }
     lines.join("\n")
 }

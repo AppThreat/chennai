@@ -29,6 +29,7 @@ pub use runner::{dosai_dataflows_path, dosai_methods_path, run_dosai};
 
 use crate::agent::proof::{Claim, Proof};
 use crate::shared::backend::Backend;
+use crate::shared::facts::{self, Fact};
 use crate::shared::{make_tool, pattern_match};
 use serde_json::{json, Value};
 
@@ -379,6 +380,10 @@ impl Backend for DosaiCtx {
     }
     fn flows(&self) -> Option<crate::shared::flow_proof::Flows> {
         proof::flows(&self.dataflows.report)
+    }
+    fn facts(&self) -> Vec<Fact> {
+        let methods = self.methods.iter().flat_map(|m| facts::of_dosai_methods(&m.report));
+        methods.chain(self.crypto.iter().flat_map(|c| facts::of_dosai_crypto(&c.report))).collect()
     }
 
     fn view(&self, view: crate::views::View) -> crate::views::Shown {

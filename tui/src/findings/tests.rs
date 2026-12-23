@@ -43,6 +43,8 @@ pub fn finding(title: &str, sink: (&str, u32), severity: Severity, steps: &[(&st
         rating: None,
         group: None,
         scope: Default::default(),
+        code_digest: None,
+        triage: None,
     }
 }
 
@@ -263,11 +265,8 @@ fn a_binary_opens_with_what_blint_reports() {
     let mut app = App::new(None, "x".into(), Summary::default(), None);
     app.non_atom = true;
     app.backend = Some(Box::new(crate::views::tests::binary()));
-    wait(&mut app, dir.path(), |app| matches!(app.findings.progress, Progress::Failed(_)));
-    let text = screen(&mut app, 160, 40);
-    shows(&text, &["Reported by the analyzer", "Missing Canary Protection", "blint lists no data flows"]);
-    app.show_findings();
-    shows(&screen(&mut app, 100, 40), &["The rules were not applied: blint lists no data flows"]);
+    wait(&mut app, dir.path(), |app| app.findings.progress == Progress::Done);
+    shows(&screen(&mut app, 160, 40), &["Missing Canary Prote"]);
 }
 
 #[test]

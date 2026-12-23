@@ -1,14 +1,15 @@
 //! SARIF 2.1.0, for code scanning.
 //!
-//! Only asserted findings are results. A finding that was refuted, or that nothing supports, is
-//! left out instead of being suppressed, because not every consumer honours `suppressions` and
-//! would raise it as an alert. The run's properties count what was left out, and `report.json`
+//! Asserted findings are results, and so are those that a person dismissed or postponed or that a
+//! baseline lists, with their reason under `suppressions`. A finding that was refuted, or that
+//! nothing supports, is left out. The run's properties count what was left out, and `report.json`
 //! holds all of it.
 
 use super::{cwe_number, severity_name};
 use crate::agent::finding::{Finding, Severity};
 use crate::agent::markdown::{impact, review_words, reproduction_words, visible};
 use crate::agent::record::StageStatus;
+use crate::agent::triage::TriageState;
 use crate::agent::report::{Report, View, hidden_lines, select};
 use serde_json::{Map, Value, json};
 
@@ -17,7 +18,13 @@ const SOURCE_ROOT: &str = "SRCROOT";
 const UNCLASSIFIED: &str = "chennai/unclassified";
 
 pub fn render(report: &Report, view: &View) -> Value {
-    let selection = select(&report.findings, view, false);
+    let mut selection = select(&report.findings, view, false);
+    let notes = hidden_lines(&selection, view);
+    let (set_aside, left_out) = selection.not_asserted.into_iter().partition(|f| f.set_aside());
+    selection.not_asserted = left_out;
+    let mut set_aside: Vec<&Finding> = set_aside;
+    set_aside.retain(|f| view.min_severity.as_ref().is_none_or(|minimum| f.severity <= *minimum));
+    selection.shown.extend(set_aside);
     let mut rules: Vec<(String, Severity, &Finding)> = Vec::new();
     for finding in &selection.shown {
         let id = rule_id(finding);
@@ -56,7 +63,7 @@ pub fn render(report: &Report, view: &View) -> Value {
     let level = if coverage.complete { "note" } else { "warning" };
     notifications.extend(coverage.not_assessed.iter().map(|text| notification(level, text)));
     notifications
-        .extend(hidden_lines(&selection, view).iter().map(|text| notification("note", text)));
+        .extend(notes.iter().map(|text| notification("note", text)));
 
     json!({
         "$schema": SCHEMA,
@@ -223,6 +230,12 @@ fn result(f: &Finding, rule_id: &str, rule_index: usize) -> Value {
             "reproduction": reproduction_words(f),
         },
     });
+    if let Some(triage) = f.triage.as_ref().filter(|t| t.hides()) {
+        // A postponed finding is not settled, which SARIF calls a suppression under review.
+        let status = if triage.state == TriageState::Postponed { "underReview" } else { "accepted" };
+        result["suppressions"] =
+            json!([{"kind": "external", "status": status, "justification": visible(&triage.words())}]);
+    }
     if let Some(witness) = f.proof.witness.as_ref().filter(|w| !w.steps.is_empty()) {
         let steps: Vec<Value> = witness
             .steps

@@ -120,6 +120,11 @@ bash scripts/setup.sh --force
 
 Because the binaries land on `PATH`, chennai resolves them automatically (the `RUSI_CMD` / `GOLEM_CMD` / `KOSI_CMD` / `DOSAI_CMD` / `BLINT_CMD` env vars override the lookup). `blint` disassembly comes with its `extended` extra and APK/IPA depth needs the Android SDK -- the container image bundles both.
 
+## A first finding
+
+[From the installation to a first finding](docs/first-finding.md) shows the whole route without a model or a key:
+scan a project, understand a finding, decide about it, and do the same in pull requests with the GitHub Action.
+
 ## Subcommands
 
 ### `setup`
@@ -158,8 +163,63 @@ A finding says that a path exists, not that the project can be attacked: it carr
 the state `not reviewed`. Paths that end at the same call are one finding with its other sources listed. The
 rules leave a path out when they cannot tell, for example when the value is checked on the way, is bound to a
 statement, or comes from the person who runs the program. The report names those calls and the reason under what
-was not assessed, so that you can look at them. Weaknesses that are not a path from input to a call, such as a
-missing permission check or a memory error, need [`chennai audit`](#deterministic-audits-chennai-audit) or a person.
+was not assessed, so that you can look at them.
+
+A second set of rules needs no path: a password hashed with a fast algorithm, an outdated cipher, a certificate
+check that is switched off, a token that is not verified, a secret from a predictable generator, and a debug
+server. The records of the analyzers are used too: the cryptography findings of dosai, golem, rusi and kosi, the
+memory errors that atom finds in C, and what blint says about a binary. A digest of a file or a random delay
+protects nothing, so such places are named under what was not assessed. A missing permission check needs
+[`chennai audit`](#deterministic-audits-chennai-audit) or a person.
+
+#### Rules of your own
+
+A TOML file adds rules, names sources and validators that only your project has, and switches built-in rules off:
+
+```toml
+disable = ["debug-server"]
+
+# A path from input to a call.
+[[rule]]
+id = "audit-log-forging"
+cwe = "CWE-117"
+severity = "medium"
+reaches = "the audit log"
+sink = [{ calls = ["write_audit"], arguments = [1] }]
+checks = ["one_line"]
+remediation = "Take line breaks out of the value."
+
+# A call that is a weakness wherever it stands. The patterns are regular expressions on its code.
+[[call]]
+id = "old-client"
+cwe = "CWE-477"
+severity = "low"
+title = "The old client is used"
+calls = ["LegacyClient"]
+code = ['LegacyClient\(']
+
+# A call that returns input.
+[[source]]
+calls = ["read_queue"]
+
+# A call that makes a value safe, for these rules or for all of them.
+[[validator]]
+calls = ["clean_path"]
+rules = ["path-traversal"]
+```
+
+`chennai scan . --rules team.toml` uses the file, and so does `chennai audit`. Rules in
+`~/.config/chennai/rules.toml` are always used. A project can hide its weaknesses behind such a file, so
+`.chennai/rules.toml` in the project is used only when `--rules` names it, and the report says which files were
+in use. A sink with `calls` alone and the `[[source]]` entries work for the languages of atom; for another
+analyzer, a sink names it and one of its categories, such as `{ analyzer = "golem", tag = "command" }`.
+
+Mark the lines that have to be found in a directory of samples with a comment `scan: audit-log-forging`, and
+check that the rules find those lines and no others:
+
+```bash
+chennai test-rules ./samples --rules team.toml
+```
 
 In a build, look only at what changed and fail on serious findings:
 
@@ -173,6 +233,63 @@ the analyzer could not read, and says that it is incomplete when code of the mai
 The exit status is 0 when the scan ran, 1 when `--fail-on` applies and 2 when nothing could be assessed. The
 report files are the same as those of an audit, so [exports](#reports-and-exports) work the same way, and
 `--json` prints the `chennai.audit.v2` document.
+
+### `explain`
+
+Tells a finding of the last scan or audit in words, from templates and without a model: where input enters, each
+place it passes, why the last call is dangerous, the usual fix for that weakness in the language of the file, and
+what is left for you to check.
+
+```bash
+chennai explain F-38e2
+```
+
+### `surface`
+
+Lists the functions that input enters, the dangerous calls that each of them reaches, and the functions that most
+of the paths go through, where one check covers many paths. It shows all paths to calls that a rule is about, also
+those that `scan` does not report, so it is an overview and not a list of weaknesses.
+
+```bash
+chennai surface ./app
+```
+
+`--json` prints all of it. When a project has no input that the analyzer knows, as a library, the parameters of its
+functions count as input.
+
+### `triage`
+
+Decide about the findings of the last scan or audit. Without a command it lists them with their ids.
+
+```bash
+chennai triage
+chennai triage dismiss F-38e2 --reason "the name comes from our own table"
+chennai triage postpone F-5579 --until 2027-03-31
+chennai triage accept F-6fb3
+```
+
+Reports leave out findings that are dismissed or postponed and say how many there are. `--fail-on` does not
+count them, and the refuter of an audit does not spend tokens on them. An accepted finding stays, with the
+decision beside it. `clear` takes a decision back.
+
+A decision is about the code that you looked at. It ends, and the finding is back, when a statement on the path
+changes or input arrives from another place. A change elsewhere, such as in a check that is not on the path,
+does not end it. Decisions are kept in `.chen/triage.json` with a seal made from a key in your home directory,
+so a project cannot dismiss its own findings, and the file does not work for another user.
+
+To start with a project that has many findings, record them as known and look only at new ones:
+
+```bash
+chennai triage baseline
+```
+
+`chennai triage baseline --output baseline.json` writes them to a file for other machines, which `scan` and
+`audit` read with `--baseline baseline.json`. Whoever can edit that file can hide findings, so in CI take it from
+the target branch and not from the pull request.
+
+The SARIF export contains the findings that are set aside, each with its reason under `suppressions`. GitHub's
+documentation of code scanning does not list that property, so the [GitHub Action](docs/first-finding.md#in-a-pull-request) removes
+them before it uploads the file.
 
 ### `mcp`
 

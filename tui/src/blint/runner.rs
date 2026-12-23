@@ -61,6 +61,7 @@ pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<
     }
     let status = Command::new(&blint_bin)
         .args(&scan_args)
+        // Stdout belongs to the JSON document of a run.
         .stdout(crate::shared::messages())
         .stderr(crate::shared::messages())
         .status()

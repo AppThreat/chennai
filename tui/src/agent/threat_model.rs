@@ -566,6 +566,8 @@ pub(crate) mod tests {
             rating: None,
             group: None,
             scope: Default::default(),
+            triage: None,
+            code_digest: None,
         }
     }
 

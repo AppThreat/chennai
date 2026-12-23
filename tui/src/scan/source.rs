@@ -56,6 +56,26 @@ impl<'a> Sources<'a> {
         Sources { root, files: HashMap::new() }
     }
 
+    /// The statement on one line of a file, as one text. Empty when the file cannot be read.
+    pub fn statement_at(&mut self, file: &str, line: u32) -> String {
+        let lines = self.lines(file);
+        let (start, end) = statement(&lines, line as usize);
+        // The mark of a sample names the rule, which can look like a part of the code.
+        let without_mark = |l: &String| l.split("scan: ").next().unwrap_or("").to_string();
+        lines[start..end].iter().map(without_mark).collect::<Vec<_>>().join("\n")
+    }
+
+    /// Whether a tool wrote the file, going by its name and the usual words at its start.
+    pub fn is_generated(&mut self, file: &str) -> bool {
+        const NAMES: [&str; 7] =
+            [".min.js", ".pb.go", "_pb2.py", "_pb2_grpc.py", ".g.cs", ".Designer.cs", ".generated.cs"];
+        if NAMES.iter().any(|n| file.ends_with(n)) {
+            return true;
+        }
+        let lines = self.lines(file);
+        lines.iter().take(10).any(|l| l.contains("@generated") || l.contains("DO NOT EDIT"))
+    }
+
     /// The lines of a file inside the source root. None when it cannot be read.
     fn lines(&mut self, file: &str) -> Rc<Vec<String>> {
         if let Some(lines) = self.files.get(file) {
