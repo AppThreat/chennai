@@ -27,7 +27,7 @@ pub use loader::DosaiReports;
 #[allow(unused_imports)]
 pub use runner::{dosai_dataflows_path, dosai_methods_path, run_dosai};
 
-use crate::agent::proof::{Claim, FlowPath, Proof};
+use crate::agent::proof::{Claim, Proof};
 use crate::shared::backend::Backend;
 use crate::shared::{make_tool, pattern_match};
 use serde_json::{json, Value};
@@ -377,8 +377,8 @@ impl Backend for DosaiCtx {
     fn prove(&self, claim: Claim<'_>, reference: Option<&str>) -> Proof {
         proof::prove(&self.dataflows.report, claim, reference)
     }
-    fn paths(&self) -> Option<(Vec<FlowPath>, bool)> {
-        crate::shared::flow_proof::all_paths(proof::flows(&self.dataflows.report))
+    fn flows(&self) -> Option<crate::shared::flow_proof::Flows> {
+        proof::flows(&self.dataflows.report)
     }
 
     fn clone_box(&self) -> Box<dyn Backend> { Box::new(self.clone()) }

@@ -1,7 +1,7 @@
 //! Checking a claim against the data-flow slices of a dosai report.
 
 use crate::agent::proof::{Analyzer, Claim, FlowStep, Proof};
-use crate::shared::flow_proof::{Flows, bounded_roots, list, prove_flow, slice_steps, text};
+use crate::shared::flow_proof::{Ends, Flows, bounded_roots, list, prove_flow, slice_steps, text};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -96,7 +96,15 @@ pub fn flows(dataflows: &Value) -> Option<Flows> {
             text(&slice["SinkId"]),
             |id| nodes.get(id).map(|n| step(n)),
         );
-        flows.add(text(&slice["Id"]), steps);
+        let call = nodes.get(text(&slice["SinkId"])).map_or("", |n| text(&n["Symbol"]));
+        let ends = Ends {
+            source: text(&slice["SourceCategory"]).to_string(),
+            sink: text(&slice["SinkCategory"]).to_string(),
+            call: call.split('(').next().unwrap_or("").to_string(),
+            argument: slice["SinkArgumentIndex"].as_i64().map(|n| (n, None)),
+            goes_on: false,
+        };
+        flows.add(text(&slice["Id"]), steps, ends);
     }
     Some(flows)
 }

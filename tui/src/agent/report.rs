@@ -11,9 +11,9 @@ use crate::evidence::TransitionItem;
 use super::audit::{AuditOutcome, DEFAULT_PIPELINE, StageResult};
 use super::coverage::{self, Coverage, CoveredStage};
 use super::export::{self, RootComponent};
-use super::finding::{Finding, FindingSet, Location, RunProfile, Severity};
+use super::finding::{Finding, FindingSet, RunProfile, Severity};
 use super::markdown;
-use super::proof::{Analyzer, Claim, ProofState};
+use super::proof::{Analyzer, ProofState};
 use super::record::{ChangeInfo, Group, Scope, ThreatModelInfo, Verdict};
 use super::redact::redact_value;
 use serde::Deserialize;
@@ -324,7 +324,7 @@ pub fn render(
                         .collect(),
                 },
                 // The audit of a saved BOM has no code to run the other stages on.
-                default_stages: if outcome.is_some() && !(evidence.is_some() && ctx.source_root.is_none()) {
+                default_stages: if outcome.is_some() && mode == "audit" && !(evidence.is_some() && ctx.source_root.is_none()) {
                     if run.change.is_some() { super::audit::CHANGE_PIPELINE } else { DEFAULT_PIPELINE }
                 } else {
                     &[]
@@ -334,6 +334,7 @@ pub fn render(
                 findings: &findings.findings,
                 threat_model: run.threat_model.as_ref(),
             });
+            coverage.not_assessed.extend(run.scan_notes.iter().cloned());
             coverage.not_assessed.extend(evidence.map(|e| e.gaps()).unwrap_or_default());
             if let Some(change) = &run.change {
                 coverage.not_assessed.push(format!(
@@ -394,11 +395,7 @@ fn loaded_analyzers(ctx: &AgentCtx) -> Vec<Analyzer> {
     let plain = |name: &str| Analyzer { name: name.into(), version: None, roots: Vec::new() };
     let mut loaded: Vec<Analyzer> = ctx.engine.iter().map(|_| plain("atom")).collect();
     if let Some(backend) = &ctx.backend {
-        // A claim about no place proves nothing, and the answer still says who gave it.
-        let nowhere = Location { file: String::new(), line: None, tag: None };
-        let claim = Claim { source: &nowhere, sink: &nowhere };
-        let answered = backend.prove(claim, None).analyzer;
-        loaded.push(answered.unwrap_or_else(|| plain(backend.backend_name())));
+        loaded.push(backend.analyzer());
     }
     if loaded.is_empty()
         && let Some(evidence) = &ctx.run.lock().unwrap().evidence
@@ -707,6 +704,7 @@ mod tests {
                 asserted: false,
                 source: location.clone(),
                 sink: location,
+                other_sources: Vec::new(),
                 other_sinks: vec![OtherSink { file, line: None, tag: None, state }],
                 proof,
                 sanitizers_checked: vec![],

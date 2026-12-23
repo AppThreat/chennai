@@ -555,6 +555,7 @@ pub(crate) mod tests {
             asserted: true,
             source: Location { file: "src/in.py".into(), line: Some(1), tag: Some(tag.into()) },
             sink: Location { file: sink.into(), line: Some(2), tag: None },
+            other_sources: Vec::new(),
             other_sinks: vec![],
             proof: Proof::without_witness(ProofKind::Dataflow, ProofState::NotAssessed, "", "", None),
             sanitizers_checked: vec![],

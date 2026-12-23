@@ -44,6 +44,7 @@
       "enum": [
         "audit",
         "orchestrate",
+        "scan",
         "mcp",
         "single"
       ]
@@ -544,6 +545,13 @@
         },
         "sink": {
           "$ref": "#/$defs/location"
+        },
+        "other_sources": {
+          "type": "array",
+          "description": "Further places from which input reaches the same sink. Absent when there are none.",
+          "items": {
+            "$ref": "#/$defs/location"
+          }
         },
         "other_sinks": {
           "type": "array",

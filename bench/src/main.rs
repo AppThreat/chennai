@@ -3,12 +3,13 @@
 //!
 //! Usage:
 //!   chennai-bench run    [--corpus DIR] [--chennai PATH] [--mode MODE] [--reps N] [--results-dir DIR]
-//!   chennai-bench score  [--corpus DIR] [--results-dir DIR] [--output-dir DIR]
+//!   chennai-bench score  [--corpus DIR] [--results-dir DIR] [--output-dir DIR] [--expect FILE]
 //!   chennai-bench replay DIR [--corpus DIR] [--output-dir DIR] [--json]
 
 mod corpus;
 #[path = "../../tui/src/agent/cwe.rs"]
 mod cwe;
+mod expect;
 mod matching;
 mod output;
 mod report;
@@ -48,6 +49,9 @@ enum Command {
         /// Expect results only for this case and its repaired copy. Repeatable.
         #[arg(long = "case", value_name = "NAME")]
         cases: Vec<String>,
+        /// Fail when the results are worse than this file says.
+        #[arg(long, value_name = "FILE")]
+        expect: Option<PathBuf>,
         #[command(flatten)]
         prices: PriceArgs,
     },
@@ -111,12 +115,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             output_dir,
             corpus,
             cases,
+            expect,
             prices,
         } => {
+            let expected = expect.as_deref().map(expect::Expected::read).transpose()?;
             let rollup = rollup(&results_dir, &corpus, &cases, prices.prices())?;
             write(&rollup, output_dir.as_deref().unwrap_or(&results_dir))?;
             print!("{}", rollup.to_markdown());
-            Ok(())
+            let Some(expected) = expected else { return Ok(()) };
+            let difference = expected.compare(&rollup);
+            for line in &difference.better {
+                eprintln!("Better than expected, so the file can be updated: {line}.");
+            }
+            for line in &difference.worse {
+                eprintln!("Worse than expected: {line}.");
+            }
+            if difference.worse.is_empty() {
+                Ok(())
+            } else {
+                Err("the results are worse than expected".into())
+            }
         }
         Command::Replay {
             dir,

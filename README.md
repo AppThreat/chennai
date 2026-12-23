@@ -140,6 +140,40 @@ Makes the analysis of a project without a model: the atom or the report of its a
 chennai analyze ./app
 ```
 
+### `scan`
+
+Finds weaknesses with a fixed set of rules. It needs no model, no key and no network, and the same code gives
+the same report.
+
+```bash
+chennai scan ./app
+```
+
+The project is analyzed first, and that analysis is used again until a file changes. An analysis that came with
+the project is not used; name an `.atom` file to scan one that you trust. Each rule then looks at the
+paths from input to one kind of dangerous call, such as a shell command, an SQL statement or the path of a
+file. `chennai scan --list-rules` prints the rules with their CWE and the analyzers that support them.
+
+A finding says that a path exists, not that the project can be attacked: it carries the path as its proof and
+the state `not reviewed`. Paths that end at the same call are one finding with its other sources listed. The
+rules leave a path out when they cannot tell, for example when the value is checked on the way, is bound to a
+statement, or comes from the person who runs the program. The report names those calls and the reason under what
+was not assessed, so that you can look at them. Weaknesses that are not a path from input to a call, such as a
+missing permission check or a memory error, need [`chennai audit`](#deterministic-audits-chennai-audit) or a person.
+
+In a build, look only at what changed and fail on serious findings:
+
+```bash
+chennai scan . --since origin/main --fail-on high --export sarif
+```
+
+A scan covers the main language of the project. The report names source files in other languages and files that
+the analyzer could not read, and says that it is incomplete when code of the main language is missing.
+
+The exit status is 0 when the scan ran, 1 when `--fail-on` applies and 2 when nothing could be assessed. The
+report files are the same as those of an audit, so [exports](#reports-and-exports) work the same way, and
+`--json` prints the `chennai.audit.v2` document.
+
 ### `mcp`
 
 Serves the analysis to another agent over the Model Context Protocol on stdio. That agent's own model does the thinking, so chennai needs no API key, and `report_finding` runs the same check as in an audit.
@@ -356,6 +390,9 @@ recon → sink-hunter → taint-prover → auth-boundary → supply-chain → re
 chennai audit ./app --json --objective "Audit for command injection and path traversal"
 ```
 
+The rules of [`chennai scan`](#scan) run first and cost no tokens. The roles get their findings and the paths that
+the rules left out, and look for what fixed rules cannot see. The refuter reviews those findings like any other.
+
 The audit works on every supported target. For Rust, Go, Kotlin and .NET it runs the analyzer of that
 language first, and it fails when the analyzer does, because no finding could be proven without one.
 A binary, APK or IPA needs a blint report next to it or in the reports directory. All other
@@ -558,7 +595,7 @@ status 1 when no patch is verified or reviewed. Read every patch before you use 
 
 ### JSON output
 
-`--json` works with `chennai audit` and with `--ask`, with or without `--orchestrate`. Stdout
+`--json` works with `chennai audit`, `chennai scan` and with `--ask`, with or without `--orchestrate`. Stdout
 carries one `chennai.audit.v2` document and all progress goes to stderr. The document is described
 by [`docs/schema/chennai.audit.v2.schema.json`](docs/schema/chennai.audit.v2.schema.json).
 
@@ -566,7 +603,7 @@ by [`docs/schema/chennai.audit.v2.schema.json`](docs/schema/chennai.audit.v2.sch
 chennai ./app --ask "Audit for SQL injection" --json > result.json
 ```
 
-Its main keys are `mode` (`audit`, `orchestrate` or `single`), `analyzers`, `findings` (a flat
+Its main keys are `mode` (`audit`, `scan`, `orchestrate` or `single`), `analyzers`, `findings` (a flat
 list, each with `asserted`, `fingerprint` and a `proof` carrying `state`, `reason` and the
 `witness` path, and where they ran a `review`, `reproduction` and `rating`), `groups` (findings with
 one cause), `coverage`, `evidence` and `post_quantum` (see [above](#evidence-from-boms)), `totals` (with a count per proof state), `stages` and `profile`. Read `asserted`

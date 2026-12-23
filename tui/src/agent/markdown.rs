@@ -186,6 +186,13 @@ fn location(l: &Location) -> String {
 
 fn locations(out: &mut String, f: &Finding, sinks: usize) {
     out.push_str(&format!("- **Source:** {}\n", location(&f.source)));
+    if !f.other_sources.is_empty() {
+        let mut others: Vec<String> = f.other_sources.iter().take(sinks).map(location).collect();
+        if f.other_sources.len() > sinks {
+            others.push(format!("and {} more", f.other_sources.len() - sinks));
+        }
+        out.push_str(&format!("- **Other sources:** {}\n", others.join(", ")));
+    }
     out.push_str(&format!("- **Sink:** {}\n", location(&f.sink)));
     if f.other_sinks.is_empty() {
         return;

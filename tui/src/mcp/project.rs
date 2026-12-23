@@ -1,7 +1,6 @@
 //! The project a session works on, and the limits on what may be opened.
 
 use super::Options;
-use crate::agent::provider::{EventSink, LlmProvider, ProviderError, TurnRequest, TurnResult};
 use crate::agent::record::RunRecord;
 use crate::agent::AgentCtx;
 use crate::analysis::{self, BackendCtx};
@@ -19,15 +18,6 @@ pub struct Project {
     pub path: PathBuf,
     /// Whether the person who started the server lets it run analyzers.
     pub analysis: bool,
-}
-
-/// The client has the model. Nothing here asks one.
-struct NoModel;
-
-impl LlmProvider for NoModel {
-    fn stream_turn(&self, _: &TurnRequest, _: &mut dyn EventSink) -> Result<TurnResult, ProviderError> {
-        Err(ProviderError::Config("the MCP server has no model".into()))
-    }
 }
 
 impl Project {
@@ -71,29 +61,8 @@ impl Project {
             evidence: Some(Arc::new(Evidence::load(project_dir, records_dir, &given))),
             ..Default::default()
         };
-        let ctx = AgentCtx {
-            provider: std::sync::Arc::new(NoModel),
-            engine,
-            backend,
-            source_root: (!is_bom || text("source").is_some()).then(|| source.to_string_lossy().into_owned()),
-            reports_dir: Some(reports_dir),
-            system_prompt: String::new(),
-            max_tokens: 0,
-            no_thinking: true,
-            effort: String::new(),
-            allowed_tools: None,
-            orchestrate: false,
-            cancel: Default::default(),
-            debug_logger: None,
-            findings: Default::default(),
-            token_ledger: Default::default(),
-            process_note: Default::default(),
-            run_profile: Arc::new(Mutex::new(crate::agent::finding::RunProfile::new())),
-            run: Arc::new(Mutex::new(run)),
-            max_subagents: 0,
-            turn_budget: 0,
-            token_budget: 0,
-        };
+        let root = (!is_bom || text("source").is_some()).then(|| source.to_string_lossy().into_owned());
+        let ctx = AgentCtx::without_model(engine, backend, root, reports_dir, run);
         let project = Project { ctx, path, analysis: options.analysis };
         let text = project.describe(&notes);
         Ok((project, text))

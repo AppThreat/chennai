@@ -17,7 +17,7 @@ pub type BackendCtx = Box<dyn Backend>;
 pub struct Analyzer {
     pub name: &'static str,
     /// The file that shows a directory holds a report of this analyzer.
-    report: &'static str,
+    pub report: &'static str,
     /// Analyze the first directory and write the report into the second.
     run: fn(&Path, &Path) -> Result<(), String>,
     /// Open the report in a directory. The string is the source root.
@@ -102,7 +102,7 @@ impl Analyzer {
             .map(|dir| self.open_in(dir, source_dir))
     }
 
-    fn open_in(&self, dir: &Path, source_dir: &Path) -> Result<BackendCtx, String> {
+    pub fn open_in(&self, dir: &Path, source_dir: &Path) -> Result<BackendCtx, String> {
         (self.open)(dir, source_dir.to_string_lossy().into_owned())
     }
 }

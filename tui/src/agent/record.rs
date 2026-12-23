@@ -159,4 +159,6 @@ pub struct RunRecord {
     pub change: Option<std::sync::Arc<super::change::Change>>,
     /// What BOM tools recorded, once it was read.
     pub evidence: Option<std::sync::Arc<crate::evidence::Evidence>>,
+    /// What the rules of the scan did not report and could not look at, in sentences.
+    pub scan_notes: Vec<String>,
 }

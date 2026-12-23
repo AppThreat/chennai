@@ -6,7 +6,7 @@ pub mod runner;
 pub use loader::LoadedReport;
 pub use runner::{run_rusi, rusi_report_path};
 
-use crate::agent::proof::{Claim, FlowPath, Proof};
+use crate::agent::proof::{Claim, Proof};
 use crate::shared::backend::Backend;
 use serde_json::{json, Value};
 
@@ -80,8 +80,8 @@ impl Backend for RusiCtx {
     fn prove(&self, claim: Claim<'_>, reference: Option<&str>) -> Proof {
         proof::prove(&self.report.report, claim, reference)
     }
-    fn paths(&self) -> Option<(Vec<FlowPath>, bool)> {
-        crate::shared::flow_proof::all_paths(proof::flows(&self.report.report))
+    fn flows(&self) -> Option<crate::shared::flow_proof::Flows> {
+        proof::flows(&self.report.report)
     }
     fn clone_box(&self) -> Box<dyn Backend> { Box::new(self.clone()) }
 }

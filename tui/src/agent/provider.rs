@@ -282,6 +282,15 @@ pub trait LlmProvider {
     }
 }
 
+/// The provider of a run without a model.
+pub struct NoModel;
+
+impl LlmProvider for NoModel {
+    fn stream_turn(&self, _: &TurnRequest, _: &mut dyn EventSink) -> Result<TurnResult, ProviderError> {
+        Err(ProviderError::Config("this run has no model".into()))
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Shared retry / backoff helpers (used by both providers)
 // ---------------------------------------------------------------------------

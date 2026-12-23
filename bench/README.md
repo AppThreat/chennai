@@ -44,6 +44,7 @@ fair comparison):
 
 | Mode | Invocation |
 |------|-----------|
+| `scan` | `chennai scan <case> --json`: fixed rules without a model. It is free, and the model options are not passed on |
 | `audit` | `chennai audit <case> --json --objective "<obj>"` — deterministic fixed pipeline |
 | `audit-no-refute` | `chennai audit <case> --no-refute ...` — the same without the second opinion, which shows what that stage changes and costs |
 | `orchestrate` | `chennai <case> --orchestrate --json --ask "<obj>"` — LLM-driven coordinator |
@@ -63,7 +64,7 @@ Flags:
 - `--corpus DIR` — Corpus root (default: `./corpus`).
 - `--chennai PATH` — Path to chennai binary (default: `chennai` on PATH).
 - `--case NAME`: Run only this case and its repaired copy. Repeatable. Default: every case.
-- `--mode MODE` — Benchmark mode: `audit`, `audit-no-refute`, `orchestrate`, or `single`. Repeatable. Default: `audit`.
+- `--mode MODE` — Benchmark mode: `scan`, `audit`, `audit-no-refute`, `orchestrate`, or `single`. Repeatable. Default: `audit`.
 - `--reps N` — Repetitions per case × mode. Default: 1.
 - `--results-dir DIR` — Output directory for raw JSON results. Default: `./results`.
 - `--turn-budget`, `--token-budget`, `--provider`, `--model`, `--api-key`, `--base-url`, `--effort`, `--no-thinking` — Forwarded to the chennai binary.
@@ -82,6 +83,17 @@ Pass the same `--case` options as to `run` when only some cases ran, or the othe
 
 The three prices are per million tokens and are optional, but only come together. The numbers above
 are placeholders: use the current prices of the model that was run.
+
+`--expect FILE` compares the results with a file such as [`scan-expected.toml`](scan-expected.toml) and exits with an
+error when a run failed, a weakness is no longer found or a case has more false positives. This is how CI checks
+`chennai scan` on every pull request:
+
+```sh
+chennai-bench run --mode scan --chennai ../tui/target/release/chennai
+chennai-bench score --expect scan-expected.toml
+```
+
+Update the file when a change makes the results better, which the command points out.
 
 ### `replay`
 

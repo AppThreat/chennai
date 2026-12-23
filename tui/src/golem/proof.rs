@@ -2,7 +2,7 @@
 
 use super::query::golem_loc;
 use crate::agent::proof::{Analyzer, Claim, FlowStep, Proof};
-use crate::shared::flow_proof::{Flows, bounded_roots, list, prove_flow, slice_steps, text};
+use crate::shared::flow_proof::{Ends, Flows, bounded_roots, list, prove_flow, slice_steps, text};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -73,7 +73,19 @@ pub fn flows(report: &Value) -> Option<Flows> {
             text(&slice["sinkId"]),
             |id| nodes.get(id).map(|n| step(n)),
         );
-        flows.add(text(&slice["id"]), steps);
+        let ends = Ends {
+            source: text(&slice["sourceCategory"]).to_string(),
+            sink: text(&slice["sinkCategory"]).to_string(),
+            call: slice["sinkSymbol"].as_str().unwrap_or_else(|| text(&slice["sinkName"])).to_string(),
+            // The key of a flow has the number after the name of the call.
+            argument: text(&slice["flowKey"])
+                .split('|')
+                .skip_while(|part| Some(*part) != slice["sinkSymbol"].as_str())
+                .nth(1)
+                .and_then(|n| Some((n.parse().ok()?, None))),
+            goes_on: false,
+        };
+        flows.add(text(&slice["id"]), steps, ends);
     }
     Some(flows)
 }

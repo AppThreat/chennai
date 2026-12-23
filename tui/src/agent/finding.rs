@@ -65,6 +65,9 @@ pub struct Finding {
     pub asserted: bool,
     pub source: Location,
     pub sink: Location,
+    /// Further places from which input reaches the same sink.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_sources: Vec<Location>,
     /// Further places with the same fingerprint, such as a statement that is repeated.
     #[serde(default)]
     pub other_sinks: Vec<OtherSink>,
@@ -219,8 +222,13 @@ impl Finding {
         self.fingerprint == other.fingerprint
             || (self.sink.line.is_some()
                 && family(self) == family(other)
-                && (&self.source.file, self.source.line) == (&other.source.file, other.source.line)
+                && self.sources().any(|own| other.sources().any(|theirs| own == theirs))
                 && (&self.sink.file, self.sink.line) == (&other.sink.file, other.sink.line))
+    }
+
+    /// The places that the value comes from.
+    fn sources(&self) -> impl Iterator<Item = (&str, Option<u32>)> {
+        std::iter::once(&self.source).chain(&self.other_sources).map(|s| (s.file.as_str(), s.line))
     }
 
     /// The places where the finding says the weakness takes effect.
@@ -285,6 +293,13 @@ impl Finding {
 
     /// Take over what `other`, a record of the same finding, knows about further sinks.
     fn absorb(&mut self, other: Finding) {
+        if (&self.sink.file, self.sink.line) == (&other.sink.file, other.sink.line) {
+            self.other_sources.extend(other.other_sources.iter().cloned().chain([other.source.clone()]));
+            self.other_sources.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+            self.other_sources.dedup_by(|a, b| (&a.file, a.line) == (&b.file, b.line));
+            let own = (&self.source.file, self.source.line);
+            self.other_sources.retain(|l| (&l.file, l.line) != own);
+        }
         if self.fingerprint != other.fingerprint {
             return;
         }
@@ -852,6 +867,7 @@ mod tests {
             asserted: false,
             source: Location { file: "src/input.rs".into(), line: Some(1), tag: Some("cli".into()) },
             sink: Location { file: sink_file.into(), line: Some(sink_line), tag: None },
+            other_sources: Vec::new(),
             other_sinks: vec![],
             proof: proof(state),
             sanitizers_checked: vec!["escapeHtml".into()],
@@ -894,6 +910,23 @@ mod tests {
             let f = finding(Severity::High, claimed, "CWE-89", "a.py", 3, state);
             assert_eq!((f.confidence, f.asserted), (kept, shown), "{state:?}");
         }
+    }
+
+    #[test]
+    fn another_source_of_a_known_finding_is_the_same_finding() {
+        let mut set = FindingSet::new();
+        let mut known = finding(Severity::High, Confidence::Plausible, "CWE-89", "a.py", 3, ProofState::Proven);
+        let mut again = known.clone();
+        known.other_sources = vec![Location { line: Some(77), ..known.source.clone() }];
+        again.source.line = Some(77);
+        again.fingerprint = "another".into();
+        set.add(known);
+        set.add(again.clone());
+        assert_eq!(set.findings.len(), 1);
+        again.source.line = Some(78);
+        again.fingerprint = "third".into();
+        set.add(again);
+        assert_eq!(set.findings.len(), 2);
     }
 
     #[test]

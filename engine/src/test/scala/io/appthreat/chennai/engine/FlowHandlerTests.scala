@@ -4,8 +4,10 @@ import io.appthreat.chennai.engine.handlers.FlowHandler
 import io.appthreat.dataflowengineoss.language.Path
 import io.circe.parser
 import io.shiftleft.codepropertygraph.generated.EdgeTypes
+import io.shiftleft.codepropertygraph.generated.nodes.NewCall
 import io.shiftleft.semanticcpg.language.*
 import io.shiftleft.semanticcpg.testing.MockCpg
+import overflowdb.BatchedUpdate.DiffGraphBuilder
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 
@@ -77,6 +79,32 @@ class FlowHandlerTests extends AnyWordSpec with Matchers:
       val flows = FlowHandler.toFlowSet("t", paths ++ paths, 0, 10, purlOnly = false)
       flows.hcursor.get[Int]("total").toOption shouldBe Some(2)
 
+  "FlowHandler.sinkArgument" should:
+    "name the argument a value enters the sink through, however deep it sits in it" in:
+      def call(diff: DiffGraphBuilder, code: String, index: Int, name: Option[String] = None) =
+        val c = NewCall().name(code).code(code).argumentIndex(index).argumentName(name)
+        diff.addNode(c)
+        c
+      val g = MockCpg().withCustom { (diff, _) =>
+        val sink   = call(diff, "sink", -1)
+        val first  = call(diff, "first", 1)
+        val inner  = call(diff, "inner", 7)
+        val second = call(diff, "second", 2, Some("query"))
+        val other  = call(diff, "other", 1)
+        Seq(sink -> first, first -> inner, sink -> second).foreach((parent, child) =>
+            diff.addEdge(parent, child, EdgeTypes.AST)
+        )
+      }.cpg
+      def through(name: String) =
+          FlowHandler.sinkArgument(Path(List(g.call.name(name).head, g.call.name("sink").head)))
+      through("first") shouldBe Some((1, None))
+      through("inner") shouldBe Some((1, None))
+      through("second") shouldBe Some((2, Some("query")))
+      through("other") shouldBe None
+      val handedOn = List("other", "second", "other", "first", "sink").map(g.call.name(_).head)
+      FlowHandler.sinkArgument(Path(handedOn)) shouldBe Some((2, Some("query")))
+      FlowHandler.sinkArgument(Path(List(g.call.name("sink").head))) shouldBe None
+
   "FlowHandler.needsRepl" should:
     def needsRepl(json: String) = FlowHandler.needsRepl(parser.parse(json).toOption.get.hcursor)
 
@@ -88,6 +116,7 @@ class FlowHandlerTests extends AnyWordSpec with Matchers:
     "compute the presets without it" in:
       needsRepl("""{}""") shouldBe false
       needsRepl("""{"preset":"reachables"}""") shouldBe false
+      needsRepl("""{"preset":"sinks","sinkTags":"sql"}""") shouldBe false
       needsRepl(
         """{"preset":"cryptos","source":"atom.parameter","sink":"atom.call"}"""
       ) shouldBe false

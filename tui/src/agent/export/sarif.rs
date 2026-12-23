@@ -194,6 +194,10 @@ fn result(f: &Finding, rule_id: &str, rule_index: usize) -> Value {
         let text = format!("Another sink, proof {}", s.state.words());
         location(&s.file, s.line, Some(n + 2), &text)
     }));
+    let first = related.len() + 1;
+    related.extend(f.other_sources.iter().enumerate().map(|(n, s)| {
+        location(&s.file, s.line, Some(first + n), "Another source")
+    }));
     let text = format!(
         "{}. {} Proof: {}. Review: {}.",
         f.title.trim_end_matches('.'),

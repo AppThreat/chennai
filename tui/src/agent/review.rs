@@ -847,6 +847,7 @@ pub(crate) mod tests {
             asserted: false,
             source: Location { file: file.into(), line: Some(source_line), tag: Some(tag.into()) },
             sink: Location { file: file.into(), line: Some(sink_line), tag: None },
+            other_sources: Vec::new(),
             other_sinks: vec![],
             proof,
             sanitizers_checked: vec!["FINDER-SANITIZER".into()],

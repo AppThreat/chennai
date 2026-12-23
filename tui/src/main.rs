@@ -14,6 +14,7 @@ mod mcp;
 mod model;
 mod repl;
 mod rusi;
+mod scan;
 mod shared;
 mod ui;
 
@@ -296,6 +297,45 @@ enum CliCommand {
         #[arg(long, requires = "reproduce", default_value_t = 120,
               value_parser = clap::value_parser!(u64).range(1..=3600))]
         reproduce_timeout: u64,
+    },
+    /// Find weaknesses with a fixed set of rules, without a model, a key or a network.
+    ///
+    /// The project is analyzed first, and that analysis is used again until a file changes. The rules then look
+    /// at the paths from input to dangerous calls. A finding says that such a path exists. Nobody
+    /// has reviewed it, and the report lists the paths that the rules left out. Exit status: 0 when the
+    /// scan ran, 1 when --fail-on applies, 2 when nothing could be assessed.
+    Scan {
+        /// Project directory, or an .atom file (default: the current directory).
+        #[arg()]
+        path: Option<PathBuf>,
+        /// Source root directory.
+        #[arg(long)]
+        source: Option<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Report only what changed since this revision, such as origin/main.
+        #[arg(long, value_name = "REVISION")]
+        since: Option<String>,
+        /// Directory for the reports (default: .chen/chennai-reports in the project).
+        #[arg(long)]
+        reports_dir: Option<PathBuf>,
+        /// Print the report as JSON instead of Markdown (schema: chennai.audit.v2).
+        #[arg(long, default_value_t = false)]
+        json: bool,
+        /// Also write these exports into the reports directory: sarif, vdr (CycloneDX) and
+        /// advisory.
+        #[arg(long, value_enum, value_delimiter = ',')]
+        export: Vec<ExportFormat>,
+        /// Leave findings below this severity out of the Markdown reports and the exports.
+        #[arg(long, value_enum)]
+        min_severity: Option<MinSeverity>,
+        /// Exit with status 1 when there is a finding of at least this severity.
+        #[arg(long, value_enum, value_name = "SEVERITY")]
+        fail_on: Option<MinSeverity>,
+        /// Print the rules and exit.
+        #[arg(long, default_value_t = false)]
+        list_rules: bool,
     },
     /// Write patches for one finding of a saved report, each checked on a copy of the project.
     ///
@@ -2893,6 +2933,39 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 }),
             },
         ),
+        CliCommand::Scan {
+            path, source, engine, since, reports_dir, json, export, min_severity, fail_on, list_rules,
+        } => {
+            if *list_rules {
+                println!("{}", scan::list_rules());
+                return Ok(());
+            }
+            let options = scan::run::Options {
+                path: path.clone().unwrap_or_else(|| PathBuf::from(".")),
+                source: source.clone(),
+                engine: engine.clone(),
+                since: since.clone(),
+                reports_dir: reports_dir.clone(),
+            };
+            let view = View { min_severity: min_severity.map(Into::into), include_low_value: false };
+            let outcome = scan::run::run(&options, &view, export).unwrap_or_else(|e| exit_unreadable(&e));
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&outcome.document)?);
+            } else {
+                print!("{}", outcome.markdown);
+            }
+            if let Some(reason) = &outcome.failed {
+                exit_unreadable(&format!("nothing was assessed: {reason}"));
+            }
+            if let Some(minimum) = fail_on {
+                let count = outcome.at_least(&(*minimum).into());
+                if count > 0 {
+                    eprintln!("[scan] {count} path(s) found that nobody has reviewed; --fail-on applies.");
+                    std::process::exit(1);
+                }
+            }
+            Ok(())
+        }
         CliCommand::Patch {
             finding,
             path,

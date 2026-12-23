@@ -41,6 +41,7 @@ pub fn finding(title: &str, file: &str, line: u32, state: ProofState) -> Finding
         asserted: false,
         source: location("in.py", 1),
         sink: location(file, line),
+        other_sources: Vec::new(),
         other_sinks: vec![],
         proof,
         sanitizers_checked: vec![],

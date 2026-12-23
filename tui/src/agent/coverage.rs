@@ -51,6 +51,10 @@ pub fn assess(run: Run<'_>) -> Coverage {
 
     let mut not_assessed = Vec::new();
     for stage in stages.iter().filter(|s| !s.status.is_completed()) {
+        if stage.name == "scan" && stage.status == StageStatus::Truncated {
+            not_assessed.push("The scan did not cover all of the code, for the reasons in this list.".into());
+            continue;
+        }
         not_assessed.push(format!(
             "The stage \"{}\" did not complete ({}), so what it was to look at is not assessed.",
             stage.name,

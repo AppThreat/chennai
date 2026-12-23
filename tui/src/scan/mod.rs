@@ -1,0 +1,457 @@
+//! `chennai scan`: findings from the paths an analyzer lists and a fixed set of rules, without a
+//! model.
+//!
+//! A path becomes a finding when a [`Rule`] covers the call it ends at and nothing on the path
+//! speaks against it. What speaks against it, such as a check that a rule cannot judge, is
+//! written down with the place, so that nothing disappears without a word. A finding of the scan
+//! says that a path exists. Nobody has reviewed it.
+
+mod files;
+mod rules;
+pub mod run;
+mod source;
+#[cfg(test)]
+mod tests;
+
+use crate::agent::AgentCtx;
+use crate::agent::finding::{Confidence, Finding, Location, Severity};
+use crate::agent::fingerprint::relative_file;
+use crate::agent::proof::{Analyzer, Claim, FlowPath, bind};
+use crate::agent::scope::is_dependency;
+use crate::agent::submit::flow_steps;
+use crate::engine::Engine;
+use crate::shared::flow_proof::Ends;
+use rules::{Input, Origin, RULES, Rule};
+use serde_json::{Value, json};
+use source::Sources;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The most paths to ask an atom for, per kind of call.
+const MAX_PATHS: usize = 1000;
+/// The most places that a sentence about left-out paths names.
+const MAX_PLACES: usize = 10;
+/// The tags of an atom that mark untrusted input.
+const SOURCE_TAGS: &str = "framework-input|framework-route|cli-source";
+/// The calls to look at in a library, where any caller may pass untrusted input.
+const LIBRARY_TAGS: &[&str] = &["shell-exec", "sql", "code-execution"];
+
+/// A path of an analyzer, with what the rules look at.
+struct Candidate {
+    path: FlowPath,
+    ends: Ends,
+    /// Whose input the path starts from.
+    input: Input,
+    /// Text is put together on the way.
+    builds_text: bool,
+}
+
+/// What a scan found.
+#[derive(Default)]
+pub struct Scan {
+    pub findings: Vec<Finding>,
+    /// Paths that are not reported and what was not looked at, in sentences.
+    pub left_out: Vec<String>,
+    /// Whether all paths of the analyzer were read.
+    pub complete: bool,
+}
+
+/// Apply the rules to the project that is open in `ctx`.
+pub fn scan(ctx: &AgentCtx) -> Result<Scan, String> {
+    let root = ctx.source_root.as_deref();
+    let mut notes = Vec::new();
+    let complete;
+    let (analyzer, candidates, gaps) = match (&ctx.engine, &ctx.backend) {
+        (Some(engine), _) => {
+            let AtomPaths { candidates, gaps, notes: other, capped } = atom_paths(&mut engine.lock().unwrap())?;
+            complete = !capped;
+            notes = other;
+            let roots = SOURCE_TAGS.split('|').map(String::from).collect();
+            (Analyzer { name: "atom".into(), version: None, roots }, candidates, gaps)
+        }
+        (None, Some(backend)) => {
+            let flows = backend
+                .flows()
+                .ok_or_else(|| format!("{} lists no data flows, which the rules need", backend.backend_name()))?;
+            let candidates = flows
+                .paths
+                .into_iter()
+                .zip(flows.ends)
+                .map(|(path, ends)| Candidate {
+                    input: rules::input(&ends.source),
+                    path,
+                    ends,
+                    builds_text: false,
+                })
+                .collect();
+            // rusi notes each macro it does not expand and each file no crate uses, which is normal.
+            let is_normal = |g: &String| {
+                g.contains("bodies were not analyzed") || g.contains("not reachable from any crate root")
+            };
+            complete = flows.gaps.iter().all(is_normal);
+            (backend.analyzer(), candidates, flows.gaps)
+        }
+        (None, None) => return Err("there is no analysis of the code".into()),
+    };
+    let mut result = apply(candidates, &analyzer, root);
+    result.complete = complete;
+    result.left_out.extend(notes);
+    let gaps: BTreeSet<String> = gaps.into_iter().collect();
+    result.left_out.extend(gaps.into_iter().map(|g| format!("{}: {g}", analyzer.name)));
+    Ok(result)
+}
+
+struct AtomPaths {
+    candidates: Vec<Candidate>,
+    gaps: Vec<String>,
+    /// What was not asked about, in sentences.
+    notes: Vec<String>,
+    /// Whether some paths were not read.
+    capped: bool,
+}
+
+/// `name (count)` for the most frequent names.
+fn counted(kinds: BTreeMap<String, usize>) -> String {
+    let mut kinds: Vec<(String, usize)> = kinds.into_iter().collect();
+    kinds.sort_by(|a, b| (b.1, &a.0).cmp(&(a.1, &b.0)));
+    let shown: Vec<String> =
+        kinds.iter().take(MAX_PLACES).map(|(kind, n)| format!("{} ({n})", kind.trim())).collect();
+    let more = kinds.len().saturating_sub(MAX_PLACES);
+    let more = if more > 0 { format!(" and {more} other kinds") } else { String::new() };
+    format!("{}{more}", shown.join(", "))
+}
+
+fn atom_paths(engine: &mut Engine) -> Result<AtomPaths, String> {
+    let tags: Value =
+        engine.request("query", json!({"kind": "tagNames", "limit": 1000})).map_err(|e| e.to_string())?;
+    let present: BTreeSet<&str> = tags["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row[0]["v"].as_str())
+        .collect();
+    // Asked first, because the engine refuses it for an atom that cannot show a path.
+    let probe = json!({"preset": "sinks", "sinkTags": "sql", "take": 1, "limit": 1});
+    engine.request::<Value>("flows", probe).map_err(|e| e.to_string())?;
+    let library = !SOURCE_TAGS.split('|').any(|t| present.contains(t));
+    let (mut found, mut gaps, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut skipped, mut others) = (Vec::new(), BTreeMap::new());
+    for (tag, names) in rules::atom_tags() {
+        if !present.contains(tag) {
+            continue;
+        }
+        if library && !LIBRARY_TAGS.contains(&tag) {
+            skipped.push(tag);
+            continue;
+        }
+        let args = json!({
+            "preset": "sinks", "sinkTags": tag, "sourceTags": SOURCE_TAGS, "publicParameters": library,
+            "sinkNames": names,
+            // Calls with these tags are asked about by their tag alone.
+            "coveredTags": rules::atom_tags().iter().filter(|t| t.1.is_empty()).map(|t| t.0).collect::<Vec<_>>(),
+            "take": MAX_PATHS, "limit": MAX_PATHS,
+        });
+        let reply: Value = engine.request("flows", args).map_err(|e| e.to_string())?;
+        for (name, count) in reply["otherCalls"].as_object().into_iter().flatten() {
+            others.insert(format!("{tag} {name}"), count.as_u64().unwrap_or(0) as usize);
+        }
+        if reply["capped"] == true {
+            gaps.push(format!("there are more than {MAX_PATHS} paths to `{tag}` calls, and only that many were read"));
+        }
+        for flow in reply["flows"].as_array().ok_or("the engine's reply has no flows")? {
+            found.push(candidate(flow, tag, library));
+        }
+    }
+    if !skipped.is_empty() {
+        notes.push(format!(
+            "The project has no entry point that the analyzer knows, so parameters of its public methods were \
+             followed to shells, SQL and code that is run only. These other kinds of calls exist and were not \
+             looked at: {}.",
+            skipped.join(", ")
+        ));
+    }
+    if !others.is_empty() {
+        notes.push(format!(
+            "No rule covers these calls, and it was not looked at whether input reaches them: {}.",
+            counted(others)
+        ));
+    }
+    Ok(AtomPaths { candidates: found, capped: !gaps.is_empty(), gaps, notes })
+}
+
+/// One flow of the engine's reply.
+fn candidate(flow: &Value, tag: &str, library: bool) -> Candidate {
+    let steps = flow["steps"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let symbol = |s: &Value| s["symbol"].as_str().unwrap_or("").to_string();
+    let call = steps.last().map_or(String::new(), |last| match symbol(last) {
+        // A constructor has the name of its class in the code only.
+        name if name == "<init>" => {
+            let code = last["code"].as_str().unwrap_or("");
+            code.trim_start_matches("new ").split(['(', '<']).next().unwrap_or("").to_string()
+        }
+        // Any `exec` of Java is that of its runtime.
+        name if name == "exec" && last["file"].as_str().is_some_and(|f| f.ends_with(".java")) => {
+            "Runtime.exec".to_string()
+        }
+        name => name,
+    });
+    let tags = |v: &Value| -> Vec<String> {
+        v.as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect()
+    };
+    let source = if library { "parameter".to_string() } else { tags(&flow["sourceTags"]).join(" ") };
+    let name = flow["sinkArgumentName"].as_str().map(String::from);
+    Candidate {
+        input: rules::input(&source),
+        path: FlowPath { id: None, steps: flow_steps(flow) },
+        ends: Ends {
+            source,
+            sink: tag.to_string(),
+            call,
+            argument: flow["sinkArgument"].as_i64().map(|n| (n, name)),
+            goes_on: false,
+        },
+        builds_text: steps.iter().any(|s| {
+            let name = symbol(s);
+            name.starts_with("<operator>.addition")
+                || name.starts_with("<operator>.formatString")
+                || name.starts_with("<operator>.stringExpression")
+                || matches!(name.as_str(), "append" | "concat" | "format" | "formatted")
+        }),
+    }
+}
+
+/// Why a path is not a finding.
+enum Answer {
+    Report(&'static Rule),
+    LeftOut(&'static Rule, String),
+    /// No rule is about this kind of call or input.
+    NoRule(String),
+    Nothing,
+}
+
+/// The findings that end at one call, with the paths of each.
+type Place = (&'static str, String, u32);
+
+fn apply(candidates: Vec<Candidate>, analyzer: &Analyzer, root: Option<&str>) -> Scan {
+    let mut sources = Sources::new(root);
+    let mut groups: BTreeMap<Place, (&'static Rule, Vec<Candidate>)> = BTreeMap::new();
+    let mut left_out: BTreeMap<(&'static str, String), BTreeSet<(String, u32)>> = BTreeMap::new();
+    let mut no_rule: Vec<(String, (String, u32))> = Vec::new();
+    for mut candidate in candidates {
+        for step in &mut candidate.path.steps {
+            step.file = relative_file(root, &step.file);
+        }
+        let place = candidate.path.steps.last().map(|s| (s.file.clone(), s.line.unwrap_or(0))).unwrap_or_default();
+        if analyzer.name == "atom" && candidate.input == Input::Remote
+            && let Some(first) = candidate.path.steps.first()
+        {
+            candidate.input = sources.confirm(first, &candidate.ends.source);
+        }
+        match judge(&candidate, &analyzer.name, root, &mut sources) {
+            Answer::Report(rule) => {
+                let key = (rule.id, place.0, place.1);
+                groups.entry(key).or_insert((rule, Vec::new())).1.push(candidate);
+            }
+            Answer::LeftOut(rule, reason) => {
+                left_out.entry((rule.id, reason)).or_default().insert(place);
+            }
+            Answer::NoRule(kind) => no_rule.push((kind, place)),
+            Answer::Nothing => {}
+        }
+    }
+
+    // An atom can have one call under several tags, and one of them with a rule is enough.
+    let judged: BTreeSet<(String, u32)> = groups
+        .keys()
+        .map(|(_, file, line)| (file.clone(), *line))
+        .chain(left_out.values().flatten().cloned())
+        .collect();
+    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    for (kind, place) in no_rule {
+        if !judged.contains(&place) {
+            *kinds.entry(kind).or_default() += 1;
+        }
+    }
+
+    let mut result = Scan { complete: true, ..Default::default() };
+    for ((rule, reason), mut places) in left_out {
+        places.retain(|(file, line)| !groups.contains_key(&(rule, file.clone(), *line)));
+        if places.is_empty() {
+            continue;
+        }
+        let shown: Vec<String> =
+            places.iter().take(MAX_PLACES).map(|(f, l)| format!("{f}:{l}")).collect();
+        let more = places.len().saturating_sub(MAX_PLACES);
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        result.left_out.push(format!(
+            "The rule {rule} did not report {} call(s) that input reaches, because {reason}: {}{more}.",
+            places.len(),
+            shown.join(", ")
+        ));
+    }
+    if !kinds.is_empty() {
+        result.left_out.push(format!("No rule covers the paths to these calls: {}.", counted(kinds)));
+    }
+    result.findings = groups.into_values().map(|(rule, paths)| finding(rule, paths, analyzer, root)).collect();
+    result
+}
+
+fn judge(candidate: &Candidate, analyzer: &str, root: Option<&str>, sources: &mut Sources) -> Answer {
+    let Candidate { path, ends, input, .. } = candidate;
+    let (Some(first), Some(last)) = (path.steps.first(), path.steps.last()) else { return Answer::Nothing };
+    if ends.goes_on || path.steps.len() < 2 || ends.call.starts_with("<operator>.assignment") {
+        return Answer::Nothing;
+    }
+    let mut covered = false;
+    let mut chosen = None;
+    let mut other_argument = None;
+    for rule in RULES {
+        for sink in rule.sinks.iter().filter(|s| s.is(analyzer, &ends.sink, &ends.call)) {
+            covered = true;
+            if !sink.takes(ends.argument.as_ref()) {
+                other_argument.get_or_insert(rule);
+                continue;
+            }
+            chosen.get_or_insert((rule, sink.need));
+        }
+    }
+    if !covered {
+        return Answer::NoRule(format!("{} {}", ends.sink, ends.call));
+    }
+    if *input == Input::Other {
+        return Answer::NoRule(format!("{} {} from {}", ends.sink, ends.call, ends.source));
+    }
+    let Some((rule, need)) = chosen else {
+        return other_argument.map_or(Answer::Nothing, |rule| {
+            Answer::LeftOut(rule, "the value is another argument of the call, such as a bound value".into())
+        });
+    };
+    let no = |reason: &str| Answer::LeftOut(rule, reason.to_string());
+    if last.line.is_none() || first.line.is_none() {
+        return no("the analyzer gives no line for one end of the path");
+    }
+    if is_test(&last.file) {
+        return no("the call is in a test");
+    }
+    if last.file.starts_with('/') || is_dependency(root, &last.file) {
+        return no("the call is in a dependency");
+    }
+    match input {
+        Input::Settings => return no("the value comes from the settings or a file of the program"),
+        Input::Local if rule.origin == Origin::Remote => {
+            return no("the value comes from the person who runs the program");
+        }
+        Input::Field => return no("the value is a field of an object that does not look like a request"),
+        Input::Parameter if analyzer != "atom" || ends.source != "parameter" => {
+            return no("the value is a parameter, and the analyzer shows no input that reaches it");
+        }
+        Input::Parameter if !candidate.builds_text => {
+            return no("the value is a parameter of a public method, and no text is put together");
+        }
+        _ => {}
+    }
+    let text = sources.around(path);
+    if let Some(reason) = text.unmet(need, ends.argument.as_ref(), &ends.call) {
+        return no(&reason);
+    }
+    if let Some((check, at)) = text.check(rule.checks, &ends.call) {
+        return Answer::LeftOut(rule, format!("`{check}` is used on the value first ({at}) and a rule cannot tell if that is enough"));
+    }
+    Answer::Report(rule)
+}
+
+/// Whether a file holds tests, going by the names that test runners look for.
+fn is_test(file: &str) -> bool {
+    let mut parts: Vec<&str> = file.split('/').collect();
+    let name = parts.pop().unwrap_or("");
+    let stem = name.split('.').next().unwrap_or("");
+    parts.iter().any(|d| matches!(*d, "test" | "tests" | "__tests__" | "spec"))
+        || stem.starts_with("test_")
+        || stem.ends_with("_test")
+        || name.contains(".test.")
+        || name.contains(".spec.")
+        || (name.ends_with("Test.java") || name.ends_with("Tests.cs") || name.ends_with("Test.kt"))
+}
+
+/// One finding for the paths that end at one call. The shortest of them is its proof.
+fn finding(rule: &Rule, mut paths: Vec<Candidate>, analyzer: &Analyzer, root: Option<&str>) -> Finding {
+    let order = |c: &Candidate| {
+        let trust = match c.input {
+            Input::Remote => 0,
+            Input::Local => 1,
+            _ => 2,
+        };
+        let steps: Vec<_> = c.path.steps.iter().map(|s| (s.file.clone(), s.line, s.code.clone())).collect();
+        (trust, steps.len(), steps, c.path.id.clone())
+    };
+    paths.sort_by_cached_key(order);
+    let count = paths.len();
+    let location = |path: &FlowPath, first: bool, tag: &str| {
+        let step = if first { path.steps.first() } else { path.steps.last() };
+        let step = step.expect("a judged path has two ends");
+        Location { file: step.file.clone(), line: step.line, tag: (!tag.is_empty()).then(|| tag.to_string()) }
+    };
+    let best = &paths[0];
+    let source = location(&best.path, true, &best.ends.source);
+    let sink = location(&best.path, false, &best.ends.sink);
+    let mut other_sources: Vec<Location> =
+        paths[1..].iter().map(|c| location(&c.path, true, &c.ends.source)).collect();
+    other_sources.sort_by(|a, b| (&a.file, a.line, &a.tag).cmp(&(&b.file, b.line, &b.tag)));
+    other_sources.dedup_by(|a, b| (&a.file, a.line) == (&b.file, b.line));
+    other_sources.retain(|s| (&s.file, s.line) != (&source.file, source.line));
+
+    let (title, confidence) = match best.input {
+        Input::Remote => (format!("Untrusted input reaches {}", rule.reaches), Confidence::Plausible),
+        Input::Local => (format!("Input of the person who runs the program reaches {}", rule.reaches), Confidence::Low),
+        _ => (
+            format!("A parameter of a public method reaches {}; where its value comes from is not known", rule.reaches),
+            Confidence::Low,
+        ),
+    };
+    let reference = best.path.id.clone().unwrap_or_else(|| format!("rule {}", rule.id));
+    let claim = Claim { source: &source, sink: &sink };
+    let mut proof = bind(claim, std::slice::from_ref(&best.path), true, &reference, Some(analyzer.clone()));
+    proof.path_count = count;
+    let mut finding = Finding {
+        id: String::new(),
+        fingerprint: String::new(),
+        title,
+        severity: rule.severity.clone(),
+        cwe: Some(rule.cwe.to_string()),
+        confidence,
+        asserted: false,
+        source,
+        sink,
+        other_sources,
+        other_sinks: Vec::new(),
+        proof: proof.limit_to(Some(rule.cwe)),
+        sanitizers_checked: Vec::new(),
+        grounded_by: Some(format!("the rule {} of chennai scan", rule.id)),
+        remediation: Some(rule.remediation.to_string()),
+        review: None,
+        reproduction: None,
+        rating: None,
+        group: None,
+        scope: Default::default(),
+    };
+    finding.settle(root);
+    finding
+}
+
+/// The rules, one line each, for `chennai scan --list-rules`.
+pub fn list_rules() -> String {
+    let mut lines = Vec::new();
+    for rule in RULES {
+        let mut analyzers: Vec<&str> = rule.sinks.iter().map(|s| s.analyzer).collect();
+        analyzers.dedup();
+        let severity: &Severity = &rule.severity;
+        lines.push(format!(
+            "{:<24} {:<9} {:<7} input reaches {} ({})",
+            rule.id,
+            rule.cwe,
+            format!("{severity:?}"),
+            rule.reaches,
+            analyzers.join(", ")
+        ));
+    }
+    lines.join("\n")
+}
