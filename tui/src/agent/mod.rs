@@ -25,6 +25,7 @@ pub mod memory;
 pub mod audit;
 mod budget;
 pub mod coverage;
+pub mod diff;
 pub mod export;
 pub mod redact;
 mod markdown;

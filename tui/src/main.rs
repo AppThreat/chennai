@@ -15,7 +15,7 @@ mod rusi;
 mod shared;
 mod ui;
 
-use agent::report::{ExportFormat, MinSeverity, ReportFormat, ReportSettings, View};
+use agent::report::{ExportFormat, MinSeverity, Report, ReportFormat, ReportSettings, View};
 use agent::{report::SchemaVersion, finding::FindingSet, finding::RunProfile, finding::TokenLedger, process_note::ProcessNote, AgentCtx, DebugLogger};
 use app::{App, BgStatus, BgTaskInfo, InitPhase, Panel};
 use bom::{find_existing_boms, BomStore};
@@ -247,6 +247,23 @@ enum CliCommand {
         #[arg(long, default_value_t = false)]
         include_low_value: bool,
     },
+    /// Compare two report.json files by fingerprint.
+    Diff {
+        old: PathBuf,
+        new: PathBuf,
+        /// Print the difference as JSON.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+        /// Exit with status 1 when the new report asserts a finding that the old one did not.
+        #[arg(long, value_enum)]
+        fail_on: Option<FailOn>,
+    },
+}
+
+/// What makes `chennai diff` fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum FailOn {
+    New,
 }
 
 /// Print to stderr only when debug mode is active.
@@ -2386,10 +2403,30 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             }
             Ok(())
         }
+        CliCommand::Diff { old, new, json, fail_on } => {
+            let read = |path: &Path| Report::read(path).unwrap_or_else(|e| exit_unreadable(&e)).0;
+            let (old, new) = (read(old), read(new));
+            let diff = agent::diff::diff(&old, &new);
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&diff)?);
+            } else {
+                print!("{}", diff.render_text());
+            }
+            if *fail_on == Some(FailOn::New) {
+                if !diff.new_complete {
+                    eprintln!("[diff] The new run is incomplete, so it may have missed findings.");
+                }
+                if diff.newly_asserted > 0 {
+                    eprintln!("[diff] {} newly asserted finding(s).", diff.newly_asserted);
+                    std::process::exit(1);
+                }
+            }
+            Ok(())
+        }
     }
 }
 
-/// Leave with status 2 when a report cannot be read.
+/// Leave with status 2 when a report cannot be read, apart from the 1 of `--fail-on`.
 fn exit_unreadable(error: &str) -> ! {
     eprintln!("error: {error}");
     std::process::exit(2);
