@@ -1,5 +1,6 @@
 package io.appthreat.chennai.engine.handlers
 
+import io.appthreat.chennai.engine.EngineContexts
 import io.appthreat.dataflowengineoss.language.*
 import io.appthreat.dataflowengineoss.queryengine.EngineContext
 import io.circe.{HCursor, Json}
@@ -321,7 +322,7 @@ object AlgoHandler:
     val sinkTag   = args.get[String]("sinkTag").toOption
     val limit     = args.get[Int]("limit").getOrElse(DefaultLimit)
 
-    given EngineContext = EngineContext()
+    given EngineContext = EngineContexts.forGraph(cpg)
 
     val (sources, sinks) = (sourceTag, sinkTag) match
       case (Some(src), Some(snk)) =>
