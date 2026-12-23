@@ -1,0 +1,101 @@
+agent-plugin/evals/select-chennai-deserialization/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-report/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-injection/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-host/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-dos/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-file-access/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-binary/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-concurrency/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-report/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-build-pipeline/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-threat-model/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-crypto/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-memory-safety/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-explore/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-concurrency/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-explore/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-threat-model/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-package-use/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-injection/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-ssrf/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-ssrf/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-deserialization/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-file-access/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-data-exposure/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-ai-agents/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-memory-safety/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-crypto/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/skills/chennai-explore/SKILL.md
+  s_99149a04ea4a5d::t_aaddf2049268db 3
+agent-plugin/skills/chennai-ai-agents/SKILL.md
+  s_99149a04ea4a5d::t_aaddf2049268db 3
+agent-plugin/evals/select-chennai-refute/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-build-pipeline/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-data-exposure/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-change-review/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-ai-agents/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-binary/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-dos/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-host/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-refute/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-crypto-keys/prompt.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-8
+agent-plugin/evals/select-chennai-package-use/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-crypto-keys/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+agent-plugin/evals/select-chennai-change-review/graders/skill.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 1-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "29dbae3e4e83091dd8756eb100279154d5219b90",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
