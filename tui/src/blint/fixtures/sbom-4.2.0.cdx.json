@@ -1,0 +1,25 @@
+{
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.7",
+ "metadata": {
+  "tools": {
+   "components": [
+    {
+     "type": "application",
+     "author": "OWASP Foundation",
+     "publisher": "OWASP Foundation",
+     "group": "owasp-dep-scan",
+     "name": "blint",
+     "version": "4.2.0",
+     "purl": "pkg:pypi/blint@4.2.0"
+    }
+   ]
+  },
+  "component": {
+   "type": "application",
+   "name": "vuln",
+   "purl": "pkg:generic/vuln"
+  }
+ },
+ "components": []
+}

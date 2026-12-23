@@ -1,0 +1,46 @@
+{
+ "scan_id": "e6342e20-3406-4c56-9b34-6936e2a20b1d",
+ "created": "2026-12-23 07:52:41+0000",
+ "findings": [
+  {
+   "id": "CHECK_CANARY",
+   "title": "Missing Canary Protection",
+   "description": "Canaries or canary words are known values that are placed between a buffer and control data on the stack to monitor buffer overflows.",
+   "severity": "medium",
+   "filename": "a5-jni-arm64-v8a.apk!lib/arm64-v8a/libjnidyn.so",
+   "exe_name": "a5-jni-arm64-v8a.apk!lib~arm64-v8a~libjnidyn.so",
+   "exe_type": "aarch64-dyn",
+   "finding_id": "d6d2e5d0b82a299d26ae1b9837b6d188"
+  },
+  {
+   "id": "CHECK_ANDROID_BTI_PAC",
+   "title": "arm64 library without BTI/PAC branch protection (no .note.gnu.property BTI/PAC; arm64 code is not branch-protected (rebuild with -mbranch-protection=standard))",
+   "description": "The arm64 .so carries no AArch64 GNU property note with BTI or PAC, so\nits indirect branches are not protected (rebuild with\n-mbranch-protection=standard).",
+   "severity": "low",
+   "filename": "a5-jni-arm64-v8a.apk!lib/arm64-v8a/libjnidyn.so",
+   "exe_name": "a5-jni-arm64-v8a.apk!lib~arm64-v8a~libjnidyn.so",
+   "exe_type": "aarch64-dyn",
+   "finding_id": "583f55b37af76df32939c893e8a7d2c6"
+  },
+  {
+   "id": "CHECK_CANARY",
+   "title": "Missing Canary Protection",
+   "description": "Canaries or canary words are known values that are placed between a buffer and control data on the stack to monitor buffer overflows.",
+   "severity": "medium",
+   "filename": "a5-jni-arm64-v8a.apk!lib/arm64-v8a/libjnistat.so",
+   "exe_name": "a5-jni-arm64-v8a.apk!lib~arm64-v8a~libjnistat.so",
+   "exe_type": "aarch64-dyn",
+   "finding_id": "17e9f17804b93eb8132cae4180cf96fb"
+  },
+  {
+   "id": "CHECK_ANDROID_BTI_PAC",
+   "title": "arm64 library without BTI/PAC branch protection (no .note.gnu.property BTI/PAC; arm64 code is not branch-protected (rebuild with -mbranch-protection=standard))",
+   "description": "The arm64 .so carries no AArch64 GNU property note with BTI or PAC, so\nits indirect branches are not protected (rebuild with\n-mbranch-protection=standard).",
+   "severity": "low",
+   "filename": "a5-jni-arm64-v8a.apk!lib/arm64-v8a/libjnistat.so",
+   "exe_name": "a5-jni-arm64-v8a.apk!lib~arm64-v8a~libjnistat.so",
+   "exe_type": "aarch64-dyn",
+   "finding_id": "24c6269de43988d8087d2f2808174390"
+  }
+ ]
+}
