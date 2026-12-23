@@ -56,7 +56,7 @@ pub struct Config {
     /// When true, omit the `thinking` block from request bodies (for providers that don't support
     /// Anthropic's adaptive thinking parameter, e.g. DeepSeek's Anthropic-compatible endpoint).
     pub no_thinking: bool,
-    /// When true, tool calls (atom_*, bom_*, rusi_*, golem_*, dosai_*, blint_*)
+    /// When true, tool calls (atom_*, bom_*, rusi_*, golem_*, kosi_*, dosai_*, blint_*)
     /// are logged to timestamped JSON files under `.chen/chennai-debug-logs/`.
     pub debug: bool,
     /// When true, the agent uses the orchestrator loop which delegates analysis

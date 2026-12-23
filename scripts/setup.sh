@@ -3,12 +3,13 @@
 # non-atom backends rely on, and install them onto a directory on PATH.
 #
 #   rusi  + golem   <- cdxgen-plugins-bin release (Rust + Go data-flow slicing)
+#   kosi            <- cdxgen-plugins-bin release (Kotlin data-flow slicing)
 #   dosai (full)    <- owasp-dep-scan/dosai release (.NET data-flow slicing)
 #   blint           <- pip/uv package (binary / APK / IPA analysis)
 #
 # Binaries are installed to $HOME/.local/bin by default, or /usr/local/bin with
 # --system (used by the container image). chennai resolves each tool from PATH
-# (or the RUSI_CMD / GOLEM_CMD / DOSAI_CMD / BLINT_CMD overrides), so once they
+# (or the RUSI_CMD / GOLEM_CMD / KOSI_CMD / DOSAI_CMD / BLINT_CMD overrides), so once they
 # are installed here no environment variables are required.
 #
 # Usage:
@@ -42,7 +43,7 @@ while [ $# -gt 0 ]; do
     --prefix=*) PREFIX="${1#*=}" ;;
     --force) FORCE=1 ;;
     --no-blint) INSTALL_BLINT=0 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -102,6 +103,12 @@ echo "    cdxgen-plugins-bin ${CDXGEN_PLUGINS_BIN_VERSION}, dosai ${DOSAI_VERSIO
 
 install_bin "${PLUGINS_BASE}/rusi-${PB_OS}-${PB_ARCH}"  "rusi"
 install_bin "${PLUGINS_BASE}/golem-${PB_OS}-${PB_ARCH}" "golem"
+if [ "${PB_OS}-${PB_ARCH}" = darwin-amd64 ]; then
+  echo "  note: kosi has no binary for Intel Macs. For Kotlin, download kosi-portable.jar from"
+  echo "        ${PLUGINS_BASE}/kosi-portable.jar and set KOSI_CMD to it."
+else
+  install_bin "${PLUGINS_BASE}/kosi-${PB_OS}-${PB_ARCH}" "kosi"
+fi
 install_bin "${DOSAI_BASE}/Dosai-${DOSAI_OS}-${DOSAI_ARCH}-full" "dosai"
 
 # ripgrep: powers chennai's `ripgrep` source-search tool (all modes).
@@ -130,7 +137,8 @@ install_ripgrep() {
 install_ripgrep
 
 # --- Verify -------------------------------------------------------------------
-for tool in rusi golem dosai; do
+for tool in rusi golem kosi dosai; do
+  [ -x "${PREFIX}/${tool}" ] || continue
   if "${PREFIX}/${tool}" --version >/dev/null 2>&1; then
     echo "  ok: $("${PREFIX}/${tool}" --version 2>&1 | head -n1)"
   else

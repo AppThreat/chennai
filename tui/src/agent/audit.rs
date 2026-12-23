@@ -430,6 +430,7 @@ mod tests {
             engine: None,
             backend: None,
             source_root: None,
+            reports_dir: None,
             system_prompt: "You are chennai, a security analysis agent.".into(),
             max_tokens: 1000,
             no_thinking: true,

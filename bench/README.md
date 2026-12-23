@@ -134,8 +134,7 @@ of the XSS case. Cases carry no `objective` that would do the same.
 
 3. **`build`** (optional) — A command that runs in the copy before chennai does. The Java, JavaScript
    and Python cases build their atom with it, so `atom` must be on `PATH`. chennai runs `golem` and
-   `rusi` itself for Go and Rust. The `audit` mode needs an atom, so it fails on those two languages;
-   use `--mode single` or `--mode orchestrate` for them.
+   `rusi` itself for Go and Rust, in every mode.
 
 A `case.toml` that does not load is an error, and `name` must equal the directory name. A repaired
 copy of a vulnerable case has `fixed_of = "<case>"` and no ground truth.

@@ -116,6 +116,23 @@ fn scoped_tools(ctx: &AgentCtx, allowed: Option<&[String]>) -> Vec<Value> {
     defs
 }
 
+/// What to use where a role names atom tools and there is no atom. Roles are written for atom.
+fn tools_without_atom(ctx: &AgentCtx) -> Option<String> {
+    if ctx.engine.is_some() {
+        return None;
+    }
+    let backend = ctx.backend.as_ref()?;
+    let definitions = backend.tool_definitions();
+    let names: Vec<&str> = definitions.iter().filter_map(|d| d["name"].as_str()).collect();
+    Some(format!(
+        "## Tools\nThis project was analyzed with {}, not as an atom, so there are no atom_* tools. \
+         Where the role above names one, use the closest of these: {}. Pass the slice or evidence \
+         id they print as `proof_ref` to `report_finding`.",
+        backend.backend_name(),
+        names.join(", ")
+    ))
+}
+
 /// Run a single sub-agent to completion. The sub-agent shares the same `findings`,
 /// `process_note`, and `token_ledger` from `ctx` but uses its own fresh `Transcript`
 /// and scoped toolset.
@@ -166,6 +183,10 @@ pub fn run_subagent(
     if !note_text.is_empty() {
         user_msg.push_str("\n\n");
         user_msg.push_str(&note_text);
+    }
+    if let Some(note) = tools_without_atom(ctx) {
+        user_msg.push_str("\n\n");
+        user_msg.push_str(&note);
     }
     transcript.push_user(&user_msg);
 
@@ -1038,6 +1059,7 @@ mod tests {
             engine: None,
             backend: None,
             source_root: None,
+            reports_dir: None,
             system_prompt: "You are chennai, a security analysis agent.".into(),
             max_tokens: 1000,
             no_thinking: true,
@@ -1110,6 +1132,15 @@ mod tests {
         assert!(names.contains(&"report_finding".into()), "{names:?}");
         assert!(names.contains(&"rusi_query".into()), "{names:?}");
         assert!(!names.iter().any(|n| n.starts_with("atom_")), "{names:?}");
+    }
+
+    #[test]
+    fn roles_learn_which_tools_replace_those_of_atom() {
+        let mut ctx = make_ctx(Box::new(MockProvider::new(vec![])));
+        assert_eq!(tools_without_atom(&ctx), None);
+        ctx.backend = Some(Box::new(crate::agent::submit::tests::EchoBackend));
+        let note = tools_without_atom(&ctx).unwrap();
+        assert!(note.contains("rusi_query") && note.contains("proof_ref"), "{note}");
     }
 
     // -----------------------------------------------------------------------

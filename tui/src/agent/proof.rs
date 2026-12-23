@@ -53,7 +53,7 @@ impl ProofState {
 /// The analyzer behind a proof.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Analyzer {
-    /// `atom`, `rusi`, `golem`, `dosai` or `blint`.
+    /// `atom`, `rusi`, `golem`, `kosi`, `dosai` or `blint`.
     pub name: String,
     /// The version the analyzer reports for itself.
     pub version: Option<String>,

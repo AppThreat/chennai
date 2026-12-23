@@ -68,7 +68,7 @@ pub fn run_golem(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
             "--dataflow-graph-out",
             &df_path.to_string_lossy(),
         ])
-        .stdout(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::inherit())
         .status()
         .map_err(|e| format!("failed to execute golem: {e}"))?;

@@ -1,4 +1,4 @@
-//! Checking a finding's claim against the data-flow slices of a rusi, golem or dosai report.
+//! Checking a finding's claim against the data-flow slices of a rusi, golem, kosi or dosai report.
 //!
 //! Each backend turns its report into [`Flows`], and [`prove_flow`] decides what they show.
 //! Matching a path against a claim is left to [`bind`]. What is added here is when the absence

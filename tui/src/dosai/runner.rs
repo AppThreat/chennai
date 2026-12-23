@@ -78,7 +78,7 @@ pub fn run_dosai(source_dir: &Path, out_dir: &Path) -> Result<Vec<PathBuf>, Stri
             "--o",
             &df_path.to_string_lossy(),
         ])
-        .stdout(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::inherit())
         .status()
         .map_err(|e| format!("failed to execute dosai dataflows: {e}"))?;

@@ -305,6 +305,7 @@ pub(crate) mod tests {
             engine,
             backend,
             source_root,
+            reports_dir: None,
             debug_logger: None,
             findings: Some(findings),
             process_note: None,

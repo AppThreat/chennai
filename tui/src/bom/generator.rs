@@ -36,7 +36,51 @@ pub fn has_existing_bom(dir: &Path) -> bool {
 
 /// Detect the programming language for a given source directory.
 /// Returns a short identifier suitable for BOM naming (e.g. "js", "py", "java").
+///
+/// Maven and Gradle build both Java and Kotlin, so a project they build is Kotlin when most of its
+/// source files are.
 pub fn detect_language(source_dir: &Path) -> Option<String> {
+    let language = language_from_markers(source_dir);
+    if matches!(language.as_deref(), None | Some("java")) && is_mostly_kotlin(source_dir) {
+        return Some("kotlin".to_string());
+    }
+    language
+}
+
+/// Directories that hold dependencies, build output or version control data.
+const SKIPPED_DIRS: [&str; 9] =
+    [".git", "node_modules", "vendor", "target", "bin", "obj", ".chen", "dist", "build"];
+
+/// Whether `dir` has more Kotlin than Java source files, leaving out tests.
+fn is_mostly_kotlin(dir: &Path) -> bool {
+    /// Enough to tell the two apart, and a bound on the time a huge tree takes.
+    const MAX_ENTRIES: usize = 50_000;
+    let (mut kotlin, mut java, mut seen) = (0, 0, 0);
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > MAX_ENTRIES {
+                return kotlin > java;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // `file_type` does not follow links, so a link to a parent cannot loop.
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                let tests = name == "tests" || name.to_lowercase().ends_with("test");
+                if !tests && !SKIPPED_DIRS.contains(&name.as_str()) {
+                    pending.push(entry.path());
+                }
+            } else if name.ends_with(".kt") {
+                kotlin += 1;
+            } else if name.ends_with(".java") {
+                java += 1;
+            }
+        }
+    }
+    kotlin > java
+}
+
+fn language_from_markers(source_dir: &Path) -> Option<String> {
     let markers = [
         ("package.json", "js"),
         ("yarn.lock", "js"),
@@ -48,6 +92,8 @@ pub fn detect_language(source_dir: &Path) -> Option<String> {
         ("pom.xml", "java"),
         ("build.gradle", "java"),
         ("build.gradle.kts", "java"),
+        ("settings.gradle", "java"),
+        ("settings.gradle.kts", "java"),
         ("gradle.lockfile", "java"),
         ("Cargo.toml", "rust"),
         ("Cargo.lock", "rust"),
@@ -98,6 +144,7 @@ pub fn detect_language(source_dir: &Path) -> Option<String> {
     for (report, lang) in [
         ("golem-report.json", "go"),
         ("rusi-report.json", "rust"),
+        ("kosi-report.json", "kotlin"),
         ("dosai-dataflows.json", "dotnet"),
     ] {
         if source_dir.join(report).is_file() {
@@ -125,10 +172,7 @@ fn find_nested_language_marker(dir: &Path, max_depth: usize) -> Option<String> {
         if path.is_dir() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if matches!(
-                name.as_ref(),
-                ".git" | "node_modules" | "vendor" | "target" | "bin" | "obj" | ".chen" | "dist"
-            ) {
+            if SKIPPED_DIRS.contains(&name.as_ref()) {
                 continue;
             }
             subdirs.push(path);
@@ -438,6 +482,30 @@ mod tests {
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::write(nested.join("go.mod"), "module example.com/api").unwrap();
         assert_eq!(detect_language(dir.path()).as_deref(), Some("go"));
+    }
+
+    #[test]
+    fn test_detect_language_kotlin() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |file: &str| {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        };
+        let detected = || detect_language(dir.path());
+        write("settings.gradle.kts");
+        write("app/src/main/java/A.java");
+        write("app/src/test/kotlin/ATest.kt");
+        write("app/src/test/kotlin/BTest.kt");
+        write("app/build/generated/G.kt");
+        write("app/build/generated/H.kt");
+        assert_eq!(detected().as_deref(), Some("java"));
+        write("app/src/main/kotlin/A.kt");
+        assert_eq!(detected().as_deref(), Some("java"));
+        write("app/src/main/kotlin/B.kt");
+        assert_eq!(detected().as_deref(), Some("kotlin"));
+        write("package.json");
+        assert_eq!(detected().as_deref(), Some("js"));
     }
 
     #[test]

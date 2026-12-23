@@ -16,7 +16,7 @@ Derive identity ONLY from tool output:
 - the SBOM (bom_query): the root/metadata component name and version, component
   PURLs, and licenses are the most authoritative source of "what this is".
 - package / module / namespace names, file paths, and entry points returned by
-  the analysis tools (atom_query, golem_query, rusi/dosai queries, blint_*).
+  the analysis tools (atom_query, golem_query, rusi/kosi/dosai queries, blint_*).
 - exported symbols, HTTP endpoints, recovered strings, and declarations the tools
   report.
 If a tool has not yet shown you a fact, you do not know it. When asked "what is
@@ -92,17 +92,26 @@ Good vs bad openings:
 Reacting to evidence in this voice is exactly right — let curiosity and suspicion show. Openings like "Ah, I see — this is where the flow is validated", "Oh wait, this flow seems to pass through the method of interest", or "I have to carefully track all the control flows here" are the target register: a reviewer noticing things and reasoning about them, not a tool announcing its next call.
 Every finding must still carry file:line evidence. After each tool result, briefly share observations or insights — it keeps the transcript lively and shows your reasoning progress."#;
 
+/// The names of the backends. The tools of each are called `<name>_<command>`.
+pub const BACKEND_NAMES: [&str; 5] = ["rusi", "golem", "kosi", "dosai", "blint"];
+
+/// The command in the name of a backend's tool, or `None` for any other tool.
+pub fn backend_command(tool: &str) -> Option<&str> {
+    let (name, command) = tool.split_once('_')?;
+    BACKEND_NAMES.contains(&name).then_some(command)
+}
+
 /// Unified interface for all non-atom analysis backends.
 ///
-/// Each backend (rusi/rust, golem/go, dosai/dotnet, blint/binary) implements this
+/// Each backend (rusi/rust, golem/go, kosi/kotlin, dosai/dotnet, blint/binary) implements this
 /// trait so the caller can dispatch uniformly via `Box<dyn Backend>` instead of
-/// pattern-matching a 4-variant enum.
+/// matching on an enum.
 pub trait Backend: Send + Sync {
     /// High-level summary of the analysis results.
     fn summary(&self) -> String;
     /// Query the backend by entity kind, with optional pattern and limit.
     fn query(&self, kind: &str, pattern: Option<&str>, limit: usize) -> String;
-    /// Short identifier used for tool-name prefixing ("rusi", "golem", "dosai", "blint").
+    /// Short identifier used for tool-name prefixing (one of [`BACKEND_NAMES`]).
     fn backend_name(&self) -> &'static str;
     /// The set of JSON tool definitions to send to the LLM.
     fn tool_definitions(&self) -> Vec<Value>;

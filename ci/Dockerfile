@@ -4,7 +4,7 @@
 # language toolchains (Java, Scala/sbt, Node, PHP, Ruby) and the Android SDK.
 # This image uses *native binaries end to end* -- it downloads the published
 # chennai release (chennai + chennai-engine), the standalone non-atom backends
-# (rusi, golem, dosai) and ripgrep, and installs blint for binary / APK / IPA
+# (rusi, golem, kosi, dosai) and ripgrep, and installs blint for binary / APK / IPA
 # analysis. Nothing is compiled here, so no GITHUB_TOKEN is needed.
 #
 # Everything lands under ${CHENNAI_HOME}/bin, which is placed on PATH.
@@ -67,7 +67,7 @@ RUN set -eux \
     && rm -f /tmp/chennai.tgz \
     && chmod +x ${CHENNAI_HOME}/bin/chennai ${CHENNAI_HOME}/bin/chennai-engine
 
-# Non-atom backend binaries (rusi, golem, dosai) + ripgrep fallback, into CHENNAI_HOME/bin.
+# Non-atom backend binaries (rusi, golem, kosi, dosai) + ripgrep fallback, into CHENNAI_HOME/bin.
 COPY scripts/setup.sh ${CHENNAI_HOME}/scripts/setup.sh
 RUN set -eux \
     && CDXGEN_PLUGINS_BIN_VERSION=${CDXGEN_PLUGINS_BIN_VERSION} \
@@ -78,7 +78,7 @@ RUN set -eux \
 
 RUN set -eux \
     && chennai --version || chennai --help >/dev/null 2>&1 || true \
-    && rusi --version && golem --version && dosai --version && rg --version && blint --help >/dev/null
+    && rusi --version && golem --version && kosi --version && dosai --version && rg --version && blint --help >/dev/null
 
 WORKDIR /app
 ENTRYPOINT ["chennai"]

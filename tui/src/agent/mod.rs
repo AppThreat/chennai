@@ -30,7 +30,7 @@ pub use debug_log::DebugLogger;
 
 use crate::config::{Config, ProviderKind};
 use crate::engine::Engine;
-use crate::shared::backend::Backend;
+use crate::shared::backend::{Backend, backend_command};
 use finding::{FindingSet, RunProfile, TokenLedger};
 use process_note::ProcessNote;
 use provider::{
@@ -282,9 +282,11 @@ pub fn create_provider(config: &Config) -> Result<Box<dyn LlmProvider + Send + S
 pub struct AgentCtx {
     pub provider: Box<dyn LlmProvider + Send + Sync>,
     pub engine: Option<Arc<Mutex<Engine>>>,
-    /// Optional loaded backend analysis context (rusi/golem/dosai/blint).
+    /// Optional loaded backend analysis context (rusi/golem/kosi/dosai/blint).
     pub backend: Option<Box<dyn Backend>>,
     pub source_root: Option<String>,
+    /// Where this run writes its reports, and a generated SBOM.
+    pub reports_dir: Option<std::path::PathBuf>,
     pub system_prompt: String,
     pub max_tokens: u32,
     pub no_thinking: bool,
@@ -299,7 +301,7 @@ pub struct AgentCtx {
     pub orchestrate: bool,
     pub cancel: Arc<AtomicBool>,
     /// Optional debug logger that records custom tool calls (atom_, bom_, rusi_,
-    /// golem_, dosai_, blint_) to timestamped JSON files under
+    /// golem_, kosi_, dosai_, blint_) to timestamped JSON files under
     /// `<source_root>/.chen/chennai-debug-logs/`.  Enabled via `--debug`.
     pub debug_logger: Option<DebugLogger>,
     /// Accumulated security findings, shared across tool calls.
@@ -336,6 +338,7 @@ pub struct ToolEnv<'a> {
     pub engine: Option<&'a Arc<Mutex<Engine>>>,
     pub backend: Option<&'a dyn Backend>,
     pub source_root: Option<&'a str>,
+    pub reports_dir: Option<&'a std::path::Path>,
     pub debug_logger: Option<&'a DebugLogger>,
     pub findings: Option<&'a Arc<Mutex<FindingSet>>>,
     pub process_note: Option<&'a Arc<Mutex<ProcessNote>>>,
@@ -348,6 +351,7 @@ impl AgentCtx {
             engine: self.engine.as_ref(),
             backend: self.backend.as_deref(),
             source_root: self.source_root.as_deref(),
+            reports_dir: self.reports_dir.as_deref(),
             debug_logger: self.debug_logger.as_ref(),
             findings: Some(&self.findings),
             process_note: Some(&self.process_note),
@@ -554,7 +558,7 @@ bounds + dedups the result automatically. Reserve atom_dsl_eval for traversals t
     reporting. Confirmed and refuted findings from previous sessions are in memory — check them
     before re-triaging to avoid duplicate work and contradicting an earlier conclusion. **Only
     store facts grounded in custom analysis tools** (`atom_*`, `blint_*`, `rusi_*`, `golem_*`,
-    `dosai_*`, `bom_*`). Do NOT store facts based on `read_file`, `ripgrep`, or git tools —
+    `kosi_*`, `dosai_*`, `bom_*`). Do NOT store facts based on `read_file`, `ripgrep`, or git tools —
     those produce no structural evidence and are not interesting for long-term memory.
     **SAVE proactively.** Whenever a custom analysis tool yields a durable structural fact —
     a callgraph relationship, a confirmed/refuted dataflow path, an entrypoint or auth
@@ -677,10 +681,9 @@ pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) ->
         "atom_algorithms" => engine_request(env, call_id, "algo", input),
         "report_finding" => submit::report_finding(env, call_id, input),
         // Backend-specific tool dispatch: tools named <backend>_<command>
-        _ if name.starts_with("rusi_") => backend_dispatch(env, call_id, name.strip_prefix("rusi_").unwrap(), input),
-        _ if name.starts_with("golem_") => backend_dispatch(env, call_id, name.strip_prefix("golem_").unwrap(), input),
-        _ if name.starts_with("dosai_") => backend_dispatch(env, call_id, name.strip_prefix("dosai_").unwrap(), input),
-        _ if name.starts_with("blint_") => backend_dispatch(env, call_id, name.strip_prefix("blint_").unwrap(), input),
+        _ if backend_command(name).is_some() => {
+            backend_dispatch(env, call_id, backend_command(name).unwrap_or_default(), input)
+        }
         "bom_query" => bom_query_dispatch(env, call_id, input),
         "project_memory" => memory::memory_dispatch(env.source_root, call_id, input),
         "process_note" => process_note_dispatch(env, call_id, input),
@@ -850,9 +853,11 @@ fn bom_query_dispatch(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
     // we reconstruct it from the source_root.
     let content = match env.source_root {
         Some(src) => {
-            let path = std::path::Path::new(src);
-            let mut store = crate::bom::BomStore::new();
-            let _ = store.load_path(path);
+            let project = std::path::Path::new(src);
+            let mut store = env.reports_dir.map(crate::bom::find_existing_boms).unwrap_or_default();
+            if !store.loaded {
+                store = crate::bom::find_existing_boms(project);
+            }
             if type_filter.is_some() {
                 store.set_type_filter(type_filter.map(|s| s.to_string()));
             }
@@ -1846,6 +1851,7 @@ mod tests {
             engine: None,
             backend: None,
             source_root: None,
+            reports_dir: None,
             system_prompt: "test".into(),
             max_tokens: 1000,
             no_thinking: false,
@@ -1874,6 +1880,7 @@ mod tests {
             engine: None,
             backend: None,
             source_root: None,
+            reports_dir: None,
             debug_logger: None,
             findings: None,
             process_note: Some(&note),
@@ -1890,6 +1897,7 @@ mod tests {
             engine: None,
             backend: None,
             source_root: None,
+            reports_dir: None,
             debug_logger: None,
             findings: None,
             process_note: Some(&note),
@@ -1912,6 +1920,7 @@ mod tests {
             engine: None,
             backend: None,
             source_root: None,
+            reports_dir: None,
             debug_logger: None,
             findings: None,
             process_note: Some(&note),
@@ -1933,12 +1942,33 @@ mod tests {
     }
 
     #[test]
+    fn bom_query_reads_the_sbom_in_the_reports_directory() {
+        let (project, reports) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let bom = r#"{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+            "components":[{"type":"library","name":"okhttp","version":"4.0.0"}]}"#;
+        std::fs::write(reports.path().join("sbom-kotlin-build.cdx.json"), bom).unwrap();
+        let env = |reports_dir| ToolEnv {
+            engine: None,
+            backend: None,
+            source_root: project.path().to_str(),
+            reports_dir,
+            debug_logger: None,
+            findings: None,
+            process_note: None,
+        };
+        let ask = |env: &ToolEnv| dispatch_tool(env, "id", "bom_query", &json!({})).content;
+        assert!(ask(&env(Some(reports.path()))).contains("okhttp"));
+        assert!(ask(&env(None)).contains("No BOM data"));
+    }
+
+    #[test]
     fn dispatch_tool_bom_query_without_source_returns_message() {
         let ctx = AgentCtx {
             provider: Box::new(crate::agent::anthropic::AnthropicProvider::new("test".into(), "test".into())),
             engine: None,
             backend: None,
             source_root: None,
+            reports_dir: None,
             system_prompt: "test".into(),
             max_tokens: 1000,
             no_thinking: false,

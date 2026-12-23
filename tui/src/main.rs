@@ -1,4 +1,5 @@
 mod agent;
+mod analysis;
 mod app;
 mod blint;
 mod bom;
@@ -7,6 +8,7 @@ mod config;
 mod dosai;
 mod engine;
 mod golem;
+mod kosi;
 mod model;
 mod repl;
 mod rusi;
@@ -19,12 +21,8 @@ use bom::{find_existing_boms, BomStore};
 use config::Config;
 use engine::Engine;
 use model::{OpenInfo, Summary};
-use crate::shared::backend::Backend as AnalysisBackend;
+use analysis::{Analyzer, BackendCtx};
 use blint::{BlintCtx, BlintReports};
-#[allow(unused_imports)]
-use dosai::{DosaiCtx, DosaiReports};
-use golem::GolemCtx;
-use rusi::RusiCtx;
 use ui::theme::Theme;
 
 use clap::Parser;
@@ -48,7 +46,7 @@ use std::thread;
 #[derive(Parser, Debug)]
 #[command(name = "chennai", version)]
 struct Args {
-    /// Project path (directory or .atom file) to analyse.
+    /// Project path (directory, .atom file or binary) to analyse.
     /// Omit this to run a subcommand (e.g. `chennai setup`).
     #[arg()]
     path: Option<PathBuf>,
@@ -85,7 +83,7 @@ struct Args {
     /// Path to a custom system prompt file. Overrides the built-in system prompt entirely.
     #[arg(long)]
     system_prompt: Option<PathBuf>,
-    /// Enable debug logging of custom tool calls (atom_*, bom_*, rusi_*, golem_*,
+    /// Enable debug logging of custom tool calls (atom_*, bom_*, rusi_*, golem_*, kosi_*,
     /// dosai_*, blint_*) to timestamped JSON files under `.chen/chennai-debug-logs/`.
     #[arg(long, default_value_t = false)]
     debug: bool,
@@ -151,7 +149,7 @@ enum CliCommand {
     /// per-stage text is not. Recommend `--effort high` (or `--effort max`) and
     /// temperature 0 where supported for maximum reproducibility.
     Audit {
-        /// Project path (directory or .atom file) to analyse.
+        /// Project path (directory, .atom file or binary) to analyse.
         #[arg()]
         path: Option<PathBuf>,
         /// Source root directory.
@@ -295,20 +293,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let source_root = args.source.clone();
     let json = args.json.then_some(args.schema);
 
-    // Detect the language to decide the analysis mode.
-    // For file targets, check if it is a binary artifact (APK, IPA, ELF, PE, etc.).
     let source_dir = source_root.as_ref().map(PathBuf::from).unwrap_or_else(|| path.to_path_buf());
-    let is_binary_artifact = path.is_file() && is_binary_file(path);
-    let language = if is_binary_artifact {
-        Some("binary".to_string())
-    } else {
-        bom::detect_language(&source_dir)
-    };
-    let is_non_atom = matches!(language.as_deref(), Some("rust" | "go" | "dotnet" | "binary"));
-
-    if is_non_atom {
+    if let Some(language) = analysis::language_without_atom(path, &source_dir) {
         return run_non_atom_mode(
-            path, &source_root, &source_dir, &language, &config, &theme,
+            &source_root, &source_dir, &language, &config, &theme,
             custom_system_prompt, args.ask.clone(), args.reports_dir.clone(), json,
         );
     }
@@ -459,6 +447,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         engine: Some(engine_arc.clone()),
                         backend: aux_backend.as_ref().map(|b| b.clone_box()),
                         source_root: agent_source_root.clone(),
+                        reports_dir: Some(reports_dir.clone()),
                         system_prompt,
                         max_tokens: 8192,
                         no_thinking: config.no_thinking,
@@ -679,6 +668,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         engine: None,
                         backend: None,
                         source_root: agent_source_root.clone(),
+                        reports_dir: Some(reports_dir.clone()),
                         system_prompt: String::new(),
                         max_tokens: 8192,
                         no_thinking: config.no_thinking,
@@ -728,10 +718,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[allow(clippy::too_many_arguments)]
 fn run_non_atom_mode(
-    _path: &Path,
     source_root: &Option<String>,
     source_dir: &Path,
-    language: &Option<String>,
+    language: &str,
     config: &Config,
     theme: &Theme,
     custom_system_prompt: Option<String>,
@@ -739,61 +728,14 @@ fn run_non_atom_mode(
     reports_dir_cli: Option<PathBuf>,
     json: Option<SchemaVersion>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let reports_dir = reports_dir_cli.unwrap_or_else(|| {
-        PathBuf::from(source_dir).join(".chen").join("chennai-reports")
-    });
-    let bom_store = find_existing_boms(&reports_dir);
-    let mut bom_store = if bom_store.loaded { bom_store } else {
-        find_existing_boms(source_dir)
-    };
+    let reports_dir = reports_dir_cli.unwrap_or_else(|| default_reports_dir(source_dir));
+    let bom_store = existing_bom(source_dir, &reports_dir);
 
-    // Try to load existing report for each backend (fast file check).
-    let existing_backend: Option<BackendCtx> = match language.as_deref() {
-        Some("rust") => {
-            locate_report_dir(rusi::runner::RUSI_REPORT_FILENAME, &reports_dir, source_dir)
-                .and_then(|dir| rusi::loader::LoadedReport::from_file(&rusi::rusi_report_path(&dir)).ok())
-                .map(|report| {
-                    Box::new(RusiCtx {
-                        report,
-                        source_root: source_dir.to_string_lossy().to_string(),
-                        callgraph_path: None,
-                        dataflow_path: None,
-                    }) as BackendCtx
-                })
-        }
-        Some("go") => {
-            locate_report_dir(golem::runner::GOLEM_REPORT_FILENAME, &reports_dir, source_dir)
-                .and_then(|dir| golem::loader::LoadedReport::from_file(&golem::golem_report_path(&dir)).ok())
-                .map(|report| {
-                    Box::new(GolemCtx {
-                        report,
-                        source_root: source_dir.to_string_lossy().to_string(),
-                        callgraph_path: None,
-                        dataflow_path: None,
-                    }) as BackendCtx
-                })
-        }
-        Some("dotnet") => {
-            locate_report_dir(dosai::runner::DOSAI_DATAFLOWS_FILENAME, &reports_dir, source_dir)
-                .and_then(|dir| dosai::loader::DosaiReports::load(&dir).ok())
-                .map(|reports| {
-                    Box::new(DosaiCtx {
-                        dataflows: reports.dataflows,
-                        methods: reports.methods,
-                        crypto: reports.crypto,
-                        source_root: source_dir.to_string_lossy().to_string(),
-                    }) as BackendCtx
-                })
-        }
-        Some("binary") => {
-            load_blint_backend(source_dir, &reports_dir).map(|ctx| Box::new(ctx) as BackendCtx)
-        }
-        _ => None,
-    };
+    let existing_backend = analysis::load_existing(language, source_dir, &reports_dir);
 
     // Fast path: all data already exists — proceed synchronously as before.
     let bom_ready = bom_store.loaded;
-    let backend_ready = existing_backend.is_some() || !matches!(language.as_deref(), Some("rust" | "go" | "dotnet" | "binary"));
+    let backend_ready = existing_backend.is_some();
     if bom_ready && backend_ready {
         return finish_non_atom_startup(
             source_dir, source_root, language, config, theme,
@@ -804,29 +746,10 @@ fn run_non_atom_mode(
 
     // Headless mode: generate synchronously.
     if ask.is_some() {
-        if !bom_store.loaded {
-            for lifecycle in bom::LIFECYCLES {
-                if let Ok(path) = bom::generate_bom(source_dir, &reports_dir, lifecycle, language.as_deref()) {
-                    let mut store = BomStore::new();
-                    if store.load_path(&path).is_ok() {
-                        bom_store = store;
-                        break;
-                    }
-                }
-            }
-        }
-        let generated: Option<Result<BackendCtx, String>> = match language.as_deref() {
-            Some("rust") => Some(load_or_generate_rusi(source_dir, &reports_dir, true, config.debug).map(|ctx| Box::new(ctx) as BackendCtx)),
-            Some("go") => Some(load_or_generate_golem(source_dir, &reports_dir, true, config.debug).map(|ctx| Box::new(ctx) as BackendCtx)),
-            Some("dotnet") => Some(load_or_generate_dosai(source_dir, &reports_dir, true, config.debug).map(|ctx| Box::new(ctx) as BackendCtx)),
-            Some("binary") => load_blint_backend(source_dir, &reports_dir).map(|ctx| Ok(Box::new(ctx) as BackendCtx)),
-            _ => None,
-        };
-        let backend = generated.and_then(|result| {
-            result
-                .inspect_err(|e| eprintln!("No analyzer report, so findings cannot be proven: {e}"))
-                .ok()
-        });
+        let bom_store = load_or_generate_bom(source_dir, &reports_dir, language);
+        let backend = analysis::load_or_run(language, source_dir, &reports_dir)
+            .inspect_err(|e| eprintln!("No analyzer report, so findings cannot be proven: {e}"))
+            .ok();
         return finish_non_atom_startup(
             source_dir, source_root, language, config, theme,
             custom_system_prompt, ask, reports_dir,
@@ -835,7 +758,7 @@ fn run_non_atom_mode(
     }
 
     // Slow path: spawn background tasks for cdxgen and/or analysis tool.
-    let source_root_str = source_root.clone().unwrap_or_else(|| source_dir.to_string_lossy().to_string());
+    let source_root_str = source_root.clone().unwrap_or_else(|| project_root(source_dir).to_string_lossy().to_string());
     let bg_progress = Arc::new(Mutex::new(Vec::new()));
 
     // cdxgen task (if no BOM loaded).
@@ -843,12 +766,12 @@ fn run_non_atom_mode(
         bg_progress.lock().unwrap().push(BgTaskInfo { name: "cdxgen".into(), status: BgStatus::Running });
         let progress = bg_progress.clone();
         let sdir = source_dir.to_path_buf();
-        let lang = language.clone();
+        let lang = language.to_string();
         let rdir = reports_dir.clone();
         thread::spawn(move || {
             let mut last_err = None;
             for lifecycle in bom::LIFECYCLES {
-                match bom::generate_bom(&sdir, &rdir, lifecycle, lang.as_deref()) {
+                match bom::generate_bom(&sdir, &rdir, lifecycle, Some(&lang)) {
                     Ok(_) => {
                         let mut tasks = progress.lock().unwrap();
                         if let Some(t) = tasks.iter_mut().find(|t| t.name == "cdxgen") {
@@ -867,82 +790,29 @@ fn run_non_atom_mode(
     }
 
     // Backend analysis task (if no existing report).
-    if existing_backend.is_none() {
-        match language.as_deref() {
-            Some("rust") => {
-                bg_progress.lock().unwrap().push(BgTaskInfo { name: "rusi".into(), status: BgStatus::Running });
-                let progress = bg_progress.clone();
-                let sdir = source_dir.to_path_buf();
-                let rdir = reports_dir.clone();
-                thread::spawn(move || {
-                    match rusi::run_rusi(&sdir, &rdir) {
-                        Ok(_) => {
-                            let mut tasks = progress.lock().unwrap();
-                            if let Some(t) = tasks.iter_mut().find(|t| t.name == "rusi") {
-                                t.status = BgStatus::Done;
-                            }
-                        }
-                        Err(e) => {
-                            let mut tasks = progress.lock().unwrap();
-                            if let Some(t) = tasks.iter_mut().find(|t| t.name == "rusi") {
-                                t.status = BgStatus::Failed(e);
-                            }
-                        }
-                    }
-                });
+    if existing_backend.is_none()
+        && let Some(analyzer) = Analyzer::for_language(language)
+    {
+        bg_progress.lock().unwrap().push(BgTaskInfo { name: analyzer.name.into(), status: BgStatus::Running });
+        let progress = bg_progress.clone();
+        let sdir = source_dir.to_path_buf();
+        let rdir = reports_dir.clone();
+        thread::spawn(move || {
+            let status = match analyzer.run(&sdir, &rdir) {
+                Ok(()) => BgStatus::Done,
+                Err(e) => BgStatus::Failed(e),
+            };
+            let mut tasks = progress.lock().unwrap();
+            if let Some(t) = tasks.iter_mut().find(|t| t.name == analyzer.name) {
+                t.status = status;
             }
-            Some("go") => {
-                bg_progress.lock().unwrap().push(BgTaskInfo { name: "golem".into(), status: BgStatus::Running });
-                let progress = bg_progress.clone();
-                let sdir = source_dir.to_path_buf();
-                let rdir = reports_dir.clone();
-                thread::spawn(move || {
-                    match golem::run_golem(&sdir, &rdir) {
-                        Ok(_) => {
-                            let mut tasks = progress.lock().unwrap();
-                            if let Some(t) = tasks.iter_mut().find(|t| t.name == "golem") {
-                                t.status = BgStatus::Done;
-                            }
-                        }
-                        Err(e) => {
-                            let mut tasks = progress.lock().unwrap();
-                            if let Some(t) = tasks.iter_mut().find(|t| t.name == "golem") {
-                                t.status = BgStatus::Failed(e);
-                            }
-                        }
-                    }
-                });
-            }
-            Some("dotnet") => {
-                bg_progress.lock().unwrap().push(BgTaskInfo { name: "dosai".into(), status: BgStatus::Running });
-                let progress = bg_progress.clone();
-                let sdir = source_dir.to_path_buf();
-                let rdir = reports_dir.clone();
-                thread::spawn(move || {
-                    match dosai::run_dosai(&sdir, &rdir) {
-                        Ok(_) => {
-                            let mut tasks = progress.lock().unwrap();
-                            if let Some(t) = tasks.iter_mut().find(|t| t.name == "dosai") {
-                                t.status = BgStatus::Done;
-                            }
-                        }
-                        Err(e) => {
-                            let mut tasks = progress.lock().unwrap();
-                            if let Some(t) = tasks.iter_mut().find(|t| t.name == "dosai") {
-                                t.status = BgStatus::Failed(e);
-                            }
-                        }
-                    }
-                });
-            }
-            _ => {}
-        }
+        });
     }
 
     // Create App with deferred init.
     let mut app = App::new(None, source_dir.to_string_lossy().to_string(), Summary::default(), source_root.clone());
     app.non_atom = true;
-    app.project_language = language.clone();
+    app.project_language = Some(language.to_string());
     app.focus = Panel::Repl;
     app.atom_path = source_dir.to_string_lossy().to_string();
     app.bg_progress = bg_progress;
@@ -966,6 +836,7 @@ fn run_non_atom_mode(
                     engine: None,
                     backend,
                     source_root: Some(source_root_str.clone()),
+                    reports_dir: Some(reports_dir.clone()),
                     system_prompt: String::new(),
                     max_tokens: 8192,
                     no_thinking: config.no_thinking,
@@ -1011,19 +882,78 @@ fn run_non_atom_mode(
     result.map_err(|e| Box::new(e) as Box<dyn std::error::Error>)
 }
 
-/// A boxed backend for non-atom analysis.
-pub type BackendCtx = Box<dyn AnalysisBackend>;
+/// The project directory of a source path, which for a binary is the directory it is in.
+fn project_root(source: &Path) -> &Path {
+    match source.parent() {
+        Some(parent) if source.is_file() => parent,
+        _ => source,
+    }
+}
 
-/// Locate a pre-generated backend report named `filename`, searching the reports
-/// directory first and then the source directory (where a user may have dropped a
-/// report manually). Returns the directory that contains it, if any.
-fn locate_report_dir(filename: &str, reports_dir: &Path, source_dir: &Path) -> Option<PathBuf> {
-    for dir in [reports_dir, source_dir] {
-        if dir.join(filename).is_file() {
-            return Some(dir.to_path_buf());
+fn default_reports_dir(source: &Path) -> PathBuf {
+    project_root(source).join(".chen").join("chennai-reports")
+}
+
+/// The SBOM in the reports directory, or else in the project. It is empty when neither has one.
+fn existing_bom(source: &Path, reports_dir: &Path) -> BomStore {
+    let store = find_existing_boms(reports_dir);
+    if store.loaded { store } else { find_existing_boms(project_root(source)) }
+}
+
+/// The project's SBOM, made with cdxgen when there is none yet. Without cdxgen it is empty.
+fn load_or_generate_bom(source: &Path, reports_dir: &Path, language: &str) -> BomStore {
+    let mut store = existing_bom(source, reports_dir);
+    for lifecycle in bom::LIFECYCLES {
+        if store.loaded {
+            break;
+        }
+        if let Ok(path) = bom::generate_bom(source, reports_dir, lifecycle, Some(language)) {
+            let _ = store.load_path(&path);
         }
     }
-    None
+    store
+}
+
+/// The facts remembered about a project, as a section of the system prompt.
+fn memory_section(source_root: Option<&str>) -> String {
+    agent::memory::FactStore::open(source_root)
+        .map(|s| s.index_markdown())
+        .filter(|index| index != "none yet")
+        .map(|index| {
+            format!(
+                "\n## Project memory (facts learned in previous sessions — HINTS, re-verify before reporting)\n\
+                 {index}\n\
+                 Use the project_memory tool (action:\"recall\"/\"search\") to read a fact's full body.\n"
+            )
+        })
+        .unwrap_or_default()
+}
+
+/// The system prompt for a project without an atom.
+fn non_atom_prompt(
+    language: &str,
+    backend: Option<&BackendCtx>,
+    bom_store: &BomStore,
+    source_root: &str,
+    custom: Option<String>,
+) -> String {
+    let memory = memory_section(Some(source_root));
+    if let Some(custom) = custom {
+        return format!("{custom}{memory}");
+    }
+    let bom_summary = if bom_store.loaded { bom_store.summary() } else { String::new() };
+    let components: Vec<String> = bom_store.components.iter().take(20).map(|r| {
+        format!("  - {} {} ({}) {}", r.type_display(), r.name_display(), r.version_display(), r.purl_display())
+    }).collect();
+    let components = (!components.is_empty()).then(|| components.join("\n"));
+    let prompt = match backend {
+        Some(b) => b.system_prompt(&b.summary(), Some(&bom_summary), components.as_deref(), None),
+        None => {
+            let summary = format!("Language: {language}\nNo structured analysis available. Use ripgrep/read_file to explore the codebase.");
+            build_agent_only_prompt(language, &summary, &bom_summary, components.as_deref())
+        }
+    };
+    format!("{prompt}{memory}")
 }
 
 /// Shared fast-path initialisation for non-atom mode when data already exists.
@@ -1031,7 +961,7 @@ fn locate_report_dir(filename: &str, reports_dir: &Path, source_dir: &Path) -> O
 fn finish_non_atom_startup(
     source_dir: &Path,
     source_root: &Option<String>,
-    language: &Option<String>,
+    language: &str,
     config: &Config,
     theme: &Theme,
     custom_system_prompt: Option<String>,
@@ -1041,40 +971,9 @@ fn finish_non_atom_startup(
     backend: Option<BackendCtx>,
     json: Option<SchemaVersion>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let source_root_str = source_root.clone().unwrap_or_else(|| source_dir.to_string_lossy().to_string());
-    let bom_summary = if bom_store.loaded { bom_store.summary() } else { String::new() };
-    let bom_components = if bom_store.loaded && !bom_store.components.is_empty() {
-        let top: Vec<String> = bom_store.components.iter().take(20).map(|r| {
-            format!("  - {} {} ({}) {}", r.type_display(), r.name_display(), r.version_display(), r.purl_display())
-        }).collect();
-        Some(top.join("\n"))
-    } else { None };
-
-    let summary_text = match &backend {
-        Some(ctx) => ctx.summary(),
-        None => format!("Language: {lang}\nNo structured analysis available. Use ripgrep/read_file to explore the codebase.", lang = language.as_deref().unwrap_or("unknown")),
-    };
-
-    let memory_index = crate::agent::memory::FactStore::open(Some(&source_root_str))
-        .map(|s| s.index_markdown())
-        .filter(|s| s != "none yet");
-    let memory_section = memory_index.as_ref().map(|idx| {
-        format!(
-            "\n## Project memory (facts learned in previous sessions — HINTS, re-verify before reporting)\n\
-             {idx}\n\
-             Use the project_memory tool (action:\"recall\"/\"search\") to read a fact's full body.\n"
-        )
-    }).unwrap_or_default();
-
-    let system_prompt = match custom_system_prompt {
-        Some(sp) => format!("{sp}{memory_section}"),
-        None => match &backend {
-            Some(ctx) => format!("{}{memory_section}", ctx.system_prompt(&summary_text, Some(&bom_summary), bom_components.as_deref(), None)),
-            None => {
-                format!("{}{memory_section}", build_agent_only_prompt(language.as_deref().unwrap_or("unknown"), &summary_text, &bom_summary, bom_components.as_deref()))
-            }
-        },
-    };
+    let source_root_str = source_root.clone().unwrap_or_else(|| project_root(source_dir).to_string_lossy().to_string());
+    let system_prompt =
+        non_atom_prompt(language, backend.as_ref(), &bom_store, &source_root_str, custom_system_prompt);
 
     if let Some(question) = ask {
         return run_headless_agent_non_atom(config, backend, source_root_str, system_prompt, question, reports_dir, json, source_dir);
@@ -1082,7 +981,7 @@ fn finish_non_atom_startup(
 
     let mut app = App::new(None, source_dir.to_string_lossy().to_string(), Summary::default(), source_root.clone());
     app.non_atom = true;
-    app.project_language = language.clone();
+    app.project_language = Some(language.to_string());
     app.focus = Panel::Repl;
     app.atom_path = source_dir.to_string_lossy().to_string();
     app.backend = backend.as_ref().map(|b| b.clone_box());
@@ -1111,6 +1010,7 @@ fn finish_non_atom_startup(
                     engine: None,
                     backend: backend.as_ref().map(|b| b.clone_box()),
                     source_root: Some(source_root_str.clone()),
+                    reports_dir: Some(reports_dir.clone()),
                     system_prompt,
                     max_tokens: 8192,
                     no_thinking: config.no_thinking,
@@ -1154,66 +1054,6 @@ fn finish_non_atom_startup(
     terminal.show_cursor()?;
 
     result.map_err(|e| Box::new(e) as Box<dyn std::error::Error>)
-}
-
-/// Try to load an existing rusi report or run rusi to generate one.
-/// When `headless` is true, skip interactive prompts and auto-run rusi.
-fn load_or_generate_rusi(source_dir: &Path, reports_dir: &Path, headless: bool, debug: bool) -> Result<RusiCtx, String> {
-    let make = |report: rusi::loader::LoadedReport, dir: &Path| RusiCtx {
-        report,
-        source_root: source_dir.to_string_lossy().to_string(),
-        callgraph_path: Some(dir.join(rusi::runner::RUSI_CALLGRAPH_FILENAME).to_string_lossy().to_string()),
-        dataflow_path: Some(dir.join(rusi::runner::RUSI_DATAFLOW_FILENAME).to_string_lossy().to_string()),
-    };
-
-    // If a report already exists (reports dir preferred, then source dir), load it.
-    if let Some(dir) = locate_report_dir(rusi::runner::RUSI_REPORT_FILENAME, reports_dir, source_dir) {
-        let report_path = rusi::rusi_report_path(&dir);
-        debug_eprintln!(debug, "Loading existing rusi report: {}", report_path.display());
-        let report = rusi::loader::LoadedReport::from_file(&report_path)?;
-        return Ok(make(report, &dir));
-    }
-
-    if !headless {
-        let msg = format!(
-            "No rusi analysis found for {d}\n\
-             Run rusi to analyze this Rust codebase? This may take a few minutes.",
-            d = source_dir.display()
-        );
-        if !bom::prompt_yes_no(&msg) {
-            return Err("rusi analysis cancelled by user".into());
-        }
-        eprint!("Running rusi analysis... ");
-        let _ = std::io::stderr().flush();
-    } else {
-        debug_eprintln!(debug, "No rusi report found. Running rusi analysis (headless)...");
-    }
-
-    let out_path = rusi::run_rusi(source_dir, reports_dir)?;
-    if !headless {
-        eprintln!("done.");
-    }
-    let report = rusi::loader::LoadedReport::from_file(&out_path)?;
-    Ok(make(report, reports_dir))
-}
-
-/// Load blint reports for a binary `artifact`, searching the artifact's own directory
-/// first and then `reports_dir`. blint names its files after the full artifact filename
-/// (including extension). Returns `None` if no metadata file is found.
-fn load_blint_backend(artifact: &Path, reports_dir: &Path) -> Option<BlintCtx> {
-    let base = artifact.file_name().and_then(|s| s.to_str())?;
-    let parent = artifact.parent().unwrap_or(Path::new("."));
-    for dir in [parent, reports_dir] {
-        if dir.join(format!("{base}-metadata.json")).is_file()
-            && let Ok(reports) = BlintReports::load(base, dir)
-        {
-            return Some(BlintCtx {
-                reports,
-                artifact_path: artifact.to_string_lossy().to_string(),
-            });
-        }
-    }
-    None
 }
 
 /// In atom mode, opportunistically load a blint backend so `blint_*` tools are offered
@@ -1277,84 +1117,6 @@ fn scan_dir_for_blint(dir: &Path, debug: bool) -> Option<BlintCtx> {
         }
     }
     None
-}
-
-/// Try to load an existing golem report (from `reports_dir` or `source_dir`) or run golem
-/// to generate one into `reports_dir`.
-fn load_or_generate_golem(source_dir: &Path, reports_dir: &Path, headless: bool, debug: bool) -> Result<GolemCtx, String> {
-    let make = |report: golem::loader::LoadedReport| GolemCtx {
-        report,
-        source_root: source_dir.to_string_lossy().to_string(),
-        callgraph_path: None, // golem embeds the call graph in the JSON report; no sidecar
-        dataflow_path: None,
-    };
-
-    if let Some(dir) = locate_report_dir(golem::runner::GOLEM_REPORT_FILENAME, reports_dir, source_dir) {
-        let report_path = golem::golem_report_path(&dir);
-        debug_eprintln!(debug, "Loading existing golem report: {}", report_path.display());
-        return Ok(make(golem::loader::LoadedReport::from_file(&report_path)?));
-    }
-
-    if !headless {
-        let msg = format!(
-            "No golem analysis found for {d}\n\
-             Run golem to analyze this Go codebase? This may take a few minutes.",
-            d = source_dir.display()
-        );
-        if !bom::prompt_yes_no(&msg) {
-            return Err("golem analysis cancelled by user".into());
-        }
-        eprint!("Running golem analysis... ");
-        let _ = std::io::stderr().flush();
-    } else {
-        debug_eprintln!(debug, "No golem report found. Running golem analysis (headless)...");
-    }
-
-    let out_path = golem::run_golem(source_dir, reports_dir)?;
-    if !headless {
-        eprintln!("done.");
-    }
-    Ok(make(golem::loader::LoadedReport::from_file(&out_path)?))
-}
-
-/// Try to load existing dosai reports (from `reports_dir` or `source_dir`) or run dosai to
-/// generate them into `reports_dir`.
-fn load_or_generate_dosai(source_dir: &Path, reports_dir: &Path, headless: bool, debug: bool) -> Result<DosaiCtx, String> {
-    let make = |reports: dosai::loader::DosaiReports| DosaiCtx {
-        dataflows: reports.dataflows,
-        methods: reports.methods,
-        crypto: reports.crypto,
-        source_root: source_dir.to_string_lossy().to_string(),
-    };
-
-    if let Some(dir) = locate_report_dir(dosai::runner::DOSAI_DATAFLOWS_FILENAME, reports_dir, source_dir) {
-        debug_eprintln!(debug, "Loading existing dosai reports from: {}", dir.display());
-        return Ok(make(dosai::loader::DosaiReports::load(&dir)?));
-    }
-
-    if !headless {
-        let msg = format!(
-            "No dosai analysis found for {d}\n\
-             Run dosai to analyze this .NET codebase? This may take a few minutes.",
-            d = source_dir.display()
-        );
-        if !bom::prompt_yes_no(&msg) {
-            return Err("dosai analysis cancelled by user".into());
-        }
-        eprint!("Running dosai analysis... ");
-        let _ = std::io::stderr().flush();
-    } else {
-        debug_eprintln!(debug, "No dosai reports found. Running dosai analysis (headless)...");
-    }
-
-    let outputs = dosai::run_dosai(source_dir, reports_dir)?;
-    if outputs.is_empty() {
-        return Err("dosai analysis produced no output files".into());
-    }
-    if !headless {
-        eprintln!("done.");
-    }
-    Ok(make(dosai::loader::DosaiReports::load(reports_dir)?))
 }
 
 /// Build a minimal system prompt for agent-only mode (no structured analysis data).
@@ -1448,6 +1210,7 @@ fn run_headless_agent(
         engine: Some(Arc::new(Mutex::new(engine))),
         backend: None,
         source_root,
+        reports_dir: Some(reports_dir.clone()),
         system_prompt,
         max_tokens: 8192,
         no_thinking: config.no_thinking,
@@ -1512,6 +1275,7 @@ fn run_headless_agent_non_atom(
         engine: None,
         backend,
         source_root: Some(source_root),
+        reports_dir: Some(reports_dir.clone()),
         system_prompt,
         max_tokens: 8192,
         no_thinking: config.no_thinking,
@@ -1673,6 +1437,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
                         engine: app.engine.clone(),
                         backend: app.backend.as_ref().map(|b| b.clone_box()),
                         source_root: source_root.clone(),
+                        reports_dir: Some(reports_dir.clone()),
                         system_prompt,
                         max_tokens: 8192,
                         no_thinking: config.no_thinking,
@@ -1713,6 +1478,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
                 let provider = ctx.provider;
                 let max_tokens = ctx.max_tokens;
                 let source_root_for_thread = ctx.source_root.clone();
+                let reports_dir_for_thread = ctx.reports_dir.clone();
                 let debug_logger = ctx.debug_logger.clone();
                 let findings = ctx.findings.clone();
                 let token_ledger = ctx.token_ledger.clone();
@@ -1729,6 +1495,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
                         engine: engine_for_thread,
                         backend: backend_for_thread,
                         source_root: source_root_for_thread,
+                        reports_dir: reports_dir_for_thread,
                         system_prompt,
                         max_tokens,
                         no_thinking,
@@ -2011,17 +1778,7 @@ fn fast_find_atom(path: &Path) -> Option<PathBuf> {
     if path.is_file() {
         return Some(path.to_path_buf());
     }
-    if let Ok(entries) = std::fs::read_dir(path) {
-        let mut atoms: Vec<_> = entries
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().map(|e| e == "atom").unwrap_or(false))
-            .collect();
-        atoms.sort();
-        if let Some(a) = atoms.into_iter().next() {
-            return Some(a);
-        }
-    }
-    None
+    analysis::atom_in(path)
 }
 
 /// Complete deferred initialisation after background tasks finish.
@@ -2095,61 +1852,16 @@ fn try_complete_startup(app: &mut App, source_root: &Option<String>, reports_dir
 
 /// Deferred init for non-atom mode: load generated BOM / backend reports and update App.
 fn try_complete_non_atom_startup(app: &mut App, source_root: &Option<String>, reports_dir: &Path) {
-    // Load BOM from reports directory.
-    let mut bom_store = bom::find_existing_boms(reports_dir);
-    if !bom_store.loaded {
-        let sp = source_root.as_ref().map(PathBuf::from);
-        bom_store = bom::find_existing_boms(sp.as_deref().unwrap_or(Path::new(".")));
-    }
+    let source = PathBuf::from(&app.atom_path);
+    let bom_store = existing_bom(source_root.as_ref().map_or(&source, Path::new), reports_dir);
     if bom_store.loaded {
         app.bom_store = Some(bom_store);
     }
 
-    // Load the appropriate backend report if not already loaded. Reports are searched
-    // in the reports directory first, then the source directory.
-    let source_dir = Path::new(&app.atom_path);
-    if app.backend.is_none() {
-        // Try rusi (Rust)
-        if let Some(dir) = locate_report_dir(rusi::runner::RUSI_REPORT_FILENAME, reports_dir, source_dir)
-            && let Ok(report) = rusi::loader::LoadedReport::from_file(&rusi::rusi_report_path(&dir))
-        {
-            app.backend = Some(Box::new(RusiCtx {
-                report,
-                source_root: app.atom_path.clone(),
-                callgraph_path: None,
-                dataflow_path: None,
-            }));
-        }
-        // Try golem (Go)
-        if app.backend.is_none()
-            && let Some(dir) = locate_report_dir(golem::runner::GOLEM_REPORT_FILENAME, reports_dir, source_dir)
-            && let Ok(report) = golem::loader::LoadedReport::from_file(&golem::golem_report_path(&dir))
-        {
-            app.backend = Some(Box::new(GolemCtx {
-                report,
-                source_root: app.atom_path.clone(),
-                callgraph_path: None,
-                dataflow_path: None,
-            }));
-        }
-        // Try dosai (.NET)
-        if app.backend.is_none()
-            && let Some(dir) = locate_report_dir(dosai::runner::DOSAI_DATAFLOWS_FILENAME, reports_dir, source_dir)
-            && let Ok(reports) = dosai::loader::DosaiReports::load(&dir)
-        {
-            app.backend = Some(Box::new(DosaiCtx {
-                dataflows: reports.dataflows,
-                methods: reports.methods,
-                crypto: reports.crypto,
-                source_root: app.atom_path.clone(),
-            }));
-        }
-        // Try blint (binary)
-        if app.backend.is_none()
-            && let Some(ctx) = load_blint_backend(source_dir, reports_dir)
-        {
-            app.backend = Some(Box::new(ctx));
-        }
+    if app.backend.is_none()
+        && let Some(language) = app.project_language.as_deref()
+    {
+        app.backend = analysis::load_existing(language, &source, reports_dir);
     }
 
     let bom_size = app.bom_store.as_ref().map(|s| s.total_components).unwrap_or(0);
@@ -2333,7 +2045,84 @@ fn resolve_or_generate_atom(
     Ok(generated_atom)
 }
 
-/// Wire the `chennai audit` subcommand: build Config, open the engine + atom,
+/// What an audit runs against: an atom in the engine, or the report of another analyzer.
+struct AuditTarget {
+    engine: Option<Arc<Mutex<Engine>>>,
+    backend: Option<BackendCtx>,
+    source_root: Option<String>,
+    system_prompt: String,
+    reports_dir: PathBuf,
+}
+
+/// Open a project in a language that atom does not cover. Fails when its analyzer does, because
+/// an audit without one could prove nothing.
+fn open_without_atom(
+    language: &str,
+    source_dir: &Path,
+    reports_dir: Option<&Path>,
+) -> Result<AuditTarget, Box<dyn std::error::Error>> {
+    let reports_dir = reports_dir.map_or_else(|| default_reports_dir(source_dir), Path::to_path_buf);
+    let backend = analysis::load_or_run(language, source_dir, &reports_dir)?;
+    let bom_store = load_or_generate_bom(source_dir, &reports_dir, language);
+    let source_root = project_root(source_dir).to_string_lossy().to_string();
+    eprintln!("[audit] Language: {language}, analyzed with {}", backend.backend_name());
+    Ok(AuditTarget {
+        engine: None,
+        system_prompt: non_atom_prompt(language, Some(&backend), &bom_store, &source_root, None),
+        backend: Some(backend),
+        source_root: Some(source_root),
+        reports_dir,
+    })
+}
+
+fn open_atom(
+    path: &Path,
+    source: Option<&str>,
+    engine_cmd: Option<&str>,
+    reports_dir: Option<&Path>,
+    debug: bool,
+) -> Result<AuditTarget, Box<dyn std::error::Error>> {
+    let atom_path = resolve_or_generate_atom(path, &source.map(|s| s.to_string()), true)?;
+    let atom_str = atom_path.to_string_lossy().to_string();
+
+    let command = Engine::resolve_command(engine_cmd).ok_or(
+        "engine binary not found; build it with `sbt stage` in engine/, or set CHENNAI_ENGINE",
+    )?;
+    debug_eprintln!(debug, "Spawning engine: {}", command.display());
+    let mut eng = Engine::spawn(&command)?;
+
+    let open_args = match source {
+        Some(src) => json!({ "path": atom_str, "sourceRoot": src }),
+        None      => json!({ "path": atom_str }),
+    };
+    let _open: OpenInfo = eng.request("open", open_args)?;
+    let summary: Summary = eng.request("summary", json!({}))?;
+    let atom_tags = fetch_atom_tags(&mut eng);
+
+    let source_root = source.map(|s| s.to_string()).or_else(|| {
+        atom_path.parent().map(|p| p.to_string_lossy().to_string())
+    });
+    let memory_index = agent::memory::FactStore::open(source_root.as_deref())
+        .map(|s| s.index_markdown());
+    let system_prompt = AgentCtx::build_system_prompt(
+        &summary.language, &summary.version, &summary.rows,
+        None, None, None, memory_index.as_deref(), atom_tags.as_deref(),
+    );
+    let system_prompt = format!("{system_prompt}{}", memory_section(source_root.as_deref()));
+    let reports_dir = reports_dir.map_or_else(
+        || Path::new(source_root.as_deref().unwrap_or(".")).join(".chen").join("chennai-reports"),
+        Path::to_path_buf,
+    );
+    Ok(AuditTarget {
+        engine: Some(Arc::new(Mutex::new(eng))),
+        backend: None,
+        source_root,
+        system_prompt,
+        reports_dir,
+    })
+}
+
+/// Wire the `chennai audit` subcommand: build Config, open the atom or the analyzer's report,
 /// construct AgentCtx, call audit::run_audit, emit JSON if requested, and exit.
 #[allow(clippy::too_many_arguments)]
 fn run_audit_subcommand(
@@ -2375,50 +2164,21 @@ fn run_audit_subcommand(
 
     let provider = agent::create_provider(&config).map_err(|e| format!("provider: {e}"))?;
 
-    // Resolve the atom file.
-    let atom_path = resolve_or_generate_atom(path, &source.map(|s| s.to_string()), true)?;
-    let atom_str = atom_path.to_string_lossy().to_string();
-
-    let command = Engine::resolve_command(engine_cmd).ok_or(
-        "engine binary not found; build it with `sbt stage` in engine/, or set CHENNAI_ENGINE",
-    )?;
-    debug_eprintln!(debug, "Spawning engine: {}", command.display());
-    let mut eng = Engine::spawn(&command)?;
-
-    let open_args = match source {
-        Some(src) => json!({ "path": atom_str, "sourceRoot": src }),
-        None      => json!({ "path": atom_str }),
-    };
-    let _open: OpenInfo = eng.request("open", open_args)?;
-    let summary: Summary = eng.request("summary", json!({}))?;
-    let atom_tags = fetch_atom_tags(&mut eng);
-
-    let source_root = source.map(|s| s.to_string()).or_else(|| {
-        atom_path.parent().map(|p| p.to_string_lossy().to_string())
-    });
-
-    let memory_index = agent::memory::FactStore::open(source_root.as_deref())
-        .map(|s| s.index_markdown());
-    let memory_section = memory_index.as_deref().filter(|s| *s != "none yet").map(|idx| {
-        format!(
-            "\n## Project memory (facts learned in previous sessions — HINTS, re-verify before reporting)\n\
-             {idx}\n\
-             Use the project_memory tool (action:\"recall\"/\"search\") to read a fact's full body.\n"
-        )
-    }).unwrap_or_default();
-    let system_prompt = AgentCtx::build_system_prompt(
-        &summary.language, &summary.version, &summary.rows,
-        None, None, None, memory_index.as_deref(), atom_tags.as_deref(),
-    );
-    let system_prompt = format!("{system_prompt}{memory_section}");
+    let source_dir = source.map_or_else(|| path.clone(), PathBuf::from);
+    let AuditTarget { engine, backend, source_root, system_prompt, reports_dir } =
+        match analysis::language_without_atom(path, &source_dir) {
+            Some(language) => open_without_atom(&language, &source_dir, reports_dir)?,
+            None => open_atom(path, source, engine_cmd, reports_dir, debug)?,
+        };
 
     let debug_logger = if config.debug { DebugLogger::new(source_root.as_deref()) } else { None };
 
     let ctx = AgentCtx {
         provider,
-        engine: Some(Arc::new(Mutex::new(eng))),
-        backend: None,
+        engine,
+        backend,
         source_root,
+        reports_dir: Some(reports_dir.clone()),
         system_prompt,
         max_tokens: 8192,
         no_thinking: config.no_thinking,
@@ -2436,16 +2196,6 @@ fn run_audit_subcommand(
         token_budget: config.token_budget,
     };
 
-    let resolved_reports_dir = match reports_dir {
-        Some(d) => d.to_path_buf(),
-        None => {
-            let base = source.map(PathBuf::from).unwrap_or_else(|| {
-                atom_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| ".".into())
-            });
-            base.join(".chen").join("chennai-reports")
-        }
-    };
-
     debug_eprintln!(debug, "Starting deterministic audit pipeline...");
     eprintln!("[audit] Path: {}", path.display());
     if let Some(ref sr) = ctx.source_root {
@@ -2460,12 +2210,12 @@ fn run_audit_subcommand(
     let stage_turn_budget = turn_budget.map(|t| t.min(u64::from(agent::HARD_TURN_CEILING)) as u32);
     let outcome = if skip_missing_roles {
         agent::audit::run_audit_skip_missing(
-            &ctx, objective, pipeline.map(|v| v.as_ref()), Some(&resolved_reports_dir), stage_turn_budget,
+            &ctx, objective, pipeline.map(|v| v.as_ref()), Some(&reports_dir), stage_turn_budget,
             include_low_value, resume,
         )
     } else {
         agent::audit::run_audit(
-            &ctx, objective, pipeline.map(|v| v.as_ref()), Some(&resolved_reports_dir), stage_turn_budget,
+            &ctx, objective, pipeline.map(|v| v.as_ref()), Some(&reports_dir), stage_turn_budget,
             include_low_value, resume,
         )
     };
@@ -2577,13 +2327,11 @@ fn build_dump_prompt(
     source_root: Option<&str>,
     engine_cmd: Option<&str>,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    // Detect language and route to the appropriate analysis mode.
     let source_dir = source_root.map(PathBuf::from).unwrap_or_else(|| path.to_path_buf());
-    let language = bom::detect_language(&source_dir);
-    let is_non_atom = matches!(language.as_deref(), Some("rust" | "go" | "dotnet"));
-
-    if is_non_atom {
-        return build_dump_prompt_non_atom(&source_dir, &language);
+    if let Some(language) = analysis::language_without_atom(path, &source_dir) {
+        let backend = analysis::load_or_run(&language, &source_dir, &default_reports_dir(&source_dir))?;
+        let source_root = project_root(&source_dir).to_string_lossy();
+        return Ok(non_atom_prompt(&language, Some(&backend), &BomStore::new(), &source_root, None));
     }
 
     let atom = resolve_or_generate_atom(path, &source_root.map(|s| s.to_string()), true)?;
@@ -2608,54 +2356,6 @@ fn build_dump_prompt(
     Ok(prompt)
 }
 
-/// Build the system prompt for a non-atom language project (dump mode).
-fn build_dump_prompt_non_atom(
-    source_dir: &Path,
-    language: &Option<String>,
-) -> Result<String, Box<dyn std::error::Error>> {
-    // Dump mode has no CLI reports-dir context, so use the default location.
-    let reports_dir = source_dir.join(".chen").join("chennai-reports");
-    let memory_index = crate::agent::memory::FactStore::open(Some(source_dir.to_str().unwrap_or_default()))
-        .map(|s| s.index_markdown())
-        .filter(|s| s != "none yet");
-    let memory_section = memory_index.as_ref().map(|idx| {
-        format!(
-            "\n## Project memory (facts learned in previous sessions — HINTS, re-verify before reporting)\n\
-             {idx}\n\
-             Use the project_memory tool (action:\"recall\"/\"search\") to read a fact's full body.\n"
-        )
-    }).unwrap_or_default();
-    match language.as_deref() {
-        Some("rust") => {
-            let rusi_ctx = load_or_generate_rusi(source_dir, &reports_dir, true, false)
-                .map_err(|e| format!("rusi: {e}"))?;
-            let summary_text = rusi_ctx.summary();
-            let prompt = format!("{}{memory_section}", crate::rusi::build_rusi_system_prompt(&summary_text, None, None, None));
-            Ok(prompt)
-        }
-        Some("go") => {
-            let golem_ctx = load_or_generate_golem(source_dir, &reports_dir, true, false)
-                .map_err(|e| format!("golem: {e}"))?;
-            let summary_text = golem_ctx.summary();
-            let prompt = format!("{}{memory_section}", crate::golem::build_golem_system_prompt(&summary_text, None, None, None));
-            Ok(prompt)
-        }
-        Some("dotnet") => {
-            let dosai_ctx = load_or_generate_dosai(source_dir, &reports_dir, true, false)
-                .map_err(|e| format!("dosai: {e}"))?;
-            let summary_text = dosai_ctx.summary();
-            let prompt = format!("{}{memory_section}", crate::dosai::build_dosai_system_prompt(&summary_text, None, None, None));
-            Ok(prompt)
-        }
-        _ => {
-            let lang = language.as_deref().unwrap_or("unknown");
-            let summary_text = format!("Language: {lang}\nNo structured analysis available.");
-            let prompt = format!("{}{memory_section}", build_agent_only_prompt(lang, &summary_text, "", None));
-            Ok(prompt)
-        }
-    }
-}
-
 /// Build a template system prompt with placeholder data (no atom required).
 fn build_template_prompt() -> String {
     use crate::model::SummaryRow;
@@ -2666,47 +2366,4 @@ fn build_template_prompt() -> String {
         SummaryRow { label: "Tags".into(), count: 0 },
     ];
     AgentCtx::build_system_prompt("<language>", "<version>", &rows, None, None, None, None, None)
-}
-
-/// Check whether a file path matches known binary/artifact extensions.
-/// Determine whether `path` is a binary artifact that blint should analyze.
-///
-/// Recognizes known packaging/extension types first (APK/AAB/IPA, shared libraries,
-/// PE/Mach-O, WASM), then falls back to sniffing magic bytes so that extension-less
-/// native executables (the common case for ELF and Mach-O binaries) are detected too.
-fn is_binary_file(path: &std::path::Path) -> bool {
-    if let Some(ext) = path.extension().and_then(|e| e.to_str())
-        && matches!(
-            ext.to_lowercase().as_str(),
-            "apk" | "aab" | "apkm" | "ipa" | "so" | "dll" | "dylib" | "exe" | "wasm" | "elf"
-        )
-    {
-        return true;
-    }
-    has_binary_magic(path)
-}
-
-/// Sniff the leading bytes of `path` for known executable/object magic numbers:
-/// ELF (`\x7fELF`), Mach-O (32/64-bit, both endiannesses, and fat binaries),
-/// PE (`MZ`), and WebAssembly (`\0asm`).
-fn has_binary_magic(path: &std::path::Path) -> bool {
-    use std::io::Read;
-    let mut file = match std::fs::File::open(path) {
-        Ok(f) => f,
-        Err(_) => return false,
-    };
-    let mut magic = [0u8; 4];
-    if file.read_exact(&mut magic).is_err() {
-        return false;
-    }
-    matches!(
-        &magic,
-        b"\x7fELF"                         // ELF
-            | b"\xfe\xed\xfa\xce"          // Mach-O 32-bit (big-endian)
-            | b"\xfe\xed\xfa\xcf"          // Mach-O 64-bit (big-endian)
-            | b"\xce\xfa\xed\xfe"          // Mach-O 32-bit (little-endian)
-            | b"\xcf\xfa\xed\xfe"          // Mach-O 64-bit (little-endian)
-            | b"\xca\xfe\xba\xbe"          // Mach-O universal/fat
-            | b"\x00asm"                   // WebAssembly
-    ) || &magic[..2] == b"MZ" // PE/DOS executable
 }

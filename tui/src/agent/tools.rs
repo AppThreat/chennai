@@ -483,7 +483,7 @@ fn atom_algorithms() -> Value {
 fn ripgrep_tool() -> Value {
     json!({
         "name": "ripgrep",
-        "description": "FALLBACK text search (regex) over raw source files. Prefer the structured analysis tools first — the atom_* tools (atom mode) or the rusi_*/golem_*/dosai_*/blint_* tools (non-atom mode): they locate calls, methods, and tags structurally, and their flow/dataflow tools prove reachability, whereas a ripgrep match is only a text hit and is weaker evidence. Use ripgrep ONLY when: (1) those tools have been tried and lack the data you need, (2) you need to grep non-code/config/comment text they don't model, or (3) you need a quick literal-string locate before drilling in with a detail tool. Do NOT use ripgrep to 'double-check' a structured-analysis result. Confined to the project source root.",
+        "description": "FALLBACK text search (regex) over raw source files. Prefer the structured analysis tools first — the atom_* tools (atom mode) or the rusi_*/golem_*/kosi_*/dosai_*/blint_* tools (non-atom mode): they locate calls, methods, and tags structurally, and their flow/dataflow tools prove reachability, whereas a ripgrep match is only a text hit and is weaker evidence. Use ripgrep ONLY when: (1) those tools have been tried and lack the data you need, (2) you need to grep non-code/config/comment text they don't model, or (3) you need a quick literal-string locate before drilling in with a detail tool. Do NOT use ripgrep to 'double-check' a structured-analysis result. Confined to the project source root.",
         "input_schema": {
             "type": "object",
             "properties": {

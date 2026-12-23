@@ -234,6 +234,7 @@ mod tests {
             engine: None,
             backend: None,
             source_root: None,
+            reports_dir: None,
             system_prompt: String::new(),
             max_tokens: 1,
             no_thinking: true,

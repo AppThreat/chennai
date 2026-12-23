@@ -7,6 +7,7 @@
 //! are loaded on demand via the `project_memory` tool.
 
 use serde::{Deserialize, Serialize};
+use crate::shared::backend::backend_command;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -655,15 +656,14 @@ fn action_save(store: &FactStore, input: &Value) -> (String, bool) {
 
     // Reject facts not grounded in a custom analysis tool. The only tools that
     // produce structural evidence worth remembering are atom_*, blint_*, rusi_*,
-    // golem_*, dosai_*, and bom_*. Generic tools (ripgrep, read_file, git, text)
+    // golem_*, kosi_*, dosai_*, and bom_*. Generic tools (ripgrep, read_file, git, text)
     // or missing grounded_by are rejected outright.
     match grounded_by {
-        Some(g) if !(g.starts_with("atom_") || g.starts_with("blint_") || g.starts_with("rusi_")
-            || g.starts_with("golem_") || g.starts_with("dosai_") || g == "bom_query") => {
-            return (format!("Fact '{}' rejected: facts grounded in '{g}' are not stored. Use a custom analysis tool (atom_*, blint_*, rusi_*, golem_*, dosai_*, bom_*) instead.", name), true);
+        Some(g) if !(g.starts_with("atom_") || backend_command(g).is_some() || g == "bom_query") => {
+            return (format!("Fact '{}' rejected: facts grounded in '{g}' are not stored. Use a custom analysis tool (atom_*, blint_*, rusi_*, golem_*, kosi_*, dosai_*, bom_*) instead.", name), true);
         }
         None => {
-            return (format!("Fact '{}' rejected: 'grounded_by' is required. Specify which custom analysis tool produced the evidence (atom_*, blint_*, rusi_*, golem_*, dosai_*, bom_*).", name), true);
+            return (format!("Fact '{}' rejected: 'grounded_by' is required. Specify which custom analysis tool produced the evidence (atom_*, blint_*, rusi_*, golem_*, kosi_*, dosai_*, bom_*).", name), true);
         }
         _ => {}
     }
