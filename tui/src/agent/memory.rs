@@ -468,7 +468,7 @@ impl FactStore {
         let path = self.fact_path_unchecked(&slug);
         let content = std::fs::read_to_string(&path).ok()?;
         let yaml_str = Self::extract_frontmatter_yaml(&content)?;
-        let yaml: serde_yaml::Value = serde_yaml::from_str(&yaml_str).ok()?;
+        let yaml: serde_norway::Value = serde_norway::from_str(&yaml_str).ok()?;
         yaml.get("commit").and_then(|v| v.as_str()).map(|s| s.to_string())
     }
 
@@ -485,7 +485,7 @@ impl FactStore {
     fn parse_frontmatter_file(path: &Path) -> Option<FactMeta> {
         let content = std::fs::read_to_string(path).ok()?;
         let yaml_str = Self::extract_frontmatter_yaml(&content)?;
-        let fm: FactFrontmatter = serde_yaml::from_str(&yaml_str).ok()?;
+        let fm: FactFrontmatter = serde_norway::from_str(&yaml_str).ok()?;
         let fact_type = FactType::from_str(&fm.metadata.fact_type)?;
         Some(FactMeta {
             name: fm.name,
@@ -505,7 +505,7 @@ impl FactStore {
         let yaml_str = &rest[..closing];
         let body = rest[closing + 4..].trim().to_string();
 
-        let fm: FactFrontmatter = serde_yaml::from_str(yaml_str).ok()?;
+        let fm: FactFrontmatter = serde_norway::from_str(yaml_str).ok()?;
         let fact_type = FactType::from_str(&fm.metadata.fact_type)?;
 
         Some(Fact {
@@ -543,7 +543,7 @@ impl FactStore {
             updated: updated.to_string(),
             commit: commit.map(|s| s.to_string()),
         };
-        let yaml = serde_yaml::to_string(&fm).unwrap_or_default();
+        let yaml = serde_norway::to_string(&fm).unwrap_or_default();
         format!("---\n{yaml}---\n\n{body}\n")
     }
 }
@@ -709,6 +709,38 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = FactStore::open(Some(dir.path().to_str().unwrap())).unwrap();
         (store, dir)
+    }
+
+    /// Fact files as `serde_yaml` 0.9 wrote them, which projects still hold on disk.
+    #[test]
+    fn reads_and_rewrites_fact_files_written_with_serde_yaml() {
+        let tricky = include_str!("fixtures/fact-serde-yaml-tricky.md");
+        let plain = include_str!("fixtures/fact-serde-yaml-plain.md");
+        let dir = tempfile::tempdir().unwrap();
+
+        for (file, content) in [("tricky.md", tricky), ("plain.md", plain)] {
+            let path = dir.path().join(file);
+            std::fs::write(&path, content).unwrap();
+            let fact = FactStore::parse_fact_file(&path).expect(file);
+            let rewritten = FactStore::format_fact_file(
+                &fact.name, &fact.description, fact.fact_type,
+                fact.grounded_by.as_deref(), fact.confidence.as_deref(),
+                &fact.source_refs, &fact.created, &fact.updated,
+                fact.commit.as_deref(), &fact.body,
+            );
+            assert_eq!(rewritten, content);
+        }
+
+        let fact = FactStore::parse_fact_file(&dir.path().join("tricky.md")).unwrap();
+        assert_eq!(fact.description, "true: a 'quoted' \"value\" # not a comment - [x] {y}");
+        assert_eq!(fact.confidence.as_deref(), Some("null"));
+        assert_eq!(fact.commit.as_deref(), Some("0123456"));
+        assert_eq!(fact.source_refs, ["src/auth.ts:42", "lib/a b.py"]);
+        assert_eq!(fact.body, "Body line one.\n\n---\n\nBody after a rule.");
+
+        let fact = FactStore::parse_fact_file(&dir.path().join("plain.md")).unwrap();
+        assert_eq!(fact.description, "line one\nline two: é ✓");
+        assert_eq!((fact.created.as_str(), fact.updated.as_str()), ("1", "yes"));
     }
 
     #[test]

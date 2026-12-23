@@ -1538,7 +1538,7 @@ fn run_headless_agent_non_atom(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_app<B: ratatui::backend::Backend>(
+fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     terminal: &mut ratatui::Terminal<B>,
     app: &mut App,
     theme: &Theme,
