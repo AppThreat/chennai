@@ -1,0 +1,70 @@
+tui/agents/roles/reporter.md
+  s_99149a04ea4a5d::t_7faf576ecfbff3 7,9,11-21
+tui/src/agent/review.rs
+  s_99149a04ea4a5d::t_7faf576ecfbff3 1-15,17-108,110-113,115-217,219-958
+  s_99149a04ea4a5d::t_70e88a70f401e5 16,109,114,218
+tui/src/agent/audit.rs
+  s_99149a04ea4a5d::t_7faf576ecfbff3 12-15,18,22-25,42-58,92,102-103,108,118-119,142-145,180-187,189,198,259-271,318,320,384-417,443-489,491-521,810,813-814,851,940,972,976-1118
+  s_99149a04ea4a5d::t_70e88a70f401e5 317,319,333,490
+tui/src/agent/orchestrator.rs
+  s_99149a04ea4a5d::t_70e88a70f401e5 162-163,207,250-253,258-266,272,277-278
+  s_99149a04ea4a5d::t_dcafb86a26c2e5 27,486,737
+  s_99149a04ea4a5d::t_b6b2fa8172adc8 24
+  s_99149a04ea4a5d::t_7faf576ecfbff3 155-161,164-167,177-187,206,208-210,231-233,237-240
+tui/src/agent/mod.rs
+  s_99149a04ea4a5d::t_dcafb86a26c2e5 1643,1777
+  s_99149a04ea4a5d::t_70e88a70f401e5 1279-1287,1299-1300,1341-1342,1366-1369,1450,1463-1465
+  s_99149a04ea4a5d::t_7faf576ecfbff3 30,33,35-37
+  s_99149a04ea4a5d::t_ec881b70e23454 1466
+tui/src/agent/threat_model.rs
+  s_99149a04ea4a5d::t_7faf576ecfbff3 1-695
+tui/src/agent/report.rs
+  s_99149a04ea4a5d::t_d4b15d82cfe94a 758-781
+  s_99149a04ea4a5d::t_63ccb825122fbf 757
+tui/agents/roles/reproducer.md
+  s_99149a04ea4a5d::t_7faf576ecfbff3 1-16
+tui/src/agent/reproduce.rs
+  s_99149a04ea4a5d::t_70e88a70f401e5 13,601,605,727
+  s_99149a04ea4a5d::t_7faf576ecfbff3 1-12,14-600,602-604,606-726,728-997
+tui/src/agent/finding.rs
+  s_99149a04ea4a5d::t_7faf576ecfbff3 15,123-138,159-162,209-268,329,355,362-365,369,372,970-1015
+  s_99149a04ea4a5d::t_2d26b6946cdc1e 1016
+tui/src/agent/submit.rs
+  s_99149a04ea4a5d::t_7faf576ecfbff3 84-86
+tui/src/agent/shell.rs
+  s_99149a04ea4a5d::t_7faf576ecfbff3 58-60,157,159-163,185-193,197,209,219,313-332
+  s_99149a04ea4a5d::t_425064697c1122 333
+tui/src/main.rs
+  s_99149a04ea4a5d::t_7faf576ecfbff3 267-288,2301,2369-2372,2393-2435,2498-2501,2567-2569
+  s_99149a04ea4a5d::t_dcafb86a26c2e5 320-336
+  s_99149a04ea4a5d::t_70e88a70f401e5 2526-2532
+tui/src/agent/loop_tests.rs
+  s_99149a04ea4a5d::t_ed1cb20e4d66d2 361-367,395,398-400,418-419,444,480-506
+  s_99149a04ea4a5d::t_151d0b3be383e5 507
+tui/agents/roles/refuter.md
+  s_99149a04ea4a5d::t_7faf576ecfbff3 1-26
+tui/src/agent/group.rs
+  s_99149a04ea4a5d::t_7faf576ecfbff3 1-195
+docs/schema/chennai.audit.v2.schema.json
+  s_99149a04ea4a5d::t_ed1cb20e4d66d2 504,626-660,662-678,680-681,690
+tui/src/agent/tools.rs
+  s_99149a04ea4a5d::t_7faf576ecfbff3 122-202
+tui/src/agent/rate.rs
+  s_99149a04ea4a5d::t_7faf576ecfbff3 1-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "259fad35d6348b9dd08a0a5decc34913d4119a5d",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
