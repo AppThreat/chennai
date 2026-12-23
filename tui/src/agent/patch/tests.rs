@@ -17,9 +17,9 @@ def other(request):
 ";
 
 /// An analyzer that takes `os.system(` and `open(` with a `+` for a path from line 5 or from the
-/// line itself.
+/// line itself, or that has a fixed list of paths.
 #[derive(Clone)]
-struct Fake(String);
+pub struct Fake(pub String, pub Option<Vec<FlowPath>>);
 
 impl Backend for Fake {
     fn summary(&self) -> String {
@@ -41,6 +41,9 @@ impl Backend for Fake {
         unreachable!("the paths are compared")
     }
     fn paths(&self) -> Option<(Vec<FlowPath>, bool)> {
+        if let Some(paths) = &self.1 {
+            return Some((paths.clone(), true));
+        }
         let step = |line: usize, code: &str| FlowStep {
             file: "app.py".into(),
             line: Some(line as u32),
@@ -66,7 +69,7 @@ impl Backend for Fake {
 
 fn analyze(root: &Path, _: &Path) -> Result<Analysis, String> {
     let text = std::fs::read_to_string(root.join("app.py")).map_err(|e| e.to_string())?;
-    Ok(Analysis { engine: None, backend: Some(Box::new(Fake(text))) })
+    Ok(Analysis { engine: None, backend: Some(Box::new(Fake(text, None))) })
 }
 
 fn edit(old: &str, new: &str) -> Value {
@@ -237,6 +240,51 @@ fn tests_run_only_on_request_and_reject_what_they_break() {
 
     let tried = try_patches(vec![good()], |_| verdict("accept", 6), Some("exit 3"));
     assert_eq!((only(&tried).state, tried.outcome.tests_before), (State::Verified, Some(false)));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_test_run_leaves_nothing_behind_and_can_be_stopped() {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir(work.path().join("base")).unwrap();
+    let late = work.path().join("late");
+    let run = |command: &str, stop| {
+        let _ = std::fs::remove_dir_all(work.path().join("base-tests"));
+        let cancel = std::sync::atomic::AtomicBool::new(stop);
+        run_tests(work.path(), "base", command, Duration::from_secs(20), &cancel)
+    };
+    assert_eq!(run(&format!("(sleep 1; touch '{}') & exit 0", late.display()), false), Ok(()));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!late.exists());
+    let start = std::time::Instant::now();
+    assert!(run("sleep 15", true).unwrap_err().contains("stopped"));
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_written_through_a_link_of_the_project() {
+    let outcome = try_patches(vec![good()], |_| verdict("accept", 6), None).outcome;
+    let (project, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let reports = project.path().join(".chen/chennai-reports");
+    std::fs::create_dir_all(reports.join("patches/F-1")).unwrap();
+    std::fs::write(outside.path().join("own.md"), "own").unwrap();
+    let link = std::os::unix::fs::symlink::<PathBuf, PathBuf>;
+    link(outside.path().join("own.md"), reports.join("patches/F-1/patches.md")).unwrap();
+    write(&reports.join("patches/F-1"), &outcome).unwrap();
+    assert_eq!(std::fs::read_to_string(outside.path().join("own.md")).unwrap(), "own");
+
+    std::fs::remove_dir_all(reports.join("patches")).unwrap();
+    link(outside.path().into(), reports.join("patches")).unwrap();
+    assert!(write(&reports.join("patches/F-2"), &outcome).unwrap_err().contains("symbolic link"));
+    assert!(!outside.path().join("F-2").exists());
+}
+
+#[test]
+fn a_patch_that_does_not_fit_is_not_reviewed() {
+    let long = edit("return os.system(\"cat \" + name)", &format!("return subprocess.call([\"cat\", name])  # {}", "x".repeat(30_000)));
+    let tried = try_patches(vec![long], |_| verdict("accept", 6), None);
+    assert_eq!(only(&tried).state, State::NotReviewed, "{:?}", only(&tried).reasons);
 }
 
 #[test]

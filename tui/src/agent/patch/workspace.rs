@@ -23,8 +23,18 @@ pub fn copy_project(from: &Path, to: &Path) -> Result<Vec<String>, String> {
     let listed = git_text(from, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).ok();
     let files: Vec<String> = match listed.filter(|l| !l.is_empty()) {
         Some(list) => list.split('\0').filter(|f| !f.is_empty()).map(String::from).collect(),
-        None => walk(from)?,
+        None => walk(from, &NOT_SOURCE)?,
     };
+    copy_files(from, to, files)
+}
+
+/// Copy a copy. What is source was settled when the first one was made, so nothing is left out.
+pub fn copy_again(from: &Path, to: &Path) -> Result<Vec<String>, String> {
+    copy_files(from, to, walk(from, &[])?)
+}
+
+fn copy_files(from: &Path, to: &Path, files: Vec<String>) -> Result<Vec<String>, String> {
+    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
     let mut copied = Vec::new();
     let mut bytes = 0;
     for file in files {
@@ -49,13 +59,13 @@ pub fn copy_project(from: &Path, to: &Path) -> Result<Vec<String>, String> {
     Ok(copied)
 }
 
-fn walk(root: &Path) -> Result<Vec<String>, String> {
+fn walk(root: &Path, without: &[&str]) -> Result<Vec<String>, String> {
     let mut files = Vec::new();
     let mut directories = vec![root.to_path_buf()];
     while let Some(directory) = directories.pop() {
         for entry in std::fs::read_dir(&directory).map_err(|e| e.to_string())?.flatten() {
             let Ok(kind) = entry.file_type() else { continue };
-            if kind.is_dir() && !NOT_SOURCE.iter().any(|n| entry.file_name() == *n) {
+            if kind.is_dir() && !without.iter().any(|n| entry.file_name() == *n) {
                 directories.push(entry.path());
             } else if kind.is_file()
                 && let Some(name) = entry.path().strip_prefix(root).ok().and_then(Path::to_str)
@@ -335,5 +345,16 @@ mod tests {
         let to = tempfile::tempdir().unwrap();
         assert_eq!(copy_project(&root, to.path()).unwrap(), ["a.py"]);
         assert!(!to.path().join("link").exists());
+    }
+
+    #[test]
+    fn a_second_copy_holds_what_the_first_one_does() {
+        let first = tempfile::tempdir().unwrap();
+        let root = first.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("src/target")).unwrap();
+        std::fs::write(root.join("src/target/h.py"), "x").unwrap();
+        std::fs::write(root.join("a.py"), "x").unwrap();
+        let to = tempfile::tempdir().unwrap();
+        assert_eq!(copy_again(&root, to.path()).unwrap(), ["a.py", "src/target/h.py"]);
     }
 }

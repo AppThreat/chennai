@@ -9,6 +9,7 @@ mod workspace;
 use super::budget::{Limits, weighted_tokens};
 use super::finding::{Finding, Location};
 use super::markdown::{capitalized, clip, code_span, inline, place};
+use super::report::write_file;
 use super::orchestrator::{Isolated, run_subagent_with};
 use super::review::{check_citation, claim_json, dispatch_read_only, quoted_places};
 use super::{AgentCtx, ToolExecResult, redact_secrets};
@@ -16,12 +17,12 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 pub use vet::Analysis;
 use vet::{Baseline, PathState, Vetted, vet};
-use workspace::{Diff, apply_edits, copy_project};
+use workspace::{Diff, apply_edits, copy_again, copy_project};
 
 const PATCHER: &str = include_str!("../../../agents/roles/patcher.md");
 const REVIEWER: &str = include_str!("../../../agents/roles/patch-reviewer.md");
@@ -134,7 +135,7 @@ pub fn run(
         }
     );
     let tests_before = options.test.as_ref().map(|command| {
-        let passed = run_tests(&work, "base", command, options.test_timeout).is_ok();
+        let passed = run_tests(&work, "base", command, options.test_timeout, &ctx.cancel).is_ok();
         eprintln!("[patch] The test command {} without a patch.", if passed { "succeeds" } else { "fails" });
         passed
     });
@@ -169,8 +170,11 @@ pub fn run(
         if reasons.is_empty()
             && let Some(command) = &options.test
         {
-            match run_tests(&work, &candidate.directory, command, options.test_timeout) {
+            match run_tests(&work, &candidate.directory, command, options.test_timeout, &ctx.cancel) {
                 Ok(()) => checks.notes.push("the test command succeeds".into()),
+                Err(why) if ctx.cancel.load(Ordering::Relaxed) => {
+                    checks.notes.push(format!("the test command did not finish: {why}"));
+                }
                 Err(why) if tests_before == Some(true) => {
                     reasons.push(format!("the test command fails: {why}"));
                 }
@@ -350,7 +354,7 @@ fn candidate(work: &Path, directory: &str, input: &Value) -> Result<Candidate, S
         return Err("a title is required".into());
     }
     let root = work.join(directory);
-    copy_project(&work.join("base"), &root)?;
+    copy_again(&work.join("base"), &root)?;
     let files = apply_edits(&root, input.get("edits").unwrap_or(&Value::Null))?;
     let diff = Diff::between(work, "base", directory, &files)?;
     Ok(Candidate { title, explanation: text("explanation", 1200), directory: directory.into(), files, diff })
@@ -396,9 +400,8 @@ fn judge(
     if ctx.cancel.load(Ordering::Relaxed) {
         return Err("the run was stopped".into());
     }
-    let mut end = candidate.diff.text.len().min(MAX_SHOWN_DIFF);
-    while !candidate.diff.text.is_char_boundary(end) {
-        end -= 1;
+    if candidate.diff.text.len() > MAX_SHOWN_DIFF {
+        return Err("the patch is too long to be reviewed as a whole".into());
     }
     let root = ctx.source_root.as_deref();
     let seed = format!(
@@ -407,7 +410,7 @@ fn judge(
          ## What the checks said\n- {}\n\nTry to find a reason against the patch, then answer with \
          review_patch.",
         serde_json::to_string_pretty(&claim_json(root, finding)).unwrap_or_default(),
-        redact_secrets(&candidate.diff.text[..end]).replace("</project-text", "< /project-text"),
+        redact_secrets(&candidate.diff.text).replace("</project-text", "< /project-text"),
         vetted.notes.join("\n- "),
     );
 
@@ -493,9 +496,15 @@ fn parse_review(
 
 /// Run the user's test command in a copy of `directory`, so that what the tests write is not
 /// taken for a part of a patch. `Err` holds the end of the output.
-fn run_tests(work: &Path, directory: &str, command: &str, timeout: Duration) -> Result<(), String> {
+fn run_tests(
+    work: &Path,
+    directory: &str,
+    command: &str,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
     let root = work.join(format!("{directory}-tests"));
-    copy_project(&work.join(directory), &root)?;
+    copy_again(&work.join(directory), &root)?;
     let log = work.join(format!("{directory}-tests.log"));
     let output = std::fs::File::create(&log).map_err(|e| e.to_string())?;
     let errors = output.try_clone().map_err(|e| e.to_string())?;
@@ -516,15 +525,17 @@ fn run_tests(work: &Path, directory: &str, command: &str, timeout: Duration) -> 
     let status = loop {
         match child.try_wait().map_err(|e| e.to_string())? {
             Some(status) => break Some(status),
-            None if start.elapsed() > timeout => {
-                stop_group(&mut child);
-                break None;
-            }
+            None if start.elapsed() > timeout || cancel.load(Ordering::Relaxed) => break None,
             None => std::thread::sleep(Duration::from_millis(50)),
         }
     };
+    // A command that has ended can leave processes behind.
+    stop_group(&mut child);
     if status.is_some_and(|s| s.success()) {
         return Ok(());
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("the run was stopped".into());
     }
     if status.is_none() {
         return Err(format!("it ran for more than {} s", timeout.as_secs()));
@@ -545,6 +556,10 @@ fn stop_group(child: &mut std::process::Child) {
 /// Write the patch files, `patches.json` and `patches.md`. Files of an earlier run are replaced.
 fn write(out: &Path, outcome: &Outcome) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("{}: {e}", out.display());
+    // The project can ship the directories of the reports.
+    for directory in [Some(out), out.parent()].into_iter().flatten() {
+        super::seal::refuse_links(directory)?;
+    }
     std::fs::create_dir_all(out).map_err(fail)?;
     for entry in std::fs::read_dir(out).map_err(fail)?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -557,11 +572,11 @@ fn write(out: &Path, outcome: &Outcome) -> Result<(), String> {
         }
     }
     for patch in &outcome.patches {
-        std::fs::write(out.join(&patch.file), &patch.diff).map_err(fail)?;
+        write_file(&out.join(&patch.file), &patch.diff).map_err(fail)?;
     }
     let json = serde_json::to_string_pretty(outcome).map_err(|e| e.to_string())?;
-    std::fs::write(out.join("patches.json"), json + "\n").map_err(fail)?;
-    std::fs::write(out.join("patches.md"), markdown(outcome)).map_err(fail)
+    write_file(&out.join("patches.json"), &(json + "\n")).map_err(fail)?;
+    write_file(&out.join("patches.md"), &markdown(outcome)).map_err(fail)
 }
 
 fn markdown(outcome: &Outcome) -> String {

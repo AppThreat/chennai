@@ -47,8 +47,8 @@ pub struct Paths {
 }
 
 impl Analysis {
-    /// The paths of the copy at `root`. A backend lists all it has. No expression of a saved report is ever run, because an expression can run
-    /// any code.
+    /// The paths of the copy at `root`. A backend lists all it has. No expression of a saved report
+    /// is ever run, because an expression can run any code.
     pub fn paths(&self, root: &Path, sinks: &Sinks) -> Result<Paths, String> {
         let mut found = match (&self.engine, &self.backend) {
             (Some(engine), _) => {
@@ -237,11 +237,12 @@ fn compare(baseline: &Baseline, after: &Analysis, root: &Path, diff: &Diff, out:
     let end = |p: &FlowPath| {
         p.steps.last().map(|s| (s.file.clone(), s.line, call_name(&s.code).map(String::from)))
     };
-    // The path of `before` that `path` is, at the place where its end is now.
-    let known = |before: &Paths, path: &FlowPath| {
-        let (file, line, call) = end(path)?;
-        before.paths.iter().position(|old| {
-            end(old).is_some_and(|(old_file, old_line, old_call)| {
+    // The paths of `before` that end where `path` ends, at the place where that is now. There is
+    // one for each source, and a patch can move those too, so they are not told apart.
+    let known = |before: &Paths, path: &FlowPath| -> Vec<usize> {
+        let Some((file, line, call)) = end(path) else { return Vec::new() };
+        let same = |i: &usize| {
+            end(&before.paths[*i]).is_some_and(|(old_file, old_line, old_call)| {
                 old_file == file
                     && old_call == call
                     && match (old_line, line) {
@@ -249,17 +250,18 @@ fn compare(baseline: &Baseline, after: &Analysis, root: &Path, diff: &Diff, out:
                         (old, new) => old == new,
                     }
             })
-        })
+        };
+        (0..before.paths.len()).filter(same).collect()
     };
-    let remains = paths.paths.iter().any(|path| match known(&baseline.before, path) {
-        Some(i) => baseline.claimed.contains(&i),
+    let remains = paths.paths.iter().any(|path| match known(&baseline.before, path)[..] {
+        ref same @ [_, ..] => same.iter().any(|i| baseline.claimed.contains(i)),
         // The same call at another place, such as in a new helper.
-        None => end(path).is_some_and(|(_, _, call)| call.is_some() && call == baseline.call),
+        [] => end(path).is_some_and(|(_, _, call)| call.is_some() && call == baseline.call),
     });
     for path in &all.paths {
         let Some((file, line, call)) = end(path) else { continue };
         let claimed = call.is_some() && call == baseline.call;
-        if !claimed && baseline.all.complete && known(&baseline.all, path).is_none() {
+        if !claimed && baseline.all.complete && known(&baseline.all, path).is_empty() {
             let place = crate::agent::markdown::place(&file, line);
             let call = call.as_deref().unwrap_or("a dangerous call");
             let text = format!("it adds a path from untrusted input to {call} at {place}");
@@ -361,6 +363,37 @@ fn parses(file: &str, text: &str) -> Option<Result<(), String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_from_another_source_does_not_stand_for_the_claimed_one() {
+        let step = |line, code: &str| crate::agent::proof::FlowStep {
+            file: "a.py".into(),
+            line: Some(line),
+            method: String::new(),
+            code: code.into(),
+        };
+        let path = |source| FlowPath { id: None, steps: vec![step(source, "x"), step(40, "os.system(c)")] };
+        let backend = |sources: &[u32]| {
+            crate::agent::patch::tests::Fake(String::new(), Some(sources.iter().map(|s| path(*s)).collect()))
+        };
+        let root = tempfile::tempdir().unwrap();
+        for sources in [[2, 20], [20, 2]] {
+            let paths = || Paths { paths: sources.map(path).to_vec(), complete: true };
+            let baseline = Baseline {
+                all: paths(),
+                sinks: Sinks::Tagged(DANGEROUS_TAGS),
+                before: paths(),
+                claimed: vec![sources.iter().position(|s| *s == 20).unwrap()],
+                call: Some("system".into()),
+            };
+            for (left, state) in [(&sources[..], PathState::Remains), (&[], PathState::Gone)] {
+                let after = Analysis { engine: None, backend: Some(Box::new(backend(left))) };
+                let mut out = Vetted { path: PathState::NotAssessed, reject: Vec::new(), notes: Vec::new() };
+                compare(&baseline, &after, root.path(), &Diff::default(), &mut out);
+                assert_eq!((out.path, out.reject.len()), (state, 0), "{sources:?}");
+            }
+        }
+    }
 
     #[test]
     fn another_name_for_the_call_is_noticed() {

@@ -94,6 +94,8 @@ struct Spending {
     promised: u64,
     /// How many reviews were handed out.
     started: usize,
+    /// The findings whose verdict is recorded.
+    settled: Vec<String>,
 }
 
 /// Review every asserted finding that has no answer yet, the most severe first, with up to `jobs`
@@ -125,7 +127,7 @@ pub fn run(
     let returned = Condvar::new();
     let status = Mutex::new(StageStatus::Completed);
     let work = || loop {
-        let (index, share) = {
+        let (index, share, settled) = {
             // A review rarely uses all it was promised, so wait for what the running ones give back.
             let mut spending = returned
                 .wait_while(spending.lock().unwrap(), |s| {
@@ -142,7 +144,7 @@ pub fn run(
                 (left / (pending.len() - index) as u64).max(MIN_TOKENS_PER_FINDING).min(left)
             });
             spending.promised += share.unwrap_or(0);
-            (index, share)
+            (index, share, spending.settled.clone())
         };
         let finding = &pending[index];
         let (stage, review, used) = if ctx.cancel.load(Ordering::Relaxed) {
@@ -155,14 +157,10 @@ pub fn run(
             )
         } else {
             let limits = Limits { max_turns, max_tokens: share };
-            review_one(ctx, model, finding, &pending[index..], &role, &tools, limits)
+            let open: Vec<&str> =
+                pending.iter().map(|f| f.id.as_str()).filter(|id| !settled.iter().any(|s| s == id)).collect();
+            review_one(ctx, model, finding, &open, &role, &tools, limits)
         };
-        {
-            let mut spending = spending.lock().unwrap();
-            spending.promised -= share.unwrap_or(0);
-            spending.used += used;
-        }
-        returned.notify_all();
         {
             let mut status = status.lock().unwrap();
             *status = worst(*status, stage);
@@ -175,6 +173,13 @@ pub fn run(
             }
             findings.rank();
         }
+        {
+            let mut spending = spending.lock().unwrap();
+            spending.promised -= share.unwrap_or(0);
+            spending.used += used;
+            spending.settled.push(finding.id.clone());
+        }
+        returned.notify_all();
         save(ctx);
     };
     std::thread::scope(|scope| {
@@ -223,19 +228,19 @@ fn not_assessed(reason: impl Into<String>) -> Review {
 
 /// One finding in one fresh conversation, with the weighted tokens it used.
 ///
-/// `unanswered` holds this finding and the ones after it. None of them is offered as a claim this
-/// one may repeat, since two reviews at the same time could then each drop the other's finding.
+/// `open` holds the findings without a verdict. None of them is offered as a claim this one may
+/// repeat, since that claim could still be refuted, and then both would be lost.
 fn review_one(
     ctx: &AgentCtx,
     model: Option<&ThreatModel>,
     finding: &Finding,
-    unanswered: &[Finding],
+    open: &[&str],
     role: &super::SlashCommand,
     tools: &[Value],
     limits: Limits,
 ) -> (StageStatus, Review, u64) {
     let mut others = other_claims(&ctx.findings.lock().unwrap(), finding);
-    others.retain(|other| unanswered.iter().all(|f| f.id != other.id));
+    others.retain(|other| !open.contains(&other.id.as_str()));
     let seed = seed(ctx, model, finding, &others);
 
     let evidence = ctx.tool_env().evidence();
@@ -1148,7 +1153,27 @@ pub(crate) mod tests {
             let b = finding_at(&ctx, "src/live.py", (2, 3), "CWE-78", ProofState::Proven, "cli-source");
             run(&ctx, None, None, 4, jobs);
             let refuted = [&a, &b].iter().filter(|id| get(&ctx, id).refuted()).count();
-            assert_eq!(refuted, 1, "{jobs} at a time");
+            // Side by side, the claim to repeat may have no verdict yet. Then both stay.
+            assert!(refuted == 1 || (jobs > 1 && refuted == 0), "{refuted} with {jobs} at a time");
+        }
+    }
+
+    /// A finding under review can still be refuted, and a duplicate of it would go with it.
+    #[test]
+    fn a_claim_without_a_verdict_is_not_offered_for_duplicates() {
+        let dir = project();
+        let both = Arc::new(std::sync::Barrier::new(2));
+        let script: Script = Box::new(move |seen| {
+            both.wait();
+            assert!(!seen.seed().contains("## Other claims, for the duplicate ground\n{"));
+            verdict(seen, "upheld", "", "src/live.py", 3)
+        });
+        let (ctx, _) = ctx(Some(dir.path()), script);
+        let a = finding_at(&ctx, "src/live.py", (2, 1), "CWE-78", ProofState::Proven, "cli-source");
+        let b = finding_at(&ctx, "src/live.py", (2, 3), "CWE-78", ProofState::Proven, "cli-source");
+        run(&ctx, None, None, 4, 2);
+        for id in [a, b] {
+            assert_eq!(get(&ctx, &id).review.unwrap().verdict, Verdict::Upheld);
         }
     }
 

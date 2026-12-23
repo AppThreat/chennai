@@ -187,6 +187,42 @@ pub fn read_file(source_root: &Path, args: &serde_json::Value) -> Result<String,
 // Git tools
 // ---------------------------------------------------------------------------
 
+/// A git command that runs nothing the repository's own configuration names. The filters of the user
+/// stay, because without those of git-lfs its files would all look changed.
+fn git(source_root: &Path) -> Result<Command, String> {
+    let listed = Command::new("git")
+        .current_dir(source_root)
+        .args(["config", "--show-scope", "--name-only", "-z", "--get-regexp", "^filter[.]"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("failed to run git: {e}"))?;
+    // The status is 1 when there are none.
+    if !matches!(listed.status.code(), Some(0 | 1)) {
+        return Err(format!("git: {}", String::from_utf8_lossy(&listed.stderr).trim()));
+    }
+    let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+    let fields: Vec<&str> = listed.split('\0').collect();
+    let mut off = vec![
+        ("core.fsmonitor".to_string(), "false"),
+        ("log.showSignature".to_string(), "false"),
+    ];
+    for pair in fields.as_chunks::<2>().0.iter().filter(|p| matches!(p[0], "local" | "worktree")) {
+        if let Some((filter, _)) = pair[1].rsplit_once('.') {
+            for (key, value) in [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")] {
+                off.push((format!("{filter}.{key}"), value));
+            }
+        }
+    }
+    let mut command = Command::new("git");
+    command.current_dir(source_root).env("GIT_NO_LAZY_FETCH", "1");
+    // Through the environment, a name may hold any character.
+    command.env("GIT_CONFIG_COUNT", off.len().to_string());
+    for (index, (key, value)) in off.iter().enumerate() {
+        command.env(format!("GIT_CONFIG_KEY_{index}"), key).env(format!("GIT_CONFIG_VALUE_{index}"), value);
+    }
+    Ok(command)
+}
+
 /// Execute a git subcommand with argv arguments (no shell string). Only read-only subcommands
 /// are permitted.
 fn run_git(source_root: &Path, args: &[&str]) -> Result<String, String> {
@@ -196,10 +232,8 @@ fn run_git(source_root: &Path, args: &[&str]) -> Result<String, String> {
             return Err(format!("git subcommand '{cmd}' is not in the read-only allowlist"));
         }
 
-    let mut cmd = Command::new("git");
-    // The repository's configuration is not trusted, so nothing it names is run.
-    cmd.current_dir(source_root)
-        .args(["-c", "core.fsmonitor=false"])
+    let mut cmd = git(source_root)?;
+    cmd
         .args(args.first())
         .args(args.first().filter(|c| ["diff", "log", "show"].contains(*c)).map(|_| "--no-ext-diff"))
         .args(args.first().filter(|c| ["diff", "log", "show"].contains(*c)).map(|_| "--no-textconv"))
@@ -227,10 +261,11 @@ fn run_git(source_root: &Path, args: &[&str]) -> Result<String, String> {
 
 /// The whole output of a git command that chennai itself runs. File names are taken as they are.
 pub fn git_text(source_root: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .current_dir(source_root)
-        .args(["--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"])
+    let output = git(source_root)?
+        .args(["--literal-pathspecs", "-c", "core.quotePath=false"])
         .args(args.first())
+        .args(args.first().filter(|c| **c == "diff").map(|_| "--text"))
+        .args(args.first().filter(|c| **c == "diff").map(|_| "--no-color"))
         .args(args.first().filter(|c| **c == "diff").map(|_| "--no-ext-diff"))
         .args(args.first().filter(|c| **c == "diff").map(|_| "--no-textconv"))
         .args(args.iter().skip(1))

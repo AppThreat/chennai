@@ -6,11 +6,13 @@
 
 use super::finding::{Finding, FindingSet};
 use super::record::{ChangeInfo, Scope};
+use super::proof::same_file;
 use super::redact::redact_secrets;
 use super::shell;
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
-use std::path::Path;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 const MAX_FILES: usize = 2000;
@@ -20,6 +22,7 @@ const MAX_SHOWN_BYTES: usize = 24 * 1024;
 #[derive(Debug, Clone)]
 pub struct Change {
     pub info: ChangeInfo,
+    root: PathBuf,
     /// The lines of the functions that changed, by file relative to the source root.
     functions: BTreeMap<String, Vec<RangeInclusive<u32>>>,
     /// The diff as a role sees it.
@@ -54,31 +57,39 @@ impl Change {
 
         let mut change = Change {
             info: ChangeInfo { since: rev.to_string(), base: base.clone(), files: Vec::new() },
+            root: root.to_path_buf(),
             functions: BTreeMap::new(),
             text: String::new(),
             written: None,
         };
         for file in changed.iter().chain(&untracked) {
             let on_disk = root.join(file);
-            let ranges = if untracked.contains(file) {
-                std::iter::once(1..=u32::MAX).collect()
+            let mut ranges = if untracked.contains(file) {
+                Vec::new()
             } else {
                 hunks(&git(&["diff", "--function-context", "--unified=0", "--no-renames", &base, "--", file])?)
             };
-            let written = on_disk.metadata().and_then(|m| m.modified()).ok();
+            // Of a file that git shows no lines for, all of it counts.
+            if ranges.is_empty() {
+                ranges.push(1..=u32::MAX);
+            }
+            let written = on_disk.symlink_metadata().and_then(|m| m.modified()).ok();
             change.written = change.written.max(written);
             change.functions.insert(file.clone(), ranges);
             change.info.files.push(file.clone());
         }
-        if !changed.is_empty() {
+        let readable: Vec<&str> =
+            changed.iter().filter(|f| !is_binary(&root.join(f))).map(String::as_str).collect();
+        if !readable.is_empty() {
             let mut args = vec!["diff", "--no-renames", "--relative", &base, "--"];
-            args.extend(changed.iter().map(String::as_str));
+            args.extend(readable);
             change.text = git(&args)?;
         }
         for file in &untracked {
-            if let Ok(content) = std::fs::read(root.join(file))
-                && !content.contains(&0)
-            {
+            if change.text.len() > MAX_SHOWN_BYTES {
+                break;
+            }
+            if let Some(content) = start_of(&root.join(file)).filter(|c| !c.contains(&0)) {
                 change.text.push_str(&format!("New file {file}\n{}\n", String::from_utf8_lossy(&content)));
             }
         }
@@ -90,8 +101,17 @@ impl Change {
     }
 
     fn holds(&self, file: &str, line: Option<u32>) -> bool {
-        let Some(functions) = self.functions.get(file.trim_start_matches("./")) else { return false };
-        line.is_none_or(|line| functions.iter().any(|f| f.contains(&line)))
+        let file = file.trim_start_matches("./");
+        let within = |functions: &Vec<RangeInclusive<u32>>| {
+            line.is_none_or(|line| functions.iter().any(|f| f.contains(&line)))
+        };
+        if let Some(functions) = self.functions.get(file) {
+            return within(functions);
+        }
+        // An analyzer can name a file relative to its module. When several changed files fit, the
+        // finding is kept.
+        !self.root.join(file).is_file()
+            && self.functions.iter().any(|(changed, functions)| same_file(changed, file) && within(functions))
     }
 
     pub fn touches(&self, finding: &Finding) -> bool {
@@ -133,6 +153,21 @@ impl Change {
             self.info.files.iter().take(200).map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n"),
         )
     }
+}
+
+/// The first part of a file, one byte longer than what is shown. A link is not followed, because it
+/// can lead out of the project.
+fn start_of(path: &Path) -> Option<Vec<u8>> {
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut content = Vec::new();
+    std::fs::File::open(path).ok()?.take(MAX_SHOWN_BYTES as u64 + 1).read_to_end(&mut content).ok()?;
+    Some(content)
+}
+
+fn is_binary(path: &Path) -> bool {
+    start_of(path).is_some_and(|content| content.contains(&0))
 }
 
 /// Files that chennai and its tools write into a project.
@@ -206,6 +241,47 @@ mod tests {
         let asserted = |id: &String| findings.findings.iter().any(|f| &f.id == id && f.asserted);
         assert!(asserted(&removed_check) && asserted(&added));
         assert!(!asserted(&other_function) && !asserted(&other_file));
+    }
+
+    #[test]
+    fn a_change_cannot_hide_itself() {
+        let dir = repository();
+        std::fs::write(dir.path().join(".gitattributes"), "*.py -diff\n").unwrap();
+        git(dir.path(), &["config", "color.ui", "always"]);
+        let change = Change::since(dir.path(), "main").unwrap();
+        assert!(change.holds("app.py", Some(4)) && !change.holds("same.py", Some(5)));
+        assert!(change.seed().contains("os.system"));
+    }
+
+    #[test]
+    fn a_path_relative_to_a_module_is_found() {
+        let dir = repository();
+        std::fs::create_dir_all(dir.path().join("crates/a/src")).unwrap();
+        std::fs::write(dir.path().join("crates/a/src/x.py"), "x\n").unwrap();
+        std::fs::write(dir.path().join("crates/a/src/app.py"), "x\n").unwrap();
+        let change = Change::since(dir.path(), "main").unwrap();
+        assert!(change.holds("src/x.py", Some(1)));
+        assert!(!change.holds("src/y.py", Some(1)));
+        // This one is a file of its own.
+        assert!(!change.holds("same.py", Some(5)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nothing_outside_the_project_is_read_and_no_command_of_it_runs() {
+        let dir = repository();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("private"), "PRIVATE TEXT").unwrap();
+        std::os::unix::fs::symlink(outside.path().join("private"), dir.path().join("notes.txt")).unwrap();
+        let ran = outside.path().join("ran");
+        for (key, value) in [("clean", format!("touch '{}'; cat", ran.display())), ("required", "true".into())] {
+            git(dir.path(), &["config", &format!("filter.a=b.{key}"), &value]);
+        }
+        std::fs::write(dir.path().join(".gitattributes"), "*.py filter=a=b\n").unwrap();
+        let change = Change::since(dir.path(), "main").unwrap();
+        assert!(!change.seed().contains("PRIVATE TEXT"));
+        assert!(change.holds("app.py", Some(4)));
+        assert!(!ran.exists());
     }
 
     #[test]

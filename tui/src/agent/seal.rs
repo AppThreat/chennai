@@ -77,7 +77,7 @@ fn seal(path: &Path, content: &str) -> Option<String> {
 }
 
 /// Refuse to write through a link that the project put below `.chen`.
-fn refuse_links(path: &Path) -> Result<(), String> {
+pub fn refuse_links(path: &Path) -> Result<(), String> {
     let is_chen = |p: &&Path| p.file_name().is_some_and(|n| n == ".chen");
     let depth = path.ancestors().position(|p| is_chen(&p)).unwrap_or(0);
     let seal = seal_path(path);
