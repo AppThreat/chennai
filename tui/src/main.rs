@@ -212,6 +212,45 @@ enum CliCommand {
         /// confidence) in the Markdown report. report.json always includes all.
         #[arg(long, default_value_t = false)]
         include_low_value: bool,
+        /// Do not run the refuter, which otherwise tries to disprove each asserted finding. The
+        /// rules of a threat model still apply.
+        #[arg(long, default_value_t = false)]
+        no_refute: bool,
+        /// Let the model write tests for the findings and run them in a container without a
+        /// network. Needs docker or podman.
+        #[arg(long, default_value_t = false)]
+        reproduce: bool,
+        /// The only image the tests may use; it is pulled when it is not present. Without this, an
+        /// official image that is already present is used.
+        #[arg(long, requires = "reproduce")]
+        reproduce_image: Option<String>,
+        /// Seconds one test may run.
+        #[arg(long, requires = "reproduce", default_value_t = 120,
+              value_parser = clap::value_parser!(u64).range(1..=3600))]
+        reproduce_timeout: u64,
+    },
+    /// Work with the project's threat model.
+    #[command(name = "threat-model")]
+    ThreatModel {
+        #[command(subcommand)]
+        action: ThreatModelCommand,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum ThreatModelCommand {
+    /// Write a draft of .chennai/threat-model.md from what the analyzer reports, for a person to
+    /// edit. Uses no model and never overwrites a file.
+    Init {
+        /// Project path (directory, .atom file or binary).
+        #[arg()]
+        path: Option<PathBuf>,
+        /// Source root directory.
+        #[arg(long)]
+        source: Option<String>,
+        /// Override engine binary path.
+        #[arg(long)]
+        engine: Option<String>,
     },
 }
 
@@ -2154,6 +2193,7 @@ fn run_audit_subcommand(
     skip_missing_roles: bool,
     resume: bool,
     include_low_value: bool,
+    verify: &agent::audit::Verification,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Resolve path (default: cwd).
     let path_buf = match path {
@@ -2218,17 +2258,10 @@ fn run_audit_subcommand(
     // `--turn-budget` on the audit subcommand is a per-stage override, applied to
     // every role in the pipeline (falling back to per-role defaults when unset).
     let stage_turn_budget = turn_budget.map(|t| t.min(u64::from(agent::HARD_TURN_CEILING)) as u32);
-    let outcome = if skip_missing_roles {
-        agent::audit::run_audit_skip_missing(
-            &ctx, objective, pipeline.map(|v| v.as_ref()), Some(&reports_dir), stage_turn_budget,
-            include_low_value, resume,
-        )
-    } else {
-        agent::audit::run_audit(
-            &ctx, objective, pipeline.map(|v| v.as_ref()), Some(&reports_dir), stage_turn_budget,
-            include_low_value, resume,
-        )
-    };
+    let outcome = agent::audit::run_audit_with(
+        &ctx, objective, pipeline.map(|v| v.as_ref()), Some(&reports_dir), stage_turn_budget,
+        skip_missing_roles, include_low_value, resume, verify,
+    );
 
     match outcome {
         Ok(outcome) => {
@@ -2247,6 +2280,49 @@ fn run_audit_subcommand(
             Err(e)
         }
     }
+}
+
+/// `chennai threat-model init`: open the project as an audit would, without a model, and write a
+/// draft from what the analyzer reports.
+fn init_threat_model(
+    path: Option<&Path>,
+    source: Option<&str>,
+    engine_cmd: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let path = match path {
+        Some(p) => p.to_path_buf(),
+        None => std::env::current_dir()?,
+    };
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    let source_dir = source.map_or_else(|| path.clone(), PathBuf::from);
+    let root = project_root(&source_dir).to_path_buf();
+    if let Some(found) = agent::threat_model::existing(&root) {
+        return Err(format!("{} exists and is not overwritten", found.display()).into());
+    }
+
+    let without_atom = analysis::language_without_atom(&path, &source_dir);
+    let language = without_atom
+        .clone()
+        .or_else(|| bom::detect_language(&source_dir))
+        .unwrap_or_else(|| "unknown".into());
+    let target = match &without_atom {
+        Some(language) => open_without_atom(language, &source_dir, None),
+        None => open_atom(&path, source, engine_cmd, None, false),
+    };
+    let facts = match &target {
+        Ok(target) => agent::threat_model::DraftFacts::gather(
+            &language,
+            target.engine.as_ref(),
+            target.backend.as_deref(),
+        ),
+        Err(e) => {
+            eprintln!("No analyzer report ({e}); the draft has none of its facts.");
+            agent::threat_model::DraftFacts::gather(&language, None, None)
+        }
+    };
+    let written = agent::threat_model::write_draft(&root, &facts)?;
+    println!("Wrote {}. Edit it before relying on it.", written.display());
+    Ok(())
 }
 
 /// Dispatch a subcommand and exit.
@@ -2307,6 +2383,10 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             skip_missing_roles,
             resume,
             include_low_value,
+            no_refute,
+            reproduce,
+            reproduce_image,
+            reproduce_timeout,
         } => run_audit_subcommand(
             path.as_deref(),
             source.as_deref(),
@@ -2327,7 +2407,17 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             *skip_missing_roles,
             *resume,
             *include_low_value,
+            &agent::audit::Verification {
+                refute: !no_refute,
+                reproduce: reproduce.then(|| agent::reproduce::Options {
+                    image: reproduce_image.clone(),
+                    timeout: std::time::Duration::from_secs(*reproduce_timeout),
+                }),
+            },
         ),
+        CliCommand::ThreatModel { action: ThreatModelCommand::Init { path, source, engine } } => {
+            init_threat_model(path.as_deref(), source.as_deref(), engine.as_deref())
+        }
     }
 }
 

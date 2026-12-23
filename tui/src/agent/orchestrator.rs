@@ -133,6 +133,17 @@ fn tools_without_atom(ctx: &AgentCtx) -> Option<String> {
     ))
 }
 
+/// A sub-agent that chennai runs from code, such as the refuter. Its system prompt and tools are
+/// given here, and its seed is the objective alone: it gets no Process Note and no role file of the
+/// analyzed project.
+pub struct Isolated<'a> {
+    pub system: &'a str,
+    pub tools: Vec<Value>,
+    pub effort: Option<String>,
+    /// Runs one tool call. The second value says that the sub-agent has given its answer.
+    pub dispatch: &'a mut dyn FnMut(&str, &str, &Value) -> (ToolExecResult, bool),
+}
+
 /// Run a single sub-agent to completion. The sub-agent shares the same `findings`,
 /// `process_note`, and `token_ledger` from `ctx` but uses its own fresh `Transcript`
 /// and scoped toolset.
@@ -141,6 +152,17 @@ pub fn run_subagent(
     role_name: &str,
     objective: &str,
     limits: Limits,
+) -> SubAgentResult {
+    run_subagent_with(ctx, role_name, objective, limits, None)
+}
+
+/// [`run_subagent`], or with `isolated` the run of a built-in stage.
+pub fn run_subagent_with(
+    ctx: &AgentCtx,
+    role_name: &str,
+    objective: &str,
+    limits: Limits,
+    mut isolated: Option<Isolated<'_>>,
 ) -> SubAgentResult {
     let base = ctx.source_root.as_ref()
         .map(std::path::PathBuf::from)
@@ -159,7 +181,11 @@ pub fn run_subagent(
 
     let start = Instant::now();
 
-    let role_def = match roles::resolve_role(&base, role_name) {
+    let resolved = match isolated {
+        Some(_) => Some(Default::default()),
+        None => roles::resolve_role(&base, role_name),
+    };
+    let role_def: super::SlashCommand = match resolved {
         Some(r) => r,
         None => return SubAgentResult {
             summary: format!("Unknown role: {role_name}"),
@@ -188,12 +214,19 @@ pub fn run_subagent(
         user_msg.push_str("\n\n");
         user_msg.push_str(&note);
     }
+    if isolated.is_some() {
+        user_msg = objective.to_string();
+    }
     transcript.push_user(&user_msg);
 
     // Build toolset scoped to the role's allowlist.
-    let tool_defs = scoped_tools(ctx, role_def.tools.as_deref());
-
-    let effort: &str = role_def.effort.as_deref().unwrap_or(&ctx.effort);
+    let tool_defs = match &isolated {
+        Some(i) => i.tools.clone(),
+        None => scoped_tools(ctx, role_def.tools.as_deref()),
+    };
+    let system = isolated.as_ref().map_or(ctx.system_prompt.as_str(), |i| i.system);
+    let own_effort = isolated.as_ref().and_then(|i| i.effort.clone()).or(role_def.effort);
+    let effort: &str = own_effort.as_deref().unwrap_or(&ctx.effort);
     let cancel: &AtomicBool = &ctx.cancel;
 
     // Silent sink that discards events (sub-agents are invisible to the user).
@@ -222,7 +255,7 @@ pub fn run_subagent(
 
         let result = match ctx.provider.stream_turn(
             &TurnRequest {
-                system: &ctx.system_prompt,
+                system,
                 tools: &tool_defs,
                 messages: transcript.messages(),
                 max_tokens: ctx.max_tokens,
@@ -261,9 +294,21 @@ pub fn run_subagent(
                     break;
                 }
                 let env = ctx.tool_env();
+                let mut answered = false;
                 for (call_id, name, input) in &calls {
-                    let r = dispatch_tool(&env, call_id, name, input);
+                    let r = match &mut isolated {
+                        Some(i) => {
+                            let (r, done) = (i.dispatch)(call_id, name, input);
+                            answered |= done;
+                            r
+                        }
+                        None => dispatch_tool(&env, call_id, name, input),
+                    };
                     transcript.push_tool_result(&r.call_id, &r.content, r.is_error);
+                }
+                if answered {
+                    status = StageStatus::Completed;
+                    break;
                 }
             }
             _ => break,
