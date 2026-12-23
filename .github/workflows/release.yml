@@ -107,8 +107,26 @@ jobs:
           cd bench
           cargo run --quiet -- run --mode scan --chennai ../tui/target/release/chennai --results-dir "$RUNNER_TEMP/scan"
           cargo run --quiet -- score --results-dir "$RUNNER_TEMP/scan" --expect scan-expected.toml
+          echo "$modules/.bin" >> "$GITHUB_PATH"
         env:
           CHENNAI_ENGINE: ${{ github.workspace }}/chennai-engine-amd64
+      - name: Run the Action on a sample
+        id: action
+        uses: ./
+        with:
+          path: tui/tests/scan/python
+          changed-only: 'false'
+          upload: 'false'
+          executable: ${{ github.workspace }}/tui/target/release/chennai
+        env:
+          CHENNAI_ENGINE: ${{ github.workspace }}/chennai-engine-amd64
+      - name: Check what the Action found
+        run: |
+          test "$FOUND" -eq "$(grep -rho 'scan: [a-z]' tui/tests/scan/python --include='*.py' | wc -l)"
+          test "$(jq '.runs[0].results | length' "$SARIF")" -eq "$FOUND"
+        env:
+          FOUND: ${{ steps.action.outputs.findings }}
+          SARIF: ${{ steps.action.outputs.sarif }}
       - name: Upload to GHCR
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u ${GITHUB_ACTOR} --password-stdin

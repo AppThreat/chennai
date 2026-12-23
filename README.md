@@ -120,6 +120,11 @@ bash scripts/setup.sh --force
 
 Because the binaries land on `PATH`, chennai resolves them automatically (the `RUSI_CMD` / `GOLEM_CMD` / `KOSI_CMD` / `DOSAI_CMD` / `BLINT_CMD` env vars override the lookup). `blint` disassembly comes with its `extended` extra and APK/IPA depth needs the Android SDK -- the container image bundles both.
 
+## A first finding
+
+[From the installation to a first finding](docs/first-finding.md) shows the whole route without a model or a key:
+scan a project, understand a finding, decide about it, and do the same in pull requests with the GitHub Action.
+
 ## Subcommands
 
 ### `setup`
