@@ -30,7 +30,7 @@ use serde_json::Value;
 /// Golem stores positions either under `range.start.{filename,line}` (declarations,
 /// usages, imports, security signals, crypto entries) or under `position.{filename,line}`
 /// (call-graph nodes and edges). Returns `("?", 0)` when neither is present.
-fn golem_loc(obj: &Value) -> (String, i64) {
+pub(super) fn golem_loc(obj: &Value) -> (String, i64) {
     if let Some(start) = obj.get("range").and_then(|r| r.get("start")) {
         return (
             start.get("filename").and_then(Value::as_str).unwrap_or("?").to_string(),
@@ -458,7 +458,8 @@ fn format_slices(
     let matched: Vec<&Value> = slices
         .iter()
         .filter(|s| {
-            pattern_match(field_str(s, "sourceFunction"), pattern)
+            pattern_match(field_str(s, "id"), pattern)
+                || pattern_match(field_str(s, "sourceFunction"), pattern)
                 || pattern_match(field_str(s, "sinkFunction"), pattern)
                 || pattern_match(field_str(s, "ruleId"), pattern)
                 || pattern_match(field_str(s, "sinkCategory"), pattern)
@@ -498,6 +499,7 @@ fn format_slices(
         let (sink_file, sink_line) = loc(field_str(s, "sinkId"));
 
         lines.push(format!("    [{severity}][conf={confidence}] {rule}"));
+        lines.push(format!("         id: {}", field_str(s, "id")));
         lines.push(format!("         source: {src_fn} ({src_name}) at {src_file}:{src_line}"));
         lines.push(format!("         sink:   {sink_fn} ({sink_name}) at {sink_file}:{sink_line}"));
         if !taints.is_empty() {
@@ -1083,5 +1085,14 @@ mod report_4_6_tests {
         assert!(out.contains("(Query) at /src/go/main.go:13"), "{out}");
         assert!(out.contains("(Command) at /src/go/main.go:15"), "{out}");
         assert!(out.contains("(Query) at /src/go/main.go:14"), "{out}");
+    }
+
+    #[test]
+    fn slices_are_listed_with_their_ids() {
+        let report = report();
+        let id = report["dataFlow"]["slices"][0]["id"].as_str().unwrap().to_string();
+        let out = query_dataflow(&report, Some(&id), 10);
+        assert!(out.contains(&format!("id: {id}")), "{out}");
+        assert!(out.contains("showing 1 of 2"), "{out}");
     }
 }
