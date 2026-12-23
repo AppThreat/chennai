@@ -1,0 +1,246 @@
+{
+ "tool": {
+  "name": "golem",
+  "version": "4.6.0",
+  "description": "Go Library Evidence Mapper: semantic Go source evidence and call graph analyzer"
+ },
+ "crypto": {
+  "libraries": [
+   {
+    "id": "example.com/demo|crypto-library|crypto/md5|/src/go/main.go|4",
+    "path": "crypto/md5",
+    "family": "hash-legacy",
+    "standard": true,
+    "usageScope": "runtime",
+    "packagePath": "example.com/demo",
+    "range": {
+     "start": {
+      "filename": "/src/go/main.go",
+      "offset": 24,
+      "line": 4,
+      "column": 2
+     },
+     "end": {
+      "filename": "/src/go/main.go",
+      "offset": 36,
+      "line": 4,
+      "column": 14
+     }
+    }
+   }
+  ],
+  "findings": [
+   {
+    "id": "example.com/demo|GOLEM-CRYPTO-WEAK-MD5|/src/go/main.go|16|9",
+    "ruleId": "GOLEM-CRYPTO-WEAK-MD5",
+    "severity": "high",
+    "confidence": "type-resolved",
+    "summary": "MD5 cryptographic primitive detected.",
+    "recommendation": "Use SHA-256 or stronger unless this is explicitly non-security checksum logic.",
+    "packagePath": "example.com/demo",
+    "usageScope": "runtime",
+    "assetId": "crypto-asset|algorithm|md5|hash|1.2.840.113549.2.5|example.com/demo.handler",
+    "operationId": "example.com/demo|crypto-operation|hash|md5|/src/go/main.go|16|9",
+    "range": {
+     "start": {
+      "filename": "/src/go/main.go",
+      "offset": 292,
+      "line": 16,
+      "column": 9
+     },
+     "end": {
+      "filename": "/src/go/main.go",
+      "offset": 299,
+      "line": 16,
+      "column": 16
+     }
+    }
+   }
+  ]
+ },
+ "dataFlow": {
+  "engine": "seam",
+  "mode": "all",
+  "stats": {
+   "sourceCount": 1,
+   "sinkCount": 2,
+   "sliceCount": 2,
+   "nodeCount": 6,
+   "edgeCount": 5,
+   "summaryCount": 0,
+   "functionCount": 273,
+   "instructionCount": 0,
+   "elapsedMillis": 923,
+   "uniqueFlowCount": 2,
+   "maxPathLength": 4,
+   "averagePathLength": 3.5
+  },
+  "slices": [
+   {
+    "id": "seam-slice|sha256:f5b970b9843e93b5c2ec196c023170302a5afcb13efee3b188b0eb365f48806d",
+    "sourceId": "seam-source|example.com/demo.handler|go.http-url-query.source|/src/go/main.go:13:21",
+    "sinkId": "seam-node|sink|example.com/demo.handler|os/exec.Command|Command||/src/go/main.go:15:14|command-execution",
+    "flowKey": "df-flow|http-input|command-execution|example.com/demo.handler|example.com/demo.handler|os/exec.Command|1|user-input|[*]",
+    "nodeIds": [
+     "seam-source|example.com/demo.handler|go.http-url-query.source|/src/go/main.go:13:21",
+     "seam-node|sink|example.com/demo.handler|os/exec.Command|Command||/src/go/main.go:15:14|command-execution"
+    ],
+    "pathLength": 4,
+    "sourceCategory": "http-input",
+    "sinkCategory": "command-execution",
+    "sourceName": "Query",
+    "sourceSymbol": "net/url.(*URL).Query",
+    "sourceFunction": "example.com/demo.handler",
+    "sourcePackagePath": "example.com/demo",
+    "sourcePurl": "pkg:golang/example.com/demo",
+    "sinkName": "Command",
+    "sinkSymbol": "os/exec.Command",
+    "sinkFunction": "example.com/demo.handler",
+    "sinkPackagePath": "example.com/demo",
+    "sinkPurl": "pkg:golang/example.com/demo",
+    "purls": [
+     "pkg:golang/example.com/demo"
+    ],
+    "sinkArgumentIndex": 1,
+    "taintKinds": [
+     "user-input"
+    ],
+    "fieldPaths": [
+     "[*]"
+    ],
+    "crossesDependency": true,
+    "dependencyHops": 2,
+    "reachableFromRoots": true,
+    "ruleId": "GOLEM-SEAM-COMMAND-INJECTION",
+    "ruleName": "User input reaches command execution",
+    "severity": "critical",
+    "riskScore": 95,
+    "sourceScope": "runtime",
+    "sinkScope": "runtime",
+    "sourceCriticality": "high",
+    "sinkCriticality": "critical",
+    "confidence": "high",
+    "description": "http-input reaches os/exec.Command"
+   },
+   {
+    "id": "seam-slice|sha256:f77efde1aa35199b1efb994b9c36dcea90755fe32f14229a5eb843de46696c32",
+    "sourceId": "seam-source|example.com/demo.handler|go.http-url-query.source|/src/go/main.go:13:21",
+    "sinkId": "seam-node|sink|example.com/demo.handler|(*database/sql.DB).Query|Query||/src/go/main.go:14:10|data",
+    "flowKey": "df-flow|http-input|data|example.com/demo.handler|example.com/demo.handler|(*database/sql.DB).Query|1|user-input|",
+    "nodeIds": [
+     "seam-source|example.com/demo.handler|go.http-url-query.source|/src/go/main.go:13:21",
+     "seam-node|sink|example.com/demo.handler|(*database/sql.DB).Query|Query||/src/go/main.go:14:10|data"
+    ],
+    "pathLength": 3,
+    "sourceCategory": "http-input",
+    "sinkCategory": "data",
+    "sourceName": "Query",
+    "sourceSymbol": "net/url.(*URL).Query",
+    "sourceFunction": "example.com/demo.handler",
+    "sourcePackagePath": "example.com/demo",
+    "sourcePurl": "pkg:golang/example.com/demo",
+    "sinkName": "Query",
+    "sinkSymbol": "(*database/sql.DB).Query",
+    "sinkFunction": "example.com/demo.handler",
+    "sinkPackagePath": "example.com/demo",
+    "sinkPurl": "pkg:golang/example.com/demo",
+    "purls": [
+     "pkg:golang/example.com/demo"
+    ],
+    "sinkArgumentIndex": 1,
+    "taintKinds": [
+     "user-input"
+    ],
+    "crossesDependency": true,
+    "dependencyHops": 2,
+    "reachableFromRoots": true,
+    "ruleId": "GOLEM-SEAM-SQL-INJECTION",
+    "ruleName": "User input reaches SQL query",
+    "severity": "high",
+    "riskScore": 80,
+    "sourceScope": "runtime",
+    "sinkScope": "runtime",
+    "sourceCriticality": "high",
+    "sinkCriticality": "high",
+    "confidence": "high",
+    "description": "http-input reaches (*database/sql.DB).Query"
+   }
+  ],
+  "nodes": [
+   {
+    "id": "seam-node|sink|example.com/demo.handler|(*database/sql.DB).Query|Query||/src/go/main.go:14:10|data",
+    "kind": "sink",
+    "name": "Query",
+    "symbol": "(*database/sql.DB).Query",
+    "type": "*database/sql.Rows",
+    "packagePath": "example.com/demo",
+    "purl": "pkg:golang/example.com/demo",
+    "functionId": "example.com/demo.handler",
+    "function": "example.com/demo.handler",
+    "position": {
+     "filename": "/src/go/main.go",
+     "offset": 194,
+     "line": 14,
+     "column": 10
+    },
+    "sink": true,
+    "category": "data",
+    "taintKinds": [
+     "user-input"
+    ],
+    "confidence": "high",
+    "properties": {
+     "model": "go.db-query.sink"
+    }
+   },
+   {
+    "id": "seam-node|sink|example.com/demo.handler|os/exec.Command|Command||/src/go/main.go:15:14|command-execution",
+    "kind": "sink",
+    "name": "Command",
+    "symbol": "os/exec.Command",
+    "type": "*os/exec.Cmd",
+    "packagePath": "example.com/demo",
+    "purl": "pkg:golang/example.com/demo",
+    "functionId": "example.com/demo.handler",
+    "function": "example.com/demo.handler",
+    "position": {
+     "filename": "/src/go/main.go",
+     "offset": 259,
+     "line": 15,
+     "column": 14
+    },
+    "sink": true,
+    "category": "command-execution",
+    "taintKinds": [
+     "user-input"
+    ],
+    "confidence": "high",
+    "properties": {
+     "model": "go.os-exec-command.sink"
+    }
+   },
+   {
+    "id": "seam-source|example.com/demo.handler|go.http-url-query.source|/src/go/main.go:13:21",
+    "kind": "source",
+    "name": "Query",
+    "symbol": "net/url.(*URL).Query",
+    "packagePath": "example.com/demo",
+    "purl": "pkg:golang/example.com/demo",
+    "functionId": "example.com/demo.handler",
+    "function": "example.com/demo.handler",
+    "position": {
+     "filename": "/src/go/main.go",
+     "offset": 170,
+     "line": 13,
+     "column": 21
+    },
+    "source": true,
+    "category": "http-input",
+    "taintKinds": [
+     "user-input"
+    ],
+    "confidence": "high"
+   }
+  ]
+ }
+}

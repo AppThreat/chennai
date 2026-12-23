@@ -208,7 +208,7 @@ pub fn query_security_signals(report: &Value, category_filter: Option<&str>, lim
 }
 
 pub fn query_callgraph(report: &Value, pattern: Option<&str>, limit: usize) -> String {
-    let cg = match report["call_graph"].as_object() {
+    let cg = match Some(&report["call_graph"]).filter(|v| v.is_object()) {
         Some(cg) => cg,
         None => return "No call graph data available (not enabled in analysis).".to_string(),
     };
@@ -274,7 +274,7 @@ pub fn query_callgraph(report: &Value, pattern: Option<&str>, limit: usize) -> S
 }
 
 pub fn query_dataflow(report: &Value, pattern: Option<&str>, limit: usize) -> String {
-    let df = match report["data_flow"].as_object() {
+    let df = match Some(&report["data_flow"]).filter(|v| v.is_object()) {
         Some(df) => df,
         None => return "No data-flow data available (not enabled in analysis).".to_string(),
     };
@@ -360,7 +360,7 @@ pub fn query_imports(report: &Value, pattern: Option<&str>, limit: usize) -> Str
 }
 
 pub fn query_crypto(report: &Value, pattern: Option<&str>) -> String {
-    let crypto = match report["crypto"].as_object() {
+    let crypto = match Some(&report["crypto"]).filter(|v| v.is_object()) {
         Some(c) => c,
         None => return "No crypto evidence available.".to_string(),
     };
@@ -490,7 +490,7 @@ pub fn detail_declaration(report: &Value, name: &str) -> String {
         }
 
         // Find callers/callees from call graph
-        if let Some(cg) = report["call_graph"].as_object() {
+        if let Some(cg) = Some(&report["call_graph"]).filter(|v| v.is_object()) {
             // Edges where this node is the source
             if let Some(edges) = cg["edges"].as_array() {
                 let outgoing: Vec<&Value> = edges
@@ -575,4 +575,29 @@ pub fn query_endpoints(report: &Value, pattern: Option<&str>) -> String {
     }
 
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod report_4_6_tests {
+    use super::*;
+
+    /// Cut from rusi 4.6.0 reports. The crypto section keeps only some of its lists.
+    fn report() -> Value {
+        serde_json::from_str(include_str!("fixtures/report-4.6.0.json")).unwrap()
+    }
+
+    #[test]
+    fn crypto_with_missing_lists_is_listed() {
+        let out = query_crypto(&report(), None);
+        assert!(out.contains("[aead] aes_gcm"), "{out}");
+        assert!(out.contains("MD5 usage detected"), "{out}");
+        assert!(!out.contains("Components"), "{out}");
+    }
+
+    #[test]
+    fn data_flow_slices_are_listed() {
+        let out = query_dataflow(&report(), None, 10);
+        assert!(out.contains("showing 3 of 3"), "{out}");
+        assert!(out.contains("std::env::args (cli) → run (process-exec)"), "{out}");
+    }
 }
