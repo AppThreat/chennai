@@ -1,0 +1,21 @@
+tui/src/agent/mod.rs
+  s_99149a04ea4a5d::t_89678a650cbfc3 811
+.github/workflows/release.yml
+  s_99149a04ea4a5d::t_a5f3e21b70d682 69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3da1cc81ee9d9b334af133dd59481ec58e8d1b58",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
