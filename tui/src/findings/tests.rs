@@ -190,8 +190,11 @@ fn a_file_outside_the_project_is_not_read() {
     let absolute = outside.path().join("secret.txt").to_string_lossy().into_owned();
     let relative = format!("../{}/secret.txt", outside.path().file_name().unwrap().to_string_lossy());
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&absolute, dir.path().join("link.txt")).unwrap();
-    for file in [&absolute, &relative, "link.txt"] {
+    {
+        std::os::unix::fs::symlink(&absolute, dir.path().join("link.txt")).unwrap();
+        assert!(read_code(dir.path(), "link.txt").unwrap_err().contains("outside the project"));
+    }
+    for file in [&absolute, &relative] {
         let why = read_code(dir.path(), file).unwrap_err();
         assert!(why.contains("outside the project"), "{file}: {why}");
     }

@@ -255,7 +255,9 @@ fn a_decision_that_cannot_be_kept_changes_nothing() {
     let file = dir.path().join(".chen/triage.json");
     std::fs::write(&file, "{}").unwrap();
     press(&mut app, KeyCode::Char('z'));
-    assert!(app.status.contains("not recorded: .chen/triage.json was not written by chennai"), "{}", app.status);
+    let shown = Path::new(".chen").join("triage.json");
+    let expected = format!("not recorded: {} was not written by chennai", shown.display());
+    assert!(app.status.contains(&expected), "{}", app.status);
     assert_eq!(std::fs::read_to_string(file).unwrap(), "{}");
 }
 

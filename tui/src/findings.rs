@@ -16,7 +16,7 @@ use crate::views::{View, one_line, wrap};
 use ratatui::layout::Rect;
 use std::collections::BTreeSet;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::thread;
 
@@ -343,7 +343,7 @@ fn record(root: Option<&Path>, finding: &Finding, triage: Option<Triage>) -> Res
         decisions.save(&root)
     };
     // The status has one line, and the folder is known.
-    change().map_err(|e: String| e.replace(&format!("{}/", root.display()), ""))
+    change().map_err(|e: String| e.replace(&format!("{}{MAIN_SEPARATOR}", root.display()), ""))
 }
 
 impl App {
