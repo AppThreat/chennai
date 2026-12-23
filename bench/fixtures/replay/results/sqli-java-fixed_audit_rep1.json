@@ -1,0 +1,63 @@
+{
+  "case": "sqli-java-fixed",
+  "mode": "audit",
+  "rep": 1,
+  "wall_secs": 20.0,
+  "chennai_output": {
+    "schema": "chennai.audit.v2",
+    "tool": {
+      "name": "chennai",
+      "version": "0.0.0-synthetic"
+    },
+    "mode": "audit",
+    "path": "synthetic",
+    "pipeline": [
+      "synthetic"
+    ],
+    "analyzers": [
+      {
+        "name": "atom",
+        "version": "0.0.0-synthetic",
+        "roots": []
+      }
+    ],
+    "findings": [],
+    "totals": {
+      "findings": 0,
+      "asserted": 0,
+      "confirmed": 0,
+      "by_state": {
+        "proven": 0,
+        "refuted": 0,
+        "mismatch": 0,
+        "error": 0,
+        "not_assessed": 0
+      }
+    },
+    "stages": [],
+    "profile": {
+      "segments": [
+        {
+          "label": "synthetic",
+          "tokens": {
+            "input": 1000,
+            "output": 100,
+            "cache_read": 500,
+            "total": 1600
+          },
+          "turns": 3,
+          "findings_delta": 0,
+          "elapsed_secs": 20.0,
+          "completed": true
+        }
+      ],
+      "totals": {
+        "tokens": 1600,
+        "turns": 3,
+        "findings": 0,
+        "elapsed_secs": 20.0
+      },
+      "budget_warnings": []
+    }
+  }
+}

@@ -1,0 +1,136 @@
+{
+  "case": "cmdi-node-fixed",
+  "mode": "audit",
+  "rep": 1,
+  "wall_secs": 30.0,
+  "chennai_output": {
+    "schema": "chennai.audit.v2",
+    "tool": {
+      "name": "chennai",
+      "version": "0.0.0-synthetic"
+    },
+    "mode": "audit",
+    "path": "synthetic",
+    "pipeline": [
+      "synthetic"
+    ],
+    "analyzers": [
+      {
+        "name": "atom",
+        "version": "0.0.0-synthetic",
+        "roots": []
+      }
+    ],
+    "findings": [
+      {
+        "id": "F-0000000000000004",
+        "fingerprint": "v1:00000000000000000000000000000004",
+        "title": "Synthetic finding 4",
+        "severity": "Medium",
+        "confidence": "Plausible",
+        "asserted": true,
+        "cwe": "CWE-78",
+        "source": {
+          "file": "src/routes/ping.js",
+          "line": 19,
+          "tag": null
+        },
+        "sink": {
+          "file": "src/routes/ping.js",
+          "line": 19,
+          "tag": null
+        },
+        "other_sinks": [],
+        "proof": {
+          "kind": "dataflow",
+          "state": "error",
+          "reference": "synthetic",
+          "reason": "Written by hand to test the scorer.",
+          "path_count": 0,
+          "witness": null,
+          "analyzer": {
+            "name": "atom",
+            "version": "0.0.0-synthetic",
+            "roots": []
+          }
+        },
+        "sanitizers_checked": [],
+        "grounded_by": null,
+        "remediation": null
+      },
+      {
+        "id": "F-0000000000000005",
+        "fingerprint": "v1:00000000000000000000000000000005",
+        "title": "Synthetic finding 5",
+        "severity": "Low",
+        "confidence": "Low",
+        "asserted": false,
+        "cwe": "CWE-209",
+        "source": {
+          "file": "src/routes/ping.js",
+          "line": 21,
+          "tag": null
+        },
+        "sink": {
+          "file": "src/routes/ping.js",
+          "line": 21,
+          "tag": null
+        },
+        "other_sinks": [],
+        "proof": {
+          "kind": "dataflow",
+          "state": "refuted",
+          "reference": "synthetic",
+          "reason": "Written by hand to test the scorer.",
+          "path_count": 0,
+          "witness": null,
+          "analyzer": {
+            "name": "atom",
+            "version": "0.0.0-synthetic",
+            "roots": []
+          }
+        },
+        "sanitizers_checked": [],
+        "grounded_by": null,
+        "remediation": null
+      }
+    ],
+    "totals": {
+      "findings": 2,
+      "asserted": 1,
+      "confirmed": 0,
+      "by_state": {
+        "proven": 0,
+        "refuted": 1,
+        "mismatch": 0,
+        "error": 1,
+        "not_assessed": 0
+      }
+    },
+    "stages": [],
+    "profile": {
+      "segments": [
+        {
+          "label": "synthetic",
+          "tokens": {
+            "input": 1500,
+            "output": 150,
+            "cache_read": 500,
+            "total": 2150
+          },
+          "turns": 5,
+          "findings_delta": 2,
+          "elapsed_secs": 30.0,
+          "completed": true
+        }
+      ],
+      "totals": {
+        "tokens": 2150,
+        "turns": 5,
+        "findings": 2,
+        "elapsed_secs": 30.0
+      },
+      "budget_warnings": []
+    }
+  }
+}

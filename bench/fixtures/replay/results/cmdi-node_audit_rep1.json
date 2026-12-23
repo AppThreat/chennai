@@ -1,0 +1,168 @@
+{
+  "case": "cmdi-node",
+  "mode": "audit",
+  "rep": 1,
+  "wall_secs": 40.0,
+  "chennai_output": {
+    "schema": "chennai.audit.v2",
+    "tool": {
+      "name": "chennai",
+      "version": "0.0.0-synthetic"
+    },
+    "mode": "audit",
+    "path": "synthetic",
+    "pipeline": [
+      "synthetic"
+    ],
+    "analyzers": [
+      {
+        "name": "atom",
+        "version": "0.0.0-synthetic",
+        "roots": []
+      }
+    ],
+    "findings": [
+      {
+        "id": "F-0000000000000002",
+        "fingerprint": "v1:00000000000000000000000000000002",
+        "title": "Synthetic finding 2",
+        "severity": "High",
+        "confidence": "Confirmed",
+        "asserted": true,
+        "cwe": "CWE-78",
+        "source": {
+          "file": "src/routes/ping.js",
+          "line": 11,
+          "tag": null
+        },
+        "sink": {
+          "file": "src/routes/ping.js",
+          "line": 14,
+          "tag": null
+        },
+        "other_sinks": [],
+        "proof": {
+          "kind": "dataflow",
+          "state": "proven",
+          "reference": "synthetic",
+          "reason": "Written by hand to test the scorer.",
+          "path_count": 1,
+          "witness": {
+            "id": null,
+            "steps": [
+              {
+                "file": "src/routes/ping.js",
+                "line": 11,
+                "method": "synthetic",
+                "code": "source"
+              },
+              {
+                "file": "src/routes/ping.js",
+                "line": 14,
+                "method": "synthetic",
+                "code": "sink"
+              }
+            ]
+          },
+          "analyzer": {
+            "name": "atom",
+            "version": "0.0.0-synthetic",
+            "roots": []
+          }
+        },
+        "sanitizers_checked": [],
+        "grounded_by": null,
+        "remediation": null
+      },
+      {
+        "id": "F-0000000000000003",
+        "fingerprint": "v1:00000000000000000000000000000003",
+        "title": "Synthetic finding 3",
+        "severity": "Medium",
+        "confidence": "Plausible",
+        "asserted": true,
+        "cwe": "CWE-77",
+        "source": {
+          "file": "src/routes/ping.js",
+          "line": 11,
+          "tag": null
+        },
+        "sink": {
+          "file": "src/routes/ping.js",
+          "line": 14,
+          "tag": null
+        },
+        "other_sinks": [],
+        "proof": {
+          "kind": "dataflow",
+          "state": "proven",
+          "reference": "synthetic",
+          "reason": "Written by hand to test the scorer.",
+          "path_count": 1,
+          "witness": {
+            "id": null,
+            "steps": [
+              {
+                "file": "src/routes/ping.js",
+                "line": 11,
+                "method": "synthetic",
+                "code": "source"
+              },
+              {
+                "file": "src/routes/ping.js",
+                "line": 14,
+                "method": "synthetic",
+                "code": "sink"
+              }
+            ]
+          },
+          "analyzer": {
+            "name": "atom",
+            "version": "0.0.0-synthetic",
+            "roots": []
+          }
+        },
+        "sanitizers_checked": [],
+        "grounded_by": null,
+        "remediation": null
+      }
+    ],
+    "totals": {
+      "findings": 2,
+      "asserted": 2,
+      "confirmed": 1,
+      "by_state": {
+        "proven": 2,
+        "refuted": 0,
+        "mismatch": 0,
+        "error": 0,
+        "not_assessed": 0
+      }
+    },
+    "stages": [],
+    "profile": {
+      "segments": [
+        {
+          "label": "synthetic",
+          "tokens": {
+            "input": 2000,
+            "output": 200,
+            "cache_read": 500,
+            "total": 2700
+          },
+          "turns": 6,
+          "findings_delta": 2,
+          "elapsed_secs": 40.0,
+          "completed": true
+        }
+      ],
+      "totals": {
+        "tokens": 2700,
+        "turns": 6,
+        "findings": 2,
+        "elapsed_secs": 40.0
+      },
+      "budget_warnings": []
+    }
+  }
+}

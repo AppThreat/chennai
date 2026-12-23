@@ -148,9 +148,19 @@ fn write(rollup: &Rollup, dir: &Path) -> Result<(), Box<dyn std::error::Error>> 
 
 #[cfg(test)]
 mod tests {
-    use super::{Cli, Command};
+    use super::{Cli, Command, rollup};
     use clap::Parser;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn replay_fixtures_give_the_expected_rollup() {
+        let bench = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let fixtures = bench.join("fixtures/replay");
+        let rollup = rollup(&fixtures.join("results"), &bench.join("corpus"), None).unwrap();
+        let expected = |name| std::fs::read_to_string(fixtures.join("expected").join(name)).unwrap();
+        assert_eq!(rollup.to_json().unwrap(), expected("rollup.json"));
+        assert_eq!(rollup.to_markdown(), expected("rollup.md"));
+    }
 
     #[test]
     fn run_defaults() {

@@ -1,0 +1,100 @@
+{
+  "case": "sqli-java",
+  "mode": "audit",
+  "rep": 2,
+  "wall_secs": 30.0,
+  "chennai_output": {
+    "schema": "chennai.audit.v2",
+    "tool": {
+      "name": "chennai",
+      "version": "0.0.0-synthetic"
+    },
+    "mode": "audit",
+    "path": "synthetic",
+    "pipeline": [
+      "synthetic"
+    ],
+    "analyzers": [
+      {
+        "name": "atom",
+        "version": "0.0.0-synthetic",
+        "roots": []
+      }
+    ],
+    "findings": [
+      {
+        "id": "F-000000000000000b",
+        "fingerprint": "v1:0000000000000000000000000000000b",
+        "title": "Synthetic finding 11",
+        "severity": "High",
+        "confidence": "Plausible",
+        "asserted": true,
+        "cwe": "CWE-89",
+        "source": {
+          "file": "src/db/QueryExecutor.java",
+          "line": 20,
+          "tag": null
+        },
+        "sink": {
+          "file": "src/db/QueryExecutor.java",
+          "line": 20,
+          "tag": null
+        },
+        "other_sinks": [],
+        "proof": {
+          "kind": "dataflow",
+          "state": "not_assessed",
+          "reference": "synthetic",
+          "reason": "Written by hand to test the scorer.",
+          "path_count": 0,
+          "witness": null,
+          "analyzer": {
+            "name": "atom",
+            "version": "0.0.0-synthetic",
+            "roots": []
+          }
+        },
+        "sanitizers_checked": [],
+        "grounded_by": null,
+        "remediation": null
+      }
+    ],
+    "totals": {
+      "findings": 1,
+      "asserted": 1,
+      "confirmed": 0,
+      "by_state": {
+        "proven": 0,
+        "refuted": 0,
+        "mismatch": 0,
+        "error": 0,
+        "not_assessed": 1
+      }
+    },
+    "stages": [],
+    "profile": {
+      "segments": [
+        {
+          "label": "synthetic",
+          "tokens": {
+            "input": 2000,
+            "output": 200,
+            "cache_read": 0,
+            "total": 2200
+          },
+          "turns": 4,
+          "findings_delta": 1,
+          "elapsed_secs": 30.0,
+          "completed": true
+        }
+      ],
+      "totals": {
+        "tokens": 2200,
+        "turns": 4,
+        "findings": 1,
+        "elapsed_secs": 30.0
+      },
+      "budget_warnings": []
+    }
+  }
+}
