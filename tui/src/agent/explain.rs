@@ -33,6 +33,7 @@ const DANGER: &[(&str, &str)] = &[
     ("hardcoded-secret", "Everyone who has the code or the binary has the secret, and changing it needs a new release."),
     ("memory-bounds", "A write or read past the end of the buffer changes or reveals other memory of the process."),
     ("use-after-free", "The memory can belong to something else by now, so the access reads or changes foreign data."),
+    ("CWE-74", "The value chooses which directory is asked and which object it returns. A server of the attacker can answer with an object whose loading runs code."),
     ("CWE-98", "The value chooses which file is run as a part of the program. An uploaded file, a log or a remote address can hold code."),
     ("CWE-643", "Quotes in the value end the text that it was meant to stay in, and the rest is read as part of the XPath expression."),
     ("CWE-347", "A token that is not verified can be written by anyone, with any name and any rights in it."),
@@ -318,9 +319,9 @@ mod tests {
 
     #[test]
     fn every_rule_has_a_reason() {
-        for (id, cwe) in crate::scan::rule_classes() {
-            let family = cwe_family(cwe);
-            assert!(DANGER.iter().any(|(k, _)| *k == cwe || *k == family), "{id} {cwe}");
-        }
+        let missing: Vec<_> = crate::scan::rule_classes()
+            .filter(|(_, cwe)| !DANGER.iter().any(|(k, _)| k == cwe || *k == cwe_family(cwe)))
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
     }
 }
