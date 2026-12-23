@@ -44,6 +44,8 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use provider::{ModelSettings, TurnOutcome};
+use record::StageStatus;
 use transcript::Transcript;
 
 // Embedded slash-command prompt templates. These are markdown-with-frontmatter files stored
@@ -86,6 +88,10 @@ pub struct SlashCommand {
     /// Short description for the orchestrator's dynamic role menu
     /// (`description:` frontmatter). Falls back to the first body line if absent.
     pub description: Option<String>,
+    /// The `model:` of a role.
+    pub model: Option<String>,
+    /// True for a role file of the analyzed project, which may not choose a model or raise effort.
+    pub from_project: bool,
 }
 
 /// Built-in (compiled-in) prompt text for a known slash command.
@@ -157,17 +163,17 @@ fn user_override_prompt(cmd: &str) -> Option<String> {
 /// (`tools:\n  - a\n  - b`) YAML lists. Unknown keys are ignored; a malformed or
 /// absent header leaves the whole input as the body.
 ///
-/// Parsed frontmatter fields: `tools`, `effort`, `max_turns`, `description`.
+/// Parsed frontmatter fields: `tools`, `effort`, `max_turns`, `description`, `model`.
 pub fn parse_frontmatter(raw: &str) -> SlashCommand {
     let trimmed = raw.trim_start_matches('\u{feff}');
     let Some(rest) = trimmed.strip_prefix("---\n").or_else(|| trimmed.strip_prefix("---\r\n")) else {
-        return SlashCommand { body: raw.trim().to_string(), tools: None, effort: None, max_turns: None, description: None };
+        return SlashCommand { body: raw.trim().to_string(), tools: None, effort: None, max_turns: None, description: None, model: None, from_project: false };
     };
 
     // Find the closing `---` delimiter line.
     let closing = rest.find("\n---").or_else(|| rest.find("\r\n---"));
     let Some(end) = closing else {
-        return SlashCommand { body: raw.trim().to_string(), tools: None, effort: None, max_turns: None, description: None };
+        return SlashCommand { body: raw.trim().to_string(), tools: None, effort: None, max_turns: None, description: None, model: None, from_project: false };
     };
     let yaml_str = &rest[..end];
     let body_start = end + 4; // skip past "\n---" (or "\r\n---")
@@ -175,11 +181,11 @@ pub fn parse_frontmatter(raw: &str) -> SlashCommand {
 
     // Parse the YAML header with serde_norway.
     let Ok(yaml) = serde_norway::from_str::<serde_norway::Value>(yaml_str) else {
-        return SlashCommand { body, tools: None, effort: None, max_turns: None, description: None };
+        return SlashCommand { body, tools: None, effort: None, max_turns: None, description: None, model: None, from_project: false };
     };
     let mapping = match yaml {
         serde_norway::Value::Mapping(ref m) => m,
-        _ => return SlashCommand { body, tools: None, effort: None, max_turns: None, description: None },
+        _ => return SlashCommand { body, tools: None, effort: None, max_turns: None, description: None, model: None, from_project: false },
     };
 
     let tools = mapping.get(serde_norway::Value::String("tools".into())).and_then(|v| {
@@ -209,7 +215,11 @@ pub fn parse_frontmatter(raw: &str) -> SlashCommand {
         v.as_str().map(|s| s.to_string()).filter(|s| !s.is_empty())
     });
 
-    SlashCommand { body, tools, effort, max_turns, description }
+    let model = mapping.get(serde_norway::Value::String("model".into())).and_then(|v| {
+        v.as_str().map(|s| s.to_string()).filter(|s| !s.is_empty())
+    });
+
+    SlashCommand { body, tools, effort, max_turns, description, model, from_project: false }
 }
 
 /// Resolve the effective turn budget for a sub-agent role. The priority is:
@@ -264,17 +274,24 @@ pub fn create_provider(config: &Config) -> Result<Box<dyn LlmProvider + Send + S
         "no API key configured; set ANTHROPIC_API_KEY or OPENAI_API_KEY".into()
     ))?;
 
+    let settings = ModelSettings {
+        model: config.model.clone(),
+        role_models: config.role_models.clone(),
+        role_efforts: config.role_efforts.clone(),
+        compaction_tokens: config.compaction_tokens,
+    };
     match config.provider {
         ProviderKind::Anthropic => {
-            if let Some(base_url) = &config.base_url {
-                Ok(Box::new(anthropic::AnthropicProvider::with_base_url(key.clone(), config.model.clone(), base_url.clone())))
-            } else {
-                Ok(Box::new(anthropic::AnthropicProvider::new(key.clone(), config.model.clone())))
-            }
+            let provider = match &config.base_url {
+                Some(base_url) => anthropic::AnthropicProvider::with_base_url(key.clone(), config.model.clone(), base_url.clone()),
+                None => anthropic::AnthropicProvider::new(key.clone(), config.model.clone()),
+            };
+            Ok(Box::new(provider.with_settings(settings)))
         }
-        ProviderKind::OpenAI => {
-            Ok(Box::new(openai::OpenAIProvider::new(key.clone(), config.model.clone(), config.base_url.clone())))
-        }
+        ProviderKind::OpenAI => Ok(Box::new(
+            openai::OpenAIProvider::new(key.clone(), config.model.clone(), config.base_url.clone())
+                .with_settings(settings),
+        )),
     }
 }
 
@@ -312,7 +329,7 @@ pub struct AgentCtx {
     /// Token-usage ledger aggregated from `AgentEvent::Usage` events.
     pub token_ledger: Arc<Mutex<TokenLedger>>,
     /// Process Note — durable working memory for the current analysis session.
-    /// Re-injected before every turn so the model always sees its own progress.
+    /// Sent to the model again whenever it changes, so it always sees its own progress.
     pub process_note: Arc<Mutex<ProcessNote>>,
     /// Per-run profile accumulator for orchestrated mode. Records per-segment
     /// token usage, timing, and findings. Empty for flat (non-orchestrated) runs.
@@ -594,7 +611,7 @@ bounds + dedups the result automatically. Reserve atom_dsl_eval for traversals t
 {response_style}
 
 ## Process Note (working memory for this session)
-The Process Note is your durable scratchpad, re-injected before every turn. Use the
+The Process Note is your durable scratchpad, sent to you again whenever it changes. Use the
 `process_note` tool to record confirmed findings, ruled-out leads, open questions,
 entrypoints, and next steps as you go. Ruling something out there prevents
 re-investigation. The note survives context compaction and is persisted to
@@ -1311,6 +1328,280 @@ fn friendly_provider_error(e: &ProviderError) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// The loop shared by every mode
+// ---------------------------------------------------------------------------
+
+/// A tool call of the model: its id, the tool and the input.
+pub(crate) type ToolCall = (String, String, Value);
+
+/// The tools a stage may still call once it has reached its limit: the ones that record results.
+const RESULT_TOOLS: &[&str] = &["report_finding", "process_note", "review_finding"];
+
+/// What stays the same for every turn of one run.
+pub(crate) struct Turns<'a> {
+    pub system: &'a str,
+    pub tools: &'a [Value],
+    pub model: Option<&'a str>,
+    pub effort: &'a str,
+    /// Set for a sub-agent.
+    pub limits: Option<budget::Limits>,
+    /// Whether the working note and the recorded findings are shown to the model.
+    pub shared_memory: bool,
+}
+
+/// How a run ended.
+pub(crate) struct Ending {
+    pub status: StageStatus,
+    /// The reason the model gave for its last turn.
+    pub stop_reason: String,
+    /// The text of all turns, and of the last one that had any. A refused turn's text is left out.
+    pub text: String,
+    pub last_text: String,
+    pub error: Option<ProviderError>,
+}
+
+/// Run turns on `transcript` until the model stops, a limit is reached, the run is cancelled or
+/// the provider fails. `run` executes tool calls; every call of a turn gets a result, so the
+/// transcript stays one that can be sent again.
+pub(crate) fn drive(
+    ctx: &AgentCtx,
+    transcript: &mut Transcript,
+    turns: &Turns,
+    sink: &mut dyn EventSink,
+    run: &mut dyn FnMut(&[ToolCall]) -> Vec<ToolExecResult>,
+) -> Ending {
+    let settings = ctx.provider.settings();
+    let threshold = transcript::compaction_threshold(
+        turns.model.unwrap_or(&settings.model),
+        settings.compaction_tokens,
+    );
+    let tools_size: usize = turns.tools.iter().map(|t| t.to_string().len()).sum();
+    let overhead = (turns.system.len() + tools_size) / 4;
+    let used_before = ctx.token_ledger.lock().unwrap().snapshot().total_tokens();
+    let mut sink = TokenLedgerSink { inner: Forward(sink), ledger: ctx.token_ledger.clone() };
+
+    let mut ending = Ending {
+        status: StageStatus::Truncated,
+        stop_reason: String::new(),
+        text: String::new(),
+        last_text: String::new(),
+        error: None,
+    };
+    let mut turn = 0;
+    let mut last_turn = false;
+    if turns.limits.is_some_and(|l| l.max_turns == 0 || l.max_tokens == Some(0)) {
+        return ending;
+    }
+
+    loop {
+        if ctx.cancel.load(Ordering::Relaxed) {
+            ending.status = StageStatus::Cancelled;
+            break;
+        }
+        let (note, findings) = if turns.shared_memory {
+            let note = ctx.process_note.lock().unwrap().render();
+            let findings: Vec<String> = ctx.findings.lock().unwrap().findings.iter()
+                .map(|f| format!("{}: {}", f.id, f.title))
+                .collect();
+            (note, findings)
+        } else {
+            (String::new(), Vec::new())
+        };
+        transcript.prepare_turn(threshold, overhead, &note, &findings);
+        if last_turn {
+            transcript.push_user(&format!(
+                "{}\nYou have reached the limit for this stage. Record your results now with \
+                 report_finding and process_note, then give your closing summary. No other tool \
+                 call will run.",
+                transcript::LIMIT_PREFIX
+            ));
+        }
+
+        let result = ctx.provider.stream_turn(
+            &TurnRequest {
+                system: turns.system,
+                tools: turns.tools,
+                messages: transcript.messages(),
+                max_tokens: ctx.max_tokens,
+                no_thinking: ctx.no_thinking,
+                effort: turns.effort,
+                model: turns.model,
+                cancel: &ctx.cancel,
+            },
+            &mut sink,
+        );
+        let result = match result {
+            Ok(r) => r,
+            Err(e) => {
+                if ctx.cancel.load(Ordering::Relaxed) {
+                    ending.status = StageStatus::Cancelled;
+                } else {
+                    ending.status = StageStatus::Failed;
+                    ending.error = Some(e);
+                }
+                break;
+            }
+        };
+        turn += 1;
+        ending.stop_reason = result.stop_reason;
+        let outcome = provider::turn_outcome(&ending.stop_reason);
+        // What a refused turn produced is not an answer, and nothing of it is kept.
+        if outcome == TurnOutcome::Stop(StageStatus::Refused) {
+            ending.status = StageStatus::Refused;
+            ending.last_text.clear();
+            break;
+        }
+
+        let text: String = result.content.iter()
+            .filter_map(|b| match b {
+                ContentBlock::Text(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        if !text.is_empty() {
+            ending.text.push_str(&text);
+            ending.last_text = text;
+        }
+        let calls: Vec<ToolCall> = result.content.iter()
+            .filter_map(|b| match b {
+                ContentBlock::ToolUse { id, name, input } => Some((id.clone(), name.clone(), input.clone())),
+                _ => None,
+            })
+            .collect();
+        let mut content = result.content;
+        // A reply cut off inside its thinking has no signature for it, and cannot be sent back.
+        if outcome == TurnOutcome::Stop(StageStatus::Truncated)
+            && matches!(content.last(), Some(ContentBlock::Thinking { signature, .. }) if signature.is_empty())
+        {
+            content.pop();
+        }
+        transcript.push_assistant(content);
+        if let Some((prompt, reply)) = result.usage {
+            transcript.measured(u64::from(prompt) + u64::from(reply));
+        }
+
+        match outcome {
+            TurnOutcome::Stop(status) => {
+                for (id, _, _) in &calls {
+                    transcript.push_tool_result(id, "Not run: the turn ended before the call could be made.", true);
+                }
+                ending.status = if last_turn && status.is_completed() { StageStatus::Truncated } else { status };
+                break;
+            }
+            TurnOutcome::RunTools if calls.is_empty() => {
+                ending.status = StageStatus::Failed;
+                break;
+            }
+            TurnOutcome::RunTools => {
+                let allowed: Vec<ToolCall> = calls.iter()
+                    .filter(|(_, name, _)| !last_turn || RESULT_TOOLS.contains(&name.as_str()))
+                    .cloned()
+                    .collect();
+                let mut results = run(&allowed);
+                for (id, _, _) in &calls {
+                    match results.iter().position(|r| r.call_id == *id) {
+                        Some(i) => {
+                            let r = results.swap_remove(i);
+                            transcript.push_tool_result(id, &r.content, r.is_error);
+                        }
+                        None => transcript.push_tool_result(id, "Not run: the limit for this stage is reached.", true),
+                    }
+                }
+                if last_turn {
+                    break;
+                }
+                if let Some(limits) = turns.limits {
+                    let used = ctx.token_ledger.lock().unwrap().snapshot().total_tokens().saturating_sub(used_before);
+                    last_turn = turn >= limits.max_turns || limits.max_tokens.is_some_and(|max| used >= max);
+                }
+            }
+        }
+    }
+    ending
+}
+
+/// The result of a call that was not run because the run was cancelled.
+fn cancelled_call(call_id: &str) -> ToolExecResult {
+    ToolExecResult { call_id: call_id.into(), content: "Not run: cancelled.".into(), is_error: true }
+}
+
+struct Forward<'a>(&'a mut dyn EventSink);
+
+impl EventSink for Forward<'_> {
+    fn emit(&mut self, event: AgentEvent) {
+        self.0.emit(event);
+    }
+}
+
+/// What the user is told when a run of theirs did not end with an answer.
+fn incomplete_message(ending: &Ending) -> Option<String> {
+    match ending.status {
+        StageStatus::Completed | StageStatus::Cancelled => None,
+        StageStatus::Refused => Some(
+            "The model declined this request. Security-adjacent prompts can trip a safety \
+             classifier even for legitimate review. Try rephrasing, for example as an \
+             authorized review of your own code."
+                .into(),
+        ),
+        StageStatus::Truncated => Some(format!(
+            "The reply was cut off ({}), so the answer is not complete.",
+            ending.stop_reason
+        )),
+        _ => Some(match &ending.error {
+            Some(e) => friendly_provider_error(e),
+            None => format!("The model stopped without finishing its answer ({}).", ending.stop_reason),
+        }),
+    }
+}
+
+/// The system prompt, tools and transcript for a prompt of the interactive agent.
+///
+/// A saved history goes on as it is when it belongs to the same loop and the session has no new
+/// tool. Otherwise a new conversation starts from a summary of it.
+pub(crate) fn open_conversation(
+    history: Vec<provider::Message>,
+    mode: &str,
+    system: &str,
+    tools: Vec<Value>,
+    prompt: &str,
+) -> (transcript::Header, Transcript) {
+    let (saved, messages) = transcript::Header::split(history);
+    let console = console_section(system).to_string();
+    let mut transcript = Transcript::with_initial(messages);
+    let mut prompt = prompt.to_string();
+    let goes_on = saved.as_ref().is_some_and(|h| {
+        h.mode == mode && tools.iter().all(|t| h.tools.iter().any(|p| p["name"] == t["name"]))
+    });
+    let header = match saved {
+        Some(mut header) if goes_on => {
+            // The system prompt is fixed, so newer console output goes with the prompt.
+            if !console.is_empty() && console != header.console {
+                prompt = format!("{console}\n\n{prompt}");
+                header.console = console;
+            }
+            header
+        }
+        _ => transcript::Header { mode: mode.into(), system: system.into(), tools, console },
+    };
+    // With the prompt in place, the summary quotes it in full and the earlier ones as history.
+    transcript.push_user(&prompt);
+    if !goes_on && transcript.messages().iter().any(|m| m.role == "assistant") {
+        transcript.start_over(transcript::compaction_threshold("", None), &[]);
+    }
+    (header, transcript)
+}
+
+/// The part of a system prompt that shows recent console output.
+fn console_section(system: &str) -> &str {
+    let Some(start) = system.find("## Console output") else {
+        return "";
+    };
+    let section = &system[start..];
+    let end = section.get(3..).and_then(|rest| rest.find("\n## ")).map_or(section.len(), |i| i + 3);
+    section[..end].trim_end()
+}
+
+// ---------------------------------------------------------------------------
 // Agent loop (background-thread entry point)
 // ---------------------------------------------------------------------------
 
@@ -1333,112 +1624,66 @@ pub fn run_agent(
         }
     }
 
-    // Seed the transcript with prior turns so follow-up questions retain context.
-    let mut transcript = Transcript::with_initial(history);
-    transcript.push_user(user_input);
+    // A conversation keeps all its tools. A slash command that allows only some of them says so
+    // in the prompt, and the others are refused when called.
+    let tool_defs = tools::session_tool_definitions(ctx);
+    let allowed = ctx.allowed_tools.as_deref();
+    let prompt = match allowed {
+        Some(names) => format!("{user_input}\n\nUse only these tools for this task: {}.", names.join(", ")),
+        None => user_input.to_string(),
+    };
+    let earlier = history.clone();
+    let (header, mut transcript) =
+        open_conversation(history, "single", &ctx.system_prompt, tool_defs, &prompt);
+    let first_reply = transcript.messages().len();
 
-    let tool_defs = filter_tools(tools::session_tool_definitions(ctx), ctx.allowed_tools.as_deref());
-
-    loop {
-        if ctx.cancel.load(Ordering::Relaxed) {
-            break;
+    let env = ctx.tool_env();
+    let mut run = |calls: &[ToolCall]| {
+        // Execute tool calls in parallel: all tools are read-only, so there is no
+        // risk of side-effect conflicts. Engine access serialises through the mutex
+        // but shell tools (ripgrep, read_file, git) run fully concurrently.
+        let results: Vec<ToolExecResult> = std::thread::scope(|scope| {
+            calls.iter()
+                .map(|(call_id, name, input)| {
+                    let env = &env;
+                    scope.spawn(move || {
+                        if ctx.cancel.load(Ordering::Relaxed) {
+                            cancelled_call(call_id)
+                        } else if allowed.is_some_and(|a| !a.contains(name)) {
+                            ToolExecResult {
+                                call_id: call_id.clone(),
+                                content: format!("{name} is not available for this task."),
+                                is_error: true,
+                            }
+                        } else {
+                            dispatch_tool(env, call_id, name, input)
+                        }
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect()
+        });
+        // Send the results to the UI so tool cards become inspectable.
+        for result in &results {
+            tx.send(AgentEvent::ToolResult {
+                id: result.call_id.clone(),
+                content: result.content.clone(),
+                is_error: result.is_error,
+            }).ok();
         }
-
-        // Compact the transcript when it exceeds the soft budget.
-        transcript.compact(2);
-
-        // Inject the Process Note as a user message updated in place.
-        // This is durable working memory distinct from project_memory and FindingSet.
-        let note_text = {
-            let note = ctx.process_note.lock().unwrap();
-            note.render()
-        };
-        if !note_text.is_empty() {
-            // Remove any previous Process Note injection to avoid duplication.
-            transcript.remove_user_messages_starting_with(transcript::Transcript::PROCESS_NOTE_PREFIX);
-            transcript.push_user(&note_text);
-        }
-
-        let mut sink = TokenLedgerSink {
-            inner: ChannelSink(tx.clone()),
-            ledger: ctx.token_ledger.clone(),
-        };
-        let cancel: &AtomicBool = &ctx.cancel;
-        let result = match ctx.provider.stream_turn(
-            &TurnRequest {
-                system: &ctx.system_prompt,
-                tools: &tool_defs,
-                messages: transcript.messages(),
-                max_tokens: ctx.max_tokens,
-                no_thinking: ctx.no_thinking,
-                effort: &ctx.effort,
-                model: None,
-                cancel,
-            },
-            &mut sink,
-        ) {
-            Ok(r) => r,
-            Err(e) => {
-                tx.send(AgentEvent::Error(friendly_provider_error(&e))).ok();
-                break;
-            }
-        };
-
-        transcript.push_assistant(result.content);
-
-        match result.stop_reason.as_str() {
-            "end_turn" | "stop" => {
-                break;
-            }
-            // The model declined (safety classifier). Non-fatal: surface a clean
-            // message and leave the session usable so the user can rephrase.
-            "refusal" => {
-                tx.send(AgentEvent::Error(
-                    "The model declined this request. Security-adjacent prompts can trip a \
-safety classifier even for legitimate review — try rephrasing, e.g. frame it as an \
-authorized review of your own code.".into(),
-                )).ok();
-                break;
-            }
-            "tool_use" | "tool_calls" => {
-                let tool_calls = transcript.last_tool_calls();
-                if tool_calls.is_empty() {
-                    tx.send(AgentEvent::Error("model requested tools but none found".into())).ok();
-                    break;
-                }
-
-                // Execute tool calls in parallel — all tools are read-only, so there is no
-                // risk of side-effect conflicts. Engine access serialises through the mutex
-                // but shell tools (ripgrep, read_file, git) run fully concurrently.
-                let env = ctx.tool_env();
-                let results: Vec<ToolExecResult> = std::thread::scope(|scope| {
-                    tool_calls.iter()
-                        .filter(|_| !ctx.cancel.load(Ordering::Relaxed))
-                        .map(|(call_id, name, input)| {
-                            scope.spawn(|| dispatch_tool(&env, call_id, name, input))
-                        })
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .map(|h| h.join().unwrap())
-                        .collect()
-                });
-
-                for result in &results {
-                    transcript.push_tool_result(&result.call_id, &result.content, result.is_error);
-                    // Surface the result to the UI so tool cards become inspectable.
-                    tx.send(AgentEvent::ToolResult {
-                        id: result.call_id.clone(),
-                        content: result.content.clone(),
-                        is_error: result.is_error,
-                    }).ok();
-                }
-            }
-            _ => {
-                break;
-            }
-        }
-    }
-
+        results
+    };
+    let turns = Turns {
+        system: &header.system,
+        tools: &header.tools,
+        model: None,
+        effort: &ctx.effort,
+        limits: None,
+        shared_memory: true,
+    };
+    let ending = drive(ctx, &mut transcript, &turns, &mut ChannelSink(tx.clone()), &mut run);
     // Persist agent state for resumability.
     {
         let note = ctx.process_note.lock().unwrap();
@@ -1449,8 +1694,16 @@ authorized review of your own code.".into(),
         let _ = ProcessNote::save_findings(ctx.source_root.as_deref(), &findings);
     }
 
-    // Persist the full transcript so the next prompt resumes with context.
-    tx.send(AgentEvent::History(transcript.messages().to_vec())).ok();
+    // Persist the conversation so the next prompt resumes with context. A prompt that was refused
+    // before any work is dropped, so that it is not sent again with the next one.
+    let refused_at_once = ending.status == StageStatus::Refused
+        && !transcript.messages().iter().skip(first_reply).any(|m| m.role == "assistant");
+    let history = if refused_at_once { earlier } else { header.join(transcript.messages()) };
+    tx.send(AgentEvent::History(history)).ok();
+    // After the history, since an error ends the run for the user interface.
+    if let Some(message) = incomplete_message(&ending) {
+        tx.send(AgentEvent::Error(message)).ok();
+    }
     tx.send(AgentEvent::Done).ok();
 }
 
@@ -1470,7 +1723,6 @@ fn print_text(text: &str, to_stderr: bool) {
 }
 
 struct HeadlessSink {
-    ledger: Arc<Mutex<TokenLedger>>,
     /// Stdout carries only the JSON document of `--json`, so the model's text goes to stderr.
     text_to_stderr: bool,
 }
@@ -1486,9 +1738,6 @@ impl EventSink for HeadlessSink {
                 eprintln!("\n[TOOL CALL: {}({})]", name, input_str);
             }
             AgentEvent::Usage { input_tokens, output_tokens, cache_read_tokens } => {
-                if let Ok(mut ledger) = self.ledger.lock() {
-                    ledger.record_usage(*input_tokens, *output_tokens, *cache_read_tokens);
-                }
                 eprintln!("\n[Usage: {} in / {} out / {:?} cache]", input_tokens, output_tokens, cache_read_tokens);
             }
             AgentEvent::StopReason(r) => {
@@ -1499,12 +1748,32 @@ impl EventSink for HeadlessSink {
     }
 }
 
+/// The outcome of a headless run.
+#[derive(Debug)]
+pub struct Answer {
+    pub text: String,
+    /// Anything but `Completed` means the text is not a whole answer.
+    pub status: StageStatus,
+}
+
+impl Answer {
+    fn of(ending: Ending) -> Result<Answer, Box<dyn std::error::Error>> {
+        if let Some(message) = incomplete_message(&ending) {
+            eprintln!("\n[{message}]");
+        }
+        match ending.error {
+            Some(e) => Err(e.into()),
+            None => Ok(Answer { text: ending.text, status: ending.status }),
+        }
+    }
+}
+
 pub fn run_headless(
     ctx: &AgentCtx,
     input: &str,
     reports_dir: Option<&Path>,
     json: bool,
-) -> Result<String, Box<dyn std::error::Error>> {
+) -> Result<Answer, Box<dyn std::error::Error>> {
     if ctx.orchestrate {
         return orchestrator::run_orchestrator(ctx, input, reports_dir, json);
     }
@@ -1522,62 +1791,33 @@ pub fn run_headless(
     let tool_defs = filter_tools(tools::session_tool_definitions(ctx), ctx.allowed_tools.as_deref());
     let mut transcript = Transcript::new();
     transcript.push_user(input);
-    let mut final_text = String::new();
-    let mut sink = HeadlessSink { ledger: ctx.token_ledger.clone(), text_to_stderr: json };
-    let cancel: &AtomicBool = &ctx.cancel;
     let run_start = std::time::Instant::now();
 
-    loop {
-        // Compact the transcript when it exceeds the soft budget.
-        transcript.compact(2);
-
-        // Inject the Process Note as a user message updated in place.
-        let note_text = {
-            let note = ctx.process_note.lock().unwrap();
-            note.render()
-        };
-        if !note_text.is_empty() {
-            transcript.remove_user_messages_starting_with(transcript::Transcript::PROCESS_NOTE_PREFIX);
-            transcript.push_user(&note_text);
-        }
-
-        let result = match ctx.provider.stream_turn(
-            &TurnRequest {
-                system: &ctx.system_prompt,
-                tools: &tool_defs,
-                messages: transcript.messages(),
-                max_tokens: ctx.max_tokens,
-                no_thinking: ctx.no_thinking,
-                effort: &ctx.effort,
-                model: None,
-                cancel,
-            }, &mut sink,
-        ) {
-            Ok(r) => r,
-            Err(e) => { eprintln!("\n[Error: {e}]"); return Err(e.into()); }
-        };
-
-        for block in &result.content {
-            if let ContentBlock::Text(t) = block { final_text.push_str(t); }
-        }
-        transcript.push_assistant(result.content);
-
-        match result.stop_reason.as_str() {
-            "end_turn" | "stop" => break,
-            "tool_use" | "tool_calls" => {
-                let calls = transcript.last_tool_calls();
-                let env = ctx.tool_env();
-                for (call_id, name, input) in &calls {
-                    eprintln!("\n  → executing {name}...");
-                    let r = dispatch_tool(&env, call_id, name, input);
-                    transcript.push_tool_result(&r.call_id, &r.content, r.is_error);
-                    let preview: String = r.content.chars().take(200).collect();
-                    eprintln!("  → result ({} bytes): {}", r.content.len(), preview);
+    let env = ctx.tool_env();
+    let mut run = |calls: &[ToolCall]| {
+        calls.iter()
+            .map(|(call_id, name, input)| {
+                if ctx.cancel.load(Ordering::Relaxed) {
+                    return cancelled_call(call_id);
                 }
-            }
-            _ => break,
-        }
-    }
+                eprintln!("\n  → executing {name}...");
+                let r = dispatch_tool(&env, call_id, name, input);
+                let preview: String = r.content.chars().take(200).collect();
+                eprintln!("  → result ({} bytes): {}", r.content.len(), preview);
+                r
+            })
+            .collect()
+    };
+    let turns = Turns {
+        system: &ctx.system_prompt,
+        tools: &tool_defs,
+        model: None,
+        effort: &ctx.effort,
+        limits: None,
+        shared_memory: true,
+    };
+    let mut sink = HeadlessSink { text_to_stderr: json };
+    let ending = drive(ctx, &mut transcript, &turns, &mut sink, &mut run);
 
     // --- Post-run bookkeeping ---
     // Shared with run_orchestrator / run_audit: write reports, persist state,
@@ -1585,9 +1825,9 @@ pub fn run_headless(
     // loop records no per-turn segments, so the synthetic "single" segment
     // captures the whole run and profile.totals equals the ledger total — which
     // is what the benchmark harness reads for the single-agent mode.
-    orchestrator::finalize_run(ctx, run_start, reports_dir, Some("single"));
+    orchestrator::finalize_run(ctx, run_start, reports_dir, Some("single"), ending.status);
 
-    Ok(final_text)
+    Answer::of(ending)
 }
 
 /// One-shot, no-tools LLM call that proposes a few context-aware starter questions for
@@ -1624,7 +1864,7 @@ Be fast. Respond with ONLY a JSON array of objects {\"label\": button text <=80 
             messages: transcript.messages(),
             max_tokens: 600,
             no_thinking: true,
-            effort: "",
+            effort: "low",
             model: None,
             cancel,
         },
@@ -1657,6 +1897,9 @@ fn parse_starter_questions(text: &str) -> Vec<(String, String)> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod loop_tests;
 
 #[cfg(test)]
 mod tests {

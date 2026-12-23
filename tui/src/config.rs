@@ -2,6 +2,7 @@
 //! overrides. Follows the convention: CLI > env > config file > defaults.
 
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Provider kind.
@@ -40,6 +41,7 @@ struct FileConfig {
     model: Option<String>,
     base_url: Option<String>,
     effort: Option<String>,
+    compaction_tokens: Option<usize>,
 }
 
 /// Resolved agent configuration.
@@ -51,8 +53,14 @@ pub struct Config {
     pub api_key: Option<String>,
     pub enabled: bool,
     /// Anthropic `output_config.effort` (`low` | `medium` | `high` | `xhigh` | `max`).
-    /// Defaults to `high`; ignored by providers that don't support it.
+    /// Defaults to `medium`; ignored by providers that don't support it.
     pub effort: String,
+    /// Conversation size in estimated tokens past which a new one starts from a summary. Set by
+    /// `compaction_tokens` in the config file; unset, it follows the model's context window.
+    pub compaction_tokens: Option<usize>,
+    /// Models and effort per role, from `--role-model` and `--role-effort`.
+    pub role_models: BTreeMap<String, String>,
+    pub role_efforts: BTreeMap<String, String>,
     /// When true, omit the `thinking` block from request bodies (for providers that don't support
     /// Anthropic's adaptive thinking parameter, e.g. DeepSeek's Anthropic-compatible endpoint).
     pub no_thinking: bool,
@@ -129,7 +137,7 @@ impl Config {
         let effort = cli_effort
             .map(|s| s.to_string())
             .or(file_cfg.effort)
-            .unwrap_or_else(|| "high".to_string());
+            .unwrap_or_else(|| "medium".to_string());
 
         let max_subagents = cli_max_subagents
             .or_else(|| env_var("CHENNAI_MAX_SUBAGENTS").and_then(|s| s.parse::<usize>().ok()))
@@ -161,7 +169,10 @@ impl Config {
                 .map(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
                 .unwrap_or(false);
 
-        Config { provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, debug: false, orchestrate, max_subagents, turn_budget, token_budget }
+        let compaction_tokens = file_cfg.compaction_tokens;
+        let (role_models, role_efforts) = Default::default();
+
+        Config { provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, compaction_tokens, role_models, role_efforts, debug: false, orchestrate, max_subagents, turn_budget, token_budget }
     }
 
     /// Read the config file at `~/.config/chennai/config.toml`.
@@ -199,9 +210,9 @@ fn env_var(name: &str) -> Option<String> {
 }
 
 fn default_model() -> String {
-    // Plan default: Anthropic Opus 4.8. Use the bare alias, never a date-suffixed
-    // snapshot (those are deprecated and 404 after retirement).
-    "claude-opus-4-8".into()
+    // Use the bare alias, never a date-suffixed snapshot (those are deprecated and 404 after
+    // retirement).
+    "claude-opus-5-6".into()
 }
 
 #[cfg(test)]
@@ -220,16 +231,16 @@ mod tests {
     }
 
     #[test]
-    fn default_model_is_opus_4_8() {
+    fn default_model_is_opus_5_6() {
         // §1.6: never a deprecated date-suffixed snapshot.
-        assert_eq!(default_model(), "claude-opus-4-8");
+        assert_eq!(default_model(), "claude-opus-5-6");
     }
 
     #[test]
-    fn default_effort_is_high() {
+    fn default_effort_is_medium() {
         let _guard = ENV_MUTEX.lock().unwrap();
         let cfg = Config::load(None, None, None);
-        assert_eq!(cfg.effort, "high");
+        assert_eq!(cfg.effort, "medium");
     }
 
     #[test]

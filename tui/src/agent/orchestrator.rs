@@ -10,23 +10,20 @@
 
 use super::budget::Limits;
 use super::record::StageStatus;
-use super::finding::{format_duration, LedgerDelta, ProfileSegment, TokenLedger};
+use super::finding::{format_duration, LedgerDelta, ProfileSegment};
 use super::process_note::ProcessNote;
-use super::provider::{
-    AgentEvent, ChannelSink, ContentBlock, EventSink, TurnRequest,
-};
+use super::provider::{AgentEvent, ChannelSink, EventSink};
 use super::roles::{self, OrchestrateManifest};
 use super::tools::{self, spawn_subagent_tool};
 use super::transcript::Transcript;
 use super::{
-    dispatch_tool, filter_tools, friendly_provider_error, print_text, resolve_turn_budget, AgentCtx,
-    ToolExecResult, TokenLedgerSink,
+    cancelled_call, dispatch_tool, drive, filter_tools, incomplete_message, open_conversation,
+    print_text, resolve_turn_budget, Answer, AgentCtx, SlashCommand, ToolCall, ToolExecResult, Turns,
 };
 use serde_json::Value;
 use std::path::Path;
 use std::sync::mpsc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 /// The built-in orchestrator system prompt (used when no project-local or
@@ -96,6 +93,8 @@ pub struct SubAgentResult {
     /// How many findings this sub-agent added to the shared pool.
     pub findings_delta: usize,
     pub status: StageStatus,
+    /// What went wrong, for a run the model declined or that failed.
+    pub error: Option<String>,
     /// Token and turn difference consumed by this sub-agent.
     pub tokens: LedgerDelta,
     /// Wall-clock time spent on this sub-agent.
@@ -133,9 +132,27 @@ fn tools_without_atom(ctx: &AgentCtx) -> Option<String> {
     ))
 }
 
+/// The model and effort of a role. The command line wins, then the role file, then the run's own.
+/// A role file of the analyzed project cannot choose a model, and can only lower the effort.
+fn role_settings(ctx: &AgentCtx, name: &str, role: &SlashCommand) -> (Option<String>, String) {
+    const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+    let settings = ctx.provider.settings();
+    let model = settings.role_models.get(name).cloned()
+        .or_else(|| role.model.clone().filter(|_| !role.from_project));
+    let run_effort = if ctx.effort.is_empty() { "medium" } else { &ctx.effort };
+    let rank = |effort: &str| EFFORTS.iter().position(|e| *e == effort);
+    let from_file = role.effort.as_deref()
+        .filter(|e| !role.from_project || rank(e).is_some_and(|e| Some(e) <= rank(run_effort)));
+    let effort = settings.role_efforts.get(name).map(String::as_str)
+        .or(from_file)
+        .unwrap_or(&ctx.effort);
+    (model, effort.to_string())
+}
+
 /// Run a single sub-agent to completion. The sub-agent shares the same `findings`,
 /// `process_note`, and `token_ledger` from `ctx` but uses its own fresh `Transcript`
-/// and scoped toolset.
+/// and scoped toolset. The refuter judges claims on their own, so it is given neither the note
+/// nor the list of findings.
 pub fn run_subagent(
     ctx: &AgentCtx,
     role_name: &str,
@@ -165,25 +182,17 @@ pub fn run_subagent(
             summary: format!("Unknown role: {role_name}"),
             findings_delta: 0,
             status: StageStatus::Failed,
+            error: Some(format!("Unknown role: {role_name}")),
             tokens: LedgerDelta::default(),
             elapsed: start.elapsed(),
         },
     };
 
     // Fresh transcript — never shares messages from the orchestrator or other sub-agents.
-    // Seed it with the role directive, the objective, and the current shared Process Note so
-    // this sub-agent builds on what earlier roles confirmed/ruled out instead of re-discovering
-    // it. The note is passed by value (a snapshot); live updates still go through the tool.
+    // Seed it with the role directive and the objective. The shared Process Note follows as a
+    // message of its own, so this sub-agent builds on what earlier roles confirmed or ruled out.
     let mut transcript = Transcript::new();
-    let note_text = {
-        let note = ctx.process_note.lock().unwrap();
-        note.render()
-    };
     let mut user_msg = format!("{}\n\n## Objective\n{}", role_def.body, objective);
-    if !note_text.is_empty() {
-        user_msg.push_str("\n\n");
-        user_msg.push_str(&note_text);
-    }
     if let Some(note) = tools_without_atom(ctx) {
         user_msg.push_str("\n\n");
         user_msg.push_str(&note);
@@ -192,84 +201,39 @@ pub fn run_subagent(
 
     // Build toolset scoped to the role's allowlist.
     let tool_defs = scoped_tools(ctx, role_def.tools.as_deref());
-
-    let effort: &str = role_def.effort.as_deref().unwrap_or(&ctx.effort);
-    let cancel: &AtomicBool = &ctx.cancel;
+    let (model, effort) = role_settings(ctx, role_name, &role_def);
 
     // Silent sink that discards events (sub-agents are invisible to the user).
-    // Token usage is still recorded via TokenLedgerSink wrapper.
     struct SilentSink;
     impl EventSink for SilentSink {
         fn emit(&mut self, _event: AgentEvent) {}
     }
 
-    let mut final_text = String::new();
-    let mut status = StageStatus::Truncated;
-
-    for _turn in 0..limits.max_turns {
-        if cancel.load(Ordering::Relaxed) {
-            status = StageStatus::Cancelled;
-            break;
-        }
-
-        // Keep the sub-agent's own context bounded on long runs, same as the top-level loops.
-        transcript.compact(2);
-
-        let mut sink = TokenLedgerSink {
-            inner: SilentSink,
-            ledger: ctx.token_ledger.clone(),
-        };
-
-        let result = match ctx.provider.stream_turn(
-            &TurnRequest {
-                system: &ctx.system_prompt,
-                tools: &tool_defs,
-                messages: transcript.messages(),
-                max_tokens: ctx.max_tokens,
-                no_thinking: ctx.no_thinking,
-                effort,
-                model: None,
-                cancel,
-            },
-            &mut sink,
-        ) {
-            Ok(r) => r,
-            Err(_) => {
-                status = StageStatus::Failed;
-                break;
-            }
-        };
-
-        // The summary is the assistant's LAST text turn (its closing synthesis), not a
-        // concatenation of every intermediate turn — reset per turn so only the text that
-        // accompanies the final stop reaches the orchestrator.
-        final_text.clear();
-        for block in &result.content {
-            if let ContentBlock::Text(t) = block {
-                final_text.push_str(t);
-            }
-        }
-        transcript.push_assistant(result.content);
-
-        match result.stop_reason.as_str() {
-            "end_turn" | "stop" => {
-                status = StageStatus::Completed;
-                break;
-            }
-            "tool_use" | "tool_calls" => {
-                let calls = transcript.last_tool_calls();
-                if calls.is_empty() {
-                    break;
+    let env = ctx.tool_env();
+    let mut run = |calls: &[ToolCall]| {
+        calls.iter()
+            .map(|(call_id, name, input)| {
+                if ctx.cancel.load(Ordering::Relaxed) {
+                    cancelled_call(call_id)
+                } else {
+                    dispatch_tool(&env, call_id, name, input)
                 }
-                let env = ctx.tool_env();
-                for (call_id, name, input) in &calls {
-                    let r = dispatch_tool(&env, call_id, name, input);
-                    transcript.push_tool_result(&r.call_id, &r.content, r.is_error);
-                }
-            }
-            _ => break,
-        }
-    }
+            })
+            .collect()
+    };
+    let turns = Turns {
+        system: &ctx.system_prompt,
+        tools: &tool_defs,
+        model: model.as_deref(),
+        effort: &effort,
+        limits: Some(limits),
+        shared_memory: role_name != "refuter",
+    };
+    let ending = drive(ctx, &mut transcript, &turns, &mut SilentSink, &mut run);
+    let error = match ending.status {
+        StageStatus::Refused | StageStatus::Failed => incomplete_message(&ending),
+        _ => None,
+    };
 
     let findings_after = {
         let f = ctx.findings.lock().unwrap();
@@ -284,10 +248,18 @@ pub fn run_subagent(
         ledger.delta_since(&ledger_before)
     };
 
+    // The summary is the assistant's last text (its closing synthesis), or what went wrong.
+    let summary = match (&error, ending.last_text.is_empty()) {
+        (Some(error), true) => error.clone(),
+        (Some(error), false) => format!("{}\n\n{error}", ending.last_text),
+        (None, _) => ending.last_text,
+    };
+
     SubAgentResult {
-        summary: final_text,
+        summary,
         findings_delta: findings_after.saturating_sub(findings_before),
-        status,
+        status: ending.status,
+        error,
         tokens,
         elapsed,
     }
@@ -301,7 +273,7 @@ pub fn run_subagent(
 /// nothing.
 ///
 /// `label` names the segment (e.g. `"orchestrator"`, `"audit-driver"`).
-fn record_orchestrator_segment(ctx: &AgentCtx, run_start: Instant, label: &str) {
+fn record_orchestrator_segment(ctx: &AgentCtx, run_start: Instant, label: &str, status: StageStatus) {
     let (total_input, total_output, total_cache, total_turns) = {
         let l = ctx.token_ledger.lock().unwrap();
         (l.input, l.output, l.cache_read, l.turns)
@@ -331,7 +303,7 @@ fn record_orchestrator_segment(ctx: &AgentCtx, run_start: Instant, label: &str) 
         elapsed,
         turns: tokens.turns,
         findings_delta: 0,
-        status: StageStatus::Completed,
+        status,
     });
 }
 
@@ -362,7 +334,6 @@ fn orchestrator_tool_definitions(ctx: &AgentCtx) -> Vec<Value> {
 // ---------------------------------------------------------------------------
 
 struct OrchestratorHeadlessSink {
-    ledger: Arc<Mutex<TokenLedger>>,
     text_to_stderr: bool,
 }
 
@@ -382,9 +353,6 @@ impl EventSink for OrchestratorHeadlessSink {
                 output_tokens,
                 cache_read_tokens,
             } => {
-                if let Ok(mut ledger) = self.ledger.lock() {
-                    ledger.record_usage(*input_tokens, *output_tokens, *cache_read_tokens);
-                }
                 eprintln!(
                     "\n[Usage: {} in / {} out / {:?} cache]",
                     input_tokens, output_tokens, cache_read_tokens
@@ -405,7 +373,7 @@ pub fn run_orchestrator(
     input: &str,
     reports_dir: Option<&Path>,
     json: bool,
-) -> Result<String, Box<dyn std::error::Error>> {
+) -> Result<Answer, Box<dyn std::error::Error>> {
     // Load persisted Process Note so interrupted runs resume with working memory.
     {
         let persisted = ProcessNote::load(ctx.source_root.as_deref());
@@ -430,107 +398,54 @@ pub fn run_orchestrator(
     let tool_defs = orchestrator_tool_definitions(ctx);
     let mut transcript = Transcript::new();
     transcript.push_user(input);
-    let mut final_text = String::new();
-    let mut sink = OrchestratorHeadlessSink {
-        ledger: ctx.token_ledger.clone(),
-        text_to_stderr: json,
-    };
-    let cancel: &AtomicBool = &ctx.cancel;
+    let mut sink = OrchestratorHeadlessSink { text_to_stderr: json };
     let mut subagent_count = 0;
     let run_start = Instant::now();
-    // On a mid-run provider error we still persist whatever was gathered (Process
-    // Note, findings, profile) so an interrupted run stays resumable, then surface
-    // the error to the caller after the post-run bookkeeping below.
-    let mut run_error: Option<Box<dyn std::error::Error>> = None;
 
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            break;
-        }
-
-        transcript.compact(2);
-
-        // Inject the Process Note as a user message updated in place.
-        let note_text = {
-            let note = ctx.process_note.lock().unwrap();
-            note.render()
-        };
-        if !note_text.is_empty() {
-            transcript.remove_user_messages_starting_with(Transcript::PROCESS_NOTE_PREFIX);
-            transcript.push_user(&note_text);
-        }
-
-        let result = match ctx.provider.stream_turn(
-            &TurnRequest {
-                system: &system_prompt,
-                tools: &tool_defs,
-                messages: transcript.messages(),
-                max_tokens: ctx.max_tokens,
-                no_thinking: ctx.no_thinking,
-                effort: &ctx.effort,
-                model: None,
-                cancel,
-            },
-            &mut sink,
-        ) {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!("\n[Error: {e}]");
-                run_error = Some(e.into());
-                break;
-            }
-        };
-
-        for block in &result.content {
-            if let ContentBlock::Text(t) = block {
-                final_text.push_str(t);
-            }
-        }
-        transcript.push_assistant(result.content);
-
-        match result.stop_reason.as_str() {
-            "end_turn" | "stop" => break,
-            "tool_use" | "tool_calls" => {
-                let calls = transcript.last_tool_calls();
-                if calls.is_empty() {
-                    break;
+    let env = ctx.tool_env();
+    let mut run = |calls: &[ToolCall]| {
+        calls.iter()
+            .map(|(call_id, name, input)| {
+                if ctx.cancel.load(Ordering::Relaxed) {
+                    return cancelled_call(call_id);
                 }
-                let env = ctx.tool_env();
-                for (call_id, name, input) in &calls {
-                    if name == "spawn_subagent" {
-                        let result = handle_spawn_subagent(
-                            ctx, call_id, input, &mut subagent_count, None,
-                        );
-                        transcript.push_tool_result(&result.call_id, &result.content, result.is_error);
-                        let preview: String = result.content.chars().take(200).collect();
-                        eprintln!(
-                            "\n  → spawn_subagent result ({} bytes): {}",
-                            result.content.len(),
-                            preview
-                        );
-                    } else {
-                        eprintln!("\n  → executing {name}...");
-                        let r = dispatch_tool(&env, call_id, name, input);
-                        transcript.push_tool_result(&r.call_id, &r.content, r.is_error);
-                        let preview: String = r.content.chars().take(200).collect();
-                        eprintln!("  → result ({} bytes): {}", r.content.len(), preview);
-                    }
+                if name == "spawn_subagent" {
+                    let result = handle_spawn_subagent(ctx, call_id, input, &mut subagent_count, None);
+                    let preview: String = result.content.chars().take(200).collect();
+                    eprintln!(
+                        "\n  → spawn_subagent result ({} bytes): {}",
+                        result.content.len(),
+                        preview
+                    );
+                    result
+                } else {
+                    eprintln!("\n  → executing {name}...");
+                    let r = dispatch_tool(&env, call_id, name, input);
+                    let preview: String = r.content.chars().take(200).collect();
+                    eprintln!("  → result ({} bytes): {}", r.content.len(), preview);
+                    r
                 }
-            }
-            _ => break,
-        }
-    }
+            })
+            .collect()
+    };
+    let turns = Turns {
+        system: &system_prompt,
+        tools: &tool_defs,
+        model: None,
+        effort: &ctx.effort,
+        limits: None,
+        shared_memory: true,
+    };
+    let ending = drive(ctx, &mut transcript, &turns, &mut sink, &mut run);
 
     // --- Post-run: write reports, persist state, reconcile profile ---
     // (Extracted into finalize_run so the headless single-agent path and the
     // audit subcommand share the same deadlock-safe bookkeeping sequence.)
-    finalize_run(ctx, run_start, reports_dir, Some("orchestrator"));
+    finalize_run(ctx, run_start, reports_dir, Some("orchestrator"), ending.status);
 
-    // Surface a mid-run error only after state has been persisted above.
-    if let Some(e) = run_error {
-        return Err(e);
-    }
-    Ok(final_text)
+    // A provider error is returned only after state has been persisted above, so an
+    // interrupted run stays resumable.
+    Answer::of(ending)
 }
 
 /// Shared post-run bookkeeping: write reports, persist agent state, print the
@@ -550,8 +465,9 @@ pub fn finalize_run(
     run_start: Instant,
     reports_dir: Option<&Path>,
     driver_label: Option<&str>,
+    status: StageStatus,
 ) {
-    finalize_run_with_options(ctx, run_start, reports_dir, driver_label, false)
+    finalize(ctx, run_start, reports_dir, driver_label, false, status)
 }
 
 /// Like [`finalize_run`] but exposes the `include_low_value` toggle that
@@ -563,6 +479,17 @@ pub fn finalize_run_with_options(
     reports_dir: Option<&Path>,
     driver_label: Option<&str>,
     include_low_value: bool,
+) {
+    finalize(ctx, run_start, reports_dir, driver_label, include_low_value, StageStatus::Completed)
+}
+
+fn finalize(
+    ctx: &AgentCtx,
+    run_start: Instant,
+    reports_dir: Option<&Path>,
+    driver_label: Option<&str>,
+    include_low_value: bool,
+    status: StageStatus,
 ) {
     // --- Write reports ---
     let (total, confirmed, hidden) = {
@@ -617,7 +544,7 @@ pub fn finalize_run_with_options(
     // (The ledger lock above MUST be released first: the segment recorder
     // re-locks the ledger, and std Mutex is not reentrant.)
     if let Some(label) = driver_label {
-        record_orchestrator_segment(ctx, run_start, label);
+        record_orchestrator_segment(ctx, run_start, label, status);
     }
 
     {
@@ -664,126 +591,50 @@ pub fn run_orchestrator_async(
     let system_prompt = build_orchestrator_prompt(&base, &manifest, &discovered_names);
 
     let tool_defs = orchestrator_tool_definitions(ctx);
-    let mut transcript = Transcript::with_initial(history);
-    transcript.push_user(user_input);
-    let mut final_text = String::new();
+    let earlier = history.clone();
+    let (header, mut transcript) =
+        open_conversation(history, "orchestrate", &system_prompt, tool_defs, user_input);
+    let first_reply = transcript.messages().len();
     let mut subagent_count = 0;
     let run_start = Instant::now();
 
-    loop {
-        if ctx.cancel.load(Ordering::Relaxed) {
-            break;
-        }
-
-        transcript.compact(2);
-
-        // Inject the Process Note as a user message updated in place.
-        let note_text = {
-            let note = ctx.process_note.lock().unwrap();
-            note.render()
-        };
-        if !note_text.is_empty() {
-            transcript.remove_user_messages_starting_with(Transcript::PROCESS_NOTE_PREFIX);
-            transcript.push_user(&note_text);
-        }
-
-        let mut sink = TokenLedgerSink {
-            inner: ChannelSink(tx.clone()),
-            ledger: ctx.token_ledger.clone(),
-        };
-        let result = match ctx.provider.stream_turn(
-            &TurnRequest {
-                system: &system_prompt,
-                tools: &tool_defs,
-                messages: transcript.messages(),
-                max_tokens: ctx.max_tokens,
-                no_thinking: ctx.no_thinking,
-                effort: &ctx.effort,
-                model: None,
-                cancel: &ctx.cancel,
-            },
-            &mut sink,
-        ) {
-            Ok(r) => r,
-            Err(e) => {
-                tx.send(AgentEvent::Error(friendly_provider_error(&e))).ok();
-                break;
-            }
-        };
-
-        for block in &result.content {
-            if let ContentBlock::Text(t) = block {
-                final_text.push_str(t);
-            }
-        }
-        transcript.push_assistant(result.content);
-
-        match result.stop_reason.as_str() {
-            "end_turn" | "stop" => {
-                break;
-            }
-            "refusal" => {
-                tx.send(AgentEvent::Error(
-                    "The model declined this request. Security-adjacent prompts can trip a \
-                     safety classifier even for legitimate review — try rephrasing."
-                        .into(),
-                ))
+    // spawn_subagent runs a full sub-agent loop, so calls are dispatched one after another.
+    let env = ctx.tool_env();
+    let mut run = |calls: &[ToolCall]| {
+        calls.iter()
+            .map(|(call_id, name, input)| {
+                let result = if ctx.cancel.load(Ordering::Relaxed) {
+                    cancelled_call(call_id)
+                } else if name == "spawn_subagent" {
+                    tx.send(AgentEvent::ToolCall {
+                        id: call_id.clone(),
+                        name: name.clone(),
+                        input: input.clone(),
+                    })
+                    .ok();
+                    handle_spawn_subagent(ctx, call_id, input, &mut subagent_count, Some(&tx))
+                } else {
+                    dispatch_tool(&env, call_id, name, input)
+                };
+                tx.send(AgentEvent::ToolResult {
+                    id: result.call_id.clone(),
+                    content: result.content.clone(),
+                    is_error: result.is_error,
+                })
                 .ok();
-                break;
-            }
-            "tool_use" | "tool_calls" => {
-                let tool_calls = transcript.last_tool_calls();
-                if tool_calls.is_empty() {
-                    tx.send(AgentEvent::Error("model requested tools but none found".into()))
-                        .ok();
-                    break;
-                }
-
-                // Execute tool calls.
-                let env = ctx.tool_env();
-                let mut results: Vec<ToolExecResult> = Vec::new();
-
-                // spawn_subagent must be handled sequentially (it runs a full sub-agent loop).
-                // Other tools can be dispatched sequentially too (simpler, and engine serializes
-                // anyway).
-                for (call_id, name, input) in &tool_calls {
-                    if name == "spawn_subagent" {
-                        tx.send(AgentEvent::ToolCall {
-                            id: call_id.clone(),
-                            name: name.clone(),
-                            input: input.clone(),
-                        })
-                        .ok();
-                        let result = handle_spawn_subagent(
-                            ctx, call_id, input, &mut subagent_count, Some(&tx),
-                        );
-                        tx.send(AgentEvent::ToolResult {
-                            id: result.call_id.clone(),
-                            content: result.content.clone(),
-                            is_error: result.is_error,
-                        })
-                        .ok();
-                        results.push(result);
-                    } else {
-                        let r = dispatch_tool(&env, call_id, name, input);
-                        tx.send(AgentEvent::ToolResult {
-                            id: r.call_id.clone(),
-                            content: r.content.clone(),
-                            is_error: r.is_error,
-                        })
-                        .ok();
-                        results.push(r);
-                    }
-                }
-
-                for result in &results {
-                    transcript.push_tool_result(&result.call_id, &result.content, result.is_error);
-                }
-            }
-            _ => break,
-        }
-    }
-
+                result
+            })
+            .collect()
+    };
+    let turns = Turns {
+        system: &header.system,
+        tools: &header.tools,
+        model: None,
+        effort: &ctx.effort,
+        limits: None,
+        shared_memory: true,
+    };
+    let ending = drive(ctx, &mut transcript, &turns, &mut ChannelSink(tx.clone()), &mut run);
     // Persist agent state for resumability.
     {
         let note = ctx.process_note.lock().unwrap();
@@ -793,13 +644,21 @@ pub fn run_orchestrator_async(
         let findings = ctx.findings.lock().unwrap();
         let _ = ProcessNote::save_findings(ctx.source_root.as_deref(), &findings);
     }
-    record_orchestrator_segment(ctx, run_start, "orchestrator");
+    record_orchestrator_segment(ctx, run_start, "orchestrator", ending.status);
     {
         let profile = ctx.run_profile.lock().unwrap();
         let _ = profile.save(ctx.source_root.as_deref());
     }
 
-    tx.send(AgentEvent::History(transcript.messages().to_vec())).ok();
+    // A prompt that was refused before any work is not kept for the next one.
+    let refused_at_once = ending.status == StageStatus::Refused
+        && !transcript.messages().iter().skip(first_reply).any(|m| m.role == "assistant");
+    let history = if refused_at_once { earlier } else { header.join(transcript.messages()) };
+    tx.send(AgentEvent::History(history)).ok();
+    // After the history, since an error ends the run for the user interface.
+    if let Some(message) = incomplete_message(&ending) {
+        tx.send(AgentEvent::Error(message)).ok();
+    }
     tx.send(AgentEvent::Done).ok();
 }
 
@@ -872,6 +731,7 @@ fn handle_spawn_subagent(
         summary,
         findings_delta,
         status,
+        error: _,
         tokens,
         elapsed,
     } = run_subagent(ctx, role_name, objective, Limits::turns(effective_turns));
@@ -918,15 +778,20 @@ fn handle_spawn_subagent(
         let _ = tx.send(AgentEvent::Profile(profile_line.clone()));
     }
 
-    // Tell the orchestrator whether this was a real conclusion or a truncated run.
-    let status = if status.is_completed() {
-        format!("[Sub-agent '{role_name}' completed — {findings_delta} findings added]")
-    } else {
-        format!(
-            "[Sub-agent '{role_name}' ran out of its {effective_turns}-turn budget before concluding — \
+    // Tell the orchestrator whether this was a real conclusion, and if not, what happened.
+    let status = match status {
+        StageStatus::Completed => {
+            format!("[Sub-agent '{role_name}' completed: {findings_delta} findings added]")
+        }
+        StageStatus::Truncated => format!(
+            "[Sub-agent '{role_name}' was cut off at its {effective_turns}-turn or output limit before concluding, with \
              {findings_delta} findings added. Its progress is in the shared Process Note; \
              spawn it again with a narrower objective to continue.]"
-        )
+        ),
+        other => format!(
+            "[Sub-agent '{role_name}' was {}, so its objective was not assessed: {findings_delta} findings added]",
+            other.words()
+        ),
     };
 
     // Assemble the result content, appending budget notice if applicable.
@@ -989,9 +854,10 @@ fn check_advisory_budgets(ctx: &AgentCtx, budgets: &EffectiveBudgets, role_name:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
     use crate::agent::finding::{FindingSet, RunProfile, TokenLedger};
     use crate::agent::process_note::ProcessNote;
-    use crate::agent::provider::{LlmProvider, TurnResult};
+    use crate::agent::provider::{ContentBlock, LlmProvider, TurnRequest, TurnResult};
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
 
@@ -1106,9 +972,9 @@ mod tests {
         ]);
         let ctx = make_ctx(Box::new(provider));
 
-        // max_turns=2 → should only run 2 turns, then stop.
+        // max_turns=2 → two turns, then the last one that only takes results.
         let res = run_subagent(&ctx, "recon", "Map the codebase", Limits::turns(2));
-        // The third turn never runs, so the sub-agent returns what it has (empty in this test).
+        // The call of the last turn is refused, so the sub-agent returns what it has.
         assert_eq!(res.findings_delta, 0);
         // The summary should be empty since no end_turn was reached.
         assert!(res.summary.is_empty());

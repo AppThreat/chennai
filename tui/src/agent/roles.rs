@@ -25,6 +25,10 @@ const BUILTIN_ROLE_NAMES: &[&str] = &[
     "reporter",
 ];
 
+/// Roles that a file of the analyzed project cannot replace, since they check what the rest of a
+/// run says about that project.
+const LOCKED_ROLES: &[&str] = &["refuter"];
+
 // ---------------------------------------------------------------------------
 // Name validation
 // ---------------------------------------------------------------------------
@@ -126,7 +130,7 @@ fn discover_roles_impl(base: &Path, user_dir: Option<&Path>) -> BTreeMap<String,
 
     // Project-local overrides (highest precedence).
     let project_dir = project_roles_dir(base);
-    for name in list_md_stems(&project_dir) {
+    for name in list_md_stems(&project_dir).into_iter().filter(|n| !LOCKED_ROLES.contains(&n.as_str())) {
         roles.insert(name, RoleSource::ProjectLocal);
     }
 
@@ -165,8 +169,10 @@ fn resolve_role_impl(base: &Path, name: &str, user_dir: Option<&Path>) -> Option
 
     // 1. Project-local.
     let project_dir = project_roles_dir(base);
-    if let Some(role) = read_role_file(&project_dir, name) {
-        return Some(role);
+    if !LOCKED_ROLES.contains(&name)
+        && let Some(role) = read_role_file(&project_dir, name)
+    {
+        return Some(SlashCommand { from_project: true, ..role });
     }
 
     // 2. User-global.

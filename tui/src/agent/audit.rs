@@ -264,20 +264,10 @@ fn run_audit_impl(
         };
         let start = Instant::now();
 
-        // Build the seed message from the role body + objective + current Process
-        // Note (so each stage sees prior stages' work). Each stage gets a fresh
-        // Transcript inside run_subagent (thinking-signature isolation).
-        let note_text = {
-            let note = ctx.process_note.lock().unwrap();
-            note.render()
-        };
+        // Each stage gets a fresh Transcript inside run_subagent (thinking-signature isolation),
+        // seeded there with the role body, this objective and the shared Process Note.
         let role_def = resolve_role(&base, role_name)
             .ok_or_else(|| format!("failed to resolve role '{role_name}'"))?;
-        let mut seed = format!("{}\n\n## Objective\n{}", role_def.body, objective_text);
-        if !note_text.is_empty() {
-            seed.push_str("\n\n");
-            seed.push_str(&note_text);
-        }
 
         // A `--turn-budget` override applies to every stage; otherwise fall back to
         // the role's frontmatter budget, then the built-in per-role default.
@@ -285,11 +275,12 @@ fn run_audit_impl(
             super::resolve_turn_budget(stage_turn_budget, role_name, role_def.max_turns);
         eprintln!("\n[audit] ▶ Stage '{role_name}' (max {effective_turns} turns)...");
 
+        let used = ctx.token_ledger.lock().unwrap().snapshot().total_tokens();
         let limits = Limits {
             max_turns: effective_turns,
-            max_tokens: budget.allowance(role_name, ledger_before.total_tokens()),
+            max_tokens: budget.allowance(role_name, used),
         };
-        let result = run_subagent(ctx, role_name, &seed, limits);
+        let result = run_subagent(ctx, role_name, objective_text, limits);
 
         // Attribute deltas to this stage.
         let findings_delta = {
@@ -325,6 +316,9 @@ fn run_audit_impl(
             "[audit]   {role_name} — {findings_delta} findings, {tokens} tokens, {:.1}s — {status}",
             elapsed.as_secs_f64(),
         );
+        if let Some(error) = &result.error {
+            eprintln!("[audit]   {role_name}: {error}");
+        }
 
         stages.push(StageResult {
             role: role_name.clone(),

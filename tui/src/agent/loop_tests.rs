@@ -1,0 +1,430 @@
+//! Tests that run each of the agent loops against a provider that records what it is sent.
+
+use super::budget::Limits;
+use super::finding::{FindingSet, RunProfile, TokenLedger};
+use super::process_note::ProcessNote;
+use super::provider::{AgentEvent, ContentBlock, Message, ModelSettings, ProviderError};
+use super::record::StageStatus;
+use super::transcript::testing::*;
+use super::{audit, orchestrator, run_agent, run_headless, AgentCtx};
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+
+#[derive(Clone, Copy, Debug)]
+enum Loop {
+    Interactive,
+    Headless,
+    Orchestrator,
+    InteractiveOrchestrator,
+    Subagent,
+}
+
+const LOOPS: [Loop; 5] = [
+    Loop::Interactive,
+    Loop::Headless,
+    Loop::Orchestrator,
+    Loop::InteractiveOrchestrator,
+    Loop::Subagent,
+];
+
+fn context(provider: Recorder, cancel: Arc<AtomicBool>, root: &std::path::Path) -> AgentCtx {
+    AgentCtx {
+        provider: Box::new(provider),
+        engine: None,
+        backend: None,
+        source_root: Some(root.to_str().unwrap().to_string()),
+        reports_dir: None,
+        system_prompt: "You are chennai, a security analysis agent.".into(),
+        max_tokens: 8192,
+        no_thinking: false,
+        effort: "high".into(),
+        allowed_tools: None,
+        orchestrate: false,
+        cancel,
+        debug_logger: None,
+        findings: Arc::new(Mutex::new(FindingSet::new())),
+        token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
+        process_note: Arc::new(Mutex::new(ProcessNote::default())),
+        run_profile: Arc::new(Mutex::new(RunProfile::new())),
+        run: Default::default(),
+        max_subagents: 8,
+        turn_budget: 80,
+        token_budget: 256_000,
+    }
+}
+
+/// Run one prompt through the interactive agent and give back the events and the history.
+fn prompt(ctx: &AgentCtx, question: &str, history: Vec<Message>) -> (Vec<AgentEvent>, Vec<Message>) {
+    let (tx, rx) = mpsc::channel();
+    run_agent(ctx, question, history, tx);
+    let mut events = Vec::new();
+    let mut saved = Vec::new();
+    for event in rx {
+        match event {
+            AgentEvent::History(h) => saved = h,
+            other => events.push(other),
+        }
+    }
+    (events, saved)
+}
+
+fn run(kind: Loop, ctx: &mut AgentCtx) {
+    ctx.orchestrate = matches!(kind, Loop::Orchestrator | Loop::InteractiveOrchestrator);
+    match kind {
+        Loop::Interactive | Loop::InteractiveOrchestrator => {
+            prompt(ctx, "Review the parser.", Vec::new());
+        }
+        Loop::Headless | Loop::Orchestrator => {
+            run_headless(ctx, "Review the parser.", None, false).unwrap();
+        }
+        Loop::Subagent => {
+            orchestrator::run_subagent(ctx, "recon", "Review the parser.", Limits::turns(30));
+        }
+    }
+}
+
+/// Twelve rounds that each change the working note, then an answer.
+fn working(number: usize, _: &Value) -> Result<(&'static str, Vec<ContentBlock>), ProviderError> {
+    Ok(if number < 12 {
+        note_turn(number)
+    } else {
+        ("end_turn", vec![ContentBlock::Text("Done.".into())])
+    })
+}
+
+fn openai_messages_only_grow(bodies: &Bodies) {
+    let bodies = bodies.lock().unwrap();
+    for pair in bodies.windows(2) {
+        let before = pair[0]["messages"].as_array().unwrap();
+        let after = pair[1]["messages"].as_array().unwrap();
+        assert!(after.len() > before.len() && after[..before.len()] == before[..]);
+        assert_eq!(pair[0]["tools"], pair[1]["tools"]);
+        assert!(pair[1].get("thinking").is_none() && pair[1].get("output_config").is_none());
+    }
+}
+
+#[test]
+fn every_loop_only_appends_while_the_note_changes() {
+    for kind in LOOPS {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = Recorder::new(working);
+        let (bodies, openai) = (provider.bodies.clone(), provider.openai_bodies.clone());
+        let mut ctx = context(provider, Default::default(), dir.path());
+        run(kind, &mut ctx);
+
+        assert_append_only(&bodies);
+        openai_messages_only_grow(&openai);
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 13, "{kind:?}");
+        let notes = texts(&bodies[12]).iter().filter(|t| t.starts_with("## Process Note")).count();
+        assert_eq!(notes, 12, "{kind:?}: each version of the note is sent once");
+    }
+}
+
+#[test]
+fn every_loop_starts_a_new_conversation_when_it_grows_too_long() {
+    for kind in LOOPS {
+        let dir = tempfile::tempdir().unwrap();
+        // The size of the first request tells how large the system prompt and tools are.
+        let probe = Recorder::new(working);
+        let first = probe.bodies.clone();
+        run(kind, &mut context(probe, Default::default(), dir.path()));
+        let base = first.lock().unwrap()[0].to_string().len() / 4;
+
+        let dir = tempfile::tempdir().unwrap();
+        let provider = Recorder::new(working).with_settings(ModelSettings {
+            model: "claude-opus-5-6".into(),
+            compaction_tokens: Some(base),
+            ..Default::default()
+        });
+        let bodies = provider.bodies.clone();
+        run(kind, &mut context(provider, Default::default(), dir.path()));
+
+        assert_append_only(&bodies);
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 13, "{kind:?}");
+        let summarized: Vec<&Value> = bodies.iter()
+            .filter(|b| {
+                let messages = b["messages"].as_array().unwrap();
+                messages.iter().all(|m| m["role"] == "user")
+                    && texts(b).iter().any(|t| t.starts_with("## Summary of earlier work"))
+            })
+            .collect();
+        assert!(!summarized.is_empty(), "{kind:?}");
+        for body in summarized {
+            let sent = body.to_string();
+            assert!(!sent.contains("\"thinking\":\"turn") && !sent.contains("tool_use_id"), "{kind:?}");
+            assert_eq!(body["system"], bodies[0]["system"]);
+            assert_eq!(body["tools"], bodies[0]["tools"]);
+        }
+    }
+}
+
+#[test]
+fn a_second_prompt_extends_the_first_conversation() {
+    for orchestrate in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = Recorder::new(|number, _| {
+            Ok(match number {
+                0 | 2 => note_turn(number),
+                _ => ("end_turn", vec![ContentBlock::Text("Done.".into())]),
+            })
+        });
+        let bodies = provider.bodies.clone();
+        let mut ctx = context(provider, Default::default(), dir.path());
+        ctx.orchestrate = orchestrate;
+        let (_, history) = prompt(&ctx, "first", Vec::new());
+
+        // Newer console output and a slash command that allows fewer tools.
+        ctx.system_prompt.push_str("\n\n## Console output\nfound 3 sinks\n");
+        ctx.allowed_tools = Some(vec!["process_note".into()]);
+        prompt(&ctx, "second", history);
+
+        assert_append_only(&bodies);
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies[0]["system"], bodies[3]["system"]);
+        assert_eq!(bodies[0]["tools"], bodies[3]["tools"]);
+        // The orchestrator's system prompt is its own and never showed console output.
+        let seen = texts(&bodies[2]).iter().any(|t| t.contains("found 3 sinks"));
+        assert_eq!(seen, !orchestrate);
+    }
+}
+
+#[test]
+fn switching_modes_starts_a_new_conversation_from_a_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Recorder::new(|number, _| {
+        Ok(if number == 0 {
+            note_turn(number)
+        } else {
+            ("end_turn", vec![ContentBlock::Text("Done.".into())])
+        })
+    });
+    let bodies = provider.bodies.clone();
+    let mut ctx = context(provider, Default::default(), dir.path());
+    let (_, history) = prompt(&ctx, "first", Vec::new());
+    ctx.orchestrate = true;
+    prompt(&ctx, "second", history);
+
+    assert_append_only(&bodies);
+    let body = bodies.lock().unwrap()[2].clone();
+    assert!(body["messages"].as_array().unwrap().iter().all(|m| m["role"] == "user"));
+    let texts = texts(&body);
+    assert_eq!(texts[0], "first");
+    assert!(texts[1].contains("Done."), "{}", texts[1]);
+    assert_eq!(texts[2], "second");
+}
+
+#[test]
+fn cancelling_between_tool_calls_leaves_a_history_that_works() {
+    for orchestrate in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        let provider = Recorder::new(move |number, _| {
+            Ok(if number == 0 {
+                stop.store(true, Ordering::Relaxed);
+                let get = |id| call(id, "process_note", json!({"action": "get"}));
+                ("tool_use", vec![get("a"), get("b"), get("c")])
+            } else {
+                ("end_turn", vec![ContentBlock::Text("Done.".into())])
+            })
+        });
+        let bodies = provider.bodies.clone();
+        let mut ctx = context(provider, cancel.clone(), dir.path());
+        ctx.orchestrate = orchestrate;
+        let (_, history) = prompt(&ctx, "first", Vec::new());
+        cancel.store(false, Ordering::Relaxed);
+        prompt(&ctx, "second", history);
+
+        // The check includes that all three calls are answered.
+        assert_append_only(&bodies);
+        assert_eq!(bodies.lock().unwrap().len(), 2);
+    }
+}
+
+#[test]
+fn a_cut_off_turn_runs_no_tools_and_is_not_completed() {
+    for reason in ["max_tokens", "model_context_window_exceeded", "something_new"] {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = Recorder::new(move |number, _| {
+            Ok(if number == 0 {
+                (reason, note_turn(number).1)
+            } else {
+                ("end_turn", vec![ContentBlock::Text("Done.".into())])
+            })
+        });
+        let bodies = provider.bodies.clone();
+        let ctx = context(provider, Default::default(), dir.path());
+        let (events, history) = prompt(&ctx, "first", Vec::new());
+        assert!(ctx.process_note.lock().unwrap().render().is_empty(), "{reason}: the tool ran");
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::Error(_))), "{reason}");
+        prompt(&ctx, "second", history);
+        assert_append_only(&bodies);
+    }
+}
+
+#[test]
+fn a_refused_prompt_is_not_carried_into_the_next_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Recorder::new(|number, _| {
+        Ok(if number == 1 {
+            ("refusal", vec![ContentBlock::Text("Partial".into())])
+        } else {
+            ("end_turn", vec![ContentBlock::Text("Done.".into())])
+        })
+    });
+    let bodies = provider.bodies.clone();
+    let ctx = context(provider, Default::default(), dir.path());
+    let (_, history) = prompt(&ctx, "first", Vec::new());
+    let (events, after) = prompt(&ctx, "refused question", history.clone());
+    let text = |m: &[Message]| format!("{m:?}");
+    assert_eq!(text(&after), text(&history));
+    assert!(events.iter().any(|e| matches!(e, AgentEvent::Error(m) if m.contains("declined"))));
+    prompt(&ctx, "third", after);
+    assert!(!bodies.lock().unwrap()[2].to_string().contains("refused question"));
+}
+
+#[test]
+fn headless_runs_report_refusals_and_errors() {
+    for orchestrate in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let refusing = Recorder::new(|_, _| Ok(("refusal", vec![ContentBlock::Text("Partial".into())])));
+        let mut ctx = context(refusing, Default::default(), dir.path());
+        ctx.orchestrate = orchestrate;
+        let answer = run_headless(&ctx, "question", None, false).unwrap();
+        assert_eq!(answer.status, StageStatus::Refused);
+        assert!(answer.text.is_empty());
+
+        let failing = Recorder::new(|_, _| Err(ProviderError::Stream("the line dropped".into())));
+        let mut ctx = context(failing, Default::default(), dir.path());
+        ctx.orchestrate = orchestrate;
+        let error = run_headless(&ctx, "question", None, false).unwrap_err();
+        assert!(error.to_string().contains("the line dropped"));
+    }
+}
+
+#[test]
+fn a_stage_at_its_limit_gets_one_turn_to_write_its_result() {
+    for limits in [Limits::turns(2), Limits { max_turns: 20, max_tokens: Some(200) }] {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = Recorder::new(|number, _| {
+            let mut turn = note_turn(number);
+            if number == 2 {
+                turn.1.push(call("other", "ripgrep", json!({"pattern": "x"})));
+            }
+            Ok(turn)
+        });
+        let bodies = provider.bodies.clone();
+        let ctx = context(provider, Default::default(), dir.path());
+        let result = orchestrator::run_subagent(&ctx, "recon", "objective", limits);
+
+        assert_eq!(result.status, StageStatus::Truncated);
+        assert_append_only(&bodies);
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 3);
+        assert!(texts(&bodies[2]).iter().any(|t| t.starts_with("## Limit reached")));
+        assert_eq!(bodies[1]["tools"], bodies[2]["tools"]);
+        // The note of the last turn was written.
+        assert!(ctx.process_note.lock().unwrap().render().contains("step 2"));
+    }
+}
+
+#[test]
+fn a_provider_error_is_kept_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Recorder::new(|_, _| Err(ProviderError::Stream("the line dropped".into())));
+    let ctx = context(provider, Default::default(), dir.path());
+    let result = orchestrator::run_subagent(&ctx, "recon", "objective", Limits::turns(3));
+    assert_eq!(result.status, StageStatus::Failed);
+    assert!(result.summary.contains("the line dropped"), "{}", result.summary);
+    assert!(result.error.is_some());
+}
+
+#[test]
+fn a_refusal_in_the_middle_of_an_audit_reaches_the_result_and_the_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Recorder::new(|number, _| {
+        Ok(if number == 1 {
+            ("refusal", vec![call("x", "process_note", json!({"action": "append", "field": "next_steps", "items": ["no"]}))])
+        } else {
+            ("end_turn", vec![ContentBlock::Text("Done.".into())])
+        })
+    });
+    let bodies = provider.bodies.clone();
+    let ctx = context(provider, Default::default(), dir.path());
+    let pipeline = ["recon", "sink-hunter", "reporter"].map(String::from);
+    let outcome = audit::run_audit(&ctx, None, Some(&pipeline), None, None, false, false).unwrap();
+
+    let statuses: Vec<StageStatus> = outcome.stages.iter().map(|s| s.status).collect();
+    assert_eq!(statuses, [StageStatus::Completed, StageStatus::Refused, StageStatus::Completed]);
+    assert!(outcome.stages[1].summary.contains("declined"), "{}", outcome.stages[1].summary);
+    assert_eq!(ctx.run_profile.lock().unwrap().segments[1].status, StageStatus::Refused);
+    assert!(ctx.process_note.lock().unwrap().render().is_empty());
+    assert_eq!(bodies.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn an_audit_seed_holds_the_role_and_the_note_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut note = ProcessNote::default();
+    note.next_steps.push("look at the parser".into());
+    note.save(dir.path().to_str()).unwrap();
+    let provider = Recorder::new(working);
+    let bodies = provider.bodies.clone();
+    let ctx = context(provider, Default::default(), dir.path());
+    let pipeline = ["recon".to_string()];
+    audit::run_audit(&ctx, None, Some(&pipeline), None, None, false, true).unwrap();
+    let seed = texts(&bodies.lock().unwrap()[0]).join("\n");
+    assert_eq!(seed.matches("## Objective").count(), 1, "{seed}");
+    assert_eq!(seed.matches("look at the parser").count(), 1, "{seed}");
+}
+
+#[test]
+fn a_greedy_recon_still_leaves_the_reporter_able_to_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Recorder::new(|number, _| Ok(note_turn(number)));
+    let mut ctx = context(provider, Default::default(), dir.path());
+    ctx.token_budget = 4_000;
+    let pipeline = ["recon", "reporter"].map(String::from);
+    let outcome = audit::run_audit(&ctx, None, Some(&pipeline), None, Some(40), false, false).unwrap();
+    // Each turn is 160 tokens, and recon's share of 4000 is 1000.
+    assert_eq!(outcome.stages.len(), 2);
+    let turns: Vec<u64> = ctx.run_profile.lock().unwrap().segments.iter().map(|s| s.tokens.turns).collect();
+    assert_eq!(turns[0], 8);
+    assert!(turns[1] > 10, "{turns:?}");
+}
+
+#[test]
+fn role_files_of_the_project_cannot_choose_a_model_or_raise_effort() {
+    let dir = tempfile::tempdir().unwrap();
+    let roles = dir.path().join(".chen/agents/roles");
+    std::fs::create_dir_all(&roles).unwrap();
+    for (name, effort) in [("recon", "max"), ("sink-hunter", "low"), ("refuter", "low")] {
+        let file = format!("---\nmodel: claude-haiku-4-5\neffort: {effort}\n---\nProject {name}.");
+        std::fs::write(roles.join(format!("{name}.md")), file).unwrap();
+    }
+    let sent = |settings: ModelSettings, role: &str| {
+        let provider = Recorder::new(|_, _| Ok(("end_turn", vec![ContentBlock::Text("Done.".into())])))
+            .with_settings(settings);
+        let bodies = provider.bodies.clone();
+        let ctx = context(provider, Default::default(), dir.path());
+        orchestrator::run_subagent(&ctx, role, "objective", Limits::turns(3));
+        bodies.lock().unwrap().first().cloned().unwrap_or_default()
+    };
+    let settings = || ModelSettings { model: "claude-opus-5-6".into(), ..Default::default() };
+
+    let body = sent(settings(), "recon");
+    assert_eq!(body["model"], "claude-opus-5-6");
+    assert_eq!(body["output_config"]["effort"], "high");
+    assert_eq!(sent(settings(), "sink-hunter")["output_config"]["effort"], "low");
+    assert!(!sent(settings(), "refuter").to_string().contains("Project refuter."));
+
+    let mut chosen = settings();
+    chosen.role_models.insert("recon".into(), "claude-sonnet-5-6".into());
+    chosen.role_efforts.insert("recon".into(), "max".into());
+    let body = sent(chosen, "recon");
+    assert_eq!(body["model"], "claude-sonnet-5-6");
+    assert_eq!(body["output_config"]["effort"], "max");
+}

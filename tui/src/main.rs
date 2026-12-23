@@ -77,9 +77,15 @@ struct Args {
     #[arg(long, default_value_t = false)]
     no_thinking: bool,
     /// Reasoning/output effort for Anthropic models (low|medium|high|xhigh|max).
-    /// Defaults to `high`. Ignored by providers that don't support it.
+    /// Defaults to `medium`. Ignored by providers that don't support it.
     #[arg(long)]
     effort: Option<String>,
+    /// Model of one role in orchestrated mode, as role=model. May be repeated.
+    #[arg(long, value_name = "ROLE=MODEL", value_parser = role_model)]
+    role_model: Vec<(String, String)>,
+    /// Effort of one role in orchestrated mode, as role=effort. May be repeated.
+    #[arg(long, value_name = "ROLE=EFFORT", value_parser = role_effort)]
+    role_effort: Vec<(String, String)>,
     /// Path to a custom system prompt file. Overrides the built-in system prompt entirely.
     #[arg(long)]
     system_prompt: Option<PathBuf>,
@@ -113,6 +119,25 @@ struct Args {
     /// Subcommand to run instead of launching the TUI.
     #[command(subcommand)]
     command: Option<CliCommand>,
+}
+
+/// Parse the value of `--role-model`.
+fn role_model(value: &str) -> Result<(String, String), String> {
+    match value.split_once('=') {
+        Some((role, setting)) if agent::roles::is_valid_role_name(role) && !setting.is_empty() => {
+            Ok((role.into(), setting.into()))
+        }
+        _ => Err("expected role=value, for example reporter=claude-sonnet-5-6".into()),
+    }
+}
+
+/// Parse the value of `--role-effort`.
+fn role_effort(value: &str) -> Result<(String, String), String> {
+    let (role, effort) = role_model(value)?;
+    if !["low", "medium", "high", "xhigh", "max"].contains(&effort.as_str()) {
+        return Err("effort is one of low, medium, high, xhigh, max".into());
+    }
+    Ok((role, effort))
 }
 
 /// Subcommands for auxiliary operations.
@@ -189,6 +214,13 @@ enum CliCommand {
         /// Reasoning/output effort for Anthropic models (low|medium|high|xhigh|max).
         #[arg(long)]
         effort: Option<String>,
+        /// Model of one role, as role=model, for example reporter=claude-sonnet-5-6.
+        /// May be repeated.
+        #[arg(long, value_name = "ROLE=MODEL", value_parser = role_model)]
+        role_model: Vec<(String, String)>,
+        /// Effort of one role, as role=effort. May be repeated.
+        #[arg(long, value_name = "ROLE=EFFORT", value_parser = role_effort)]
+        role_effort: Vec<(String, String)>,
         /// Omit the thinking block from the LLM request body.
         #[arg(long, default_value_t = false)]
         no_thinking: bool,
@@ -289,6 +321,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut config = Config::load_with_base_url(args.provider.as_deref(), args.model.as_deref(), args.api_key.as_deref(), args.base_url.as_deref(), args.no_thinking, args.effort.as_deref(), args.orchestrate, args.max_subagents, args.turn_budget, args.token_budget);
     config.debug = args.debug;
+    config.role_models = args.role_model.iter().cloned().collect();
+    config.role_efforts = args.role_effort.iter().cloned().collect();
     let theme = match args.theme.as_str() { "light" => Theme::light(), _ => Theme::dark() };
     let source_root = args.source.clone();
     let json = args.json.then_some(args.schema);
@@ -1244,17 +1278,23 @@ fn print_headless_result(
     config: &Config,
     json: Option<SchemaVersion>,
     path: &Path,
-    answer: &str,
+    answer: &agent::Answer,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // An answer that was refused or cut off is printed, and the exit status says it is not whole.
+    let whole = if answer.status.is_completed() {
+        Ok(())
+    } else {
+        Err(format!("the run is not complete: it was {}", answer.status.words()).into())
+    };
     let Some(schema) = json else {
-        println!("\n{answer}");
-        return Ok(());
+        println!("\n{}", answer.text);
+        return whole;
     };
     let mode = if config.orchestrate { "orchestrate" } else { "single" };
     let document = agent::report::render(schema, ctx, mode, Some(&path.to_string_lossy()), None);
     let output = serde_json::to_string_pretty(&document).map_err(|e| format!("serialize JSON: {e}"))?;
     println!("{output}");
-    Ok(())
+    whole
 }
 
 /// Headless agent for non-atom modes (rusi or agent-only).
@@ -1470,10 +1510,13 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
                 // Clear the one-shot flag now that it's been consumed.
                 app.orchestrate_once = false;
                 let no_thinking = ctx.no_thinking;
-                let system_prompt = match app.agent_slash_prompt.take() {
-                    Some(body) => format!("{}\n\n# Task\n{}", ctx.system_prompt, body),
-                    None => ctx.system_prompt.clone(),
+                // The system prompt of a conversation is fixed, so a slash command's task goes
+                // with the question.
+                let question = match app.agent_slash_prompt.take() {
+                    Some(body) => format!("# Task\n{body}\n\n{question}"),
+                    None => question,
                 };
+                let system_prompt = ctx.system_prompt.clone();
                 let allowed_tools = app.agent_slash_tools.take();
                 let effort = app.agent_slash_effort.take().unwrap_or_else(|| ctx.effort.clone());
                 let history = app.agent_history.clone();
@@ -2148,6 +2191,8 @@ fn run_audit_subcommand(
     api_key: Option<&str>,
     base_url: Option<&str>,
     effort: Option<&str>,
+    role_models: &[(String, String)],
+    role_efforts: &[(String, String)],
     no_thinking: bool,
     json: Option<SchemaVersion>,
     debug: bool,
@@ -2170,6 +2215,8 @@ fn run_audit_subcommand(
     }
     let mut config = config;
     config.debug = debug;
+    config.role_models = role_models.iter().cloned().collect();
+    config.role_efforts = role_efforts.iter().cloned().collect();
 
     let provider = agent::create_provider(&config).map_err(|e| format!("provider: {e}"))?;
 
@@ -2300,6 +2347,8 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             api_key,
             base_url,
             effort,
+            role_model,
+            role_effort,
             no_thinking,
             json,
             schema,
@@ -2321,6 +2370,8 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             api_key.as_deref(),
             base_url.as_deref(),
             effort.as_deref(),
+            role_model,
+            role_effort,
             *no_thinking,
             json.then_some(*schema),
             *debug,
