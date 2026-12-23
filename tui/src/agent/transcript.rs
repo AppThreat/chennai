@@ -445,6 +445,8 @@ pub(crate) mod testing {
         pub bodies: Bodies,
         pub openai_bodies: Bodies,
         settings: ModelSettings,
+        /// The input, output and cache read tokens reported for every turn.
+        usage: (u32, u32, u32),
         answer: Box<Answer>,
     }
 
@@ -458,8 +460,14 @@ pub(crate) mod testing {
                 bodies: Bodies::default(),
                 openai_bodies: Bodies::default(),
                 settings: ModelSettings { model: "claude-opus-5-6".into(), ..Default::default() },
+                usage: (100, 50, 10),
                 answer: Box::new(answer),
             }
+        }
+
+        pub fn with_usage(mut self, input: u32, output: u32, cache_read: u32) -> Self {
+            self.usage = (input, output, cache_read);
+            self
         }
 
         pub fn with_settings(mut self, settings: ModelSettings) -> Self {
@@ -495,8 +503,9 @@ pub(crate) mod testing {
                     _ => {}
                 }
             }
-            sink.emit(AgentEvent::Usage { input_tokens: 100, output_tokens: 50, cache_read_tokens: Some(10) });
-            Ok(TurnResult { content, stop_reason: stop_reason.into(), usage: Some((110, 50)) })
+            let (input, output, cache_read) = self.usage;
+            sink.emit(AgentEvent::Usage { input_tokens: input, output_tokens: output, cache_read_tokens: Some(cache_read) });
+            Ok(TurnResult { content, stop_reason: stop_reason.into(), usage: Some((input + cache_read, output)) })
         }
     }
 

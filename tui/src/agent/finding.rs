@@ -416,6 +416,7 @@ pub struct LedgerDelta {
 
 impl LedgerSnapshot {
     /// Total tokens (input + output + cache read), counted as the ledger and its deltas count.
+    #[allow(dead_code)]
     pub fn total_tokens(&self) -> u64 {
         self.input + self.output + self.cache_read
     }

@@ -105,8 +105,9 @@ struct Args {
     /// the orchestrator but sub-agents are still spawned (default 80).
     #[arg(long)]
     turn_budget: Option<u64>,
-    /// Advisory global token budget. When exceeded, a warning is surfaced to
-    /// the orchestrator but sub-agents are still spawned (default 256,000).
+    /// Advisory global token budget in weighted tokens (input, cache writes and output
+    /// count 1, cache reads 0.1). When exceeded, a warning is surfaced to the orchestrator
+    /// but sub-agents are still spawned (default 256,000).
     #[arg(long)]
     token_budget: Option<u64>,
     /// Emit structured JSON on stdout (schema: chennai.audit.v2, see --schema).
@@ -196,7 +197,9 @@ enum CliCommand {
         /// Advisory per-stage turn budget (default: role-dependent).
         #[arg(long)]
         turn_budget: Option<u64>,
-        /// Advisory global token budget (default 256,000).
+        /// Token budget of the run in weighted tokens (input, cache writes and output count 1,
+        /// cache reads 0.1). Each stage keeps a share, and a stage that uses up its allowance
+        /// gets one last turn (default 2,000,000).
         #[arg(long)]
         token_budget: Option<u64>,
         /// LLM provider (anthropic|openai).
@@ -2250,7 +2253,7 @@ fn run_audit_subcommand(
         run: Default::default(),
         max_subagents: config.max_subagents,
         turn_budget: config.turn_budget,
-        token_budget: config.token_budget,
+        token_budget: config.audit_token_budget(),
     };
 
     debug_eprintln!(debug, "Starting deterministic audit pipeline...");

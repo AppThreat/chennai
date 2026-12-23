@@ -1,10 +1,31 @@
-//! How the token budget of an audit is shared between its stages.
+//! Token budgets: what a token costs, the defaults, and how an audit's budget is shared between
+//! its stages.
+//!
+//! Budgets count weighted tokens, which follow the price: input, cache writes and output count
+//! one each and a cache read counts one tenth. An agent sends its whole conversation again on
+//! every turn, mostly from the cache, so plain counts would end a stage after a few turns. The
+//! totals shown to the user are plain counts.
+
+use super::finding::LedgerSnapshot;
+
+/// The orchestrator's budget when the user sets none. It only raises a notice there.
+pub const DEFAULT_TOKEN_BUDGET: u64 = 256_000;
+
+/// The budget of `audit` when the user sets none. It is large enough that turn limits end the
+/// stages, and the budget only stops a run that has run away.
+pub const AUDIT_TOKEN_BUDGET: u64 = 2_000_000;
+
+/// The weighted size of what the ledger has recorded. `cache_read` does not overlap `input`,
+/// which includes cache writes. Cache reads cost a tenth of input or less, depending on the model.
+pub fn weighted_tokens(used: &LedgerSnapshot) -> u64 {
+    used.input + used.output + used.cache_read / 10
+}
 
 /// The limits of one sub-agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub max_turns: u32,
-    /// Tokens after which no further turn starts. `None` means no limit of its own.
+    /// Weighted tokens after which no further turn starts. `None` means no limit of its own.
     pub max_tokens: Option<u64>,
 }
 
@@ -24,7 +45,7 @@ fn weight(stage: &str) -> u64 {
     }
 }
 
-/// The token budget of a run with a fixed list of stages. Each stage has a share that no earlier
+/// The token budget, in weighted tokens, of a run with a fixed list of stages. Each stage has a share that no earlier
 /// stage can use, and it also gets whatever the earlier stages left over.
 #[derive(Debug, Clone)]
 pub struct AuditBudget {
@@ -86,6 +107,26 @@ mod tests {
         assert_eq!(budget.allowance("supply-chain", 500_000), Some(0));
         assert_eq!(budget.allowance("reporter", 500_000), Some(7_500));
         assert_eq!(budget.allowance("refuter", 500_000), Some(7_500));
+    }
+
+    #[test]
+    fn a_small_budget_still_reaches_the_reporter_and_the_refuter() {
+        let budget = AuditBudget::new(100_000, &stages());
+        let mut used = 0;
+        for stage in stages() {
+            let allowance = budget.allowance(&stage, used).unwrap();
+            if weight(&stage) == 3 {
+                assert!(allowance > 0, "{stage} has nothing left after {used}");
+            }
+            // A stage overshoots by one turn and then has its last one.
+            used += allowance + 12_000;
+        }
+    }
+
+    #[test]
+    fn cache_reads_weigh_a_tenth() {
+        let used = LedgerSnapshot { input: 2_000, output: 1_000, cache_read: 30_000, turns: 1 };
+        assert_eq!(weighted_tokens(&used), 6_000);
     }
 
     #[test]

@@ -10,7 +10,7 @@
 //!
 //!   recon → sink-hunter → taint-prover → auth-boundary → supply-chain → reporter
 
-use super::budget::{AuditBudget, Limits};
+use super::budget::{weighted_tokens, AuditBudget, Limits};
 use super::finding::ProfileSegment;
 use super::orchestrator::{finalize_run_with_options, run_subagent};
 use super::process_note::ProcessNote;
@@ -275,7 +275,7 @@ fn run_audit_impl(
             super::resolve_turn_budget(stage_turn_budget, role_name, role_def.max_turns);
         eprintln!("\n[audit] ▶ Stage '{role_name}' (max {effective_turns} turns)...");
 
-        let used = ctx.token_ledger.lock().unwrap().snapshot().total_tokens();
+        let used = weighted_tokens(&ctx.token_ledger.lock().unwrap().snapshot());
         let limits = Limits {
             max_turns: effective_turns,
             max_tokens: budget.allowance(role_name, used),

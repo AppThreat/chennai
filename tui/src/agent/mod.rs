@@ -23,7 +23,7 @@ pub mod tools;
 pub mod finding;
 pub mod memory;
 pub mod audit;
-mod budget;
+pub(crate) mod budget;
 mod markdown;
 mod record;
 pub mod orchestrator;
@@ -344,9 +344,9 @@ pub struct AgentCtx {
     /// orchestrator but sub-agents are still spawned. Default 80, configurable
     /// via `--turn-budget` or `CHENNAI_TURN_BUDGET`.
     pub turn_budget: u64,
-    /// Advisory global token budget. When exceeded, a warning is surfaced to the
-    /// orchestrator but sub-agents are still spawned. Default 1.5M, configurable
-    /// via `--token-budget` or `CHENNAI_TOKEN_BUDGET`.
+    /// Token budget in weighted tokens (see [`budget`]), from `--token-budget` or
+    /// `CHENNAI_TOKEN_BUDGET`. The orchestrator only raises a notice when it is exceeded
+    /// (default 256,000); `audit` shares it between its stages (default 2,000,000).
     pub token_budget: u64,
 }
 
@@ -1377,7 +1377,7 @@ pub(crate) fn drive(
     );
     let tools_size: usize = turns.tools.iter().map(|t| t.to_string().len()).sum();
     let overhead = (turns.system.len() + tools_size) / 4;
-    let used_before = ctx.token_ledger.lock().unwrap().snapshot().total_tokens();
+    let used_before = budget::weighted_tokens(&ctx.token_ledger.lock().unwrap().snapshot());
     let mut sink = TokenLedgerSink { inner: Forward(sink), ledger: ctx.token_ledger.clone() };
 
     let mut ending = Ending {
@@ -1511,7 +1511,8 @@ pub(crate) fn drive(
                     break;
                 }
                 if let Some(limits) = turns.limits {
-                    let used = ctx.token_ledger.lock().unwrap().snapshot().total_tokens().saturating_sub(used_before);
+                    let used = budget::weighted_tokens(&ctx.token_ledger.lock().unwrap().snapshot())
+                        .saturating_sub(used_before);
                     last_turn = turn >= limits.max_turns || limits.max_tokens.is_some_and(|max| used >= max);
                 }
             }

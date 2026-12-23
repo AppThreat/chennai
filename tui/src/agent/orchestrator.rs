@@ -8,6 +8,7 @@
 //! Each sub-agent run is timed and profiled: token deltas and wall-clock durations
 //! are recorded in the shared [`RunProfile`] for visibility during and after the run.
 
+use super::budget::weighted_tokens;
 use super::budget::Limits;
 use super::record::StageStatus;
 use super::finding::{format_duration, LedgerDelta, ProfileSegment};
@@ -63,8 +64,8 @@ fn build_orchestrator_prompt(base: &Path, manifest: &OrchestrateManifest, discov
 ///
 /// The manifest may only *tighten* the caps supplied on the command line / env
 /// (via `min`), never loosen them — a repo-local file must not be able to raise
-/// your sub-agent count or token spend. The token budget is additionally
-/// clamped to [`roles::TOKEN_BUDGET_CEILING`].
+/// your sub-agent count or token spend. The token budget counts weighted tokens (see
+/// [`super::budget`]).
 struct EffectiveBudgets {
     max_subagents: usize,
     turn_budget: u64,
@@ -81,8 +82,7 @@ fn effective_budgets(ctx: &AgentCtx, manifest: &OrchestrateManifest) -> Effectiv
         .map_or(ctx.turn_budget, |m| m.min(ctx.turn_budget));
     let token_budget = manifest
         .token_budget
-        .map_or(ctx.token_budget, |m| m.min(ctx.token_budget))
-        .min(roles::TOKEN_BUDGET_CEILING);
+        .map_or(ctx.token_budget, |m| m.min(ctx.token_budget));
     EffectiveBudgets { max_subagents, turn_budget, token_budget }
 }
 
@@ -817,12 +817,12 @@ fn handle_spawn_subagent(
 /// exceeded, or `None` if both are within limits. The sub-agent is always spawned
 /// regardless — these budgets are advisory only.
 fn check_advisory_budgets(ctx: &AgentCtx, budgets: &EffectiveBudgets, role_name: &str, subagent_count: usize) -> Option<String> {
-    let (turns, tokens) = {
+    let (turns, tokens, weighted) = {
         let ledger = ctx.token_ledger.lock().unwrap();
-        (ledger.turns, ledger.total_tokens())
+        (ledger.turns, ledger.total_tokens(), weighted_tokens(&ledger.snapshot()))
     };
     let turn_exceeded = turns >= budgets.turn_budget;
-    let token_exceeded = tokens >= budgets.token_budget;
+    let token_exceeded = weighted >= budgets.token_budget;
 
     if turn_exceeded || token_exceeded {
         let mut parts = Vec::new();
@@ -1222,7 +1222,7 @@ mod tests {
         let b = effective_budgets(&ctx, &loosen);
         assert_eq!(b.max_subagents, ctx.max_subagents, "cannot exceed ctx cap");
         assert_eq!(b.turn_budget, ctx.turn_budget, "cannot exceed ctx cap");
-        assert_eq!(b.token_budget, roles::TOKEN_BUDGET_CEILING, "clamped to hard ceiling");
+        assert_eq!(b.token_budget, ctx.token_budget, "a manifest cannot raise the budget");
 
         // Manifest asks for LESS — the tighter value wins.
         let tighten = OrchestrateManifest {
@@ -1285,7 +1285,7 @@ mod tests {
             ("end_turn", vec![ContentBlock::Text("done".into())]),
         ]);
         let ctx = make_ctx(Box::new(provider));
-        // Defaults: turn_budget=80, token_budget=1.5M — well above a single sub-agent.
+        // Defaults: turn_budget=80, token_budget=256k — well above a single sub-agent.
         let mut count = 0;
         let input = serde_json::json!({"role": "recon", "objective": "test"});
 

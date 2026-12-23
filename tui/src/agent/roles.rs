@@ -300,25 +300,6 @@ pub fn load_manifest(base: &Path) -> OrchestrateManifest {
 }
 
 // ---------------------------------------------------------------------------
-// Token budget ceiling
-// ---------------------------------------------------------------------------
-
-/// Hard ceiling for the global token budget. No configuration source (CLI, env,
-/// or project manifest) can raise the effective budget above this value.
-/// The manifest may only *lower* it.
-pub const TOKEN_BUDGET_CEILING: u64 = 256_000;
-
-/// Clamp a token budget value to the hard ceiling, returning the effective value
-/// and a flag indicating whether clamping occurred.
-pub fn clamp_token_budget(requested: u64) -> (u64, bool) {
-    if requested > TOKEN_BUDGET_CEILING {
-        (TOKEN_BUDGET_CEILING, true)
-    } else {
-        (requested, false)
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -564,36 +545,6 @@ mod tests {
         let subset: Vec<String> = vec!["nonexistent-role".to_string()];
         let section = build_roles_section(tmp.path(), Some(&subset));
         assert_eq!(section, "No roles available.");
-    }
-
-    // -----------------------------------------------------------------------
-    // Token budget ceiling
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn clamp_token_budget_within_ceiling() {
-        let (val, clamped) = clamp_token_budget(100_000);
-        assert_eq!(val, 100_000);
-        assert!(!clamped);
-    }
-
-    #[test]
-    fn clamp_token_budget_at_ceiling() {
-        let (val, clamped) = clamp_token_budget(TOKEN_BUDGET_CEILING);
-        assert_eq!(val, TOKEN_BUDGET_CEILING);
-        assert!(!clamped);
-    }
-
-    #[test]
-    fn clamp_token_budget_exceeds_ceiling() {
-        let (val, clamped) = clamp_token_budget(1_500_000);
-        assert_eq!(val, TOKEN_BUDGET_CEILING);
-        assert!(clamped);
-    }
-
-    #[test]
-    fn token_budget_ceiling_is_256k() {
-        assert_eq!(TOKEN_BUDGET_CEILING, 256_000);
     }
 
     // -----------------------------------------------------------------------

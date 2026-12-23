@@ -1,6 +1,6 @@
 //! Tests that run each of the agent loops against a provider that records what it is sent.
 
-use super::budget::Limits;
+use super::budget::{Limits, AUDIT_TOKEN_BUDGET};
 use super::finding::{FindingSet, RunProfile, TokenLedger};
 use super::process_note::ProcessNote;
 use super::provider::{AgentEvent, ContentBlock, Message, ModelSettings, ProviderError};
@@ -389,11 +389,52 @@ fn a_greedy_recon_still_leaves_the_reporter_able_to_run() {
     ctx.token_budget = 4_000;
     let pipeline = ["recon", "reporter"].map(String::from);
     let outcome = audit::run_audit(&ctx, None, Some(&pipeline), None, Some(40), false, false).unwrap();
-    // Each turn is 160 tokens, and recon's share of 4000 is 1000.
+    // Each turn weighs 151 tokens, and recon's share of 4000 is 1000.
     assert_eq!(outcome.stages.len(), 2);
     let turns: Vec<u64> = ctx.run_profile.lock().unwrap().segments.iter().map(|s| s.tokens.turns).collect();
     assert_eq!(turns[0], 8);
     assert!(turns[1] > 10, "{turns:?}");
+}
+
+/// The turns each stage of a default audit takes when every turn reads 30k tokens from the
+/// cache, adds 2k and writes 1k, and no stage stops on its own.
+fn default_audit_turns(token_budget: u64) -> Vec<(String, u64, u64)> {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Recorder::new(|number, _| {
+        Ok(thinking_and_call(number, "process_note", json!({"action": "get"})))
+    })
+    .with_usage(2_000, 1_000, 30_000);
+    let mut ctx = context(provider, Default::default(), dir.path());
+    ctx.token_budget = token_budget;
+    let outcome = audit::run_audit(&ctx, None, None, None, None, false, false).unwrap();
+    let profile = ctx.run_profile.lock().unwrap();
+    outcome.stages.iter().zip(&profile.segments)
+        .map(|(stage, segment)| {
+            assert_eq!(stage.status, StageStatus::Truncated);
+            let limit = super::resolve_turn_budget(None, &stage.role, None);
+            (stage.role.clone(), segment.tokens.turns, u64::from(limit))
+        })
+        .collect()
+}
+
+#[test]
+fn the_default_audit_budget_lets_every_stage_reach_its_turn_limit() {
+    let stages = default_audit_turns(AUDIT_TOKEN_BUDGET);
+    assert_eq!(stages.len(), audit::DEFAULT_PIPELINE.len());
+    for (role, turns, limit) in stages {
+        // The turns of the limit and the last one.
+        assert_eq!(turns, limit + 1, "{role}");
+    }
+}
+
+#[test]
+fn a_small_audit_budget_still_runs_the_reporter() {
+    let stages = default_audit_turns(200_000);
+    assert!(stages.iter().any(|(_, turns, limit)| turns < limit), "{stages:?}");
+    let (role, turns, _) = stages.last().unwrap();
+    assert_eq!(role, "reporter");
+    // Its share is 60,000 weighted tokens, and a turn weighs 6,000.
+    assert!(*turns >= 5, "{stages:?}");
 }
 
 #[test]

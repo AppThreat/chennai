@@ -2,6 +2,7 @@
 //! overrides. Follows the convention: CLI > env > config file > defaults.
 
 use serde::Deserialize;
+use crate::agent::budget::{AUDIT_TOKEN_BUDGET, DEFAULT_TOKEN_BUDGET};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -80,6 +81,8 @@ pub struct Config {
     /// sub-agents are still spawned. Default 256,000. Hard ceiling — no
     /// configuration source can raise it above this value.
     pub token_budget: u64,
+    /// The budget the user chose with `--token-budget` or `CHENNAI_TOKEN_BUDGET`, if any.
+    pub requested_token_budget: Option<u64>,
 }
 
 impl Config {
@@ -87,6 +90,11 @@ impl Config {
     #[allow(dead_code)]
     pub fn load(cli_provider: Option<&str>, cli_model: Option<&str>, cli_api_key: Option<&str>) -> Self {
         Self::load_with_base_url(cli_provider, cli_model, cli_api_key, None, false, None, false, None, None, None)
+    }
+
+    /// The token budget of an `audit` run.
+    pub fn audit_token_budget(&self) -> u64 {
+        self.requested_token_budget.unwrap_or(AUDIT_TOKEN_BUDGET)
     }
 
     // One CLI parameter per user-facing flag; precedence resolution keeps them
@@ -147,19 +155,9 @@ impl Config {
             .or_else(|| env_var("CHENNAI_TURN_BUDGET").and_then(|s| s.parse::<u64>().ok()))
             .unwrap_or(80);
 
-        let token_budget = cli_token_budget
-            .or_else(|| env_var("CHENNAI_TOKEN_BUDGET").and_then(|s| s.parse::<u64>().ok()))
-            .unwrap_or(crate::agent::roles::TOKEN_BUDGET_CEILING);
-
-        // Clamp the token budget to the hard ceiling. Configuration sources
-        // (CLI, env, or project manifest) may only *lower* this value.
-        let (token_budget, was_clamped) = crate::agent::roles::clamp_token_budget(token_budget);
-        if was_clamped {
-            eprintln!(
-                "[config] token_budget clamped to {} (requested value exceeded the hard ceiling)",
-                token_budget
-            );
-        }
+        let requested_token_budget = cli_token_budget
+            .or_else(|| env_var("CHENNAI_TOKEN_BUDGET").and_then(|s| s.parse::<u64>().ok()));
+        let token_budget = requested_token_budget.unwrap_or(DEFAULT_TOKEN_BUDGET);
 
         // Orchestrated mode is enabled by the `--orchestrate` CLI flag or the
         // user-controlled `CHENNAI_ORCHESTRATE` env var. A project manifest can
@@ -172,7 +170,7 @@ impl Config {
         let compaction_tokens = file_cfg.compaction_tokens;
         let (role_models, role_efforts) = Default::default();
 
-        Config { provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, compaction_tokens, role_models, role_efforts, debug: false, orchestrate, max_subagents, turn_budget, token_budget }
+        Config { provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, compaction_tokens, role_models, role_efforts, debug: false, orchestrate, max_subagents, turn_budget, token_budget, requested_token_budget }
     }
 
     /// Read the config file at `~/.config/chennai/config.toml`.
@@ -423,10 +421,23 @@ mod tests {
     }
 
     #[test]
-    fn cli_token_budget_clamped_to_ceiling() {
+    fn a_budget_the_user_chose_is_not_clamped() {
         let _guard = ENV_MUTEX.lock().unwrap();
         let cfg = Config::load_with_base_url(None, None, None, None, false, None, false, None, None, Some(3_000_000));
-        assert_eq!(cfg.token_budget, 256_000, "values above the ceiling must be clamped");
+        assert_eq!(cfg.token_budget, 3_000_000);
+        assert_eq!(cfg.audit_token_budget(), 3_000_000);
+
+        let prev = std::env::var("CHENNAI_TOKEN_BUDGET").ok();
+        unsafe { std::env::set_var("CHENNAI_TOKEN_BUDGET", "5000000"); }
+        let from_env = Config::load_with_base_url(None, None, None, None, false, None, false, None, None, None);
+        unsafe { std::env::remove_var("CHENNAI_TOKEN_BUDGET"); }
+        let unset = Config::load_with_base_url(None, None, None, None, false, None, false, None, None, None);
+        if let Some(value) = prev {
+            unsafe { std::env::set_var("CHENNAI_TOKEN_BUDGET", value); }
+        }
+        assert_eq!(from_env.audit_token_budget(), 5_000_000);
+        assert_eq!(unset.token_budget, DEFAULT_TOKEN_BUDGET);
+        assert_eq!(unset.audit_token_budget(), AUDIT_TOKEN_BUDGET);
     }
 
     #[test]
@@ -458,7 +469,7 @@ mod tests {
         let _guard = ENV_MUTEX.lock().unwrap();
         let prev = std::env::var("CHENNAI_TOKEN_BUDGET").ok();
         unsafe { std::env::set_var("CHENNAI_TOKEN_BUDGET", "5_000_000"); }
-        // CLI overrides env var — value is within the ceiling so it passes through.
+        // The command line wins over the environment.
         let cfg = Config::load_with_base_url(None, None, None, None, false, None, false, None, None, Some(200_000));
         assert_eq!(cfg.token_budget, 200_000);
         unsafe {
