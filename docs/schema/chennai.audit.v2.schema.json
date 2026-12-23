@@ -1,0 +1,620 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AppThreat/chennai/blob/main/docs/schema/chennai.audit.v2.schema.json",
+  "title": "chennai.audit.v2",
+  "description": "The document that chennai prints with --json, in the audit, orchestrate and single modes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tool",
+    "mode",
+    "path",
+    "pipeline",
+    "analyzers",
+    "findings",
+    "totals",
+    "stages",
+    "profile"
+  ],
+  "properties": {
+    "schema": {
+      "const": "chennai.audit.v2"
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "chennai"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "mode": {
+      "enum": [
+        "audit",
+        "orchestrate",
+        "single"
+      ]
+    },
+    "path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "pipeline": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "analyzers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/analyzer"
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "findings",
+        "asserted",
+        "confirmed",
+        "by_state"
+      ],
+      "properties": {
+        "findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "asserted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "confirmed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Findings with confidence Confirmed, which only a proven one can have."
+        },
+        "by_state": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "proven",
+            "refuted",
+            "mismatch",
+            "error",
+            "not_assessed"
+          ],
+          "properties": {
+            "proven": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "refuted": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "mismatch": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "error": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_assessed": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "stages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/stage"
+      }
+    },
+    "profile": {
+      "$ref": "#/$defs/profile"
+    }
+  },
+  "$defs": {
+    "analyzer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "roots"
+      ],
+      "properties": {
+        "name": {
+          "enum": [
+            "atom",
+            "rusi",
+            "golem",
+            "dosai",
+            "blint"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "null when the analyzer's version is not known."
+        },
+        "roots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Source tags, entry points or packages the analysis started from."
+        }
+      }
+    },
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "tag"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "method",
+        "code"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "method": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      }
+    },
+    "witness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "steps"
+      ],
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step"
+          }
+        }
+      }
+    },
+    "proof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "state",
+        "reference",
+        "reason",
+        "path_count",
+        "witness",
+        "analyzer"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "dataflow",
+            "evidence"
+          ]
+        },
+        "state": {
+          "enum": [
+            "proven",
+            "refuted",
+            "mismatch",
+            "error",
+            "not_assessed"
+          ],
+          "description": "refuted means the analyzer found nothing, not that the code is safe. error and not_assessed say nothing about the code."
+        },
+        "reference": {
+          "type": "string",
+          "description": "The expression, slice id or evidence id that was checked."
+        },
+        "reason": {
+          "type": "string"
+        },
+        "path_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "witness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/witness"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "analyzer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/analyzer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "fingerprint",
+        "title",
+        "severity",
+        "cwe",
+        "confidence",
+        "asserted",
+        "source",
+        "sink",
+        "other_sinks",
+        "proof",
+        "sanitizers_checked",
+        "grounded_by",
+        "remediation"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^F-[0-9a-f]{16}$"
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^v1:[0-9a-f]{32}$"
+        },
+        "title": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "Critical",
+            "High",
+            "Medium",
+            "Low",
+            "Info"
+          ]
+        },
+        "cwe": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "confidence": {
+          "enum": [
+            "Confirmed",
+            "Plausible",
+            "Low"
+          ]
+        },
+        "asserted": {
+          "type": "boolean",
+          "description": "Proven, or unchecked (error, not_assessed) with a confidence above Low. Reports and the benchmark judge asserted findings."
+        },
+        "source": {
+          "$ref": "#/$defs/location"
+        },
+        "sink": {
+          "$ref": "#/$defs/location"
+        },
+        "other_sinks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/location"
+          }
+        },
+        "proof": {
+          "$ref": "#/$defs/proof"
+        },
+        "sanitizers_checked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "grounded_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remediation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "confidence": {
+                "const": "Confirmed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "proof": {
+                "properties": {
+                  "state": {
+                    "const": "proven"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "proof": {
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "refuted",
+                      "mismatch"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "asserted": {
+                "const": false
+              },
+              "confidence": {
+                "const": "Low"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "proof": {
+                "properties": {
+                  "state": {
+                    "const": "proven"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "asserted": {
+                "const": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "summary",
+        "findings_delta",
+        "completed",
+        "tokens",
+        "elapsed_secs"
+      ],
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "findings_delta": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "elapsed_secs": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "segment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "tokens",
+        "turns",
+        "findings_delta",
+        "elapsed_secs",
+        "completed"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "input",
+            "output",
+            "cache_read",
+            "total"
+          ],
+          "properties": {
+            "input": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "output": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cache_read": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "turns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "findings_delta": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "elapsed_secs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "completed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "segments",
+        "totals",
+        "budget_warnings"
+      ],
+      "properties": {
+        "segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/segment"
+          }
+        },
+        "totals": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tokens",
+            "turns",
+            "findings",
+            "elapsed_secs"
+          ],
+          "properties": {
+            "tokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "turns": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "findings": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "elapsed_secs": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "budget_warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

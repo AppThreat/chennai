@@ -254,7 +254,7 @@ fn read_flows(data: &Value) -> Result<(CachedPaths, bool), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::agent::finding::{Confidence, FindingSet};
     use crate::shared::backend::Backend;
@@ -462,7 +462,7 @@ mod tests {
     }
 
     /// Answers with the reference it was asked for as the reason.
-    struct EchoBackend;
+    pub(crate) struct EchoBackend;
 
     impl Backend for EchoBackend {
         fn summary(&self) -> String {

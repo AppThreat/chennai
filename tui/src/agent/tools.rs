@@ -874,6 +874,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn report_finding_is_offered_without_an_atom() {
+        let names: Vec<_> = non_atom_tool_definitions().iter().map(|t| t["name"].clone()).collect();
+        assert!(names.contains(&Value::from("report_finding")));
+    }
+
+    #[test]
     fn report_finding_tool_is_in_all_definitions() {
         let defs = all_tool_definitions();
         let names: Vec<&str> = defs.iter().filter_map(|t| t["name"].as_str()).collect();

@@ -1098,6 +1098,20 @@ mod tests {
         assert!(res.completed, "reaching end_turn must be reported as completed");
     }
 
+    #[test]
+    fn roles_can_report_findings_without_an_atom() {
+        let mut ctx = make_ctx(Box::new(MockProvider::new(vec![])));
+        ctx.backend = Some(Box::new(crate::agent::submit::tests::EchoBackend));
+        let role = roles::resolve_role(Path::new("."), "sink-hunter").unwrap();
+        let names: Vec<_> = scoped_tools(&ctx, role.tools.as_deref())
+            .iter()
+            .filter_map(|t| t["name"].as_str().map(String::from))
+            .collect();
+        assert!(names.contains(&"report_finding".into()), "{names:?}");
+        assert!(names.contains(&"rusi_query".into()), "{names:?}");
+        assert!(!names.iter().any(|n| n.starts_with("atom_")), "{names:?}");
+    }
+
     // -----------------------------------------------------------------------
     // Unknown role and subagent cap
     // -----------------------------------------------------------------------
