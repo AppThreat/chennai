@@ -6,7 +6,8 @@
 
 use super::provider::{
     backoff_delay, interruptible_sleep, is_retryable_status, AgentEvent, ContentBlock, EventSink,
-    LlmProvider, Message, ProviderError, TurnRequest, TurnResult, MAX_SEND_ATTEMPTS,
+    LlmProvider, Message, ModelSettings, ProviderError, TurnRequest, TurnResult, INCOMPLETE_STREAM,
+    MAX_SEND_ATTEMPTS,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
@@ -29,13 +30,20 @@ pub struct OpenAIProvider {
     api_key: String,
     model: String,
     base_url: String,
+    settings: ModelSettings,
 }
 
 impl OpenAIProvider {
     pub fn new(api_key: String, model: String, base_url: Option<String>) -> Self {
         let base_url = base_url.unwrap_or_else(|| "https://api.openai.com".into());
         let base_url = normalize_base_url(&base_url);
-        OpenAIProvider { api_key, model, base_url }
+        let settings = ModelSettings { model: model.clone(), ..Default::default() };
+        OpenAIProvider { api_key, model, base_url, settings }
+    }
+
+    pub fn with_settings(mut self, settings: ModelSettings) -> Self {
+        self.settings = settings;
+        self
     }
 }
 
@@ -54,6 +62,10 @@ fn normalize_base_url(url: &str) -> String {
 }
 
 impl LlmProvider for OpenAIProvider {
+    fn settings(&self) -> &ModelSettings {
+        &self.settings
+    }
+
     fn stream_turn(&self, req: &TurnRequest, sink: &mut dyn EventSink) -> Result<TurnResult, ProviderError> {
         let body = build_request_body(req, &self.model);
         let body_bytes = serde_json::to_vec(&body).map_err(|e| ProviderError::Protocol(e.to_string()))?;
@@ -113,10 +125,10 @@ impl LlmProvider for OpenAIProvider {
 }
 
 /// Build the JSON request body for the OpenAI Chat Completions API.
-fn build_request_body(req: &TurnRequest, model: &str) -> Value {
+pub(super) fn build_request_body(req: &TurnRequest, model: &str) -> Value {
     let mut body = serde_json::Map::new();
 
-    body.insert("model".into(), json!(model));
+    body.insert("model".into(), json!(req.model.unwrap_or(model)));
     body.insert("max_tokens".into(), json!(req.max_tokens.max(DEFAULT_MAX_TOKENS)));
     body.insert("stream".into(), json!(true));
 
@@ -245,6 +257,7 @@ fn parse_sse_stream<R: Read>(
     let mut tool_calls: Vec<ToolCallAccum> = Vec::new();
     let mut stop_reason = String::new();
     let mut usage = None;
+    let mut done = false;
 
     loop {
         // Cooperative cancellation — see the Anthropic provider for rationale.
@@ -266,6 +279,7 @@ fn parse_sse_stream<R: Read>(
 
         // End-of-stream marker.
         if trimmed == "data: [DONE]" {
+            done = true;
             break;
         }
 
@@ -275,6 +289,9 @@ fn parse_sse_stream<R: Read>(
 
         let chunk: Value = serde_json::from_str(data)
             .map_err(|e| ProviderError::Stream(format!("invalid JSON in SSE: {e}")))?;
+        if let Some(error) = chunk.get("error").filter(|e| !e.is_null()) {
+            return Err(ProviderError::Stream(error.to_string()));
+        }
 
         let empty: Vec<Value> = Vec::new();
         let choices = chunk["choices"].as_array().unwrap_or(&empty);
@@ -358,8 +375,13 @@ fn parse_sse_stream<R: Read>(
         });
     }
 
+    // Some servers never send a finish reason. The end marker then says the reply is complete.
     if stop_reason.is_empty() {
-        stop_reason = if tool_calls.is_empty() { "stop".into() } else { "tool_calls".into() };
+        stop_reason = match (done, tool_calls.is_empty()) {
+            (false, _) => INCOMPLETE_STREAM.into(),
+            (true, true) => "stop".into(),
+            (true, false) => "tool_calls".into(),
+        };
     }
 
     Ok(TurnResult { content, stop_reason, usage })
@@ -395,6 +417,7 @@ mod tests {
             max_tokens: 16000,
             no_thinking: false,
             effort: "high",
+            model: None,
             cancel: &cancel,
         };
         let body = build_request_body(&req, "gpt-4o");
@@ -416,6 +439,7 @@ mod tests {
             max_tokens: 16000,
             no_thinking: false,
             effort: "",
+            model: None,
             cancel: &cancel,
         };
         let body = build_request_body(&req, "gpt-4o");

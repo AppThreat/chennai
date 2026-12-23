@@ -1372,6 +1372,7 @@ pub fn run_agent(
                 max_tokens: ctx.max_tokens,
                 no_thinking: ctx.no_thinking,
                 effort: &ctx.effort,
+                model: None,
                 cancel,
             },
             &mut sink,
@@ -1548,6 +1549,7 @@ pub fn run_headless(
                 max_tokens: ctx.max_tokens,
                 no_thinking: ctx.no_thinking,
                 effort: &ctx.effort,
+                model: None,
                 cancel,
             }, &mut sink,
         ) {
@@ -1623,6 +1625,7 @@ Be fast. Respond with ONLY a JSON array of objects {\"label\": button text <=80 
             max_tokens: 600,
             no_thinking: true,
             effort: "",
+            model: None,
             cancel,
         },
         &mut sink,

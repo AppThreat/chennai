@@ -6,7 +6,8 @@
 
 use super::provider::{
     backoff_delay, interruptible_sleep, is_retryable_status, AgentEvent, ContentBlock, EventSink,
-    LlmProvider, Message, ProviderError, TurnRequest, TurnResult, MAX_SEND_ATTEMPTS,
+    LlmProvider, Message, ModelSettings, ProviderError, TurnRequest, TurnResult, INCOMPLETE_STREAM,
+    MAX_SEND_ATTEMPTS,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
@@ -21,6 +22,41 @@ fn retry_after<T>(resp: &ureq::http::Response<T>) -> Option<Duration> {
 const ANTHROPIC_API: &str = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const DEFAULT_MAX_TOKENS: u32 = 8192;
+const DEFAULT_EFFORT: &str = "medium";
+
+/// What a model accepts in a request, told by its id. A Claude model that is not listed is taken
+/// to be a current one. Ids that are not Claude's belong to Anthropic-compatible endpoints.
+struct Capabilities {
+    claude: bool,
+    adaptive_thinking: bool,
+    effort: bool,
+    /// The least `max_tokens` to send. Thinking counts toward the limit, so it has to hold the
+    /// thinking of a long agentic turn as well as the reply.
+    max_tokens: u32,
+}
+
+fn capabilities(model: &str) -> Capabilities {
+    let claude = model.contains("claude");
+    let is = |ids: &[&str]| ids.iter().any(|id| model.contains(id));
+    let claude_3 = is(&["claude-3"]);
+    let old_4 = is(&["claude-opus-4-0", "claude-opus-4-1", "claude-opus-4-2025", "claude-sonnet-4-0", "claude-sonnet-4-2025"]);
+    let without_effort = claude_3 || old_4 || is(&["claude-haiku-4-5", "claude-sonnet-4-5"]);
+    let max_tokens = if !claude || claude_3 {
+        DEFAULT_MAX_TOKENS
+    } else if old_4 {
+        32_000
+    } else if is(&["claude-opus-5-6", "claude-sonnet-5-6"]) {
+        128_000
+    } else {
+        64_000
+    };
+    Capabilities {
+        claude,
+        adaptive_thinking: !claude || !(without_effort || is(&["claude-opus-4-5"])),
+        effort: !claude || !without_effort,
+        max_tokens,
+    }
+}
 
 /// Hard backstop for a single streamed turn. A high-effort agentic turn on a
 /// large atom can legitimately run for *minutes* (long-horizon reasoning plus
@@ -49,15 +85,23 @@ pub struct AnthropicProvider {
     api_key: String,
     model: String,
     base_url: String,
+    settings: ModelSettings,
 }
 
 impl AnthropicProvider {
     pub fn new(api_key: String, model: String) -> Self {
-        AnthropicProvider { api_key, model, base_url: ANTHROPIC_API.into() }
+        let settings = ModelSettings { model: model.clone(), ..Default::default() };
+        AnthropicProvider { api_key, model, base_url: ANTHROPIC_API.into(), settings }
     }
 
     pub fn with_base_url(api_key: String, model: String, base_url: String) -> Self {
-        AnthropicProvider { api_key, model, base_url: normalize_anthropic_url(&base_url) }
+        let base_url = normalize_anthropic_url(&base_url);
+        AnthropicProvider { base_url, ..Self::new(api_key, model) }
+    }
+
+    pub fn with_settings(mut self, settings: ModelSettings) -> Self {
+        self.settings = settings;
+        self
     }
 
     /// Build a configured ureq Agent with timeout and no automatic status-code errors.
@@ -71,6 +115,10 @@ impl AnthropicProvider {
 }
 
 impl LlmProvider for AnthropicProvider {
+    fn settings(&self) -> &ModelSettings {
+        &self.settings
+    }
+
     fn stream_turn(&self, req: &TurnRequest, sink: &mut dyn EventSink) -> Result<TurnResult, ProviderError> {
         let body = build_request_body(req, &self.model);
         let body_bytes = serde_json::to_vec(&body).map_err(|e| ProviderError::Protocol(e.to_string()))?;
@@ -130,28 +178,30 @@ impl LlmProvider for AnthropicProvider {
 }
 
 /// Build the JSON request body for the Anthropic Messages API.
-fn build_request_body(req: &TurnRequest, model: &str) -> Value {
+pub(super) fn build_request_body(req: &TurnRequest, model: &str) -> Value {
     let mut body = serde_json::Map::new();
+    let model = req.model.unwrap_or(model);
+    let caps = capabilities(model);
 
     body.insert("model".into(), json!(model));
-    body.insert("max_tokens".into(), json!(req.max_tokens.max(DEFAULT_MAX_TOKENS)));
+    body.insert("max_tokens".into(), json!(req.max_tokens.max(caps.max_tokens)));
     body.insert("stream".into(), json!(true));
 
     // Thinking config: skip when `no_thinking` is set (e.g. for Anthropic-compatible proxies
     // like DeepSeek that may not support the Anthropic-specific `thinking` parameter).
-    if !req.no_thinking {
+    // `summarized` is the display that returns the reasoning as text for the user to read.
+    if !req.no_thinking && caps.adaptive_thinking {
         body.insert("thinking".into(), json!({
             "type": "adaptive",
             "display": "summarized"
         }));
     }
 
-    // Output effort (Anthropic `output_config.effort`: low|medium|high|xhigh|max).
-    // This is the primary quality/cost lever on Opus 4.8 and is paired with
-    // adaptive thinking. Skipped when empty or when thinking is disabled for an
-    // Anthropic-compatible proxy that may not understand `output_config`.
-    if !req.no_thinking && !req.effort.is_empty() {
-        body.insert("output_config".into(), json!({ "effort": req.effort }));
+    // Output effort (Anthropic `output_config.effort`: low|medium|high|xhigh|max). It is always
+    // sent to a Claude model that takes it. A proxy that was told to skip `thinking` gets neither.
+    let effort = if req.effort.is_empty() && caps.claude { DEFAULT_EFFORT } else { req.effort };
+    if caps.effort && (caps.claude || !req.no_thinking) && !effort.is_empty() {
+        body.insert("output_config".into(), json!({ "effort": effort }));
     }
 
     // System prompt with cache control.
@@ -176,28 +226,44 @@ fn build_request_body(req: &TurnRequest, model: &str) -> Value {
     }
     body.insert("tools".into(), json!(tools));
 
-    // Messages: convert internal transcript to Anthropic format. The API requires strict
-    // user/assistant alternation, so any consecutive messages that both serialize to the
-    // "user" role — plain user turns, tool_result turns, or a mix — are merged into a single
-    // user message carrying multiple content blocks. This covers tool results as well as
-    // synopsis and working-note messages, none of which may appear as separate user turns.
-    let messages: Vec<Value> = {
-        let mut merged: Vec<Value> = Vec::new();
-        for msg in req.messages.iter().filter(|m| m.role != "system") {
-            let anthropic_msg = message_to_anthropic(msg);
-            if anthropic_msg["role"] == "user"
-                && let Some(last) = merged.last_mut()
-                && last["role"] == "user"
-                && let (Some(last_content), Some(new_content)) =
-                    (last["content"].as_array_mut(), anthropic_msg["content"].as_array())
-            {
-                last_content.extend(new_content.iter().cloned());
-                continue;
-            }
-            merged.push(anthropic_msg);
+    // Messages: convert internal transcript to Anthropic format. The results of one round of tool
+    // calls go into one user message. To a Claude model every other message goes as it is (the API
+    // combines neighbouring user turns itself), so a message that was sent once never gains a
+    // block later. Other endpoints may insist on alternating roles, so for them all neighbouring
+    // user messages are merged.
+    let mut messages: Vec<Value> = Vec::new();
+    let mut last_role = "";
+    for msg in req.messages.iter().filter(|m| m.role != "system") {
+        let anthropic_msg = message_to_anthropic(msg);
+        let joins = if caps.claude {
+            msg.role == "tool_result" && last_role == "tool_result"
+        } else {
+            anthropic_msg["role"] == "user"
+                && messages.last().is_some_and(|last| last["role"] == "user")
+        };
+        last_role = &msg.role;
+        if joins
+            && let Some(last) = messages.last_mut()
+            && let (Some(last_content), Some(new_content)) =
+                (last["content"].as_array_mut(), anthropic_msg["content"].as_array())
+        {
+            last_content.extend(new_content.iter().cloned());
+            continue;
         }
-        merged
-    };
+        messages.push(anthropic_msg);
+    }
+    // A cache breakpoint on the newest block lets the next request read the conversation so far.
+    // Moving a `cache_control` marker does not count as an edit of the history.
+    if caps.claude
+        && let Some(block) = messages
+            .last_mut()
+            .filter(|m| m["role"] == "user")
+            .and_then(|m| m["content"].as_array_mut())
+            .and_then(|blocks| blocks.last_mut())
+            .and_then(Value::as_object_mut)
+    {
+        block.insert("cache_control".into(), json!({ "type": "ephemeral" }));
+    }
     body.insert("messages".into(), json!(messages));
 
     Value::Object(body)
@@ -277,7 +343,8 @@ fn message_to_anthropic(msg: &Message) -> Value {
 
 /// SSE event types from the Anthropic Messages API.
 enum SseEvent {
-    MessageStart,
+    MessageStart(Value),
+    Error(String),
     ContentBlockStart { index: usize, block: Value },
     ContentBlockDelta { index: usize, delta: Value },
     ContentBlockStop { index: usize },
@@ -297,7 +364,8 @@ fn parse_sse_line(line: &str) -> Option<SseEvent> {
         }
         let json: Value = serde_json::from_str(data).ok()?;
         match json["type"].as_str()? {
-            "message_start" => Some(SseEvent::MessageStart),
+            "message_start" => Some(SseEvent::MessageStart(json["message"]["usage"].clone())),
+            "error" => Some(SseEvent::Error(json["error"].to_string())),
             "content_block_start" => {
                 let index = json["index"].as_u64().unwrap_or(0) as usize;
                 let block = json["content_block"].clone();
@@ -319,6 +387,25 @@ fn parse_sse_line(line: &str) -> Option<SseEvent> {
         }
     } else {
         None
+    }
+}
+
+/// Token counts, which arrive in `message_start` and again, complete, in `message_delta`.
+#[derive(Default)]
+struct Counts {
+    input: u32,
+    output: u32,
+    cache_read: Option<u32>,
+    cache_creation: u32,
+}
+
+impl Counts {
+    fn update(&mut self, usage: &Value) {
+        let get = |key: &str| usage.get(key).and_then(Value::as_u64).map(|v| v as u32);
+        self.input = get("input_tokens").unwrap_or(self.input);
+        self.output = get("output_tokens").unwrap_or(self.output);
+        self.cache_read = get("cache_read_input_tokens").or(self.cache_read);
+        self.cache_creation = get("cache_creation_input_tokens").unwrap_or(self.cache_creation);
     }
 }
 
@@ -346,8 +433,9 @@ fn parse_sse_stream<R: Read>(
     }
 
     let mut blocks: Vec<AccumBlock> = Vec::new();
-    let mut stop_reason = String::from("end_turn");
+    let mut stop_reason = String::from(INCOMPLETE_STREAM);
     let mut usage = None;
+    let mut counts = Counts::default();
 
     loop {
         // Cooperative cancellation: bail before the next (blocking) read so the
@@ -435,7 +523,10 @@ fn parse_sse_stream<R: Read>(
                         if let AccumBlock::Thinking { text, .. } = &mut blocks[index] {
                             text.push_str(thinking);
                         }
-                        sink.emit(AgentEvent::ThinkingDelta(thinking.to_string()));
+                        // Empty deltas only keep the connection open while the model thinks.
+                        if !thinking.is_empty() {
+                            sink.emit(AgentEvent::ThinkingDelta(thinking.to_string()));
+                        }
                     }
                     Some("signature_delta") => {
                         // The signature is delivered as a delta and is required to
@@ -475,24 +566,24 @@ fn parse_sse_stream<R: Read>(
                     stop_reason = reason.to_string();
                     sink.emit(AgentEvent::StopReason(stop_reason.clone()));
                 }
-                let usage_obj = delta.get("usage");
-                if let Some(u) = usage_obj {
-                    let input_tokens = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
-                    let output_tokens = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
-                    let cache_read = u.get("cache_read_input_tokens").and_then(Value::as_u64).map(|v| v as u32);
-                    usage = Some((input_tokens, output_tokens));
+                if let Some(u) = delta.get("usage") {
+                    counts.update(u);
+                    // Tokens written to the cache are input like any other. The three input
+                    // counts of the API do not overlap.
+                    let input_tokens = counts.input.saturating_add(counts.cache_creation);
+                    let output_tokens = counts.output;
+                    usage = Some((input_tokens.saturating_add(counts.cache_read.unwrap_or(0)), output_tokens));
                     sink.emit(AgentEvent::Usage {
                         input_tokens,
                         output_tokens,
-                        cache_read_tokens: cache_read,
+                        cache_read_tokens: counts.cache_read,
                     });
                 }
             }
 
-            SseEvent::MessageStart => {
-                // The message_start event carries the full message shape, but we process it
-                // incrementally via content_block_start/delta/stop events.
-            }
+            SseEvent::MessageStart(u) => counts.update(&u),
+
+            SseEvent::Error(error) => return Err(ProviderError::Stream(error)),
 
             SseEvent::MessageStop => {
                 break;
@@ -504,8 +595,8 @@ fn parse_sse_stream<R: Read>(
         }
     }
 
-    // Convert accumulated blocks to TurnResult.
-    let content_blocks: Vec<ContentBlock> = blocks.into_iter().map(|b| match b {
+    // Convert accumulated blocks to TurnResult. The API does not accept an empty text block back.
+    let content_blocks: Vec<ContentBlock> = blocks.into_iter().filter(|b| !matches!(b, AccumBlock::Text(t) if t.is_empty())).map(|b| match b {
         AccumBlock::Text(t) => ContentBlock::Text(t),
         AccumBlock::Thinking { text, signature } => ContentBlock::Thinking { text, signature },
         AccumBlock::RedactedThinking { data } => ContentBlock::RedactedThinking { data },
@@ -610,7 +701,7 @@ mod tests {
         effort: &'a str,
         cancel: &'a AtomicBool,
     ) -> TurnRequest<'a> {
-        TurnRequest { system, tools, messages, max_tokens: 16000, no_thinking, effort, cancel }
+        TurnRequest { system, tools, messages, max_tokens: 16000, no_thinking, effort, model: None, cancel }
     }
 
     #[test]
@@ -627,7 +718,7 @@ mod tests {
         );
 
         assert_eq!(body["model"], "claude-opus-4-8");
-        assert_eq!(body["max_tokens"], 16000);
+        assert_eq!(body["max_tokens"], 64_000);
         assert_eq!(body["stream"], true);
         assert_eq!(body["thinking"]["type"], "adaptive");
         assert_eq!(body["thinking"]["display"], "summarized");
@@ -655,13 +746,60 @@ mod tests {
     }
 
     #[test]
-    fn empty_effort_omits_output_config() {
+    fn empty_effort_is_sent_as_medium() {
         let cancel = AtomicBool::new(false);
         let msgs = vec![Message::user("hello")];
-        let body = build_request_body(&req("SYS", &[], &msgs, false, "", &cancel), "claude-opus-4-8");
-        assert!(body.get("output_config").is_none());
-        // thinking is still present when not disabled.
+        let body = build_request_body(&req("SYS", &[], &msgs, false, "", &cancel), "claude-opus-5-6");
+        assert_eq!(body["output_config"]["effort"], "medium");
         assert_eq!(body["thinking"]["type"], "adaptive");
+    }
+
+    #[test]
+    fn request_body_follows_the_model() {
+        let cancel = AtomicBool::new(false);
+        let msgs = vec![Message::user("hello")];
+        let mut request = req("SYS", &[], &msgs, false, "medium", &cancel);
+        request.max_tokens = 8192;
+        for (model, thinking, effort, max_tokens) in [
+            ("claude-opus-5-6", true, true, 128_000),
+            ("claude-sonnet-5-6", true, true, 128_000),
+            ("claude-opus-5-5", true, true, 64_000),
+            ("claude-opus-4-8", true, true, 64_000),
+            ("us.anthropic.claude-opus-5-6", true, true, 128_000),
+            ("claude-opus-4-5", false, true, 64_000),
+            ("claude-haiku-4-5", false, false, 64_000),
+            ("claude-sonnet-4-5-20250929", false, false, 64_000),
+            ("claude-opus-4-1-20250805", false, false, 32_000),
+            ("deepseek-chat", true, true, 8192),
+        ] {
+            let body = build_request_body(&request, model);
+            assert_eq!(body["model"], model);
+            assert_eq!(body.get("thinking").is_some(), thinking, "{model}");
+            assert_eq!(body.get("output_config").is_some(), effort, "{model}");
+            assert_eq!(body["max_tokens"], max_tokens, "{model}");
+            // Nothing that current models reject is ever sent.
+            for field in ["temperature", "top_p", "top_k", "tool_choice"] {
+                assert!(body.get(field).is_none(), "{model} {field}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_claude_model_keeps_effort_without_the_thinking_field() {
+        let cancel = AtomicBool::new(false);
+        let msgs = vec![Message::user("hello")];
+        let body = build_request_body(&req("SYS", &[], &msgs, true, "low", &cancel), "claude-opus-5-6");
+        assert!(body.get("thinking").is_none());
+        assert_eq!(body["output_config"]["effort"], "low");
+    }
+
+    #[test]
+    fn a_turn_can_name_its_own_model() {
+        let cancel = AtomicBool::new(false);
+        let msgs = vec![Message::user("hello")];
+        let mut request = req("SYS", &[], &msgs, false, "medium", &cancel);
+        request.model = Some("claude-sonnet-5-6");
+        assert_eq!(build_request_body(&request, "claude-opus-5-6")["model"], "claude-sonnet-5-6");
     }
 
     #[test]
@@ -695,32 +833,33 @@ mod tests {
     }
 
     #[test]
-    fn consecutive_user_messages_merge_into_one_turn() {
-        // A working note injected after a tool_result must not produce two consecutive
-        // user turns on the wire — the API requires strict role alternation. Both merge
-        // into a single user message with a tool_result block followed by a text block.
+    fn tool_results_share_a_message_and_later_text_stays_apart() {
         let cancel = AtomicBool::new(false);
+        let call = |id: &str| ContentBlock::ToolUse { id: id.into(), name: "atom_query".into(), input: json!({}) };
         let msgs = vec![
             Message::user("analyze"),
-            Message::assistant(vec![ContentBlock::ToolUse {
-                id: "tu_1".into(), name: "atom_query".into(), input: json!({"kind": "files"}),
-            }]),
-            Message::tool_result("tu_1", "{\"total\":2}", false),
-            Message::user("## Process Note\n**Confirmed:**\n  - SQLi in search"),
+            Message::assistant(vec![call("tu_1"), call("tu_2")]),
+            Message::tool_result("tu_1", "a", false),
+            Message::tool_result("tu_2", "b", false),
+            Message::user("## Process Note\n  - SQLi in search"),
         ];
-        let body = build_request_body(&req("SYS", &[], &msgs, false, "high", &cancel), "claude-opus-4-8");
+        let body = build_request_body(&req("SYS", &[], &msgs, false, "high", &cancel), "claude-opus-5-6");
         let messages = body["messages"].as_array().unwrap();
-        // user(analyze), assistant(tool_use), user(tool_result + note) = 3 turns, not 4.
-        assert_eq!(messages.len(), 3, "consecutive user turns must be merged");
-        assert_eq!(messages[2]["role"], "user");
-        let content = messages[2]["content"].as_array().unwrap();
-        assert_eq!(content[0]["type"], "tool_result");
-        assert_eq!(content[1]["type"], "text");
-        assert!(content[1]["text"].as_str().unwrap().contains("Process Note"));
-        // No two consecutive turns share a role.
-        for w in messages.windows(2) {
-            assert_ne!(w[0]["role"], w[1]["role"], "roles must alternate");
-        }
+        assert_eq!(messages.len(), 4);
+        let results = messages[2]["content"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+        assert!(results.iter().all(|b| b["type"] == "tool_result"), "{results:?}");
+        assert_eq!(messages[3]["content"][0]["type"], "text");
+        // One breakpoint in the messages, on the newest block.
+        assert_eq!(messages[3]["content"][0]["cache_control"]["type"], "ephemeral");
+        assert!(results.iter().all(|b| b.get("cache_control").is_none()));
+
+        // An endpoint that is not Claude's gets alternating roles.
+        let body = build_request_body(&req("SYS", &[], &msgs, false, "high", &cancel), "deepseek-chat");
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[2]["content"].as_array().unwrap().len(), 3);
+        assert!(messages[2]["content"][2].get("cache_control").is_none());
     }
 
     #[test]
@@ -779,6 +918,34 @@ mod tests {
         let mut sink = TestSink::new();
         let err = parse_sse_stream(stream.as_bytes(), &mut sink, &cancel).unwrap_err();
         assert!(matches!(err, ProviderError::Stream(ref m) if m == "cancelled"));
+    }
+
+    #[test]
+    fn sse_stream_counts_cached_input_once() {
+        let stream = concat!(
+            "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5,\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":1000,\"output_tokens\":1}}}\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":7}}\n",
+            "data: {\"type\":\"message_stop\"}\n",
+        );
+        let mut sink = TestSink::new();
+        let result = parse_sse_stream(stream.as_bytes(), &mut sink, &AtomicBool::new(false)).unwrap();
+        assert_eq!(result.usage, Some((1105, 7)));
+        assert!(sink.events.iter().any(|e| matches!(
+            e,
+            AgentEvent::Usage { input_tokens: 105, output_tokens: 7, cache_read_tokens: Some(1000) }
+        )));
+    }
+
+    #[test]
+    fn sse_stream_that_breaks_off_is_not_a_finished_turn() {
+        let cancel = AtomicBool::new(false);
+        let stream = "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n";
+        let result = parse_sse_stream(stream.as_bytes(), &mut TestSink::new(), &cancel).unwrap();
+        assert_eq!(result.stop_reason, INCOMPLETE_STREAM);
+
+        let stream = "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n";
+        let error = parse_sse_stream(stream.as_bytes(), &mut TestSink::new(), &cancel).unwrap_err();
+        assert!(error.to_string().contains("Overloaded"), "{error}");
     }
 
     #[test]
