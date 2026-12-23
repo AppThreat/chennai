@@ -263,7 +263,7 @@ See `fixtures-holdout/README.md` for the contamination guard policy.
 bench/
 ├── Cargo.toml
 ├── README.md              # This file
-├── BASELINE.md            # Placeholder for funded run results
+├── BASELINE.md            # Results of runs with a real model
 ├── src/
 │   ├── main.rs            # CLI: run, score and replay
 │   ├── run.rs             # Running chennai on the corpus

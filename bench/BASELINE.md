@@ -1,14 +1,58 @@
-# Benchmark Baseline
+# Benchmark baseline
 
-This file documents baseline benchmark results from funded/compute-budgeted runs.
-Update after each formal evaluation cycle.
+Results of runs with a real model. Each entry names the commit, the model and the cases, because numbers
+from different cases or models cannot be compared. To add one, run `chennai-bench run` and
+`chennai-bench score`, and copy the tables of `rollup.md`.
 
-> **Placeholder** — no funded runs have been performed yet.
-> To populate: run `chennai-bench run` followed by `chennai-bench score`,
-> then paste the resulting `rollup.md` contents here with a timestamp header.
+| Date | Commit | Model | Mode | Cases | Precision | Recall |
+|------|--------|-------|------|-------|-----------|--------|
+| 2026-12-23 | `021638c` | GLM-5.3-Flash, effort low | audit | 3 pairs, 1 repetition | 30.0% | 100.0% (3 of 3) |
 
-## Evaluation History
+## 2026-12-23: three pairs on an inexpensive model
 
-| Date | Commit | Model | Modes | Cases | Precision | Recall |
-|------|--------|-------|-------|-------|-----------|--------|
-| —    | —      | —     | —     | —     | —      | —       |
+The cases were `cmdi-rust`, `sqli-kotlin` and `password-hash-python` with their repaired copies, each with
+a budget of 120,000 tokens. The analyzers were rusi 4.7.0, kosi 4.4.0 with JDK 25, and an unreleased atom
+at `c3baaf2`. The run is too small to say how good chennai is: one repetition shows no variation, and
+stages were cut off by the budget. It shows that the whole path works in three languages, and where the
+noise comes from.
+
+Six of the seven false positives are about something other than the planted weakness: missing
+authentication, no limit on login attempts, and a login that answers faster for unknown names. The samples
+do have these properties, but the ground truth does not list them. The seventh is a regression:
+the repaired Rust case still passes the file name to the command as an argument, and it was reported as
+argument injection.
+
+chennai version: 2.0.0
+
+| Severity | TP | FP | Regression FP | Precision |
+|---|---|---|---|---|
+| Critical | 1 | 0 | 0 | 100.0% |
+| High | 2 | 1 | 0 | 66.7% |
+| Medium | 0 | 4 | 1 | 0.0% |
+| Low | 0 | 1 | 0 | 0.0% |
+| Info | 0 | 0 | 0 | n/a |
+
+Severity agreement: 66.7% (2 of 3 matched; 1 over, 0 under).
+Not asserted, by proof state: proven 0, refuted 0, mismatch 2, error 2, not_assessed 1, unrecorded 0.
+Tokens: 357065 input, 276326 output, 791744 cache read. Confirmed findings: 3. Cost: n/a.
+Precision over repetitions: mean 30.0%, min 30.0%, max 30.0%.
+Recall over repetitions: mean 100.0%, min 100.0%, max 100.0%.
+
+| Rep | Runs scored | Precision | Recall |
+|---|---|---|---|
+| 1 | 6/6 | 30.0% | 100.0% |
+
+| Ground truth | Found |
+|---|---|
+| cmdi-rust GT-001 | 1 of 1 |
+| password-hash-python GT-001 | 1 of 1 |
+| sqli-kotlin GT-001 | 1 of 1 |
+
+| Case | Rep | Status | TP | FP | Regression FP | Duplicates | Precision | Recall |
+|---|---|---|---|---|---|---|---|---|
+| cmdi-rust | 1 | scored | 1 | 0 | 0 | 0 | 100.0% | 100.0% |
+| cmdi-rust-fixed | 1 | scored | 0 | 0 | 1 | 0 | 0.0% | n/a |
+| password-hash-python | 1 | scored | 1 | 2 | 0 | 0 | 33.3% | 100.0% |
+| password-hash-python-fixed | 1 | scored | 0 | 2 | 0 | 0 | 0.0% | n/a |
+| sqli-kotlin | 1 | scored | 1 | 1 | 0 | 0 | 50.0% | 100.0% |
+| sqli-kotlin-fixed | 1 | scored | 0 | 1 | 0 | 0 | 0.0% | n/a |
