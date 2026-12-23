@@ -403,7 +403,16 @@ jobs:
         shell: pwsh
         run: |
           cd engine
-          sbt --server -batch testFull
+          # On Windows the forked test JVM can exit before it has reported all suites
+          # (https://github.com/sbt/sbt/issues/10215). Only that error is retried.
+          $crash = 'Forked test process exited with code 0 before the test run completed'
+          foreach ($attempt in 1..3) {
+            sbt --server -batch testFull | Tee-Object -FilePath sbt-test.log
+            $code = $LASTEXITCODE
+            if ($code -eq 0 -or -not (Select-String -Path sbt-test.log -SimpleMatch $crash -Quiet)) { break }
+            Write-Host "::warning::sbt lost the forked test process in attempt $attempt"
+          }
+          exit $code
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Run Rust tests
