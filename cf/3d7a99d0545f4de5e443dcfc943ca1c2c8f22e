@@ -1,0 +1,30 @@
+README.md
+  s_99149a04ea4a5d::t_8425969e372f7f 254
+tui/src/agent/submit.rs
+  s_99149a04ea4a5d::t_8425969e372f7f 430,432-434
+tui/src/agent/fingerprint.rs
+  s_99149a04ea4a5d::t_8425969e372f7f 12-14,42
+docs/schema/chennai.audit.v2.schema.json
+  s_99149a04ea4a5d::t_8425969e372f7f 201-238,416,418
+tui/src/agent/report.rs
+  s_99149a04ea4a5d::t_8425969e372f7f 161,214
+tui/src/agent/finding.rs
+  s_99149a04ea4a5d::t_8425969e372f7f 67,69,80-88,99-110,162,185-195,384-386,388,396-400,923-924,928-945
+  s_99149a04ea4a5d::t_394a7f1113ec30 946-947
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cf3d7a99d0545f4de5e443dcfc943ca1c2c8f22e",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
