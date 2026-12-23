@@ -132,6 +132,31 @@ chennai setup
 
 This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.10 @appthreat/atom-parsetools`.
 
+### `analyze`
+
+Makes the analysis of a project without a model: the atom or the report of its analyzer, the SBOM, and what the BOM rules say about it. An analysis that exists is kept.
+
+```bash
+chennai analyze ./app
+```
+
+### `mcp`
+
+Serves the analysis to another agent over the Model Context Protocol on stdio. That agent's own model does the thinking, so chennai needs no API key, and `report_finding` runs the same check as in an audit.
+
+```bash
+chennai mcp --allow-dir ~/work
+```
+
+The server opens projects below the working directory, or below each `--allow-dir`, and only reads. `--allow-analysis` lets the client start analyzers, which write into the project. `--allow-eval` lets it evaluate free expressions. Those can run any code on the machine, so leave it off for projects you do not trust.
+
+The [plugin](agent-plugin/README.md) for Claude Code and other coding agents brings this server together with skills for audits, proofs, reviews, cryptography, hosts and binaries:
+
+```bash
+claude plugin marketplace add AppThreat/chennai
+claude plugin install chennai@chennai-plugins
+```
+
 ### `dump-system-prompt`
 
 Build and print the full system prompt that would be sent to the LLM agent as a markdown document. This command detects the project language and generates the appropriate prompt (for an atom, or for the analyzer of that language). Optionally write it to a file with `-o`:
@@ -347,6 +372,33 @@ A data flow proves injection-like weaknesses only. A missing authentication chec
 that sits on a proven path is still reported as not assessed by the analyzer. Ctrl-C stops the audit in
 order: the reports are written for what was done, and `--resume` goes on from there.
 
+#### Evidence from BOMs
+
+An audit also uses what BOM tools record about the project. With [cdxgen](#software-bill-of-materials)
+installed it makes an SBOM with the cryptography of the project and a list of its AI models, services
+and agent files, and runs the rules of `cdx-audit` on them. This makes no network requests for rules
+and starts no package manager. `--evidence PATH` uses saved BOMs or a dep-scan scan directory instead,
+and can be repeated.
+
+A record is a lead and not a finding. The role that gets it reads the code first, and the finding cites
+the record id (`E-...`). Three roles join the pipeline when there is something for them to look at:
+`crypto` for rules about cryptography that matched, `services-ai` for AI components, and `host` for
+records of a host or an image. `supply-chain` works from the leads and does not report vulnerabilities
+from the model's memory; when the package rules ran and none matched, it is skipped at no cost.
+
+The move to post-quantum cryptography has its own section in the reports, and is `post_quantum` in the
+JSON document. Its items are not vulnerabilities and have no severity. The class, the replacement and
+the next step come from cdxgen and dep-scan. Key fingerprints, serial numbers and key material are
+removed when a BOM is read.
+
+A saved BOM can be audited without a project, for example one of a host (`obom`), of hardware (`hbom`)
+or of an image. Chennai reads the file and collects nothing from a live system.
+
+```bash
+chennai audit ./app --evidence ./depscan-reports
+chennai audit ./obom.cdx.json
+```
+
 - `--pipeline recon,sink-hunter,reporter` overrides the default sequence (names must be discovered
   roles; `reporter` should stay last or you get a warning).
 - `--skip-missing-roles` drops unknown role names with a warning instead of erroring.
@@ -455,7 +507,7 @@ chennai ./app --ask "Audit for SQL injection" --json > result.json
 Its main keys are `mode` (`audit`, `orchestrate` or `single`), `analyzers`, `findings` (a flat
 list, each with `asserted`, `fingerprint` and a `proof` carrying `state`, `reason` and the
 `witness` path, and where they ran a `review`, `reproduction` and `rating`), `groups` (findings with
-one cause), `coverage`, `totals` (with a count per proof state), `stages` and `profile`. Read `asserted`
+one cause), `coverage`, `evidence` and `post_quantum` (see [above](#evidence-from-boms)), `totals` (with a count per proof state), `stages` and `profile`. Read `asserted`
 to decide which findings to act on.
 
 `--schema v1` prints the previous `chennai.audit.v1` shape, where `proof.verified` and
@@ -487,6 +539,7 @@ to decide which findings to act on.
 | `--effort STR`         | medium                | Reasoning effort (low, medium, high, xhigh, max; not every model accepts each) |
 | `--resume`             | false                 | Resume interrupted audit: skip completed stages, restore findings     |
 | `--include-low-value`  | false                 | Include findings that are not asserted in report.md                 |
+| `--evidence PATH`      | --                    | Saved BOMs or a dep-scan scan directory for `audit` (repeatable)     |
 | `--export LIST`        | --                    | Also write `sarif`, `vdr` or `advisory` files                       |
 | `--min-severity STR`   | --                    | Leave lower severities out of the Markdown reports and exports      |
 
@@ -508,6 +561,7 @@ a security question; chennai then says so instead of reporting an empty result.
 - `CHENNAI_TURN_BUDGET`: Advisory total turn budget. Same as `--turn-budget`.
 - `CHENNAI_TOKEN_BUDGET`: Total token budget. Same as `--token-budget`.
 - `CDXGEN_CMD`: Path to the cdxgen binary.
+- `CDX_AUDIT_CMD`: Path to the cdx-audit binary, which comes with cdxgen.
 - `ATOM_CMD`: Path to the atom CLI binary (e.g. `/path/to/atom/atom.sh`).
 - `RUSI_CMD`, `GOLEM_CMD`, `KOSI_CMD`, `DOSAI_CMD`, `BLINT_CMD`: Path to the binary of that analyzer. Overrides PATH lookup. `KOSI_CMD` may also name a jar.
 - `CHENNAI_DEBUG`: Set to any value to enable resolver diagnostics.
@@ -668,11 +722,11 @@ Free text input (without a slash) is also routed to the agent for ad hoc questio
 
 The agent's available tools depend on the analysis mode. These are the same tools a human can run with `:tool` (see below).
 
-**Atom mode (19 tools):** atom_traversal_docs, atom_summary, atom_query, atom_dsl_eval, atom_flows, atom_flows_through, atom_callsites, atom_callgraph, atom_controlflow, atom_reaches, atom_detail, atom_algorithms, project_memory, bom_query, ripgrep, read_file, git_diff, git_log, git_show.
+**Atom mode (20 tools):** atom_traversal_docs, atom_summary, atom_query, atom_dsl_eval, atom_flows, atom_flows_through, atom_callsites, atom_callgraph, atom_controlflow, atom_reaches, atom_detail, atom_algorithms, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
 
-**Rust/rusi mode (14 tools):** rusi_endpoints, rusi_summary, rusi_query, rusi_callgraph, rusi_flows, rusi_detail, rusi_crypto, project_memory, bom_query, ripgrep, read_file, git_diff, git_log, git_show.
+**Rust/rusi mode (15 tools):** rusi_endpoints, rusi_summary, rusi_query, rusi_callgraph, rusi_flows, rusi_detail, rusi_crypto, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
 
-**Go/golem mode:** golem*summary, golem_query, golem_callgraph, golem_flows, golem_sources, golem_sinks, golem_endpoints, golem_crypto, golem_detail, plus the shared tools (project_memory, bom_query, ripgrep, read_file, git*\*).
+**Go/golem mode:** golem*summary, golem_query, golem_callgraph, golem_flows, golem_sources, golem_sinks, golem_endpoints, golem_crypto, golem_detail, plus the shared tools (project_memory, bom_query, evidence_query, ripgrep, read_file, git*\*).
 
 **Kotlin/kosi mode:** kosi_summary, kosi_query, kosi_callgraph, kosi_flows, kosi_sources, kosi_sinks, kosi_endpoints, kosi_crypto, kosi_detail, plus the shared tools.
 
@@ -680,7 +734,7 @@ The agent's available tools depend on the analysis mode. These are the same tool
 
 **Binary/APK/IPA (blint):** blint_summary, blint_symbols, blint_strings, blint_capabilities, blint_behaviours, blint_findings, blint_components, blint_callgraph, blint_disassembly, plus the shared tools. When an atom is also present, blint tools are offered alongside the atom toolset.
 
-**Agent-only mode (for any target without structured analysis):** project_memory, bom_query, ripgrep, read_file, git_diff, git_log, git_show.
+**Agent-only mode (for any target without structured analysis):** project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
 
 The agent uses the streaming API of the configured provider and renders thinking blocks, text deltas, and tool calls in real time. Tool results are truncated to 48 KiB to stay within model token limits. When the agent produces flow results they are automatically installed into the flow view for interactive exploration.
 

@@ -1,0 +1,29 @@
+{
+  "name": "chennai-plugins",
+  "description": "AppThreat chennai plugin for Claude Code",
+  "owner": {
+    "name": "Team AppThreat",
+    "email": "cloud@appthreat.com",
+    "url": "https://github.com/AppThreat"
+  },
+  "plugins": [
+    {
+      "name": "chennai",
+      "source": "./agent-plugin",
+      "category": "security",
+      "description": "Chennai for coding agents: explore how a program works, hunt for security weaknesses, and have every claim checked by an analyzer before it is reported.",
+      "homepage": "https://github.com/AppThreat/chennai",
+      "repository": "https://github.com/AppThreat/chennai",
+      "keywords": [
+        "chennai",
+        "appthreat",
+        "security",
+        "code-analysis",
+        "data-flow",
+        "sast",
+        "audit",
+        "cbom"
+      ]
+    }
+  ]
+}

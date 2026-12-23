@@ -5,6 +5,7 @@
 //! it is written as is: prose goes through [`inline`], code through [`code_span`] or [`fence`], so
 //! it cannot start a heading, a link, an image or HTML, and cannot leave a code span or fence.
 
+use crate::evidence::TransitionItem;
 use super::coverage::Coverage;
 use super::cwe::cwe_family;
 use super::finding::{Finding, Location};
@@ -37,6 +38,7 @@ pub fn short(report: &Report, view: &View) -> String {
     for line in hidden_lines(&selection, view) {
         out.push_str(&format!("_{line} See report.detailed.md and report.json._\n\n"));
     }
+    transition_section(&mut out, report.post_quantum.as_deref(), 10);
     coverage_section(&mut out, &report.coverage, 10);
     out
 }
@@ -71,6 +73,7 @@ pub fn detailed(report: &Report, view: &View) -> String {
     for line in hidden_lines(&selection, view) {
         out.push_str(&format!("_{line} See report.json._\n\n"));
     }
+    transition_section(&mut out, report.post_quantum.as_deref(), usize::MAX);
     coverage_section(&mut out, &report.coverage, usize::MAX);
     out
 }
@@ -423,6 +426,45 @@ fn detailed_finding(out: &mut String, report: &Report, f: &Finding, level: usize
 }
 
 /// The coverage section, with at most `entries` entry points named.
+/// The post-quantum section: what has to move, in the order to move it. These are not findings.
+fn transition_section(out: &mut String, items: Option<&[TransitionItem]>, limit: usize) {
+    let Some(items) = items.filter(|i| !i.is_empty()) else { return };
+    out.push_str(
+        "## Post-quantum transition\n\nThese items are not vulnerabilities and have no severity. \
+         NIST IR 8547 deprecates quantum-vulnerable public-key algorithms after 2030 and disallows \
+         them after 2035. Key establishment comes first, because recorded traffic can be decrypted \
+         later.\n\n",
+    );
+    for item in items.iter().take(limit) {
+        let group = match item.group.as_str() {
+            "key_establishment" => "Key establishment",
+            "signature" => "Signatures and certificates",
+            _ => "Other",
+        };
+        out.push_str(&format!("- **{group}:** {}", code_span(&item.name)));
+        let places: Vec<String> =
+            item.places.iter().take(3).map(|p| code_span(&place(&p.file, p.line))).collect();
+        if !places.is_empty() {
+            out.push_str(&format!(" at {}", places.join(", ")));
+        }
+        if let Some(replacement) = &item.replacement {
+            out.push_str(&format!(", to be replaced by {}", inline(replacement)));
+        }
+        if let Some(status) = &item.cnsa_status {
+            out.push_str(&format!(" (CNSA 2.0: {})", inline(status)));
+        }
+        out.push('.');
+        if let Some(step) = &item.step {
+            out.push_str(&format!(" {}", inline(step)));
+        }
+        out.push('\n');
+    }
+    if items.len() > limit {
+        out.push_str(&format!("\n{} more are in report.json.\n", items.len() - limit));
+    }
+    out.push('\n');
+}
+
 fn coverage_section(out: &mut String, coverage: &Coverage, entries: usize) {
     out.push_str("## Coverage\n\n");
     out.push_str(if coverage.complete {

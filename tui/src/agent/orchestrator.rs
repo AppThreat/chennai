@@ -367,6 +367,7 @@ fn orchestrator_tool_definitions(ctx: &AgentCtx) -> Vec<Value> {
         "atom_summary",
         "atom_query",
         "bom_query",
+        "evidence_query",
         "project_memory",
         "process_note",
         "ripgrep",

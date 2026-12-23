@@ -2,9 +2,11 @@
 
 use super::finding::{self, CachedPaths, Finding};
 use super::markdown::{brief_path, step_position};
-use super::proof::{bind, Analyzer, Claim, FlowPath, FlowStep, Proof, ProofKind, ProofState};
+use super::cwe::cwe_family;
+use super::proof::{bind, same_file, shown_by_data_flow, Analyzer, Claim, FlowPath, FlowStep, Proof, ProofKind, ProofState};
 use super::{ToolEnv, ToolExecResult};
 use crate::engine::{Engine, EngineError};
+use crate::evidence;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -46,7 +48,14 @@ pub fn report_finding(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
     };
 
     let claim = Claim { source: &source, sink: &sink };
-    let (proof, returned) = check(env, claim, given("proof_expr"), given("proof_ref"));
+    let record = given("proof_ref").filter(|r| r.starts_with(evidence::ID_PREFIX));
+    let (proof, returned) = match record {
+        Some(id) => match prove_record(&env.evidence(), claim, id, given("cwe")) {
+            Ok(proof) => (proof, Vec::new()),
+            Err(e) => return reply(e, true),
+        },
+        None => check(env, claim, given("proof_expr"), given("proof_ref")),
+    };
     let proof = proof.limit_to(given("cwe"));
     let state = proof.state;
 
@@ -172,6 +181,61 @@ fn check(
     (proof, Vec::new())
 }
 
+/// Check a claim against a record of the BOM evidence. An `Err` means that the claim is not one to
+/// record at all.
+fn prove_record(
+    evidence: &evidence::Evidence,
+    claim: Claim<'_>,
+    id: &str,
+    cwe: Option<&str>,
+) -> Result<Proof, String> {
+    let record = evidence.find(id).ok_or_else(|| format!("there is no evidence record {id}"))?;
+    if record.claim == evidence::Claim::Transition {
+        return Err(
+            "This record is about the move to post-quantum cryptography, which is not a weakness \
+             today. The report lists it in its own section, so do not report it as a finding."
+                .into(),
+        );
+    }
+    let near = |line: Option<u32>, place: Option<u32>| match (line, place) {
+        (Some(a), Some(b)) => a.abs_diff(b) <= 2,
+        // A record without a line is about the whole file.
+        (_, None) => true,
+        (None, Some(_)) => false,
+    };
+    let placed = if record.places.is_empty() {
+        // Nothing in a source tree stands for a host, so the record is the place.
+        claim.sink.file == record.id
+    } else {
+        record
+            .places
+            .iter()
+            .any(|p| same_file(&p.file, &claim.sink.file) && near(claim.sink.line, p.line))
+    };
+    // Loading an unsafe format is the weakness itself. In the other cases input has to arrive.
+    let needs_flow = cwe.is_some_and(|c| shown_by_data_flow(c) && cwe_family(c) != "deserialization");
+    let rule = record.rule.as_deref().unwrap_or("a rule");
+    let (state, reason) = if record.claim == evidence::Claim::Inventory {
+        (ProofState::NotAssessed, "the record says that this exists, not that it is a weakness".to_string())
+    } else if record.from_project {
+        (ProofState::NotAssessed, "the record is from a file of the analyzed project".to_string())
+    } else if !placed {
+        let expected = record.places.first().map_or_else(
+            || format!("give {id} as the file of the sink"),
+            |p| format!("it is about {}", super::markdown::place(&p.file, p.line)),
+        );
+        (ProofState::Mismatch, format!("the record {id} is not about the claimed sink; {expected}"))
+    } else if needs_flow {
+        (ProofState::NotAssessed, format!("{rule} matched there, but only a data flow shows that input arrives"))
+    } else {
+        (ProofState::Proven, format!("{rule} matched at the claimed place"))
+    };
+    let analyzer = record.analyzer();
+    let mut proof = Proof::without_witness(ProofKind::Evidence, state, id, reason, Some(analyzer));
+    proof.path_count = 1;
+    Ok(proof)
+}
+
 /// The engine reports the atom's own metadata version, which is not the version of atom, so no
 /// version is claimed.
 fn atom_analyzer(roots: Vec<String>) -> Analyzer {
@@ -204,6 +268,14 @@ fn prove_atom(
                 findings.lock().unwrap().proof_cache.insert(expr.to_string(), answer.clone());
             }
             let analyzer = Some(atom_analyzer(answer.roots));
+            if answer.paths.is_empty() && sink_matches_nothing(engine, expr) {
+                // A wrong name must not read as a refutation.
+                let reason = "the sink of the expression matches no code in the atom; calls are \
+                              matched by their short name";
+                let kind = ProofKind::Dataflow;
+                let proof = Proof::without_witness(kind, ProofState::Error, expr, reason, analyzer);
+                return (proof, Vec::new());
+            }
             let proof = bind(claim, &answer.paths, complete, expr, analyzer);
             (proof, answer.paths)
         }
@@ -218,6 +290,17 @@ fn prove_atom(
             (proof, Vec::new())
         }
     }
+}
+
+/// Whether the part of a data-flow expression before `reachableByFlows` selects nothing. `false` when
+/// that cannot be told.
+fn sink_matches_nothing(engine: &Arc<Mutex<Engine>>, expr: &str) -> bool {
+    let Some((sink, _)) = expr.split_once(".reachableByFlows(") else {
+        return false;
+    };
+    let args = json!({ "expr": format!("{sink}.take(1)") });
+    let reply = engine.lock().unwrap().request::<Value>("eval", args);
+    reply.is_ok_and(|data| data["rows"].as_array().is_some_and(Vec::is_empty))
 }
 
 /// The paths of a `flows` reply that started at offset 0, and whether they are all there are.
@@ -317,6 +400,7 @@ pub(crate) mod tests {
             debug_logger: None,
             findings: Some(findings),
             process_note: None,
+            run: None,
         }
     }
 
@@ -577,13 +661,14 @@ pub(crate) mod tests {
         let expr = format!(
             "atom.call.name(\"execute\").argument.reachableByFlows({tagged}.parameter, {tagged}.identifier, {tagged}.call)"
         );
-        let empty = "atom.call.name(\"subprocess.call\").argument.reachableByFlows(atom.call.name(\"get\").argument.isLiteral.code(\"none\"))";
+        let empty = "atom.call.name(\"call\").argument.reachableByFlows(atom.call.name(\"get\").argument.isLiteral.code(\"none\"))";
         let mut states = Vec::new();
         for (cwe, sink_line, expr) in [
             ("CWE-89", 12, expr.as_str()),
             ("CWE-78", 27, expr.as_str()),
             ("CWE-22", 27, empty),
             ("CWE-79", 12, "atom.nonsense"),
+            ("CWE-94", 27, "atom.call.name(\"no.such\").argument.reachableByFlows(atom.call.name(\"get\"))"),
         ] {
             let mut input = input(18, sink_line, expr);
             input["cwe"] = json!(cwe);
@@ -595,7 +680,73 @@ pub(crate) mod tests {
         println!("{}", findings.lock().unwrap().render_markdown());
         assert_eq!(
             states,
-            [ProofState::Proven, ProofState::Mismatch, ProofState::Refuted, ProofState::Error]
+            [ProofState::Proven, ProofState::Mismatch, ProofState::Refuted, ProofState::Error, ProofState::Error]
         );
+    }
+
+    /// A project with one lead at `main.go:10` and one post-quantum item.
+    fn with_evidence(from_project: bool) -> (tempfile::TempDir, Arc<Mutex<crate::agent::record::RunRecord>>) {
+        let dir = tempfile::tempdir().unwrap();
+        let bom = json!({"bomFormat": "CycloneDX", "components": [
+            {"type": "cryptographic-asset", "name": "MD5", "bom-ref": "md5",
+             "evidence": {"occurrences": [{"location": "main.go", "line": 10}]}},
+        ]});
+        let rule = |id: &str, category: &str| json!({"ruleId": id, "category": category,
+            "severity": "high", "location": {"bomRef": "md5"}});
+        let audit = json!({"tool": {"name": "cdx-audit", "version": "13.12.0"}, "results": [
+            {"status": "audited", "findings": [rule("CBS-001", "cbom-security"), rule("PQC-001", "cbom-pqc")]}]});
+        std::fs::write(dir.path().join("bom.json"), bom.to_string()).unwrap();
+        std::fs::write(dir.path().join(evidence::produce::AUDIT_FILE), audit.to_string()).unwrap();
+        let (project, reports) = if from_project { (Some(dir.path()), None) } else { (None, Some(dir.path())) };
+        let run = crate::agent::record::RunRecord {
+            evidence: Some(Arc::new(evidence::Evidence::load(project, reports, &[]))),
+            ..Default::default()
+        };
+        (dir, Arc::new(Mutex::new(run)))
+    }
+
+    #[test]
+    fn a_lead_proves_only_its_own_weakness_at_its_own_place() {
+        let state = |from_project: bool, cwe: &str, line: u32, inventory: bool| {
+            let (_dir, run) = with_evidence(from_project);
+            let wanted = if inventory { evidence::Claim::Inventory } else { evidence::Claim::Lead };
+            let id = {
+                let run = run.lock().unwrap();
+                let records = &run.evidence.as_ref().unwrap().records;
+                records.iter().find(|r| r.claim == wanted).unwrap().id.clone()
+            };
+            let findings = Arc::new(Mutex::new(FindingSet::new()));
+            let env = ToolEnv { run: Some(&run), ..env(&findings, None, None, None) };
+            let place = json!({"file": "main.go", "line": line});
+            submit(&env, &json!({"title": "t", "severity": "High", "confidence": "Confirmed",
+                "cwe": cwe, "source": place, "sink": place, "proof_ref": id}));
+            only_finding(&findings).proof.state
+        };
+        assert_eq!(state(false, "CWE-328", 10, false), ProofState::Proven);
+        assert_eq!(state(false, "CWE-328", 40, false), ProofState::Mismatch);
+        assert_eq!(state(false, "CWE-78", 10, false), ProofState::NotAssessed);
+        assert_eq!(state(false, "CWE-328", 10, true), ProofState::NotAssessed);
+        assert_eq!(state(true, "CWE-328", 10, false), ProofState::NotAssessed);
+    }
+
+    #[test]
+    fn a_post_quantum_item_is_never_recorded_as_a_finding() {
+        let (_dir, run) = with_evidence(false);
+        let ids: Vec<String> = {
+            let run = run.lock().unwrap();
+            let records = &run.evidence.as_ref().unwrap().records;
+            let of = records.iter().filter(|r| r.claim == evidence::Claim::Transition);
+            of.map(|r| r.id.clone()).chain(["E-000000000000".to_string()]).collect()
+        };
+        assert_eq!(ids.len(), 2);
+        let findings = Arc::new(Mutex::new(FindingSet::new()));
+        let env = ToolEnv { run: Some(&run), ..env(&findings, None, None, None) };
+        let place = json!({"file": "main.go", "line": 10});
+        for id in ids {
+            let input = json!({"title": "t", "severity": "High", "confidence": "Confirmed",
+                "cwe": "CWE-327", "source": place, "sink": place, "proof_ref": id});
+            assert!(report_finding(&env, "id", &input).is_error);
+        }
+        assert!(findings.lock().unwrap().findings.is_empty());
     }
 }

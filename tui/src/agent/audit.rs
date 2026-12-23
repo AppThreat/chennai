@@ -236,7 +236,18 @@ pub fn run_audit_with(
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from("."));
 
-    let pipeline_names = resolve_pipeline(&base, pipeline, skip_missing)?;
+    let evidence = ctx.tool_env().evidence();
+    let mut pipeline_names = resolve_pipeline(&base, pipeline, skip_missing)?;
+    if pipeline.is_none() {
+        // A saved BOM without a project has no code for the other roles to read.
+        if ctx.engine.is_none() && ctx.backend.is_none() && ctx.source_root.is_none() {
+            pipeline_names = vec!["supply-chain".into(), "reporter".into()];
+        }
+        let before_reporter = pipeline_names.len() - 1;
+        let roles = evidence.roles().into_iter().map(String::from);
+        pipeline_names.splice(before_reporter..before_reporter, roles);
+    }
+    let pipeline_names = pipeline_names;
 
     // On resume, load prior stage progress so completed stages are skipped. A
     // fresh run starts with EMPTY progress and overwrites the file as it goes,
@@ -309,6 +320,21 @@ pub fn run_audit_with(
             continue;
         }
 
+        if role_name == "supply-chain" && evidence.packages_are_settled() {
+            eprintln!("\n[audit] Stage 'supply-chain' has nothing to check: no package rule matched.");
+            stages.push(StageResult {
+                role: role_name.clone(),
+                summary: "The rules of the BOM tools matched nothing, so there was nothing to check."
+                    .to_string(),
+                findings_delta: 0,
+                completed: true,
+                status: StageStatus::Completed,
+                tokens: 0,
+                elapsed_secs: 0.0,
+            });
+            continue;
+        }
+
         // Snapshot the ledger and findings count before this stage so we can
         // attribute per-stage token/finding deltas.
         let ledger_before = {
@@ -326,6 +352,7 @@ pub fn run_audit_with(
         let role_def = resolve_role(&base, role_name)
             .ok_or_else(|| format!("failed to resolve role '{role_name}'"))?;
         let mut stage_objective = objective_text.to_string();
+        stage_objective.push_str(&evidence.seed(role_name).unwrap_or_default());
         if role_name == "reporter" {
             stage_objective.push_str(&recorded_findings(ctx));
         }

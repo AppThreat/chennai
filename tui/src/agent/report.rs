@@ -7,6 +7,7 @@
 //! the old shape.
 
 use super::AgentCtx;
+use crate::evidence::TransitionItem;
 use super::audit::{AuditOutcome, DEFAULT_PIPELINE, StageResult};
 use super::coverage::{self, Coverage, CoveredStage};
 use super::export::{self, RootComponent};
@@ -196,6 +197,9 @@ pub struct Report {
     pub threat_model: Option<ThreatModelInfo>,
     #[serde(default)]
     pub coverage: Coverage,
+    /// The move to post-quantum cryptography. `None` when nothing looked for cryptography.
+    #[serde(default)]
+    pub post_quantum: Option<Vec<TransitionItem>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -270,6 +274,7 @@ impl Report {
             groups: Vec::new(),
             threat_model: None,
             coverage: Coverage::default(),
+            post_quantum: None,
         }
     }
 }
@@ -289,6 +294,7 @@ pub fn render(
     let findings = ctx.findings.lock().unwrap();
     let profile = ctx.run_profile.lock().unwrap();
     let run = ctx.run.lock().unwrap();
+    let evidence = run.evidence.as_deref();
     let (pipeline, stages) = match outcome {
         Some(o) => (o.pipeline.clone(), o.stages.clone()),
         None => profile_stages(&profile),
@@ -297,7 +303,7 @@ pub fn render(
         SchemaVersion::V2 => {
             let analyzers = analyzers(&findings, loaded);
             let covered = |role: &str, status| CoveredStage { name: role.to_string(), status };
-            let coverage = coverage::assess(coverage::Run {
+            let mut coverage = coverage::assess(coverage::Run {
                 pipeline: if outcome.is_some() { &pipeline } else { &[] },
                 // The coordinator of a run without a pipeline can fail too.
                 stages: match outcome {
@@ -309,12 +315,18 @@ pub fn render(
                         .map(|s| covered(&s.label, s.status))
                         .collect(),
                 },
-                default_stages: if outcome.is_some() { DEFAULT_PIPELINE } else { &[] },
+                // The audit of a saved BOM has no code to run the other stages on.
+                default_stages: if outcome.is_some() && !(evidence.is_some() && ctx.source_root.is_none()) {
+                    DEFAULT_PIPELINE
+                } else {
+                    &[]
+                },
                 analyzers: &analyzers,
                 languages,
                 findings: &findings.findings,
                 threat_model: run.threat_model.as_ref(),
             });
+            coverage.not_assessed.extend(evidence.map(|e| e.gaps()).unwrap_or_default());
             json!({
                 "schema": "chennai.audit.v2",
                 "tool": {"name": "chennai", "version": env!("CARGO_PKG_VERSION")},
@@ -326,6 +338,8 @@ pub fn render(
                 "findings": findings.findings,
                 "groups": run.groups,
                 "threat_model": run.threat_model,
+                "evidence": evidence.map(|e| e.sources()),
+                "post_quantum": evidence.and_then(|e| e.transition()),
                 "totals": totals(&findings),
                 "stages": stages,
                 "profile": profile.to_json(),
@@ -370,6 +384,15 @@ fn loaded_analyzers(ctx: &AgentCtx) -> Vec<Analyzer> {
         let claim = Claim { source: &nowhere, sink: &nowhere };
         let answered = backend.prove(claim, None).analyzer;
         loaded.push(answered.unwrap_or_else(|| plain(backend.backend_name())));
+    }
+    if loaded.is_empty()
+        && let Some(evidence) = &ctx.run.lock().unwrap().evidence
+    {
+        // The records of a saved BOM are all there is to check a claim with.
+        let mut records: Vec<Analyzer> = evidence.records.iter().map(|r| r.analyzer()).collect();
+        records.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
+        records.dedup();
+        loaded = records;
     }
     loaded
 }

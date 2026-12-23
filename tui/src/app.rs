@@ -861,6 +861,7 @@ impl App {
                 debug_logger: None,
                 findings: None,
                 process_note: None,
+                run: None,
             };
             let res = crate::agent::dispatch_tool(&env, "repl", name, &input);
             self.status = if res.is_error { format!(":{name} failed") } else { format!(":{name}") };

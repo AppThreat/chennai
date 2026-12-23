@@ -241,7 +241,8 @@ pub fn generate_bom(
     language: Option<&str>,
 ) -> Result<PathBuf, String> {
     let filename = bom_filename(language, lifecycle);
-    let output_path = output_dir.join(&filename);
+    let output_path = std::path::absolute(output_dir.join(&filename)).map_err(|e| e.to_string())?;
+    let source_dir = &std::path::absolute(source_dir).map_err(|e| e.to_string())?;
 
     // Ensure output directory exists
     std::fs::create_dir_all(output_dir)
@@ -255,10 +256,17 @@ pub fn generate_bom(
     cmd.arg("--output")
         .arg(output_path.to_str().unwrap_or("bom.json"));
 
+    // The tools cdxgen starts leave files in their working directory.
+    cmd.current_dir(output_dir);
+
     // Add lifecycle if supported
     if let Some(lifecycle_val) = lifecycle_option(lifecycle) {
         cmd.arg("--lifecycle").arg(lifecycle_val);
     }
+
+    // The project is not trusted, so its package manager is not started. The cryptography pass
+    // gives the crypto role something to check.
+    cmd.args(["--no-install-deps", "--include-crypto"]);
 
     cmd.arg(source_dir.to_str().unwrap_or("."))
         .stdout(std::process::Stdio::null())
@@ -276,6 +284,22 @@ pub fn generate_bom(
     }
 
     Ok(output_path)
+}
+
+/// List the AI models, services and agent files of a project. cdxgen looks for them only when asked.
+pub fn generate_ai_bom(source_dir: &Path, output: &Path) -> Result<(), String> {
+    let output = &std::path::absolute(output).map_err(|e| e.to_string())?;
+    let source_dir = std::path::absolute(source_dir).map_err(|e| e.to_string())?;
+    let status = std::process::Command::new(find_cdxgen()?)
+        .current_dir(output.parent().unwrap_or(Path::new("/")))
+        .args(["-t", "ai", "--no-install-deps", "--output"])
+        .arg(output)
+        .arg(source_dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|e| format!("failed to execute cdxgen: {e}"))?;
+    if status.success() && output.is_file() { Ok(()) } else { Err("cdxgen wrote no AI BOM".into()) }
 }
 
 fn lifecycle_option(lifecycle: &str) -> Option<&'static str> {

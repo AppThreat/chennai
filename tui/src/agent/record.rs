@@ -132,4 +132,6 @@ pub struct ThreatModelInfo {
 pub struct RunRecord {
     pub threat_model: Option<ThreatModelInfo>,
     pub groups: Vec<Group>,
+    /// What BOM tools recorded, once it was read.
+    pub evidence: Option<std::sync::Arc<crate::evidence::Evidence>>,
 }

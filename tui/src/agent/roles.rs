@@ -22,6 +22,9 @@ const BUILTIN_ROLE_NAMES: &[&str] = &[
     "taint-prover",
     "auth-boundary",
     "supply-chain",
+    "crypto",
+    "services-ai",
+    "host",
     "reporter",
 ];
 
@@ -347,7 +350,7 @@ mod tests {
     fn discover_roles_builtin_only_when_no_dirs() {
         let tmp = tempfile::tempdir().unwrap();
         let roles = discover_roles(tmp.path());
-        assert_eq!(roles.len(), 6);
+        assert_eq!(roles.len(), BUILTIN_ROLE_NAMES.len());
         assert_eq!(roles.get("recon"), Some(&RoleSource::Builtin));
         assert_eq!(roles.get("sink-hunter"), Some(&RoleSource::Builtin));
         assert_eq!(roles.get("taint-prover"), Some(&RoleSource::Builtin));
@@ -428,7 +431,7 @@ mod tests {
         assert!(!roles.contains_key("UPPER-CASE"));
         assert!(!roles.contains_key("has space"));
         // Built-ins still present — no new names added.
-        assert_eq!(roles.len(), 6);
+        assert_eq!(roles.len(), BUILTIN_ROLE_NAMES.len());
     }
 
     #[test]

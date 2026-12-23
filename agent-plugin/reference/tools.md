@@ -1,0 +1,42 @@
+# The chennai tools
+
+## MCP server
+
+The plugin starts `chennai mcp`, which needs no API key. It may open projects below the directory it was started in. The person can allow others with `--allow-dir`.
+
+| Tool | What it answers |
+| --- | --- |
+| `open_project` | Opens a project, an `.atom` file, a binary with a blint report or a saved BOM. Call it first. |
+| `summary`, `query` | What the analysis holds, and lists of entities of one kind |
+| `flows` | Whether untrusted input arrives at a dangerous call |
+| `callsites`, `callgraph` | Where a function is called, who calls a method and what it calls |
+| `guards` | The conditions a call depends on (projects analyzed with atom) |
+| `detail` | One method, call, file or declaration |
+| `bom_query`, `evidence_query` | Components, and the records of BOM tools about cryptography, services, AI, packages and hosts |
+| `report_finding` | Checks a claimed weakness and records it in the session |
+| `get_findings`, `review_finding` | The recorded claims, and the verdict of a second look |
+| `get_report` | The report as Markdown, JSON, SARIF or VDR text |
+
+Findings live in the session. Opening another project closes the first and forgets them, so call `get_report` before that.
+
+## Which analyzer covers what
+
+| Project | Analyzer | How `report_finding` proves a flow |
+| --- | --- | --- |
+| Java, JavaScript, TypeScript, Python, PHP, Ruby, Scala, C, C++ | atom | `sink_call`, the name of the dangerous call |
+| Rust, Go, Kotlin, .NET | rusi, golem, kosi, dosai | `proof_ref`, the id of a slice that `flows` lists; without it the report is searched |
+| Binary, APK, IPA | blint | It has no data flows, so a flow is not assessed |
+| Any | BOM tools | `proof_ref`, the id of a lead (`E-...`) |
+
+## Commands
+
+These run without a model. `analyze` writes into the project, so ask first.
+
+```bash
+chennai analyze /path/to/project
+chennai threat-model init /path/to/project
+chennai report /path/to/report.json --format detailed
+chennai diff old/report.json new/report.json --fail-on new
+```
+
+When a tool is missing, `chennai setup` installs cdxgen and atom through npm. Ask before you run it.

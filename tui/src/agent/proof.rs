@@ -129,7 +129,7 @@ pub struct Claim<'a> {
 /// Whether a data flow from source to sink can show a weakness with this CWE. It shows that input
 /// arrives somewhere. It does not show that a check is missing, that an algorithm is weak or that
 /// a call can fail.
-fn shown_by_data_flow(cwe: &str) -> bool {
+pub fn shown_by_data_flow(cwe: &str) -> bool {
     match cwe_family(cwe).as_str() {
         "command-injection" | "sql-injection" | "xss" | "code-injection" | "crlf-injection"
         | "ldap-injection" | "xxe" | "path-traversal" | "deserialization" | "ssrf"

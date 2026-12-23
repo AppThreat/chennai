@@ -67,6 +67,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Run Rust tests
         run: (cd tui && cargo test) && (cd bench && cargo test)
+      - name: Check the coding-agent plugin
+        run: |
+          python3 ci/agent_plugin.py --check --chennai tui/target/debug/chennai
+          npm install --no-save --no-fund --prefix "$RUNNER_TEMP/claude" @anthropic-ai/claude-code@2.1.355
+          "$RUNNER_TEMP/claude/node_modules/.bin/claude" plugin validate --strict ./agent-plugin
+          "$RUNNER_TEMP/claude/node_modules/.bin/claude" plugin validate --strict .
+        env:
+          DISABLE_AUTOUPDATER: '1'
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
       - name: Build engine native image + TUI
         run: |
           wget -q https://github.com/upx/upx/releases/download/v5.0.1/upx-5.0.1-amd64_linux.tar.xz

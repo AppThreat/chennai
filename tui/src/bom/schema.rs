@@ -101,7 +101,8 @@ pub struct CryptoProperties {
     pub oid: Option<String>,
 
     #[serde(rename = "relatedCryptoMaterialProperties")]
-    pub related_crypto_material_properties: Option<Vec<RelatedCryptoMaterialProperties>>,
+    /// One object in CycloneDX, and a list of them in some older files.
+    pub related_crypto_material_properties: Option<serde_json::Value>,
 
     #[serde(rename = "executionEnvironment")]
     pub execution_environment: Option<String>,
@@ -180,34 +181,6 @@ pub struct CertificateProperties {
 
     #[serde(rename = "certificateExtension")]
     pub certificate_extension: Option<String>,
-
-    #[serde(flatten)]
-    pub extra: HashMap<String, serde_json::Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RelatedCryptoMaterialProperties {
-    #[serde(rename = "type")]
-    pub related_type: Option<String>,
-
-    pub id: Option<String>,
-    pub description: Option<String>,
-
-    #[serde(rename = "createdAt")]
-    pub created_at: Option<String>,
-
-    #[serde(rename = "validityPeriodStart")]
-    pub validity_period_start: Option<String>,
-
-    #[serde(rename = "validityPeriodEnd")]
-    pub validity_period_end: Option<String>,
-
-    pub state: Option<String>,
-    pub algorithm: Option<String>,
-    pub strength: Option<i32>,
-
-    #[serde(rename = "relatedCryptoMaterialSize")]
-    pub size: Option<i32>,
 
     #[serde(flatten)]
     pub extra: HashMap<String, serde_json::Value>,

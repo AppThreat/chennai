@@ -7,6 +7,7 @@
 //! exists inside the source root. Anything else leaves the finding not assessed.
 
 use super::cwe::cwe_family;
+use crate::evidence::Evidence;
 use super::finding::{Finding, FindingSet, Location};
 use super::orchestrator::{run_subagent_with, Isolated};
 use super::process_note::ProcessNote;
@@ -182,13 +183,14 @@ fn review_one(
     let others = other_claims(&ctx.findings.lock().unwrap(), finding);
     let seed = seed(ctx, model, finding, &others);
 
+    let evidence = ctx.tool_env().evidence();
     let mut answer: Option<Review> = None;
     let mut rejection: Option<String> = None;
     let mut dispatch = |call_id: &str, name: &str, input: &Value| -> (ToolExecResult, bool) {
         if name != "review_finding" {
             return (dispatch_read_only(ctx, tools, call_id, name, input), false);
         }
-        let parsed = parse_review(ctx.source_root.as_deref(), finding, &others, input);
+        let parsed = parse_review(ctx.source_root.as_deref(), &evidence, finding, &others, input);
         let (content, is_error, done) = match parsed {
             Ok(review) => {
                 let conflicting = answer.as_ref().is_some_and(|a| a.verdict != review.verdict);
@@ -232,6 +234,30 @@ fn review_one(
         ),
         (None, None) => (StageStatus::Failed, not_assessed("the refuter gave no verdict")),
     }
+}
+
+/// Record a verdict that came from outside the pipeline. The same checks apply, and two verdicts that
+/// disagree settle nothing.
+pub fn record(ctx: &AgentCtx, input: &Value) -> Result<String, String> {
+    let evidence = ctx.tool_env().evidence();
+    let mut findings = ctx.findings.lock().unwrap();
+    let id = input.get("finding_id").and_then(Value::as_str).unwrap_or_default();
+    let finding = findings.findings.iter().find(|f| f.id == id).cloned();
+    let finding = finding.ok_or_else(|| format!("there is no finding {}", one_line(id, 40)))?;
+    if finding.refuted() {
+        return Err("the finding is refuted already".into());
+    }
+    let others = other_claims(&findings, &finding);
+    let mut review = parse_review(ctx.source_root.as_deref(), &evidence, &finding, &others, input)?;
+    if finding.review.as_ref().is_some_and(|earlier| earlier.verdict != review.verdict) {
+        review = not_assessed("two reviews gave different verdicts");
+    }
+    let verdict = format!("{:?}", review.verdict);
+    for finding in findings.findings.iter_mut().filter(|f| f.id == id) {
+        finding.apply_review(review.clone());
+    }
+    findings.rank();
+    Ok(format!("Verdict recorded: {verdict}."))
 }
 
 /// A read-only tool call of a built-in stage. A tool that was not offered is not run, and input
@@ -392,6 +418,7 @@ fn seed(ctx: &AgentCtx, model: Option<&ThreatModel>, finding: &Finding, others: 
 /// Read a `review_finding` call. A verdict that fails a check is not recorded.
 fn parse_review(
     root: Option<&str>,
+    evidence: &Evidence,
     finding: &Finding,
     others: &[Finding],
     input: &Value,
@@ -426,8 +453,12 @@ fn parse_review(
     for citation in given {
         let file = citation.get("file").and_then(Value::as_str).unwrap_or_default();
         let line = citation.get("line").and_then(Value::as_u64).unwrap_or_default();
-        let checked = check_citation(root, file, line)
-            .map_err(|why| format!("citation {}:{line}: {why}", one_line(file, 200)))?;
+        // A host has no source, so what a refutation rests on can be a record.
+        let checked = match evidence.find(file) {
+            Some(record) => Location { file: record.id.clone(), line: None, tag: None },
+            None => check_citation(root, file, line)
+                .map_err(|why| format!("citation {}:{line}: {why}", one_line(file, 200)))?,
+        };
         citations.push(checked);
     }
     if verdict == Verdict::Refuted && citations.is_empty() {

@@ -44,6 +44,7 @@
       "enum": [
         "audit",
         "orchestrate",
+        "mcp",
         "single"
       ]
     },
@@ -156,6 +157,26 @@
     },
     "coverage": {
       "$ref": "#/$defs/coverage"
+    },
+    "evidence": {
+      "description": "What BOM tools looked for, and how much they recorded. null when no evidence was read. A kind that is not assessed was not looked for, which does not mean that there is none.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/evidence_source"
+      }
+    },
+    "post_quantum": {
+      "description": "The move to post-quantum cryptography, in the order to do it. These items are not vulnerabilities. null when nothing looked for cryptography.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/transition_item"
+      }
     }
   },
   "$defs": {
@@ -246,7 +267,10 @@
             "golem",
             "kosi",
             "dosai",
-            "blint"
+            "blint",
+            "cdx-audit",
+            "dep-scan",
+            "bom"
           ]
         },
         "version": {
@@ -1024,6 +1048,112 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "evidence_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "assessed",
+        "records",
+        "leads",
+        "producers"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "crypto",
+            "service",
+            "ai",
+            "package",
+            "host"
+          ]
+        },
+        "assessed": {
+          "type": "boolean"
+        },
+        "records": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "leads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "producers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "transition_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidence",
+        "name",
+        "places",
+        "group",
+        "class",
+        "cnsa_status",
+        "replacement",
+        "step",
+        "rule"
+      ],
+      "properties": {
+        "evidence": {
+          "type": "string",
+          "pattern": "^E-[0-9a-f]{12}$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "places": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/location"
+          }
+        },
+        "group": {
+          "enum": [
+            "key_establishment",
+            "signature",
+            "other"
+          ]
+        },
+        "class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cnsa_status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "replacement": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     }

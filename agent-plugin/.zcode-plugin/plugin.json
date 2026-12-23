@@ -1,0 +1,15 @@
+{
+  "name": "chennai",
+  "description": "Chennai for coding agents: explore how a program works, hunt for security weaknesses, and have every claim checked by an analyzer before it is reported.",
+  "version": "2.0.0",
+  "author": {
+    "name": "Team AppThreat",
+    "email": "cloud@appthreat.com",
+    "url": "https://github.com/AppThreat"
+  },
+  "homepage": "https://github.com/AppThreat/chennai",
+  "repository": "https://github.com/AppThreat/chennai",
+  "skills": "./skills",
+  "hooks": "./hooks/hooks.json",
+  "mcpServers": "./.mcp.json"
+}

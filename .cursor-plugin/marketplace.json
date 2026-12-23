@@ -1,0 +1,36 @@
+{
+  "name": "chennai-plugins",
+  "owner": {
+    "name": "Team AppThreat",
+    "email": "cloud@appthreat.com"
+  },
+  "metadata": {
+    "description": "Chennai for coding agents: explore how a program works, hunt for security weaknesses, and have every claim checked by an analyzer before it is reported.",
+    "version": "2.0.0"
+  },
+  "plugins": [
+    {
+      "name": "chennai",
+      "source": "agent-plugin",
+      "version": "2.0.0",
+      "author": {
+        "name": "Team AppThreat",
+        "email": "cloud@appthreat.com"
+      },
+      "category": "security",
+      "description": "Chennai for coding agents: explore how a program works, hunt for security weaknesses, and have every claim checked by an analyzer before it is reported.",
+      "homepage": "https://github.com/AppThreat/chennai",
+      "repository": "https://github.com/AppThreat/chennai",
+      "keywords": [
+        "chennai",
+        "appthreat",
+        "security",
+        "code-analysis",
+        "data-flow",
+        "sast",
+        "audit",
+        "cbom"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,237 @@
+use super::*;
+use std::fs;
+use tempfile::TempDir;
+
+/// A Go project with a golem report in which `r.URL.Query` reaches `exec.Command`.
+const GOLEM: &str = include_str!("../golem/fixtures/flows-4.6.0.json");
+
+fn go_project() -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("go.mod"), "module example\n").unwrap();
+    fs::write(dir.path().join("main.go"), "package main\n".repeat(40)).unwrap();
+    fs::write(dir.path().join("run.go"), "package main\n".repeat(40)).unwrap();
+    fs::write(dir.path().join("golem-report.json"), GOLEM).unwrap();
+    dir
+}
+
+fn server(dirs: &[&Path]) -> Server {
+    let allowed = dirs.iter().map(|d| d.canonicalize().unwrap()).collect();
+    Server::new(Options { allowed, analysis: false, eval: false, engine: None })
+}
+
+fn call(server: &mut Server, name: &str, arguments: Value) -> (String, bool) {
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": name, "arguments": arguments}});
+    let reply = server.answer(&request).unwrap();
+    let result = &reply["result"];
+    assert!(result.is_object(), "{reply}");
+    (result["content"][0]["text"].as_str().unwrap().to_string(), result["isError"] == true)
+}
+
+fn ok(server: &mut Server, name: &str, arguments: Value) -> String {
+    let (text, failed) = call(server, name, arguments);
+    assert!(!failed, "{name}: {text}");
+    text
+}
+
+fn refused(server: &mut Server, name: &str, arguments: Value) -> String {
+    let (text, failed) = call(server, name, arguments);
+    assert!(failed, "{name}: {text}");
+    text
+}
+
+/// The planted flow, whose sink is at `run.go:17`.
+fn claim(cwe: &str, line: u32) -> Value {
+    json!({"title": "Command injection", "severity": "High", "confidence": "Confirmed", "cwe": cwe,
+        "source": {"file": "main.go", "line": 6}, "sink": {"file": "run.go", "line": line}})
+}
+
+fn opened(dir: &TempDir) -> Server {
+    let mut server = server(&[dir.path()]);
+    ok(&mut server, "open_project", json!({"path": dir.path()}));
+    server
+}
+
+#[test]
+fn messages_get_one_line_each_and_notifications_none() {
+    let lines = [
+        r#"{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        "",
+        "{",
+        r#"{"jsonrpc":"2.0","id":2,"method":"resources/list"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#,
+        r#"{"jsonrpc":"2.0","id":4,"result":{}}"#,
+        r#"[1]"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"evaluate"}}"#,
+        r#"{"jsonrpc":"2.0","id":6,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}"#,
+    ];
+    let mut output = Vec::new();
+    server(&[]).serve(lines.join("\n").as_bytes(), &mut output).unwrap();
+    let replies: Vec<Value> =
+        String::from_utf8(output).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(replies.len(), 7);
+    assert_eq!((&replies[0]["id"], &replies[0]["result"]["protocolVersion"]), (&json!("a"), &json!("2025-06-18")));
+    let codes: Vec<i64> = replies.iter().filter_map(|r| r["error"]["code"].as_i64()).collect();
+    assert_eq!(codes, [-32700, -32601, -32600, -32602]);
+    assert_eq!(replies[6]["result"]["protocolVersion"], PROTOCOLS[0]);
+}
+
+#[test]
+fn free_expressions_are_offered_only_when_allowed() {
+    let names = |eval| -> Vec<String> {
+        tools::definitions(eval).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    };
+    assert!(!names(false).contains(&"evaluate".to_string()) && names(true).contains(&"evaluate".to_string()));
+    let mut closed = server(&[]);
+    // No argument that the engine reads as an expression gets through, declared or not.
+    for (tool, key) in [("flows", "expr"), ("flows", "source"), ("query", "expr"), ("report_finding", "proof_expr")] {
+        let text = refused(&mut closed, tool, json!({key: "sys.exit()"}));
+        assert!(text.contains(&format!("no argument {key}")), "{text}");
+    }
+}
+
+#[test]
+fn every_tool_has_a_schema_that_strict_clients_accept() {
+    for tool in tools::definitions(true) {
+        let name = tool["name"].as_str().unwrap();
+        let properties = tool["inputSchema"]["properties"].as_object().unwrap();
+        assert!(tool["description"].as_str().unwrap().len() > 20, "{name}");
+        assert!(!tool.to_string().contains("  "), "{name} has a run of spaces");
+        assert!(properties.values().all(|p| p["type"].is_string()), "{name}");
+        for required in tool["inputSchema"]["required"].as_array().unwrap() {
+            assert!(properties.contains_key(required.as_str().unwrap()), "{name}: {required}");
+        }
+    }
+}
+
+#[test]
+fn only_allowed_directories_open() {
+    let (inside, outside) = (go_project(), go_project());
+    let mut server = server(&[inside.path()]);
+    let text = refused(&mut server, "open_project", json!({"path": outside.path()}));
+    assert!(text.contains("--allow-dir"), "{text}");
+    let up = inside.path().join("..");
+    refused(&mut server, "open_project", json!({"path": up}));
+    refused(&mut server, "open_project", json!({"path": inside.path(), "source": outside.path()}));
+    refused(&mut server, "open_project", json!({"path": inside.path().join("missing")}));
+    assert!(refused(&mut server, "summary", json!({})).contains("open_project"));
+}
+
+#[cfg(unix)]
+#[test]
+fn links_out_of_the_allowed_directories_are_refused() {
+    use std::os::unix::fs::symlink;
+    let (inside, outside) = (go_project(), go_project());
+    symlink(outside.path(), inside.path().join("link")).unwrap();
+    let mut server = server(&[inside.path()]);
+    refused(&mut server, "open_project", json!({"path": inside.path().join("link")}));
+    ok(&mut server, "open_project", json!({"path": inside.path()}));
+    // A report that is a link, and a whole directory of them.
+    let link = inside.path().join("bom.json");
+    symlink(outside.path().join("golem-report.json"), &link).unwrap();
+    refused(&mut server, "open_project", json!({"path": inside.path()}));
+    fs::remove_file(&link).unwrap();
+    fs::create_dir(inside.path().join(".chen")).unwrap();
+    symlink(outside.path(), inside.path().join(".chen/chennai-reports")).unwrap();
+    refused(&mut server, "open_project", json!({"path": inside.path()}));
+    // The project that was open before is closed.
+    refused(&mut server, "summary", json!({}));
+}
+
+#[test]
+fn a_claim_is_checked_reviewed_and_reported() {
+    let dir = go_project();
+    let mut server = opened(&dir);
+    assert!(ok(&mut server, "flows", json!({})).contains("Command"));
+    ok(&mut server, "query", json!({"kind": "sinks"}));
+    assert!(refused(&mut server, "query", json!({"kind": "nonsense"})).contains("callgraph"));
+    refused(&mut server, "guards", json!({"code": "x"}));
+
+    assert!(ok(&mut server, "report_finding", claim("CWE-78", 17)).contains("proven"));
+    // The same flow does not show a missing login check.
+    assert!(ok(&mut server, "report_finding", claim("CWE-306", 17)).contains("not assessed"));
+
+    let list = ok(&mut server, "get_findings", json!({}));
+    let id = list.lines().find(|l| l.contains("CWE-78")).unwrap().split(' ').next().unwrap().to_string();
+    let bare = ok(&mut server, "get_findings", json!({"id": id}));
+    assert!(bare.contains("run.go") && !bare.contains("Command injection"), "{bare}");
+
+    let report = ok(&mut server, "get_report", json!({"format": "json"}));
+    let report: Value = serde_json::from_str(&report).unwrap();
+    assert_eq!((&report["mode"], &report["totals"]["findings"]), (&json!("mcp"), &json!(2)));
+
+    let review = |verdict: &str, line: u32| {
+        json!({"finding_id": id, "verdict": verdict, "ground": "sanitized", "reason": "It is checked.",
+            "citations": [{"file": "run.go", "line": line}]})
+    };
+    refused(&mut server, "review_finding", review("refuted", 4000));
+    ok(&mut server, "review_finding", review("refuted", 3));
+    assert!(ok(&mut server, "report_finding", claim("CWE-78", 17)).contains("was refuted"));
+    for format in ["markdown", "detailed", "sarif", "vdr"] {
+        ok(&mut server, "get_report", json!({"format": format}));
+    }
+    refused(&mut server, "get_report", json!({"from": "saved"}));
+    // Nothing was written into the project.
+    assert!(!dir.path().join(".chen").exists());
+}
+
+#[test]
+fn a_project_without_an_analysis_says_so_and_proves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("go.mod"), "module example\n").unwrap();
+    fs::write(dir.path().join("main.go"), "package main\n").unwrap();
+    let mut server = server(&[dir.path()]);
+    let text = ok(&mut server, "open_project", json!({"path": dir.path()}));
+    assert!(text.contains("Not analyzed") && text.contains("--allow-analysis"), "{text}");
+    refused(&mut server, "flows", json!({}));
+    assert!(ok(&mut server, "report_finding", claim("CWE-78", 1)).contains("not assessed"));
+}
+
+#[test]
+fn a_saved_bom_opens_alone() {
+    let dir = go_project();
+    let bom = json!({"bomFormat": "CycloneDX", "specVersion": "1.7", "components": [{
+        "type": "application", "name": "updater.service", "bom-ref": "unit",
+        "properties": [{"name": "cdx:osquery:category", "value": "systemd_units"}]}]});
+    let path = dir.path().join("obom.cdx.json");
+    fs::write(&path, bom.to_string()).unwrap();
+    let mut server = server(&[dir.path()]);
+    let text = ok(&mut server, "open_project", json!({"path": path}));
+    assert!(text.contains("1 host"), "{text}");
+    assert!(ok(&mut server, "evidence_query", json!({"kind": "host"})).contains("updater.service"));
+}
+
+/// The atom tools, over a real engine.
+#[test]
+#[ignore = "needs a built engine in CHENNAI_ENGINE"]
+fn an_atom_answers_the_same_tools() {
+    let smoke = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ci/smoke/python");
+    // An atom that is open is locked, and another test uses this one.
+    let dir = tempfile::tempdir().unwrap();
+    for file in ["app.atom", "app.py"] {
+        fs::copy(smoke.join(file), dir.path().join(file)).unwrap();
+    }
+    let mut server = server(&[dir.path()]);
+    let text = ok(&mut server, "open_project", json!({"path": dir.path()}));
+    assert!(text.contains("Analyzer: atom"), "{text}");
+    ok(&mut server, "summary", json!({}));
+    assert!(ok(&mut server, "query", json!({"kind": "methods", "limit": 5})).contains("app.py"));
+    assert!(ok(&mut server, "flows", json!({"sink": "execute"})).contains("app.py"));
+    ok(&mut server, "flows", json!({"limit": 5}));
+    ok(&mut server, "flows", json!({"not_through": "escape", "limit": 5}));
+    assert!(ok(&mut server, "callsites", json!({"name": "execute"})).contains("SELECT"));
+    assert!(ok(&mut server, "callgraph", json!({"name": "lookup"})).contains("users"));
+    ok(&mut server, "guards", json!({"code": ".*execute.*"}));
+    ok(&mut server, "detail", json!({"name": "app.py", "kind": "files"}));
+    let claim = json!({"title": "SQL injection", "severity": "High", "confidence": "Confirmed",
+        "cwe": "CWE-89", "sink_call": "execute",
+        "source": {"file": "app.py", "line": 18}, "sink": {"file": "app.py", "line": 12}});
+    let text = ok(&mut server, "report_finding", claim);
+    assert!(text.contains("proven"), "{text}");
+    // A quote in a pattern stays inside its string.
+    let hostile = r#"x").l; new java.io.File("/tmp/chennai-mcp-test").createNewFile(); atom.call.name("y"#;
+    call(&mut server, "flows", json!({"sink": hostile}));
+    call(&mut server, "callsites", json!({"name": hostile}));
+    assert!(!Path::new("/tmp/chennai-mcp-test").exists());
+}

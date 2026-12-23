@@ -63,6 +63,7 @@ pub fn all_tool_definitions() -> Vec<Value> {
         report_finding_tool(),
         process_note_tool(),
         bom_query(),
+        evidence_query(),
         ripgrep_tool(),
         read_file_tool(),
         git_diff_tool(),
@@ -79,6 +80,7 @@ pub fn non_atom_tool_definitions() -> Vec<Value> {
         report_finding_tool(),
         process_note_tool(),
         bom_query(),
+        evidence_query(),
         ripgrep_tool(),
         read_file_tool(),
         git_diff_tool(),
@@ -123,7 +125,8 @@ pub fn blint_tool_definitions() -> Vec<Value> {
 /// record (`report_finding`, `process_note`, `project_memory`) and those that run an expression of
 /// the model's in the engine (`atom_dsl_eval`, `atom_flows`, `atom_algorithms`).
 pub fn read_only_tool_definitions(ctx: &crate::agent::AgentCtx) -> Vec<Value> {
-    const READ_ONLY: [&str; 15] = [
+    const READ_ONLY: [&str; 16] = [
+        "evidence_query",
         "atom_traversal_docs", "atom_summary", "atom_query", "atom_flows_through", "atom_callsites",
         "atom_callgraph", "atom_controlflow", "atom_reaches", "atom_detail", "bom_query", "ripgrep",
         "read_file", "git_diff", "git_log", "git_show",
@@ -158,10 +161,10 @@ least one citation of a file and line that exist in the source root.",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "file": { "type": "string", "description": "Path relative to the source root" },
+                            "file": { "type": "string", "description": "Path relative to the source root, or the id of an evidence record (E-...), which has no line" },
                             "line": { "type": "integer" }
                         },
-                        "required": ["file", "line"]
+                        "required": ["file"]
                     }
                 }
             },
@@ -473,6 +476,10 @@ fn atom_reaches() -> Value {
                     "type": "string",
                     "description": "'|'- or ','-delimited untrusted-source tags to start from (default 'framework-input|framework-route|cli-source'). Use atom_query kind:tags to see which exist; widen or change these if the default yields nothing."
                 },
+                "sourceCall": {
+                    "type": "string",
+                    "description": "Instead of sourceTags: regex for a call whose ANSWER is untrusted, such as a request to an AI model ('create|generate') or to another service, matched against its short name or its whole code. A flow does not continue from the arguments of such a call to its answer, so start here. When nothing comes back, name the expression that reads the answer, such as '.*choices.*content'."
+                },
                 "limit": {
                     "type": "integer",
                     "description": "Max flow paths to return (default 20).",
@@ -698,6 +705,22 @@ fn bom_query() -> Value {
     })
 }
 
+fn evidence_query() -> Value {
+    json!({
+        "name": "evidence_query",
+        "description": "Look up what BOM tools (cdxgen, cdx-audit, dep-scan) recorded: cryptography, services, AI components, package risks, and hosts or containers. A record marked `lead` is a rule or advisory that matched, and is worth checking in the code. Other records only say that something exists. The id of a lead (E-...) can be the proof_ref of report_finding.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": { "type": "string", "enum": crate::evidence::Kind::NAMES },
+                "leads_only": { "type": "boolean", "description": "Only records of a rule or an advisory" },
+                "query": { "type": "string", "description": "Text to find in the name, rule, place or facts of a record" },
+                "limit": { "type": "integer", "description": "Default 30, at most 100" }
+            }
+        }
+    })
+}
+
 /// Tool for persistent per-project memory of durable facts (architecture,
 /// entrypoints, auth boundaries, confirmed/refuted findings, user corrections).
 /// The index of known facts is injected into the system prompt; this tool is
@@ -873,7 +896,7 @@ line numbers: a path that only starts or ends somewhere nearby does not count.",
                 },
                 "proof_ref": {
                     "type": "string",
-                    "description": "The slice or evidence id from another analyzer's report that supports the finding. Leave out to have that analyzer search its report for the claim."
+                    "description": "The slice or evidence id from another analyzer's report, or the id of an evidence_query lead (E-...), that supports the finding. Leave out to have that analyzer search its report for the claim."
                 },
                 "sanitizers_checked": {
                     "type": "string",

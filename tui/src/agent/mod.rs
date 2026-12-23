@@ -29,11 +29,11 @@ pub mod diff;
 pub mod export;
 mod group;
 pub mod redact;
-mod markdown;
+pub(crate) mod markdown;
 mod rate;
-mod record;
+pub(crate) mod record;
 pub mod reproduce;
-mod review;
+pub mod review;
 pub mod threat_model;
 pub mod orchestrator;
 pub mod transcript;
@@ -71,6 +71,9 @@ const ROLE_SINK_HUNTER: &str = include_str!("../../agents/roles/sink-hunter.md")
 const ROLE_TAINT_PROVER: &str = include_str!("../../agents/roles/taint-prover.md");
 const ROLE_AUTH_BOUNDARY: &str = include_str!("../../agents/roles/auth-boundary.md");
 const ROLE_SUPPLY_CHAIN: &str = include_str!("../../agents/roles/supply-chain.md");
+const ROLE_CRYPTO: &str = include_str!("../../agents/roles/crypto.md");
+const ROLE_SERVICES_AI: &str = include_str!("../../agents/roles/services-ai.md");
+const ROLE_HOST: &str = include_str!("../../agents/roles/host.md");
 const ROLE_REPORTER: &str = include_str!("../../agents/roles/reporter.md");
 
 /// Full traversal reference docs, compiled into the binary so the agent can look up
@@ -144,6 +147,9 @@ pub fn builtin_role(name: &str) -> Option<&'static str> {
         "taint-prover" => Some(ROLE_TAINT_PROVER),
         "auth-boundary" => Some(ROLE_AUTH_BOUNDARY),
         "supply-chain" => Some(ROLE_SUPPLY_CHAIN),
+        "crypto" => Some(ROLE_CRYPTO),
+        "services-ai" => Some(ROLE_SERVICES_AI),
+        "host" => Some(ROLE_HOST),
         "reporter" => Some(ROLE_REPORTER),
         _ => None,
     }
@@ -271,7 +277,10 @@ pub const ROLE_TURN_DEFAULTS: &[(&str, u32)] = &[
     ("sink-hunter", 20),
     ("taint-prover", 20),
     ("auth-boundary", 15),
-    ("supply-chain", 15),
+    ("supply-chain", 10),
+    ("crypto", 10),
+    ("services-ai", 12),
+    ("host", 10),
     ("reporter", 15),
 ];
 
@@ -374,6 +383,24 @@ pub struct ToolEnv<'a> {
     pub debug_logger: Option<&'a DebugLogger>,
     pub findings: Option<&'a Arc<Mutex<FindingSet>>>,
     pub process_note: Option<&'a Arc<Mutex<ProcessNote>>>,
+    /// Holds the BOM evidence, so that it is read once in a run.
+    pub run: Option<&'a Arc<Mutex<record::RunRecord>>>,
+}
+
+impl ToolEnv<'_> {
+    /// The BOM evidence of the run, read from the reports directory or the project when needed.
+    pub fn evidence(&self) -> Arc<crate::evidence::Evidence> {
+        let mut run = self.run.map(|r| r.lock().unwrap());
+        if let Some(evidence) = run.as_ref().and_then(|r| r.evidence.clone()) {
+            return evidence;
+        }
+        let project = self.source_root.map(std::path::Path::new);
+        let evidence = Arc::new(crate::evidence::Evidence::load(project, self.reports_dir, &[]));
+        if let Some(run) = run.as_mut() {
+            run.evidence = Some(evidence.clone());
+        }
+        evidence
+    }
 }
 
 impl AgentCtx {
@@ -387,6 +414,7 @@ impl AgentCtx {
             debug_logger: self.debug_logger.as_ref(),
             findings: Some(&self.findings),
             process_note: Some(&self.process_note),
+            run: Some(&self.run),
         }
     }
 }
@@ -717,6 +745,7 @@ pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) ->
             backend_dispatch(env, call_id, backend_command(name).unwrap_or_default(), input)
         }
         "bom_query" => bom_query_dispatch(env, call_id, input),
+        "evidence_query" => evidence_query_dispatch(env, call_id, input),
         "project_memory" => memory::memory_dispatch(env.source_root, call_id, input),
         "process_note" => process_note_dispatch(env, call_id, input),
         "ripgrep"   => wrap_result(call_id, shell::ripgrep(&source_root_path(env), input)),
@@ -923,6 +952,22 @@ fn bom_query_dispatch(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
     }
 }
 
+fn evidence_query_dispatch(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecResult {
+    use crate::evidence::Kind;
+    let kind = match input.get("kind").and_then(Value::as_str).filter(|k| !k.is_empty()) {
+        None => Ok(None),
+        Some(name) => serde_json::from_value::<Kind>(json!(name))
+            .map(Some)
+            .map_err(|_| format!("unknown kind; use one of {}", Kind::NAMES.join(", "))),
+    };
+    wrap_result(call_id, kind.map(|kind| {
+        let leads = input.get("leads_only").and_then(Value::as_bool).unwrap_or(false);
+        let query = input.get("query").and_then(Value::as_str).unwrap_or_default();
+        let limit = input.get("limit").and_then(Value::as_u64).unwrap_or(30).clamp(1, 100);
+        env.evidence().describe(kind, leads, query, limit as usize)
+    }))
+}
+
 fn wrap_result(call_id: &str, result: Result<String, String>) -> ToolExecResult {
     match result {
         Ok(content) => ToolExecResult { call_id: call_id.into(), content, is_error: false },
@@ -943,6 +988,16 @@ fn dsl_str(pattern: &str) -> String {
     format!("\"{escaped}\"")
 }
 
+/// The short name in a plain dotted name such as `subprocess.run`, because calls are matched by it.
+/// Anything with other characters is a pattern and stays as it is.
+fn short_name(name: &str) -> &str {
+    let plain = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_');
+    match name.rsplit_once('.') {
+        Some((_, last)) if name.split('.').all(plain) => last,
+        _ => name,
+    }
+}
+
 /// Read the `limit` argument (rows to return), clamped to a sane range with a default of 50.
 fn traversal_limit(input: &Value) -> i64 {
     input.get("limit").and_then(Value::as_i64).unwrap_or(50).clamp(1, 1000)
@@ -961,7 +1016,7 @@ fn build_traversal_expr(tool: &str, input: &Value) -> Result<String, String> {
         "atom_callsites" => {
             // Call sites by callee short name (default) or by methodFullName.
             let expr = if let Some(n) = name {
-                format!("atom.call.name({})", dsl_str(n))
+                format!("atom.call.name({})", dsl_str(short_name(n)))
             } else if let Some(fne) = input.get("fullName").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                 format!("atom.call.methodFullName({})", dsl_str(fne))
             } else {
@@ -1014,15 +1069,20 @@ const DEFAULT_UNTRUSTED_TAGS: &str = "framework-input|framework-route|cli-source
 /// alongside the requested flow limit. The sink is a call (by name or code); the sources are the
 /// parameter/identifier/call nodes carrying any of the untrusted-source tags — mirroring the
 /// engine's own reachables collectors so a one-arg tool call proves a real taint path.
-fn build_reaches_expr(input: &Value) -> Result<(String, i64), String> {
+pub fn build_reaches_expr(input: &Value) -> Result<(String, i64), String> {
     let limit = input.get("limit").and_then(Value::as_i64).unwrap_or(20).clamp(1, 200);
     let sink = if let Some(n) = input.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-        format!("atom.call.name({})", dsl_str(n))
+        format!("atom.call.name({})", dsl_str(short_name(n)))
     } else if let Some(code) = input.get("code").and_then(Value::as_str).filter(|s| !s.is_empty()) {
         format!("atom.call.code({})", dsl_str(code))
     } else {
         return Err("atom_reaches requires 'name' (sink call name regex) or 'code' (sink call code regex)".into());
     };
+    // What a remote service or a model answers is a source of its own: no flow leads through it.
+    if let Some(call) = input.get("sourceCall").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        let (name, code) = (dsl_str(short_name(call)), dsl_str(call));
+        return Ok((format!("{sink}.argument.reachableByFlows(atom.call.name({name}), atom.call.code({code}))"), limit));
+    }
     // Normalise a comma-delimited tag list to the regex-alternation the DSL expects.
     let tags_raw = input
         .get("sourceTags")
@@ -1983,6 +2043,13 @@ mod tests {
         assert!(expr2.starts_with("atom.call.name(\"exec\")"));
         // Neither sink selector → error.
         assert!(build_reaches_expr(&json!({})).is_err());
+        let (expr, _) = build_reaches_expr(&json!({"name": "subprocess.run"})).unwrap();
+        assert!(expr.starts_with("atom.call.name(\"run\")"));
+        assert_eq!(short_name("load.*"), "load.*");
+        assert_eq!(short_name("eval"), "eval");
+        // The answer of a model is a source of its own.
+        let (expr, _) = build_reaches_expr(&json!({"name": "run", "sourceCall": "create", "sourceTags": "x"})).unwrap();
+        assert_eq!(expr, "atom.call.name(\"run\").argument.reachableByFlows(atom.call.name(\"create\"), atom.call.code(\"create\"))");
     }
 
     #[test]
@@ -2121,6 +2188,7 @@ mod tests {
             debug_logger: None,
             findings: None,
             process_note: Some(&note),
+            run: None,
         };
         let result = dispatch_tool(&env, "id1", "process_note", &serde_json::json!({"action": "get"}));
         assert!(!result.is_error);
@@ -2138,6 +2206,7 @@ mod tests {
             debug_logger: None,
             findings: None,
             process_note: Some(&note),
+            run: None,
         };
         let append = dispatch_tool(&env, "id1", "process_note", &serde_json::json!({
             "action": "append",
@@ -2161,6 +2230,7 @@ mod tests {
             debug_logger: None,
             findings: None,
             process_note: Some(&note),
+            run: None,
         };
         dispatch_tool(&env, "id1", "process_note", &serde_json::json!({
             "action": "append",
@@ -2192,6 +2262,7 @@ mod tests {
             debug_logger: None,
             findings: None,
             process_note: None,
+            run: None,
         };
         let ask = |env: &ToolEnv| dispatch_tool(env, "id", "bom_query", &json!({})).content;
         assert!(ask(&env(Some(reports.path()))).contains("okhttp"));
@@ -2395,7 +2466,7 @@ mod tests {
         assert_eq!(resolve_turn_budget(None, "sink-hunter", None), 20);
         assert_eq!(resolve_turn_budget(None, "taint-prover", None), 20);
         assert_eq!(resolve_turn_budget(None, "auth-boundary", None), 15);
-        assert_eq!(resolve_turn_budget(None, "supply-chain", None), 15);
+        assert_eq!(resolve_turn_budget(None, "supply-chain", None), 10);
         assert_eq!(resolve_turn_budget(None, "reporter", None), 15);
         // Unknown role → fallback 10.
         assert_eq!(resolve_turn_budget(None, "custom-role", None), 10);

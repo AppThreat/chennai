@@ -1,0 +1,459 @@
+//! The tools of the MCP server. They have the same names and arguments for every analyzer, so that
+//! the list a client sees does not depend on the project it opens.
+
+use super::project::Project;
+use crate::agent::report::{self, ReportFormat, SchemaVersion, View};
+use crate::agent::threat_model::ThreatModel;
+use crate::agent::{self, dispatch_tool, review};
+use crate::evidence::Kind;
+use regex::Regex;
+use serde_json::{json, Map, Value};
+use std::path::Path;
+use std::sync::LazyLock;
+
+/// The kinds `atom_query` lists.
+const ATOM_KINDS: [&str; 12] = [
+    "files", "methods", "externalMethods", "internalMethods", "calls", "namespaces", "annotations",
+    "imports", "literals", "configFiles", "overlays", "tags",
+];
+
+fn tool(name: &str, description: &str, properties: Value, required: &[&str], reads: bool) -> Value {
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": {"type": "object", "properties": properties, "required": required},
+        "annotations": {"readOnlyHint": reads, "destructiveHint": false, "openWorldHint": false},
+    })
+}
+
+pub fn definitions(eval: bool) -> Vec<Value> {
+    let string = |text: &str| json!({"type": "string", "description": text});
+    let number = |text: &str| json!({"type": "integer", "description": text});
+    let place = |text: &str| {
+        json!({
+            "type": "object", "description": text, "required": ["file"],
+            "properties": {
+                "file": {"type": "string", "description": "Path relative to the source root"},
+                "line": {"type": "integer"},
+            },
+        })
+    };
+    let mut report_finding = json!({
+        "title": string("Such as 'Command injection in runReport'"),
+        "severity": {"type": "string", "enum": ["Critical", "High", "Medium", "Low", "Info"]},
+        "confidence": {"type": "string", "enum": ["Confirmed", "Plausible", "Low"], "description": "Before the check, which may lower it"},
+        "cwe": string("Such as CWE-78"),
+        "source": place("Where the untrusted input enters"),
+        "sink": place("The vulnerable place. For a record of a host, give the record id as the file"),
+        "sink_call": string("With an atom: regular expression for the short name of the sink's call. Chennai looks for a flow from untrusted input to it"),
+        "source_call": string("With sink_call: regular expression for a call whose answer is the source, as in flows"),
+        "source_tags": string("With sink_call: tags of the sources, separated by |. The default is all untrusted input"),
+        "proof_ref": string("With another analyzer: the id of the slice that shows the flow. Or the id of a lead of evidence_query (E-...)"),
+        "remediation": string("How to fix it"),
+    });
+    if eval {
+        report_finding["proof_expr"] = string("With an atom: a data-flow expression, instead of sink_call");
+    }
+    let mut tools = vec![
+        tool(
+            "open_project",
+            "Open a project, an .atom file, a binary with a blint report, or a saved BOM, and close \
+             the one that was open. Findings of the session that were not exported with get_report \
+             are gone after that. Says which analyzer covers it and what is missing.",
+            json!({
+                "path": string("Directory or file; the default is the working directory of the server"),
+                "source": string("Source root, when it is not the directory of path"),
+            }),
+            &[],
+            true,
+        ),
+        tool("summary", "What the analysis holds: language, counts, entry points and gaps.", json!({}), &[], true),
+        tool(
+            "query",
+            "List entities of one kind. open_project names the kinds that this project has.",
+            json!({
+                "kind": string("Such as methods, calls, tags, endpoints, sources, sinks, crypto or symbols"),
+                "pattern": string("Filter. A regular expression for the tags and configFiles of an atom"),
+                "limit": number("Rows to return"),
+                "offset": number("Rows to skip, with an atom"),
+            }),
+            &["kind"],
+            true,
+        ),
+        tool(
+            "flows",
+            "Data flows from untrusted input to dangerous calls: the evidence that input arrives. \
+             Without arguments it lists the most important ones.",
+            json!({
+                "sink": string("Only flows to this call: a regular expression for its short name, or a text to find with an analyzer other than atom"),
+                "source_tags": string("Tags of the sources, separated by |, with an atom"),
+                "source_call": string("With sink and an atom: start at the answer of this call, a regular expression for its short name or its code. A flow does not lead through a request to an AI model or another service, so begin there. When nothing comes back, name the expression that reads the answer, such as .*choices.*content"),
+                "sink_tags": string("Tags of the sinks, separated by |, with an atom and without sink"),
+                "passes_through": string("Only flows with this text in a step, with an atom and without sink"),
+                "not_through": string("Leave out flows with this text in a step, such as a sanitizer, with an atom and without sink"),
+                "limit": number("Flows to return"),
+                "offset": number("Flows to skip, with an atom"),
+            }),
+            &[],
+            true,
+        ),
+        tool(
+            "callsites",
+            "Where a function is called, not where it is declared.",
+            json!({"name": string("Regular expression for its short name, or a text with an analyzer other than atom"), "limit": number("Rows to return")}),
+            &["name"],
+            true,
+        ),
+        tool(
+            "callgraph",
+            "Who calls a method, or what it calls.",
+            json!({
+                "name": string("Regular expression for its name, or a text with an analyzer other than atom"),
+                "direction": {"type": "string", "enum": ["callers", "callees"], "description": "With an atom; the default is callers"},
+                "limit": number("Rows to return"),
+            }),
+            &["name"],
+            true,
+        ),
+        tool(
+            "guards",
+            "With an atom: the conditions a call depends on, or what always runs before it. Use it \
+             to look for a missing check.",
+            json!({
+                "code": string("Regular expression for the code of the call, such as .*executeQuery.*"),
+                "relation": {"type": "string", "enum": ["controlledBy", "dominatedBy"], "description": "The default is controlledBy"},
+                "limit": number("Rows to return"),
+            }),
+            &["code"],
+            true,
+        ),
+        tool(
+            "detail",
+            "Everything about one method, call, file or declaration.",
+            json!({
+                "name": string("Full name of a method or declaration, path of a file, or code of a call"),
+                "kind": {"type": "string", "enum": ["files", "methods", "calls"], "description": "With an atom; the default is methods"},
+                "file": string("With kind calls: the file of the call"),
+                "line": number("With kind calls: its line"),
+            }),
+            &["name"],
+            true,
+        ),
+        tool(
+            "bom_query",
+            "Components of the project's SBOM.",
+            json!({"query": string("Name, version, purl or license"), "type_filter": string("Such as library or cryptographic-asset")}),
+            &[],
+            true,
+        ),
+        tool(
+            "evidence_query",
+            "Records that BOM tools made about cryptography, services, AI components, packages and \
+             hosts. A lead is a place to look at and not a finding. Digests and key material are removed.",
+            json!({
+                "kind": {"type": "string", "enum": Kind::NAMES},
+                "leads_only": {"type": "boolean", "description": "Only records that a rule matched"},
+                "query": string("Text to find"),
+                "limit": number("Records to return, up to 100"),
+            }),
+            &[],
+            true,
+        ),
+        tool(
+            "report_finding",
+            "Have a claimed weakness checked and record it in this session. The answer is proven (the \
+             analyzer shows it at the claimed place), mismatch (it shows something else), refuted (it \
+             found nothing), error, or not assessed (nothing could check it). Only a proven finding \
+             may be called confirmed. A data flow proves injection-like weaknesses only.",
+            report_finding,
+            &["title", "severity", "confidence", "source", "sink"],
+            false,
+        ),
+        tool(
+            "get_findings",
+            "The findings of this session. With an id, only the claim and its proof, without the \
+             words of whoever reported it, for an independent review.",
+            json!({"id": string("Id of one finding")}),
+            &[],
+            true,
+        ),
+        tool("review_finding", REVIEW, review_properties(), &["finding_id", "verdict", "reason"], false),
+        tool(
+            "get_report",
+            "The report as text. Nothing is written to disk.",
+            json!({
+                "format": {"type": "string", "enum": ["markdown", "detailed", "json", "sarif", "vdr"], "description": "The default is markdown"},
+                "from": {"type": "string", "enum": ["session", "saved"], "description": "This session, which is the default, or the report.json that `chennai audit` saved for the project"},
+            }),
+            &[],
+            true,
+        ),
+    ];
+    if eval {
+        let mut evaluate = tool(
+            "evaluate",
+            "Run a chen DSL expression on the open atom, such as \
+             atom.method.name(\"main\").caller. The DSL is a full Scala REPL, so the person has to agree \
+             to what it runs.",
+            json!({
+                "expr": string("The expression"),
+                "flows": {"type": "boolean", "description": "The expression gives data flows, as reachableByFlows does"},
+            }),
+            &["expr"],
+            false,
+        );
+        evaluate["annotations"]["destructiveHint"] = json!(true);
+        evaluate["annotations"]["openWorldHint"] = json!(true);
+        tools.push(evaluate);
+    }
+    tools
+}
+
+const REVIEW: &str = "Record the verdict on a finding after trying to disprove it from the code. A \
+refutation needs a ground and at least one citation of a file and line that exist. An agent other \
+than the one that reported the finding should do this.";
+
+fn review_properties() -> Value {
+    agent::tools::review_finding_tool()["input_schema"]["properties"].clone()
+}
+
+/// The kinds that `query` accepts for the open project.
+pub fn query_kinds(project: &Project) -> Vec<String> {
+    if project.ctx.engine.is_some() {
+        return ATOM_KINDS.iter().map(ToString::to_string).collect();
+    }
+    let Some(backend) = &project.ctx.backend else {
+        return Vec::new();
+    };
+    let prefix = format!("{}_", backend.backend_name());
+    let mut kinds = Vec::new();
+    for tool in backend.tool_definitions() {
+        let listed = &tool["input_schema"]["properties"]["kind"]["enum"];
+        kinds.extend(listed.as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from));
+        // The other tools of a backend are kinds of their own.
+        if let Some(kind) = tool["name"].as_str().and_then(|n| n.strip_prefix(&prefix))
+            && !["query", "summary", "detail"].contains(&kind)
+        {
+            kinds.push(kind.to_string());
+        }
+    }
+    kinds.sort();
+    kinds.dedup();
+    kinds
+}
+
+pub fn run(project: &Project, name: &str, input: &Value) -> Result<String, String> {
+    match name {
+        "bom_query" | "evidence_query" => dispatch(project, name, input.clone()),
+        "report_finding" => report_finding(project, input),
+        "get_findings" => get_findings(project, input["id"].as_str()),
+        "review_finding" => review::record(&project.ctx, input),
+        "get_report" => get_report(project, input),
+        "summary" if project.ctx.engine.is_none() && project.ctx.backend.is_none() => {
+            Ok("There is no analysis of this project, only what evidence_query and bom_query give.".into())
+        }
+        _ => {
+            let (tool, input) = translate(project, name, input)?;
+            dispatch(project, &tool, input)
+        }
+    }
+}
+
+fn dispatch(project: &Project, tool: &str, input: Value) -> Result<String, String> {
+    let result = dispatch_tool(&project.ctx.tool_env(), "mcp", tool, &input);
+    let text = own_names(&result.content);
+    if result.is_error { Err(text) } else { Ok(text) }
+}
+
+/// Hints in a result name the tools of the standalone agent. Give them the names used here.
+fn own_names(text: &str) -> String {
+    static NAMES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(?:atom|golem|rusi|kosi|dosai|blint)_(summary|query|flows_through|flows|reaches|callsites|callgraph|controlflow|detail|dsl_eval)\b")
+            .expect("valid pattern")
+    });
+    let own = |found: &regex::Captures<'_>| match &found[1] {
+        "flows_through" | "reaches" => "flows".to_string(),
+        "controlflow" => "guards".into(),
+        "dsl_eval" => "evaluate".into(),
+        same => same.into(),
+    };
+    let text = text.replace("atom_reaches {name:", "flows {sink:").replace(" (or atom_flows_through)", "");
+    NAMES.replace_all(&text, own).into_owned()
+}
+
+/// The tool of the open analyzer that answers a call, and its arguments.
+fn translate(project: &Project, name: &str, input: &Value) -> Result<(String, Value), String> {
+    let text = |key: &str| input[key].as_str().filter(|s| !s.is_empty());
+    let mut args = Map::new();
+    let mut copy = |from: &str, to: &str| {
+        if let Some(value) = input.get(from) {
+            args.insert(to.into(), value.clone());
+        }
+    };
+    if project.ctx.engine.is_some() {
+        copy("limit", "limit");
+        copy("offset", "offset");
+        let tool = match name {
+            "summary" => "atom_summary",
+            "query" => {
+                let kind = text("kind").unwrap_or_default();
+                if !ATOM_KINDS.contains(&kind) {
+                    return Err(format!("the kinds here are {}", ATOM_KINDS.join(", ")));
+                }
+                copy("kind", "kind");
+                copy("pattern", "pattern");
+                "atom_query"
+            }
+            "flows" if text("sink").is_some() => {
+                copy("sink", "name");
+                copy("source_tags", "sourceTags");
+                copy("source_call", "sourceCall");
+                args.remove("offset");
+                "atom_reaches"
+            }
+            "flows" => {
+                let through = text("passes_through").is_some() || text("not_through").is_some();
+                copy("passes_through", "passesThrough");
+                copy("not_through", "doesNotPassThrough");
+                if !through {
+                    copy("source_tags", "sourceTags");
+                    copy("sink_tags", "sinkTags");
+                }
+                args.insert("preset".into(), json!("reachables"));
+                if through { "atom_flows_through" } else { "atom_flows" }
+            }
+            "callsites" => {
+                copy("name", "name");
+                "atom_callsites"
+            }
+            "callgraph" => {
+                copy("name", "name");
+                args.insert("direction".into(), json!(text("direction").unwrap_or("callers")));
+                "atom_callgraph"
+            }
+            "guards" => {
+                copy("code", "code");
+                args.insert("relation".into(), json!(text("relation").unwrap_or("controlledBy")));
+                "atom_controlflow"
+            }
+            "detail" => {
+                copy("name", "key");
+                copy("file", "file");
+                copy("line", "line");
+                args.insert("kind".into(), json!(text("kind").unwrap_or("methods")));
+                "atom_detail"
+            }
+            "evaluate" => {
+                copy("expr", "expr");
+                if input["flows"] == true { "atom_flows" } else { "atom_dsl_eval" }
+            }
+            _ => return Err(format!("unknown tool {name}")),
+        };
+        return Ok((tool.into(), Value::Object(args)));
+    }
+
+    let Some(backend) = &project.ctx.backend else {
+        return Err("there is no analysis of this project; open_project says how to get one".into());
+    };
+    copy("limit", "limit");
+    let kinds = query_kinds(project);
+    let kind = match name {
+        "summary" => "summary",
+        "query" => {
+            copy("pattern", "pattern");
+            text("kind").filter(|k| kinds.iter().any(|kind| kind == k)).ok_or_else(|| {
+                format!("the kinds here are {}", kinds.join(", "))
+            })?
+        }
+        "flows" => {
+            copy("sink", "pattern");
+            match text("sink") {
+                Some(_) if kinds.iter().any(|k| k == "dataflow") => "dataflow",
+                _ => "flows",
+            }
+        }
+        "callsites" | "callgraph" => {
+            copy("name", "pattern");
+            "callgraph"
+        }
+        "detail" => {
+            copy("name", "name");
+            copy("name", "pattern");
+            "detail"
+        }
+        _ => return Err(format!("{name} needs an atom, and this project was analyzed with {}", backend.backend_name())),
+    };
+    if kind != "summary" {
+        args.insert("kind".into(), json!(kind));
+    }
+    let command = if ["summary", "detail"].contains(&kind) { kind } else { "query" };
+    Ok((format!("{}_{command}", backend.backend_name()), Value::Object(args)))
+}
+
+fn report_finding(project: &Project, input: &Value) -> Result<String, String> {
+    let mut input = input.clone();
+    let sink_call = input["sink_call"].as_str().map(String::from);
+    if let (Some(call), None, true) = (sink_call, input.get("proof_expr"), project.ctx.engine.is_some()) {
+        let claim = json!({"name": call, "sourceTags": input["source_tags"], "sourceCall": input["source_call"]});
+        input["proof_expr"] = json!(agent::build_reaches_expr(&claim)?.0);
+    }
+    let answer = dispatch(project, "report_finding", input)?;
+    let model = project.ctx.source_root.as_deref().and_then(|root| ThreatModel::load(Path::new(root)));
+    let Some(model) = model else {
+        return Ok(answer);
+    };
+    let refuted = review::apply_scope_rules(&project.ctx, &model);
+    project.ctx.run.lock().unwrap().threat_model = Some(model.info());
+    Ok(if refuted > 0 {
+        format!("{answer}\nThe project's threat model puts it out of scope, so it is not asserted.")
+    } else {
+        answer
+    })
+}
+
+fn get_findings(project: &Project, id: Option<&str>) -> Result<String, String> {
+    let findings = project.ctx.findings.lock().unwrap();
+    if let Some(id) = id {
+        let finding = findings.findings.iter().find(|f| f.id == id).ok_or(format!("there is no finding {id}"))?;
+        let claim = review::claim_json(project.ctx.source_root.as_deref(), finding);
+        return serde_json::to_string_pretty(&claim).map_err(|e| e.to_string());
+    }
+    if findings.findings.is_empty() {
+        return Ok("No finding was recorded in this session.".into());
+    }
+    let rows = findings.findings.iter().map(|f| {
+        let review = f.review.as_ref().map_or("not reviewed".into(), |r| format!("review: {:?}", r.verdict));
+        format!(
+            "{} {:?} {} {}: {}, {}, {review}",
+            f.id,
+            f.severity,
+            f.cwe.as_deref().unwrap_or("no CWE"),
+            agent::markdown::inline(&f.title),
+            f.proof.state.words(),
+            if f.asserted { "asserted" } else { "not asserted" },
+        )
+    });
+    Ok(rows.collect::<Vec<_>>().join("\n"))
+}
+
+fn get_report(project: &Project, input: &Value) -> Result<String, String> {
+    let reports_dir = project.ctx.reports_dir.as_deref().unwrap_or(Path::new("."));
+    let (report, document) = if input["from"] == "saved" {
+        report::Report::read(&reports_dir.join("report.json"))?
+    } else {
+        let path = project.path.to_string_lossy();
+        let document = report::render(SchemaVersion::V2, &project.ctx, "mcp", Some(&path), None);
+        (report::Report::parse(document.clone())?, document)
+    };
+    let format = match input["format"].as_str().unwrap_or("markdown") {
+        "json" => return serde_json::to_string_pretty(&document).map_err(|e| e.to_string()),
+        "detailed" => ReportFormat::Detailed,
+        "sarif" => ReportFormat::Sarif,
+        "vdr" => ReportFormat::Vdr,
+        _ => ReportFormat::Short,
+    };
+    let source = project.ctx.source_root.as_deref().map(Path::new);
+    let root = agent::export::root_component(&[Some(reports_dir), source]);
+    let files = report::render_files(&report, format, &View::default(), root.as_ref())?;
+    Ok(files.into_iter().map(|(_, text)| text).collect::<Vec<_>>().join("\n"))
+}
