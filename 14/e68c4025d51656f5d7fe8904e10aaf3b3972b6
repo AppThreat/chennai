@@ -1,0 +1,47 @@
+bench/BASELINE.md
+  s_99149a04ea4a5d::t_4c0063157fe146 12-13
+bench/fixtures/replay/README.md
+  s_99149a04ea4a5d::t_6d0d7dd0c7d9ca 1-18
+bench/fixtures/replay/expected/rollup.json
+  s_99149a04ea4a5d::t_b07f5712f4d806 1-343
+bench/fixtures/replay/expected/rollup.md
+  s_99149a04ea4a5d::t_935c114ce47058 1-56
+bench/fixtures/replay/results/clean-rust_audit_rep1.json
+  s_99149a04ea4a5d::t_6c891759600ef7 1-100
+bench/fixtures/replay/results/cmdi-node-fixed_audit_rep1.json
+  s_99149a04ea4a5d::t_091b076c5c4f79 1-136
+bench/fixtures/replay/results/cmdi-node_audit_rep1.json
+  s_99149a04ea4a5d::t_44c109d6faffc2 1-168
+bench/fixtures/replay/results/cmdi-node_audit_rep2.json
+  s_99149a04ea4a5d::t_cb5077071fe20a 1-7
+bench/fixtures/replay/results/path-traversal-go_audit_rep1.json
+  s_99149a04ea4a5d::t_e9d7ad8be39d7e 1-152
+bench/fixtures/replay/results/sqli-java-fixed_audit_rep1.json
+  s_99149a04ea4a5d::t_3cdce3d7a67654 1-63
+bench/fixtures/replay/results/sqli-java_audit_rep1.json
+  s_99149a04ea4a5d::t_e6be21814d5cac 1-152
+bench/fixtures/replay/results/sqli-java_audit_rep2.json
+  s_99149a04ea4a5d::t_3f91ae6b8d00cb 1-100
+bench/fixtures/replay/results/xss-python_audit_rep1.json
+  s_99149a04ea4a5d::t_49fbea36306329 1-116
+bench/fixtures/replay/results/xss-python_audit_rep2.json
+  s_99149a04ea4a5d::t_c47e79b2652e47 1-152
+bench/src/main.rs
+  s_99149a04ea4a5d::t_3b69c249ba2c40 151,153-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "14e68c4025d51656f5d7fe8904e10aaf3b3972b6",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
