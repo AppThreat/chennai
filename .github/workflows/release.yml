@@ -78,6 +78,7 @@ jobs:
           mv engine/target/graalvm-native-image/chennai-engine chennai-engine-amd64
           upx -9 --lzma chennai-engine-amd64
           ./chennai-engine-amd64 --help
+          bash ci/native-smoke.sh ./chennai-engine-amd64
           sha512sum chennai-engine-amd64 > chennai-engine-amd64.sha512
           (cd tui && cargo build --release)
           cp tui/target/release/chennai chennai-amd64
@@ -165,6 +166,7 @@ jobs:
           mv engine/target/graalvm-native-image/chennai-engine chennai-engine-arm64
           upx -9 --lzma chennai-engine-arm64
           ./chennai-engine-arm64 --help
+          bash ci/native-smoke.sh ./chennai-engine-arm64
           sha512sum chennai-engine-arm64 > chennai-engine-arm64.sha512
           (cd tui && cargo build --release)
           cp tui/target/release/chennai chennai-arm64
@@ -237,6 +239,7 @@ jobs:
           bash ci/native-image-musl.sh --arch amd64 --output target/chennai-engine-musl-amd64
           upx -9 --lzma target/chennai-engine-musl-amd64
           docker run --rm -v "$(pwd):/workspace" -w /workspace alpine:3.22 /bin/sh -c "./target/chennai-engine-musl-amd64 --help"
+          docker run --rm -v "$(pwd):/workspace" -w /workspace eclipse-temurin:25-alpine /bin/sh -c "apk add --no-cache bash python3 && bash ci/native-smoke.sh ./target/chennai-engine-musl-amd64"
           mv target/chennai-engine-musl-amd64 chennai-engine-musl-amd64
           sha512sum chennai-engine-musl-amd64 > chennai-engine-musl-amd64.sha512
           rustup target add x86_64-unknown-linux-musl
@@ -323,6 +326,7 @@ jobs:
           bash ci/native-image.sh
           mv engine/target/graalvm-native-image/chennai-engine chennai-engine-darwin-arm64
           ./chennai-engine-darwin-arm64 --help
+          bash ci/native-smoke.sh ./chennai-engine-darwin-arm64
           sha512sum chennai-engine-darwin-arm64 > chennai-engine-darwin-arm64.sha512
           (cd tui && cargo build --release)
           cp tui/target/release/chennai chennai-darwin-arm64
@@ -427,6 +431,9 @@ jobs:
           .\chennai-win-amd64.exe --help
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compare the native engine with the JVM engine
+        shell: bash
+        run: bash ci/native-smoke.sh ./chennai-engine-win-amd64.exe engine/target/universal/stage/bin/chennai-engine.bat
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:

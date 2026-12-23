@@ -95,7 +95,8 @@ echo "Building linux/${ARCH} musl native image..."
 exec java -Xms512M -Xmx4G -jar /usr/local/bin/sbt-launch.jar "$@"
 SBT
     chmod +x /usr/local/bin/sbt
-    cd /workspace/engine && sbt "GraalVMNativeImage / packageBin"
+    # stage: the JVM engine that ci/native-smoke.sh compares the binary with
+    cd /workspace/engine && sbt "stage; GraalVMNativeImage / packageBin"
   '
 
 if [[ ! -f "${REPO_ROOT}/engine/target/graalvm-native-image/chennai-engine" ]]; then

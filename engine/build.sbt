@@ -47,6 +47,17 @@ lazy val engine = (project in file("."))
     // sbt 2 packs test classes+resources into jars (exportJars := true); keep exploded dirs so
     // tests can read their fixtures as plain files
     Test / exportJars := false,
+    // The runtime classpath, one path per line, for the native image metadata generator and its
+    // test: the test classpath adds scalatest and others that the image never contains
+    runtimeClasspathFile := Def.uncached {
+      val conv  = fileConverter.value
+      val paths = (Runtime / fullClasspath).value.map(a => conv.toPath(a.data).toString)
+      val out   = target.value / "runtime-classpath.txt"
+      IO.write(out, paths.mkString("", "\n", "\n"))
+      out
+    },
+    Test / javaOptions +=
+        s"-Dchennai.runtime.classpath.file=${runtimeClasspathFile.value.getAbsolutePath}",
     // sbt 2 moves `target` to target/out/jvm/scala-<version>/chennai-engine; the TUI, CI and the
     // release scripts expect the staged engine and the native image where sbt 1 put them
     Universal / UniversalPlugin.autoImport.stagingDirectory := baseDirectory.value / "target" / "universal" / "stage",
@@ -97,6 +108,7 @@ lazy val engine = (project in file("."))
 // time), so it carries the engine's jars and runs eval, complete and expression flows on a JVM
 // (JvmEngine.scala). They are resources of one extra jar on the image's class path, not in the stage.
 lazy val jvmEngineJars = taskKey[File]("Packs the engine's jars as resources for the native image")
+lazy val runtimeClasspathFile = taskKey[File]("Writes the runtime classpath, one path per line")
 
 // executeTests reads it through a dynamic task, which lintUnused cannot see
 Global / excludeLintKeys += testForkedParallel
