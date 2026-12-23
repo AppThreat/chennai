@@ -31,24 +31,25 @@ object DetailHandler:
 
   /** Resolve a (possibly relative) CPG filename to an absolute path that exists on disk. When
     * `sourceRoot` is provided it is tried first; otherwise candidates are derived from the atom
-    * path (atom dir, parent, grandparent — covers the common `reports/app.atom` layout).
+    * path (atom dir, parent, grandparent — covers the common `reports/app.atom` layout). Names such
+    * as `<includes>` are no files, and no valid paths on Windows.
     */
   private def resolveFile(
     filename: String,
     atomPath: String,
     sourceRoot: Option[String]
   ): Option[Path] =
-      if filename.isEmpty then None
-      else
-        val p = Paths.get(filename)
-        if p.isAbsolute && Files.isRegularFile(p) then return Some(p)
-        val atomDir = Paths.get(atomPath).toAbsolutePath.getParent
-        val roots = sourceRoot.map(Paths.get(_).toAbsolutePath).toSeq ++ Seq(
-          atomDir,
-          Option(atomDir.getParent).orNull,
-          Option(atomDir.getParent).flatMap(q => Option(q.getParent)).orNull
-        ).filter(_ != null)
-        roots.map(_.resolve(filename)).find(Files.isRegularFile(_))
+      Try(Paths.get(filename)).toOption.filter(_ => filename.nonEmpty).flatMap { p =>
+          if p.isAbsolute && Files.isRegularFile(p) then Some(p)
+          else
+            val atomDir = Paths.get(atomPath).toAbsolutePath.getParent
+            val roots = sourceRoot.map(Paths.get(_).toAbsolutePath).toSeq ++ Seq(
+              atomDir,
+              Option(atomDir.getParent).orNull,
+              Option(atomDir.getParent).flatMap(q => Option(q.getParent)).orNull
+            ).filter(_ != null)
+            roots.map(_.resolve(p)).find(Files.isRegularFile(_))
+      }
 
   /** Read lines [from, to] (1-based, inclusive) from a resolved file path. */
   private def readSourceLines(
