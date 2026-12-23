@@ -12,7 +12,7 @@
 
 use super::cwe::cwe_family;
 use super::fingerprint::{fingerprint, relative_file};
-use super::record::{Rating, Reproduction, Review, StageStatus};
+use super::record::{Rating, Reproduction, ReproductionState, Review, StageStatus, Verdict};
 use super::proof::{FlowPath, Proof, ProofKind, ProofState};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -120,6 +120,22 @@ fn proof_rank(state: ProofState) -> u8 {
 }
 
 impl Finding {
+    /// Whether the refuter, or a rule of the threat model, refuted the finding.
+    pub fn refuted(&self) -> bool {
+        self.review.as_ref().is_some_and(|r| r.verdict == Verdict::Refuted)
+    }
+
+    /// Whether the review reached an answer.
+    pub fn reviewed(&self) -> bool {
+        self.review.as_ref().is_some_and(|r| r.verdict != Verdict::NotAssessed)
+    }
+
+    /// Record what the review made of the finding. A refuted finding is not asserted.
+    pub fn apply_review(&mut self, review: Review) {
+        self.review = Some(review);
+        self.cap_confidence();
+    }
+
     /// Derive what follows from the proof: the confidence it allows, `asserted`, the fingerprint
     /// and the id. Files inside the source root are then named relative to it.
     pub fn settle(&mut self, source_root: Option<&str>) {
@@ -140,7 +156,10 @@ impl Finding {
             }
             ProofState::Refuted | ProofState::Mismatch => self.confidence = Confidence::Low,
         }
-        self.asserted = asserted(self.proof.state, &self.confidence);
+        if self.refuted() {
+            self.confidence = Confidence::Low;
+        }
+        self.asserted = !self.refuted() && asserted(self.proof.state, &self.confidence);
     }
 
     /// Read a persisted finding. One written by chennai 1.x was never checked against its claim,
@@ -185,6 +204,66 @@ impl Finding {
                 && family(self) == family(other)
                 && (&self.source.file, self.source.line) == (&other.source.file, other.source.line)
                 && (&self.sink.file, self.sink.line) == (&other.sink.file, other.sink.line))
+    }
+
+    /// The places where the finding says the weakness takes effect.
+    fn places(&self) -> impl Iterator<Item = (&str, Option<u32>)> {
+        std::iter::once((self.sink.file.as_str(), self.sink.line))
+            .chain(self.other_sinks.iter().map(|s| (s.file.as_str(), s.line)))
+    }
+
+    /// Whether what was reviewed for `self` includes every place `other` claims.
+    fn covers(&self, other: &Finding) -> bool {
+        let witness_end = |f: &Finding| {
+            let step = f.proof.witness.as_ref()?.steps.last()?;
+            Some((step.file.clone(), step.line))
+        };
+        other.places().all(|place| self.places().any(|own| own == place))
+            || (other.other_sinks.is_empty()
+                && witness_end(self).is_some()
+                && witness_end(self) == witness_end(other))
+    }
+
+    /// Carry what the verification stages recorded for `other`, a record of the same finding, over
+    /// to `self`. A refutation stays with the finding however it is reported again. Only a place
+    /// that the review did not see opens it again.
+    fn inherit(&mut self, other: &Finding) {
+        let strength = |f: &Finding| match f.review.as_ref().map(|r| r.verdict) {
+            Some(Verdict::Refuted) => 3,
+            Some(Verdict::Upheld) => 2,
+            Some(Verdict::NotAssessed) => 1,
+            None => 0,
+        };
+        let (reviewed, unreviewed): (&Finding, &Finding) = if strength(other) > strength(self) {
+            (other, self)
+        } else {
+            (self, other)
+        };
+        let mut review = reviewed.review.clone();
+        let mut confidence = None;
+        if reviewed.reviewed() && !unreviewed.reviewed() && !reviewed.covers(unreviewed) {
+            review = Some(Review {
+                verdict: Verdict::NotAssessed,
+                ground: None,
+                reason: "the finding was reported again at a place the review did not see".into(),
+                citations: Vec::new(),
+            });
+            confidence = Some(unreviewed.confidence.clone());
+        }
+        let reproduced = |r: &Option<Reproduction>| {
+            r.as_ref().is_some_and(|r| r.state == ReproductionState::Reproduced)
+        };
+        if self.reproduction.is_none() || reproduced(&other.reproduction) && !reproduced(&self.reproduction) {
+            self.reproduction = other.reproduction.clone().or(self.reproduction.take());
+        }
+        if self.rating.is_none() && self.severity == other.severity {
+            self.rating = other.rating.clone();
+        }
+        self.review = review;
+        if let Some(confidence) = confidence {
+            self.confidence = confidence;
+        }
+        self.cap_confidence();
     }
 
     /// Take over what `other`, a record of the same finding, knows about further sinks.
@@ -247,6 +326,7 @@ impl FindingSet {
                 } else {
                     (existing, finding)
                 };
+                kept.inherit(&dropped);
                 kept.absorb(dropped);
                 kept
             }
@@ -272,22 +352,24 @@ impl FindingSet {
     /// The findings reports leave out, counted by proof state, such as `2 refuted, 1 mismatch`.
     /// Empty when all are asserted.
     pub fn hidden_summary(&self) -> String {
+        let refuted = self.findings.iter().filter(|f| f.refuted()).count();
         let states = [
             (ProofState::Refuted, "refuted"),
             (ProofState::Mismatch, "mismatch"),
             (ProofState::Error, "error"),
             (ProofState::NotAssessed, "not assessed"),
         ];
-        states
-            .iter()
-            .filter_map(|(state, name)| {
+        (refuted > 0)
+            .then(|| format!("{refuted} refuted by review"))
+            .into_iter()
+            .chain(states.iter().filter_map(|(state, name)| {
                 let count = self
                     .findings
                     .iter()
-                    .filter(|f| !f.asserted && f.proof.state == *state)
+                    .filter(|f| !f.asserted && !f.refuted() && f.proof.state == *state)
                     .count();
                 (count > 0).then(|| format!("{count} {name}"))
-            })
+            }))
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -880,6 +962,53 @@ mod tests {
         set.add(record("pie-missing"));
         set.add(record("nx-missing"));
         assert_eq!(set.findings.len(), 2);
+    }
+
+    fn refutation() -> Review {
+        Review {
+            verdict: Verdict::Refuted,
+            ground: Some(crate::agent::record::RefutationGround::DeadCode),
+            reason: "nothing calls it".into(),
+            citations: vec![],
+        }
+    }
+
+    #[test]
+    fn a_refuted_finding_is_not_asserted_and_reporting_it_again_changes_nothing() {
+        let mut first = proven("a.rs", 5);
+        first.apply_review(refutation());
+        assert_eq!((first.asserted, first.confidence.clone()), (false, Confidence::Low));
+
+        for order in [true, false] {
+            let mut set = FindingSet::new();
+            let (a, b) = (first.clone(), proven("a.rs", 5));
+            if order {
+                set.add(a);
+                set.add(b);
+            } else {
+                set.add(b);
+                set.add(a);
+            }
+            let kept = &set.findings[0];
+            assert_eq!(set.findings.len(), 1);
+            assert!(kept.refuted() && !kept.asserted, "{kept:?}");
+            assert_eq!(kept.confidence, Confidence::Low);
+            assert_eq!(set.hidden_summary(), "1 refuted by review");
+        }
+    }
+
+    #[test]
+    fn a_new_place_opens_a_refuted_finding_again() {
+        let mut first = proven("a.rs", 5);
+        first.apply_review(refutation());
+        let mut second = proven("a.rs", 90);
+        second.fingerprint = first.fingerprint.clone();
+        let mut set = FindingSet::new();
+        set.add(first);
+        let kept = set.add(second);
+        assert_eq!(kept.review.as_ref().map(|r| r.verdict), Some(Verdict::NotAssessed));
+        assert!(kept.asserted && !kept.other_sinks.is_empty(), "{kept:?}");
+        assert_eq!(kept.confidence, Confidence::Confirmed);
     }
 
     #[test]

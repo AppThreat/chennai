@@ -81,7 +81,9 @@ pub fn report_finding(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
         if kept.asserted { "asserted" } else { "not asserted, hidden from the report" },
         state.words(),
     );
-    if kept.proof.state != state {
+    if kept.refuted() {
+        content.push_str("\nThis finding was refuted, and reporting it again does not change that.");
+    } else if kept.proof.state != state {
         content.push_str(&format!(
             "\nThis finding was already recorded with a better proof, which is kept: {}.",
             kept.proof.state.words()
