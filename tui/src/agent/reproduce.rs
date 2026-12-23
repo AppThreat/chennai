@@ -950,4 +950,47 @@ mod tests {
             .unwrap();
         assert!(left.trim().is_empty(), "{left}");
     }
+
+    /// The whole stage with a scripted model and a real container.
+    #[test]
+    #[ignore = "needs a running docker or podman and a local image"]
+    fn a_scripted_reproducer_reproduces_a_finding() {
+        use crate::agent::proof::ProofState;
+        use crate::agent::review::tests::{ctx, finding_at, get, Reply};
+
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        let dir = tempfile::tempdir_in(base).unwrap();
+        std::fs::write(dir.path().join("app.sh"), "# app\nv=$1\neval \"$v\"\n").unwrap();
+        readable_by_all(dir.path(), 0o755).unwrap();
+        readable_by_all(&dir.path().join("app.sh"), 0o644).unwrap();
+        let source = dir.path().canonicalize().unwrap();
+        let local = Runtime::find(&source).map(|r| r.official_images()).unwrap_or_default();
+        let Some(image) = local.into_iter().find(|i| {
+            ["debian:", "alpine:", "busybox:", "ubuntu:"].iter().any(|p| i.contains(p))
+        }) else {
+            eprintln!("skipped: no runtime or no small image with a shell is present");
+            return;
+        };
+
+        let (mut ctx, seen) = ctx(
+            Some(&source),
+            Box::new(|seen| {
+                Reply::Call(
+                    "run_reproducer",
+                    json!({"finding_id": seen.finding_id(), "command": "sh t.sh", "files": [
+                        {"path": "t.sh", "content": "sh /src/app.sh 'printenv CHENNAI_MARKER'\n"}]}),
+                )
+            }),
+        );
+        ctx.reports_dir = Some(source.join(".chen/chennai-reports"));
+        let id = finding_at(&ctx, "app.sh", (2, 3), "CWE-78", ProofState::Proven, "cli-source");
+
+        let options = Options { image: Some(image), ..Default::default() };
+        let stage = run(&ctx, &options, None, 4);
+        assert_eq!(stage.status, StageStatus::Completed, "{}", stage.summary);
+        let reproduction = get(&ctx, &id).reproduction.unwrap();
+        assert_eq!(reproduction.state, ReproductionState::Reproduced, "{reproduction:?}");
+        assert!(ctx.reports_dir.as_ref().unwrap().join(&reproduction.files[0]).is_file());
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
 }
