@@ -626,7 +626,7 @@ effort = "high"
 ### Prerequisites
 
 - Rust toolchain (edition 2024)
-- Scala 3.10.1 and sbt 2.1.4 (for atom mode engine development; chen 4.0.12 is fetched from GitHub Packages, so set GITHUB_TOKEN)
+- Scala 3.10.1 and sbt 2.1.4 (for atom mode engine development; chen 4.0.13 is fetched from GitHub Packages, so set GITHUB_TOKEN)
 - GraalVM Community Edition 25 for native-image builds (optional for development)
 - Rusi binary (for Rust mode development, optional)
 

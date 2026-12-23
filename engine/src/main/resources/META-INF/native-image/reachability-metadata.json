@@ -359,14 +359,6 @@
       ]
     },
     {
-      "type" : "scala.collection.parallel.ForkJoinTasks$",
-      "fields" : [
-        {
-          "name" : "defaultForkJoinPool$lzy1"
-        }
-      ]
-    },
-    {
       "type" : "scala.collection.parallel.immutable.ParVector",
       "fields" : [
         {
