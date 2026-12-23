@@ -147,6 +147,20 @@ pub fn definitions(eval: bool) -> Vec<Value> {
             true,
         ),
         tool(
+            "package_uses",
+            "Where the project uses its third-party packages, with file, line and the member used, from an \
+             atom. Without arguments, the packages with their number of uses. No use found does not prove \
+             that a package is unused.",
+            json!({
+                "package": string("A module, package name or purl, such as lodash or pkg:npm/lodash"),
+                "file": string("Only the uses in this file"),
+                "include_builtins": {"type": "boolean", "description": "Also list the language's standard library"},
+                "limit": number("Lines to show, up to 200"),
+            }),
+            &[],
+            true,
+        ),
+        tool(
             "evidence_query",
             "Records that BOM tools made about cryptography, services, AI components, packages and \
              hosts. A lead is a place to look at and not a finding. Digests and key material are removed.",
@@ -244,6 +258,7 @@ pub fn query_kinds(project: &Project) -> Vec<String> {
 
 pub fn run(project: &Project, name: &str, input: &Value) -> Result<String, String> {
     match name {
+        "package_uses" => package_uses(project, input),
         "bom_query" | "evidence_query" => dispatch(project, name, input.clone()),
         "report_finding" => report_finding(project, input),
         "get_findings" => get_findings(project, input["id"].as_str()),
@@ -257,6 +272,21 @@ pub fn run(project: &Project, name: &str, input: &Value) -> Result<String, Strin
             dispatch(project, &tool, input)
         }
     }
+}
+
+/// Answered from a saved slice when the server may not run analyzers.
+fn package_uses(project: &Project, input: &Value) -> Result<String, String> {
+    let atom = project.ctx.engine.as_ref().and_then(|e| e.lock().unwrap().atom.clone());
+    let Some(atom) = atom else {
+        return Err("package_uses needs an atom; bom_query lists the packages of this project".into());
+    };
+    let reports = project.ctx.reports_dir.as_deref().unwrap_or(Path::new("."));
+    if !project.analysis && crate::bom::uses::saved(&atom, reports).is_none() {
+        return Err("the uses of packages were not listed for this atom yet, and this server may not start \
+                    analyzers. The person who starts it can add --allow-analysis"
+            .into());
+    }
+    dispatch(project, "atom_package_uses", input.clone())
 }
 
 fn dispatch(project: &Project, tool: &str, input: Value) -> Result<String, String> {

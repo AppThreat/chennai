@@ -390,6 +390,13 @@ pub struct ToolEnv<'a> {
 
 impl ToolEnv<'_> {
     /// The BOM evidence of the run, read from the reports directory or the project when needed.
+    pub fn package_uses(&self) -> Result<Vec<crate::bom::uses::Use>, String> {
+        let atom = self.engine.and_then(|e| e.lock().unwrap().atom.clone()).ok_or("no atom is open")?;
+        let source = self.source_root.map(std::path::Path::new).ok_or("no source root configured")?;
+        let own = source.join(".chen").join("chennai-reports");
+        crate::bom::uses::load(&atom, source, self.reports_dir.unwrap_or(&own))
+    }
+
     pub fn evidence(&self) -> Arc<crate::evidence::Evidence> {
         let mut run = self.run.map(|r| r.lock().unwrap());
         if let Some(evidence) = run.as_ref().and_then(|r| r.evidence.clone()) {
@@ -745,6 +752,7 @@ pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) ->
         _ if backend_command(name).is_some() => {
             backend_dispatch(env, call_id, backend_command(name).unwrap_or_default(), input)
         }
+        "atom_package_uses" => wrap_result(call_id, package_uses(env, input)),
         "bom_query" => bom_query_dispatch(env, call_id, input),
         "evidence_query" => evidence_query_dispatch(env, call_id, input),
         "project_memory" => memory::memory_dispatch(env.source_root, call_id, input),
@@ -951,6 +959,19 @@ fn bom_query_dispatch(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
         content,
         is_error: false,
     }
+}
+
+/// Where the project uses its packages. The first call for an atom runs the atom CLI on a copy of it.
+fn package_uses(env: &ToolEnv, input: &Value) -> Result<String, String> {
+    use crate::bom::uses::{describe, Question};
+    let text = |key: &str| input[key].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let uses = env.package_uses()?;
+    Ok(describe(&uses, &Question {
+        package: text("package"),
+        file: text("file"),
+        builtins: input["include_builtins"].as_bool().unwrap_or(false),
+        limit: input["limit"].as_u64().unwrap_or(30).clamp(1, 200) as usize,
+    }))
 }
 
 fn evidence_query_dispatch(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecResult {

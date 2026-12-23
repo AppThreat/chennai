@@ -1,5 +1,6 @@
 //! Spawns and talks to the `chennai-engine` Scala process over stdio NDJSON.
 
+use crate::bom::uses::AtomFile;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
@@ -24,6 +25,8 @@ pub struct Engine {
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     next_id: i64,
+    /// The atom that is open, for tools that read it in another process.
+    pub atom: Option<AtomFile>,
 }
 
 impl Engine {
@@ -79,6 +82,7 @@ impl Engine {
             stdin,
             stdout: BufReader::new(stdout),
             next_id: 0,
+            atom: None,
         })
     }
 
@@ -103,6 +107,13 @@ impl Engine {
 
         if resp.get("ok").and_then(Value::as_bool) == Some(true) {
             let data = resp.get("data").cloned().unwrap_or(Value::Null);
+            if cmd == "open" {
+                let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+                self.atom = Some(AtomFile {
+                    path: text(&req["args"]["path"]).into(),
+                    language: text(&data["language"]),
+                });
+            }
             serde_json::from_value(data).map_err(|e| EngineError::Protocol(e.to_string()))
         } else {
             let msg = resp

@@ -256,6 +256,20 @@ impl Evidence {
         });
     }
 
+    /// Add to each package record what of the package the project uses.
+    pub fn add_uses(&mut self, uses: &[crate::bom::uses::Use]) {
+        for record in self.records.iter_mut().filter(|r| r.kind == Kind::Package && r.reference.starts_with("pkg:")) {
+            let own: Vec<_> = uses.iter().filter(|u| u.is_of(&record.reference)).collect();
+            if let Some(first) = own.first() {
+                let members = crate::bom::uses::members_line(own.iter().copied(), 5);
+                record.facts.insert(
+                    "used".into(),
+                    clean(&format!("{} times, first at {}:{}: {members}", own.len(), first.file, first.line), 300),
+                );
+            }
+        }
+    }
+
     pub fn find(&self, id: &str) -> Option<&Record> {
         self.records.iter().find(|r| r.id == id)
     }

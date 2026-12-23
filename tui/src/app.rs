@@ -2385,6 +2385,7 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
             s.push_str("  :atom_callgraph name=main    Call graph around a method\n");
             s.push_str("  :atom_callsites name=foo     Where a method is called\n");
             s.push_str("  :atom_controlflow name=foo   Control-flow of a method\n");
+            s.push_str("  :atom_package_uses package=x Where the project uses a package\n");
             s.push_str("  :atom_algorithms             Detected algorithms / crypto\n");
             s.push_str("  :atom_query kind=tags        Run a structured atom query\n");
             s.push_str("  :blint_… / :rusi_… / :golem_… / :kosi_… / :dosai_…   Backend tools, when a backend is loaded\n");

@@ -728,7 +728,7 @@ Free text input (without a slash) is also routed to the agent for ad hoc questio
 
 The agent's available tools depend on the analysis mode. These are the same tools a human can run with `:tool` (see below).
 
-**Atom mode (20 tools):** atom_traversal_docs, atom_summary, atom_query, atom_dsl_eval, atom_flows, atom_flows_through, atom_callsites, atom_callgraph, atom_controlflow, atom_reaches, atom_detail, atom_algorithms, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
+**Atom mode (21 tools):** atom_traversal_docs, atom_summary, atom_query, atom_dsl_eval, atom_flows, atom_flows_through, atom_callsites, atom_callgraph, atom_controlflow, atom_reaches, atom_detail, atom_algorithms, atom_package_uses, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
 
 **Rust/rusi mode (15 tools):** rusi_endpoints, rusi_summary, rusi_query, rusi_callgraph, rusi_flows, rusi_detail, rusi_crypto, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
 
@@ -756,6 +756,7 @@ Every agent tool can also be run by hand from the REPL — no API key or LLM rou
 :atom_callsites name=executeQuery
 :atom_reaches name=executeQuery sourceTags=framework-input,cli-source
 :bom_query query=log4j
+:atom_package_uses package=lodash
 ```
 
 Arguments are parsed as `key=value` pairs; values that parse as integers or booleans are coerced (`limit=20`, `deep=true`), everything else is a string. For a value that contains spaces, pass a JSON object instead:
@@ -763,6 +764,8 @@ Arguments are parsed as `key=value` pairs; values that parse as integers or bool
 ```
 :atom_dsl_eval {"expr": "atom.method.name(\".*Handler\").caller.toJson"}
 ```
+
+`atom_package_uses` shows where the project uses its third-party packages, from the `callsites` slice of atom 4. Without arguments it lists the packages with their number of uses and the members used most; `package=` takes a module, a package name or a purl, and `file=` one file. The slice is made when it is first asked for, from a copy of the open atom, and is kept in the reports directory until the atom changes. The standard library is left out unless you add `include_builtins=true`.
 
 Type `:` and press Ctrl+Space to autocomplete tool names; after a tool name and a space, Ctrl+Space completes that tool's argument keys. Only the tools for the current analysis mode are offered, so backend tools such as `:blint_strings`, `:rusi_flows`, `:golem_query`, `:kosi_flows`, and `:dosai_trace` appear automatically when their backend is loaded.
 

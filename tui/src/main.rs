@@ -2466,8 +2466,18 @@ fn run_audit_subcommand(
     if path.is_file() && engine.is_none() && backend.is_none() {
         given.push(path.to_path_buf());
     }
+    let mut evidence = gather_evidence(source_root.as_deref(), &reports_dir, &given)?;
+    let atom = engine.as_ref().and_then(|e| e.lock().unwrap().atom.clone());
+    if let (Some(atom), Some(root)) = (atom, &source_root)
+        && evidence.leads(evidence::Kind::Package).next().is_some()
+    {
+        match bom::uses::load(&atom, Path::new(root), &reports_dir) {
+            Ok(uses) => evidence.add_uses(&uses),
+            Err(e) => eprintln!("[audit] The uses of packages are not listed: {e}"),
+        }
+    }
     let run = agent::record::RunRecord {
-        evidence: Some(Arc::new(gather_evidence(source_root.as_deref(), &reports_dir, &given)?)),
+        evidence: Some(Arc::new(evidence)),
         ..Default::default()
     };
 

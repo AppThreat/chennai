@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex};
 pub struct Project {
     pub ctx: AgentCtx,
     pub path: PathBuf,
+    /// Whether the person who started the server lets it run analyzers.
+    pub analysis: bool,
 }
 
 /// The client has the model. Nothing here asks one.
@@ -92,7 +94,7 @@ impl Project {
             turn_budget: 0,
             token_budget: 0,
         };
-        let project = Project { ctx, path };
+        let project = Project { ctx, path, analysis: options.analysis };
         let text = project.describe(&notes);
         Ok((project, text))
     }
