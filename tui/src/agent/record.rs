@@ -127,11 +127,36 @@ pub struct ThreatModelInfo {
     pub warnings: Vec<String>,
 }
 
+/// Whose problem a finding is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    #[default]
+    Project,
+    /// The audit was about a change, and the finding does not touch it.
+    OutsideChange,
+    /// It starts and ends in code of a dependency that is stored in the project.
+    Dependency,
+}
+
+/// The change an audit was limited to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeInfo {
+    /// The revision as the user gave it.
+    pub since: String,
+    /// The commit the change starts from.
+    pub base: String,
+    /// Relative to the source root.
+    pub files: Vec<String>,
+}
+
 /// What a run records beside its findings.
 #[derive(Debug, Clone, Default)]
 pub struct RunRecord {
     pub threat_model: Option<ThreatModelInfo>,
     pub groups: Vec<Group>,
+    /// Set when only a change is audited.
+    pub change: Option<std::sync::Arc<super::change::Change>>,
     /// What BOM tools recorded, once it was read.
     pub evidence: Option<std::sync::Arc<crate::evidence::Evidence>>,
 }

@@ -59,7 +59,7 @@ impl Project {
         }
         if options.analysis && !is_bom {
             let root = source.to_string_lossy();
-            if let Err(e) = crate::gather_evidence(Some(&root), &reports_dir, &[]) {
+            if let Err(e) = crate::gather_evidence(Some(&root), &reports_dir, &[], true) {
                 notes.push(format!("BOM records were not made: {e}"));
             }
         }

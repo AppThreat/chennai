@@ -8,9 +8,9 @@
 use crate::evidence::TransitionItem;
 use super::coverage::Coverage;
 use super::cwe::cwe_family;
-use super::finding::{Finding, Location};
+use super::finding::{asserted, Finding, Location};
 use super::proof::{FlowPath, FlowStep, ProofKind};
-use super::record::{Group, RefutationGround, ReproductionState, Verdict};
+use super::record::{Group, RefutationGround, ReproductionState, Scope, Verdict};
 use super::report::{Report, View, hidden_lines, select};
 
 /// Invisible characters that keep a viewer from turning text into a link or a mention.
@@ -38,6 +38,7 @@ pub fn short(report: &Report, view: &View) -> String {
     for line in hidden_lines(&selection, view) {
         out.push_str(&format!("_{line} See report.detailed.md and report.json._\n\n"));
     }
+    dependency_section(&mut out, &report.findings, 10);
     transition_section(&mut out, report.post_quantum.as_deref(), 10);
     coverage_section(&mut out, &report.coverage, 10);
     out
@@ -104,6 +105,13 @@ fn header(report: &Report) -> String {
     }
     if let Some(path) = &report.path {
         out.push_str(&format!("Project: {}\n\n", code_span(path)));
+    }
+    if let Some(change) = &report.change {
+        out.push_str(&format!(
+            "Limited to the change since {} ({} files).\n\n",
+            code_span(&change.since),
+            change.files.len()
+        ));
     }
     if let Some(model) = &report.threat_model {
         out.push_str(&format!("Judged against the threat model in {}.\n\n", code_span(&model.path)));
@@ -461,6 +469,33 @@ fn transition_section(out: &mut String, items: Option<&[TransitionItem]>, limit:
     }
     if items.len() > limit {
         out.push_str(&format!("\n{} more are in report.json.\n", items.len() - limit));
+    }
+    out.push('\n');
+}
+
+/// Weaknesses inside copies of other projects, for whoever updates or reports to those.
+fn dependency_section(out: &mut String, findings: &[Finding], limit: usize) {
+    let inside: Vec<&Finding> = findings
+        .iter()
+        .filter(|f| f.scope == Scope::Dependency && !f.refuted() && asserted(f.proof.state, &f.confidence))
+        .collect();
+    if inside.is_empty() {
+        return;
+    }
+    out.push_str(
+        "## In dependencies\n\nThese start and end in code of other projects that is stored here. The \
+         fix is an update, or a report to that project.\n\n",
+    );
+    for finding in inside.iter().take(limit) {
+        out.push_str(&format!(
+            "- {:?}: {} in {}\n",
+            finding.severity,
+            inline(&clip(&finding.title, SHORT_TITLE)),
+            code_span(&place(&finding.sink.file, finding.sink.line)),
+        ));
+    }
+    if inside.len() > limit {
+        out.push_str(&format!("\n{} more are in report.json.\n", inside.len() - limit));
     }
     out.push('\n');
 }

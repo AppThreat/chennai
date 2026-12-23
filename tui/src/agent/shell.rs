@@ -225,6 +225,24 @@ fn run_git(source_root: &Path, args: &[&str]) -> Result<String, String> {
     read_output(&mut child)
 }
 
+/// The whole output of a git command that chennai itself runs. File names are taken as they are.
+pub fn git_text(source_root: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .current_dir(source_root)
+        .args(["--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"])
+        .args(args.first())
+        .args(args.first().filter(|c| **c == "diff").map(|_| "--no-ext-diff"))
+        .args(args.first().filter(|c| **c == "diff").map(|_| "--no-textconv"))
+        .args(args.iter().skip(1))
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("failed to run git: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("git: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 /// A revision from the model. One that starts with `-` would be read as an option, and git has
 /// options that write files.
 fn revision(rev: &str) -> Result<&str, String> {

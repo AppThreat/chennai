@@ -39,6 +39,9 @@ pub const DEFAULT_PIPELINE: &[&str] = &[
     "reporter",
 ];
 
+/// The pipeline of an audit that is limited to a change.
+pub const CHANGE_PIPELINE: &[&str] = &["change-reviewer", "reporter"];
+
 /// The stages that run from code after the pipeline. A pipeline cannot name them.
 const VERIFICATION_STAGES: [&str; 2] = ["refuter", "reproducer"];
 
@@ -250,7 +253,10 @@ pub fn run_audit_with(
 
     let evidence = ctx.tool_env().evidence();
     let mut pipeline_names = resolve_pipeline(&base, pipeline, skip_missing)?;
-    if pipeline.is_none() {
+    let change = ctx.run.lock().unwrap().change.clone();
+    if pipeline.is_none() && change.is_some() {
+        pipeline_names = CHANGE_PIPELINE.iter().map(ToString::to_string).collect();
+    } else if pipeline.is_none() {
         // A saved BOM without a project has no code for the other roles to read.
         if ctx.engine.is_none() && ctx.backend.is_none() && ctx.source_root.is_none() {
             pipeline_names = vec!["supply-chain".into(), "reporter".into()];
@@ -332,12 +338,18 @@ pub fn run_audit_with(
             continue;
         }
 
-        if role_name == "supply-chain" && evidence.packages_are_settled() {
-            eprintln!("\n[audit] Stage 'supply-chain' has nothing to check: no package rule matched.");
+        let nothing_to_do = if change.as_ref().is_some_and(|c| c.is_empty()) {
+            Some("No file changed, so there was nothing to check.")
+        } else if role_name == "supply-chain" && evidence.packages_are_settled() {
+            Some("The rules of the BOM tools matched nothing, so there was nothing to check.")
+        } else {
+            None
+        };
+        if let Some(why) = nothing_to_do {
+            eprintln!("\n[audit] Stage '{role_name}': {why}");
             stages.push(StageResult {
                 role: role_name.clone(),
-                summary: "The rules of the BOM tools matched nothing, so there was nothing to check."
-                    .to_string(),
+                summary: why.to_string(),
                 findings_delta: 0,
                 completed: true,
                 status: StageStatus::Completed,
@@ -365,6 +377,9 @@ pub fn run_audit_with(
             .ok_or_else(|| format!("failed to resolve role '{role_name}'"))?;
         let mut stage_objective = objective_text.to_string();
         stage_objective.push_str(&evidence.seed(role_name).unwrap_or_default());
+        if let Some(change) = change.as_ref().filter(|_| role_name != "reporter") {
+            stage_objective.push_str(&change.seed());
+        }
         if role_name == "reporter" {
             stage_objective.push_str(&recorded_findings(ctx));
         }
@@ -432,6 +447,12 @@ pub fn run_audit_with(
     }
 
     // --- Verification ---
+    if let Some(change) = &change {
+        let outside = change.apply(&mut ctx.findings.lock().unwrap());
+        if outside > 0 {
+            eprintln!("\n[audit] {outside} finding(s) do not touch the change and are set aside.");
+        }
+    }
     if let Some(model) = &threat_model {
         let refuted = review::apply_scope_rules(ctx, model);
         if refuted > 0 {

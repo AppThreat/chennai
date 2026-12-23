@@ -15,4 +15,6 @@ Read [reference/safety.md](../../reference/safety.md) first and follow its rules
 6. Look for a mismatch between the stated purpose and the change: a formatting change that touches a release script, a test file that is binary, a new host name.
 7. Call `report_finding` for weaknesses that the change adds or makes worse. List those that were there before apart from them.
 
+When the user wants a report file or a check for CI, suggest `chennai audit . --since <base>`. It is a separate run that calls a model with the user's own key, so ask before you start it. It audits only the functions that the change touches.
+
 End with a decision a reviewer can use: what blocks the merge, what should be followed up, and which changed files you did not look at.

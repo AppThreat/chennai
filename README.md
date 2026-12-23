@@ -403,6 +403,31 @@ chennai audit ./app --evidence ./depscan-reports
 chennai audit ./obom.cdx.json
 ```
 
+#### Auditing a change
+
+```bash
+chennai audit . --since origin/main
+```
+
+With `--since REVISION` an audit looks only at what changed: everything between the merge base with that
+revision and the files on disk, uncommitted and new files included. One role, `change-reviewer`, gets the
+diff instead of the whole pipeline, and the reporter and the refuter follow it. A finding counts when its
+source, its sink or a step of its proof is in a function that the change touches. The others are set
+aside in `report.json` with the scope `outside_change`. When nothing changed, no model is called. An atom
+or a report that is older than the change is made again in the reports directory.
+
+Such a run says nothing about the rest of the project, and its Coverage section states that. To compare
+it with a saved full audit use `chennai diff`, which counts findings outside the change as not seen.
+
+#### Findings in dependencies
+
+A finding that starts and ends in a dependency stored in the project (`node_modules`, `site-packages`,
+`third_party`, `Pods`, or a `vendor` directory that a package manager filled) is not asserted. The report
+lists it under "In dependencies", because the fix is an update or a report to that other project. A flow
+from the project's own code into a dependency is still a finding of the project.
+
+#### Audit options
+
 - `--pipeline recon,sink-hunter,reporter` overrides the default sequence (names must be discovered
   roles; `reporter` should stay last or you get a warning).
 - `--skip-missing-roles` drops unknown role names with a warning instead of erroring.
@@ -544,6 +569,7 @@ to decide which findings to act on.
 | `--no-thinking`        | false                 | Omit thinking blocks from the LLM request                           |
 | `--effort STR`         | medium                | Reasoning effort (low, medium, high, xhigh, max; not every model accepts each) |
 | `--resume`             | false                 | Resume interrupted audit: skip completed stages, restore findings     |
+| `--since REVISION`     | --                    | Audit only what changed since the merge base with this revision       |
 | `--include-low-value`  | false                 | Include findings that are not asserted in report.md                 |
 | `--evidence PATH`      | --                    | Saved BOMs or a dep-scan scan directory for `audit` (repeatable)     |
 | `--export LIST`        | --                    | Also write `sarif`, `vdr` or `advisory` files                       |

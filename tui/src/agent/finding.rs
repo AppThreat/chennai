@@ -12,7 +12,7 @@
 
 use super::cwe::cwe_family;
 use super::fingerprint::{fingerprint, relative_file};
-use super::record::{Rating, Reproduction, ReproductionState, Review, StageStatus, Verdict};
+use super::record::{Rating, Reproduction, ReproductionState, Review, Scope, StageStatus, Verdict};
 use super::proof::{FlowPath, Proof, ProofKind, ProofState};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -86,6 +86,9 @@ pub struct Finding {
     /// The id of the group of findings with the same root cause.
     #[serde(default)]
     pub group: Option<String>,
+    /// Only findings of the project itself are asserted.
+    #[serde(default)]
+    pub scope: Scope,
 }
 
 /// Another place of a merged finding, with the state of its own proof.
@@ -144,6 +147,15 @@ impl Finding {
         self.id = format!("F-{}", &self.fingerprint["v1:".len()..][..16]);
         self.source.file = relative_file(source_root, &self.source.file);
         self.sink.file = relative_file(source_root, &self.sink.file);
+        let vendored = |file: &str| super::scope::is_dependency(source_root, file);
+        if vendored(&self.sink.file) && vendored(&self.source.file) {
+            self.set_scope(Scope::Dependency);
+        }
+    }
+
+    pub fn set_scope(&mut self, scope: Scope) {
+        self.scope = scope;
+        self.cap_confidence();
     }
 
     fn cap_confidence(&mut self) {
@@ -159,7 +171,8 @@ impl Finding {
         if self.refuted() {
             self.confidence = Confidence::Low;
         }
-        self.asserted = !self.refuted() && asserted(self.proof.state, &self.confidence);
+        self.asserted =
+            self.scope == Scope::Project && !self.refuted() && asserted(self.proof.state, &self.confidence);
     }
 
     /// Read a persisted finding. One written by chennai 1.x was never checked against its claim,
@@ -178,6 +191,10 @@ impl Finding {
             *proof = serde_json::to_value(unchecked).ok()?;
         }
         let mut finding: Finding = serde_json::from_value(record).ok()?;
+        if finding.scope == Scope::OutsideChange {
+            // Which findings a change touches is decided in every run.
+            finding.scope = Scope::Project;
+        }
         if finding.fingerprint.is_empty() {
             finding.settle(source_root);
         } else {
@@ -346,7 +363,7 @@ impl FindingSet {
 
     /// Return the number of findings with `Confirmed` confidence.
     pub fn confirmed_count(&self) -> usize {
-        self.findings.iter().filter(|f| f.confidence == Confidence::Confirmed).count()
+        self.findings.iter().filter(|f| f.asserted && f.confidence == Confidence::Confirmed).count()
     }
 
     /// The findings reports leave out, counted by proof state, such as `2 refuted, 1 mismatch`.
@@ -844,6 +861,7 @@ mod tests {
             reproduction: None,
             rating: None,
             group: None,
+            scope: Default::default(),
         };
         f.settle(None);
         f

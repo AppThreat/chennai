@@ -155,6 +155,17 @@
         }
       ]
     },
+    "change": {
+      "description": "Set when the audit was limited to a change (--since). null otherwise.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/change"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "coverage": {
       "$ref": "#/$defs/coverage"
     },
@@ -487,7 +498,8 @@
         "review",
         "reproduction",
         "rating",
-        "group"
+        "group",
+        "scope"
       ],
       "properties": {
         "id": {
@@ -596,6 +608,14 @@
             "string",
             "null"
           ]
+        },
+        "scope": {
+          "enum": [
+            "project",
+            "outside_change",
+            "dependency"
+          ],
+          "description": "Whose problem the finding is. Only findings of the project are asserted. outside_change: the audit was limited to a change that the finding does not touch. dependency: it starts and ends in a copy of another project."
         }
       },
       "allOf": [
@@ -1154,6 +1174,30 @@
             "string",
             "null"
           ]
+        }
+      }
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "since",
+        "base",
+        "files"
+      ],
+      "properties": {
+        "since": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string",
+          "description": "The commit the change starts from."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     }

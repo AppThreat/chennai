@@ -198,6 +198,11 @@ enum CliCommand {
         /// Analysis objective (free text). Defaults to a full security audit.
         #[arg(long)]
         objective: Option<String>,
+        /// Audit only what changed since this revision, such as origin/main: everything between the
+        /// merge base and the files on disk. One role reviews the change instead of the full
+        /// pipeline, and findings that do not touch a changed function are set aside.
+        #[arg(long, value_name = "REVISION")]
+        since: Option<String>,
         /// Override the default pipeline with a comma-separated list of role names.
         /// Reporter must be last. Example: --pipeline recon,sink-hunter,reporter
         #[arg(long, value_delimiter = ',')]
@@ -2271,9 +2276,10 @@ fn open_without_atom(
     language: &str,
     source_dir: &Path,
     reports_dir: Option<&Path>,
+    written: Option<std::time::SystemTime>,
 ) -> Result<AuditTarget, Box<dyn std::error::Error>> {
     let reports_dir = reports_dir.map_or_else(|| default_reports_dir(source_dir), Path::to_path_buf);
-    let backend = analysis::load_or_run(language, source_dir, &reports_dir)?;
+    let backend = analysis::load_or_run_after(language, source_dir, &reports_dir, written)?;
     let bom_store = load_or_generate_bom(source_dir, &reports_dir, language);
     let source_root = project_root(source_dir).to_string_lossy().to_string();
     eprintln!("[audit] Language: {language}, analyzed with {}", backend.backend_name());
@@ -2307,18 +2313,19 @@ fn open_saved_bom(
 }
 
 /// Collect the BOM evidence of an audit: what was given, else the BOMs of an earlier run, else new
-/// ones, and the rules of cdx-audit on them.
+/// ones when `make` is set, and the rules of cdx-audit on them.
 fn gather_evidence(
     source_root: Option<&str>,
     reports_dir: &Path,
     given: &[PathBuf],
+    make: bool,
 ) -> Result<evidence::Evidence, Box<dyn std::error::Error>> {
     if let Some(missing) = given.iter().find(|p| !p.exists()) {
         return Err(format!("--evidence {}: no such file or directory", missing.display()).into());
     }
     std::fs::create_dir_all(reports_dir)?;
     let project = source_root.map(Path::new).filter(|p| p.is_dir());
-    if let (Some(project), true) = (project, given.is_empty()) {
+    if let (Some(project), true) = (project, make && given.is_empty()) {
         let language = bom::detect_language(project).unwrap_or_default();
         load_or_generate_bom(project, reports_dir, &language);
         let ai = reports_dir.join(evidence::produce::AI_BOM);
@@ -2360,8 +2367,31 @@ fn open_atom(
     engine_cmd: Option<&str>,
     reports_dir: Option<&Path>,
     debug: bool,
+    written: Option<std::time::SystemTime>,
 ) -> Result<AuditTarget, Box<dyn std::error::Error>> {
-    let atom_path = resolve_or_generate_atom(path, &source.map(|s| s.to_string()), true)?;
+    let found = resolve_or_generate_atom(path, &source.map(|s| s.to_string()), true);
+    let mut source = source;
+    let root: PathBuf;
+    let atom_path = match found {
+        Ok(atom) if !analysis::is_older(&atom, written) => atom,
+        Err(e) if written.is_none() => return Err(e),
+        // The project's own atom, when there is one, is left as it is.
+        found => {
+            root = source.map_or_else(|| project_root(path).to_path_buf(), PathBuf::from);
+            let reports = reports_dir.map_or_else(|| default_reports_dir(path), Path::to_path_buf);
+            let own = reports.join(bom::atom_gen::ATOM_FILENAME);
+            if analysis::is_older(&own, written) || !own.is_file() {
+                if let Ok(atom) = found {
+                    eprintln!("[audit] {} is older than the change.", atom.display());
+                }
+                eprintln!("[audit] Making an atom of the changed code...");
+                let language = bom::atom_gen::detect_language(&root).unwrap_or("all");
+                bom::generate_atom(&root, &own, language)?;
+            }
+            source = root.to_str();
+            own
+        }
+    };
     let atom_str = atom_path.to_string_lossy().to_string();
 
     let command = Engine::resolve_command(engine_cmd).ok_or(
@@ -2409,6 +2439,7 @@ fn run_audit_subcommand(
     source: Option<&str>,
     engine_cmd: Option<&str>,
     objective: Option<&str>,
+    since: Option<&str>,
     pipeline: Option<&Vec<String>>,
     reports_dir: Option<&Path>,
     turn_budget: Option<u64>,
@@ -2453,20 +2484,33 @@ fn run_audit_subcommand(
     let provider = agent::create_provider(&config).map_err(|e| format!("provider: {e}"))?;
 
     let source_dir = source.map_or_else(|| path.clone(), PathBuf::from);
+    let change = since.map(|rev| agent::change::Change::since(project_root(&source_dir), rev)).transpose()?;
+    if let Some(change) = &change {
+        eprintln!("[audit] {} file(s) changed since {}.", change.info.files.len(), change.info.base);
+    }
+    // An analysis from before the change describes other code.
+    let written = change.as_ref().and_then(|c| c.written);
     let AuditTarget { engine, backend, source_root, system_prompt, reports_dir } =
         if path.extension().is_some_and(|e| e == "json") && evidence::is_bom(path) {
             open_saved_bom(path, source, reports_dir)?
         } else {
             match analysis::language_without_atom(path, &source_dir) {
-                Some(language) => open_without_atom(&language, &source_dir, reports_dir)?,
-                None => open_atom(path, source, engine_cmd, reports_dir, debug)?,
+                Some(language) => open_without_atom(&language, &source_dir, reports_dir, written)?,
+                None => open_atom(path, source, engine_cmd, reports_dir, debug, written)?,
             }
         };
+    // An atom in a subdirectory makes that the source root, and files are named relative to it.
+    let change = match (change, since, &source_root) {
+        (Some(_), Some(rev), Some(root)) if Path::new(root) != project_root(&source_dir) => {
+            Some(agent::change::Change::since(Path::new(root), rev)?)
+        }
+        (change, ..) => change,
+    };
     let mut given = evidence.to_vec();
     if path.is_file() && engine.is_none() && backend.is_none() {
         given.push(path.to_path_buf());
     }
-    let mut evidence = gather_evidence(source_root.as_deref(), &reports_dir, &given)?;
+    let mut evidence = gather_evidence(source_root.as_deref(), &reports_dir, &given, change.is_none())?;
     let atom = engine.as_ref().and_then(|e| e.lock().unwrap().atom.clone());
     if let (Some(atom), Some(root)) = (atom, &source_root)
         && evidence.leads(evidence::Kind::Package).next().is_some()
@@ -2478,6 +2522,7 @@ fn run_audit_subcommand(
     }
     let run = agent::record::RunRecord {
         evidence: Some(Arc::new(evidence)),
+        change: change.map(Arc::new),
         ..Default::default()
     };
 
@@ -2574,8 +2619,8 @@ fn init_threat_model(
         .or_else(|| bom::detect_language(&source_dir))
         .unwrap_or_else(|| "unknown".into());
     let target = match &without_atom {
-        Some(language) => open_without_atom(language, &source_dir, None),
-        None => open_atom(&path, source, engine_cmd, None, false),
+        Some(language) => open_without_atom(language, &source_dir, None, None),
+        None => open_atom(&path, source, engine_cmd, None, false, None),
     };
     let facts = match &target {
         Ok(target) => agent::threat_model::DraftFacts::gather(
@@ -2635,6 +2680,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             source,
             engine,
             objective,
+            since,
             pipeline,
             reports_dir,
             turn_budget,
@@ -2666,6 +2712,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             source.as_deref(),
             engine.as_deref(),
             objective.as_deref(),
+            since.as_deref(),
             pipeline.as_ref(),
             reports_dir.as_deref(),
             *turn_budget,

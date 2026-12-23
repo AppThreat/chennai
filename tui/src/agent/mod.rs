@@ -39,6 +39,8 @@ pub mod orchestrator;
 pub mod transcript;
 pub mod roles;
 pub(crate) mod seal;
+pub(crate) mod change;
+pub(crate) mod scope;
 pub use debug_log::DebugLogger;
 
 use crate::config::{Config, ProviderKind};
@@ -68,6 +70,7 @@ const PROMPT_CODE_REVIEW: &str = include_str!("../../agents/code-review.md");
 
 // Embedded role-prompt templates for sub-agents in orchestrated mode.
 const ROLE_RECON: &str = include_str!("../../agents/roles/recon.md");
+const ROLE_CHANGE_REVIEWER: &str = include_str!("../../agents/roles/change-reviewer.md");
 const ROLE_SINK_HUNTER: &str = include_str!("../../agents/roles/sink-hunter.md");
 const ROLE_TAINT_PROVER: &str = include_str!("../../agents/roles/taint-prover.md");
 const ROLE_AUTH_BOUNDARY: &str = include_str!("../../agents/roles/auth-boundary.md");
@@ -144,6 +147,7 @@ pub fn role(name: &str) -> Option<SlashCommand> {
 pub fn builtin_role(name: &str) -> Option<&'static str> {
     match name {
         "recon" => Some(ROLE_RECON),
+        "change-reviewer" => Some(ROLE_CHANGE_REVIEWER),
         "sink-hunter" => Some(ROLE_SINK_HUNTER),
         "taint-prover" => Some(ROLE_TAINT_PROVER),
         "auth-boundary" => Some(ROLE_AUTH_BOUNDARY),

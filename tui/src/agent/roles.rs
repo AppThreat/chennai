@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 /// Canonical list of built-in role names compiled into the binary.
 const BUILTIN_ROLE_NAMES: &[&str] = &[
     "recon",
+    "change-reviewer",
     "sink-hunter",
     "taint-prover",
     "auth-boundary",
@@ -314,6 +315,14 @@ mod tests {
     // -----------------------------------------------------------------------
     // Name validation
     // -----------------------------------------------------------------------
+
+    #[test]
+    fn every_built_in_role_has_a_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in BUILTIN_ROLE_NAMES {
+            assert!(resolve_role(dir.path(), name).is_some_and(|r| !r.body.is_empty()), "{name}");
+        }
+    }
 
     #[test]
     fn valid_role_names_accepted() {
