@@ -259,11 +259,11 @@ During a single analysis the agent keeps a **working note** — its confirmed fi
 leads, open questions, discovered entrypoints, and planned next steps — updated through the
 `process_note` tool.
 
-- The note is shown to the model on every turn, so it always sees its own progress and avoids
-  re-investigating a lead it has already dismissed.
-- Long conversations are **compacted automatically** once they grow past a soft budget: older
-  tool results are replaced by short summaries while recent exchanges and the working note are
-  kept in full, keeping token usage bounded on large codebases.
+- The note is shown to the model again whenever it changes, so the model sees its own progress and
+  avoids re-investigating a lead it has already dismissed.
+- A conversation is only ever added to, never edited. One that grows too large for the model is
+  replaced by a new one that opens with your request, a summary of the work and the recorded
+  findings. `compaction_tokens` in the config file sets the size at which that happens.
 - The working note and findings are saved under `<source_root>/.chen/agent-state/` (local only
   and git-ignored) so an interrupted session can resume where it left off.
 
@@ -278,13 +278,15 @@ single job and a minimal toolset:
 - **taint-prover** — proves end-to-end source→sink data-flow paths.
 - **auth-boundary** — checks whether reachable sinks are guarded by auth/validation.
 - **supply-chain** — reviews dependencies for known-vulnerable or suspicious usage.
-- **reporter** — synthesizes the final report and records each confirmed finding.
+- **reporter** — records the findings that no other role has recorded yet and writes the summary.
 
 Each sub-agent runs in its own isolated conversation and returns only a short summary to the
 coordinator, so the coordinator's context stays small even across a large audit. The sub-agents
 share one findings pool and one working note, so results and ruled-out leads accumulate without
 duplicated effort. The role prompts live in `tui/agents/roles/`; drop a file with the same name
-under `~/.config/chennai/agents/roles/` to override a role for your own workflow.
+under `~/.config/chennai/agents/roles/` to override a role for your own workflow. A role file can
+name a `model:` and an `effort:` in its front matter. A role file inside the analyzed project
+(`.chen/agents/roles/`) can neither choose a model nor raise the effort.
 
 ```bash
 chennai app.atom --source ./app --orchestrate \
@@ -318,7 +320,7 @@ code-driven pipeline**, so the orchestration shape is reproducible and the run i
 in CI:
 
 ```
-recon → sink-hunter → taint-prover → auth-boundary → supply-chain → reporter
+recon → sink-hunter → taint-prover → auth-boundary → supply-chain → reporter → refuter
 ```
 
 ```bash
@@ -331,10 +333,14 @@ A binary, APK or IPA needs a blint report next to it or in the reports directory
 languages need a `.atom` file.
 
 Each stage runs as an isolated sub-agent that shares one findings pool, working note, and token
-ledger with the others (exactly like `--orchestrate`), and `reporter` runs last because it owns
-the finding-recording tool. Only the *pipeline shape* and *cost envelope* are deterministic; the
-LLM's per-stage text is not — pass `--effort high` (or `max`) and a temperature-0 provider where
-supported for the most stable output.
+ledger with the others (exactly like `--orchestrate`), and `reporter` runs at the end of the
+pipeline because it records what the others left out. Only the *pipeline shape* and *cost
+envelope* are deterministic; the LLM's per-stage text is not.
+
+The audit enforces its token budget, 2,000,000 by default, in which input read from the cache counts
+a tenth. Every stage keeps a share that earlier stages cannot use, and a stage at its limit gets one
+last turn to record its results. A stage that was cut off, refused by the model or failed is named in
+the report, and the run counts as incomplete.
 
 - `--pipeline recon,sink-hunter,reporter` overrides the default sequence (names must be discovered
   roles; `reporter` should stay last or you get a warning).
@@ -342,18 +348,94 @@ supported for the most stable output.
 - `--resume` skips stages that already completed in a prior run and restores findings/notes
   from `.chen/agent-state/`, so interrupted or truncated audits can pick up where they left off.
   Stage progress is saved incrementally after each completed stage.
+  Use it only for runs of your own, since it trusts that folder.
 - `--include-low-value` also shows the findings that are not asserted in `report.md`.
   `report.json` always includes all findings.
 - `--json` prints the [JSON document](#json-output) on stdout.
+- `--no-refute` skips the refuter, and `--reproduce` adds the reproducer (see below).
+- `--role-model role=model` and `--role-effort role=effort` set the model and effort of one role.
+  Both can be repeated.
 
 The recon stage records candidate dangerous sink call sites in the Process Note's `candidate_sinks`
 field (structured as `"file:line sink_api"`), and sink-hunter starts from that list instead of
 re-discovering sinks from scratch.
 
-Reports (`report.md`/`report.json`), the working note, and the reconciling run profile
-(`.chen/agent-state/profile.json`) are written just as with `--orchestrate`. Note that
-`report.md` hides findings that are not asserted by default (see `--include-low-value`);
-`report.json` always contains the complete set.
+The [reports](#reports-and-exports), the working note, and the reconciling run profile
+(`.chen/agent-state/profile.json`) are written just as with `--orchestrate`.
+
+#### Checking the findings
+
+**Refuter.** After the pipeline, each asserted finding goes to a new conversation that tries to
+disprove it. The refuter gets the claim and the analyzer's proof, but not the title, the notes or
+anything else the finder wrote. It has read-only tools, and the analyzed project cannot replace its
+prompt. A refutation needs a reason from a fixed list, such as `sanitized` or `dead_code`, and it
+counts only when every file and line it cites exists. A refuted finding is no longer asserted, and
+stays in `report.json` and `report.detailed.md` with the reason. The refuter is a model too and can be
+wrong, so read those reasons. When it gives no valid answer, the finding is marked as not assessed.
+
+**Threat model.** `chennai threat-model init ./app` writes a draft of `.chennai/threat-model.md` from
+what the analyzer reports, without a model, and never overwrites a file. Edit it to say what the
+project defends against. An existing `.oss-scanner/threat_model.md` is read when there is no such file.
+
+```yaml
+---
+untrusted_sources: [framework-input]
+trusted_sources: [env-source]
+exclude: ["tests/**"]
+severity:
+  cwe: { command-injection: Critical, CWE-79: Medium }
+  entry_points: { cli-source: Medium, "admin/**": Low }
+---
+Describe in prose what an attacker can and cannot do.
+```
+
+Rules refute findings from trusted sources or excluded files. `severity.cwe` sets the severity of a
+kind of weakness and `severity.entry_points` caps it. The report names the threat model it used. When
+you audit a project you do not trust, read its threat model first, since it can hide findings.
+
+**Reproducer.** With `--reproduce`, the model writes a test for each asserted finding and chennai runs
+it in docker or podman, never outside a container. The container has no network, no capabilities and
+none of your environment, the source is mounted read-only, and memory, processes and time are
+limited. Only official images that are already present are used, unless `--reproduce-image` names one.
+`--reproduce-timeout` sets the seconds one test may run (120 by default).
+
+A finding is `reproduced` when the test prints a random marker, and no longer prints one with the
+sink's file emptied. That shows the result depends on that file. It does not show that the weakness
+caused it, so read the test, which is kept under `reproducers/` in the reports directory. A finding that was
+not reproduced can still be real.
+
+### Reports and exports
+
+Every run with a reports directory writes these files, also when there are no findings:
+
+- `report.md`: the short report, with asserted findings only unless `--include-low-value` is given.
+- `report.detailed.md`: every step of each proof, how to repeat the check, the review, the
+  reproduction, and the findings that were rejected.
+- `report.json`: the same document that `--json` prints, always with all findings.
+
+Each has a coverage section that says which stages ran and what was not assessed. A report without
+findings covers only that. Known secret formats are replaced with `***redacted***`, but check a report
+before you share it.
+
+`--export sarif,vdr,advisory` adds a SARIF 2.1.0 file for code scanning, a CycloneDX 1.6 vulnerability
+disclosure report, and a draft advisory for each confirmed finding. Chennai sends none of them
+anywhere. `--min-severity medium` leaves lower severities out of the Markdown reports and exports.
+
+```bash
+chennai report .chen/chennai-reports/report.json --format sarif -o report.sarif
+```
+
+`chennai report` renders a saved `report.json` again without a model, as `short`, `detailed`, `sarif`,
+`vdr` or `advisory`.
+
+```bash
+chennai diff old/report.json new/report.json --fail-on new
+```
+
+`chennai diff` matches findings by fingerprint. With `--fail-on new` it exits with status 1 when a
+finding is newly asserted. It never calls a missing finding fixed, because a model can overlook what it
+found before: the finding is "no longer reported" when the new run was complete and had the same
+stages, and "not seen" otherwise.
 
 ### JSON output
 
@@ -367,7 +449,8 @@ chennai ./app --ask "Audit for SQL injection" --json > result.json
 
 Its main keys are `mode` (`audit`, `orchestrate` or `single`), `analyzers`, `findings` (a flat
 list, each with `asserted`, `fingerprint` and a `proof` carrying `state`, `reason` and the
-`witness` path), `totals` (with a count per proof state), `stages` and `profile`. Read `asserted`
+`witness` path, and where they ran a `review`, `reproduction` and `rating`), `groups` (findings with
+one cause), `coverage`, `totals` (with a count per proof state), `stages` and `profile`. Read `asserted`
 to decide which findings to act on.
 
 `--schema v1` prints the previous `chennai.audit.v1` shape, where `proof.verified` and
@@ -386,17 +469,25 @@ to decide which findings to act on.
 | `--orchestrate`        | false                 | Coordinate focused sub-agents for a broad audit (see above)         |
 | `--max-subagents N`    | 8                     | Hard cap on sub-agents per orchestrated run (guarantees termination) |
 | `--turn-budget N`      | 80                    | Advisory total turn budget; warns the coordinator, never blocks     |
-| `--token-budget N`     | 1500000               | Advisory total token budget; warns the coordinator, never blocks    |
+| `--token-budget N`     | 256000                | Advisory total token budget; `audit` enforces it, default 2000000   |
 | `--provider STR`       | anthropic             | LLM provider (anthropic or openai)                                  |
-| `--model STR`          | claude-opus-4-8       | LLM model name                                                      |
+| `--model STR`          | claude-opus-5-6       | LLM model name                                                      |
+| `--role-model R=M`     | --                    | Model of one role (repeatable)                                      |
+| `--role-effort R=E`    | --                    | Effort of one role (repeatable)                                     |
 | `--api-key STR`        | env var               | API key for the LLM provider                                        |
 | `--base-url STR`       | --                    | Custom API base URL for OpenAI-compatible endpoints                 |
 | `--reports-dir PATH`   | .chen/chennai-reports | Directory for markdown reports and BOM files                        |
 | `--system-prompt PATH` | --                    | Path to a custom system prompt file (overrides the built-in prompt) |
 | `--no-thinking`        | false                 | Omit thinking blocks from the LLM request                           |
-| `--effort STR`         | high                  | Reasoning effort (low, medium, high, xhigh, max)                    |
+| `--effort STR`         | medium                | Reasoning effort (low, medium, high, xhigh, max)                    |
 | `--resume`             | false                 | Resume interrupted audit: skip completed stages, restore findings     |
 | `--include-low-value`  | false                 | Include findings that are not asserted in report.md                 |
+| `--export LIST`        | --                    | Also write `sarif`, `vdr` or `advisory` files                       |
+| `--min-severity STR`   | --                    | Leave lower severities out of the Markdown reports and exports      |
+
+The default model, Claude Opus 5.6, needs 30-day data retention. An organization with zero data
+retention gets an error 400 from it and can use `--model claude-opus-5-5`. The model can also decline
+a security question; chennai then says so instead of reporting an empty result.
 
 ### Environment variables
 
@@ -410,7 +501,7 @@ to decide which findings to act on.
 - `CHENNAI_BASE_URL`: Custom API base URL for OpenAI-compatible endpoints. Same as `--base-url`.
 - `CHENNAI_MAX_SUBAGENTS`: Hard cap on sub-agents per orchestrated run. Same as `--max-subagents`.
 - `CHENNAI_TURN_BUDGET`: Advisory total turn budget. Same as `--turn-budget`.
-- `CHENNAI_TOKEN_BUDGET`: Advisory total token budget. Same as `--token-budget`.
+- `CHENNAI_TOKEN_BUDGET`: Total token budget. Same as `--token-budget`.
 - `CDXGEN_CMD`: Path to the cdxgen binary.
 - `ATOM_CMD`: Path to the atom CLI binary (e.g. `/path/to/atom/atom.sh`).
 - `RUSI_CMD`, `GOLEM_CMD`, `KOSI_CMD`, `DOSAI_CMD`, `BLINT_CMD`: Path to the binary of that analyzer. Overrides PATH lookup. `KOSI_CMD` may also name a jar.
