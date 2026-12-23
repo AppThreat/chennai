@@ -11,7 +11,8 @@
 //! Unmatched reported findings → false positives (FP).
 //! Unmatched ground truth → false negatives (FN).
 
-use crate::corpus::{cwe_family, CorpusCase};
+use crate::corpus::CorpusCase;
+use crate::cwe::cwe_family;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 

@@ -112,7 +112,7 @@ Each corpus case lives in `corpus/<case-name>/` and contains:
 ### Scoring Rules
 
 1. A finding is a **True Positive (TP)** for a ground-truth entry iff:
-   - CWE family matches (coarse mapping — see `cwe_family()` in `corpus.rs`).
+   - CWE family matches (coarse mapping — see the CWE family mapping below).
    - Sink file matches (basename comparison).
    - Sink line is within `line_window` of the ground-truth sink line.
    - If `must_be_reachable`, the finding must be marked confirmed/reachable.
@@ -122,18 +122,37 @@ Each corpus case lives in `corpus/<case-name>/` and contains:
 
 ## CWE Family Mapping
 
-The scorer groups CWEs into coarse families to tolerate minor CWE numbering differences:
+A finding and a ground-truth entry must belong to the same CWE family. The families come from
+`tui/src/agent/cwe.rs`, which chennai also uses for finding fingerprints and which the scorer
+includes by path, so there is one table.
 
-| Range | Family |
-|-------|--------|
-| CWE-78, CWE-79–119 | `injection` (OS command, SQL, LDAP, XSS, etc.) |
-| CWE-22–23 | `path-traversal` |
-| CWE-287–306, CWE-352–400 | `auth` |
-| CWE-494–502 | `dos` |
-| CWE-200–220 | `info-leak` |
-| CWE-787–799 | `deserialization` |
+| Family | CWE identifiers |
+|--------|-----------------|
+| `command-injection` | 77, 78, 88 |
+| `sql-injection` | 89, 564, 943 |
+| `xss` | 79, 80, 83, 87 |
+| `code-injection` | 94, 95, 96, 1336 |
+| `crlf-injection` | 93, 113, 117 |
+| `ldap-injection` | 90 |
+| `xxe` | 611, 776, 827 |
+| `path-traversal` | 22, 23, 35, 36, 73 |
+| `deserialization` | 502 |
+| `ssrf` | 918 |
+| `open-redirect` | 601 |
+| `authorization` | 284, 285, 639, 862, 863 |
+| `authentication` | 287, 288, 290, 306 |
+| `hardcoded-secret` | 259, 321, 798 |
+| `weak-crypto` | 326, 327, 328, 916 |
+| `weak-randomness` | 330, 331, 338 |
+| `certificate-validation` | 295, 297 |
+| `info-leak` | 200, 209, 497, 532 |
+| `resource-exhaustion` | 400, 770, 1333 |
+| `memory-bounds` | 119 to 122, 125, 787, 788 |
+| `use-after-free` | 415, 416 |
+| `integer-overflow` | 190, 191 |
+| `race-condition` | 362, 367 |
 
-All other CWEs match literally.
+Any other identifier is a family of its own.
 
 ## Adding a New Case
 
@@ -158,7 +177,7 @@ bench/
 ├── BASELINE.md            # Placeholder for funded run results
 ├── src/
 │   ├── main.rs            # CLI: run / score subcommands
-│   ├── corpus.rs          # Corpus case loading and CWE-family mapping
+│   ├── corpus.rs          # Corpus case loading
 │   ├── scoring.rs         # Deterministic TP/FP/FN scoring
 │   └── report.rs          # Rollup generation (JSON + Markdown)
 ├── corpus/                # Curated benchmark cases with ground truth

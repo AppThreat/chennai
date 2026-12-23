@@ -6,6 +6,8 @@
 //!   chennai-bench score [--results-dir DIR] [--output-dir DIR]
 
 mod corpus;
+#[path = "../../tui/src/agent/cwe.rs"]
+mod cwe;
 mod report;
 mod scoring;
 

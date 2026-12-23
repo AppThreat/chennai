@@ -100,63 +100,9 @@ impl CorpusCase {
     }
 }
 
-/// Coarse CWE-family mapping: groups related CWEs so that minor CWE number
-/// differences (e.g. CWE-78 vs CWE-89, both injection) still match.
-pub fn cwe_family(cwe: &str) -> &str {
-    // Strip the numeric part and match by prefix/family.
-    let num = cwe.strip_prefix("CWE-").unwrap_or(cwe);
-    match num.parse::<u32>() {
-        Ok(n) => {
-            // Group by hundreds range (coarse but practical).
-            if n == 78 || (79..=119).contains(&n) {
-                "injection" // CWE-78: OS Command, CWE-89: SQL, CWE-90: LDAP, etc.
-            } else if (22..=23).contains(&n) {
-                "path-traversal"
-            } else if (287..=306).contains(&n) || (352..=400).contains(&n) {
-                "auth"
-            } else if (494..=502).contains(&n) {
-                "dos"
-            } else if (200..=220).contains(&n) {
-                "info-leak"
-            } else if (787..=799).contains(&n) {
-                "deserialization"
-            } else {
-                cwe
-            }
-        }
-        Err(_) => cwe,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn cwe_family_groups_injection_variants() {
-        assert_eq!(cwe_family("CWE-78"), "injection");  // OS Command
-        assert_eq!(cwe_family("CWE-89"), "injection");  // SQL
-        assert_eq!(cwe_family("CWE-90"), "injection");  // LDAP
-        assert_eq!(cwe_family("CWE-79"), "injection");   // XSS
-    }
-
-    #[test]
-    fn cwe_family_groups_path_traversal() {
-        assert_eq!(cwe_family("CWE-22"), "path-traversal");
-        assert_eq!(cwe_family("CWE-23"), "path-traversal");
-    }
-
-    #[test]
-    fn cwe_family_groups_auth() {
-        assert_eq!(cwe_family("CWE-287"), "auth");
-        assert_eq!(cwe_family("CWE-306"), "auth");
-    }
-
-    #[test]
-    fn cwe_family_passthrough_for_unknown() {
-        assert_eq!(cwe_family("CWE-999"), "CWE-999");
-        assert_eq!(cwe_family("SOME-OTHER"), "SOME-OTHER");
-    }
 
     #[test]
     fn default_ground_truth_values() {
