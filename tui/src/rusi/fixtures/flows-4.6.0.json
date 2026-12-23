@@ -1,0 +1,438 @@
+{
+ "tool": {
+  "name": "rusi",
+  "version": "4.6.0",
+  "description": "Rust source analysis inspector"
+ },
+ "options": {
+  "directory": "/src/rs",
+  "backend": "stable",
+  "analysis_scope": "default",
+  "call_graph_mode": "static",
+  "data_flow_mode": "security",
+  "include_tests": false,
+  "max_call_candidates": 8,
+  "platforms": "host"
+ },
+ "modules": [
+  {
+   "name": "demo",
+   "version": "0.1.0",
+   "manifest_path": "/src/rs/Cargo.toml",
+   "workspace_member": true
+  }
+ ],
+ "api_endpoints": [],
+ "diagnostics": [],
+ "data_flow": {
+  "mode": "security",
+  "nodes": [
+   {
+    "id": "df-node-07a9731e8f7862b2",
+    "kind": "local",
+    "name": "raw",
+    "package_path": "demo",
+    "purl": "pkg:cargo/demo@0.1.0",
+    "function": "demo::main",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 3,
+     "column": 4
+    },
+    "source": false,
+    "sink": false,
+    "category": "",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-0c6588f03f0aa676",
+    "kind": "sink",
+    "name": "arg",
+    "package_path": "demo",
+    "purl": "pkg:cargo/demo@0.1.0",
+    "function": "demo::run::launch",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 8,
+     "column": 42
+    },
+    "source": false,
+    "sink": true,
+    "category": "process-exec",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-102d2a619ba4a750",
+    "kind": "call_return",
+    "name": "demo::prepare",
+    "package_path": "demo",
+    "purl": "pkg:cargo/demo@0.1.0",
+    "function": "demo::main",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 5,
+     "column": 16
+    },
+    "source": false,
+    "sink": false,
+    "category": "",
+    "parameter_index": 0,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-20ba596a65628267",
+    "kind": "local",
+    "name": "step",
+    "package_path": "demo",
+    "purl": "pkg:cargo/demo@0.1.0",
+    "function": "demo::main",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 3,
+     "column": 4
+    },
+    "source": false,
+    "sink": false,
+    "category": "",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-49db097dd2842c4f",
+    "kind": "source",
+    "name": "std::env::var",
+    "package_path": "demo",
+    "purl": "pkg:cargo/demo@0.1.0",
+    "function": "demo::main",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 4,
+     "column": 15
+    },
+    "source": true,
+    "sink": false,
+    "category": "env",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-58409c0f802c689d",
+    "kind": "source",
+    "name": "std::env::args",
+    "package_path": "demo",
+    "purl": "pkg:cargo/demo@0.1.0",
+    "function": "demo::main",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 8,
+     "column": 16
+    },
+    "source": true,
+    "sink": false,
+    "category": "cli",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-7a76764103d8753d",
+    "kind": "sink",
+    "name": "launch",
+    "package_path": "demo",
+    "purl": "pkg:cargo/demo@0.1.0",
+    "function": "demo::run::execute",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 4,
+     "column": 5
+    },
+    "source": false,
+    "sink": true,
+    "category": "process-exec",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-8f9bf80e57c70a9d",
+    "kind": "sink",
+    "name": "std::fs::read_to_string",
+    "package_path": "demo",
+    "purl": "pkg:cargo/demo@0.1.0",
+    "function": "demo::main",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 9,
+     "column": 13
+    },
+    "source": false,
+    "sink": true,
+    "category": "filesystem-read",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-9ef0dffb5d101aff",
+    "kind": "local",
+    "name": "path",
+    "package_path": "demo",
+    "purl": "pkg:cargo/demo@0.1.0",
+    "function": "demo::main",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 3,
+     "column": 4
+    },
+    "source": false,
+    "sink": false,
+    "category": "",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-af31ea0a21eb6e3f",
+    "kind": "sink",
+    "name": "demo::run::execute",
+    "package_path": "demo",
+    "purl": "pkg:cargo/demo@0.1.0",
+    "function": "demo::main",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 6,
+     "column": 5
+    },
+    "source": false,
+    "sink": true,
+    "category": "process-exec",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-da11f9154c38dfc9",
+    "kind": "source",
+    "name": "line",
+    "package_path": "demo",
+    "purl": "pkg:cargo/demo@0.1.0",
+    "function": "demo::run::launch",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 7,
+     "column": 4
+    },
+    "source": true,
+    "sink": false,
+    "category": "param-0",
+    "parameter_index": 0,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-e2617d6cfab2e57c",
+    "kind": "source",
+    "name": "value",
+    "package_path": "demo",
+    "purl": "pkg:cargo/demo@0.1.0",
+    "function": "demo::prepare",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 12,
+     "column": 4
+    },
+    "source": true,
+    "sink": false,
+    "category": "param-0",
+    "parameter_index": 0,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-f7118d982177afd9",
+    "kind": "source",
+    "name": "line",
+    "package_path": "demo",
+    "purl": "pkg:cargo/demo@0.1.0",
+    "function": "demo::run::execute",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 3,
+     "column": 8
+    },
+    "source": true,
+    "sink": false,
+    "category": "param-0",
+    "parameter_index": 0,
+    "type_name": null,
+    "properties": {}
+   }
+  ],
+  "slices": [
+   {
+    "id": "df-slice-02eb88f412381f06",
+    "source_id": "df-node-da11f9154c38dfc9",
+    "sink_id": "df-node-0c6588f03f0aa676",
+    "source_name": "line",
+    "sink_name": "arg",
+    "source_function": "demo::run::launch",
+    "sink_function": "demo::run::launch",
+    "source_package_path": "demo",
+    "sink_package_path": "demo",
+    "sourcePurl": "pkg:cargo/demo@0.1.0",
+    "targetPurl": "pkg:cargo/demo@0.1.0",
+    "purls": [
+     "pkg:cargo/demo@0.1.0"
+    ],
+    "source_category": "param-0",
+    "sink_category": "process-exec",
+    "node_ids": [
+     "df-node-da11f9154c38dfc9",
+     "df-node-0c6588f03f0aa676"
+    ],
+    "edge_ids": [
+     "df-edge-898b94c5326584d2"
+    ],
+    "path_length": 1,
+    "source_parameter_index": 0,
+    "sink_parameter_index": null,
+    "source_type_name": null,
+    "sink_type_name": null,
+    "rule_name": "param-0-to-process-exec",
+    "description": "param-0 data can flow from line to arg",
+    "properties": {}
+   },
+   {
+    "id": "df-slice-79f833b1e88f4faa",
+    "source_id": "df-node-49db097dd2842c4f",
+    "sink_id": "df-node-af31ea0a21eb6e3f",
+    "source_name": "std::env::var",
+    "sink_name": "demo::run::execute",
+    "source_function": "demo::main",
+    "sink_function": "demo::main",
+    "source_package_path": "demo",
+    "sink_package_path": "demo",
+    "sourcePurl": "pkg:cargo/demo@0.1.0",
+    "targetPurl": "pkg:cargo/demo@0.1.0",
+    "purls": [
+     "pkg:cargo/demo@0.1.0"
+    ],
+    "source_category": "env",
+    "sink_category": "process-exec",
+    "node_ids": [
+     "df-node-49db097dd2842c4f",
+     "df-node-07a9731e8f7862b2",
+     "df-node-102d2a619ba4a750",
+     "df-node-20ba596a65628267",
+     "df-node-af31ea0a21eb6e3f"
+    ],
+    "edge_ids": [
+     "df-edge-6e20abd96066895d",
+     "df-edge-31c7d379655fa7ab",
+     "df-edge-3590378965a45217",
+     "df-edge-ad1699398dc511db"
+    ],
+    "path_length": 4,
+    "source_parameter_index": null,
+    "sink_parameter_index": null,
+    "source_type_name": null,
+    "sink_type_name": null,
+    "rule_name": "env-to-process-exec",
+    "description": "env data can flow from std::env::var to demo::run::execute",
+    "properties": {}
+   },
+   {
+    "id": "df-slice-acf0e479fd661e48",
+    "source_id": "df-node-f7118d982177afd9",
+    "sink_id": "df-node-7a76764103d8753d",
+    "source_name": "line",
+    "sink_name": "launch",
+    "source_function": "demo::run::execute",
+    "sink_function": "demo::run::execute",
+    "source_package_path": "demo",
+    "sink_package_path": "demo",
+    "sourcePurl": "pkg:cargo/demo@0.1.0",
+    "targetPurl": "pkg:cargo/demo@0.1.0",
+    "purls": [
+     "pkg:cargo/demo@0.1.0"
+    ],
+    "source_category": "param-0",
+    "sink_category": "process-exec",
+    "node_ids": [
+     "df-node-f7118d982177afd9",
+     "df-node-7a76764103d8753d"
+    ],
+    "edge_ids": [
+     "df-edge-ee0331a0f745303a"
+    ],
+    "path_length": 1,
+    "source_parameter_index": 0,
+    "sink_parameter_index": null,
+    "source_type_name": null,
+    "sink_type_name": null,
+    "rule_name": "param-0-to-process-exec",
+    "description": "param-0 data can flow from line to launch",
+    "properties": {}
+   },
+   {
+    "id": "df-slice-ced46fa2adf6efd6",
+    "source_id": "df-node-58409c0f802c689d",
+    "sink_id": "df-node-8f9bf80e57c70a9d",
+    "source_name": "std::env::args",
+    "sink_name": "std::fs::read_to_string",
+    "source_function": "demo::main",
+    "sink_function": "demo::main",
+    "source_package_path": "demo",
+    "sink_package_path": "demo",
+    "sourcePurl": "pkg:cargo/demo@0.1.0",
+    "targetPurl": "pkg:cargo/demo@0.1.0",
+    "purls": [
+     "pkg:cargo/demo@0.1.0"
+    ],
+    "source_category": "cli",
+    "sink_category": "filesystem-read",
+    "node_ids": [
+     "df-node-58409c0f802c689d",
+     "df-node-9ef0dffb5d101aff",
+     "df-node-8f9bf80e57c70a9d"
+    ],
+    "edge_ids": [
+     "df-edge-515528315a80a745",
+     "df-edge-77e5fef926c5ffc6"
+    ],
+    "path_length": 2,
+    "source_parameter_index": null,
+    "sink_parameter_index": null,
+    "source_type_name": null,
+    "sink_type_name": null,
+    "rule_name": "cli-to-filesystem-read",
+    "description": "cli data can flow from std::env::args to std::fs::read_to_string",
+    "properties": {}
+   }
+  ],
+  "diagnostics": [
+   {
+    "kind": "missing-passthrough",
+    "message": "taint may be lost at 'arg' (observed 1 times); consider adding it as a passthrough pattern",
+    "package_path": null,
+    "file_path": null,
+    "position": null
+   }
+  ],
+  "stats": {
+   "source_count": 5,
+   "sink_count": 4,
+   "slice_count": 4,
+   "node_count": 13,
+   "edge_count": 8,
+   "summary_count": 4
+  }
+ }
+}
