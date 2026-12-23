@@ -57,8 +57,9 @@ pub struct Finding {
     /// Whether chennai reports the finding. Only asserted findings are judged.
     pub asserted: bool,
     pub proof: ProofState,
-    pub sink_file: String,
-    pub sink_line: Option<u32>,
+    /// `sink` followed by `other_sinks`, the places of the findings that chennai merged into this
+    /// one. No place is listed twice.
+    pub sinks: Vec<Location>,
 }
 
 /// Token counts as chennai records them: the three do not overlap for Anthropic, and an
@@ -79,10 +80,20 @@ pub struct Output {
     pub turns: Option<u64>,
 }
 
-#[derive(Deserialize)]
-struct Sink {
-    file: String,
-    line: Option<u32>,
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Location {
+    pub file: String,
+    pub line: Option<u32>,
+}
+
+fn sinks(sink: Location, others: Vec<Location>) -> Vec<Location> {
+    let mut all = vec![sink];
+    for other in others {
+        if !all.contains(&other) {
+            all.push(other);
+        }
+    }
+    all
 }
 
 #[derive(Deserialize, Default)]
@@ -122,7 +133,9 @@ struct V2Finding {
     confidence: Confidence,
     asserted: bool,
     proof: V2Proof,
-    sink: Sink,
+    sink: Location,
+    #[serde(default)]
+    other_sinks: Vec<Location>,
 }
 
 #[derive(Deserialize)]
@@ -148,7 +161,7 @@ struct V1Finding {
     severity: Severity,
     confidence: Confidence,
     reachable: bool,
-    sink: Sink,
+    sink: Location,
 }
 
 /// Read one output. Anything that is not a well-formed v1 or v2 document is an error, never an
@@ -166,8 +179,7 @@ pub fn parse(json: &Value) -> Result<Output, String> {
                 confidence: f.confidence,
                 asserted: f.asserted,
                 proof: f.proof.state,
-                sink_file: f.sink.file,
-                sink_line: f.sink.line,
+                sinks: sinks(f.sink, f.other_sinks),
             });
             Ok(output(Some(doc.tool.version), findings.collect(), doc.profile))
         }
@@ -184,8 +196,7 @@ pub fn parse(json: &Value) -> Result<Output, String> {
                 } else {
                     ProofState::Unrecorded
                 },
-                sink_file: f.sink.file,
-                sink_line: f.sink.line,
+                sinks: vec![f.sink],
             });
             Ok(output(None, findings.collect(), doc.profile))
         }
@@ -246,7 +257,27 @@ mod tests {
         let f = &out.findings[0];
         assert!(f.asserted);
         assert_eq!(f.proof, ProofState::NotAssessed);
-        assert_eq!((f.sink_file.as_str(), f.sink_line), ("a.java", Some(2)));
+        assert_eq!(f.sinks, [at("a.java", 2)]);
+    }
+
+    fn at(file: &str, line: u32) -> Location {
+        Location { file: file.into(), line: Some(line) }
+    }
+
+    #[test]
+    fn other_sinks_follow_the_sink_without_repeats() {
+        let mut finding = v2_finding(true, "proven");
+        let location = |line| json!({"file": "a.java", "line": line, "tag": null});
+        finding["other_sinks"] = json!([location(9), location(2), location(9)]);
+        let doc = json!({"schema": "chennai.audit.v2", "tool": {"version": "2"},
+                         "findings": [finding]});
+        assert_eq!(parse(&doc).unwrap().findings[0].sinks, [at("a.java", 2), at("a.java", 9)]);
+
+        let mut bad = v2_finding(true, "proven");
+        bad["other_sinks"] = json!([9]);
+        let doc = json!({"schema": "chennai.audit.v2", "tool": {"version": "2"},
+                         "findings": [bad]});
+        assert!(parse(&doc).unwrap_err().contains("malformed"));
     }
 
     #[test]

@@ -3,14 +3,18 @@
 //! Only asserted findings are judged; the others are counted by proof state. An asserted finding
 //! can match a ground-truth entry when the CWE family is the same, the sink files end in the same
 //! path components, the sink line is within the entry's window and, if the entry requires it, the
-//! proof state is `proven`. [`assign`] pairs findings with entries. A finding left over is a
-//! duplicate when it sits on a matched entry, a regression false positive when it repeats a
-//! repaired weakness, and a false positive otherwise.
+//! proof state is `proven`.
+//!
+//! [`assign`] pairs entries with sink places one to one. A finding with `other_sinks` stands for
+//! several places and may so be paired with several entries: each counts towards recall, and the
+//! finding is one true positive. A finding without a pair is a duplicate when it sits on a matched
+//! entry, a regression false positive when it repeats a repaired weakness, and a false positive
+//! otherwise.
 
 use crate::corpus::{CorpusCase, GroundTruth, Severity};
 use crate::cwe::cwe_family;
 use crate::matching::assign;
-use crate::output::{Confidence, Finding, ProofState};
+use crate::output::{Confidence, Finding, Location, ProofState};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -46,6 +50,9 @@ pub struct Tally {
     pub bands: BTreeMap<Severity, Counts>,
     pub duplicates: usize,
     pub ground_truth: usize,
+    /// Entries that were found. One finding may cover several.
+    pub found: usize,
+    /// True positives by how their severity compares with the most severe entry they cover.
     pub severity_equal: usize,
     /// Matched findings more severe than the ground truth.
     pub severity_over: usize,
@@ -66,6 +73,7 @@ impl Tally {
         }
         self.duplicates += other.duplicates;
         self.ground_truth += other.ground_truth;
+        self.found += other.found;
         self.severity_equal += other.severity_equal;
         self.severity_over += other.severity_over;
         self.severity_under += other.severity_under;
@@ -84,9 +92,8 @@ impl Tally {
         self.counts().precision()
     }
 
-    /// Every true positive matches its own entry.
     pub fn recall(&self) -> Option<f64> {
-        ratio(self.counts().tp, self.ground_truth)
+        ratio(self.found, self.ground_truth)
     }
 }
 
@@ -112,13 +119,13 @@ fn same_file(a: &str, b: &str) -> bool {
     !short.is_empty() && long.ends_with(short)
 }
 
-/// The line distance, when the finding is about the entry's weakness and place. Whether the proof
+/// The line distance of one of the finding's sinks, when the finding is about the entry's weakness and place. Whether the proof
 /// is good enough for the entry is a separate question.
-fn distance(finding: &Finding, gt: &GroundTruth) -> Option<u32> {
+fn distance(finding: &Finding, sink: &Location, gt: &GroundTruth) -> Option<u32> {
     let family = cwe_family(finding.cwe.as_deref()?);
-    let distance = finding.sink_line?.abs_diff(gt.sink_line);
+    let distance = sink.line?.abs_diff(gt.sink_line);
     (family == cwe_family(&gt.cwe)
-        && same_file(&finding.sink_file, &gt.sink_file)
+        && same_file(&sink.file, &gt.sink_file)
         && distance <= gt.line_window)
         .then_some(distance)
 }
@@ -142,55 +149,71 @@ pub fn score(case: &CorpusCase, original: Option<&CorpusCase>, findings: &[Findi
     }
 
     // A fixed order of both sides makes ties independent of how the inputs were listed.
-    asserted.sort_by(|a, b| {
-        (&a.sink_file, a.sink_line, &a.fingerprint, a.severity).cmp(&(
-            &b.sink_file,
-            b.sink_line,
-            &b.fingerprint,
-            b.severity,
-        ))
+    asserted.sort_by_cached_key(|f| {
+        (
+            f.sinks[0].file.clone(),
+            f.sinks[0].line,
+            f.fingerprint.clone(),
+            f.severity,
+        )
     });
     let mut entries: Vec<&GroundTruth> = case.ground_truth.iter().collect();
     entries.sort_by(|a, b| a.id.cmp(&b.id));
 
+    // One column per sink place of every finding.
+    let places: Vec<(usize, &Location)> = asserted
+        .iter()
+        .enumerate()
+        .flat_map(|(i, f)| f.sinks.iter().map(move |sink| (i, sink)))
+        .collect();
     let cost: Vec<Vec<Option<u32>>> = entries
         .iter()
         .map(|gt| {
-            asserted
+            places
                 .iter()
-                .map(|f| {
-                    distance(f, gt)
-                        .filter(|_| !gt.must_be_reachable || f.proof == ProofState::Proven)
+                .map(|&(i, sink)| {
+                    distance(asserted[i], sink, gt).filter(|_| {
+                        !gt.must_be_reachable || asserted[i].proof == ProofState::Proven
+                    })
                 })
                 .collect()
         })
         .collect();
-    let pairs = assign(&cost, asserted.len());
+
+    let mut found = Vec::new();
+    let mut matched = Vec::new();
+    // The most severe entry that each finding is paired with.
+    let mut covered: Vec<Option<Severity>> = vec![None; asserted.len()];
+    for (gt, column) in entries.iter().zip(assign(&cost, places.len())) {
+        if let Some(column) = column {
+            found.push(gt.id.clone());
+            matched.push(*gt);
+            let finding = places[column].0;
+            covered[finding] = covered[finding].max(Some(gt.severity));
+        }
+    }
+    tally.found = found.len();
 
     let repaired: Vec<String> = original
         .iter()
         .flat_map(|c| &c.ground_truth)
         .map(|gt| cwe_family(&gt.cwe))
         .collect();
-    let mut found = Vec::new();
-    let mut matched = Vec::new();
-    for (gt, pair) in entries.iter().zip(&pairs) {
-        if let Some(column) = pair {
-            found.push(gt.id.clone());
-            matched.push(*gt);
-            let severity = asserted[*column].severity;
-            match severity.cmp(&gt.severity) {
+    for (finding, covered) in asserted.iter().zip(covered) {
+        let band = tally.bands.entry(finding.severity).or_default();
+        if let Some(expected) = covered {
+            band.tp += 1;
+            match finding.severity.cmp(&expected) {
                 Ordering::Equal => tally.severity_equal += 1,
                 Ordering::Greater => tally.severity_over += 1,
                 Ordering::Less => tally.severity_under += 1,
             }
-        }
-    }
-    for (column, finding) in asserted.iter().enumerate() {
-        let band = tally.bands.entry(finding.severity).or_default();
-        if pairs.contains(&Some(column)) {
-            band.tp += 1;
-        } else if matched.iter().any(|gt| distance(finding, gt).is_some()) {
+        } else if matched.iter().any(|gt| {
+            finding
+                .sinks
+                .iter()
+                .any(|sink| distance(finding, sink, gt).is_some())
+        }) {
             tally.duplicates += 1;
         } else if finding
             .cwe
@@ -246,9 +269,12 @@ pub mod tests {
             confidence: Confidence::Confirmed,
             asserted: true,
             proof: ProofState::Proven,
-            sink_file: "src/db/Query.java".into(),
-            sink_line: Some(line),
+            sinks: vec![at(line)],
         }
+    }
+
+    fn at(line: u32) -> Location {
+        Location { file: "src/db/Query.java".into(), line: Some(line) }
     }
 
     use Severity::{Critical, High, Low, Medium};
@@ -412,6 +438,63 @@ pub mod tests {
         }
     }
 
+    fn merged(severity: Severity, lines: &[u32]) -> Finding {
+        Finding {
+            sinks: lines.iter().map(|&l| at(l)).collect(),
+            ..finding("CWE-89", severity, lines[0])
+        }
+    }
+
+    #[test]
+    fn a_merged_finding_covers_every_entry_it_has_a_sink_for() {
+        let case = case(
+            "m",
+            vec![
+                gt("GT-001", "CWE-89", Medium, 10),
+                gt("GT-002", "CWE-89", High, 40),
+                gt("GT-003", "CWE-89", High, 70),
+            ],
+        );
+        let findings = [
+            // Covers GT-001 and GT-002; line 200 is no entry.
+            merged(High, &[10, 41, 200]),
+            // Elsewhere.
+            merged(High, &[90]),
+            // Adds nothing to GT-001.
+            merged(High, &[11]),
+        ];
+        let score = score(&case, None, &findings);
+        assert_eq!(score.found, ["GT-001", "GT-002"]);
+        assert_eq!(score.tally.counts(), counts(1, 1, 0));
+        assert_eq!(score.tally.duplicates, 1);
+        assert_eq!(score.tally.precision(), Some(0.5));
+        assert_eq!(score.tally.recall(), Some(2.0 / 3.0));
+        // Compared once, with the High of GT-002.
+        assert_eq!(
+            (score.tally.severity_equal, score.tally.severity_over, score.tally.severity_under),
+            (1, 0, 0)
+        );
+    }
+
+    #[test]
+    fn a_match_through_another_sink_counts() {
+        let score = score(&sqli_case(), None, &[merged(High, &[7, 52])]);
+        assert_eq!(score.tally.counts(), counts(1, 0, 0));
+        assert_eq!(score.tally.recall(), Some(1.0));
+    }
+
+    #[test]
+    fn one_sink_place_covers_one_entry() {
+        let case = case(
+            "n",
+            vec![gt("GT-001", "CWE-89", High, 50), gt("GT-002", "CWE-89", High, 52)],
+        );
+        let one = score(&case, None, &[merged(High, &[51])]);
+        assert_eq!((one.tally.found, one.tally.counts()), (1, counts(1, 0, 0)));
+        let two = score(&case, None, &[merged(High, &[50, 52])]);
+        assert_eq!((two.tally.found, two.tally.counts()), (2, counts(1, 0, 0)));
+    }
+
     #[test]
     fn the_window_includes_both_ends() {
         for (line, tp) in [(44, 0), (45, 1), (55, 1), (56, 0)] {
@@ -423,7 +506,10 @@ pub mod tests {
     #[test]
     fn a_wrong_family_or_place_does_not_match() {
         let no_cwe = Finding { cwe: None, ..finding("CWE-89", High, 50) };
-        let no_line = Finding { sink_line: None, ..finding("CWE-89", High, 50) };
+        let no_line = Finding {
+            sinks: vec![Location { line: None, ..at(50) }],
+            ..finding("CWE-89", High, 50)
+        };
         for f in [finding("CWE-22", High, 50), no_cwe, no_line] {
             let score = score(&sqli_case(), None, &[f]);
             assert_eq!(score.tally.counts(), counts(0, 1, 0));

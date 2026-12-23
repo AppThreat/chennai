@@ -159,7 +159,10 @@ proof state.
    not), the sink line is within the window and, with `must_be_reachable`, the proof is `proven`.
 2. Findings are assigned to entries one to one so that there are as many matches as possible and,
    among those, the smallest total line distance. The order of the ground truth does not matter.
-3. A matched finding is a true positive.
+3. A matched finding is a true positive. A finding stands for its `sink` and its `other_sinks`, the
+   places chennai merged into it, so it can be matched with several entries, one per place. Each of
+   those entries counts towards recall and the finding counts once in precision. Its severity is
+   compared with the most severe of them, and its proof state applies to all its places.
 4. A further asserted finding with the family, file and line of a matched entry is a **duplicate**.
    It is reported on its own and is not part of precision.
 5. In a `fixed_of` case, an asserted finding in a CWE family of the vulnerable case's ground truth is
@@ -174,8 +177,8 @@ Rates are reported per mode. A rate without a denominator is `null` in JSON and 
 | Metric | Definition |
 |--------|------------|
 | Precision | TP / (TP + FP + regression FP), overall and by the severity the finding reports. |
-| Recall | TP / ground-truth entries of the scored runs. |
-| Severity agreement | Share of matched findings with the ground truth's severity, with the numbers over and under it. |
+| Recall | Ground-truth entries found / ground-truth entries of the scored runs. |
+| Severity agreement | Share of true positives with the ground truth's severity, with the numbers over and under it. |
 | Spread | Mean, minimum and maximum of precision and recall over repetitions, each repetition taken over all its cases. |
 | Found | For each ground-truth entry, in how many scored runs of its case it was found. |
 | Tokens/Confirmed | Input, output and cache-read tokens of the profile segments, divided by the findings with confidence `Confirmed`. Absent when a scored run has no token counts. |

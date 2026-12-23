@@ -1,8 +1,8 @@
 # Benchmark Rollup
 
-| Mode | Runs scored | Failed | Missing | TP | FP | Regression FP | Duplicates | Precision | Recall | Tokens/Confirmed | Cost/Confirmed | Wall (s) | Turns |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| audit | 9/18 | 1 | 8 | 5 | 3 | 1 | 1 | 55.6% | 83.3% | 4320 | n/a | 31.7 | 4.9 |
+| Mode | Runs scored | Failed | Missing | TP | FP | Regression FP | Duplicates | Found | Precision | Recall | Tokens/Confirmed | Cost/Confirmed | Wall (s) | Turns |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| audit | 9/18 | 1 | 8 | 5 | 3 | 1 | 1 | 5/6 | 55.6% | 83.3% | 4320 | n/a | 31.7 | 4.9 |
 
 ## audit
 

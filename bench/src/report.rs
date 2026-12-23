@@ -72,6 +72,8 @@ pub struct Totals {
     pub regression_fp: usize,
     pub duplicates: usize,
     pub ground_truth: usize,
+    /// Ground-truth entries found; one true positive may cover several.
+    pub found: usize,
     pub precision: Option<f64>,
     pub recall: Option<f64>,
 }
@@ -85,6 +87,7 @@ impl Totals {
             regression_fp: counts.regression_fp,
             duplicates: tally.duplicates,
             ground_truth: tally.ground_truth,
+            found: tally.found,
             precision: tally.precision(),
             recall: tally.recall(),
         }
@@ -191,15 +194,15 @@ impl Rollup {
             );
         }
         md.push_str(
-            "| Mode | Runs scored | Failed | Missing | TP | FP | Regression FP | Duplicates | \
+            "| Mode | Runs scored | Failed | Missing | TP | FP | Regression FP | Duplicates | Found | \
              Precision | Recall | Tokens/Confirmed | Cost/Confirmed | Wall (s) | Turns |\n\
-             |---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+             |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
         );
         for m in &self.modes {
             let t = &m.totals;
             let _ = writeln!(
                 md,
-                "| {} | {}/{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+                "| {} | {}/{} | {} | {} | {} | {} | {} | {} | {}/{} | {} | {} | {} | {} | {} | {} |",
                 m.mode,
                 m.runs.scored,
                 m.runs.expected,
@@ -209,6 +212,8 @@ impl Rollup {
                 t.fp,
                 t.regression_fp,
                 t.duplicates,
+                t.found,
+                t.ground_truth,
                 percent(t.precision),
                 percent(t.recall),
                 number(m.tokens_per_confirmed, 0),
@@ -330,7 +335,7 @@ impl ModeStats {
                 }
             })
             .collect();
-        let matched = tally.severity_equal + tally.severity_over + tally.severity_under;
+        let matched = tally.counts().tp;
 
         ModeStats {
             mode: mode.to_string(),
@@ -600,7 +605,7 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&rollup.to_json().unwrap()).unwrap();
         assert!(json["modes"][0]["totals"]["precision"].is_null());
         let md = rollup.to_markdown();
-        assert!(md.contains("| audit | 0/2 | 1 | 1 | 0 | 0 | 0 | 0 | n/a | n/a |"), "{md}");
+        assert!(md.contains("| audit | 0/2 | 1 | 1 | 0 | 0 | 0 | 0 | 0/0 | n/a | n/a |"), "{md}");
         assert!(md.contains("failed: exit code 2"), "{md}");
         assert!(md.contains("| a | 2 | missing |"), "{md}");
     }
