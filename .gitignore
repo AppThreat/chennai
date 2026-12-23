@@ -34,3 +34,6 @@ wrapper/nodejs/downloaded-binaries/
 *.log
 .idea/
 .chen/
+
+# Part of the plugin, though many people ignore this name globally
+!agent-plugin/.mcp.json

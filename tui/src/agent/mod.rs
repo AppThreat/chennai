@@ -8,9 +8,14 @@
 //! 4. Repeat until the model produces a final answer (end_turn / stop).
 
 pub mod anthropic;
+pub mod cwe;
+pub mod fingerprint;
 pub mod debug_log;
 pub mod openai;
 pub mod process_note;
+pub mod proof;
+pub mod report;
+pub mod submit;
 pub mod provider;
 pub mod render;
 pub mod shell;
@@ -18,6 +23,18 @@ pub mod tools;
 pub mod finding;
 pub mod memory;
 pub mod audit;
+pub(crate) mod budget;
+pub mod coverage;
+pub mod diff;
+pub mod export;
+mod group;
+pub mod redact;
+pub(crate) mod markdown;
+mod rate;
+pub(crate) mod record;
+pub mod reproduce;
+pub mod review;
+pub mod threat_model;
 pub mod orchestrator;
 pub mod transcript;
 pub mod roles;
@@ -25,9 +42,11 @@ pub use debug_log::DebugLogger;
 
 use crate::config::{Config, ProviderKind};
 use crate::engine::Engine;
-use crate::shared::backend::Backend;
-use finding::{Finding, FindingSet, RunProfile, TokenLedger};
+use crate::shared::backend::{Backend, backend_command};
+use finding::{FindingSet, RunProfile, TokenLedger};
 use process_note::ProcessNote;
+use record::StageStatus;
+use redact::redact_secrets;
 use provider::{
     AgentEvent, ChannelSink, ContentBlock, EventSink, LlmProvider, ProviderError, TurnRequest,
 };
@@ -36,6 +55,7 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use provider::{ModelSettings, TurnOutcome};
 use transcript::Transcript;
 
 // Embedded slash-command prompt templates. These are markdown-with-frontmatter files stored
@@ -51,6 +71,9 @@ const ROLE_SINK_HUNTER: &str = include_str!("../../agents/roles/sink-hunter.md")
 const ROLE_TAINT_PROVER: &str = include_str!("../../agents/roles/taint-prover.md");
 const ROLE_AUTH_BOUNDARY: &str = include_str!("../../agents/roles/auth-boundary.md");
 const ROLE_SUPPLY_CHAIN: &str = include_str!("../../agents/roles/supply-chain.md");
+const ROLE_CRYPTO: &str = include_str!("../../agents/roles/crypto.md");
+const ROLE_SERVICES_AI: &str = include_str!("../../agents/roles/services-ai.md");
+const ROLE_HOST: &str = include_str!("../../agents/roles/host.md");
 const ROLE_REPORTER: &str = include_str!("../../agents/roles/reporter.md");
 
 /// Full traversal reference docs, compiled into the binary so the agent can look up
@@ -78,6 +101,10 @@ pub struct SlashCommand {
     /// Short description for the orchestrator's dynamic role menu
     /// (`description:` frontmatter). Falls back to the first body line if absent.
     pub description: Option<String>,
+    /// The `model:` of a role.
+    pub model: Option<String>,
+    /// True for a role file of the analyzed project, which may not choose a model or raise effort.
+    pub from_project: bool,
 }
 
 /// Built-in (compiled-in) prompt text for a known slash command.
@@ -120,6 +147,9 @@ pub fn builtin_role(name: &str) -> Option<&'static str> {
         "taint-prover" => Some(ROLE_TAINT_PROVER),
         "auth-boundary" => Some(ROLE_AUTH_BOUNDARY),
         "supply-chain" => Some(ROLE_SUPPLY_CHAIN),
+        "crypto" => Some(ROLE_CRYPTO),
+        "services-ai" => Some(ROLE_SERVICES_AI),
+        "host" => Some(ROLE_HOST),
         "reporter" => Some(ROLE_REPORTER),
         _ => None,
     }
@@ -149,17 +179,17 @@ fn user_override_prompt(cmd: &str) -> Option<String> {
 /// (`tools:\n  - a\n  - b`) YAML lists. Unknown keys are ignored; a malformed or
 /// absent header leaves the whole input as the body.
 ///
-/// Parsed frontmatter fields: `tools`, `effort`, `max_turns`, `description`.
+/// Parsed frontmatter fields: `tools`, `effort`, `max_turns`, `description`, `model`.
 pub fn parse_frontmatter(raw: &str) -> SlashCommand {
     let trimmed = raw.trim_start_matches('\u{feff}');
     let Some(rest) = trimmed.strip_prefix("---\n").or_else(|| trimmed.strip_prefix("---\r\n")) else {
-        return SlashCommand { body: raw.trim().to_string(), tools: None, effort: None, max_turns: None, description: None };
+        return SlashCommand { body: raw.trim().to_string(), tools: None, effort: None, max_turns: None, description: None, model: None, from_project: false };
     };
 
     // Find the closing `---` delimiter line.
     let closing = rest.find("\n---").or_else(|| rest.find("\r\n---"));
     let Some(end) = closing else {
-        return SlashCommand { body: raw.trim().to_string(), tools: None, effort: None, max_turns: None, description: None };
+        return SlashCommand { body: raw.trim().to_string(), tools: None, effort: None, max_turns: None, description: None, model: None, from_project: false };
     };
     let yaml_str = &rest[..end];
     let body_start = end + 4; // skip past "\n---" (or "\r\n---")
@@ -167,11 +197,11 @@ pub fn parse_frontmatter(raw: &str) -> SlashCommand {
 
     // Parse the YAML header with serde_norway.
     let Ok(yaml) = serde_norway::from_str::<serde_norway::Value>(yaml_str) else {
-        return SlashCommand { body, tools: None, effort: None, max_turns: None, description: None };
+        return SlashCommand { body, tools: None, effort: None, max_turns: None, description: None, model: None, from_project: false };
     };
     let mapping = match yaml {
         serde_norway::Value::Mapping(ref m) => m,
-        _ => return SlashCommand { body, tools: None, effort: None, max_turns: None, description: None },
+        _ => return SlashCommand { body, tools: None, effort: None, max_turns: None, description: None, model: None, from_project: false },
     };
 
     let tools = mapping.get(serde_norway::Value::String("tools".into())).and_then(|v| {
@@ -201,7 +231,11 @@ pub fn parse_frontmatter(raw: &str) -> SlashCommand {
         v.as_str().map(|s| s.to_string()).filter(|s| !s.is_empty())
     });
 
-    SlashCommand { body, tools, effort, max_turns, description }
+    let model = mapping.get(serde_norway::Value::String("model".into())).and_then(|v| {
+        v.as_str().map(|s| s.to_string()).filter(|s| !s.is_empty())
+    });
+
+    SlashCommand { body, tools, effort, max_turns, description, model, from_project: false }
 }
 
 /// Resolve the effective turn budget for a sub-agent role. The priority is:
@@ -243,7 +277,10 @@ pub const ROLE_TURN_DEFAULTS: &[(&str, u32)] = &[
     ("sink-hunter", 20),
     ("taint-prover", 20),
     ("auth-boundary", 15),
-    ("supply-chain", 15),
+    ("supply-chain", 10),
+    ("crypto", 10),
+    ("services-ai", 12),
+    ("host", 10),
     ("reporter", 15),
 ];
 
@@ -256,17 +293,24 @@ pub fn create_provider(config: &Config) -> Result<Box<dyn LlmProvider + Send + S
         "no API key configured; set ANTHROPIC_API_KEY or OPENAI_API_KEY".into()
     ))?;
 
+    let settings = ModelSettings {
+        model: config.model.clone(),
+        role_models: config.role_models.clone(),
+        role_efforts: config.role_efforts.clone(),
+        compaction_tokens: config.compaction_tokens,
+    };
     match config.provider {
         ProviderKind::Anthropic => {
-            if let Some(base_url) = &config.base_url {
-                Ok(Box::new(anthropic::AnthropicProvider::with_base_url(key.clone(), config.model.clone(), base_url.clone())))
-            } else {
-                Ok(Box::new(anthropic::AnthropicProvider::new(key.clone(), config.model.clone())))
-            }
+            let provider = match &config.base_url {
+                Some(base_url) => anthropic::AnthropicProvider::with_base_url(key.clone(), config.model.clone(), base_url.clone()),
+                None => anthropic::AnthropicProvider::new(key.clone(), config.model.clone()),
+            };
+            Ok(Box::new(provider.with_settings(settings)))
         }
-        ProviderKind::OpenAI => {
-            Ok(Box::new(openai::OpenAIProvider::new(key.clone(), config.model.clone(), config.base_url.clone())))
-        }
+        ProviderKind::OpenAI => Ok(Box::new(
+            openai::OpenAIProvider::new(key.clone(), config.model.clone(), config.base_url.clone())
+                .with_settings(settings),
+        )),
     }
 }
 
@@ -277,9 +321,11 @@ pub fn create_provider(config: &Config) -> Result<Box<dyn LlmProvider + Send + S
 pub struct AgentCtx {
     pub provider: Box<dyn LlmProvider + Send + Sync>,
     pub engine: Option<Arc<Mutex<Engine>>>,
-    /// Optional loaded backend analysis context (rusi/golem/dosai/blint).
+    /// Optional loaded backend analysis context (rusi/golem/kosi/dosai/blint).
     pub backend: Option<Box<dyn Backend>>,
     pub source_root: Option<String>,
+    /// Where this run writes its reports, and a generated SBOM.
+    pub reports_dir: Option<std::path::PathBuf>,
     pub system_prompt: String,
     pub max_tokens: u32,
     pub no_thinking: bool,
@@ -294,7 +340,7 @@ pub struct AgentCtx {
     pub orchestrate: bool,
     pub cancel: Arc<AtomicBool>,
     /// Optional debug logger that records custom tool calls (atom_, bom_, rusi_,
-    /// golem_, dosai_, blint_) to timestamped JSON files under
+    /// golem_, kosi_, dosai_, blint_) to timestamped JSON files under
     /// `<source_root>/.chen/chennai-debug-logs/`.  Enabled via `--debug`.
     pub debug_logger: Option<DebugLogger>,
     /// Accumulated security findings, shared across tool calls.
@@ -302,11 +348,13 @@ pub struct AgentCtx {
     /// Token-usage ledger aggregated from `AgentEvent::Usage` events.
     pub token_ledger: Arc<Mutex<TokenLedger>>,
     /// Process Note — durable working memory for the current analysis session.
-    /// Re-injected before every turn so the model always sees its own progress.
+    /// Sent to the model again whenever it changes, so it always sees its own progress.
     pub process_note: Arc<Mutex<ProcessNote>>,
     /// Per-run profile accumulator for orchestrated mode. Records per-segment
     /// token usage, timing, and findings. Empty for flat (non-orchestrated) runs.
     pub run_profile: Arc<Mutex<RunProfile>>,
+    /// The threat model and the groups of this run.
+    pub run: Arc<Mutex<record::RunRecord>>,
     /// Maximum number of sub-agents the orchestrator may spawn. Hard cap — the
     /// one guaranteed termination backstop. Default 8, configurable via
     /// `--max-subagents` or `CHENNAI_MAX_SUBAGENTS`.
@@ -315,9 +363,9 @@ pub struct AgentCtx {
     /// orchestrator but sub-agents are still spawned. Default 80, configurable
     /// via `--turn-budget` or `CHENNAI_TURN_BUDGET`.
     pub turn_budget: u64,
-    /// Advisory global token budget. When exceeded, a warning is surfaced to the
-    /// orchestrator but sub-agents are still spawned. Default 1.5M, configurable
-    /// via `--token-budget` or `CHENNAI_TOKEN_BUDGET`.
+    /// Token budget in weighted tokens (see [`budget`]), from `--token-budget` or
+    /// `CHENNAI_TOKEN_BUDGET`. The orchestrator only raises a notice when it is exceeded
+    /// (default 256,000); `audit` shares it between its stages (default 2,000,000).
     pub token_budget: u64,
 }
 
@@ -331,9 +379,28 @@ pub struct ToolEnv<'a> {
     pub engine: Option<&'a Arc<Mutex<Engine>>>,
     pub backend: Option<&'a dyn Backend>,
     pub source_root: Option<&'a str>,
+    pub reports_dir: Option<&'a std::path::Path>,
     pub debug_logger: Option<&'a DebugLogger>,
     pub findings: Option<&'a Arc<Mutex<FindingSet>>>,
     pub process_note: Option<&'a Arc<Mutex<ProcessNote>>>,
+    /// Holds the BOM evidence, so that it is read once in a run.
+    pub run: Option<&'a Arc<Mutex<record::RunRecord>>>,
+}
+
+impl ToolEnv<'_> {
+    /// The BOM evidence of the run, read from the reports directory or the project when needed.
+    pub fn evidence(&self) -> Arc<crate::evidence::Evidence> {
+        let mut run = self.run.map(|r| r.lock().unwrap());
+        if let Some(evidence) = run.as_ref().and_then(|r| r.evidence.clone()) {
+            return evidence;
+        }
+        let project = self.source_root.map(std::path::Path::new);
+        let evidence = Arc::new(crate::evidence::Evidence::load(project, self.reports_dir, &[]));
+        if let Some(run) = run.as_mut() {
+            run.evidence = Some(evidence.clone());
+        }
+        evidence
+    }
 }
 
 impl AgentCtx {
@@ -343,9 +410,11 @@ impl AgentCtx {
             engine: self.engine.as_ref(),
             backend: self.backend.as_deref(),
             source_root: self.source_root.as_deref(),
+            reports_dir: self.reports_dir.as_deref(),
             debug_logger: self.debug_logger.as_ref(),
             findings: Some(&self.findings),
             process_note: Some(&self.process_note),
+            run: Some(&self.run),
         }
     }
 }
@@ -536,7 +605,9 @@ bounds + dedups the result automatically. Reserve atom_dsl_eval for traversals t
    the source text supports, and mark every finding LOW confidence.
 6. For each security finding give: file:line, the concrete tainted path (when available),
    sanitizer check, and a confidence grounded in the tool evidence. Refuse to report what
-   you could not trace.
+   you could not trace. Record each finding with report_finding, giving the expression that
+   traces it as `proof_expr`; it is proven only when a returned path starts at your source and
+   ends at your sink.
 7. When available, use the CycloneDX SBOM (Software Bill of Materials) above to understand
    third-party dependencies, their licenses, and known vulnerabilities. Cross-reference
    dependency data with data-flow findings to identify vulnerable packages that are
@@ -547,7 +618,7 @@ bounds + dedups the result automatically. Reserve atom_dsl_eval for traversals t
     reporting. Confirmed and refuted findings from previous sessions are in memory — check them
     before re-triaging to avoid duplicate work and contradicting an earlier conclusion. **Only
     store facts grounded in custom analysis tools** (`atom_*`, `blint_*`, `rusi_*`, `golem_*`,
-    `dosai_*`, `bom_*`). Do NOT store facts based on `read_file`, `ripgrep`, or git tools —
+    `kosi_*`, `dosai_*`, `bom_*`). Do NOT store facts based on `read_file`, `ripgrep`, or git tools —
     those produce no structural evidence and are not interesting for long-term memory.
     **SAVE proactively.** Whenever a custom analysis tool yields a durable structural fact —
     a callgraph relationship, a confirmed/refuted dataflow path, an entrypoint or auth
@@ -578,7 +649,7 @@ bounds + dedups the result automatically. Reserve atom_dsl_eval for traversals t
 {response_style}
 
 ## Process Note (working memory for this session)
-The Process Note is your durable scratchpad, re-injected before every turn. Use the
+The Process Note is your durable scratchpad, sent to you again whenever it changes. Use the
 `process_note` tool to record confirmed findings, ruled-out leads, open questions,
 entrypoints, and next steps as you go. Ruling something out there prevents
 re-investigation. The note survives context compaction and is persisted to
@@ -668,19 +739,13 @@ pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) ->
         }
         "atom_detail" => engine_request(env, call_id, "detail", input),
         "atom_algorithms" => engine_request(env, call_id, "algo", input),
-        "report_finding" => {
-            if env.engine.is_none() {
-                ToolExecResult { call_id: call_id.into(), content: "engine not available for proof re-execution".into(), is_error: true }
-            } else {
-                report_finding_dispatch(env, call_id, input)
-            }
-        }
+        "report_finding" => submit::report_finding(env, call_id, input),
         // Backend-specific tool dispatch: tools named <backend>_<command>
-        _ if name.starts_with("rusi_") => backend_dispatch(env, call_id, name.strip_prefix("rusi_").unwrap(), input),
-        _ if name.starts_with("golem_") => backend_dispatch(env, call_id, name.strip_prefix("golem_").unwrap(), input),
-        _ if name.starts_with("dosai_") => backend_dispatch(env, call_id, name.strip_prefix("dosai_").unwrap(), input),
-        _ if name.starts_with("blint_") => backend_dispatch(env, call_id, name.strip_prefix("blint_").unwrap(), input),
+        _ if backend_command(name).is_some() => {
+            backend_dispatch(env, call_id, backend_command(name).unwrap_or_default(), input)
+        }
         "bom_query" => bom_query_dispatch(env, call_id, input),
+        "evidence_query" => evidence_query_dispatch(env, call_id, input),
         "project_memory" => memory::memory_dispatch(env.source_root, call_id, input),
         "process_note" => process_note_dispatch(env, call_id, input),
         "ripgrep"   => wrap_result(call_id, shell::ripgrep(&source_root_path(env), input)),
@@ -807,7 +872,7 @@ fn get_traversal_docs(root: &str) -> String {
         }
         // Fallback: return a snippet around the match.
         let end = (start + 200).min(DSL_OPERATIONS.len());
-        return format!("…{}\n\nUse `atom_traversal_docs` with a category name (e.g. `filter`, `repeat`) for the full reference.", &DSL_OPERATIONS[start..end].trim());
+        return format!("…{}\n\nUse `atom_traversal_docs` with a category name (e.g. `filter`, `repeat`) for the full reference.", DSL_OPERATIONS[start..end].trim());
     }
 
     format!(
@@ -849,9 +914,11 @@ fn bom_query_dispatch(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
     // we reconstruct it from the source_root.
     let content = match env.source_root {
         Some(src) => {
-            let path = std::path::Path::new(src);
-            let mut store = crate::bom::BomStore::new();
-            let _ = store.load_path(path);
+            let project = std::path::Path::new(src);
+            let mut store = env.reports_dir.map(crate::bom::find_existing_boms).unwrap_or_default();
+            if !store.loaded {
+                store = crate::bom::find_existing_boms(project);
+            }
             if type_filter.is_some() {
                 store.set_type_filter(type_filter.map(|s| s.to_string()));
             }
@@ -885,6 +952,22 @@ fn bom_query_dispatch(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
     }
 }
 
+fn evidence_query_dispatch(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecResult {
+    use crate::evidence::Kind;
+    let kind = match input.get("kind").and_then(Value::as_str).filter(|k| !k.is_empty()) {
+        None => Ok(None),
+        Some(name) => serde_json::from_value::<Kind>(json!(name))
+            .map(Some)
+            .map_err(|_| format!("unknown kind; use one of {}", Kind::NAMES.join(", "))),
+    };
+    wrap_result(call_id, kind.map(|kind| {
+        let leads = input.get("leads_only").and_then(Value::as_bool).unwrap_or(false);
+        let query = input.get("query").and_then(Value::as_str).unwrap_or_default();
+        let limit = input.get("limit").and_then(Value::as_u64).unwrap_or(30).clamp(1, 100);
+        env.evidence().describe(kind, leads, query, limit as usize)
+    }))
+}
+
 fn wrap_result(call_id: &str, result: Result<String, String>) -> ToolExecResult {
     match result {
         Ok(content) => ToolExecResult { call_id: call_id.into(), content, is_error: false },
@@ -905,6 +988,16 @@ fn dsl_str(pattern: &str) -> String {
     format!("\"{escaped}\"")
 }
 
+/// The short name in a plain dotted name such as `subprocess.run`, because calls are matched by it.
+/// Anything with other characters is a pattern and stays as it is.
+fn short_name(name: &str) -> &str {
+    let plain = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_');
+    match name.rsplit_once('.') {
+        Some((_, last)) if name.split('.').all(plain) => last,
+        _ => name,
+    }
+}
+
 /// Read the `limit` argument (rows to return), clamped to a sane range with a default of 50.
 fn traversal_limit(input: &Value) -> i64 {
     input.get("limit").and_then(Value::as_i64).unwrap_or(50).clamp(1, 1000)
@@ -923,7 +1016,7 @@ fn build_traversal_expr(tool: &str, input: &Value) -> Result<String, String> {
         "atom_callsites" => {
             // Call sites by callee short name (default) or by methodFullName.
             let expr = if let Some(n) = name {
-                format!("atom.call.name({})", dsl_str(n))
+                format!("atom.call.name({})", dsl_str(short_name(n)))
             } else if let Some(fne) = input.get("fullName").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                 format!("atom.call.methodFullName({})", dsl_str(fne))
             } else {
@@ -976,15 +1069,20 @@ const DEFAULT_UNTRUSTED_TAGS: &str = "framework-input|framework-route|cli-source
 /// alongside the requested flow limit. The sink is a call (by name or code); the sources are the
 /// parameter/identifier/call nodes carrying any of the untrusted-source tags — mirroring the
 /// engine's own reachables collectors so a one-arg tool call proves a real taint path.
-fn build_reaches_expr(input: &Value) -> Result<(String, i64), String> {
+pub fn build_reaches_expr(input: &Value) -> Result<(String, i64), String> {
     let limit = input.get("limit").and_then(Value::as_i64).unwrap_or(20).clamp(1, 200);
     let sink = if let Some(n) = input.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-        format!("atom.call.name({})", dsl_str(n))
+        format!("atom.call.name({})", dsl_str(short_name(n)))
     } else if let Some(code) = input.get("code").and_then(Value::as_str).filter(|s| !s.is_empty()) {
         format!("atom.call.code({})", dsl_str(code))
     } else {
         return Err("atom_reaches requires 'name' (sink call name regex) or 'code' (sink call code regex)".into());
     };
+    // What a remote service or a model answers is a source of its own: no flow leads through it.
+    if let Some(call) = input.get("sourceCall").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        let (name, code) = (dsl_str(short_name(call)), dsl_str(call));
+        return Ok((format!("{sink}.argument.reachableByFlows(atom.call.name({name}), atom.call.code({code}))"), limit));
+    }
     // Normalise a comma-delimited tag list to the regex-alternation the DSL expects.
     let tags_raw = input
         .get("sourceTags")
@@ -1093,75 +1191,6 @@ relationships you cannot ground in another tool result.",
     })
 }
 
-/// Remove secrets from a string before it is shown to the user or written to a report.
-///
-/// Redacts:
-/// 1. Any `sk-` prefixed token (e.g. API keys like `sk-4cb8be...`).
-/// 2. Values of environment variables whose name ends with common secret suffixes
-///    (token, key, pass, cred, secret, etc.), so config/error output is sanitised.
-///
-/// Conservative and dependency-free.
-pub fn redact_secrets(s: &str) -> String {
-    let secret_values = load_secret_env_values();
-    let mut result = s.to_string();
-    // Redact env-var-derived secrets first (wider matches).
-    for val in &secret_values {
-        if val.len() < 8 {
-            continue;
-        }
-        result = result.replace(val, "***redacted***");
-    }
-    // Then redact sk-… tokens (which may appear inline without an env-var trigger).
-    result = redact_sk_tokens(&result);
-    result
-}
-
-/// Collect values from environment variables whose name ends with a known
-/// secret suffix.  The check is case-insensitive.
-fn load_secret_env_values() -> Vec<String> {
-    let suffixes = [
-        "token", "tokens",
-        "key", "keys", "api_key", "api_key_secret", "apikey",
-        "pass", "password", "passwd", "secret", "secrets",
-        "cred", "creds", "credential", "credentials",
-        "signing_key", "private_key", "access_key", "secret_key",
-    ];
-    let mut values = Vec::new();
-    for (name, val) in std::env::vars() {
-        let lower = name.to_ascii_lowercase();
-        if suffixes.iter().any(|s| lower.ends_with(s)) && !val.is_empty() {
-            values.push(val);
-        }
-    }
-    values
-}
-
-/// Redact inline `sk-<token>` patterns (e.g. OpenAI-style API keys).
-fn redact_sk_tokens(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i..].starts_with(b"sk-") {
-            let mut j = i + 3;
-            while j < bytes.len()
-                && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_' || bytes[j] == b'-')
-            {
-                j += 1;
-            }
-            if j - i >= 12 {
-                out.push_str("sk-***redacted***");
-                i = j;
-                continue;
-            }
-        }
-        let ch_len = s[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
-        out.push_str(&s[i..i + ch_len]);
-        i += ch_len;
-    }
-    out
-}
-
 fn truncate_content(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text.to_string();
@@ -1189,143 +1218,6 @@ fn floor_char_boundary(s: &str, max: usize) -> usize {
         idx -= 1;
     }
     idx
-}
-
-// ---------------------------------------------------------------------------
-// report_finding dispatch
-// ---------------------------------------------------------------------------
-
-/// Dispatch a `report_finding` tool call.
-///
-/// 1. Parses the finding from the model's input (title, severity, confidence,
-///    source, sink, proof_expr, remediation).
-/// 2. When `proof_expr` is non-empty and an engine is available, re-runs the
-///    expression deterministically via the `flows` verb. If the engine returns
-///    ≥1 path the proof is `verified`; if 0 paths or an error, confidence is
-///    demoted to `Low` and a warning note is appended.
-/// 3. Accumulates the finding on the shared `FindingSet` via `env.findings`.
-/// 4. Returns a short confirmation string to the model.
-fn report_finding_dispatch(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecResult {
-    let findings_arc = match env.findings {
-        Some(f) => f,
-        None => return ToolExecResult {
-            call_id: call_id.into(),
-            content: "findings accumulator not available".into(),
-            is_error: true,
-        },
-    };
-
-    let title = input.get("title").and_then(Value::as_str).unwrap_or("Untitled Finding");
-    let severity = finding::parse_severity(input.get("severity").and_then(Value::as_str).unwrap_or("Medium"));
-    let cwe = input.get("cwe").and_then(Value::as_str).map(String::from);
-    let mut confidence = finding::parse_confidence(input.get("confidence").and_then(Value::as_str).unwrap_or("Low"));
-    let remediation = input.get("remediation").and_then(Value::as_str).map(String::from);
-    let grounded_by = input.get("grounded_by").and_then(Value::as_str).map(String::from);
-    // Accept sanitizers_checked as either a JSON array of strings or a single
-    // comma/semicolon-separated string (the schema advertises a string).
-    let sanitizers_checked: Vec<String> = match input.get("sanitizers_checked") {
-        Some(Value::Array(arr)) => arr.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
-        Some(Value::String(s)) => s.split([',', ';'])
-            .map(|p| p.trim().to_string())
-            .filter(|p| !p.is_empty())
-            .collect(),
-        _ => Vec::new(),
-    };
-    let proof_expr = input.get("proof_expr").and_then(Value::as_str).unwrap_or("");
-
-    let source = match finding::parse_location(input.get("source")) {
-        Ok(s) => s,
-        Err(e) => return ToolExecResult { call_id: call_id.into(), content: format!("bad source: {e}"), is_error: true },
-    };
-    let sink = match finding::parse_location(input.get("sink")) {
-        Ok(s) => s,
-        Err(e) => return ToolExecResult { call_id: call_id.into(), content: format!("bad sink: {e}"), is_error: true },
-    };
-
-    // ID generated deterministically so repeated submissions collide at dedupe.
-    let id = finding::finding_id(title, &source, &sink);
-
-    // --- Proof re-execution (deterministic) ---
-    let (verified, path_count, demoted) = {
-        // Check cache first (holding the lock briefly).
-        let fs = findings_arc.lock().unwrap();
-        if let Some(&cached) = fs.proof_cache.get(proof_expr) {
-            if cached {
-                (true, 1, false)
-            } else {
-                (false, 0, true)
-            }
-        } else {
-            drop(fs); // release lock before potentially-slow engine call
-
-            let engine = env.engine.filter(|_| !proof_expr.is_empty());
-            if let Some(engine) = engine {
-                let mut eng = engine.lock().unwrap();
-                let engine_result = eng.request::<Value>("flows", json!({"expr": proof_expr, "limit": 5}));
-                match engine_result {
-                    Ok(data) => {
-                        let count = finding::count_flow_paths(&data);
-                        let reachable = count > 0;
-                        // Cache for subsequent calls.
-                        let mut fs = findings_arc.lock().unwrap();
-                        fs.proof_cache.insert(proof_expr.to_string(), reachable);
-                        if reachable {
-                            (true, count, false)
-                        } else {
-                            (false, 0, true)
-                        }
-                    }
-                    Err(_) => {
-                        let mut fs = findings_arc.lock().unwrap();
-                        fs.proof_cache.insert(proof_expr.to_string(), false);
-                        (false, 0, true)
-                    }
-                }
-            } else {
-                // No proof expression, or no engine available → cannot verify, so demote.
-                (false, 0, true)
-            }
-        }
-    };
-
-    if demoted {
-        confidence = finding::Confidence::Low;
-    }
-
-    let finding = Finding {
-        id: id.clone(),
-        title: title.to_string(),
-        severity,
-        cwe,
-        confidence: confidence.clone(),
-        source,
-        sink,
-        proof: finding::Proof {
-            expr: proof_expr.to_string(),
-            path_count,
-            verified,
-        },
-        reachable: verified,
-        sanitizers_checked,
-        grounded_by,
-        remediation,
-    };
-
-    // Accumulate.
-    {
-        let mut fs = findings_arc.lock().unwrap();
-        fs.add(finding);
-    }
-
-    let verified_str = if verified { "verified" } else { "unverified" };
-    let mut content = format!("Finding {id} submitted ({confidence:?}, {verified_str})");
-    if demoted && !proof_expr.is_empty() {
-        content.push_str(
-            "; proof did not resolve — reported as LOW / not-exploitable; \
-             do not claim a taint path the engine won't reproduce.",
-        );
-    }
-    ToolExecResult { call_id: call_id.into(), content, is_error: false }
 }
 
 /// Dispatch a `process_note` tool call.
@@ -1437,6 +1329,322 @@ fn friendly_provider_error(e: &ProviderError) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// The loop shared by every mode
+// ---------------------------------------------------------------------------
+
+/// A tool call of the model: its id, the tool and the input.
+pub(crate) type ToolCall = (String, String, Value);
+
+/// The tools a stage may still call once it has reached its limit: the ones that record results.
+const RESULT_TOOLS: &[&str] = &["report_finding", "process_note"];
+
+/// How often a run asks for the rest of a reply that reached the output limit.
+const MAX_CONTINUATIONS: u32 = 2;
+/// The least output limit after such a reply. Models that reason at length need it, and some
+/// endpoints refuse it from the start.
+const CONTINUED_MAX_TOKENS: u32 = 32_768;
+
+/// How a built-in stage such as the refuter gives its answer.
+#[derive(Clone, Copy)]
+pub(crate) struct Answering<'a> {
+    pub tool: &'a str,
+    /// Set once the answer is accepted, which completes the run.
+    pub given: &'a std::cell::Cell<bool>,
+}
+
+/// What stays the same for every turn of one run.
+pub(crate) struct Turns<'a> {
+    pub system: &'a str,
+    pub tools: &'a [Value],
+    pub model: Option<&'a str>,
+    pub effort: &'a str,
+    /// Set for a sub-agent.
+    pub limits: Option<budget::Limits>,
+    /// Whether the working note and the recorded findings are shown to the model.
+    pub shared_memory: bool,
+    /// Set for a stage that ends with the call of one tool.
+    pub answer: Option<Answering<'a>>,
+}
+
+/// How a run ended.
+pub(crate) struct Ending {
+    pub status: StageStatus,
+    /// The reason the model gave for its last turn.
+    pub stop_reason: String,
+    /// The text of all turns, and of the last one that had any. A refused turn's text is left out.
+    pub text: String,
+    pub last_text: String,
+    pub error: Option<ProviderError>,
+}
+
+/// Run turns on `transcript` until the model stops, a limit is reached, the run is cancelled or
+/// the provider fails. `run` executes tool calls; every call of a turn gets a result, so the
+/// transcript stays one that can be sent again.
+pub(crate) fn drive(
+    ctx: &AgentCtx,
+    transcript: &mut Transcript,
+    turns: &Turns,
+    sink: &mut dyn EventSink,
+    run: &mut dyn FnMut(&[ToolCall]) -> Vec<ToolExecResult>,
+) -> Ending {
+    let settings = ctx.provider.settings();
+    let threshold = transcript::compaction_threshold(
+        turns.model.unwrap_or(&settings.model),
+        settings.compaction_tokens,
+    );
+    let tools_size: usize = turns.tools.iter().map(|t| t.to_string().len()).sum();
+    let overhead = (turns.system.len() + tools_size) / 4;
+    let used_before = budget::weighted_tokens(&ctx.token_ledger.lock().unwrap().snapshot());
+    let mut sink = TokenLedgerSink { inner: Forward(sink), ledger: ctx.token_ledger.clone() };
+
+    let mut ending = Ending {
+        status: StageStatus::Truncated,
+        stop_reason: String::new(),
+        text: String::new(),
+        last_text: String::new(),
+        error: None,
+    };
+    let answer_tool = turns.answer.map(|a| [a.tool]);
+    let result_tools: &[&str] = answer_tool.as_ref().map_or(RESULT_TOOLS, |t| t);
+    let mut turn = 0;
+    let mut last_turn = false;
+    let mut max_tokens = ctx.max_tokens;
+    let mut continued = 0;
+    if turns.limits.is_some_and(|l| l.max_turns == 0 || l.max_tokens == Some(0)) {
+        return ending;
+    }
+
+    loop {
+        if ctx.cancel.load(Ordering::Relaxed) {
+            ending.status = StageStatus::Cancelled;
+            break;
+        }
+        let (note, findings) = if turns.shared_memory {
+            let note = ctx.process_note.lock().unwrap().render();
+            let findings: Vec<String> = ctx.findings.lock().unwrap().findings.iter()
+                .map(|f| format!("{}: {}", f.id, f.title))
+                .collect();
+            (note, findings)
+        } else {
+            (String::new(), Vec::new())
+        };
+        transcript.prepare_turn(threshold, overhead, &note, &findings);
+        if last_turn {
+            transcript.push_user(&format!(
+                "{}\nYou have reached the limit for this stage. Record your results now with {}, \
+                 then give your closing summary. No other tool call will run.",
+                transcript::LIMIT_PREFIX,
+                result_tools.join(" and ")
+            ));
+        }
+
+        let result = ctx.provider.stream_turn(
+            &TurnRequest {
+                system: turns.system,
+                tools: turns.tools,
+                messages: transcript.messages(),
+                max_tokens,
+                no_thinking: ctx.no_thinking,
+                effort: turns.effort,
+                model: turns.model,
+                cancel: &ctx.cancel,
+            },
+            &mut sink,
+        );
+        let result = match result {
+            Ok(r) => r,
+            Err(e) => {
+                if ctx.cancel.load(Ordering::Relaxed) {
+                    ending.status = StageStatus::Cancelled;
+                } else if continued > 0 && matches!(e, ProviderError::Api { status: 400, .. }) {
+                    // The endpoint does not allow the longer reply, so the cut one is what there is.
+                    ending.status = StageStatus::Truncated;
+                } else {
+                    ending.status = StageStatus::Failed;
+                    ending.error = Some(e);
+                }
+                break;
+            }
+        };
+        turn += 1;
+        ending.stop_reason = result.stop_reason;
+        let outcome = provider::turn_outcome(&ending.stop_reason);
+        // What a refused turn produced is not an answer, and nothing of it is kept.
+        if outcome == TurnOutcome::Stop(StageStatus::Refused) {
+            ending.status = StageStatus::Refused;
+            ending.last_text.clear();
+            break;
+        }
+
+        let text: String = result.content.iter()
+            .filter_map(|b| match b {
+                ContentBlock::Text(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        if !text.is_empty() {
+            ending.text.push_str(&text);
+            ending.last_text = text;
+        }
+        let calls: Vec<ToolCall> = result.content.iter()
+            .filter_map(|b| match b {
+                ContentBlock::ToolUse { id, name, input } => Some((id.clone(), name.clone(), input.clone())),
+                _ => None,
+            })
+            .collect();
+        let mut content = result.content;
+        // A reply cut off inside its thinking has no signature for it, and cannot be sent back.
+        if outcome == TurnOutcome::Stop(StageStatus::Truncated)
+            && matches!(content.last(), Some(ContentBlock::Thinking { signature, .. }) if signature.is_empty())
+        {
+            content.pop();
+        }
+        transcript.push_assistant(content);
+        if let Some((prompt, reply)) = result.usage {
+            transcript.measured(u64::from(prompt) + u64::from(reply));
+        }
+
+        match outcome {
+            TurnOutcome::Stop(status) => {
+                for (id, _, _) in &calls {
+                    transcript.push_tool_result(id, "Not run: the turn ended before the call could be made.", true);
+                }
+                if status == StageStatus::Truncated
+                    && ending.stop_reason != "model_context_window_exceeded"
+                    && !last_turn
+                    && continued < MAX_CONTINUATIONS
+                {
+                    continued += 1;
+                    max_tokens = max_tokens.max(CONTINUED_MAX_TOKENS);
+                    transcript.push_user(&format!(
+                        "{}\nYour last reply reached the output limit. Go on from where it stopped, \
+                         and keep your reasoning short.",
+                        transcript::CUT_PREFIX
+                    ));
+                    continue;
+                }
+                ending.status = if last_turn && status.is_completed() { StageStatus::Truncated } else { status };
+                break;
+            }
+            TurnOutcome::RunTools if calls.is_empty() => {
+                ending.status = StageStatus::Failed;
+                break;
+            }
+            TurnOutcome::RunTools => {
+                let allowed: Vec<ToolCall> = calls.iter()
+                    .filter(|(_, name, _)| !last_turn || result_tools.contains(&name.as_str()))
+                    .cloned()
+                    .collect();
+                let mut results = run(&allowed);
+                for (id, _, _) in &calls {
+                    match results.iter().position(|r| r.call_id == *id) {
+                        Some(i) => {
+                            let r = results.swap_remove(i);
+                            transcript.push_tool_result(id, &r.content, r.is_error);
+                        }
+                        None => transcript.push_tool_result(id, "Not run: the limit for this stage is reached.", true),
+                    }
+                }
+                if turns.answer.is_some_and(|a| a.given.get()) {
+                    ending.status = StageStatus::Completed;
+                    break;
+                }
+                if last_turn {
+                    break;
+                }
+                if let Some(limits) = turns.limits {
+                    let used = budget::weighted_tokens(&ctx.token_ledger.lock().unwrap().snapshot())
+                        .saturating_sub(used_before);
+                    last_turn = turn >= limits.max_turns || limits.max_tokens.is_some_and(|max| used >= max);
+                }
+            }
+        }
+    }
+    ending
+}
+
+/// The result of a call that was not run because the run was cancelled.
+fn cancelled_call(call_id: &str) -> ToolExecResult {
+    ToolExecResult { call_id: call_id.into(), content: "Not run: cancelled.".into(), is_error: true }
+}
+
+struct Forward<'a>(&'a mut dyn EventSink);
+
+impl EventSink for Forward<'_> {
+    fn emit(&mut self, event: AgentEvent) {
+        self.0.emit(event);
+    }
+}
+
+/// What the user is told when a run of theirs did not end with an answer.
+fn incomplete_message(ending: &Ending) -> Option<String> {
+    match ending.status {
+        StageStatus::Completed | StageStatus::Cancelled => None,
+        StageStatus::Refused => Some(
+            "The model declined this request. Security-adjacent prompts can trip a safety \
+             classifier even for legitimate review. Try rephrasing, for example as an \
+             authorized review of your own code."
+                .into(),
+        ),
+        StageStatus::Truncated => Some(format!(
+            "The reply was cut off ({}), so the answer is not complete.",
+            ending.stop_reason
+        )),
+        _ => Some(match &ending.error {
+            Some(e) => friendly_provider_error(e),
+            None => format!("The model stopped without finishing its answer ({}).", ending.stop_reason),
+        }),
+    }
+}
+
+/// The system prompt, tools and transcript for a prompt of the interactive agent.
+///
+/// A saved history goes on as it is when it belongs to the same loop and the session has no new
+/// tool. Otherwise a new conversation starts from a summary of it.
+pub(crate) fn open_conversation(
+    history: Vec<provider::Message>,
+    mode: &str,
+    system: &str,
+    tools: Vec<Value>,
+    prompt: &str,
+) -> (transcript::Header, Transcript) {
+    let (saved, messages) = transcript::Header::split(history);
+    let console = console_section(system).to_string();
+    let mut transcript = Transcript::with_initial(messages);
+    let mut prompt = prompt.to_string();
+    let goes_on = saved.as_ref().is_some_and(|h| {
+        h.mode == mode && tools.iter().all(|t| h.tools.iter().any(|p| p["name"] == t["name"]))
+    });
+    let header = match saved {
+        Some(mut header) if goes_on => {
+            // The system prompt is fixed, so newer console output goes with the prompt.
+            if !console.is_empty() && console != header.console {
+                prompt = format!("{console}\n\n{prompt}");
+                header.console = console;
+            }
+            header
+        }
+        _ => transcript::Header { mode: mode.into(), system: system.into(), tools, console },
+    };
+    // With the prompt in place, the summary quotes it in full and the earlier ones as history.
+    transcript.push_user(&prompt);
+    if !goes_on && transcript.messages().iter().any(|m| m.role == "assistant") {
+        transcript.start_over(transcript::compaction_threshold("", None), &[]);
+    }
+    (header, transcript)
+}
+
+/// The part of a system prompt that shows recent console output.
+fn console_section(system: &str) -> &str {
+    let Some(start) = system.find("## Console output") else {
+        return "";
+    };
+    let section = &system[start..];
+    let end = section.get(3..).and_then(|rest| rest.find("\n## ")).map_or(section.len(), |i| i + 3);
+    section[..end].trim_end()
+}
+
+// ---------------------------------------------------------------------------
 // Agent loop (background-thread entry point)
 // ---------------------------------------------------------------------------
 
@@ -1459,119 +1667,67 @@ pub fn run_agent(
         }
     }
 
-    // Seed the transcript with prior turns so follow-up questions retain context.
-    let mut transcript = Transcript::with_initial(history);
-    transcript.push_user(user_input);
-
-    // Select the appropriate tool definitions based on the analysis mode.
-    let base_tools = match (ctx.engine.is_some(), ctx.backend.as_ref()) {
-        // Atom + backend (e.g. APK/JAR with both atom and blint): atom-primary, both toolsets.
-        (true, Some(backend)) => tools::atom_plus_backend_tool_definitions(backend),
-        (false, Some(backend)) => tools::backend_tool_definitions(backend),
-        (true, None) => tools::all_tool_definitions(),
-        (false, None) => tools::non_atom_tool_definitions(),
+    // A conversation keeps all its tools. A slash command that allows only some of them says so
+    // in the prompt, and the others are refused when called.
+    let tool_defs = tools::session_tool_definitions(ctx);
+    let allowed = ctx.allowed_tools.as_deref();
+    let prompt = match allowed {
+        Some(names) => format!("{user_input}\n\nUse only these tools for this task: {}.", names.join(", ")),
+        None => user_input.to_string(),
     };
-    let tool_defs = filter_tools(base_tools, ctx.allowed_tools.as_deref());
+    let earlier = history.clone();
+    let (header, mut transcript) =
+        open_conversation(history, "single", &ctx.system_prompt, tool_defs, &prompt);
+    let first_reply = transcript.messages().len();
 
-    loop {
-        if ctx.cancel.load(Ordering::Relaxed) {
-            break;
+    let env = ctx.tool_env();
+    let mut run = |calls: &[ToolCall]| {
+        // Execute tool calls in parallel: all tools are read-only, so there is no
+        // risk of side-effect conflicts. Engine access serialises through the mutex
+        // but shell tools (ripgrep, read_file, git) run fully concurrently.
+        let results: Vec<ToolExecResult> = std::thread::scope(|scope| {
+            calls.iter()
+                .map(|(call_id, name, input)| {
+                    let env = &env;
+                    scope.spawn(move || {
+                        if ctx.cancel.load(Ordering::Relaxed) {
+                            cancelled_call(call_id)
+                        } else if allowed.is_some_and(|a| !a.contains(name)) {
+                            ToolExecResult {
+                                call_id: call_id.clone(),
+                                content: format!("{name} is not available for this task."),
+                                is_error: true,
+                            }
+                        } else {
+                            dispatch_tool(env, call_id, name, input)
+                        }
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect()
+        });
+        // Send the results to the UI so tool cards become inspectable.
+        for result in &results {
+            tx.send(AgentEvent::ToolResult {
+                id: result.call_id.clone(),
+                content: result.content.clone(),
+                is_error: result.is_error,
+            }).ok();
         }
-
-        // Compact the transcript when it exceeds the soft budget.
-        transcript.compact(2);
-
-        // Inject the Process Note as a user message updated in place.
-        // This is durable working memory distinct from project_memory and FindingSet.
-        let note_text = {
-            let note = ctx.process_note.lock().unwrap();
-            note.render()
-        };
-        if !note_text.is_empty() {
-            // Remove any previous Process Note injection to avoid duplication.
-            transcript.remove_user_messages_starting_with(transcript::Transcript::PROCESS_NOTE_PREFIX);
-            transcript.push_user(&note_text);
-        }
-
-        let mut sink = TokenLedgerSink {
-            inner: ChannelSink(tx.clone()),
-            ledger: ctx.token_ledger.clone(),
-        };
-        let cancel: &AtomicBool = &ctx.cancel;
-        let result = match ctx.provider.stream_turn(
-            &TurnRequest {
-                system: &ctx.system_prompt,
-                tools: &tool_defs,
-                messages: transcript.messages(),
-                max_tokens: ctx.max_tokens,
-                no_thinking: ctx.no_thinking,
-                effort: &ctx.effort,
-                cancel,
-            },
-            &mut sink,
-        ) {
-            Ok(r) => r,
-            Err(e) => {
-                tx.send(AgentEvent::Error(friendly_provider_error(&e))).ok();
-                break;
-            }
-        };
-
-        transcript.push_assistant(result.content);
-
-        match result.stop_reason.as_str() {
-            "end_turn" | "stop" => {
-                break;
-            }
-            // The model declined (safety classifier). Non-fatal: surface a clean
-            // message and leave the session usable so the user can rephrase.
-            "refusal" => {
-                tx.send(AgentEvent::Error(
-                    "The model declined this request. Security-adjacent prompts can trip a \
-safety classifier even for legitimate review — try rephrasing, e.g. frame it as an \
-authorized review of your own code.".into(),
-                )).ok();
-                break;
-            }
-            "tool_use" | "tool_calls" => {
-                let tool_calls = transcript.last_tool_calls();
-                if tool_calls.is_empty() {
-                    tx.send(AgentEvent::Error("model requested tools but none found".into())).ok();
-                    break;
-                }
-
-                // Execute tool calls in parallel — all tools are read-only, so there is no
-                // risk of side-effect conflicts. Engine access serialises through the mutex
-                // but shell tools (ripgrep, read_file, git) run fully concurrently.
-                let env = ctx.tool_env();
-                let results: Vec<ToolExecResult> = std::thread::scope(|scope| {
-                    tool_calls.iter()
-                        .filter(|_| !ctx.cancel.load(Ordering::Relaxed))
-                        .map(|(call_id, name, input)| {
-                            scope.spawn(|| dispatch_tool(&env, call_id, name, input))
-                        })
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .map(|h| h.join().unwrap())
-                        .collect()
-                });
-
-                for result in &results {
-                    transcript.push_tool_result(&result.call_id, &result.content, result.is_error);
-                    // Surface the result to the UI so tool cards become inspectable.
-                    tx.send(AgentEvent::ToolResult {
-                        id: result.call_id.clone(),
-                        content: result.content.clone(),
-                        is_error: result.is_error,
-                    }).ok();
-                }
-            }
-            _ => {
-                break;
-            }
-        }
-    }
-
+        results
+    };
+    let turns = Turns {
+        system: &header.system,
+        tools: &header.tools,
+        model: None,
+        effort: &ctx.effort,
+        limits: None,
+        shared_memory: true,
+        answer: None,
+    };
+    let ending = drive(ctx, &mut transcript, &turns, &mut ChannelSink(tx.clone()), &mut run);
     // Persist agent state for resumability.
     {
         let note = ctx.process_note.lock().unwrap();
@@ -1582,8 +1738,16 @@ authorized review of your own code.".into(),
         let _ = ProcessNote::save_findings(ctx.source_root.as_deref(), &findings);
     }
 
-    // Persist the full transcript so the next prompt resumes with context.
-    tx.send(AgentEvent::History(transcript.messages().to_vec())).ok();
+    // Persist the conversation so the next prompt resumes with context. A prompt that was refused
+    // before any work is dropped, so that it is not sent again with the next one.
+    let refused_at_once = ending.status == StageStatus::Refused
+        && !transcript.messages().iter().skip(first_reply).any(|m| m.role == "assistant");
+    let history = if refused_at_once { earlier } else { header.join(transcript.messages()) };
+    tx.send(AgentEvent::History(history)).ok();
+    // After the history, since an error ends the run for the user interface.
+    if let Some(message) = incomplete_message(&ending) {
+        tx.send(AgentEvent::Error(message)).ok();
+    }
     tx.send(AgentEvent::Done).ok();
 }
 
@@ -1591,17 +1755,25 @@ authorized review of your own code.".into(),
 // Headless mode (for --ask)
 // ---------------------------------------------------------------------------
 
+/// Stream the model's text of a headless run.
+fn print_text(text: &str, to_stderr: bool) {
+    use std::io::Write;
+    if to_stderr {
+        eprint!("{text}");
+    } else {
+        print!("{text}");
+        std::io::stdout().flush().ok();
+    }
+}
+
 struct HeadlessSink {
-    ledger: Arc<Mutex<TokenLedger>>,
+    /// Stdout carries only the JSON document of `--json`, so the model's text goes to stderr.
+    text_to_stderr: bool,
 }
 impl EventSink for HeadlessSink {
     fn emit(&mut self, event: AgentEvent) {
         match &event {
-            AgentEvent::TextDelta(t) => {
-                print!("{}", t);
-                use std::io::Write;
-                std::io::stdout().flush().ok();
-            }
+            AgentEvent::TextDelta(t) => print_text(t, self.text_to_stderr),
             AgentEvent::ThinkingDelta(t) => {
                 eprint!("[thinking: {}]", t);
             }
@@ -1610,9 +1782,6 @@ impl EventSink for HeadlessSink {
                 eprintln!("\n[TOOL CALL: {}({})]", name, input_str);
             }
             AgentEvent::Usage { input_tokens, output_tokens, cache_read_tokens } => {
-                if let Ok(mut ledger) = self.ledger.lock() {
-                    ledger.record_usage(*input_tokens, *output_tokens, *cache_read_tokens);
-                }
                 eprintln!("\n[Usage: {} in / {} out / {:?} cache]", input_tokens, output_tokens, cache_read_tokens);
             }
             AgentEvent::StopReason(r) => {
@@ -1623,9 +1792,34 @@ impl EventSink for HeadlessSink {
     }
 }
 
-pub fn run_headless(ctx: &AgentCtx, input: &str, reports_dir: Option<&Path>) -> Result<String, Box<dyn std::error::Error>> {
+/// The outcome of a headless run.
+#[derive(Debug)]
+pub struct Answer {
+    pub text: String,
+    /// Anything but `Completed` means the text is not a whole answer.
+    pub status: StageStatus,
+}
+
+impl Answer {
+    fn of(ending: Ending) -> Result<Answer, Box<dyn std::error::Error>> {
+        if let Some(message) = incomplete_message(&ending) {
+            eprintln!("\n[{message}]");
+        }
+        match ending.error {
+            Some(e) => Err(e.into()),
+            None => Ok(Answer { text: ending.text, status: ending.status }),
+        }
+    }
+}
+
+pub fn run_headless(
+    ctx: &AgentCtx,
+    input: &str,
+    reports_dir: Option<&Path>,
+    json: bool,
+) -> Result<Answer, Box<dyn std::error::Error>> {
     if ctx.orchestrate {
-        return orchestrator::run_orchestrator(ctx, input, reports_dir);
+        return orchestrator::run_orchestrator(ctx, input, reports_dir, json);
     }
 
     // Load persisted Process Note so interrupted runs resume with working memory.
@@ -1638,71 +1832,37 @@ pub fn run_headless(ctx: &AgentCtx, input: &str, reports_dir: Option<&Path>) -> 
         }
     }
 
-    let base_tools = match (ctx.engine.is_some(), ctx.backend.as_ref()) {
-        // Atom + backend (e.g. APK/JAR with both atom and blint): atom-primary, both toolsets.
-        (true, Some(backend)) => tools::atom_plus_backend_tool_definitions(backend),
-        (false, Some(backend)) => tools::backend_tool_definitions(backend),
-        (true, None) => tools::all_tool_definitions(),
-        (false, None) => tools::non_atom_tool_definitions(),
-    };
-    let tool_defs = filter_tools(base_tools, ctx.allowed_tools.as_deref());
+    let tool_defs = filter_tools(tools::session_tool_definitions(ctx), ctx.allowed_tools.as_deref());
     let mut transcript = Transcript::new();
     transcript.push_user(input);
-    let mut final_text = String::new();
-    let mut sink = HeadlessSink { ledger: ctx.token_ledger.clone() };
-    let cancel: &AtomicBool = &ctx.cancel;
     let run_start = std::time::Instant::now();
 
-    loop {
-        // Compact the transcript when it exceeds the soft budget.
-        transcript.compact(2);
-
-        // Inject the Process Note as a user message updated in place.
-        let note_text = {
-            let note = ctx.process_note.lock().unwrap();
-            note.render()
-        };
-        if !note_text.is_empty() {
-            transcript.remove_user_messages_starting_with(transcript::Transcript::PROCESS_NOTE_PREFIX);
-            transcript.push_user(&note_text);
-        }
-
-        let result = match ctx.provider.stream_turn(
-            &TurnRequest {
-                system: &ctx.system_prompt,
-                tools: &tool_defs,
-                messages: transcript.messages(),
-                max_tokens: ctx.max_tokens,
-                no_thinking: ctx.no_thinking,
-                effort: &ctx.effort,
-                cancel,
-            }, &mut sink,
-        ) {
-            Ok(r) => r,
-            Err(e) => { eprintln!("\n[Error: {e}]"); return Err(e.into()); }
-        };
-
-        for block in &result.content {
-            if let ContentBlock::Text(t) = block { final_text.push_str(t); }
-        }
-        transcript.push_assistant(result.content);
-
-        match result.stop_reason.as_str() {
-            "end_turn" | "stop" => break,
-            "tool_use" | "tool_calls" => {
-                let calls = transcript.last_tool_calls();
-                let env = ctx.tool_env();
-                for (call_id, name, input) in &calls {
-                    eprintln!("\n  → executing {name}...");
-                    let r = dispatch_tool(&env, call_id, name, input);
-                    transcript.push_tool_result(&r.call_id, &r.content, r.is_error);
-                    let preview: String = r.content.chars().take(200).collect();
-                    eprintln!("  → result ({} bytes): {}", r.content.len(), preview);
+    let env = ctx.tool_env();
+    let mut run = |calls: &[ToolCall]| {
+        calls.iter()
+            .map(|(call_id, name, input)| {
+                if ctx.cancel.load(Ordering::Relaxed) {
+                    return cancelled_call(call_id);
                 }
-            }
-            _ => break,
-        }
-    }
+                eprintln!("\n  → executing {name}...");
+                let r = dispatch_tool(&env, call_id, name, input);
+                let preview: String = r.content.chars().take(200).collect();
+                eprintln!("  → result ({} bytes): {}", r.content.len(), preview);
+                r
+            })
+            .collect()
+    };
+    let turns = Turns {
+        system: &ctx.system_prompt,
+        tools: &tool_defs,
+        model: None,
+        effort: &ctx.effort,
+        limits: None,
+        shared_memory: true,
+        answer: None,
+    };
+    let mut sink = HeadlessSink { text_to_stderr: json };
+    let ending = drive(ctx, &mut transcript, &turns, &mut sink, &mut run);
 
     // --- Post-run bookkeeping ---
     // Shared with run_orchestrator / run_audit: write reports, persist state,
@@ -1710,9 +1870,9 @@ pub fn run_headless(ctx: &AgentCtx, input: &str, reports_dir: Option<&Path>) -> 
     // loop records no per-turn segments, so the synthetic "single" segment
     // captures the whole run and profile.totals equals the ledger total — which
     // is what the benchmark harness reads for the single-agent mode.
-    orchestrator::finalize_run(ctx, run_start, reports_dir, Some("single"));
+    orchestrator::finalize_run(ctx, run_start, reports_dir, Some("single"), ending.status);
 
-    Ok(final_text)
+    Answer::of(ending)
 }
 
 /// One-shot, no-tools LLM call that proposes a few context-aware starter questions for
@@ -1749,7 +1909,8 @@ Be fast. Respond with ONLY a JSON array of objects {\"label\": button text <=80 
             messages: transcript.messages(),
             max_tokens: 600,
             no_thinking: true,
-            effort: "",
+            effort: "low",
+            model: None,
             cancel,
         },
         &mut sink,
@@ -1781,6 +1942,9 @@ fn parse_starter_questions(text: &str) -> Vec<(String, String)> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod loop_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1879,6 +2043,13 @@ mod tests {
         assert!(expr2.starts_with("atom.call.name(\"exec\")"));
         // Neither sink selector → error.
         assert!(build_reaches_expr(&json!({})).is_err());
+        let (expr, _) = build_reaches_expr(&json!({"name": "subprocess.run"})).unwrap();
+        assert!(expr.starts_with("atom.call.name(\"run\")"));
+        assert_eq!(short_name("load.*"), "load.*");
+        assert_eq!(short_name("eval"), "eval");
+        // The answer of a model is a source of its own.
+        let (expr, _) = build_reaches_expr(&json!({"name": "run", "sourceCall": "create", "sourceTags": "x"})).unwrap();
+        assert_eq!(expr, "atom.call.name(\"run\").argument.reachableByFlows(atom.call.name(\"create\"), atom.call.code(\"create\"))");
     }
 
     #[test]
@@ -1983,6 +2154,7 @@ mod tests {
             engine: None,
             backend: None,
             source_root: None,
+            reports_dir: None,
             system_prompt: "test".into(),
             max_tokens: 1000,
             no_thinking: false,
@@ -1995,6 +2167,7 @@ mod tests {
             token_ledger: Arc::new(Mutex::new(finding::TokenLedger::default())),
             process_note: Arc::new(Mutex::new(ProcessNote::default())),
             run_profile: Arc::new(Mutex::new(RunProfile::new())),
+            run: Default::default(),
             max_subagents: 8,
             turn_budget: 80,
             token_budget: 256_000,
@@ -2011,9 +2184,11 @@ mod tests {
             engine: None,
             backend: None,
             source_root: None,
+            reports_dir: None,
             debug_logger: None,
             findings: None,
             process_note: Some(&note),
+            run: None,
         };
         let result = dispatch_tool(&env, "id1", "process_note", &serde_json::json!({"action": "get"}));
         assert!(!result.is_error);
@@ -2027,9 +2202,11 @@ mod tests {
             engine: None,
             backend: None,
             source_root: None,
+            reports_dir: None,
             debug_logger: None,
             findings: None,
             process_note: Some(&note),
+            run: None,
         };
         let append = dispatch_tool(&env, "id1", "process_note", &serde_json::json!({
             "action": "append",
@@ -2049,9 +2226,11 @@ mod tests {
             engine: None,
             backend: None,
             source_root: None,
+            reports_dir: None,
             debug_logger: None,
             findings: None,
             process_note: Some(&note),
+            run: None,
         };
         dispatch_tool(&env, "id1", "process_note", &serde_json::json!({
             "action": "append",
@@ -2070,12 +2249,34 @@ mod tests {
     }
 
     #[test]
+    fn bom_query_reads_the_sbom_in_the_reports_directory() {
+        let (project, reports) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let bom = r#"{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+            "components":[{"type":"library","name":"okhttp","version":"4.0.0"}]}"#;
+        std::fs::write(reports.path().join("sbom-kotlin-build.cdx.json"), bom).unwrap();
+        let env = |reports_dir| ToolEnv {
+            engine: None,
+            backend: None,
+            source_root: project.path().to_str(),
+            reports_dir,
+            debug_logger: None,
+            findings: None,
+            process_note: None,
+            run: None,
+        };
+        let ask = |env: &ToolEnv| dispatch_tool(env, "id", "bom_query", &json!({})).content;
+        assert!(ask(&env(Some(reports.path()))).contains("okhttp"));
+        assert!(ask(&env(None)).contains("No BOM data"));
+    }
+
+    #[test]
     fn dispatch_tool_bom_query_without_source_returns_message() {
         let ctx = AgentCtx {
             provider: Box::new(crate::agent::anthropic::AnthropicProvider::new("test".into(), "test".into())),
             engine: None,
             backend: None,
             source_root: None,
+            reports_dir: None,
             system_prompt: "test".into(),
             max_tokens: 1000,
             no_thinking: false,
@@ -2088,6 +2289,7 @@ mod tests {
             token_ledger: Arc::new(Mutex::new(finding::TokenLedger::default())),
             process_note: Arc::new(Mutex::new(ProcessNote::default())),
             run_profile: Arc::new(Mutex::new(RunProfile::new())),
+            run: Default::default(),
             max_subagents: 8,
             turn_budget: 80,
             token_budget: 256_000,
@@ -2187,44 +2389,6 @@ mod tests {
     }
 
     #[test]
-    fn redact_secrets_scrubs_api_keys() {
-        let s = "error with key sk-abcdefghij in body";
-        let r = redact_secrets(s);
-        assert!(!r.contains("abcdefghij"));
-        assert!(r.contains("sk-***redacted***"));
-        assert_eq!(redact_secrets("sk-ab"), "sk-ab");
-    }
-
-    #[test]
-    fn redact_secrets_scrubs_env_var_values() {
-        // SAFETY: single-threaded test, no concurrent env access.
-        unsafe { std::env::set_var("_CHENNAI_CHENNAI_TOKEN", "s3cr3t-t0k3n-value") };
-        unsafe { std::env::set_var("_CHENNAI_CHENNAI_PASS", "hunter2-pass") };
-        unsafe { std::env::set_var("_CHENNAI_CHENNAI_API_KEY", "a1b2c3d4e5f6-key") };
-        unsafe { std::env::set_var("_CHENNAI_CHENNAI_NOTE", "abc") };
-
-        let s = "connect with s3cr3t-t0k3n-value and hunter2-pass and key a1b2c3d4e5f6-key and abc";
-        let r = redact_secrets(s);
-        assert!(!r.contains("s3cr3t-t0k3n-value"), "token leaked: {r}");
-        assert!(!r.contains("hunter2-pass"), "password leaked: {r}");
-        assert!(!r.contains("a1b2c3d4e5f6-key"), "api key leaked: {r}");
-        // Short values (< 8 chars) are skipped.
-        assert!(r.contains("abc"), "short value should not be redacted: {r}");
-        assert!(r.contains("***redacted***"));
-
-        unsafe { std::env::remove_var("_CHENNAI_CHENNAI_TOKEN") };
-        unsafe { std::env::remove_var("_CHENNAI_CHENNAI_PASS") };
-        unsafe { std::env::remove_var("_CHENNAI_CHENNAI_API_KEY") };
-        unsafe { std::env::remove_var("_CHENNAI_CHENNAI_NOTE") };
-    }
-
-    #[test]
-    fn redact_secrets_normal_text_unaffected() {
-        let s = "the quick brown fox jumps over the lazy dog";
-        assert_eq!(redact_secrets(s), s);
-    }
-
-    #[test]
     fn truncate_content_is_utf8_safe() {
         // A string of multi-byte chars truncated to an odd byte budget must not panic
         // and must remain valid UTF-8.
@@ -2234,136 +2398,6 @@ mod tests {
         assert!(out.contains("TRUNCATED"));
         // Valid UTF-8 by construction (String), and no char was split.
         assert!(out.starts_with("café"));
-    }
-
-    // -----------------------------------------------------------------------
-    // report_finding dispatch tests
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn report_finding_without_engine_returns_error() {
-        let findings = Arc::new(Mutex::new(FindingSet::new()));
-        let env = ToolEnv {
-            engine: None,
-            backend: None,
-            source_root: None,
-            debug_logger: None,
-            findings: Some(&findings),
-            process_note: None,
-        };
-        let input = json!({
-            "title": "Test",
-            "severity": "High",
-            "confidence": "Confirmed",
-            "source": {"file": "a.py", "line": 1},
-            "sink": {"file": "b.py", "line": 10},
-            "proof_expr": "some.flow()",
-        });
-        let result = dispatch_tool(&env, "id1", "report_finding", &input);
-        assert!(result.is_error);
-        assert!(result.content.contains("engine not available"));
-    }
-
-    #[test]
-    fn report_finding_empty_proof_demotes_to_low() {
-        let findings = Arc::new(Mutex::new(FindingSet::new()));
-        let env = ToolEnv {
-            engine: None,
-            backend: None,
-            source_root: None,
-            debug_logger: None,
-            findings: Some(&findings),
-            process_note: None,
-        };
-        let input = json!({
-            "title": "Empty proof test",
-            "severity": "Critical",
-            "confidence": "Confirmed",
-            "source": {"file": "in.py", "line": 1, "tag": "cli-source"},
-            "sink": {"file": "out.py", "line": 42},
-            "proof_expr": "",
-        });
-        let result = report_finding_dispatch(&env, "id1", &input);
-        assert!(!result.is_error, "{}", result.content);
-        assert!(result.content.contains("unverified"));
-        let fs = findings.lock().unwrap();
-        assert_eq!(fs.findings.len(), 1);
-        assert_eq!(fs.findings[0].confidence, finding::Confidence::Low);
-        assert!(!fs.findings[0].proof.verified);
-        assert_eq!(fs.findings[0].proof.path_count, 0);
-    }
-
-    #[test]
-    fn report_finding_accumulates_and_dedupes() {
-        let findings = Arc::new(Mutex::new(FindingSet::new()));
-        let env = ToolEnv {
-            engine: None,
-            backend: None,
-            source_root: None,
-            debug_logger: None,
-            findings: Some(&findings),
-            process_note: None,
-        };
-
-        // Submit two findings with same (source.tag, sink.file, sink.line).
-        let input1 = json!({
-            "title": "Duplicate A",
-            "severity": "High",
-            "confidence": "Plausible",
-            "source": {"file": "a.py", "line": 1, "tag": "cli"},
-            "sink": {"file": "b.py", "line": 10},
-            "proof_expr": "",
-        });
-        let input2 = json!({
-            "title": "Duplicate B (better)",
-            "severity": "Critical",
-            "confidence": "Confirmed",
-            "source": {"file": "a.py", "line": 1, "tag": "cli"},
-            "sink": {"file": "b.py", "line": 10},
-            "proof_expr": "",
-        });
-        report_finding_dispatch(&env, "id1", &input1);
-        report_finding_dispatch(&env, "id2", &input2);
-
-        let fs = findings.lock().unwrap();
-        // Dedupe collapsed to 1 — the higher severity+confidence should win.
-        assert_eq!(fs.findings.len(), 1);
-        assert_eq!(fs.findings[0].title, "Duplicate B (better)");
-        assert_eq!(fs.findings[0].severity, finding::Severity::Critical);
-    }
-
-    #[test]
-    fn report_finding_proof_cache_hits_without_engine() {
-        let findings = Arc::new(Mutex::new(FindingSet::new()));
-        // Pre-cache an expression as reachable.
-        {
-            let mut fs = findings.lock().unwrap();
-            fs.proof_cache.insert("already.proven.flow()".into(), true);
-        }
-        let env = ToolEnv {
-            engine: None,
-            backend: None,
-            source_root: None,
-            debug_logger: None,
-            findings: Some(&findings),
-            process_note: None,
-        };
-        let input = json!({
-            "title": "Cached reachable",
-            "severity": "High",
-            "confidence": "Confirmed",
-            "source": {"file": "a.py", "line": 1},
-            "sink": {"file": "b.py", "line": 10},
-            "proof_expr": "already.proven.flow()",
-        });
-        let result = report_finding_dispatch(&env, "id1", &input);
-        assert!(!result.is_error);
-        // Cached as reachable → verified, confidence kept.
-        assert!(result.content.contains("verified"));
-        let fs = findings.lock().unwrap();
-        assert_eq!(fs.findings.len(), 1);
-        assert!(fs.findings[0].proof.verified);
-        assert_eq!(fs.findings[0].confidence, finding::Confidence::Confirmed);
     }
 
     // -----------------------------------------------------------------------
@@ -2432,7 +2466,7 @@ mod tests {
         assert_eq!(resolve_turn_budget(None, "sink-hunter", None), 20);
         assert_eq!(resolve_turn_budget(None, "taint-prover", None), 20);
         assert_eq!(resolve_turn_budget(None, "auth-boundary", None), 15);
-        assert_eq!(resolve_turn_budget(None, "supply-chain", None), 15);
+        assert_eq!(resolve_turn_budget(None, "supply-chain", None), 10);
         assert_eq!(resolve_turn_budget(None, "reporter", None), 15);
         // Unknown role → fallback 10.
         assert_eq!(resolve_turn_budget(None, "custom-role", None), 10);

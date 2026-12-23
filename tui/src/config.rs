@@ -2,6 +2,8 @@
 //! overrides. Follows the convention: CLI > env > config file > defaults.
 
 use serde::Deserialize;
+use crate::agent::budget::{AUDIT_TOKEN_BUDGET, DEFAULT_TOKEN_BUDGET};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Provider kind.
@@ -40,6 +42,7 @@ struct FileConfig {
     model: Option<String>,
     base_url: Option<String>,
     effort: Option<String>,
+    compaction_tokens: Option<usize>,
 }
 
 /// Resolved agent configuration.
@@ -51,12 +54,18 @@ pub struct Config {
     pub api_key: Option<String>,
     pub enabled: bool,
     /// Anthropic `output_config.effort` (`low` | `medium` | `high` | `xhigh` | `max`).
-    /// Defaults to `high`; ignored by providers that don't support it.
+    /// Defaults to `medium`; ignored by providers that don't support it.
     pub effort: String,
+    /// Conversation size in estimated tokens past which a new one starts from a summary. Set by
+    /// `compaction_tokens` in the config file; unset, it follows the model's context window.
+    pub compaction_tokens: Option<usize>,
+    /// Models and effort per role, from `--role-model` and `--role-effort`.
+    pub role_models: BTreeMap<String, String>,
+    pub role_efforts: BTreeMap<String, String>,
     /// When true, omit the `thinking` block from request bodies (for providers that don't support
     /// Anthropic's adaptive thinking parameter, e.g. DeepSeek's Anthropic-compatible endpoint).
     pub no_thinking: bool,
-    /// When true, tool calls (atom_*, bom_*, rusi_*, golem_*, dosai_*, blint_*)
+    /// When true, tool calls (atom_*, bom_*, rusi_*, golem_*, kosi_*, dosai_*, blint_*)
     /// are logged to timestamped JSON files under `.chen/chennai-debug-logs/`.
     pub debug: bool,
     /// When true, the agent uses the orchestrator loop which delegates analysis
@@ -72,6 +81,8 @@ pub struct Config {
     /// sub-agents are still spawned. Default 256,000. Hard ceiling — no
     /// configuration source can raise it above this value.
     pub token_budget: u64,
+    /// The budget the user chose with `--token-budget` or `CHENNAI_TOKEN_BUDGET`, if any.
+    pub requested_token_budget: Option<u64>,
 }
 
 impl Config {
@@ -79,6 +90,11 @@ impl Config {
     #[allow(dead_code)]
     pub fn load(cli_provider: Option<&str>, cli_model: Option<&str>, cli_api_key: Option<&str>) -> Self {
         Self::load_with_base_url(cli_provider, cli_model, cli_api_key, None, false, None, false, None, None, None)
+    }
+
+    /// The token budget of an `audit` run.
+    pub fn audit_token_budget(&self) -> u64 {
+        self.requested_token_budget.unwrap_or(AUDIT_TOKEN_BUDGET)
     }
 
     // One CLI parameter per user-facing flag; precedence resolution keeps them
@@ -129,7 +145,7 @@ impl Config {
         let effort = cli_effort
             .map(|s| s.to_string())
             .or(file_cfg.effort)
-            .unwrap_or_else(|| "high".to_string());
+            .unwrap_or_else(|| "medium".to_string());
 
         let max_subagents = cli_max_subagents
             .or_else(|| env_var("CHENNAI_MAX_SUBAGENTS").and_then(|s| s.parse::<usize>().ok()))
@@ -139,19 +155,9 @@ impl Config {
             .or_else(|| env_var("CHENNAI_TURN_BUDGET").and_then(|s| s.parse::<u64>().ok()))
             .unwrap_or(80);
 
-        let token_budget = cli_token_budget
-            .or_else(|| env_var("CHENNAI_TOKEN_BUDGET").and_then(|s| s.parse::<u64>().ok()))
-            .unwrap_or(crate::agent::roles::TOKEN_BUDGET_CEILING);
-
-        // Clamp the token budget to the hard ceiling. Configuration sources
-        // (CLI, env, or project manifest) may only *lower* this value.
-        let (token_budget, was_clamped) = crate::agent::roles::clamp_token_budget(token_budget);
-        if was_clamped {
-            eprintln!(
-                "[config] token_budget clamped to {} (requested value exceeded the hard ceiling)",
-                token_budget
-            );
-        }
+        let requested_token_budget = cli_token_budget
+            .or_else(|| env_var("CHENNAI_TOKEN_BUDGET").and_then(|s| s.parse::<u64>().ok()));
+        let token_budget = requested_token_budget.unwrap_or(DEFAULT_TOKEN_BUDGET);
 
         // Orchestrated mode is enabled by the `--orchestrate` CLI flag or the
         // user-controlled `CHENNAI_ORCHESTRATE` env var. A project manifest can
@@ -161,7 +167,10 @@ impl Config {
                 .map(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
                 .unwrap_or(false);
 
-        Config { provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, debug: false, orchestrate, max_subagents, turn_budget, token_budget }
+        let compaction_tokens = file_cfg.compaction_tokens;
+        let (role_models, role_efforts) = Default::default();
+
+        Config { provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, compaction_tokens, role_models, role_efforts, debug: false, orchestrate, max_subagents, turn_budget, token_budget, requested_token_budget }
     }
 
     /// Read the config file at `~/.config/chennai/config.toml`.
@@ -199,9 +208,9 @@ fn env_var(name: &str) -> Option<String> {
 }
 
 fn default_model() -> String {
-    // Plan default: Anthropic Opus 4.8. Use the bare alias, never a date-suffixed
-    // snapshot (those are deprecated and 404 after retirement).
-    "claude-opus-4-8".into()
+    // Use the bare alias, never a date-suffixed snapshot (those are deprecated and 404 after
+    // retirement).
+    "claude-opus-5-6".into()
 }
 
 #[cfg(test)]
@@ -220,16 +229,16 @@ mod tests {
     }
 
     #[test]
-    fn default_model_is_opus_4_8() {
+    fn default_model_is_opus_5_6() {
         // §1.6: never a deprecated date-suffixed snapshot.
-        assert_eq!(default_model(), "claude-opus-4-8");
+        assert_eq!(default_model(), "claude-opus-5-6");
     }
 
     #[test]
-    fn default_effort_is_high() {
+    fn default_effort_is_medium() {
         let _guard = ENV_MUTEX.lock().unwrap();
         let cfg = Config::load(None, None, None);
-        assert_eq!(cfg.effort, "high");
+        assert_eq!(cfg.effort, "medium");
     }
 
     #[test]
@@ -412,10 +421,23 @@ mod tests {
     }
 
     #[test]
-    fn cli_token_budget_clamped_to_ceiling() {
+    fn a_budget_the_user_chose_is_not_clamped() {
         let _guard = ENV_MUTEX.lock().unwrap();
         let cfg = Config::load_with_base_url(None, None, None, None, false, None, false, None, None, Some(3_000_000));
-        assert_eq!(cfg.token_budget, 256_000, "values above the ceiling must be clamped");
+        assert_eq!(cfg.token_budget, 3_000_000);
+        assert_eq!(cfg.audit_token_budget(), 3_000_000);
+
+        let prev = std::env::var("CHENNAI_TOKEN_BUDGET").ok();
+        unsafe { std::env::set_var("CHENNAI_TOKEN_BUDGET", "5000000"); }
+        let from_env = Config::load_with_base_url(None, None, None, None, false, None, false, None, None, None);
+        unsafe { std::env::remove_var("CHENNAI_TOKEN_BUDGET"); }
+        let unset = Config::load_with_base_url(None, None, None, None, false, None, false, None, None, None);
+        if let Some(value) = prev {
+            unsafe { std::env::set_var("CHENNAI_TOKEN_BUDGET", value); }
+        }
+        assert_eq!(from_env.audit_token_budget(), 5_000_000);
+        assert_eq!(unset.token_budget, DEFAULT_TOKEN_BUDGET);
+        assert_eq!(unset.audit_token_budget(), AUDIT_TOKEN_BUDGET);
     }
 
     #[test]
@@ -447,7 +469,7 @@ mod tests {
         let _guard = ENV_MUTEX.lock().unwrap();
         let prev = std::env::var("CHENNAI_TOKEN_BUDGET").ok();
         unsafe { std::env::set_var("CHENNAI_TOKEN_BUDGET", "5_000_000"); }
-        // CLI overrides env var — value is within the ceiling so it passes through.
+        // The command line wins over the environment.
         let cfg = Config::load_with_base_url(None, None, None, None, false, None, false, None, None, Some(200_000));
         assert_eq!(cfg.token_budget, 200_000);
         unsafe {

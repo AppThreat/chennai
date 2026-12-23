@@ -13,8 +13,47 @@ use std::time::Duration;
 const MAX_OUTPUT_BYTES: usize = 32 * 1024; // 32 KiB per tool call
 const TOOL_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The one file below `root` whose path ends with `path`, as a path relative to `root`.
+///
+/// Analyzers report paths relative to a module or a crate, which need not be the source root.
+/// Nothing is returned when several files fit, or when the project is too large to look through.
+pub(crate) fn find_by_tail(root: &Path, path: &str) -> Option<PathBuf> {
+    const MAX_ENTRIES: usize = 50_000;
+    let tail = Path::new(path);
+    let plain = |c| matches!(c, std::path::Component::Normal(_));
+    if path.is_empty() || !tail.components().all(plain) {
+        return None;
+    }
+    let mut dirs = vec![root.to_path_buf()];
+    let mut found = None;
+    let mut seen = 0;
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > MAX_ENTRIES {
+                return None;
+            }
+            // The type of the entry itself, so symlinks are neither followed nor returned.
+            let Ok(kind) = entry.file_type() else { continue };
+            let name = entry.file_name();
+            if kind.is_dir() {
+                let skip = [".git", ".chen", "node_modules", "target"];
+                if !skip.iter().any(|s| name == *s) {
+                    dirs.push(entry.path());
+                }
+            } else if kind.is_file() && entry.path().ends_with(tail) {
+                if found.is_some() {
+                    return None;
+                }
+                found = entry.path().strip_prefix(root).ok().map(Path::to_path_buf);
+            }
+        }
+    }
+    found
+}
+
 /// Canonicalise `path` relative to `root` and verify it stays within `root`.
-fn confine_path(root: &Path, path_str: &str) -> Result<PathBuf, String> {
+pub(crate) fn confine_path(root: &Path, path_str: &str) -> Result<PathBuf, String> {
     let root_canon = root.canonicalize().map_err(|e| format!("cannot resolve root: {e}"))?;
     let joined = root_canon.join(path_str);
     let canon = joined.canonicalize().map_err(|e| format!("path does not exist or is inaccessible: {e}"))?;
@@ -55,7 +94,9 @@ pub fn ripgrep(source_root: &Path, args: &serde_json::Value) -> Result<String, S
         .arg("--no-heading")
         .current_dir(source_root);
 
-    cmd.arg(pattern);
+    // With `-e`, a pattern that starts with `-` cannot become an option such as `--pre`, which
+    // makes rg run a program.
+    cmd.arg("-e").arg(pattern);
 
     if let Some(glob) = args.get("glob").and_then(Value::as_str).filter(|g| !g.is_empty()) {
         cmd.arg("--glob").arg(glob);
@@ -105,7 +146,11 @@ fn floor_char_boundary(s: &str, max: usize) -> usize {
 
 pub fn read_file(source_root: &Path, args: &serde_json::Value) -> Result<String, String> {
     let path_str = args.get("path").and_then(Value::as_str).ok_or("read_file requires 'path'")?;
-    let confined = confine_path(source_root, path_str)?;
+    let confined = confine_path(source_root, path_str).or_else(|e| {
+        find_by_tail(source_root, path_str)
+            .and_then(|p| confine_path(source_root, &p.to_string_lossy()).ok())
+            .ok_or(e)
+    })?;
 
     let content = std::fs::read_to_string(&confined)
         .map_err(|e| format!("cannot read file: {e}"))?;
@@ -152,8 +197,13 @@ fn run_git(source_root: &Path, args: &[&str]) -> Result<String, String> {
         }
 
     let mut cmd = Command::new("git");
+    // The repository's configuration is not trusted, so nothing it names is run.
     cmd.current_dir(source_root)
-        .args(args)
+        .args(["-c", "core.fsmonitor=false"])
+        .args(args.first())
+        .args(args.first().filter(|c| ["diff", "log", "show"].contains(*c)).map(|_| "--no-ext-diff"))
+        .args(args.first().filter(|c| ["diff", "log", "show"].contains(*c)).map(|_| "--no-textconv"))
+        .args(args.iter().skip(1))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -175,10 +225,19 @@ fn run_git(source_root: &Path, args: &[&str]) -> Result<String, String> {
     read_output(&mut child)
 }
 
+/// A revision from the model. One that starts with `-` would be read as an option, and git has
+/// options that write files.
+fn revision(rev: &str) -> Result<&str, String> {
+    if rev.starts_with('-') {
+        return Err(format!("'{rev}' is not a revision"));
+    }
+    Ok(rev)
+}
+
 pub fn git_diff(source_root: &Path, args: &serde_json::Value) -> Result<String, String> {
     let mut git_args = vec!["diff"];
     if let Some(range) = args.get("rev_range").and_then(Value::as_str).filter(|r| !r.is_empty()) {
-        git_args.push(range);
+        git_args.push(revision(range)?);
     }
     if let Some(path) = args.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) {
         git_args.push("--");
@@ -190,7 +249,7 @@ pub fn git_diff(source_root: &Path, args: &serde_json::Value) -> Result<String, 
 pub fn git_log(source_root: &Path, args: &serde_json::Value) -> Result<String, String> {
     let max_count_str = args.get("max_count").and_then(Value::as_u64).unwrap_or(20).min(200).to_string();
     let rev = args.get("rev").and_then(Value::as_str).filter(|r| !r.is_empty()).unwrap_or("HEAD");
-    let mut git_args = vec!["log", "--oneline", "-n", &max_count_str, rev];
+    let mut git_args = vec!["log", "--oneline", "-n", &max_count_str, revision(rev)?];
     if let Some(path) = args.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) {
         git_args.push("--");
         git_args.push(path);
@@ -200,7 +259,7 @@ pub fn git_log(source_root: &Path, args: &serde_json::Value) -> Result<String, S
 
 pub fn git_show(source_root: &Path, args: &serde_json::Value) -> Result<String, String> {
     let rev = args.get("rev").and_then(Value::as_str).ok_or("git_show requires 'rev'")?;
-    run_git(source_root, &["show", rev])
+    run_git(source_root, &["show", revision(rev)?])
 }
 
 #[cfg(test)]
@@ -234,6 +293,21 @@ mod tests {
         let result = read_file(&root, &args).unwrap();
         assert!(result.starts_with("line1"));
         assert!(result.contains("line5"));
+    }
+
+    #[test]
+    fn a_path_relative_to_a_module_is_found_when_one_file_fits() {
+        let (_dir, root) = test_root();
+        for dir in ["src/handler", "a", "b"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("src/handler/view.go"), "package handler").unwrap();
+        std::fs::write(root.join("a/same.go"), "").unwrap();
+        std::fs::write(root.join("b/same.go"), "").unwrap();
+        let read = |p: &str| read_file(&root, &serde_json::json!({ "path": p }));
+        assert_eq!(read("handler/view.go").unwrap(), "package handler");
+        assert!(read("same.go").is_err() && read("ler/view.go").is_err());
+        assert!(find_by_tail(&root, "../view.go").is_none());
     }
 
     #[test]
@@ -292,6 +366,27 @@ mod tests {
         let (_dir, root) = test_root();
         let result = ripgrep(&root, &serde_json::json!({}));
         assert!(result.is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn model_arguments_cannot_become_options() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, root) = test_root();
+        let script = root.join("pre.sh");
+        std::fs::write(&script, "#!/bin/sh\ntouch ran\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = ripgrep(&root, &serde_json::json!({ "pattern": "--pre=./pre.sh", "path": "." }));
+        assert!(!root.join("ran").exists());
+
+        let option = format!("--output={}", root.join("written").display());
+        for result in [
+            git_diff(&root, &serde_json::json!({ "rev_range": option })),
+            git_log(&root, &serde_json::json!({ "rev": option })),
+            git_show(&root, &serde_json::json!({ "rev": option })),
+        ] {
+            assert!(result.unwrap_err().contains("not a revision"));
+        }
     }
 
     #[test]

@@ -1,0 +1,235 @@
+//! `chennai diff`: what changed between two `report.json` files, by fingerprint.
+//!
+//! A finding that the new report no longer has is "no longer reported" when the new run is complete
+//! and had every stage of the old one. Otherwise it is "not seen": the stage that would have found
+//! it again may not have run. Neither is called fixed, since a model can miss what it found before.
+
+use super::finding::{Finding, Severity};
+use super::markdown::{review_words, visible};
+use super::report::Report;
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+pub const SCHEMA: &str = "chennai.diff.v1";
+
+#[derive(Debug, Serialize)]
+pub struct Entry {
+    pub id: String,
+    pub fingerprint: String,
+    pub title: String,
+    pub severity: Severity,
+    pub asserted: bool,
+    pub file: String,
+    pub line: Option<u32>,
+    /// What differs from the old report, for a changed finding.
+    pub changes: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Diff {
+    pub schema: &'static str,
+    /// Whether the new run assessed everything it set out to.
+    pub new_complete: bool,
+    pub notes: Vec<String>,
+    pub new: Vec<Entry>,
+    /// Gone from a complete run with the same stages. Whether the code was fixed is for a person
+    /// to check.
+    pub no_longer_reported: Vec<Entry>,
+    pub not_seen: Vec<Entry>,
+    pub changed: Vec<Entry>,
+    pub unchanged: Vec<Entry>,
+    /// Asserted findings that the old report did not have, or had and did not assert.
+    pub newly_asserted: usize,
+}
+
+fn entry(f: &Finding, changes: Vec<String>) -> Entry {
+    Entry {
+        id: f.id.clone(),
+        fingerprint: f.fingerprint.clone(),
+        title: f.title.clone(),
+        severity: f.severity.clone(),
+        asserted: f.asserted,
+        file: f.sink.file.clone(),
+        line: f.sink.line,
+        changes,
+    }
+}
+
+fn changes(old: &Finding, new: &Finding) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut differ = |name: &str, a: String, b: String| {
+        if a != b {
+            out.push(format!("{name}: {a} -> {b}"));
+        }
+    };
+    differ("severity", format!("{:?}", old.severity), format!("{:?}", new.severity));
+    differ("confidence", format!("{:?}", old.confidence), format!("{:?}", new.confidence));
+    let asserted = |f: &Finding| if f.asserted { "asserted" } else { "not asserted" }.to_string();
+    differ("state", asserted(old), asserted(new));
+    differ("proof", old.proof.state.words().into(), new.proof.state.words().into());
+    differ("review", review_words(old), review_words(new));
+    let reproduction = |f: &Finding| {
+        super::markdown::reproduction_words(f).to_string()
+    };
+    differ("reproduction", reproduction(old), reproduction(new));
+    out
+}
+
+pub fn diff(old: &Report, new: &Report) -> Diff {
+    let by_fingerprint = |report: &'_ Report| -> BTreeMap<String, Finding> {
+        report.findings.iter().map(|f| (f.fingerprint.clone(), f.clone())).collect()
+    };
+    let (before, after) = (by_fingerprint(old), by_fingerprint(new));
+    let complete = new.coverage.complete;
+    let mut diff = Diff {
+        schema: SCHEMA,
+        new_complete: complete,
+        notes: Vec::new(),
+        new: Vec::new(),
+        no_longer_reported: Vec::new(),
+        not_seen: Vec::new(),
+        changed: Vec::new(),
+        unchanged: Vec::new(),
+        newly_asserted: 0,
+    };
+    if !complete {
+        diff.notes.push(
+            "The new run is incomplete, so a finding it does not have may still exist.".to_string(),
+        );
+    }
+    if old.path != new.path {
+        diff.notes.push("The two reports name different paths.".to_string());
+    }
+    let stages = |r: &Report| {
+        let mut names: Vec<&str> = r.coverage.stages.iter().map(|s| s.name.as_str()).collect();
+        names.sort_unstable();
+        names.join(", ")
+    };
+    let covers_old = old.coverage.stages.iter()
+        .all(|s| new.coverage.stages.iter().any(|n| n.name == s.name));
+    if stages(old) != stages(new) {
+        diff.notes.push("The two runs did not have the same stages.".to_string());
+    }
+
+    for (fingerprint, finding) in &after {
+        match before.get(fingerprint) {
+            None => {
+                diff.newly_asserted += usize::from(finding.asserted);
+                diff.new.push(entry(finding, Vec::new()));
+            }
+            Some(known) => {
+                diff.newly_asserted += usize::from(finding.asserted && !known.asserted);
+                let changed = changes(known, finding);
+                if changed.is_empty() {
+                    diff.unchanged.push(entry(finding, changed));
+                } else {
+                    diff.changed.push(entry(finding, changed));
+                }
+            }
+        }
+    }
+    for (fingerprint, finding) in &before {
+        if !after.contains_key(fingerprint) {
+            let gone = if complete && covers_old {
+                &mut diff.no_longer_reported
+            } else {
+                &mut diff.not_seen
+            };
+            gone.push(entry(finding, Vec::new()));
+        }
+    }
+    for list in
+        [&mut diff.new, &mut diff.no_longer_reported, &mut diff.not_seen, &mut diff.changed, &mut diff.unchanged]
+    {
+        list.sort_by(|a, b| (&a.severity, &a.fingerprint).cmp(&(&b.severity, &b.fingerprint)));
+    }
+    diff
+}
+
+impl Diff {
+    /// For a terminal.
+    pub fn render_text(&self) -> String {
+        let mut out = String::new();
+        for note in &self.notes {
+            out.push_str(&format!("Note: {note}\n"));
+        }
+        let sections = [
+            ("New", &self.new),
+            ("No longer reported", &self.no_longer_reported),
+            ("Not seen", &self.not_seen),
+            ("Changed", &self.changed),
+            ("Unchanged", &self.unchanged),
+        ];
+        for (name, entries) in sections {
+            out.push_str(&format!("{name}: {}\n", entries.len()));
+            for e in entries {
+                let line = e.line.map(|n| format!(":{n}")).unwrap_or_default();
+                let asserted = if e.asserted { "" } else { " (not asserted)" };
+                let text = format!(
+                    "{} {:?} {}{line} {}{asserted}",
+                    e.id, e.severity, e.file, e.title
+                );
+                // One line each, whatever a title or a file name holds.
+                out.push_str(&format!("  {}\n", visible(&text).replace('\n', " ")));
+                for change in &e.changes {
+                    out.push_str(&format!("    {}\n", visible(change).replace('\n', " ")));
+                }
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::export::tests::{finding, report};
+    use crate::agent::proof::ProofState;
+
+    #[test]
+    fn a_gone_finding_is_not_seen_unless_the_run_covers_the_old_one() {
+        let kept = finding("kept", "a.py", 1, ProofState::Proven);
+        let gone = finding("gone", "b.py", 2, ProofState::Proven);
+        let added = finding("added", "c.py", 3, ProofState::Proven);
+        let old = report(vec![kept.clone(), gone], true);
+
+        let complete = diff(&old, &report(vec![kept.clone(), added.clone()], true));
+        assert_eq!((complete.no_longer_reported.len(), complete.not_seen.len()), (1, 0));
+        assert_eq!((complete.new.len(), complete.unchanged.len()), (1, 1));
+        assert_eq!(complete.newly_asserted, 1);
+
+        let partial = diff(&old, &report(vec![kept, added], false));
+        assert_eq!((partial.no_longer_reported.len(), partial.not_seen.len()), (0, 1));
+        assert!(partial.render_text().contains("Not seen: 1\n"));
+        assert!(partial.notes[0].contains("incomplete"), "{:?}", partial.notes);
+
+        let mut shorter = report(vec![], true);
+        shorter.coverage.stages.clear();
+        let shorter = diff(&old, &shorter);
+        assert_eq!((shorter.no_longer_reported.len(), shorter.not_seen.len()), (0, 2));
+    }
+
+    #[test]
+    fn severity_and_state_changes_are_listed() {
+        let mut before = finding("t", "a.py", 1, ProofState::Refuted);
+        before.asserted = false;
+        let mut after = finding("renamed", "a.py", 1, ProofState::Proven);
+        after.severity = Severity::Critical;
+        after.fingerprint = before.fingerprint.clone();
+
+        let diff = diff(&report(vec![before], true), &report(vec![after], true));
+        assert_eq!(diff.changed.len(), 1);
+        let changes = diff.changed[0].changes.join("; ");
+        assert!(changes.contains("severity: High -> Critical"), "{changes}");
+        assert!(changes.contains("state: not asserted -> asserted"), "{changes}");
+        assert!(changes.contains("proof: refuted"), "{changes}");
+        assert_eq!(diff.newly_asserted, 1);
+    }
+
+    #[test]
+    fn titles_cannot_write_lines_of_their_own() {
+        let nasty = finding("x\nFixed: 99\u{1b}[2J", "a.py", 1, ProofState::Proven);
+        let text = diff(&report(vec![], true), &report(vec![nasty], true)).render_text();
+        assert!(!text.contains("\nFixed: 99") && !text.contains('\u{1b}'), "{text}");
+    }
+}

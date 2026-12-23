@@ -19,6 +19,7 @@
 //! inputs, so the methods-backed tools degrade gracefully when it is absent.
 
 pub mod loader;
+pub mod proof;
 pub mod query;
 pub mod runner;
 
@@ -26,6 +27,7 @@ pub use loader::DosaiReports;
 #[allow(unused_imports)]
 pub use runner::{dosai_dataflows_path, dosai_methods_path, run_dosai};
 
+use crate::agent::proof::{Claim, Proof};
 use crate::shared::backend::Backend;
 use crate::shared::{make_tool, pattern_match};
 use serde_json::{json, Value};
@@ -312,7 +314,7 @@ Key components:
 - dosai_summary: Re-fetch the summary of the dosai analysis report.
 - dosai_query: Query indexed analysis data: methods, method_calls, dependencies, api_endpoints, entry_points, package_reachability, dataflow_nodes, dataflow_edges, security_signals, flows.
 - dosai_callgraph: Query the call graph (method calls + call graph edges).
-- dosai_flows: Query data-flow slices (source to sink) with resolved source/sink node names + locations.
+- dosai_flows: Query data-flow slices (source to sink) with their ids and resolved source/sink node names + locations. Pass a slice id as proof_ref when you report a finding it shows.
 - dosai_trace: Expand a slice (by id, e.g. dfs1) into its full ordered node path with names and file:line.
 - dosai_detail: Get detailed information about a specific method.
 - dosai_endpoints: List API endpoints with route, verb, handler, and auth status.
@@ -372,6 +374,10 @@ impl Backend for DosaiCtx {
     fn system_prompt(&self, summary_text: &str, bom_summary: Option<&str>, bom_components: Option<&str>, console_history: Option<&str>) -> String {
         build_dosai_system_prompt(summary_text, bom_summary, bom_components, console_history)
     }
+    fn prove(&self, claim: Claim<'_>, reference: Option<&str>) -> Proof {
+        proof::prove(&self.dataflows.report, claim, reference)
+    }
+
     fn clone_box(&self) -> Box<dyn Backend> { Box::new(self.clone()) }
 }
 
@@ -421,7 +427,7 @@ fn dosai_summary_tool() -> serde_json::Value {
 fn dosai_query_tool() -> serde_json::Value {
     make_tool(
         "dosai_query",
-        "Primary structured entry point for the dosai (.NET) reports — prefer it over ripgrep for finding any indexed entity, since results carry exact file:line and signatures rather than raw text hits. Indexed entities: methods, method_calls, dependencies, api_endpoints, entry_points, package_reachability, dataflow_nodes, dataflow_edges, security_signals, flows.",
+        "Primary structured entry point for the dosai (.NET) reports — prefer it over ripgrep for finding any indexed entity, since results carry exact file:line and signatures rather than raw text hits. Indexed entities: methods, method_calls, dependencies, api_endpoints, entry_points, package_reachability, dataflow_nodes, dataflow_edges, security_signals, flows (data-flow slices with the id that report_finding takes as proof_ref).",
         json!({
             "type": "object",
             "properties": {
@@ -471,13 +477,13 @@ fn dosai_callgraph_tool() -> serde_json::Value {
 fn dosai_flows_tool() -> serde_json::Value {
     make_tool(
         "dosai_flows",
-        "THE authoritative tool for reachability/taint questions in the dosai (.NET) report — 'can untrusted input reach X', injection, or whether a sink is exploitable. Each slice is a source-to-sink path with source name, sink name, rule, path length, and method summary. ripgrep CANNOT prove a path reaches a sink; this can. Reach for it whenever the user asks about vulnerabilities or how data moves, then use dosai_trace to expand a slice into its full node-by-node path.",
+        "THE authoritative tool for reachability/taint questions in the dosai (.NET) report — 'can untrusted input reach X', injection, or whether a sink is exploitable. Each slice is listed with its id, its categories, and the file:line of both ends; give that id as proof_ref to report_finding, with those locations as source and sink. A flow into another method ends at the call. ripgrep CANNOT prove a path reaches a sink; this can. Reach for it whenever the user asks about vulnerabilities or how data moves, then use dosai_trace to expand a slice into its full node-by-node path.",
         json!({
             "type": "object",
             "properties": {
                 "pattern": {
                     "type": "string",
-                    "description": "Optional case-insensitive pattern to filter slices by source, sink, or rule name"
+                    "description": "Optional case-insensitive pattern to filter slices by id, source or sink category, or summary"
                 },
                 "limit": {
                     "type": "integer",

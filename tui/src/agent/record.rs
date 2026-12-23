@@ -1,0 +1,137 @@
+//! What the stages of an audit record, beside the proof: how a stage ended, what the refuter made
+//! of a finding, a reproduction, a rating, and the threat model of the run.
+//!
+//! These are the shapes of `chennai.audit.v2`. The code that fills them is in the module of each
+//! stage, and [`super::report`] renders them.
+
+use super::finding::{Location, Severity};
+use serde::{Deserialize, Serialize};
+
+/// How a stage or a sub-agent ended. Only `Completed` counts as assessed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StageStatus {
+    Completed,
+    /// Cut off by its turn or token budget, or by the model's output limit.
+    Truncated,
+    /// The model declined to answer.
+    Refused,
+    /// The provider or the stage itself failed.
+    Failed,
+    Cancelled,
+    /// Not run, for example because the run ended before it or it was not asked for.
+    #[default]
+    NotRun,
+}
+
+impl StageStatus {
+    pub fn is_completed(self) -> bool {
+        self == StageStatus::Completed
+    }
+
+    pub fn words(self) -> &'static str {
+        match self {
+            StageStatus::Completed => "completed",
+            StageStatus::Truncated => "cut off by a limit",
+            StageStatus::Refused => "declined by the model",
+            StageStatus::Failed => "failed",
+            StageStatus::Cancelled => "cancelled",
+            StageStatus::NotRun => "not run",
+        }
+    }
+}
+
+/// The refuter's answer about one finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    /// The refuter looked for a reason against the finding and found none.
+    Upheld,
+    Refuted,
+    /// The refuter did not reach an answer, or gave one without evidence.
+    NotAssessed,
+}
+
+/// Why a finding does not hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefutationGround {
+    Sanitized,
+    Authorized,
+    DeadCode,
+    TestCode,
+    TrustedInput,
+    Duplicate,
+    OutOfScope,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Review {
+    pub verdict: Verdict,
+    /// Set when the verdict is `Refuted`.
+    pub ground: Option<RefutationGround>,
+    pub reason: String,
+    /// The code the reason rests on. Chennai checks that each place exists.
+    pub citations: Vec<Location>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReproductionState {
+    Reproduced,
+    NotReproduced,
+    /// The sandbox or the test itself failed, which says nothing about the finding.
+    Error,
+    NotAttempted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reproduction {
+    pub state: ReproductionState,
+    pub reason: String,
+    /// The container image and the command that ran in it.
+    pub image: Option<String>,
+    pub command: Option<String>,
+    /// The test's files, relative to the reports directory.
+    pub files: Vec<String>,
+    /// The end of the output, shortened and with secrets removed.
+    pub output: Option<String>,
+}
+
+/// The severity of a finding under the project's rubric. `Finding::severity` holds the result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rating {
+    pub severity: Severity,
+    /// The severity without a threat model.
+    pub baseline: Severity,
+    pub reasons: Vec<String>,
+}
+
+/// Findings with one root cause.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Group {
+    /// `G-` and the start of a hash of the members' fingerprints.
+    pub id: String,
+    pub cause: String,
+    /// Finding ids, the most severe first.
+    pub findings: Vec<String>,
+}
+
+/// The threat model a run was judged against.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreatModelInfo {
+    /// Relative to the source root.
+    pub path: String,
+    pub sha256: String,
+    /// Parts of the file that chennai did not apply, and why.
+    pub warnings: Vec<String>,
+}
+
+/// What a run records beside its findings.
+#[derive(Debug, Clone, Default)]
+pub struct RunRecord {
+    pub threat_model: Option<ThreatModelInfo>,
+    pub groups: Vec<Group>,
+    /// What BOM tools recorded, once it was read.
+    pub evidence: Option<std::sync::Arc<crate::evidence::Evidence>>,
+}

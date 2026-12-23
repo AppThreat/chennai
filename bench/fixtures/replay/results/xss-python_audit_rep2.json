@@ -1,0 +1,152 @@
+{
+  "case": "xss-python",
+  "mode": "audit",
+  "rep": 2,
+  "wall_secs": 25.0,
+  "chennai_output": {
+    "schema": "chennai.audit.v2",
+    "tool": {
+      "name": "chennai",
+      "version": "0.0.0-synthetic"
+    },
+    "mode": "audit",
+    "path": "synthetic",
+    "pipeline": [
+      "synthetic"
+    ],
+    "analyzers": [
+      {
+        "name": "atom",
+        "version": "0.0.0-synthetic",
+        "roots": []
+      }
+    ],
+    "findings": [
+      {
+        "id": "F-000000000000000c",
+        "fingerprint": "v1:0000000000000000000000000000000c",
+        "title": "Synthetic finding 12",
+        "severity": "Medium",
+        "confidence": "Confirmed",
+        "asserted": true,
+        "cwe": "CWE-79",
+        "source": {
+          "file": "src/app/views.py",
+          "line": 8,
+          "tag": null
+        },
+        "sink": {
+          "file": "src/app/views.py",
+          "line": 10,
+          "tag": null
+        },
+        "other_sinks": [],
+        "proof": {
+          "kind": "dataflow",
+          "state": "proven",
+          "reference": "synthetic",
+          "reason": "Written by hand to test the scorer.",
+          "path_count": 1,
+          "witness": {
+            "id": null,
+            "steps": [
+              {
+                "file": "src/app/views.py",
+                "line": 8,
+                "method": "synthetic",
+                "code": "source"
+              },
+              {
+                "file": "src/app/views.py",
+                "line": 10,
+                "method": "synthetic",
+                "code": "sink"
+              }
+            ]
+          },
+          "analyzer": {
+            "name": "atom",
+            "version": "0.0.0-synthetic",
+            "roots": []
+          }
+        },
+        "sanitizers_checked": [],
+        "grounded_by": null,
+        "remediation": null
+      },
+      {
+        "id": "F-000000000000000d",
+        "fingerprint": "v1:0000000000000000000000000000000d",
+        "title": "Synthetic finding 13",
+        "severity": "High",
+        "confidence": "Plausible",
+        "asserted": true,
+        "cwe": "CWE-89",
+        "source": {
+          "file": "src/app/views.py",
+          "line": 10,
+          "tag": null
+        },
+        "sink": {
+          "file": "src/app/views.py",
+          "line": 10,
+          "tag": null
+        },
+        "other_sinks": [],
+        "proof": {
+          "kind": "dataflow",
+          "state": "not_assessed",
+          "reference": "synthetic",
+          "reason": "Written by hand to test the scorer.",
+          "path_count": 0,
+          "witness": null,
+          "analyzer": {
+            "name": "atom",
+            "version": "0.0.0-synthetic",
+            "roots": []
+          }
+        },
+        "sanitizers_checked": [],
+        "grounded_by": null,
+        "remediation": null
+      }
+    ],
+    "totals": {
+      "findings": 2,
+      "asserted": 2,
+      "confirmed": 1,
+      "by_state": {
+        "proven": 1,
+        "refuted": 0,
+        "mismatch": 0,
+        "error": 0,
+        "not_assessed": 1
+      }
+    },
+    "stages": [],
+    "profile": {
+      "segments": [
+        {
+          "label": "synthetic",
+          "tokens": {
+            "input": 1000,
+            "output": 100,
+            "cache_read": 0,
+            "total": 1100
+          },
+          "turns": 3,
+          "findings_delta": 2,
+          "elapsed_secs": 25.0,
+          "completed": true
+        }
+      ],
+      "totals": {
+        "tokens": 1100,
+        "turns": 3,
+        "findings": 2,
+        "elapsed_secs": 25.0
+      },
+      "budget_warnings": []
+    }
+  }
+}

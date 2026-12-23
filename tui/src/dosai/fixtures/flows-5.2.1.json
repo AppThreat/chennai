@@ -1,0 +1,359 @@
+{
+ "Metadata": {
+  "SchemaVersion": "5.2.1",
+  "AnalyzerVersion": "5.2.1.0",
+  "GeneratedAt": "2026-12-23T07:57:49.76789+00:00",
+  "InputPath": ".",
+  "AnalyzerBuild": "5.2.1+bf8ee163c19257f5c8943f6e995014419ebf1497",
+  "InputFullPath": "/src/cs",
+  "Tool": "Dosai"
+ },
+ "EntryPoints": [
+  {
+   "Id": "ep:op:svc:aspnetcore-mvc:<global namespace>/Run#GET:/run",
+   "Kind": "HttpController",
+   "MethodName": "Get",
+   "ClassName": "RunController",
+   "FileName": "Program.cs",
+   "Path": "Program.cs",
+   "LineNumber": 10,
+   "HttpMethod": "GET",
+   "Route": "/run"
+  },
+  {
+   "Id": "ep:op:svc:aspnetcore-mvc:<global namespace>/Run#GET:/shell",
+   "Kind": "HttpController",
+   "MethodName": "Shell",
+   "ClassName": "RunController",
+   "FileName": "Program.cs",
+   "Path": "Program.cs",
+   "LineNumber": 18,
+   "HttpMethod": "GET",
+   "Route": "/shell"
+  },
+  {
+   "Id": "ep3",
+   "Kind": "Cli",
+   "MethodName": "<Main>$",
+   "ClassName": "Program",
+   "FileName": "Program.cs",
+   "Path": "Program.cs",
+   "LineNumber": 4
+  }
+ ],
+ "Nodes": [
+  {
+   "Id": "dfn13",
+   "Kind": "Source",
+   "Name": "args",
+   "Code": "args",
+   "Path": "Program.cs",
+   "FileName": "Program.cs",
+   "ClassName": "Program",
+   "MethodName": "<Main>$",
+   "LineNumber": 4,
+   "ColumnNumber": 1,
+   "IsSource": true,
+   "IsSink": false,
+   "Category": "cli"
+  },
+  {
+   "Id": "dfn14",
+   "Kind": "Assignment",
+   "Name": "app",
+   "Code": "app = WebApplication.CreateBuilder(args).Build()",
+   "Path": "Program.cs",
+   "FileName": "Program.cs",
+   "ClassName": "Program",
+   "MethodName": "<Main>$",
+   "LineNumber": 4,
+   "ColumnNumber": 5,
+   "IsSource": false,
+   "IsSink": false
+  },
+  {
+   "Id": "dfn1",
+   "Kind": "Source",
+   "Name": "name",
+   "Code": "name",
+   "Path": "Program.cs",
+   "FileName": "Program.cs",
+   "ClassName": "RunController",
+   "MethodName": "Get",
+   "LineNumber": 12,
+   "ColumnNumber": 5,
+   "IsSource": true,
+   "IsSink": false,
+   "Category": "http"
+  },
+  {
+   "Id": "dfn3",
+   "Kind": "Assignment",
+   "Name": "step",
+   "Code": "step = Prepare(name)",
+   "Path": "Program.cs",
+   "FileName": "Program.cs",
+   "ClassName": "RunController",
+   "MethodName": "Get",
+   "LineNumber": 13,
+   "ColumnNumber": 13,
+   "IsSource": false,
+   "IsSink": false
+  },
+  {
+   "Id": "dfn2",
+   "Kind": "CallSummary",
+   "Name": "Prepare",
+   "Code": "Prepare(name)",
+   "Path": "Program.cs",
+   "FileName": "Program.cs",
+   "ClassName": "RunController",
+   "MethodName": "Get",
+   "LineNumber": 13,
+   "ColumnNumber": 20,
+   "IsSource": false,
+   "IsSink": false
+  },
+  {
+   "Id": "dfn4",
+   "Kind": "Sink",
+   "Name": "Execute",
+   "Code": "Runner.Execute(step)",
+   "Path": "Program.cs",
+   "FileName": "Program.cs",
+   "ClassName": "RunController",
+   "MethodName": "Get",
+   "LineNumber": 14,
+   "ColumnNumber": 9,
+   "IsSource": false,
+   "IsSink": true,
+   "Category": "command"
+  },
+  {
+   "Id": "dfn5",
+   "Kind": "Source",
+   "Name": "cmd",
+   "Code": "cmd",
+   "Path": "Program.cs",
+   "FileName": "Program.cs",
+   "ClassName": "RunController",
+   "MethodName": "Shell",
+   "LineNumber": 20,
+   "ColumnNumber": 5,
+   "IsSource": true,
+   "IsSink": false,
+   "Category": "http"
+  },
+  {
+   "Id": "dfn8",
+   "Kind": "Assignment",
+   "Name": "dir",
+   "Code": "dir = Request.Query[\"dir\"].ToString()",
+   "Path": "Program.cs",
+   "FileName": "Program.cs",
+   "ClassName": "RunController",
+   "MethodName": "Shell",
+   "LineNumber": 23,
+   "ColumnNumber": 13,
+   "IsSource": false,
+   "IsSink": false
+  },
+  {
+   "Id": "dfn6",
+   "Kind": "Source",
+   "Name": "Query",
+   "Code": "Request.Query",
+   "Path": "Program.cs",
+   "FileName": "Program.cs",
+   "ClassName": "RunController",
+   "MethodName": "Shell",
+   "LineNumber": 23,
+   "ColumnNumber": 19,
+   "IsSource": true,
+   "IsSink": false,
+   "Category": "http"
+  },
+  {
+   "Id": "dfn7",
+   "Kind": "Call",
+   "Name": "ToString",
+   "Code": "Request.Query[\"dir\"].ToString()",
+   "Path": "Program.cs",
+   "FileName": "Program.cs",
+   "ClassName": "RunController",
+   "MethodName": "Shell",
+   "LineNumber": 23,
+   "ColumnNumber": 19,
+   "IsSource": false,
+   "IsSink": false
+  },
+  {
+   "Id": "dfn10",
+   "Kind": "Sink",
+   "Name": "ReadAllText",
+   "Code": "System.IO.File.ReadAllText(dir)",
+   "Path": "Program.cs",
+   "FileName": "Program.cs",
+   "ClassName": "RunController",
+   "MethodName": "Shell",
+   "LineNumber": 24,
+   "ColumnNumber": 9,
+   "IsSource": false,
+   "IsSink": true,
+   "Category": "file"
+  },
+  {
+   "Id": "dfn9",
+   "Kind": "Sink",
+   "Name": "ReadAllText",
+   "Code": "System.IO.File.ReadAllText(dir)",
+   "Path": "Program.cs",
+   "FileName": "Program.cs",
+   "ClassName": "RunController",
+   "MethodName": "Shell",
+   "LineNumber": 24,
+   "ColumnNumber": 9,
+   "IsSource": false,
+   "IsSink": true,
+   "Category": "file"
+  },
+  {
+   "Id": "dfn12",
+   "Kind": "Sink",
+   "Name": "Start",
+   "Code": "Process.Start(\"sh\", \"-c \" + cmd)",
+   "Path": "Program.cs",
+   "FileName": "Program.cs",
+   "ClassName": "RunController",
+   "MethodName": "Shell",
+   "LineNumber": 28,
+   "ColumnNumber": 9,
+   "IsSource": false,
+   "IsSink": true,
+   "Category": "command"
+  },
+  {
+   "Id": "dfn11",
+   "Kind": "Expression",
+   "Name": "Binary",
+   "Code": "\"-c \" + cmd",
+   "Path": "Program.cs",
+   "FileName": "Program.cs",
+   "ClassName": "RunController",
+   "MethodName": "Shell",
+   "LineNumber": 28,
+   "ColumnNumber": 29,
+   "IsSource": false,
+   "IsSink": false
+  }
+ ],
+ "Slices": [
+  {
+   "Id": "dfs1",
+   "SourceId": "dfn1",
+   "SinkId": "dfn4",
+   "NodeIds": [
+    "dfn1",
+    "dfn2",
+    "dfn3",
+    "dfn4"
+   ],
+   "EdgeIds": [
+    "dfe1",
+    "dfe2",
+    "dfe4",
+    "dfe3",
+    "dfe5",
+    "dfe6"
+   ],
+   "SourceCategory": "http",
+   "SinkCategory": "command",
+   "Purls": [],
+   "SinkArgument": "step",
+   "SinkArgumentIndex": 0,
+   "Summary": "Data flows from dfn1 to Execute argument 0.",
+   "TaintKinds": [
+    "http"
+   ],
+   "FieldPaths": [],
+   "Confidence": "Medium",
+   "Severity": "high"
+  },
+  {
+   "Id": "dfs2",
+   "SourceId": "dfn6",
+   "SinkId": "dfn9",
+   "NodeIds": [
+    "dfn6",
+    "dfn7",
+    "dfn8",
+    "dfn9"
+   ],
+   "EdgeIds": [
+    "dfe7",
+    "dfe8",
+    "dfe10",
+    "dfe9",
+    "dfe11",
+    "dfe12"
+   ],
+   "SourceCategory": "http",
+   "SinkCategory": "file",
+   "SinkPurl": "pkg:nuget/System.IO.FileSystem",
+   "Purls": [
+    "pkg:nuget/System.IO.FileSystem"
+   ],
+   "SinkArgument": "dir",
+   "SinkArgumentIndex": 0,
+   "Summary": "Data flows from dfn6 to ReadAllText argument 0.",
+   "TaintKinds": [
+    "http"
+   ],
+   "FieldPaths": [],
+   "Confidence": "Medium",
+   "Severity": "high"
+  },
+  {
+   "Id": "dfs3",
+   "SourceId": "dfn5",
+   "SinkId": "dfn12",
+   "NodeIds": [
+    "dfn5",
+    "dfn11",
+    "dfn12"
+   ],
+   "EdgeIds": [
+    "dfe16",
+    "dfe17",
+    "dfe18"
+   ],
+   "SourceCategory": "http",
+   "SinkCategory": "command",
+   "SinkPurl": "pkg:nuget/System.Diagnostics.Process",
+   "Purls": [
+    "pkg:nuget/System.Diagnostics.Process"
+   ],
+   "SinkArgument": "\"-c \" + cmd",
+   "SinkArgumentIndex": 1,
+   "Summary": "Data flows from dfn5 to Start argument 1.",
+   "TaintKinds": [
+    "http"
+   ],
+   "FieldPaths": [],
+   "Confidence": "Medium",
+   "Severity": "high"
+  }
+ ],
+ "Statistics": {
+  "SourceCount": 4,
+  "SinkCount": 4,
+  "SliceCount": 3,
+  "DependencySliceCount": 0,
+  "NodeCount": 14,
+  "EdgeCount": 19,
+  "FilesAnalyzed": 2
+ },
+ "Diagnostics": [
+  "Base framework references for target 'net10.0' come from the Microsoft.NETCore.App 10.0.16 reference pack (exact major)."
+ ]
+}

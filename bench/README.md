@@ -5,15 +5,20 @@ a curated ground-truth vulnerability corpus.
 
 ## Quick Start
 
+The harness is a crate with its own workspace. Run these from `bench/`; the default corpus is
+`./corpus`.
+
 ```sh
-# Build the harness (from workspace root).
-cargo build -p chennai-bench
+cargo build --release
 
-# Run chennai in "audit" mode against all corpus cases.
-chennai-bench run --chennai ./target/release/chennai
+# Run chennai in "audit" mode against all corpus cases. This calls a model and costs money.
+./target/release/chennai-bench run --chennai ../tui/target/release/chennai
 
-# Score the results and emit a rollup.
-chennai-bench score --results-dir ./bench/results
+# Score the results and write results/rollup.json and results/rollup.md.
+./target/release/chennai-bench score
+
+# Score the recorded sample outputs, without chennai or a model.
+./target/release/chennai-bench replay fixtures/replay/results
 ```
 
 ## Subcommands
@@ -24,14 +29,14 @@ Runs chennai against each corpus case and writes raw JSON results.
 
 ```sh
 chennai-bench run \
-  --corpus ./bench/corpus \
-  --chennai ./target/release/chennai \
+  --corpus ./corpus \
+  --chennai ../tui/target/release/chennai \
   --mode audit \
   --mode orchestrate \
   --reps 3 \
-  --results-dir ./bench/results \
+  --results-dir ./results \
   --provider anthropic \
-  --model claude-sonnet-4-20250514
+  --model <model>
 ```
 
 Each `--mode` maps to a distinct chennai invocation (the same objective is fed to all three for a
@@ -43,8 +48,15 @@ fair comparison):
 | `orchestrate` | `chennai <case> --orchestrate --json --ask "<obj>"` — LLM-driven coordinator |
 | `single` | `chennai <case> --json --ask "<obj>"` — flat single-agent |
 
-All three emit the `chennai.audit.v1` schema on stdout; token/turn totals are read from
-`profile.totals` in that JSON.
+All three print `chennai.audit.v2` JSON on stdout. A run that cannot start, exits with an error,
+fails its build step or prints something that cannot be scored is recorded as a failed run.
+
+Each run gets a fresh temporary directory with a neutral name, holding a copy of the case's `src/`
+without hidden files and nothing else. chennai is started there, the arguments do not name the case,
+and the directory is removed afterwards. A case's `build` command runs in that copy. The reports are
+kept under `<results-dir>/reports/<case>/<mode>_rep<n>`, and the result file is named by case. This
+keeps the answers out of chennai's way; it is not a sandbox, and the agent runs as the same user.
+An interrupted harness can leave the temporary directory behind.
 
 Flags:
 - `--corpus DIR` — Corpus root (default: `./corpus`).
@@ -56,11 +68,40 @@ Flags:
 
 ### `score`
 
-Aggregates raw results against ground truth and emits `rollup.json` + `rollup.md`.
+Scores a results directory against the corpus and writes `rollup.json` and `rollup.md`, to the
+results directory unless `--output-dir` is given.
 
 ```sh
-chennai-bench score --results-dir ./bench/results
+chennai-bench score --results-dir ./results \
+  --price-input 3 --price-output 15 --price-cache-read 0.3
 ```
+
+The three prices are per million tokens and are optional, but only come together. The numbers above
+are placeholders: use the current prices of the model that was run.
+
+### `replay`
+
+Scores a directory of recorded outputs and prints the rollup (`--json` for the JSON form). It runs
+nothing and writes files only with `--output-dir`. The rollup holds no timestamp, so the same
+results, corpus and prices give the same bytes.
+
+```sh
+chennai-bench replay fixtures/replay/results
+```
+
+`fixtures/replay` holds hand-written sample outputs and the rollup they must give. They test the
+scorer and are not measurements of chennai.
+
+### Accepted input
+
+Each result file records one run: `case`, `mode`, `rep`, `wall_secs`, and either `chennai_output` or
+`error`. The output is `chennai.audit.v2`, or `chennai.audit.v1`, where a finding is asserted when it
+is reachable and its confidence is not `Low`, a reachable finding counts as `proven`, and the proof
+state of any other is `unrecorded`.
+
+A file that is not a result, names a case the corpus lacks, repeats a case, mode and repetition, or
+holds an unknown or malformed output stops the scoring with an error that names the file. It is
+never scored as a run without findings.
 
 ## Corpus Format
 
@@ -70,6 +111,7 @@ Each corpus case lives in `corpus/<case-name>/` and contains:
    ```toml
    name = "sqli-java"
    lang = "java"
+   build = "atom -l java --with-data-deps -o app.atom ."
    source = "vendored"
    description = "SQL injection via string concatenation in JDBC query."
 
@@ -78,70 +120,125 @@ Each corpus case lives in `corpus/<case-name>/` and contains:
    cwe = "CWE-89"
    severity = "High"
    sink_file = "src/db/QueryExecutor.java"
-   sink_line = 42
+   sink_line = 16
+   sink_code = "stmt.executeQuery(sql)"
    line_window = 5
    must_be_reachable = true
    ```
 
-2. **Source files** — The actual code to be analyzed (under `src/` or any structure).
+2. **`src/`** — The code to be analyzed. Nothing outside it is shown to chennai.
 
-3. **`build`** (optional) — A build recipe to generate the atom file before analysis.
+The sources must not give the answer away. A test rejects comments, docstrings and words such as
+`vulnerable`, `safe` or `fixed` in them; Jinja's `|safe` filter is allowed because it is the weakness
+of the XSS case. Cases carry no `objective` that would do the same.
+
+3. **`build`** (optional) — A command that runs in the copy before chennai does. The Java, JavaScript
+   and Python cases build their atom with it, so `atom` must be on `PATH`. chennai runs `golem` and
+   `rusi` itself for Go and Rust, in every mode.
+
+A `case.toml` that does not load is an error, and `name` must equal the directory name. A repaired
+copy of a vulnerable case has `fixed_of = "<case>"` and no ground truth.
 
 ### Ground Truth Fields
 
 | Field | Description |
 |-------|-------------|
-| `id` | Unique identifier for this GT entry. |
-| `cwe` | CWE identifier (e.g. `CWE-89`, `CWE-22`). Matched via CWE-family grouping. |
-| `severity` | Severity level for documentation. |
-| `sink_file` | Sink file path (relative to case root). Matched by basename. |
+| `id` | Unique identifier for this entry within the case. |
+| `cwe` | CWE identifier (e.g. `CWE-89`, `CWE-22`), compared by family. |
+| `severity` | `Critical`, `High`, `Medium`, `Low` or `Info`; compared with the severity of the matching finding. |
+| `sink_file` | Sink file path, relative to the case root, under `src/`. |
 | `sink_line` | Sink line number. |
-| `line_window` | Half-open window: finding must be within `[line - window, line + window]`. Default: 5. |
-| `must_be_reachable` | If true, the finding must be confirmed/reachable to count as a TP. Default: true. |
+| `sink_code` | A snippet that the sink line contains. A test checks it against the source. |
+| `line_window` | The finding's line must be within `sink_line - line_window` to `sink_line + line_window`, ends included. Default: 5. |
+| `must_be_reachable` | If true, only a finding whose proof state is `proven` can match. Default: true. |
+
+## Scoring Rules
+
+Only asserted findings (`asserted`, which chennai computes) are judged. The others are counted by
+proof state.
+
+1. A finding can match a ground-truth entry when the CWE family is the same, the sink files end in
+   the same path components (`db/Query.java` matches `src/db/Query.java`, `web/Query.java` does
+   not), the sink line is within the window and, with `must_be_reachable`, the proof is `proven`.
+2. Findings are assigned to entries one to one so that there are as many matches as possible and,
+   among those, the smallest total line distance. The order of the ground truth does not matter.
+3. A matched finding is a true positive. A finding stands for its `sink` and its `other_sinks`, the
+   places chennai merged into it, so it can be matched with several entries, one per place. Each of
+   those entries counts towards recall and the finding counts once in precision. Its severity is
+   compared with the most severe of them. Each place has its own proof state, and a merged place that
+   was refuted or mismatched is not claimed.
+4. A further asserted finding with the family, file and line of a matched entry is a **duplicate**.
+   It is reported on its own and is not part of precision.
+5. In a `fixed_of` case, an asserted finding in a CWE family of the vulnerable case's ground truth is
+   a **regression false positive**, reported apart from other false positives.
+6. Every other asserted finding is a false positive. An asserted but unproven finding on a
+   `must_be_reachable` entry that nothing else matched is one too.
 
 ## Metrics
 
+Rates are reported per mode. A rate without a denominator is `null` in JSON and `n/a` in Markdown.
+
 | Metric | Definition |
-|--------|-----------|
-| **Recall** | TP / GT total — fraction of ground-truth vulnerabilities found. |
-| **FP Rate** | FP / reported findings — fraction of reported findings that are false positives. |
-| **Tokens/Confirmed** | Total tokens consumed / number of confirmed findings. |
-| **Wall Clock** | Mean elapsed seconds per case. |
-| **Turns** | Mean LLM turns per case. |
+|--------|------------|
+| Precision | TP / (TP + FP + regression FP), overall and by the severity the finding reports. |
+| Recall | Ground-truth entries found / ground-truth entries of the scored runs. |
+| Severity agreement | Share of true positives with the ground truth's severity, with the numbers over and under it. |
+| Spread | Mean, minimum and maximum of precision and recall over repetitions, each repetition taken over all its cases. |
+| Found | For each ground-truth entry, in how many scored runs of its case it was found. |
+| Tokens/Confirmed | Input, output and cache-read tokens of the profile segments, divided by the findings with confidence `Confirmed`. Absent when a scored run has no token counts. |
+| Cost, Cost/Confirmed | The same tokens at the given prices. |
+| Wall (s), Turns | Means over the scored runs. |
 
-### Scoring Rules
+Failed runs and missing results are listed in the rollup and counted, and are left out of the rates.
+A result is missing when a mode has results but a corpus case lacks one of the repetitions up to the
+highest one seen. The rollup cannot tell that a mode or the last repetition of every case is absent
+altogether.
 
-1. A finding is a **True Positive (TP)** for a ground-truth entry iff:
-   - CWE family matches (coarse mapping — see `cwe_family()` in `corpus.rs`).
-   - Sink file matches (basename comparison).
-   - Sink line is within `line_window` of the ground-truth sink line.
-   - If `must_be_reachable`, the finding must be marked confirmed/reachable.
-2. Each finding satisfies at most one GT entry (greedy nearest-line tie-break).
-3. Unmatched reported findings → **False Positives (FP)**.
-4. Unmatched ground truth → **False Negatives (FN)**.
+Token counts are what chennai records. It does not record cache writes, so cost leaves them out, and
+for OpenAI-compatible providers cached tokens are part of `input`. Failed runs print no profile, so
+their tokens are not counted either.
 
 ## CWE Family Mapping
 
-The scorer groups CWEs into coarse families to tolerate minor CWE numbering differences:
+A finding and a ground-truth entry must belong to the same CWE family. The families come from
+`tui/src/agent/cwe.rs`, which chennai also uses for finding fingerprints and which the scorer
+includes by path, so there is one table.
 
-| Range | Family |
-|-------|--------|
-| CWE-78, CWE-79–119 | `injection` (OS command, SQL, LDAP, XSS, etc.) |
-| CWE-22–23 | `path-traversal` |
-| CWE-287–306, CWE-352–400 | `auth` |
-| CWE-494–502 | `dos` |
-| CWE-200–220 | `info-leak` |
-| CWE-787–799 | `deserialization` |
+| Family | CWE identifiers |
+|--------|-----------------|
+| `command-injection` | 77, 78, 88 |
+| `sql-injection` | 89, 564, 943 |
+| `xss` | 79, 80, 83, 87 |
+| `code-injection` | 94, 95, 96, 1336 |
+| `crlf-injection` | 93, 113, 117 |
+| `ldap-injection` | 90 |
+| `xxe` | 611, 776, 827 |
+| `path-traversal` | 22, 23, 35, 36, 73 |
+| `deserialization` | 502 |
+| `ssrf` | 918 |
+| `open-redirect` | 601 |
+| `authorization` | 284, 285, 639, 862, 863 |
+| `authentication` | 287, 288, 290, 306 |
+| `hardcoded-secret` | 259, 321, 798 |
+| `weak-crypto` | 326, 327, 328, 916 |
+| `weak-randomness` | 330, 331, 338 |
+| `certificate-validation` | 295, 297 |
+| `info-leak` | 200, 209, 497, 532 |
+| `resource-exhaustion` | 400, 770, 1333 |
+| `memory-bounds` | 119 to 122, 125, 787, 788 |
+| `use-after-free` | 415, 416 |
+| `integer-overflow` | 190, 191 |
+| `race-condition` | 362, 367 |
 
-All other CWEs match literally.
+Any other identifier is a family of its own.
 
 ## Adding a New Case
 
 1. Create a directory: `corpus/<case-name>/`.
-2. Add source files under the directory.
+2. Add source files under `corpus/<case-name>/src/`.
 3. Add a `case.toml` with ground-truth entries.
-4. Run: `chennai-bench run --chennai ./target/release/chennai --mode audit --reps 1`
-5. Run: `chennai-bench score`
+4. Run `cargo test`, which checks the case files and every `sink_line`.
+5. Update the expected rollup in `fixtures/replay/expected`: a new case shows up there as missing.
 
 ## Hold-out Discipline
 
@@ -157,16 +254,18 @@ bench/
 ├── README.md              # This file
 ├── BASELINE.md            # Placeholder for funded run results
 ├── src/
-│   ├── main.rs            # CLI: run / score subcommands
-│   ├── corpus.rs          # Corpus case loading and CWE-family mapping
-│   ├── scoring.rs         # Deterministic TP/FP/FN scoring
-│   └── report.rs          # Rollup generation (JSON + Markdown)
-├── corpus/                # Curated benchmark cases with ground truth
-│   ├── sqli-java/
-│   ├── path-traversal-go/
-│   ├── xss-python/
-│   ├── cmdi-node/
-│   └── clean-rust/
+│   ├── main.rs            # CLI: run, score and replay
+│   ├── run.rs             # Running chennai on the corpus
+│   ├── corpus.rs          # Corpus case loading
+│   ├── output.rs          # Reading chennai.audit.v1 and v2
+│   ├── results.rs         # Raw result files, failed and missing runs
+│   ├── matching.rs        # Assignment of findings to ground truth
+│   ├── scoring.rs         # TP, FP, duplicates and severity for one run
+│   └── report.rs          # Rollup (JSON and Markdown)
+├── corpus/                # Vulnerable, repaired and clean cases
+├── fixtures/replay/       # Synthetic outputs and their expected rollup
 ├── results/               # Raw run results (JSON)
 └── fixtures-holdout/      # Held-out cases (not for development)
 ```
+
+The CWE families come from `../tui/src/agent/cwe.rs`.

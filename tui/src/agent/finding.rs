@@ -1,8 +1,8 @@
 //! Structured security finding types, report rendering, and token usage ledger.
 //!
-//! [`Finding`] represents a single proven (or disproven) security weakness with
-//! source/sink locations, a deterministic engine proof, and confidence. [`FindingSet`]
-//! accumulates, deduplicates, and ranks findings and can render them as Markdown or JSON.
+//! A [`Finding`] is a claimed weakness with source and sink locations, the [`Proof`] that says
+//! what an analyzer made of the claim, and a confidence that follows from it. [`FindingSet`]
+//! merges and ranks findings and renders them as Markdown or JSON.
 //! [`TokenLedger`] aggregates per-run token usage for the one-line cost summary.
 //!
 //! [`LedgerSnapshot`] captures a point-in-time copy of the ledger so that
@@ -10,6 +10,10 @@
 //! [`RunProfile`] accumulates per-segment timing and token data for orchestrated runs,
 //! giving visibility into each sub-agent's cost and wall-clock duration.
 
+use super::cwe::cwe_family;
+use super::fingerprint::{fingerprint, relative_file};
+use super::record::{Rating, Reproduction, ReproductionState, Review, StageStatus, Verdict};
+use super::proof::{FlowPath, Proof, ProofKind, ProofState};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -35,10 +39,10 @@ pub enum Confidence {
 }
 
 // ---------------------------------------------------------------------------
-// Location & Proof
+// Location & Finding
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Location {
     pub file: String,
     pub line: Option<u32>,
@@ -46,32 +50,25 @@ pub struct Location {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Proof {
-    /// The chen DSL expression that proves (or attempts to prove) reachability.
-    pub expr: String,
-    /// Number of flow paths the engine returned.
-    pub path_count: usize,
-    /// Whether the proof resolved to at least one real path.
-    pub verified: bool,
-}
-
-// ---------------------------------------------------------------------------
-// Finding
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Finding {
+    /// `F-` and the start of the fingerprint.
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
+    pub fingerprint: String,
     pub title: String,
     pub severity: Severity,
     pub cwe: Option<String>,
     pub confidence: Confidence,
+    /// Whether reports show the finding and the benchmark judges it. See [`asserted`].
+    #[serde(default)]
+    pub asserted: bool,
     pub source: Location,
     pub sink: Location,
+    /// Further places with the same fingerprint, such as a statement that is repeated.
+    #[serde(default)]
+    pub other_sinks: Vec<OtherSink>,
     pub proof: Proof,
-    /// Whether the source→sink path is reachable — mirrors `proof.verified`, surfaced
-    /// at the top level so benchmark tooling can filter without descending into `proof`.
-    pub reachable: bool,
     /// Sanitizer/validation routines the agent checked and found absent (or present).
     #[serde(default)]
     pub sanitizers_checked: Vec<String>,
@@ -79,18 +76,235 @@ pub struct Finding {
     #[serde(default)]
     pub grounded_by: Option<String>,
     pub remediation: Option<String>,
+    /// What the refuter made of it. `None` when no refuter ran.
+    #[serde(default)]
+    pub review: Option<Review>,
+    #[serde(default)]
+    pub reproduction: Option<Reproduction>,
+    #[serde(default)]
+    pub rating: Option<Rating>,
+    /// The id of the group of findings with the same root cause.
+    #[serde(default)]
+    pub group: Option<String>,
+}
+
+/// Another place of a merged finding, with the state of its own proof.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OtherSink {
+    pub file: String,
+    pub line: Option<u32>,
+    pub tag: Option<String>,
+    pub state: ProofState,
+}
+
+/// A proven finding is asserted, and so is one that could not be checked unless its confidence
+/// is low.
+pub fn asserted(state: ProofState, confidence: &Confidence) -> bool {
+    match state {
+        ProofState::Proven => true,
+        ProofState::Error | ProofState::NotAssessed => *confidence != Confidence::Low,
+        ProofState::Refuted | ProofState::Mismatch => false,
+    }
+}
+
+/// How good a proof is as a reason to keep one record of a finding over another. An answer from
+/// an analyzer stands against a later submission that nothing checked.
+fn proof_rank(state: ProofState) -> u8 {
+    match state {
+        ProofState::Proven => 0,
+        ProofState::Refuted => 1,
+        ProofState::Mismatch => 2,
+        ProofState::NotAssessed => 3,
+        ProofState::Error => 4,
+    }
+}
+
+impl Finding {
+    /// Whether the refuter, or a rule of the threat model, refuted the finding.
+    pub fn refuted(&self) -> bool {
+        self.review.as_ref().is_some_and(|r| r.verdict == Verdict::Refuted)
+    }
+
+    /// Whether the review reached an answer.
+    pub fn reviewed(&self) -> bool {
+        self.review.as_ref().is_some_and(|r| r.verdict != Verdict::NotAssessed)
+    }
+
+    /// Record what the review made of the finding. A refuted finding is not asserted.
+    pub fn apply_review(&mut self, review: Review) {
+        self.review = Some(review);
+        self.cap_confidence();
+    }
+
+    /// Derive what follows from the proof: the confidence it allows, `asserted`, the fingerprint
+    /// and the id. Files inside the source root are then named relative to it.
+    pub fn settle(&mut self, source_root: Option<&str>) {
+        self.cap_confidence();
+        self.fingerprint = fingerprint(self, source_root);
+        self.id = format!("F-{}", &self.fingerprint["v1:".len()..][..16]);
+        self.source.file = relative_file(source_root, &self.source.file);
+        self.sink.file = relative_file(source_root, &self.sink.file);
+    }
+
+    fn cap_confidence(&mut self) {
+        match self.proof.state {
+            ProofState::Proven => {}
+            ProofState::Error | ProofState::NotAssessed => {
+                if self.confidence == Confidence::Confirmed {
+                    self.confidence = Confidence::Plausible;
+                }
+            }
+            ProofState::Refuted | ProofState::Mismatch => self.confidence = Confidence::Low,
+        }
+        if self.refuted() {
+            self.confidence = Confidence::Low;
+        }
+        self.asserted = !self.refuted() && asserted(self.proof.state, &self.confidence);
+    }
+
+    /// Read a persisted finding. One written by chennai 1.x was never checked against its claim,
+    /// so its `verified` flag counts for nothing and it loads as not assessed.
+    fn from_record(mut record: serde_json::Value, source_root: Option<&str>) -> Option<Self> {
+        let proof = record.get_mut("proof")?;
+        if proof.get("state").is_none() {
+            let expr = proof.get("expr").and_then(|v| v.as_str()).unwrap_or_default();
+            let unchecked = Proof::without_witness(
+                ProofKind::Dataflow,
+                ProofState::NotAssessed,
+                expr,
+                "recorded by chennai 1.x, which did not check the proof against the claim",
+                None,
+            );
+            *proof = serde_json::to_value(unchecked).ok()?;
+        }
+        let mut finding: Finding = serde_json::from_value(record).ok()?;
+        if finding.fingerprint.is_empty() {
+            finding.settle(source_root);
+        } else {
+            finding.cap_confidence();
+        }
+        Some(finding)
+    }
+
+    /// Whether `self` is the record to keep of the two. The trailing fields only make the choice
+    /// independent of the order of submission.
+    fn beats(&self, other: &Finding) -> bool {
+        let key = |f: &Finding| (proof_rank(f.proof.state), f.severity.clone(), f.confidence.clone());
+        let tie = |f: &Finding| {
+            (f.sink.file.clone(), f.sink.line, f.title.clone(), f.proof.reference.clone())
+        };
+        (key(self), tie(self)) < (key(other), tie(other))
+    }
+
+    /// The same fingerprint, or the same CWE family at the same source and sink lines.
+    fn is_same(&self, other: &Finding) -> bool {
+        let family = |f: &Finding| f.cwe.as_deref().map(cwe_family);
+        self.fingerprint == other.fingerprint
+            || (self.sink.line.is_some()
+                && family(self) == family(other)
+                && (&self.source.file, self.source.line) == (&other.source.file, other.source.line)
+                && (&self.sink.file, self.sink.line) == (&other.sink.file, other.sink.line))
+    }
+
+    /// The places where the finding says the weakness takes effect.
+    fn places(&self) -> impl Iterator<Item = (&str, Option<u32>)> {
+        std::iter::once((self.sink.file.as_str(), self.sink.line))
+            .chain(self.other_sinks.iter().map(|s| (s.file.as_str(), s.line)))
+    }
+
+    /// Whether what was reviewed for `self` includes every place `other` claims.
+    fn covers(&self, other: &Finding) -> bool {
+        let witness_end = |f: &Finding| {
+            let step = f.proof.witness.as_ref()?.steps.last()?;
+            Some((step.file.clone(), step.line))
+        };
+        other.places().all(|place| self.places().any(|own| own == place))
+            || (other.other_sinks.is_empty()
+                && witness_end(self).is_some()
+                && witness_end(self) == witness_end(other))
+    }
+
+    /// Carry what the verification stages recorded for `other`, a record of the same finding, over
+    /// to `self`. A refutation stays with the finding however it is reported again. Only a place
+    /// that the review did not see opens it again.
+    fn inherit(&mut self, other: &Finding) {
+        let strength = |f: &Finding| match f.review.as_ref().map(|r| r.verdict) {
+            Some(Verdict::Refuted) => 3,
+            Some(Verdict::Upheld) => 2,
+            Some(Verdict::NotAssessed) => 1,
+            None => 0,
+        };
+        let (reviewed, unreviewed): (&Finding, &Finding) = if strength(other) > strength(self) {
+            (other, self)
+        } else {
+            (self, other)
+        };
+        let mut review = reviewed.review.clone();
+        let mut confidence = None;
+        if reviewed.reviewed() && !unreviewed.reviewed() && !reviewed.covers(unreviewed) {
+            review = Some(Review {
+                verdict: Verdict::NotAssessed,
+                ground: None,
+                reason: "the finding was reported again at a place the review did not see".into(),
+                citations: Vec::new(),
+            });
+            confidence = Some(unreviewed.confidence.clone());
+        }
+        let reproduced = |r: &Option<Reproduction>| {
+            r.as_ref().is_some_and(|r| r.state == ReproductionState::Reproduced)
+        };
+        if self.reproduction.is_none() || reproduced(&other.reproduction) && !reproduced(&self.reproduction) {
+            self.reproduction = other.reproduction.clone().or(self.reproduction.take());
+        }
+        if self.rating.is_none() && self.severity == other.severity {
+            self.rating = other.rating.clone();
+        }
+        self.review = review;
+        if let Some(confidence) = confidence {
+            self.confidence = confidence;
+        }
+        self.cap_confidence();
+    }
+
+    /// Take over what `other`, a record of the same finding, knows about further sinks.
+    fn absorb(&mut self, other: Finding) {
+        if self.fingerprint != other.fingerprint {
+            return;
+        }
+        self.other_sinks.extend(other.other_sinks);
+        self.other_sinks.push(OtherSink {
+            file: other.sink.file,
+            line: other.sink.line,
+            tag: other.sink.tag,
+            state: other.proof.state,
+        });
+        let own = (&self.sink.file, self.sink.line);
+        self.other_sinks.retain(|l| (&l.file, l.line) != own);
+        self.other_sinks.sort_by(|a, b| {
+            (&a.file, a.line, proof_rank(a.state)).cmp(&(&b.file, b.line, proof_rank(b.state)))
+        });
+        self.other_sinks.dedup_by(|a, b| (&a.file, a.line) == (&b.file, b.line));
+    }
 }
 
 // ---------------------------------------------------------------------------
 // FindingSet
 // ---------------------------------------------------------------------------
 
+/// The paths an analyzer returned for an expression, all of them.
+#[derive(Debug, Clone)]
+pub struct CachedPaths {
+    pub paths: Vec<FlowPath>,
+    /// The source tags the paths start from.
+    pub roots: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct FindingSet {
     pub findings: Vec<Finding>,
-    /// Cache of proof-expression → reachable (true) / not-reachable (false),
-    /// so repeated submissions of the same expr avoid re-executing the engine.
-    pub proof_cache: HashMap<String, bool>,
+    /// Complete answers by proof expression, so an expression runs once. The verdict is not
+    /// cached, because it depends on the claim.
+    pub proof_cache: HashMap<String, CachedPaths>,
 }
 
 impl FindingSet {
@@ -101,40 +315,32 @@ impl FindingSet {
         }
     }
 
-    /// Add a finding, then deduplicate and re-rank.
-    pub fn add(&mut self, finding: Finding) {
-        self.findings.push(finding);
-        self.dedupe();
-        self.rank();
-    }
-
-    /// Collapse findings with the same `(source.tag, sink.file, sink.line)` tuple.
-    /// When duplicates exist, the one with the highest severity·confidence is kept.
-    pub fn dedupe(&mut self) {
-        let mut seen: HashMap<(Option<String>, String, Option<u32>), Finding> = HashMap::new();
-        for f in self.findings.drain(..) {
-            let key = (f.source.tag.clone(), f.sink.file.clone(), f.sink.line);
-            match seen.get_mut(&key) {
-                Some(existing) => {
-                    // Keep the higher-ranked finding (severity first, then confidence).
-                    if f.severity < existing.severity
-                        || (f.severity == existing.severity && f.confidence < existing.confidence)
-                    {
-                        *existing = f;
-                    }
-                }
-                None => {
-                    seen.insert(key, f);
-                }
+    /// Add a settled finding, merging it with a record of the same one, and re-rank. Returns the
+    /// record that was kept.
+    pub fn add(&mut self, finding: Finding) -> Finding {
+        let kept = match self.findings.iter().position(|f| f.is_same(&finding)) {
+            Some(i) => {
+                let existing = self.findings.remove(i);
+                let (mut kept, dropped) = if finding.beats(&existing) {
+                    (finding, existing)
+                } else {
+                    (existing, finding)
+                };
+                kept.inherit(&dropped);
+                kept.absorb(dropped);
+                kept
             }
-        }
-        self.findings = seen.into_values().collect();
+            None => finding,
+        };
+        self.findings.push(kept.clone());
+        self.rank();
+        kept
     }
 
-    /// Sort by severity (Critical first), then by confidence (Confirmed first).
+    /// Sort by severity (Critical first), then confidence (Confirmed first), then fingerprint.
     pub fn rank(&mut self) {
         self.findings.sort_by(|a, b| {
-            a.severity.cmp(&b.severity).then(a.confidence.cmp(&b.confidence))
+            (&a.severity, &a.confidence, &a.fingerprint).cmp(&(&b.severity, &b.confidence, &b.fingerprint))
         });
     }
 
@@ -143,96 +349,33 @@ impl FindingSet {
         self.findings.iter().filter(|f| f.confidence == Confidence::Confirmed).count()
     }
 
-    /// Render all findings as a Markdown string.
-    #[allow(dead_code)]
-    pub fn render_markdown(&self) -> String {
-        self.render_markdown_filtered(true)
+    /// The findings reports leave out, counted by proof state, such as `2 refuted, 1 mismatch`.
+    /// Empty when all are asserted.
+    pub fn hidden_summary(&self) -> String {
+        let refuted = self.findings.iter().filter(|f| f.refuted()).count();
+        let states = [
+            (ProofState::Refuted, "refuted"),
+            (ProofState::Mismatch, "mismatch"),
+            (ProofState::Error, "error"),
+            (ProofState::NotAssessed, "not assessed"),
+        ];
+        (refuted > 0)
+            .then(|| format!("{refuted} refuted by review"))
+            .into_iter()
+            .chain(states.iter().filter_map(|(state, name)| {
+                let count = self
+                    .findings
+                    .iter()
+                    .filter(|f| !f.asserted && !f.refuted() && f.proof.state == *state)
+                    .count();
+                (count > 0).then(|| format!("{count} {name}"))
+            }))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
-    /// Render findings as Markdown, optionally hiding low-value noise.
-    ///
-    /// A finding is "low-value noise" iff `reachable == false` OR
-    /// `confidence == Confidence::Low`. When `include_low_value` is `false`,
-    /// noise findings are omitted from the body and a one-line footer
-    /// reports the hidden count.
-    ///
-    /// `render_json()` always includes ALL findings — only the Markdown
-    /// report filters.
-    pub fn render_markdown_filtered(&self, include_low_value: bool) -> String {
-        if self.findings.is_empty() {
-            return "# Security Findings\n\n_No findings submitted._\n".to_string();
-        }
-
-        // Partition into visible vs hidden.
-        let visible: Vec<&Finding> = if include_low_value {
-            self.findings.iter().collect()
-        } else {
-            self.findings
-                .iter()
-                .filter(|f| f.reachable && f.confidence != Confidence::Low)
-                .collect()
-        };
-
-        let hidden_count = self.findings.len() - visible.len();
-
-        if visible.is_empty() {
-            return if hidden_count > 0 {
-                format!(
-                    "# Security Findings\n\n_No high-confidence reachable findings._\n\n\
-                     _{hidden_count} low-confidence/unreachable finding(s) hidden; see report.json._\n"
-                )
-            } else {
-                "# Security Findings\n\n_No findings submitted._\n".to_string()
-            };
-        }
-
-        let mut out = String::from("# Security Findings\n\n");
-        for f in &visible {
-            let sev = format!("{:?}", f.severity);
-            let conf = format!("{:?}", f.confidence);
-            let cwe = f.cwe.as_deref().map(|c| format!(" | **CWE:** {}", c)).unwrap_or_default();
-            let src_line = f.source.line.map(|l| format!(":{}", l)).unwrap_or_default();
-            let snk_line = f.sink.line.map(|l| format!(":{}", l)).unwrap_or_default();
-            let proven = if f.proof.verified { "✅ verified" } else { "❌ not verified" };
-            let remediation = f.remediation.as_deref()
-                .map(|r| format!("\n- **Remediation:** {}", r))
-                .unwrap_or_default();
-            let grounded = f.grounded_by.as_deref()
-                .filter(|s| !s.is_empty())
-                .map(|g| format!("\n- **Grounded by:** {}", g))
-                .unwrap_or_default();
-            let sanitizers = if f.sanitizers_checked.is_empty() {
-                String::new()
-            } else {
-                format!("\n- **Sanitizers checked:** {}", f.sanitizers_checked.join(", "))
-            };
-
-            out.push_str(&format!(
-                "## {} — {}\n\
-                 **Severity:** {} | **Confidence:** {} | **ID:** {}{}\n\
-                 - **Source:** `{}`{}\n\
-                 - **Sink:** `{}`{}\n\
-                 - **Proof:** `{}` — {} path(s), {}{}{}{}\n\n",
-                f.id, f.title, sev, conf, f.id, cwe,
-                f.source.file, src_line,
-                f.sink.file, snk_line,
-                f.proof.expr, f.proof.path_count, proven,
-                sanitizers, grounded, remediation,
-            ));
-        }
-
-        if !include_low_value && hidden_count > 0 {
-            out.push_str(&format!(
-                "\n_{hidden_count} low-confidence/unreachable finding(s) hidden; see report.json._\n"
-            ));
-        }
-
-        out
-    }
-
-    /// Render all findings as a JSON value.
-    /// Always includes ALL findings (including reachable:false demotions).
-    /// The benchmark and chennai.audit.v1 stdout depend on the full set.
+    /// All findings, asserted or not, with their counts.
+    #[cfg(test)]
     pub fn render_json(&self) -> serde_json::Value {
         serde_json::json!({
             "findings": self.findings,
@@ -242,28 +385,25 @@ impl FindingSet {
     }
 
     /// Load a FindingSet from `<source_root>/.chen/agent-state/findings.json`.
-    /// Rebuilds the `findings` vec from the persisted list; leaves `proof_cache` empty.
-    /// Returns an empty set when the file is missing or unparseable.
+    /// The proof cache starts empty. Returns an empty set when the file is missing or
+    /// unparseable.
     pub fn load(source_root: Option<&str>) -> Self {
-        let path = match source_root {
-            Some(s) => std::path::Path::new(s)
-                .join(".chen")
-                .join("agent-state")
-                .join("findings.json"),
-            None => return Self::new(),
+        let mut set = Self::new();
+        let Some(root) = source_root else {
+            return set;
         };
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => return Self::new(),
-        };
-        let findings: Vec<Finding> = match serde_json::from_str(&content) {
-            Ok(f) => f,
-            Err(_) => return Self::new(),
-        };
-        FindingSet {
-            findings,
-            proof_cache: HashMap::new(),
+        let path = std::path::Path::new(root)
+            .join(".chen")
+            .join("agent-state")
+            .join("findings.json");
+        let records: Vec<serde_json::Value> = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|content| serde_json::from_str(&content).ok())
+            .unwrap_or_default();
+        for finding in records.into_iter().filter_map(|r| Finding::from_record(r, source_root)) {
+            set.add(finding);
         }
+        set
     }
 }
 
@@ -357,6 +497,14 @@ pub struct LedgerDelta {
     pub turns: u64,
 }
 
+impl LedgerSnapshot {
+    /// Total tokens (input + output + cache read), counted as the ledger and its deltas count.
+    #[allow(dead_code)]
+    pub fn total_tokens(&self) -> u64 {
+        self.input + self.output + self.cache_read
+    }
+}
+
 impl LedgerDelta {
     /// Total tokens in this delta (input + output + cache read).
     pub fn total_tokens(&self) -> u64 {
@@ -403,8 +551,9 @@ pub struct ProfileSegment {
     pub turns: u64,
     /// Number of new findings added during this segment.
     pub findings_delta: usize,
-    /// Whether the segment completed normally (vs. truncated by turn budget).
-    pub completed: bool,
+    /// How the segment ended.
+    #[serde(default)]
+    pub status: StageStatus,
 }
 
 /// Accumulates per-segment timing, token, and finding data for an orchestrated run.
@@ -470,7 +619,7 @@ impl RunProfile {
         ));
         for seg in &self.segments {
             let dur = format_duration(seg.elapsed);
-            let status = if seg.completed { "✓" } else { "✗" };
+            let status = if seg.status.is_completed() { "✓" } else { "✗" };
             out.push_str(&format!(
                 "{:<20} {:>10} {:>8} {:>8}  {:>9}  {}\n",
                 seg.label,
@@ -516,7 +665,7 @@ impl RunProfile {
                 "turns": s.turns,
                 "findings_delta": s.findings_delta,
                 "elapsed_secs": s.elapsed.as_secs_f64(),
-                "completed": s.completed,
+                "completed": s.status.is_completed(),
             })
         }).collect();
         serde_json::json!({
@@ -624,25 +773,6 @@ impl AuditProgress {
     }
 }
 
-/// Count flow paths in an engine `flows` response. The FlowHandler reports the full
-/// pre-pagination count under `"total"` (the accurate number of proof paths); the
-/// `"flows"` array is only the current page window, so it undercounts when the result
-/// is paginated. Prefer `total`, then fall back to the array lengths for other shapes.
-pub fn count_flow_paths(data: &serde_json::Value) -> usize {
-    if let Some(total) = data.get("total").and_then(|v| v.as_u64()) {
-        return total as usize;
-    }
-    data.get("flows")
-        .and_then(|v| v.as_array())
-        .map(|a| a.len())
-        .or_else(|| {
-            data.get("rows")
-                .and_then(|v| v.as_array())
-                .map(|a| a.len())
-        })
-        .unwrap_or(0)
-}
-
 /// Parse a [`Severity`] from a case-insensitive string.
 pub fn parse_severity(s: &str) -> Severity {
     match s.to_ascii_lowercase().as_str() {
@@ -671,21 +801,9 @@ pub fn parse_location(val: Option<&serde_json::Value>) -> Result<Location, Strin
     let file = obj.get("file").and_then(|v| v.as_str()).ok_or("location requires 'file'")?;
     Ok(Location {
         file: file.to_string(),
-        line: obj.get("line").and_then(|v| v.as_u64()).map(|v| v as u32),
+        line: obj.get("line").and_then(|v| v.as_u64()).filter(|n| *n > 0).map(|v| v as u32),
         tag: obj.get("tag").and_then(|v| v.as_str()).map(String::from),
     })
-}
-
-/// Generate a deterministic finding ID from title and source/sink fingerprints.
-pub fn finding_id(title: &str, source: &Location, sink: &Location) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    title.hash(&mut hasher);
-    source.file.hash(&mut hasher);
-    source.line.hash(&mut hasher);
-    sink.file.hash(&mut hasher);
-    sink.line.hash(&mut hasher);
-    format!("F-{:016x}", hasher.finish())
 }
 
 // ---------------------------------------------------------------------------
@@ -695,110 +813,215 @@ pub fn finding_id(title: &str, source: &Location, sink: &Location) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::proof::FlowStep;
     use crate::agent::process_note::ProcessNote;
 
-    fn sample_finding(id: &str, severity: Severity, confidence: Confidence, tag: &str, sink_file: &str, sink_line: Option<u32>) -> Finding {
-        Finding {
-            id: id.into(),
-            title: "Test Finding".into(),
+    fn proof(state: ProofState) -> Proof {
+        Proof::without_witness(ProofKind::Dataflow, state, "sink.reachableByFlows(source)", "why", None)
+    }
+
+    /// A settled finding with its CWE, lines and proof state chosen by the test.
+    fn finding(
+        severity: Severity,
+        confidence: Confidence,
+        cwe: &str,
+        sink_file: &str,
+        sink_line: u32,
+        state: ProofState,
+    ) -> Finding {
+        let mut f = Finding {
+            id: String::new(),
+            fingerprint: String::new(),
+            title: format!("{sink_file}:{sink_line} {}", state.words()),
             severity,
-            cwe: Some("CWE-22".into()),
+            cwe: Some(cwe.into()),
             confidence,
-            source: Location { file: "src/input.rs".into(), line: Some(1), tag: Some(tag.into()) },
-            sink: Location { file: sink_file.into(), line: sink_line, tag: None },
-            proof: Proof { expr: "sink.reachableByFlows(source)".into(), path_count: 3, verified: true },
-            reachable: true,
+            asserted: false,
+            source: Location { file: "src/input.rs".into(), line: Some(1), tag: Some("cli".into()) },
+            sink: Location { file: sink_file.into(), line: Some(sink_line), tag: None },
+            other_sinks: vec![],
+            proof: proof(state),
             sanitizers_checked: vec!["escapeHtml".into()],
             grounded_by: Some("atom_reaches".into()),
             remediation: Some("Use safe API".into()),
-        }
+            review: None,
+            reproduction: None,
+            rating: None,
+            group: None,
+        };
+        f.settle(None);
+        f
     }
 
-    // -----------------------------------------------------------------------
-    // (De)serialization round-trip
-    // -----------------------------------------------------------------------
+    fn proven(sink_file: &str, sink_line: u32) -> Finding {
+        finding(Severity::High, Confidence::Confirmed, "CWE-22", sink_file, sink_line, ProofState::Proven)
+    }
 
     #[test]
     fn finding_serde_roundtrip() {
-        let f = sample_finding("F-test", Severity::High, Confidence::Confirmed, "cli-source", "src/exec.rs", Some(42));
+        let f = proven("src/exec.rs", 42);
         let json = serde_json::to_value(&f).unwrap();
-        let deser: Finding = serde_json::from_value(json.clone()).unwrap();
-        assert_eq!(deser.id, f.id);
-        assert_eq!(deser.title, f.title);
-        assert_eq!(deser.severity, Severity::High);
-        assert_eq!(deser.confidence, Confidence::Confirmed);
-        assert_eq!(deser.source.file, "src/input.rs");
-        assert_eq!(deser.sink.line, Some(42));
-        assert_eq!(deser.proof.path_count, 3);
-        let re_json = serde_json::to_value(&deser).unwrap();
-        assert_eq!(json, re_json);
+        let again: Finding = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&again).unwrap(), json);
     }
 
     #[test]
-    fn finding_set_roundtrip() {
-        let f = sample_finding("F1", Severity::Critical, Confidence::Confirmed, "cli", "sink.rs", Some(1));
-        let mut set = FindingSet::new();
-        set.add(f);
-        let json = set.render_json();
-        assert_eq!(json["total"].as_i64().unwrap(), 1);
-        assert_eq!(json["confirmed"].as_i64().unwrap(), 1);
+    fn confidence_follows_the_proof() {
+        use Confidence::{Confirmed, Low, Plausible};
+        for (state, claimed, kept, shown) in [
+            (ProofState::Proven, Confirmed, Confirmed, true),
+            (ProofState::Proven, Low, Low, true),
+            (ProofState::Error, Confirmed, Plausible, true),
+            (ProofState::NotAssessed, Confirmed, Plausible, true),
+            (ProofState::NotAssessed, Low, Low, false),
+            (ProofState::Refuted, Confirmed, Low, false),
+            (ProofState::Mismatch, Plausible, Low, false),
+        ] {
+            let f = finding(Severity::High, claimed, "CWE-89", "a.py", 3, state);
+            assert_eq!((f.confidence, f.asserted), (kept, shown), "{state:?}");
+        }
     }
 
-    // -----------------------------------------------------------------------
-    // Dedupe
-    // -----------------------------------------------------------------------
+    #[test]
+    fn one_line_keeps_one_record_with_the_better_proof() {
+        let records = [
+            finding(Severity::Critical, Confidence::Confirmed, "CWE-89", "a.py", 3, ProofState::Refuted),
+            finding(Severity::Low, Confidence::Confirmed, "CWE-564", "a.py", 3, ProofState::Proven),
+            finding(Severity::High, Confidence::Confirmed, "CWE-89", "a.py", 3, ProofState::Error),
+        ];
+        for order in [[0, 1, 2], [2, 1, 0], [1, 0, 2]] {
+            let mut set = FindingSet::new();
+            for i in order {
+                set.add(records[i].clone());
+            }
+            assert_eq!(set.findings.len(), 1);
+            assert_eq!(set.findings[0].proof.state, ProofState::Proven);
+            assert!(set.findings[0].other_sinks.is_empty());
+        }
+    }
 
     #[test]
-    fn dedupe_collapses_same_source_tag_sink_file_sink_line() {
+    fn two_cwes_on_one_line_stay_separate() {
         let mut set = FindingSet::new();
-        set.add(sample_finding("A", Severity::High, Confidence::Plausible, "cli", "sink.rs", Some(10)));
-        set.add(sample_finding("B", Severity::Critical, Confidence::Confirmed, "cli", "sink.rs", Some(10)));
-        set.dedupe();
+        set.add(finding(Severity::High, Confidence::Confirmed, "CWE-89", "a.py", 3, ProofState::Proven));
+        set.add(finding(Severity::High, Confidence::Confirmed, "CWE-78", "a.py", 3, ProofState::Proven));
+        assert_eq!(set.findings.len(), 2);
+    }
+
+    #[test]
+    fn equal_code_on_two_lines_is_one_finding_with_both_sinks() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.py"), "q = input()\nrun(q)\nrun(q)\n").unwrap();
+        let at = |line: u32| {
+            let mut f = proven("a.py", line);
+            f.source = Location { file: "a.py".into(), line: Some(1), tag: None };
+            f.settle(dir.path().to_str());
+            f
+        };
+        for order in [[2, 3], [3, 2]] {
+            let mut set = FindingSet::new();
+            for line in order {
+                set.add(at(line));
+            }
+            assert_eq!(set.findings.len(), 1);
+            assert_eq!(set.findings[0].sink.line, Some(2));
+            let others: Vec<_> = set.findings[0].other_sinks.iter().map(|l| (l.line, l.state)).collect();
+            assert_eq!(others, [(Some(3), ProofState::Proven)]);
+        }
+    }
+
+    #[test]
+    fn a_merged_sink_keeps_the_state_of_its_own_proof() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.py"), "run(q)\nrun(q)\n").unwrap();
+        let at = |line: u32, state: ProofState| {
+            let mut f = finding(Severity::High, Confidence::Confirmed, "CWE-78", "a.py", line, state);
+            f.source = f.sink.clone();
+            f.settle(dir.path().to_str());
+            f
+        };
+        let mut set = FindingSet::new();
+        set.add(at(1, ProofState::Refuted));
+        set.add(at(2, ProofState::Proven));
         assert_eq!(set.findings.len(), 1);
-        // The higher-ranked one (Critical+Confirmed) should have won.
-        assert_eq!(set.findings[0].id, "B");
+        let f = &set.findings[0];
+        assert_eq!((f.sink.line, f.proof.state), (Some(2), ProofState::Proven));
+        assert_eq!((f.other_sinks[0].line, f.other_sinks[0].state), (Some(1), ProofState::Refuted));
+        assert!(set.render_markdown().contains("`a.py`:1 (refuted"), "{}", set.render_markdown());
     }
 
     #[test]
-    fn dedupe_preserves_different_sink_files() {
+    fn evidence_records_about_one_binary_stay_apart() {
+        let record = |id: &str| {
+            let mut f = proven("bin/app", 1);
+            f.source = Location { file: "bin/app".into(), line: None, tag: None };
+            f.sink = f.source.clone();
+            f.proof = Proof::without_witness(ProofKind::Evidence, ProofState::Proven, id, "found", None);
+            f.settle(None);
+            f
+        };
         let mut set = FindingSet::new();
-        set.add(sample_finding("A", Severity::High, Confidence::Confirmed, "cli", "sink-a.rs", Some(10)));
-        set.add(sample_finding("B", Severity::High, Confidence::Confirmed, "cli", "sink-b.rs", Some(10)));
-        set.dedupe();
+        set.add(record("nx-missing"));
+        set.add(record("pie-missing"));
+        set.add(record("nx-missing"));
         assert_eq!(set.findings.len(), 2);
     }
 
-    #[test]
-    fn dedupe_preserves_different_source_tags() {
-        let mut set = FindingSet::new();
-        set.add(sample_finding("A", Severity::High, Confidence::Confirmed, "cli", "sink.rs", Some(10)));
-        set.add(sample_finding("B", Severity::High, Confidence::Confirmed, "framework-input", "sink.rs", Some(10)));
-        set.dedupe();
-        assert_eq!(set.findings.len(), 2);
-    }
-
-    // -----------------------------------------------------------------------
-    // Rank ordering
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn rank_orders_critical_before_high() {
-        let mut set = FindingSet::new();
-        set.findings.push(sample_finding("L", Severity::High, Confidence::Confirmed, "t1", "s.rs", Some(1)));
-        set.findings.push(sample_finding("H", Severity::Critical, Confidence::Confirmed, "t2", "s.rs", Some(2)));
-        set.rank();
-        assert_eq!(set.findings[0].id, "H");
-        assert_eq!(set.findings[1].id, "L");
+    fn refutation() -> Review {
+        Review {
+            verdict: Verdict::Refuted,
+            ground: Some(crate::agent::record::RefutationGround::DeadCode),
+            reason: "nothing calls it".into(),
+            citations: vec![],
+        }
     }
 
     #[test]
-    fn rank_orders_confirmed_before_plausible_within_same_severity() {
+    fn a_refuted_finding_is_not_asserted_and_reporting_it_again_changes_nothing() {
+        let mut first = proven("a.rs", 5);
+        first.apply_review(refutation());
+        assert_eq!((first.asserted, first.confidence.clone()), (false, Confidence::Low));
+
+        for order in [true, false] {
+            let mut set = FindingSet::new();
+            let (a, b) = (first.clone(), proven("a.rs", 5));
+            if order {
+                set.add(a);
+                set.add(b);
+            } else {
+                set.add(b);
+                set.add(a);
+            }
+            let kept = &set.findings[0];
+            assert_eq!(set.findings.len(), 1);
+            assert!(kept.refuted() && !kept.asserted, "{kept:?}");
+            assert_eq!(kept.confidence, Confidence::Low);
+            assert_eq!(set.hidden_summary(), "1 refuted by review");
+        }
+    }
+
+    #[test]
+    fn a_new_place_opens_a_refuted_finding_again() {
+        let mut first = proven("a.rs", 5);
+        first.apply_review(refutation());
+        let mut second = proven("a.rs", 90);
+        second.fingerprint = first.fingerprint.clone();
         let mut set = FindingSet::new();
-        set.findings.push(sample_finding("P", Severity::High, Confidence::Plausible, "t1", "s.rs", Some(1)));
-        set.findings.push(sample_finding("C", Severity::High, Confidence::Confirmed, "t2", "s.rs", Some(2)));
-        set.rank();
-        assert_eq!(set.findings[0].id, "C");
-        assert_eq!(set.findings[1].id, "P");
+        set.add(first);
+        let kept = set.add(second);
+        assert_eq!(kept.review.as_ref().map(|r| r.verdict), Some(Verdict::NotAssessed));
+        assert!(kept.asserted && !kept.other_sinks.is_empty(), "{kept:?}");
+        assert_eq!(kept.confidence, Confidence::Confirmed);
+    }
+
+    #[test]
+    fn rank_orders_by_severity_then_confidence() {
+        let mut set = FindingSet::new();
+        set.add(finding(Severity::High, Confidence::Plausible, "CWE-22", "a", 1, ProofState::Proven));
+        set.add(finding(Severity::High, Confidence::Confirmed, "CWE-22", "b", 2, ProofState::Proven));
+        set.add(finding(Severity::Critical, Confidence::Low, "CWE-22", "c", 3, ProofState::Proven));
+        let sinks: Vec<_> = set.findings.iter().map(|f| f.sink.file.as_str()).collect();
+        assert_eq!(sinks, ["c", "b", "a"]);
     }
 
     // -----------------------------------------------------------------------
@@ -847,50 +1070,48 @@ mod tests {
     }
 
     #[test]
-    fn finding_id_is_deterministic() {
-        let loc1 = Location { file: "a.rs".into(), line: Some(1), tag: None };
-        let loc2 = Location { file: "b.rs".into(), line: Some(2), tag: None };
-        let id1 = finding_id("test", &loc1, &loc2);
-        let id2 = finding_id("test", &loc1, &loc2);
-        assert_eq!(id1, id2);
-    }
-
-    #[test]
-    fn count_flow_paths_counts_flows_or_rows() {
-        let data1 = serde_json::json!({"flows": [{"id": 1}, {"id": 2}]});
-        assert_eq!(count_flow_paths(&data1), 2);
-        let data2 = serde_json::json!({"rows": [{"id": 1}]});
-        assert_eq!(count_flow_paths(&data2), 1);
-        let data3 = serde_json::json!({"error": "bad"});
-        assert_eq!(count_flow_paths(&data3), 0);
-    }
-
-    #[test]
-    fn count_flow_paths_prefers_total_over_windowed_page() {
-        // The FlowHandler reports the full count in `total` while `flows` is only the
-        // paged window (here capped at limit=5); the accurate proof count is `total`.
-        let data = serde_json::json!({"total": 37, "flows": [{"id":1},{"id":2},{"id":3},{"id":4},{"id":5}]});
-        assert_eq!(count_flow_paths(&data), 37);
-    }
-
-    #[test]
-    fn render_markdown_includes_finding_details() {
+    fn markdown_says_the_state_and_shows_the_witness() {
+        let mut f = proven("exec.rs", 42);
+        let step = |file: &str, line| FlowStep {
+            file: file.into(),
+            line: Some(line),
+            method: "m".into(),
+            code: "run(q)".into(),
+        };
+        f.proof.witness = Some(FlowPath { id: None, steps: vec![step("in.rs", 1), step("exec.rs", 42)] });
         let mut set = FindingSet::new();
-        set.add(sample_finding("F-001", Severity::Critical, Confidence::Confirmed, "cli", "exec.rs", Some(42)));
-        let md = set.render_markdown();
-        assert!(md.contains("F-001"));
-        assert!(md.contains("Critical"));
-        assert!(md.contains("Confirmed"));
-        assert!(md.contains("exec.rs"));
-        assert!(md.contains("✅ verified"));
+        set.add(f);
+        let md = set.render_markdown_filtered(false);
+        assert!(md.contains("**Severity:** High | **Confidence:** Confirmed"));
+        assert!(md.contains("- **Proof:** proven: why"));
+        assert!(md.contains("- **Witness:** in.rs:1 `run(q)` -> exec.rs:42 `run(q)` (2 steps)"));
         assert!(md.contains("Use safe API"));
+        assert!(!md.contains("hidden"));
     }
 
     #[test]
-    fn render_markdown_empty() {
-        let set = FindingSet::new();
-        let md = set.render_markdown();
-        assert!(md.contains("No findings"));
+    fn markdown_hides_and_counts_what_is_not_asserted() {
+        let mut set = FindingSet::new();
+        set.add(proven("shown.rs", 1));
+        set.add(finding(Severity::High, Confidence::Confirmed, "CWE-22", "refuted.rs", 2, ProofState::Refuted));
+        set.add(finding(Severity::High, Confidence::Confirmed, "CWE-22", "other.rs", 3, ProofState::Mismatch));
+        set.add(finding(Severity::High, Confidence::Confirmed, "CWE-22", "unchecked.rs", 4, ProofState::Error));
+
+        let md = set.render_markdown_filtered(false);
+        assert!(md.contains("shown.rs") && md.contains("unchecked.rs"));
+        assert!(md.contains("error (the analyzer failed, nothing is known)"));
+        assert!(!md.contains("refuted.rs") && !md.contains("other.rs"));
+        assert!(md.contains("2 finding(s) not asserted and hidden (1 refuted, 1 mismatch)"));
+
+        let all = set.render_markdown();
+        assert!(all.contains("refuted.rs") && all.contains("(not asserted)"));
+        assert!(all.contains("refuted (no path found)"));
+        assert_eq!(set.render_json()["total"], 4);
+    }
+
+    #[test]
+    fn markdown_without_findings() {
+        assert!(FindingSet::new().render_markdown().contains("No findings"));
     }
 
     // -----------------------------------------------------------------------
@@ -977,7 +1198,7 @@ mod tests {
             elapsed: Duration::from_secs(60),
             turns: 3,
             findings_delta: 2,
-            completed: true,
+            status: StageStatus::Completed,
         });
         profile.push_segment(ProfileSegment {
             label: "sink-hunter".into(),
@@ -985,7 +1206,7 @@ mod tests {
             elapsed: Duration::from_secs(100),
             turns: 5,
             findings_delta: 4,
-            completed: false,
+            status: StageStatus::Truncated,
         });
         assert_eq!(profile.segments.len(), 2);
         assert_eq!(profile.total_tokens(), 4800);
@@ -1012,7 +1233,7 @@ mod tests {
             elapsed: Duration::from_secs(100),
             turns: 3,
             findings_delta: 2,
-            completed: true,
+            status: StageStatus::Completed,
         });
         let report = profile.render_report();
         assert!(report.contains("Run Profile"));
@@ -1039,7 +1260,7 @@ mod tests {
             elapsed: Duration::from_secs(60),
             turns: 3,
             findings_delta: 1,
-            completed: true,
+            status: StageStatus::Completed,
         });
         let json = profile.to_json();
         assert_eq!(json["segments"].as_array().unwrap().len(), 1);
@@ -1062,7 +1283,7 @@ mod tests {
             elapsed: Duration::from_secs(30),
             turns: 2,
             findings_delta: 1,
-            completed: true,
+            status: StageStatus::Completed,
         });
         profile.save(Some(dir.path().to_str().unwrap())).unwrap();
 
@@ -1106,108 +1327,53 @@ mod tests {
         assert_eq!(ledger.total_tokens(), 160);
     }
 
-    // -----------------------------------------------------------------------
-    // render_markdown_filtered
-    // -----------------------------------------------------------------------
-
-    fn make_finding_with(id: &str, severity: Severity, confidence: Confidence, reachable: bool) -> Finding {
-        Finding {
-            id: id.into(),
-            title: format!("Finding {}", id),
-            severity,
-            cwe: None,
-            confidence,
-            source: Location { file: "src/input.rs".into(), line: Some(1), tag: Some("cli".into()) },
-            sink: Location { file: "src/exec.rs".into(), line: Some(10), tag: None },
-            proof: Proof { expr: "sink.reachableByFlows(source)".into(), path_count: 1, verified: reachable },
-            reachable,
-            sanitizers_checked: vec![],
-            grounded_by: None,
-            remediation: None,
-        }
-    }
-
     #[test]
-    fn render_markdown_filtered_hides_unreachable() {
-        let mut set = FindingSet::new();
-        set.findings.push(make_finding_with("F-1", Severity::Critical, Confidence::Confirmed, true));
-        set.findings.push(make_finding_with("F-2", Severity::High, Confidence::Confirmed, false));
-        let md = set.render_markdown_filtered(false);
-        assert!(md.contains("F-1"), "reachable finding must be present");
-        assert!(!md.contains("F-2"), "unreachable finding must be hidden");
-        assert!(md.contains("1 low-confidence/unreachable finding(s) hidden"));
-    }
-
-    #[test]
-    fn render_markdown_filtered_hides_low_confidence() {
-        let mut set = FindingSet::new();
-        set.findings.push(make_finding_with("F-1", Severity::Critical, Confidence::Confirmed, true));
-        set.findings.push(make_finding_with("F-2", Severity::High, Confidence::Low, true));
-        let md = set.render_markdown_filtered(false);
-        assert!(md.contains("F-1"), "confirmed finding must be present");
-        assert!(!md.contains("F-2"), "low-confidence finding must be hidden");
-        assert!(md.contains("1 low-confidence/unreachable finding(s) hidden"));
-    }
-
-    #[test]
-    fn render_markdown_filtered_keeps_all_when_include_low_value() {
-        let mut set = FindingSet::new();
-        set.findings.push(make_finding_with("F-1", Severity::Critical, Confidence::Confirmed, true));
-        set.findings.push(make_finding_with("F-2", Severity::High, Confidence::Low, true));
-        set.findings.push(make_finding_with("F-3", Severity::Medium, Confidence::Plausible, false));
-        let md = set.render_markdown_filtered(true);
-        assert!(md.contains("F-1"));
-        assert!(md.contains("F-2"));
-        assert!(md.contains("F-3"));
-        assert!(!md.contains("hidden"), "no hidden footer when include_low_value is true");
-    }
-
-    #[test]
-    fn render_markdown_filtered_no_footer_when_none_hidden() {
-        let mut set = FindingSet::new();
-        set.findings.push(make_finding_with("F-1", Severity::Critical, Confidence::Confirmed, true));
-        let md = set.render_markdown_filtered(false);
-        assert!(md.contains("F-1"));
-        assert!(!md.contains("hidden"), "no hidden footer when nothing is hidden");
-    }
-
-    #[test]
-    fn render_json_always_includes_all() {
-        let mut set = FindingSet::new();
-        set.findings.push(make_finding_with("F-1", Severity::Critical, Confidence::Confirmed, true));
-        set.findings.push(make_finding_with("F-2", Severity::High, Confidence::Low, false));
-        let json = set.render_json();
-        assert_eq!(json["total"].as_i64().unwrap(), 2);
-    }
-
-    #[test]
-    fn render_markdown_delegates_to_filtered() {
-        // render_markdown() should behave the same as render_markdown_filtered(true).
-        let mut set = FindingSet::new();
-        set.findings.push(make_finding_with("F-1", Severity::High, Confidence::Low, false));
-        let unfiltered = set.render_markdown();
-        let with_true = set.render_markdown_filtered(true);
-        assert_eq!(unfiltered, with_true);
-        assert!(unfiltered.contains("F-1"));
-    }
-
-    // -----------------------------------------------------------------------
-    // FindingSet::load roundtrip
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn findingset_load_roundtrip() {
+    fn findings_survive_a_save_and_load() {
         let dir = tempfile::tempdir().unwrap();
         let mut set = FindingSet::new();
-        set.add(sample_finding("F-1", Severity::Critical, Confidence::Confirmed, "cli", "exec.rs", Some(42)));
-        set.add(sample_finding("F-2", Severity::Medium, Confidence::Plausible, "web", "render.rs", Some(15)));
-        ProcessNote::save_findings(Some(dir.path().to_str().unwrap()), &set).unwrap();
+        set.add(proven("exec.rs", 42));
+        set.add(finding(Severity::Medium, Confidence::Plausible, "CWE-79", "render.rs", 15, ProofState::Mismatch));
+        ProcessNote::save_findings(dir.path().to_str(), &set).unwrap();
 
-        let loaded = FindingSet::load(Some(dir.path().to_str().unwrap()));
-        assert_eq!(loaded.findings.len(), 2);
-        assert_eq!(loaded.findings[0].id, "F-1");
-        assert_eq!(loaded.findings[1].id, "F-2");
+        let loaded = FindingSet::load(dir.path().to_str());
+        assert_eq!(loaded.render_json(), set.render_json());
         assert!(loaded.proof_cache.is_empty());
+    }
+
+    #[test]
+    fn a_1x_verdict_loads_as_not_assessed() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".chen").join("agent-state");
+        std::fs::create_dir_all(&state).unwrap();
+        let old = |title: &str, sink_file: &str, confidence: &str, verified: bool| {
+            serde_json::json!({
+                "id": "F-0123456789abcdef", "title": title, "severity": "High", "cwe": "CWE-89",
+                "confidence": confidence,
+                "source": {"file": "a.py", "line": 1, "tag": null},
+                "sink": {"file": sink_file, "line": 2, "tag": null},
+                "proof": {"expr": "x", "path_count": 1, "verified": verified},
+                "reachable": verified, "sanitizers_checked": [], "grounded_by": null,
+                "remediation": null,
+            })
+        };
+        let records = serde_json::json!([old("verified", "b.py", "Confirmed", true), old("failed", "c.py", "Low", false)]);
+        std::fs::write(state.join("findings.json"), records.to_string()).unwrap();
+
+        let loaded = FindingSet::load(dir.path().to_str());
+        let summary: Vec<_> = loaded
+            .findings
+            .iter()
+            .map(|f| (f.title.as_str(), f.proof.state, f.confidence.clone(), f.asserted))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("verified", ProofState::NotAssessed, Confidence::Plausible, true),
+                ("failed", ProofState::NotAssessed, Confidence::Low, false),
+            ]
+        );
+        assert!(loaded.findings.iter().all(|f| f.fingerprint.starts_with("v1:")));
+        assert_eq!(loaded.findings[0].proof.reference, "x");
     }
 
     #[test]

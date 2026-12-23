@@ -60,8 +60,14 @@ impl Engine {
 
     /// Spawn the engine in `--serve` mode.
     pub fn spawn(command: &Path) -> Result<Self, EngineError> {
-        let mut child = Command::new(command)
-            .arg("--serve")
+        let mut command = Command::new(command);
+        command.arg("--serve");
+        Self::start(command)
+    }
+
+    /// Run `command` as the engine, speaking NDJSON over its stdio.
+    pub fn start(mut command: Command) -> Result<Self, EngineError> {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

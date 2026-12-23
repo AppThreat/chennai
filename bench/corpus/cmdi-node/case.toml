@@ -1,12 +1,9 @@
-# OS Command Injection — Node.js Express
-
-A Node.js Express route that executes a system command using user input without
-sanitization. The `child_process.exec` call is vulnerable to command injection.
-
-Ground truth: one command injection sink at `src/routes/ping.js:12`.
+# OS command injection, Node.js Express: a route passes a query parameter to
+# child_process.exec, which runs it through a shell.
 
 name = "cmdi-node"
 lang = "javascript"
+build = "atom -l javascript --with-data-deps -o app.atom ."
 source = "vendored"
 description = "OS command injection via unsanitized user input in exec()."
 
@@ -15,6 +12,7 @@ id = "GT-001"
 cwe = "CWE-78"
 severity = "High"
 sink_file = "src/routes/ping.js"
-sink_line = 12
+sink_line = 9
+sink_code = "exec(`ping -c 3 ${host}`"
 line_window = 5
 must_be_reachable = true

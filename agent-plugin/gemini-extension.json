@@ -1,0 +1,13 @@
+{
+  "name": "chennai",
+  "version": "2.0.0",
+  "description": "Chennai for coding agents: explore how a program works, hunt for security weaknesses, and have every claim checked by an analyzer before it is reported.",
+  "mcpServers": {
+    "chennai": {
+      "command": "chennai",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

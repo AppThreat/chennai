@@ -1,0 +1,21 @@
+{
+ "scan_id": "fabd9edb-6b04-4f38-b56b-d7aca0689a54",
+ "created": "2026-12-23 07:51:04+0000",
+ "reviews": [
+  {
+   "id": "PROCESS_EXECUTION",
+   "title": "Process execution functions used",
+   "summary": "Can Execute Other Programs",
+   "description": "The binary can spawn and execute other programs or shell commands through NSTask, the POSIX spawn/exec family, or popen/system.",
+   "evidence": [
+    {
+     "pattern": "_system",
+     "function": "/usr/lib/libSystem.B.dylib::_system"
+    }
+   ],
+   "filename": "/src/bin/vuln",
+   "exe_name": "/src/bin/vuln",
+   "review_id": "49838bd8fb1863146c347358578d17b9"
+  }
+ ]
+}

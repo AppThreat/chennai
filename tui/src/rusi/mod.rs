@@ -1,10 +1,12 @@
 pub mod loader;
+pub mod proof;
 pub mod query;
 pub mod runner;
 
 pub use loader::LoadedReport;
 pub use runner::{run_rusi, rusi_report_path};
 
+use crate::agent::proof::{Claim, Proof};
 use crate::shared::backend::Backend;
 use serde_json::{json, Value};
 
@@ -75,6 +77,9 @@ impl Backend for RusiCtx {
     fn system_prompt(&self, summary_text: &str, bom_summary: Option<&str>, bom_components: Option<&str>, console_history: Option<&str>) -> String {
         build_rusi_system_prompt(summary_text, bom_summary, bom_components, console_history)
     }
+    fn prove(&self, claim: Claim<'_>, reference: Option<&str>) -> Proof {
+        proof::prove(&self.report.report, claim, reference)
+    }
     fn clone_box(&self) -> Box<dyn Backend> { Box::new(self.clone()) }
 }
 
@@ -123,7 +128,7 @@ Key components:
 - rusi_summary: Re-fetch the summary of the rusi analysis report.
 - rusi_query: Query indexed analysis data: packages, files, imports, declarations, usages, security_signals, callgraph, dataflow, crypto. Use this to find symbols, functions, API calls, and structural information.
 - rusi_callgraph: Query the call graph (show nodes and edges matching a name pattern).
-- rusi_flows: Query data-flow slices (source to sink paths). Each slice has a source, a sink, categories, and a path.
+- rusi_flows: Query data-flow slices (source to sink paths). Each slice has an id, a source, a sink, categories, and a path. Pass a slice id as proof_ref when you report a finding it shows.
 - rusi_detail: Get detailed information about a specific declaration (function, method, struct) including its signature, location, callers, and callees.
 - rusi_crypto: Query cryptographic evidence (libraries, components, materials, findings).
 - rusi_endpoints: List HTTP API endpoints (axum, actix-web, rocket) with method, path, handler, and framework.
@@ -238,7 +243,7 @@ fn rusi_summary_tool() -> serde_json::Value {
 fn rusi_query_tool() -> serde_json::Value {
     json!({
         "name": "rusi_query",
-        "description": "Primary structured entry point for the rusi (Rust) report — prefer it over ripgrep for finding any indexed entity, since results carry exact file:line, package, and PURL rather than raw text hits. Use it to find packages, files, imports, declarations, usages (calls), security signals, callgraph, dataflow, or crypto evidence. The pattern parameter does a case-insensitive substring match against names, paths, and relevant fields.",
+        "description": "Primary structured entry point for the rusi (Rust) report — prefer it over ripgrep for finding any indexed entity, since results carry exact file:line, package, and PURL rather than raw text hits. Use it to find packages, files, imports, declarations, usages (calls), security signals, callgraph, dataflow (each slice with the id that report_finding takes as proof_ref), or crypto evidence. The pattern parameter does a case-insensitive substring match against names, paths, and relevant fields.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -288,7 +293,7 @@ fn rusi_callgraph_tool() -> serde_json::Value {
 fn rusi_flows_tool() -> serde_json::Value {
     json!({
         "name": "rusi_flows",
-        "description": "THE authoritative tool for reachability/taint questions in the rusi (Rust) report — 'can untrusted input reach X', injection, or whether a sink is exploitable. Each slice is a proven taint path from a source (e.g., env, file, http-request, crypto-material) to a sink (e.g., process-exec, sql-query, network-request). ripgrep CANNOT prove a path reaches a sink; this can. Reach for it whenever the user asks about vulnerabilities or how data moves. Pass an optional pattern to filter by source name, sink name, or rule name.",
+        "description": "THE authoritative tool for reachability/taint questions in the rusi (Rust) report — 'can untrusted input reach X', injection, or whether a sink is exploitable. Each slice is a proven taint path from a source (e.g., env, file, http-request, crypto-material) to a sink (e.g., process-exec, sql-query, network-request). ripgrep CANNOT prove a path reaches a sink; this can. Reach for it whenever the user asks about vulnerabilities or how data moves. Each slice is listed with its id and the file:line of both ends; give that id as proof_ref to report_finding, with those locations as source and sink. A flow into another function ends at the call. Pass an optional pattern to filter by slice id, source name, sink name, or rule name.",
         "input_schema": {
             "type": "object",
             "properties": {

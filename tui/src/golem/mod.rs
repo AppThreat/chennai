@@ -8,6 +8,7 @@
 //! trait, tool definitions, and the system prompt.
 
 pub mod loader;
+pub mod proof;
 pub mod query;
 pub mod runner;
 
@@ -15,6 +16,7 @@ pub mod runner;
 pub use loader::LoadedReport;
 pub use runner::{golem_report_path, run_golem};
 
+use crate::agent::proof::{Claim, Proof};
 use crate::shared::backend::Backend;
 use crate::shared::make_tool;
 use serde_json::{json, Value};
@@ -93,6 +95,10 @@ impl Backend for GolemCtx {
     fn system_prompt(&self, summary_text: &str, bom_summary: Option<&str>, bom_components: Option<&str>, console_history: Option<&str>) -> String {
         build_golem_system_prompt(summary_text, bom_summary, bom_components, console_history)
     }
+    fn prove(&self, claim: Claim<'_>, reference: Option<&str>) -> Proof {
+        proof::prove(&self.report.report, claim, reference)
+    }
+
     fn clone_box(&self) -> Box<dyn Backend> { Box::new(self.clone()) }
 }
 
@@ -141,7 +147,7 @@ Key components:
 - golem_summary: Re-fetch the summary of the golem analysis report.
 - golem_query: Query indexed analysis data: packages, files, imports, declarations, usages, security_signals, callgraph, dataflow, crypto, flows, sources, sinks, endpoints.
 - golem_callgraph: Query the call graph (show nodes and edges matching a name pattern).
-- golem_flows: Query data-flow evidence: per-function taint summaries (which parameters reach which sink categories) plus flagged source/sink nodes.
+- golem_flows: Query data-flow evidence: taint slices (source to sink paths, each with an id), or else per-function taint summaries and flagged source/sink nodes. Pass a slice id as proof_ref when you report a finding it shows.
 - golem_detail: Get detailed information about a specific declaration (function, method, struct) including its signature, location, callers, and callees.
 - golem_crypto: Query cryptographic evidence (libraries, materials, findings).
 - golem_sources: List distinct source categories with counts (e.g., parameter, env, file, http-request).
@@ -251,7 +257,7 @@ fn golem_summary_tool() -> serde_json::Value {
 fn golem_query_tool() -> serde_json::Value {
     make_tool(
         "golem_query",
-        "Primary structured entry point for the golem (Go) report — prefer it over ripgrep for finding any indexed entity, since results carry exact file:line, package, and PURL rather than raw text hits. Use it to find packages, files, imports, declarations, usages (calls), security signals, callgraph, dataflow, crypto, flows (ranked slices), sources, or sinks.",
+        "Primary structured entry point for the golem (Go) report — prefer it over ripgrep for finding any indexed entity, since results carry exact file:line, package, and PURL rather than raw text hits. Use it to find packages, files, imports, declarations, usages (calls), security signals, callgraph, dataflow, crypto, flows (ranked slices), sources, or sinks. Data-flow slices are listed with the id that report_finding takes as proof_ref.",
         json!({
             "type": "object",
             "properties": {
@@ -301,7 +307,7 @@ fn golem_callgraph_tool() -> serde_json::Value {
 fn golem_flows_tool() -> serde_json::Value {
     make_tool(
         "golem_flows",
-        "THE authoritative tool for reachability/taint questions in the golem (Go) report — 'can untrusted input reach X', injection, or whether a sink is exploitable. Returns per-function taint summaries (which parameters reach which sink categories, with confidence) plus flagged source/sink nodes, ranked by confidence. ripgrep CANNOT prove a path reaches a sink; this can. Reach for it whenever the user asks about vulnerabilities or how data moves. Pass an optional pattern to filter.",
+        "THE authoritative tool for reachability/taint questions in the golem (Go) report — 'can untrusted input reach X', injection, or whether a sink is exploitable. Returns taint slices (source to sink paths) ranked by severity, or, when the report has none, per-function taint summaries and flagged source/sink nodes. Each slice is listed with its id and the file:line of both ends; give that id as proof_ref to report_finding, with those locations as source and sink. ripgrep CANNOT prove a path reaches a sink; this can. Reach for it whenever the user asks about vulnerabilities or how data moves. Pass an optional pattern to filter.",
         json!({
             "type": "object",
             "properties": {

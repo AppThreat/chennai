@@ -4,7 +4,9 @@
 //! implementation handles its own wire format and SSE streaming, emitting [`AgentEvent`]s through
 //! an [`EventSink`] for real-time TUI rendering while building the full [`TurnResult`] internally.
 
+use super::record::StageStatus;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 
 // ---------------------------------------------------------------------------
@@ -178,6 +180,8 @@ pub struct TurnRequest<'a> {
     /// (`low` | `medium` | `high` | `xhigh` | `max`). Ignored by providers that
     /// don't support it. Empty string means "don't send the field".
     pub effort: &'a str,
+    /// A model to use instead of the provider's, for a role that has one of its own.
+    pub model: Option<&'a str>,
     /// Cooperative cancellation flag. Providers check this between streamed SSE
     /// chunks and abort the in-flight HTTP read (dropping the connection) when it
     /// flips to `true`, so the UI's `Esc`/cancel is responsive even mid-turn.
@@ -189,9 +193,62 @@ pub struct TurnRequest<'a> {
 pub struct TurnResult {
     pub content: Vec<ContentBlock>,
     pub stop_reason: String,
-    #[allow(dead_code)]
+    /// The size of the prompt, cached parts included, and of the reply.
     pub usage: Option<(u32, u32)>,
 }
+
+// ---------------------------------------------------------------------------
+// Stop reasons
+// ---------------------------------------------------------------------------
+
+/// What a turn's stop reason asks of the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnOutcome {
+    /// The model asked for tool calls and they may run.
+    RunTools,
+    /// The conversation stops here. Tool calls of this turn do not run.
+    Stop(StageStatus),
+}
+
+/// The one place where stop reasons of both APIs are read. A reason that is not listed here is a
+/// failure, so that a new or unexpected one never reads as a finished answer.
+pub fn turn_outcome(stop_reason: &str) -> TurnOutcome {
+    match stop_reason {
+        "tool_use" | "tool_calls" => TurnOutcome::RunTools,
+        "end_turn" | "stop" => TurnOutcome::Stop(StageStatus::Completed),
+        "refusal" | "content_filter" => TurnOutcome::Stop(StageStatus::Refused),
+        "max_tokens" | "length" | "model_context_window_exceeded" => {
+            TurnOutcome::Stop(StageStatus::Truncated)
+        }
+        _ => TurnOutcome::Stop(StageStatus::Failed),
+    }
+}
+
+/// The stop reason of a stream that ended before the API said why the turn stopped.
+pub const INCOMPLETE_STREAM: &str = "incomplete_stream";
+
+// ---------------------------------------------------------------------------
+// Model settings
+// ---------------------------------------------------------------------------
+
+/// What the user chose about models, carried by the provider to the agent loops.
+#[derive(Debug, Clone, Default)]
+pub struct ModelSettings {
+    pub model: String,
+    /// From `--role-model`.
+    pub role_models: BTreeMap<String, String>,
+    /// From `--role-effort`.
+    pub role_efforts: BTreeMap<String, String>,
+    /// The `compaction_tokens` key of the config file.
+    pub compaction_tokens: Option<usize>,
+}
+
+static NO_SETTINGS: ModelSettings = ModelSettings {
+    model: String::new(),
+    role_models: BTreeMap::new(),
+    role_efforts: BTreeMap::new(),
+    compaction_tokens: None,
+};
 
 // ---------------------------------------------------------------------------
 // Event sink trait
@@ -219,6 +276,10 @@ impl EventSink for ChannelSink {
 pub trait LlmProvider {
     /// Send a turn request and stream events to `sink`. Returns the accumulated turn result.
     fn stream_turn(&self, req: &TurnRequest, sink: &mut dyn EventSink) -> Result<TurnResult, ProviderError>;
+
+    fn settings(&self) -> &ModelSettings {
+        &NO_SETTINGS
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -253,4 +314,33 @@ pub fn interruptible_sleep(dur: std::time::Duration, cancel: &AtomicBool) -> boo
         slept += step;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_stop_reason_has_an_outcome() {
+        use StageStatus::*;
+        for reason in ["tool_use", "tool_calls"] {
+            assert_eq!(turn_outcome(reason), TurnOutcome::RunTools, "{reason}");
+        }
+        for (reason, status) in [
+            ("end_turn", Completed),
+            ("stop", Completed),
+            ("refusal", Refused),
+            ("content_filter", Refused),
+            ("max_tokens", Truncated),
+            ("length", Truncated),
+            ("model_context_window_exceeded", Truncated),
+            ("pause_turn", Failed),
+            ("schema_enforcement_failed", Failed),
+            ("stop_sequence", Failed),
+            (INCOMPLETE_STREAM, Failed),
+            ("", Failed),
+        ] {
+            assert_eq!(turn_outcome(reason), TurnOutcome::Stop(status), "{reason}");
+        }
+    }
 }

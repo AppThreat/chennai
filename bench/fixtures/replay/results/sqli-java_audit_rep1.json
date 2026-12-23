@@ -1,0 +1,152 @@
+{
+  "case": "sqli-java",
+  "mode": "audit",
+  "rep": 1,
+  "wall_secs": 45.0,
+  "chennai_output": {
+    "schema": "chennai.audit.v2",
+    "tool": {
+      "name": "chennai",
+      "version": "0.0.0-synthetic"
+    },
+    "mode": "audit",
+    "path": "synthetic",
+    "pipeline": [
+      "synthetic"
+    ],
+    "analyzers": [
+      {
+        "name": "atom",
+        "version": "0.0.0-synthetic",
+        "roots": []
+      }
+    ],
+    "findings": [
+      {
+        "id": "F-0000000000000008",
+        "fingerprint": "v1:00000000000000000000000000000008",
+        "title": "Synthetic finding 8",
+        "severity": "High",
+        "confidence": "Confirmed",
+        "asserted": true,
+        "cwe": "CWE-89",
+        "source": {
+          "file": "db/QueryExecutor.java",
+          "line": 16,
+          "tag": null
+        },
+        "sink": {
+          "file": "db/QueryExecutor.java",
+          "line": 20,
+          "tag": null
+        },
+        "other_sinks": [],
+        "proof": {
+          "kind": "dataflow",
+          "state": "proven",
+          "reference": "synthetic",
+          "reason": "Written by hand to test the scorer.",
+          "path_count": 1,
+          "witness": {
+            "id": null,
+            "steps": [
+              {
+                "file": "db/QueryExecutor.java",
+                "line": 16,
+                "method": "synthetic",
+                "code": "source"
+              },
+              {
+                "file": "db/QueryExecutor.java",
+                "line": 20,
+                "method": "synthetic",
+                "code": "sink"
+              }
+            ]
+          },
+          "analyzer": {
+            "name": "atom",
+            "version": "0.0.0-synthetic",
+            "roots": []
+          }
+        },
+        "sanitizers_checked": [],
+        "grounded_by": null,
+        "remediation": null
+      },
+      {
+        "id": "F-0000000000000009",
+        "fingerprint": "v1:00000000000000000000000000000009",
+        "title": "Synthetic finding 9",
+        "severity": "High",
+        "confidence": "Low",
+        "asserted": false,
+        "cwe": "CWE-89",
+        "source": {
+          "file": "src/db/QueryExecutor.java",
+          "line": 25,
+          "tag": null
+        },
+        "sink": {
+          "file": "src/db/QueryExecutor.java",
+          "line": 25,
+          "tag": null
+        },
+        "other_sinks": [],
+        "proof": {
+          "kind": "dataflow",
+          "state": "mismatch",
+          "reference": "synthetic",
+          "reason": "Written by hand to test the scorer.",
+          "path_count": 1,
+          "witness": null,
+          "analyzer": {
+            "name": "atom",
+            "version": "0.0.0-synthetic",
+            "roots": []
+          }
+        },
+        "sanitizers_checked": [],
+        "grounded_by": null,
+        "remediation": null
+      }
+    ],
+    "totals": {
+      "findings": 2,
+      "asserted": 1,
+      "confirmed": 1,
+      "by_state": {
+        "proven": 1,
+        "refuted": 0,
+        "mismatch": 1,
+        "error": 0,
+        "not_assessed": 0
+      }
+    },
+    "stages": [],
+    "profile": {
+      "segments": [
+        {
+          "label": "synthetic",
+          "tokens": {
+            "input": 2500,
+            "output": 250,
+            "cache_read": 1000,
+            "total": 3750
+          },
+          "turns": 7,
+          "findings_delta": 2,
+          "elapsed_secs": 45.0,
+          "completed": true
+        }
+      ],
+      "totals": {
+        "tokens": 3750,
+        "turns": 7,
+        "findings": 2,
+        "elapsed_secs": 45.0
+      },
+      "budget_warnings": []
+    }
+  }
+}

@@ -1,0 +1,281 @@
+{
+ "tool": {
+  "name": "golem",
+  "version": "4.6.0",
+  "description": "Go Library Evidence Mapper: semantic Go source evidence and call graph analyzer"
+ },
+ "rootModules": [
+  {
+   "path": "example.com/demo",
+   "dir": "/src/go",
+   "main": true
+  }
+ ],
+ "apiEndpoints": [
+  {
+   "kind": "http-listener",
+   "framework": "net/http",
+   "path": ":8080",
+   "handler": "nil"
+  },
+  {
+   "kind": "http-route",
+   "framework": "net/http",
+   "path": "/echo",
+   "handler": "echo"
+  },
+  {
+   "kind": "http-route",
+   "framework": "net/http",
+   "path": "/run",
+   "handler": "handler"
+  }
+ ],
+ "dataFlow": {
+  "engine": "seam",
+  "mode": "all",
+  "stats": {
+   "sourceCount": 2,
+   "sinkCount": 2,
+   "sliceCount": 2,
+   "nodeCount": 9,
+   "edgeCount": 7,
+   "summaryCount": 0,
+   "functionCount": 271,
+   "instructionCount": 0,
+   "elapsedMillis": 240,
+   "uniqueFlowCount": 2,
+   "maxPathLength": 5,
+   "averagePathLength": 3.5
+  },
+  "nodes": [
+   {
+    "id": "seam-node|call|example.com/demo.echo|(*net/http.Request).FormValue|FormValue||/src/go/main.go:12:35",
+    "kind": "call",
+    "name": "FormValue",
+    "symbol": "(*net/http.Request).FormValue",
+    "function": "example.com/demo.echo",
+    "position": {
+     "filename": "/src/go/main.go",
+     "offset": 250,
+     "line": 12,
+     "column": 35
+    }
+   },
+   {
+    "id": "seam-node|call|example.com/demo.handler|(*net/url.URL).Query|Query||/src/go/main.go:6:21",
+    "kind": "call",
+    "name": "Query",
+    "symbol": "(*net/url.URL).Query",
+    "function": "example.com/demo.handler",
+    "position": {
+     "filename": "/src/go/main.go",
+     "offset": 108,
+     "line": 6,
+     "column": 21
+    }
+   },
+   {
+    "id": "seam-node|call|example.com/demo.handler|(net/url.Values).Get|Get||/src/go/main.go:6:27",
+    "kind": "call",
+    "name": "Get",
+    "symbol": "(net/url.Values).Get",
+    "function": "example.com/demo.handler",
+    "position": {
+     "filename": "/src/go/main.go",
+     "offset": 114,
+     "line": 6,
+     "column": 27
+    }
+   },
+   {
+    "id": "seam-node|call|example.com/demo.handler|example.com/demo.execute|execute||/src/go/main.go:8:9",
+    "kind": "call",
+    "name": "execute",
+    "symbol": "example.com/demo.execute",
+    "function": "example.com/demo.handler",
+    "position": {
+     "filename": "/src/go/main.go",
+     "offset": 154,
+     "line": 8,
+     "column": 9
+    }
+   },
+   {
+    "id": "seam-node|call|example.com/demo.handler|example.com/demo.prepare|prepare||/src/go/main.go:7:17",
+    "kind": "call",
+    "name": "prepare",
+    "symbol": "example.com/demo.prepare",
+    "function": "example.com/demo.handler",
+    "position": {
+     "filename": "/src/go/main.go",
+     "offset": 139,
+     "line": 7,
+     "column": 17
+    }
+   },
+   {
+    "id": "seam-node|sink|example.com/demo.echo|net/http.Write|Write||/src/go/main.go:12:16|http-response",
+    "kind": "sink",
+    "name": "Write",
+    "symbol": "net/http.Write",
+    "function": "example.com/demo.echo",
+    "position": {
+     "filename": "/src/go/main.go",
+     "offset": 231,
+     "line": 12,
+     "column": 16
+    },
+    "sink": true,
+    "category": "http-response"
+   },
+   {
+    "id": "seam-node|sink|example.com/demo.execute|os/exec.Command|Command||/src/go/run.go:17:21|command-execution",
+    "kind": "sink",
+    "name": "Command",
+    "symbol": "os/exec.Command",
+    "function": "example.com/demo.execute",
+    "position": {
+     "filename": "/src/go/run.go",
+     "offset": 198,
+     "line": 17,
+     "column": 21
+    },
+    "sink": true,
+    "category": "command-execution"
+   },
+   {
+    "id": "seam-source|example.com/demo.echo|go.http-request.source|/src/go/main.go:12:35",
+    "kind": "source",
+    "name": "FormValue",
+    "symbol": "net/http.(*Request).FormValue",
+    "function": "example.com/demo.echo",
+    "position": {
+     "filename": "/src/go/main.go",
+     "offset": 250,
+     "line": 12,
+     "column": 35
+    },
+    "source": true,
+    "category": "http-input"
+   },
+   {
+    "id": "seam-source|example.com/demo.handler|go.http-url-query.source|/src/go/main.go:6:21",
+    "kind": "source",
+    "name": "Query",
+    "symbol": "net/url.(*URL).Query",
+    "function": "example.com/demo.handler",
+    "position": {
+     "filename": "/src/go/main.go",
+     "offset": 108,
+     "line": 6,
+     "column": 21
+    },
+    "source": true,
+    "category": "http-input"
+   }
+  ],
+  "slices": [
+   {
+    "id": "seam-slice|sha256:6ae05f82679481ffebaa74c523d6f18d79dd98b0eb598b68e61a1526322ac7c7",
+    "sourceId": "seam-source|example.com/demo.handler|go.http-url-query.source|/src/go/main.go:6:21",
+    "sinkId": "seam-node|sink|example.com/demo.execute|os/exec.Command|Command||/src/go/run.go:17:21|command-execution",
+    "flowKey": "df-flow|http-input|command-execution|example.com/demo.handler|example.com/demo.execute|os/exec.Command|0|user-input|",
+    "nodeIds": [
+     "seam-source|example.com/demo.handler|go.http-url-query.source|/src/go/main.go:6:21",
+     "seam-node|call|example.com/demo.handler|(*net/url.URL).Query|Query||/src/go/main.go:6:21",
+     "seam-node|call|example.com/demo.handler|(net/url.Values).Get|Get||/src/go/main.go:6:27",
+     "seam-node|call|example.com/demo.handler|example.com/demo.prepare|prepare||/src/go/main.go:7:17",
+     "seam-node|call|example.com/demo.handler|example.com/demo.execute|execute||/src/go/main.go:8:9",
+     "seam-node|sink|example.com/demo.execute|os/exec.Command|Command||/src/go/run.go:17:21|command-execution"
+    ],
+    "edgeKinds": [
+     "call",
+     "call-return",
+     "sink"
+    ],
+    "pathLength": 5,
+    "sourceCategory": "http-input",
+    "sinkCategory": "command-execution",
+    "sourceName": "Query",
+    "sourceSymbol": "net/url.(*URL).Query",
+    "sourceFunction": "example.com/demo.handler",
+    "sourcePackagePath": "example.com/demo",
+    "sourcePurl": "pkg:golang/example.com/demo",
+    "sinkName": "Command",
+    "sinkSymbol": "os/exec.Command",
+    "sinkFunction": "example.com/demo.execute",
+    "sinkPackagePath": "example.com/demo",
+    "sinkPurl": "pkg:golang/example.com/demo",
+    "purls": [
+     "pkg:golang/example.com/demo"
+    ],
+    "sinkArgumentIndex": 0,
+    "taintKinds": [
+     "user-input"
+    ],
+    "crossesDependency": true,
+    "dependencyHops": 2,
+    "reachableFromRoots": true,
+    "ruleId": "GOLEM-SEAM-COMMAND-INJECTION",
+    "ruleName": "User input reaches command execution",
+    "severity": "critical",
+    "riskScore": 95,
+    "sourceScope": "runtime",
+    "sinkScope": "runtime",
+    "sourceCriticality": "high",
+    "sinkCriticality": "critical",
+    "confidence": "high",
+    "description": "http-input reaches os/exec.Command"
+   },
+   {
+    "id": "seam-slice|sha256:d99211ac10ed8063912ec3eebd170ddbec1a791b24e7c3378427a56a4d555f3c",
+    "sourceId": "seam-source|example.com/demo.echo|go.http-request.source|/src/go/main.go:12:35",
+    "sinkId": "seam-node|sink|example.com/demo.echo|net/http.Write|Write||/src/go/main.go:12:16|http-response",
+    "flowKey": "df-flow|http-input|http-response|example.com/demo.echo|example.com/demo.echo|net/http.Write|0|user-input|",
+    "nodeIds": [
+     "seam-source|example.com/demo.echo|go.http-request.source|/src/go/main.go:12:35",
+     "seam-node|call|example.com/demo.echo|(*net/http.Request).FormValue|FormValue||/src/go/main.go:12:35",
+     "seam-node|sink|example.com/demo.echo|net/http.Write|Write||/src/go/main.go:12:16|http-response"
+    ],
+    "edgeKinds": [
+     "call-return",
+     "sink"
+    ],
+    "pathLength": 2,
+    "sourceCategory": "http-input",
+    "sinkCategory": "http-response",
+    "sourceName": "FormValue",
+    "sourceSymbol": "net/http.(*Request).FormValue",
+    "sourceFunction": "example.com/demo.echo",
+    "sourcePackagePath": "example.com/demo",
+    "sourcePurl": "pkg:golang/example.com/demo",
+    "sinkName": "Write",
+    "sinkSymbol": "net/http.Write",
+    "sinkFunction": "example.com/demo.echo",
+    "sinkPackagePath": "example.com/demo",
+    "sinkPurl": "pkg:golang/example.com/demo",
+    "purls": [
+     "pkg:golang/example.com/demo"
+    ],
+    "sinkArgumentIndex": 0,
+    "taintKinds": [
+     "user-input"
+    ],
+    "crossesDependency": true,
+    "dependencyHops": 1,
+    "reachableFromRoots": true,
+    "ruleId": "GOLEM-DATAFLOW-REFLECTED-OUTPUT",
+    "ruleName": "User input reaches response/output",
+    "severity": "medium",
+    "riskScore": 55,
+    "sourceScope": "runtime",
+    "sinkScope": "runtime",
+    "sourceCriticality": "high",
+    "sinkCriticality": "medium",
+    "confidence": "high",
+    "description": "http-input reaches net/http.Write"
+   }
+  ]
+ }
+}

@@ -1,8 +1,9 @@
+use crate::shared::backend::backend_command;
 use serde_json::Value;
 
 /// Logs custom tool calls to timestamped JSON files under
 /// `<source_root>/.chen/chennai-debug-logs/`. The structured-analysis tools
-/// (`atom_`, `bom_`, `rusi_`, `golem_`, `dosai_`, `blint_`, `project_memory`)
+/// (`atom_`, `bom_`, `rusi_`, `golem_`, `kosi_`, `dosai_`, `blint_`, `project_memory`)
 /// are recorded, as are the fallback `ripgrep` / `read_file` / `git_*` tools —
 /// capturing the latter is what lets us audit whether the model is reaching for
 /// text search instead of the structured tools when debugging tool selection.
@@ -48,10 +49,7 @@ impl DebugLogger {
         name.starts_with("atom_")
             || name == "bom_query"
             || name == "project_memory"
-            || name.starts_with("rusi_")
-            || name.starts_with("golem_")
-            || name.starts_with("dosai_")
-            || name.starts_with("blint_")
+            || backend_command(name).is_some()
             // Fallback text/file/git tools: tracked so a debug session shows the FULL tool mix
             // (structured-analysis vs. text-search), which is essential for auditing tool selection.
             || name == "ripgrep"

@@ -1,7 +1,10 @@
 package io.appthreat.chennai.engine
 
 import io.appthreat.chennai.engine.handlers.FlowHandler
+import io.appthreat.dataflowengineoss.language.Path
 import io.circe.parser
+import io.shiftleft.codepropertygraph.generated.EdgeTypes
+import io.shiftleft.semanticcpg.language.*
 import io.shiftleft.semanticcpg.testing.MockCpg
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
@@ -55,6 +58,24 @@ class FlowHandlerTests extends AnyWordSpec with Matchers:
 
     "reject a query with neither expr, preset, nor a source/sink pair" in:
       run("""{"source":"atom.tag.name(\"x\")"}""") shouldBe a[Left[?, ?]]
+
+  "FlowHandler.toFlowSet" should:
+    "keep flows that differ only in their file" in:
+      val twins = MockCpg()
+          .withMetaData("JAVA", List("base"))
+          .withFile("a.java").withFile("b.java")
+          .withMethod("run", external = false, fileName = "a.java")
+          .withMethod("run", external = false, fileName = "b.java")
+          .withCustom { (diff, cpg) =>
+              cpg.method.l.zip(cpg.file.name("a.java", "b.java").l).foreach((m, f) =>
+                  diff.addEdge(m, f, EdgeTypes.SOURCE_FILE)
+              )
+          }
+          .cpg
+      val paths = twins.method.l.map(m => Path(List(m, m)))
+      paths.size shouldBe 2
+      val flows = FlowHandler.toFlowSet("t", paths ++ paths, 0, 10, purlOnly = false)
+      flows.hcursor.get[Int]("total").toOption shouldBe Some(2)
 
   "FlowHandler.needsRepl" should:
     def needsRepl(json: String) = FlowHandler.needsRepl(parser.parse(json).toOption.get.hcursor)

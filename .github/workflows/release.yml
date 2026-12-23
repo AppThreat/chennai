@@ -66,7 +66,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Run Rust tests
-        run: (cd tui && cargo test)
+        run: (cd tui && cargo test) && (cd bench && cargo test)
+      - name: Check the coding-agent plugin
+        run: |
+          python3 ci/agent_plugin.py --check --chennai tui/target/debug/chennai
+          npm install --no-save --no-fund --prefix "$RUNNER_TEMP/claude" @anthropic-ai/claude-code@2.1.355
+          "$RUNNER_TEMP/claude/node_modules/.bin/claude" plugin validate --strict ./agent-plugin
+          "$RUNNER_TEMP/claude/node_modules/.bin/claude" plugin validate --strict .
+        env:
+          DISABLE_AUTOUPDATER: '1'
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
       - name: Build engine native image + TUI
         run: |
           wget -q https://github.com/upx/upx/releases/download/v5.0.1/upx-5.0.1-amd64_linux.tar.xz
@@ -403,7 +412,16 @@ jobs:
         shell: pwsh
         run: |
           cd engine
-          sbt --server -batch testFull
+          # On Windows the forked test JVM can exit before it has reported all suites
+          # (https://github.com/sbt/sbt/issues/10215). Only that error is retried.
+          $crash = 'Forked test process exited with code 0 before the test run completed'
+          foreach ($attempt in 1..3) {
+            sbt --server -batch testFull | Tee-Object -FilePath sbt-test.log
+            $code = $LASTEXITCODE
+            if ($code -eq 0 -or -not (Select-String -Path sbt-test.log -SimpleMatch $crash -Quiet)) { break }
+            Write-Host "::warning::sbt lost the forked test process in attempt $attempt"
+          }
+          exit $code
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Run Rust tests
@@ -415,14 +433,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Invoke-WebRequest -Uri https://github.com/upx/upx/releases/download/v5.0.1/upx-5.0.1-win64.zip -UseBasicParsing -OutFile upx-5.0.1-win64.zip
-          Expand-Archive -Path upx-5.0.1-win64.zip -DestinationPath . -Force
+          $PSNativeCommandUseErrorActionPreference = $true
           cd engine
           sbt --server -batch stage
           sbt --server "GraalVMNativeImage / packageBin"
           cd ..
           Move-Item engine/target/graalvm-native-image/chennai-engine.exe chennai-engine-win-amd64.exe -ErrorAction Stop
-          .\upx-5.0.1-win64\upx.exe -9 --lzma chennai-engine-win-amd64.exe
+          # Not packed with UPX: a packed native image exits with code 193 on Windows.
           .\chennai-engine-win-amd64.exe --help
           cd tui
           cargo build --release

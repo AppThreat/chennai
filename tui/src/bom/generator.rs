@@ -36,7 +36,51 @@ pub fn has_existing_bom(dir: &Path) -> bool {
 
 /// Detect the programming language for a given source directory.
 /// Returns a short identifier suitable for BOM naming (e.g. "js", "py", "java").
+///
+/// Maven and Gradle build both Java and Kotlin, so a project they build is Kotlin when most of its
+/// source files are.
 pub fn detect_language(source_dir: &Path) -> Option<String> {
+    let language = language_from_markers(source_dir);
+    if matches!(language.as_deref(), None | Some("java")) && is_mostly_kotlin(source_dir) {
+        return Some("kotlin".to_string());
+    }
+    language
+}
+
+/// Directories that hold dependencies, build output or version control data.
+const SKIPPED_DIRS: [&str; 9] =
+    [".git", "node_modules", "vendor", "target", "bin", "obj", ".chen", "dist", "build"];
+
+/// Whether `dir` has more Kotlin than Java source files, leaving out tests.
+fn is_mostly_kotlin(dir: &Path) -> bool {
+    /// Enough to tell the two apart, and a bound on the time a huge tree takes.
+    const MAX_ENTRIES: usize = 50_000;
+    let (mut kotlin, mut java, mut seen) = (0, 0, 0);
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > MAX_ENTRIES {
+                return kotlin > java;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // `file_type` does not follow links, so a link to a parent cannot loop.
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                let tests = name == "tests" || name.to_lowercase().ends_with("test");
+                if !tests && !SKIPPED_DIRS.contains(&name.as_str()) {
+                    pending.push(entry.path());
+                }
+            } else if name.ends_with(".kt") {
+                kotlin += 1;
+            } else if name.ends_with(".java") {
+                java += 1;
+            }
+        }
+    }
+    kotlin > java
+}
+
+fn language_from_markers(source_dir: &Path) -> Option<String> {
     let markers = [
         ("package.json", "js"),
         ("yarn.lock", "js"),
@@ -48,6 +92,8 @@ pub fn detect_language(source_dir: &Path) -> Option<String> {
         ("pom.xml", "java"),
         ("build.gradle", "java"),
         ("build.gradle.kts", "java"),
+        ("settings.gradle", "java"),
+        ("settings.gradle.kts", "java"),
         ("gradle.lockfile", "java"),
         ("Cargo.toml", "rust"),
         ("Cargo.lock", "rust"),
@@ -98,6 +144,7 @@ pub fn detect_language(source_dir: &Path) -> Option<String> {
     for (report, lang) in [
         ("golem-report.json", "go"),
         ("rusi-report.json", "rust"),
+        ("kosi-report.json", "kotlin"),
         ("dosai-dataflows.json", "dotnet"),
     ] {
         if source_dir.join(report).is_file() {
@@ -125,10 +172,7 @@ fn find_nested_language_marker(dir: &Path, max_depth: usize) -> Option<String> {
         if path.is_dir() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if matches!(
-                name.as_ref(),
-                ".git" | "node_modules" | "vendor" | "target" | "bin" | "obj" | ".chen" | "dist"
-            ) {
+            if SKIPPED_DIRS.contains(&name.as_ref()) {
                 continue;
             }
             subdirs.push(path);
@@ -197,7 +241,8 @@ pub fn generate_bom(
     language: Option<&str>,
 ) -> Result<PathBuf, String> {
     let filename = bom_filename(language, lifecycle);
-    let output_path = output_dir.join(&filename);
+    let output_path = std::path::absolute(output_dir.join(&filename)).map_err(|e| e.to_string())?;
+    let source_dir = &std::path::absolute(source_dir).map_err(|e| e.to_string())?;
 
     // Ensure output directory exists
     std::fs::create_dir_all(output_dir)
@@ -211,10 +256,17 @@ pub fn generate_bom(
     cmd.arg("--output")
         .arg(output_path.to_str().unwrap_or("bom.json"));
 
+    // The tools cdxgen starts leave files in their working directory.
+    cmd.current_dir(output_dir);
+
     // Add lifecycle if supported
     if let Some(lifecycle_val) = lifecycle_option(lifecycle) {
         cmd.arg("--lifecycle").arg(lifecycle_val);
     }
+
+    // The project is not trusted, so its package manager is not started. The cryptography pass
+    // gives the crypto role something to check.
+    cmd.args(["--no-install-deps", "--include-crypto"]);
 
     cmd.arg(source_dir.to_str().unwrap_or("."))
         .stdout(std::process::Stdio::null())
@@ -232,6 +284,22 @@ pub fn generate_bom(
     }
 
     Ok(output_path)
+}
+
+/// List the AI models, services and agent files of a project. cdxgen looks for them only when asked.
+pub fn generate_ai_bom(source_dir: &Path, output: &Path) -> Result<(), String> {
+    let output = &std::path::absolute(output).map_err(|e| e.to_string())?;
+    let source_dir = std::path::absolute(source_dir).map_err(|e| e.to_string())?;
+    let status = std::process::Command::new(find_cdxgen()?)
+        .current_dir(output.parent().unwrap_or(Path::new("/")))
+        .args(["-t", "ai", "--no-install-deps", "--output"])
+        .arg(output)
+        .arg(source_dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|e| format!("failed to execute cdxgen: {e}"))?;
+    if status.success() && output.is_file() { Ok(()) } else { Err("cdxgen wrote no AI BOM".into()) }
 }
 
 fn lifecycle_option(lifecycle: &str) -> Option<&'static str> {
@@ -438,6 +506,30 @@ mod tests {
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::write(nested.join("go.mod"), "module example.com/api").unwrap();
         assert_eq!(detect_language(dir.path()).as_deref(), Some("go"));
+    }
+
+    #[test]
+    fn test_detect_language_kotlin() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |file: &str| {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        };
+        let detected = || detect_language(dir.path());
+        write("settings.gradle.kts");
+        write("app/src/main/java/A.java");
+        write("app/src/test/kotlin/ATest.kt");
+        write("app/src/test/kotlin/BTest.kt");
+        write("app/build/generated/G.kt");
+        write("app/build/generated/H.kt");
+        assert_eq!(detected().as_deref(), Some("java"));
+        write("app/src/main/kotlin/A.kt");
+        assert_eq!(detected().as_deref(), Some("java"));
+        write("app/src/main/kotlin/B.kt");
+        assert_eq!(detected().as_deref(), Some("kotlin"));
+        write("package.json");
+        assert_eq!(detected().as_deref(), Some("js"));
     }
 
     #[test]

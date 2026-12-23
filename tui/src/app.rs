@@ -8,7 +8,7 @@ use crate::commands;
 use crate::engine::Engine;
 use crate::model::{Flow, FlowSet, NodeDetail, ResultTable, StarterQuestion, Summary};
 use crate::repl::Repl;
-use crate::shared::backend::Backend;
+use crate::shared::backend::{BACKEND_NAMES, Backend};
 
 use serde_json::Value;
 
@@ -45,7 +45,7 @@ pub enum InitPhase {
 
 /// Map a raw tool name to a user-facing label shown in the transcript and footer.
 /// Non-custom shell tools (ripgrep, read_file, git_*) are collapsed to `"reading code"`.
-/// Custom analysis tools (atom_*, bom_*, rusi_*, golem_*, dosai_*, blint_*) keep their name.
+/// Custom analysis tools (atom_*, bom_*, rusi_*, golem_*, kosi_*, dosai_*, blint_*) keep their name.
 pub fn tool_label(name: &str) -> &str {
     match name {
         "ripgrep" | "read_file" | "git_diff" | "git_log" | "git_show" => "reading code",
@@ -326,7 +326,7 @@ pub struct App {
     pub bom_store: Option<BomStore>,
     pub bom_generated: bool,
 
-    // Loaded analysis backend (rusi/golem/dosai/blint).
+    // Loaded analysis backend (rusi/golem/kosi/dosai/blint).
     pub backend: Option<Box<dyn Backend>>,
 
     // Non-atom mode flag (rust/go/dotnet/binary). Hides the summary panel,
@@ -829,7 +829,7 @@ impl App {
         // Custom tool invocation: `:tool_name key=value …` runs one of the agent's tools
         // directly (no LLM in the loop) and shows the result in the scrollback. This exposes
         // the same toolset the AI uses — atom_* traversal helpers (atom_reaches, atom_callgraph,
-        // …) and the loaded backend's tools (blint_*, rusi_*, golem_*, dosai_*), plus bom_query
+        // …) and the loaded backend's tools (blint_*, rusi_*, golem_*, kosi_*, dosai_*), plus bom_query
         // and project_memory. `:bom` and `:memory` are handled above and keep their own behaviour.
         if let Some(rest) = t.strip_prefix(':') {
             let (name, arg_str) = rest
@@ -857,9 +857,11 @@ impl App {
                 engine: self.engine.as_ref(),
                 backend: self.backend.as_deref(),
                 source_root: self.source_root.as_deref(),
+                reports_dir: self.deferred_reports_dir.as_deref().map(std::path::Path::new),
                 debug_logger: None,
                 findings: None,
                 process_note: None,
+                run: None,
             };
             let res = crate::agent::dispatch_tool(&env, "repl", name, &input);
             self.status = if res.is_error { format!(":{name} failed") } else { format!(":{name}") };
@@ -1591,6 +1593,26 @@ impl App {
                     questions.push(StarterQuestion {
                         label: "Explore call graph".into(),
                         command: "Show me the call graph and function entry points in this project.".into(),
+                    });
+                }
+                "kosi" => {
+                    questions.push(StarterQuestion {
+                        label: format!("Summarize this {lang} project"),
+                        command: "Provide a high-level summary of this Kotlin project — its main modules, packages, and architecture.".into(),
+                    });
+                    questions.push(StarterQuestion {
+                        label: "Show data flows".into(),
+                        command: "Trace the data flows through this Kotlin project and highlight injection paths.".into(),
+                    });
+                    if let Some(n) = bom_note {
+                        questions.push(StarterQuestion {
+                            label: format!("Explore {n} dependencies"),
+                            command: format!("Explore the {n} dependencies in this project. Are there any vulnerable components?"),
+                        });
+                    }
+                    questions.push(StarterQuestion {
+                        label: "Explore the API".into(),
+                        command: "Which HTTP endpoints does this project expose, and which of them reach a dangerous sink?".into(),
                     });
                 }
                 "dosai" => {
@@ -2352,7 +2374,7 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
             s.push_str("  :atom_controlflow name=foo   Control-flow of a method\n");
             s.push_str("  :atom_algorithms             Detected algorithms / crypto\n");
             s.push_str("  :atom_query kind=tags        Run a structured atom query\n");
-            s.push_str("  :blint_… / :rusi_… / :golem_… / :dosai_…   Backend tools, when a backend is loaded\n");
+            s.push_str("  :blint_… / :rusi_… / :golem_… / :kosi_… / :dosai_…   Backend tools, when a backend is loaded\n");
         }
     }
     s.push_str("  :bom_query query=log4j       Search the SBOM components\n");
@@ -2499,15 +2521,11 @@ fn looks_like_dsl_or_command(t: &str) -> bool {
     false
 }
 
-/// Map atom_* tool names to backend-specific equivalents (rusi/golem/dosai/blint).
+/// Map atom_* tool names to backend-specific equivalents (rusi/golem/kosi/dosai/blint).
 /// The `backend` parameter determines which prefix to use.
 pub fn map_atom_to_backend_tool(tool: &str, backend: &str) -> String {
-    let prefix = match backend {
-        "golem" => "golem",
-        "dosai" => "dosai",
-        "blint" => "blint",
-        _ => "rusi", // default to rusi for backward compatibility
-    };
+    // Without a known backend the names are those of rusi, for backward compatibility.
+    let prefix = if BACKEND_NAMES.contains(&backend) { backend } else { "rusi" };
     match tool {
         "atom_summary" => format!("{prefix}_summary"),
         "atom_query" => format!("{prefix}_query"),

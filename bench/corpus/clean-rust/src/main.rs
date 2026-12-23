@@ -1,6 +1,5 @@
 use std::io::{self, Write};
 
-/// A simple greeting utility. No security-sensitive operations.
 fn main() {
     print!("Enter your name: ");
     io::stdout().flush().unwrap();
@@ -12,8 +11,7 @@ fn main() {
     println!("Hello, {}!", name);
 }
 
-/// Add two numbers safely using checked arithmetic.
-fn safe_add(a: u32, b: u32) -> Option<u32> {
+fn add(a: u32, b: u32) -> Option<u32> {
     a.checked_add(b)
 }
 
@@ -22,8 +20,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_safe_add() {
-        assert_eq!(safe_add(1, 2), Some(3));
-        assert_eq!(safe_add(u32::MAX, 1), None);
+    fn adds_within_range() {
+        assert_eq!(add(1, 2), Some(3));
+        assert_eq!(add(u32::MAX, 1), None);
     }
 }

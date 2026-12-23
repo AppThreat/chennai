@@ -1,0 +1,8 @@
+# xss-python with the query left to Jinja2 auto-escaping.
+
+name = "xss-python-fixed"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "xss-python"
+description = "Repaired reflected XSS. Expected: 0 findings."

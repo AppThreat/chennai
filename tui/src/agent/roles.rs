@@ -22,8 +22,15 @@ const BUILTIN_ROLE_NAMES: &[&str] = &[
     "taint-prover",
     "auth-boundary",
     "supply-chain",
+    "crypto",
+    "services-ai",
+    "host",
     "reporter",
 ];
+
+/// Roles that a file of the analyzed project cannot replace, since they check what the rest of a
+/// run says about that project.
+const LOCKED_ROLES: &[&str] = &["refuter"];
 
 // ---------------------------------------------------------------------------
 // Name validation
@@ -126,7 +133,7 @@ fn discover_roles_impl(base: &Path, user_dir: Option<&Path>) -> BTreeMap<String,
 
     // Project-local overrides (highest precedence).
     let project_dir = project_roles_dir(base);
-    for name in list_md_stems(&project_dir) {
+    for name in list_md_stems(&project_dir).into_iter().filter(|n| !LOCKED_ROLES.contains(&n.as_str())) {
         roles.insert(name, RoleSource::ProjectLocal);
     }
 
@@ -165,8 +172,10 @@ fn resolve_role_impl(base: &Path, name: &str, user_dir: Option<&Path>) -> Option
 
     // 1. Project-local.
     let project_dir = project_roles_dir(base);
-    if let Some(role) = read_role_file(&project_dir, name) {
-        return Some(role);
+    if !LOCKED_ROLES.contains(&name)
+        && let Some(role) = read_role_file(&project_dir, name)
+    {
+        return Some(SlashCommand { from_project: true, ..role });
     }
 
     // 2. User-global.
@@ -294,25 +303,6 @@ pub fn load_manifest(base: &Path) -> OrchestrateManifest {
 }
 
 // ---------------------------------------------------------------------------
-// Token budget ceiling
-// ---------------------------------------------------------------------------
-
-/// Hard ceiling for the global token budget. No configuration source (CLI, env,
-/// or project manifest) can raise the effective budget above this value.
-/// The manifest may only *lower* it.
-pub const TOKEN_BUDGET_CEILING: u64 = 256_000;
-
-/// Clamp a token budget value to the hard ceiling, returning the effective value
-/// and a flag indicating whether clamping occurred.
-pub fn clamp_token_budget(requested: u64) -> (u64, bool) {
-    if requested > TOKEN_BUDGET_CEILING {
-        (TOKEN_BUDGET_CEILING, true)
-    } else {
-        (requested, false)
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -360,7 +350,7 @@ mod tests {
     fn discover_roles_builtin_only_when_no_dirs() {
         let tmp = tempfile::tempdir().unwrap();
         let roles = discover_roles(tmp.path());
-        assert_eq!(roles.len(), 6);
+        assert_eq!(roles.len(), BUILTIN_ROLE_NAMES.len());
         assert_eq!(roles.get("recon"), Some(&RoleSource::Builtin));
         assert_eq!(roles.get("sink-hunter"), Some(&RoleSource::Builtin));
         assert_eq!(roles.get("taint-prover"), Some(&RoleSource::Builtin));
@@ -441,7 +431,7 @@ mod tests {
         assert!(!roles.contains_key("UPPER-CASE"));
         assert!(!roles.contains_key("has space"));
         // Built-ins still present — no new names added.
-        assert_eq!(roles.len(), 6);
+        assert_eq!(roles.len(), BUILTIN_ROLE_NAMES.len());
     }
 
     #[test]
@@ -558,36 +548,6 @@ mod tests {
         let subset: Vec<String> = vec!["nonexistent-role".to_string()];
         let section = build_roles_section(tmp.path(), Some(&subset));
         assert_eq!(section, "No roles available.");
-    }
-
-    // -----------------------------------------------------------------------
-    // Token budget ceiling
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn clamp_token_budget_within_ceiling() {
-        let (val, clamped) = clamp_token_budget(100_000);
-        assert_eq!(val, 100_000);
-        assert!(!clamped);
-    }
-
-    #[test]
-    fn clamp_token_budget_at_ceiling() {
-        let (val, clamped) = clamp_token_budget(TOKEN_BUDGET_CEILING);
-        assert_eq!(val, TOKEN_BUDGET_CEILING);
-        assert!(!clamped);
-    }
-
-    #[test]
-    fn clamp_token_budget_exceeds_ceiling() {
-        let (val, clamped) = clamp_token_budget(1_500_000);
-        assert_eq!(val, TOKEN_BUDGET_CEILING);
-        assert!(clamped);
-    }
-
-    #[test]
-    fn token_budget_ceiling_is_256k() {
-        assert_eq!(TOKEN_BUDGET_CEILING, 256_000);
     }
 
     // -----------------------------------------------------------------------

@@ -13,6 +13,7 @@
 //! make this distinction clear to the model.
 
 pub mod loader;
+pub mod proof;
 pub mod query;
 pub mod runner;
 
@@ -20,6 +21,7 @@ pub use loader::BlintReports;
 #[allow(unused_imports)]
 pub use runner::find_blint;
 
+use crate::agent::proof::{Claim, Proof};
 use crate::shared::backend::Backend;
 use crate::shared::make_tool;
 use serde_json::{json, Value};
@@ -131,6 +133,9 @@ impl Backend for BlintCtx {
     fn system_prompt(&self, summary_text: &str, bom_summary: Option<&str>, bom_components: Option<&str>, console_history: Option<&str>) -> String {
         build_blint_system_prompt(summary_text, bom_summary, bom_components, console_history)
     }
+    fn prove(&self, claim: Claim<'_>, reference: Option<&str>) -> Proof {
+        proof::prove(&self.reports, claim, reference)
+    }
     fn clone_box(&self) -> Box<dyn Backend> { Box::new(self.clone()) }
 }
 
@@ -226,6 +231,7 @@ Blint performs **static analysis** of compiled binaries. Its outputs show:
 5. For Android APKs, cross-reference AndroidManifest permissions with detected behaviours.
 6. For iOS IPAs, check the privacy manifest against collected data types.
 7. For each finding give: the specific symbol, file/offset, the evidence, and a confidence grounded in the tool.
+8. When you report a finding, pass the record it rests on as proof_ref (`finding:<id>`, `review:<id>` or `function:<id>`, printed as `ref:` by blint_findings, blint_capabilities and blint_disassembly, optionally followed by `@` and a file or symbol) and put that file or symbol in the sink's file.
 
 {response_style}
 
@@ -260,7 +266,7 @@ fn blint_summary_tool() -> serde_json::Value {
 fn blint_capabilities_tool() -> serde_json::Value {
     make_tool(
         "blint_capabilities",
-        "START HERE for 'what can this binary do' / 'is it dangerous' questions. Returns capability evidence from the blint review: each capability (e.g., Command Execution, Network Access, Crypto) lists the evidence symbols that triggered it. This is the binary-analysis equivalent of finding dangerous calls — it grounds claims about behaviour in actual imported/used symbols rather than guesses. For raw symbol lookups use blint_symbols; for hardening posture use blint_findings.",
+        "START HERE for 'what can this binary do' / 'is it dangerous' questions. Returns capability evidence from the blint review: each capability (e.g., Command Execution, Network Access, Crypto) lists the evidence symbols that triggered it and the `ref:` that report_finding takes as proof_ref. This is the binary-analysis equivalent of finding dangerous calls — it grounds claims about behaviour in actual imported/used symbols rather than guesses. For raw symbol lookups use blint_symbols; for hardening posture use blint_findings.",
         json!({
             "type": "object",
             "properties": {
@@ -282,7 +288,7 @@ fn blint_capabilities_tool() -> serde_json::Value {
 fn blint_findings_tool() -> serde_json::Value {
     make_tool(
         "blint_findings",
-        "Use this for binary hardening-posture questions ('is it hardened', 'what protections are missing'). Reports issues like missing PIE, NX, RELRO, stack canary, or CFG with severity ratings. Distinct from blint_capabilities (what the binary can do) — findings are about how well it was compiled/protected.",
+        "Use this for binary hardening-posture questions ('is it hardened', 'what protections are missing'). Reports issues like missing PIE, NX, RELRO, stack canary, or CFG with severity ratings, each with the file it is in and the `ref:` that report_finding takes as proof_ref. Distinct from blint_capabilities (what the binary can do) — findings are about how well it was compiled/protected.",
         json!({
             "type": "object",
             "properties": {
@@ -416,7 +422,7 @@ fn blint_callgraph_tool() -> serde_json::Value {
 fn blint_disassembly_tool() -> serde_json::Value {
     make_tool(
         "blint_disassembly",
-        "Query blint's disassembled functions (requires --disassemble; for APKs this is Dalvik bytecode, for binaries/IPAs it is native machine code via the nyxstone disassembler). For each matching function returns its instruction count, function-type classification (e.g. PLT_Thunk, Has_Syscalls, Has_Indirect_Calls), behaviour flags (indirect-call, syscall, crypto, gpu, loop, pac), and its resolved direct callees. Use this for instruction-level / behavioural questions about specific functions ('does this function make crypto or syscalls', 'which functions have indirect calls or loops', 'what does function X call') — it grounds claims in decoded mnemonics rather than symbol names alone. Pass a pattern to filter by function name; results are ordered most-instructions-first.",
+        "Query blint's disassembled functions (requires --disassemble; for APKs this is Dalvik bytecode, for binaries/IPAs it is native machine code via the nyxstone disassembler). For each matching function returns its instruction count, function-type classification (e.g. PLT_Thunk, Has_Syscalls, Has_Indirect_Calls), behaviour flags (indirect-call, syscall, crypto, gpu, loop, pac), and its resolved direct callees, plus the `ref:` that report_finding takes as proof_ref. Use this for instruction-level / behavioural questions about specific functions ('does this function make crypto or syscalls', 'which functions have indirect calls or loops', 'what does function X call') — it grounds claims in decoded mnemonics rather than symbol names alone. Pass a pattern to filter by function name; results are ordered most-instructions-first.",
         json!({
             "type": "object",
             "properties": {

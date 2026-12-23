@@ -1,0 +1,206 @@
+//! The project a session works on, and the limits on what may be opened.
+
+use super::Options;
+use crate::agent::provider::{EventSink, LlmProvider, ProviderError, TurnRequest, TurnResult};
+use crate::agent::record::RunRecord;
+use crate::agent::AgentCtx;
+use crate::analysis::{self, BackendCtx};
+use crate::engine::Engine;
+use crate::evidence::{self, Evidence};
+use crate::model::{OpenInfo, Summary};
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// The run context of the standalone agent, with nothing behind its model.
+pub struct Project {
+    pub ctx: AgentCtx,
+    pub path: PathBuf,
+}
+
+/// The client has the model. Nothing here asks one.
+struct NoModel;
+
+impl LlmProvider for NoModel {
+    fn stream_turn(&self, _: &TurnRequest, _: &mut dyn EventSink) -> Result<TurnResult, ProviderError> {
+        Err(ProviderError::Config("the MCP server has no model".into()))
+    }
+}
+
+impl Project {
+    pub fn open(options: &Options, input: &Value) -> Result<(Project, String), String> {
+        let text = |key: &str| input[key].as_str().filter(|s| !s.is_empty());
+        let path = allowed(options, Path::new(text("path").unwrap_or(".")))?;
+        let is_bom = path.is_file() && evidence::is_bom(&path);
+        let given_source = text("source").map(|s| allowed(options, Path::new(s))).transpose()?;
+        let source = match given_source {
+            Some(source) if source.is_dir() => source,
+            Some(source) => return Err(format!("{} is not a directory", source.display())),
+            None if path.is_file() => path.parent().unwrap_or(Path::new("/")).to_path_buf(),
+            None => path.clone(),
+        };
+        let reports_dir = source.join(".chen").join("chennai-reports");
+        for dir in [&source, &reports_dir] {
+            check_links(options, dir)?;
+        }
+
+        let mut notes = Vec::new();
+        let (mut engine, mut backend) = (None, None);
+        if !is_bom {
+            match analysis::language_without_atom(&path, &source) {
+                Some(language) => {
+                    backend = open_report(options, &language, &path, &source, &reports_dir, &mut notes)
+                }
+                None => engine = open_atom(options, &path, &source, &mut notes)?,
+            }
+        }
+        if options.analysis && !is_bom {
+            let root = source.to_string_lossy();
+            if let Err(e) = crate::gather_evidence(Some(&root), &reports_dir, &[]) {
+                notes.push(format!("BOM records were not made: {e}"));
+            }
+        }
+        let given = if is_bom { vec![path.clone()] } else { Vec::new() };
+        // The records of a saved BOM are about something else than the directory it is in.
+        let (project_dir, records_dir) =
+            if is_bom { (None, None) } else { (Some(source.as_path()), Some(reports_dir.as_path())) };
+        let run = RunRecord {
+            evidence: Some(Arc::new(Evidence::load(project_dir, records_dir, &given))),
+            ..Default::default()
+        };
+        let ctx = AgentCtx {
+            provider: Box::new(NoModel),
+            engine,
+            backend,
+            source_root: (!is_bom || text("source").is_some()).then(|| source.to_string_lossy().into_owned()),
+            reports_dir: Some(reports_dir),
+            system_prompt: String::new(),
+            max_tokens: 0,
+            no_thinking: true,
+            effort: String::new(),
+            allowed_tools: None,
+            orchestrate: false,
+            cancel: Default::default(),
+            debug_logger: None,
+            findings: Default::default(),
+            token_ledger: Default::default(),
+            process_note: Default::default(),
+            run_profile: Arc::new(Mutex::new(crate::agent::finding::RunProfile::new())),
+            run: Arc::new(Mutex::new(run)),
+            max_subagents: 0,
+            turn_budget: 0,
+            token_budget: 0,
+        };
+        let project = Project { ctx, path };
+        let text = project.describe(&notes);
+        Ok((project, text))
+    }
+
+    fn describe(&self, notes: &[String]) -> String {
+        let mut lines = vec![format!("Opened {}.", self.path.display())];
+        let analyzer = match (&self.ctx.engine, &self.ctx.backend) {
+            (Some(_), _) => "atom".to_string(),
+            (None, Some(backend)) => backend.backend_name().to_string(),
+            (None, None) => "none, so no data flow can be proven here".to_string(),
+        };
+        lines.push(format!("Analyzer: {analyzer}."));
+        lines.push(format!("Kinds for query: {}.", super::tools::query_kinds(self).join(", ")));
+        let evidence = self.ctx.tool_env().evidence();
+        for source in evidence.sources().iter().filter(|s| s.assessed) {
+            let kind = source.kind.name();
+            lines.push(format!("BOM records: {} {kind}, {} of them leads.", source.records, source.leads));
+        }
+        lines.extend(evidence.gaps());
+        lines.extend(notes.iter().cloned());
+        lines.join("\n")
+    }
+}
+
+/// `path` without symlinks, when it is below an allowed directory.
+fn allowed(options: &Options, path: &Path) -> Result<PathBuf, String> {
+    let real = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
+    if options.allowed.iter().any(|dir| real.starts_with(dir)) {
+        return Ok(real);
+    }
+    let dirs: Vec<String> = options.allowed.iter().map(|d| d.display().to_string()).collect();
+    Err(format!(
+        "{} is outside the directories this server may read ({}). The person who starts it can add \
+         one with --allow-dir.",
+        path.display(),
+        dirs.join(", ")
+    ))
+}
+
+/// Refuse a directory whose reports are links to somewhere else.
+fn check_links(options: &Options, dir: &Path) -> Result<(), String> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    allowed(options, dir)?;
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let read_here = path.extension().is_some_and(|e| e == "json" || e == "atom");
+        if read_here && path.is_symlink() {
+            allowed(options, &path)?;
+        }
+    }
+    Ok(())
+}
+
+fn open_report(
+    options: &Options,
+    language: &str,
+    path: &Path,
+    source: &Path,
+    reports_dir: &Path,
+    notes: &mut Vec<String>,
+) -> Option<BackendCtx> {
+    let target = if path.is_file() { path } else { source };
+    let loaded = if options.analysis {
+        analysis::load_or_run(language, target, reports_dir)
+    } else {
+        analysis::load_existing(language, target, reports_dir).ok_or_else(|| {
+            format!("there is no analysis of this {language} project yet. {HOW_TO_ANALYZE}")
+        })
+    };
+    loaded.map_err(|e| notes.push(format!("Not analyzed: {e}"))).ok()
+}
+
+const HOW_TO_ANALYZE: &str = "The person who starts the server can allow it to make one with \
+--allow-analysis, or run `chennai analyze` on the project once";
+
+fn open_atom(
+    options: &Options,
+    path: &Path,
+    source: &Path,
+    notes: &mut Vec<String>,
+) -> Result<Option<Arc<Mutex<Engine>>>, String> {
+    let is_atom = path.extension().is_some_and(|e| e == "atom");
+    let found = if path.is_file() { is_atom.then(|| path.to_path_buf()) } else { analysis::atom_in(path) };
+    let atom = match found {
+        Some(atom) => atom,
+        None if options.analysis && path.is_dir() => {
+            let language = crate::bom::atom_gen::detect_language(source).unwrap_or("all");
+            match crate::bom::generate_atom(source, &crate::bom::atom_output_path(source), language) {
+                Ok(atom) => atom,
+                Err(e) => {
+                    notes.push(format!("Not analyzed: {e}"));
+                    return Ok(None);
+                }
+            }
+        }
+        None => {
+            notes.push(format!("Not analyzed: there is no .atom file here. {HOW_TO_ANALYZE}."));
+            return Ok(None);
+        }
+    };
+    let command = Engine::resolve_command(options.engine.as_deref())
+        .ok_or("the engine was not found; install chennai with its engine, or set CHENNAI_ENGINE")?;
+    let mut engine = Engine::spawn(&command).map_err(|e| e.to_string())?;
+    let args = json!({"path": atom, "sourceRoot": source});
+    engine.request::<OpenInfo>("open", args).map_err(|e| e.to_string())?;
+    let summary: Summary = engine.request("summary", json!({})).map_err(|e| e.to_string())?;
+    notes.push(format!("Language of the atom: {}.", summary.language));
+    Ok(Some(Arc::new(Mutex::new(engine))))
+}

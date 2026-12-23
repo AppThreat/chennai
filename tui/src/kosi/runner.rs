@@ -1,0 +1,85 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+pub const KOSI_REPORT_FILENAME: &str = "kosi-report.json";
+
+/// Locate kosi: the `KOSI_CMD` environment variable, which may name the binary or the portable
+/// jar, or else `kosi` on `PATH`.
+pub fn find_kosi() -> Result<PathBuf, String> {
+    let from_env = std::env::var_os("KOSI_CMD").map(PathBuf::from).filter(|p| p.is_file());
+    from_env.or_else(|| on_path("kosi")).ok_or_else(|| {
+        "kosi CLI not found. Set KOSI_CMD or install cdxgen-plugins-bin, which bundles kosi."
+            .to_string()
+    })
+}
+
+fn on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|dir| dir.join(name)).find(|p| p.is_file())
+}
+
+/// The command that starts kosi. A jar needs a Java runtime.
+fn command(kosi: &Path) -> Command {
+    if kosi.extension().is_none_or(|e| e != "jar") {
+        return Command::new(kosi);
+    }
+    let java = std::env::var_os("JAVA_HOME")
+        .map(|home| {
+            PathBuf::from(home).join("bin").join(format!("java{}", std::env::consts::EXE_SUFFIX))
+        })
+        .filter(|java| java.is_file())
+        .unwrap_or_else(|| "java".into());
+    let mut command = Command::new(java);
+    command.arg("-jar").arg(kosi);
+    command
+}
+
+/// Analyze `source_dir` and write the report into `out_dir`.
+///
+/// Only the `resolved` backend builds a call graph and data-flow slices. `--endpoint-sources`
+/// makes the parameters of HTTP handlers sources of untrusted input. The call graph holds only what
+/// its roots reach, and a library or a web service has no `main`, so every function is a root.
+pub fn run_kosi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
+    let kosi = find_kosi()?;
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("failed to create output dir {}: {e}", out_dir.display()))?;
+    let out_path = out_dir.join(KOSI_REPORT_FILENAME);
+
+    let status = command(&kosi)
+        .arg("analyze")
+        .arg("--dir")
+        .arg(source_dir)
+        .args(["--backend", "resolved", "--dataflow", "security", "--callgraph", "auto"])
+        .args(["--roots", "all", "--endpoint-sources"])
+        .arg("--out")
+        .arg(&out_path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .status()
+        .map_err(|e| format!("failed to execute kosi: {e}"))?;
+
+    if !status.success() {
+        return Err(format!("kosi exited with {status}"));
+    }
+    if !out_path.is_file() {
+        return Err(format!("kosi completed but did not create {}", out_path.display()));
+    }
+    Ok(out_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_jar_is_started_with_java() {
+        let args = |c: &Command| c.get_args().map(|a| a.to_owned()).collect::<Vec<_>>();
+        let native = command(Path::new("/opt/kosi"));
+        assert_eq!(native.get_program(), "/opt/kosi");
+        assert!(args(&native).is_empty());
+        let jar = command(Path::new("/opt/kosi-portable.jar"));
+        let java = Path::new(jar.get_program()).file_stem().unwrap();
+        assert_eq!(java, "java");
+        assert_eq!(args(&jar), ["-jar", "/opt/kosi-portable.jar"]);
+    }
+}
