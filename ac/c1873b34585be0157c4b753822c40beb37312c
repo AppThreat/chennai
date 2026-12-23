@@ -1,0 +1,29 @@
+bench/README.md
+  s_99149a04ea4a5d::t_1c3d1d44509a7e 162-165,180-181
+bench/fixtures/replay/expected/rollup.json
+  s_99149a04ea4a5d::t_8ce9a44a352707 21,154,177,200,223,260,276,292,315,331
+bench/fixtures/replay/expected/rollup.md
+  s_99149a04ea4a5d::t_28ccc2e71fcb5b 3-5
+bench/src/output.rs
+  s_99149a04ea4a5d::t_ba654518549ac2 60-62,83-96,136-138,164,182,199,260-280
+bench/src/report.rs
+  s_99149a04ea4a5d::t_747561801bb1c0 75-76,90,197,199,205,215-216,338,608
+bench/src/scoring.rs
+  s_99149a04ea4a5d::t_47aeedb8baf8f0 6-12,17,53-55,76,96,122,124,126,128,152-158,163-168,172,174-177,182-195,202-206,211-216,272,276-279,441-497,509-512
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "acc1873b34585be0157c4b753822c40beb37312c",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
