@@ -855,7 +855,10 @@ Fields:\n\
 fn report_finding_tool() -> Value {
     json!({
         "name": "report_finding",
-        "description": "Record a security finding and have it checked. Give the title, severity, confidence, \
+        "description": "Record a security finding and have it checked. A finding is something an attacker gains from: \
+untrusted input that reaches a call which is safe as written, such as a query with bound parameters or \
+a fixed program with an argument list, is not one. Record a weakness once, at the place where it does \
+harm. Give the title, severity, confidence, \
 CWE, source and sink, and what proves them: `proof_expr`, a chen data-flow expression, when an atom \
 is open (the expression you would give atom_reaches or atom_flows), or `proof_ref`, the slice or \
 evidence id another analyzer reported. The result is one of: proven (a path starts at your source \

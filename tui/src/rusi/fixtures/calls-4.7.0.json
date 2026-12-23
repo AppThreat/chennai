@@ -1,0 +1,3649 @@
+{
+ "tool": {
+  "name": "rusi",
+  "version": "4.7.0",
+  "description": "Rust source analysis inspector"
+ },
+ "modules": [
+  {
+   "name": "rj",
+   "version": "0.1.0",
+   "manifest_path": "demo",
+   "workspace_member": true
+  }
+ ],
+ "api_endpoints": [],
+ "diagnostics": [],
+ "data_flow": {
+  "mode": "security",
+  "patterns": {
+   "sources": [
+    {
+     "target": "source",
+     "pattern": "env::args",
+     "category": "cli",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "env::args_os",
+     "category": "cli",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "std::env::args",
+     "category": "cli",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "std::env::args_os",
+     "category": "cli",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "std::io::stdin",
+     "category": "cli",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "stdin",
+     "category": "cli",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "env::var",
+     "category": "env",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "env::vars",
+     "category": "env",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "env::vars_os",
+     "category": "env",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "std::env::var",
+     "category": "env",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "std::env::var_os",
+     "category": "env",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "std::env::vars",
+     "category": "env",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "std::env::vars_os",
+     "category": "env",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "File::open",
+     "category": "file",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "fs::read",
+     "category": "file",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "fs::read_to_string",
+     "category": "file",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "read_to_end",
+     "category": "file",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "read_to_string",
+     "category": "file",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "std::fs::File::open",
+     "category": "file",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "std::fs::read",
+     "category": "file",
+     "relevant_arguments": []
+    },
+    {
+     "target": "source",
+     "pattern": "std::fs::read_to_string",
+     "category": "file",
+     "relevant_arguments": []
+    }
+   ],
+   "sinks": [
+    {
+     "target": "sink",
+     "pattern": "fs::remove_dir",
+     "category": "filesystem-delete",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fs::remove_dir_all",
+     "category": "filesystem-delete",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fs::remove_file",
+     "category": "filesystem-delete",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::remove_dir",
+     "category": "filesystem-delete",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::remove_dir_all",
+     "category": "filesystem-delete",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::remove_file",
+     "category": "filesystem-delete",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "open",
+     "category": "filesystem-open",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "OpenOptions"
+    },
+    {
+     "target": "sink",
+     "pattern": "fs::set_permissions",
+     "category": "filesystem-permission",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::set_permissions",
+     "category": "filesystem-permission",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "File::open",
+     "category": "filesystem-read",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fs::read",
+     "category": "filesystem-read",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fs::read_dir",
+     "category": "filesystem-read",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fs::read_to_string",
+     "category": "filesystem-read",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::File::open",
+     "category": "filesystem-read",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::read",
+     "category": "filesystem-read",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::read_dir",
+     "category": "filesystem-read",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::read_to_string",
+     "category": "filesystem-read",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "File::create",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fs::copy",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fs::create_dir",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fs::create_dir_all",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fs::hard_link",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fs::rename",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fs::write",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::File::create",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::copy",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::create_dir",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::create_dir_all",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::hard_link",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::rename",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::fs::write",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::os::unix::fs::symlink",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "unix::fs::symlink",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "write!#io",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+     ],
+     "receiver_type": "File"
+    },
+    {
+     "target": "sink",
+     "pattern": "write!#io",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+     ],
+     "receiver_type": "BufWriter"
+    },
+    {
+     "target": "sink",
+     "pattern": "write!#io",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+     ],
+     "receiver_type": "LineWriter"
+    },
+    {
+     "target": "sink",
+     "pattern": "write_all",
+     "category": "filesystem-write",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "File"
+    },
+    {
+     "target": "sink",
+     "pattern": "Html",
+     "category": "html-response",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "HttpResponse::body",
+     "category": "html-response",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "RawHtml",
+     "category": "html-response",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "Response::body",
+     "category": "html-response",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "Response::with",
+     "category": "html-response",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "format!#html",
+     "category": "html-response",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "warp::reply::html",
+     "category": "html-response",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "TcpStream::connect",
+     "category": "network-connect",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "std::net::TcpStream::connect",
+     "category": "network-connect",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "delete",
+     "category": "network-request",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "Client"
+    },
+    {
+     "target": "sink",
+     "pattern": "delete",
+     "category": "network-request",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "Agent"
+    },
+    {
+     "target": "sink",
+     "pattern": "get",
+     "category": "network-request",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "Client"
+    },
+    {
+     "target": "sink",
+     "pattern": "get",
+     "category": "network-request",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "Agent"
+    },
+    {
+     "target": "sink",
+     "pattern": "hyper::Client::get",
+     "category": "network-request",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "hyper::Client::request",
+     "category": "network-request",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "isahc::get",
+     "category": "network-request",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "isahc::post",
+     "category": "network-request",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "patch",
+     "category": "network-request",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "Client"
+    },
+    {
+     "target": "sink",
+     "pattern": "patch",
+     "category": "network-request",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "Agent"
+    },
+    {
+     "target": "sink",
+     "pattern": "post",
+     "category": "network-request",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "Client"
+    },
+    {
+     "target": "sink",
+     "pattern": "post",
+     "category": "network-request",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "Agent"
+    },
+    {
+     "target": "sink",
+     "pattern": "put",
+     "category": "network-request",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "Client"
+    },
+    {
+     "target": "sink",
+     "pattern": "put",
+     "category": "network-request",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "Agent"
+    },
+    {
+     "target": "sink",
+     "pattern": "request",
+     "category": "network-request",
+     "relevant_arguments": [
+      2
+     ],
+     "receiver_type": "Client"
+    },
+    {
+     "target": "sink",
+     "pattern": "request",
+     "category": "network-request",
+     "relevant_arguments": [
+      2
+     ],
+     "receiver_type": "Agent"
+    },
+    {
+     "target": "sink",
+     "pattern": "reqwest::blocking::get",
+     "category": "network-request",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "reqwest::get",
+     "category": "network-request",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "send",
+     "category": "network-request",
+     "relevant_arguments": [
+      0
+     ],
+     "receiver_type": "RequestBuilder"
+    },
+    {
+     "target": "sink",
+     "pattern": "surf::get",
+     "category": "network-request",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "surf::post",
+     "category": "network-request",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "ureq::get",
+     "category": "network-request",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "ureq::post",
+     "category": "network-request",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "write!#io",
+     "category": "network-request",
+     "relevant_arguments": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+     ],
+     "receiver_type": "TcpStream"
+    },
+    {
+     "target": "sink",
+     "pattern": "write_all",
+     "category": "network-request",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "TcpStream"
+    },
+    {
+     "target": "sink",
+     "pattern": "Command::new",
+     "category": "process-exec",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "arg",
+     "category": "process-exec",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "Command"
+    },
+    {
+     "target": "sink",
+     "pattern": "args",
+     "category": "process-exec",
+     "relevant_arguments": [
+      1
+     ],
+     "receiver_type": "Command"
+    },
+    {
+     "target": "sink",
+     "pattern": "env",
+     "category": "process-exec",
+     "relevant_arguments": [
+      1,
+      2
+     ],
+     "receiver_type": "Command"
+    },
+    {
+     "target": "sink",
+     "pattern": "std::process::Command::new",
+     "category": "process-exec",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "batch_execute",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "exec",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "exec_drop",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "execute",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "execute_batch",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "execute_unprepared",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fetch",
+     "category": "sql-query",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fetch_all",
+     "category": "sql-query",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fetch_one",
+     "category": "sql-query",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "fetch_optional",
+     "category": "sql-query",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "first",
+     "category": "sql-query",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "get_result",
+     "category": "sql-query",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "get_results",
+     "category": "sql-query",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "load",
+     "category": "sql-query",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "load_iter",
+     "category": "sql-query",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "prepare",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "prepare_cached",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "query",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "query_and_then",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "query_drop",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "query_first",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "query_iter",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "query_map",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "query_one",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "query_opt",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "query_row",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    },
+    {
+     "target": "sink",
+     "pattern": "simple_query",
+     "category": "sql-query",
+     "relevant_arguments": [
+      1
+     ]
+    }
+   ],
+   "passthroughs": [
+    {
+     "target": "passthrough",
+     "pattern": "recv",
+     "category": "channel-io",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "send",
+     "category": "channel-io",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "back",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "cloned",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "copied",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "first",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "front",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "get",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "into_iter",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "iter",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "last",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "pop",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "pop_back",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "pop_front",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "remove",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "skip",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "swap_remove",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "take",
+     "category": "collection-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "into_inner",
+     "category": "extractor-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "CString::new",
+     "category": "ffi-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "as_ptr",
+     "category": "ffi-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "deref",
+     "category": "ffi-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "into_raw",
+     "category": "ffi-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "std::ffi::CString::new",
+     "category": "ffi-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "match_info",
+     "category": "http-request-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "param",
+     "category": "http-request-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "path",
+     "category": "http-request-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "query",
+     "category": "http-request-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "query_string",
+     "category": "http-request-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "uri",
+     "category": "http-request-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "url",
+     "category": "http-request-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "chain",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "chunks",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "chunks_exact",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "collect",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "drain",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "enumerate",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "filter",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "filter_map",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "find",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "find_map",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "flat_map",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "flatten",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "fold",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "inspect",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "into_keys",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "into_values",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "keys",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "map_while",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "max",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "max_by",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "max_by_key",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "min",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "min_by",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "min_by_key",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "next",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "nth",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "peekable",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "reduce",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "rev",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "skip_while",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "step_by",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "take_while",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "values",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "values_mut",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "windows",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "zip",
+     "category": "iterator-adapter",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "borrow",
+     "category": "lock-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "borrow_mut",
+     "category": "lock-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "get_mut",
+     "category": "lock-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "lock",
+     "category": "lock-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "read",
+     "category": "lock-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "write",
+     "category": "lock-accessor",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "add",
+     "category": "pointer-arithmetic",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "offset",
+     "category": "pointer-arithmetic",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "sub",
+     "category": "pointer-arithmetic",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "wrapping_add",
+     "category": "pointer-arithmetic",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "wrapping_offset",
+     "category": "pointer-arithmetic",
+     "relevant_arguments": [
+      0,
+      1
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "Arc::new",
+     "category": "smart-pointer",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "Mutex::new",
+     "category": "smart-pointer",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "Rc::new",
+     "category": "smart-pointer",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "RefCell::new",
+     "category": "smart-pointer",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "diesel::dsl::sql_query",
+     "category": "sql-builder",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "sea_orm::Statement::from_sql_and_values",
+     "category": "sql-builder",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "sea_query::Query::from_string",
+     "category": "sql-builder",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "sql_query",
+     "category": "sql-builder",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "sqlx::query",
+     "category": "sql-builder",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "sqlx::query_as",
+     "category": "sql-builder",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "sqlx::query_scalar",
+     "category": "sql-builder",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "format!",
+     "category": "string-format",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "format!#html",
+     "category": "string-format",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "format!#sql",
+     "category": "string-format",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "bytes",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "chars",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "concat",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "escape_debug",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "escape_default",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "join",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "lines",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "repeat",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "replace",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "replacen",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "rsplit",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "rsplit_once",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "rsplitn",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "split",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "split_once",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "split_terminator",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "split_whitespace",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "splitn",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "strip_circumfix",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "strip_prefix",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "strip_suffix",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "trim_ascii",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "trim_ascii_end",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "trim_ascii_start",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "trim_end",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "trim_end_matches",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "trim_matches",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "trim_start",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "trim_start_matches",
+     "category": "string-transform",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "Box::new",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "BufReader::new",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "Cell::new",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "Cow::from",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "Lazy::new",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "LazyCell::new",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "LazyLock::new",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "Ok",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "OsStr::new",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "OsString::from",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "Path::new",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "PathBuf::from",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "Some",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "String::from",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "String::from_utf8",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "String::from_utf8_lossy",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "Vec::from",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "and_then",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "as_bytes",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "as_deref",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "as_deref_mut",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "as_encoded_bytes",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "as_mut_slice",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "as_os_str",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "as_path",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "as_ref",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "as_slice",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "as_str",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "canonicalize",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "clone",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "components",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "display",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "encode_b64",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "entry",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "expect",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "extension",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "file_name",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "file_stem",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "get_or_init",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "get_or_insert_with",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "get_or_try_init",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "into",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "into_boxed_str",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "into_bytes",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "into_owned",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "into_string",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "into_vec",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "leak",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "map",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "map_err",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "map_or",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "map_or_else",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "ok",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "ok_or",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "ok_or_else",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "or",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "or_else",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "or_insert",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "or_insert_with",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "or_insert_with_key",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "parent",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "str::from_utf8",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "then",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "then_some",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "to_ascii_lowercase",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "to_ascii_uppercase",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "to_lowercase",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "to_os_string",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "to_owned",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "to_path_buf",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "to_str",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "to_string",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "to_string_lossy",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "to_token_stream",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "to_uppercase",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "to_vec",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "trim",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "unwrap",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "unwrap_or",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "unwrap_or_default",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "unwrap_or_else",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "unwrap_unchecked",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "with_extension",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    },
+    {
+     "target": "passthrough",
+     "pattern": "with_file_name",
+     "category": "value-wrapper",
+     "relevant_arguments": [
+      0
+     ]
+    }
+   ]
+  },
+  "nodes": [
+   {
+    "id": "df-node-025cdf4797aac0a9",
+    "kind": "sink",
+    "name": "arg",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::run::two",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 16,
+     "column": 32
+    },
+    "source": false,
+    "sink": true,
+    "category": "process-exec",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-2ba8f77eebb8ad4b",
+    "kind": "source",
+    "name": "std::env::var",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::main",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 7,
+     "column": 13
+    },
+    "source": true,
+    "sink": false,
+    "category": "env",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-38a199e6225e2f49",
+    "kind": "sink",
+    "name": "go",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::main",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 5,
+     "column": 17
+    },
+    "source": false,
+    "sink": true,
+    "category": "process-exec",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-3da4691e5a6e894e",
+    "kind": "local",
+    "name": "a",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::main",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 3,
+     "column": 4
+    },
+    "source": false,
+    "sink": false,
+    "category": "",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-490d3966c4ef4dfe",
+    "kind": "sink",
+    "name": "arg",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::run::inner",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 12,
+     "column": 42
+    },
+    "source": false,
+    "sink": true,
+    "category": "process-exec",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-4c2c1e3fc317122a",
+    "kind": "source",
+    "name": "self",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::run::Runner::go",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 6,
+     "column": 12
+    },
+    "source": true,
+    "sink": false,
+    "category": "param-0",
+    "parameter_index": 0,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-545bbce85a24163a",
+    "kind": "sink",
+    "name": "inner",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::run::Runner::go",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 7,
+     "column": 9
+    },
+    "source": false,
+    "sink": true,
+    "category": "process-exec",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-7252ed131fc36ce7",
+    "kind": "source",
+    "name": "second",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::run::two",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 15,
+     "column": 8
+    },
+    "source": true,
+    "sink": false,
+    "category": "param-1",
+    "parameter_index": 1,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-b997daaff272755b",
+    "kind": "source",
+    "name": "line",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::run::inner",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 11,
+     "column": 4
+    },
+    "source": true,
+    "sink": false,
+    "category": "param-0",
+    "parameter_index": 0,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-c8adccaf965e3d3c",
+    "kind": "local",
+    "name": "b",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::main",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 3,
+     "column": 4
+    },
+    "source": false,
+    "sink": false,
+    "category": "",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-c9587c52547da1d5",
+    "kind": "source",
+    "name": "first",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::run::two",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 15,
+     "column": 8
+    },
+    "source": true,
+    "sink": false,
+    "category": "param-0",
+    "parameter_index": 0,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-cadd9fdcd0b69215",
+    "kind": "source",
+    "name": "std::env::var",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::main",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 4,
+     "column": 13
+    },
+    "source": true,
+    "sink": false,
+    "category": "env",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-cd4d47193ac29446",
+    "kind": "sink",
+    "name": "arg",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::run::two",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 17,
+     "column": 42
+    },
+    "source": false,
+    "sink": true,
+    "category": "process-exec",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-df2a8d1dafdfb238",
+    "kind": "source",
+    "name": "line",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::run::Runner::go",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 6,
+     "column": 12
+    },
+    "source": true,
+    "sink": false,
+    "category": "param-1",
+    "parameter_index": 1,
+    "type_name": null,
+    "properties": {}
+   },
+   {
+    "id": "df-node-e77e95d8e4902d6d",
+    "kind": "sink",
+    "name": "rj::run::two",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "function": "rj::main",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 8,
+     "column": 5
+    },
+    "source": false,
+    "sink": true,
+    "category": "process-exec",
+    "parameter_index": null,
+    "type_name": null,
+    "properties": {}
+   }
+  ],
+  "edges": [
+   {
+    "id": "df-edge-0a113b5101525820",
+    "source_id": "df-node-b997daaff272755b",
+    "target_id": "df-node-490d3966c4ef4dfe",
+    "kind": "taint",
+    "properties": {}
+   },
+   {
+    "id": "df-edge-216b707d9084b9ec",
+    "source_id": "df-node-df2a8d1dafdfb238",
+    "target_id": "df-node-545bbce85a24163a",
+    "kind": "taint",
+    "properties": {}
+   },
+   {
+    "id": "df-edge-54bccea7329c63bb",
+    "source_id": "df-node-2ba8f77eebb8ad4b",
+    "target_id": "df-node-c8adccaf965e3d3c",
+    "kind": "assign",
+    "properties": {}
+   },
+   {
+    "id": "df-edge-7060e52c908d1dab",
+    "source_id": "df-node-3da4691e5a6e894e",
+    "target_id": "df-node-38a199e6225e2f49",
+    "kind": "taint",
+    "properties": {}
+   },
+   {
+    "id": "df-edge-87bbf680e5506b9a",
+    "source_id": "df-node-7252ed131fc36ce7",
+    "target_id": "df-node-cd4d47193ac29446",
+    "kind": "taint",
+    "properties": {}
+   },
+   {
+    "id": "df-edge-88429b00fd7b6108",
+    "source_id": "df-node-cadd9fdcd0b69215",
+    "target_id": "df-node-3da4691e5a6e894e",
+    "kind": "assign",
+    "properties": {}
+   },
+   {
+    "id": "df-edge-acbcbfb305209c2f",
+    "source_id": "df-node-c9587c52547da1d5",
+    "target_id": "df-node-025cdf4797aac0a9",
+    "kind": "taint",
+    "properties": {}
+   },
+   {
+    "id": "df-edge-f81c7bfc0e7113d0",
+    "source_id": "df-node-c8adccaf965e3d3c",
+    "target_id": "df-node-e77e95d8e4902d6d",
+    "kind": "taint",
+    "properties": {}
+   }
+  ],
+  "slices": [
+   {
+    "id": "df-slice-0aba7bd558461a4b",
+    "source_id": "df-node-2ba8f77eebb8ad4b",
+    "sink_id": "df-node-e77e95d8e4902d6d",
+    "source_name": "std::env::var",
+    "sink_name": "rj::run::two",
+    "source_function": "rj::main",
+    "sink_function": "rj::main",
+    "source_package_path": "rj",
+    "sink_package_path": "rj",
+    "sourcePurl": "pkg:cargo/rj@0.1.0",
+    "targetPurl": "pkg:cargo/rj@0.1.0",
+    "purls": [
+     "pkg:cargo/rj@0.1.0"
+    ],
+    "source_category": "env",
+    "sink_category": "process-exec",
+    "node_ids": [
+     "df-node-2ba8f77eebb8ad4b",
+     "df-node-c8adccaf965e3d3c",
+     "df-node-e77e95d8e4902d6d"
+    ],
+    "edge_ids": [
+     "df-edge-54bccea7329c63bb",
+     "df-edge-f81c7bfc0e7113d0"
+    ],
+    "path_length": 2,
+    "source_parameter_index": null,
+    "sink_parameter_index": null,
+    "source_type_name": null,
+    "sink_type_name": null,
+    "rule_name": "env-to-process-exec",
+    "description": "env data can flow from std::env::var to rj::run::two",
+    "properties": {}
+   },
+   {
+    "id": "df-slice-23894252b6ab0466",
+    "source_id": "df-node-cadd9fdcd0b69215",
+    "sink_id": "df-node-38a199e6225e2f49",
+    "source_name": "std::env::var",
+    "sink_name": "go",
+    "source_function": "rj::main",
+    "sink_function": "rj::main",
+    "source_package_path": "rj",
+    "sink_package_path": "rj",
+    "sourcePurl": "pkg:cargo/rj@0.1.0",
+    "targetPurl": "pkg:cargo/rj@0.1.0",
+    "purls": [
+     "pkg:cargo/rj@0.1.0"
+    ],
+    "source_category": "env",
+    "sink_category": "process-exec",
+    "node_ids": [
+     "df-node-cadd9fdcd0b69215",
+     "df-node-3da4691e5a6e894e",
+     "df-node-38a199e6225e2f49"
+    ],
+    "edge_ids": [
+     "df-edge-88429b00fd7b6108",
+     "df-edge-7060e52c908d1dab"
+    ],
+    "path_length": 2,
+    "source_parameter_index": null,
+    "sink_parameter_index": null,
+    "source_type_name": null,
+    "sink_type_name": null,
+    "rule_name": "env-to-process-exec",
+    "description": "env data can flow from std::env::var to go",
+    "properties": {}
+   },
+   {
+    "id": "df-slice-7a6a60fcc6b54a0d",
+    "source_id": "df-node-7252ed131fc36ce7",
+    "sink_id": "df-node-cd4d47193ac29446",
+    "source_name": "second",
+    "sink_name": "arg",
+    "source_function": "rj::run::two",
+    "sink_function": "rj::run::two",
+    "source_package_path": "rj",
+    "sink_package_path": "rj",
+    "sourcePurl": "pkg:cargo/rj@0.1.0",
+    "targetPurl": "pkg:cargo/rj@0.1.0",
+    "purls": [
+     "pkg:cargo/rj@0.1.0"
+    ],
+    "source_category": "param-1",
+    "sink_category": "process-exec",
+    "node_ids": [
+     "df-node-7252ed131fc36ce7",
+     "df-node-cd4d47193ac29446"
+    ],
+    "edge_ids": [
+     "df-edge-87bbf680e5506b9a"
+    ],
+    "path_length": 1,
+    "source_parameter_index": 1,
+    "sink_parameter_index": null,
+    "source_type_name": null,
+    "sink_type_name": null,
+    "rule_name": "param-1-to-process-exec",
+    "description": "param-1 data can flow from second to arg",
+    "properties": {}
+   },
+   {
+    "id": "df-slice-bc30e060d81097db",
+    "source_id": "df-node-c9587c52547da1d5",
+    "sink_id": "df-node-025cdf4797aac0a9",
+    "source_name": "first",
+    "sink_name": "arg",
+    "source_function": "rj::run::two",
+    "sink_function": "rj::run::two",
+    "source_package_path": "rj",
+    "sink_package_path": "rj",
+    "sourcePurl": "pkg:cargo/rj@0.1.0",
+    "targetPurl": "pkg:cargo/rj@0.1.0",
+    "purls": [
+     "pkg:cargo/rj@0.1.0"
+    ],
+    "source_category": "param-0",
+    "sink_category": "process-exec",
+    "node_ids": [
+     "df-node-c9587c52547da1d5",
+     "df-node-025cdf4797aac0a9"
+    ],
+    "edge_ids": [
+     "df-edge-acbcbfb305209c2f"
+    ],
+    "path_length": 1,
+    "source_parameter_index": 0,
+    "sink_parameter_index": null,
+    "source_type_name": null,
+    "sink_type_name": null,
+    "rule_name": "param-0-to-process-exec",
+    "description": "param-0 data can flow from first to arg",
+    "properties": {}
+   },
+   {
+    "id": "df-slice-bf09d89c64d57ac3",
+    "source_id": "df-node-b997daaff272755b",
+    "sink_id": "df-node-490d3966c4ef4dfe",
+    "source_name": "line",
+    "sink_name": "arg",
+    "source_function": "rj::run::inner",
+    "sink_function": "rj::run::inner",
+    "source_package_path": "rj",
+    "sink_package_path": "rj",
+    "sourcePurl": "pkg:cargo/rj@0.1.0",
+    "targetPurl": "pkg:cargo/rj@0.1.0",
+    "purls": [
+     "pkg:cargo/rj@0.1.0"
+    ],
+    "source_category": "param-0",
+    "sink_category": "process-exec",
+    "node_ids": [
+     "df-node-b997daaff272755b",
+     "df-node-490d3966c4ef4dfe"
+    ],
+    "edge_ids": [
+     "df-edge-0a113b5101525820"
+    ],
+    "path_length": 1,
+    "source_parameter_index": 0,
+    "sink_parameter_index": null,
+    "source_type_name": null,
+    "sink_type_name": null,
+    "rule_name": "param-0-to-process-exec",
+    "description": "param-0 data can flow from line to arg",
+    "properties": {}
+   },
+   {
+    "id": "df-slice-e49fc08fe6ca7e9a",
+    "source_id": "df-node-df2a8d1dafdfb238",
+    "sink_id": "df-node-545bbce85a24163a",
+    "source_name": "line",
+    "sink_name": "inner",
+    "source_function": "rj::run::Runner::go",
+    "sink_function": "rj::run::Runner::go",
+    "source_package_path": "rj",
+    "sink_package_path": "rj",
+    "sourcePurl": "pkg:cargo/rj@0.1.0",
+    "targetPurl": "pkg:cargo/rj@0.1.0",
+    "purls": [
+     "pkg:cargo/rj@0.1.0"
+    ],
+    "source_category": "param-1",
+    "sink_category": "process-exec",
+    "node_ids": [
+     "df-node-df2a8d1dafdfb238",
+     "df-node-545bbce85a24163a"
+    ],
+    "edge_ids": [
+     "df-edge-216b707d9084b9ec"
+    ],
+    "path_length": 1,
+    "source_parameter_index": 1,
+    "sink_parameter_index": null,
+    "source_type_name": null,
+    "sink_type_name": null,
+    "rule_name": "param-1-to-process-exec",
+    "description": "param-1 data can flow from line to inner",
+    "properties": {}
+   }
+  ],
+  "summaries": [
+   {
+    "function_id": "decl-51fa16161c238e5a",
+    "function": "rj::main",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "parameter_names": [],
+    "parameter_types": [],
+    "return_type": "()",
+    "param_to_return": [],
+    "param_to_sink": {},
+    "source_returns": [],
+    "properties": {}
+   },
+   {
+    "function_id": "decl-8266e1cdfa1146ae",
+    "function": "rj::run::inner",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "parameter_names": [
+     "line"
+    ],
+    "parameter_types": [
+     "& str"
+    ],
+    "return_type": "()",
+    "param_to_return": [],
+    "param_to_sink": {
+     "process-exec": [
+      0
+     ]
+    },
+    "source_returns": [],
+    "properties": {}
+   },
+   {
+    "function_id": "decl-be60a01085744ee6",
+    "function": "rj::run::two",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "parameter_names": [
+     "first",
+     "second"
+    ],
+    "parameter_types": [
+     "& str",
+     "& str"
+    ],
+    "return_type": "()",
+    "param_to_return": [],
+    "param_to_sink": {
+     "process-exec": [
+      0,
+      1
+     ]
+    },
+    "source_returns": [],
+    "properties": {}
+   },
+   {
+    "function_id": "decl-de9fc3c458d44aa7",
+    "function": "rj::run::Runner::go",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "parameter_names": [
+     "self",
+     "line"
+    ],
+    "parameter_types": [
+     "&Self",
+     "& str"
+    ],
+    "return_type": "()",
+    "param_to_return": [],
+    "param_to_sink": {
+     "process-exec": [
+      1
+     ]
+    },
+    "source_returns": [],
+    "properties": {}
+   }
+  ],
+  "diagnostics": [
+   {
+    "kind": "missing-passthrough",
+    "message": "taint may be lost at 'arg' (observed 3 times); consider adding it as a passthrough pattern",
+    "package_path": null,
+    "file_path": null,
+    "position": null
+   }
+  ],
+  "stats": {
+   "source_count": 7,
+   "sink_count": 6,
+   "slice_count": 6,
+   "node_count": 15,
+   "edge_count": 8,
+   "summary_count": 4
+  }
+ },
+ "call_graph": {
+  "mode": "static",
+  "nodes": [
+   {
+    "id": "decl-51fa16161c238e5a",
+    "name": "main",
+    "qualified_name": "rj::main",
+    "canonical_name": "rj::main",
+    "kind": "function",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "file_path": "src/main.rs",
+    "local": true,
+    "external": false,
+    "receiver": null,
+    "position": {
+     "filename": "src/main.rs",
+     "line": 3,
+     "column": 4
+    }
+   },
+   {
+    "id": "decl-8266e1cdfa1146ae",
+    "name": "inner",
+    "qualified_name": "rj::run::inner",
+    "canonical_name": "rj::run::inner",
+    "kind": "function",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "file_path": "src/run.rs",
+    "local": true,
+    "external": false,
+    "receiver": null,
+    "position": {
+     "filename": "src/run.rs",
+     "line": 11,
+     "column": 4
+    }
+   },
+   {
+    "id": "decl-be60a01085744ee6",
+    "name": "two",
+    "qualified_name": "rj::run::two",
+    "canonical_name": "rj::run::two",
+    "kind": "function",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "file_path": "src/run.rs",
+    "local": true,
+    "external": false,
+    "receiver": null,
+    "position": {
+     "filename": "src/run.rs",
+     "line": 15,
+     "column": 8
+    }
+   },
+   {
+    "id": "decl-de9fc3c458d44aa7",
+    "name": "go",
+    "qualified_name": "rj::run::Runner::go",
+    "canonical_name": "rj::run::Runner::go",
+    "kind": "method",
+    "package_path": "rj",
+    "purl": "pkg:cargo/rj@0.1.0",
+    "file_path": "src/run.rs",
+    "local": true,
+    "external": false,
+    "receiver": "Runner",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 6,
+     "column": 12
+    }
+   }
+  ],
+  "edges": [
+   {
+    "id": "cg-edge-3cab83e04dfe1da3",
+    "source_id": "decl-51fa16161c238e5a",
+    "target_id": "decl-de9fc3c458d44aa7",
+    "call_type": "receiver-typed",
+    "line": 5,
+    "column": 5,
+    "callee_text": "go",
+    "receiver": "run :: Runner",
+    "method": "go"
+   },
+   {
+    "id": "cg-edge-6ba06b37311046de",
+    "source_id": "decl-51fa16161c238e5a",
+    "target_id": "decl-be60a01085744ee6",
+    "call_type": "static",
+    "line": 8,
+    "column": 5,
+    "callee_text": "rj::run::two"
+   },
+   {
+    "id": "cg-edge-8eafcfbfc868abb3",
+    "source_id": "decl-de9fc3c458d44aa7",
+    "target_id": "decl-8266e1cdfa1146ae",
+    "call_type": "static",
+    "line": 7,
+    "column": 9,
+    "callee_text": "inner"
+   }
+  ],
+  "diagnostics": [
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target arg",
+    "package_path": "rj",
+    "file_path": "src/run.rs",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 12,
+     "column": 13
+    }
+   },
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target arg",
+    "package_path": "rj",
+    "file_path": "src/run.rs",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 12,
+     "column": 13
+    }
+   },
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target arg",
+    "package_path": "rj",
+    "file_path": "src/run.rs",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 16,
+     "column": 13
+    }
+   },
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target arg",
+    "package_path": "rj",
+    "file_path": "src/run.rs",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 17,
+     "column": 13
+    }
+   },
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target arg",
+    "package_path": "rj",
+    "file_path": "src/run.rs",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 17,
+     "column": 13
+    }
+   },
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target status",
+    "package_path": "rj",
+    "file_path": "src/run.rs",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 12,
+     "column": 13
+    }
+   },
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target status",
+    "package_path": "rj",
+    "file_path": "src/run.rs",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 16,
+     "column": 13
+    }
+   },
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target status",
+    "package_path": "rj",
+    "file_path": "src/run.rs",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 17,
+     "column": 13
+    }
+   },
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target std::env::var",
+    "package_path": "rj",
+    "file_path": "src/main.rs",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 4,
+     "column": 13
+    }
+   },
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target std::env::var",
+    "package_path": "rj",
+    "file_path": "src/main.rs",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 7,
+     "column": 13
+    }
+   },
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target std::process::Command::new",
+    "package_path": "rj",
+    "file_path": "src/run.rs",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 12,
+     "column": 13
+    }
+   },
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target std::process::Command::new",
+    "package_path": "rj",
+    "file_path": "src/run.rs",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 16,
+     "column": 13
+    }
+   },
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target std::process::Command::new",
+    "package_path": "rj",
+    "file_path": "src/run.rs",
+    "position": {
+     "filename": "src/run.rs",
+     "line": 17,
+     "column": 13
+    }
+   },
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target unwrap_or_default",
+    "package_path": "rj",
+    "file_path": "src/main.rs",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 4,
+     "column": 13
+    }
+   },
+   {
+    "kind": "resolution",
+    "message": "unresolved or external call target unwrap_or_default",
+    "package_path": "rj",
+    "file_path": "src/main.rs",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 7,
+     "column": 13
+    }
+   }
+  ],
+  "stats": {
+   "node_count": 9,
+   "edge_count": 18
+  }
+ }
+}
