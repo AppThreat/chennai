@@ -7,7 +7,7 @@
 //! says that a path exists. Nobody has reviewed it.
 
 mod files;
-mod rules;
+pub mod rules;
 pub mod run;
 mod source;
 #[cfg(test)]

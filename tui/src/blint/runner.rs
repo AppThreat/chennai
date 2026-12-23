@@ -61,8 +61,8 @@ pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<
     }
     let status = Command::new(&blint_bin)
         .args(&scan_args)
-        .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::inherit())
+        .stdout(crate::shared::messages())
+        .stderr(crate::shared::messages())
         .status()
         .map_err(|e| format!("failed to execute blint scan: {e}"))?;
 
@@ -85,7 +85,7 @@ pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<
         let ok = Command::new(&blint_bin)
             .args(["sbom", "-i", &artifact, "-o", &sbom_out_str, "--deep"])
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::inherit())
+            .stderr(crate::shared::messages())
             .status()
             .map(|s| s.success())
             .unwrap_or(false);

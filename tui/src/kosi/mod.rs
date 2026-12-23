@@ -68,6 +68,9 @@ impl Backend for KosiCtx {
     fn flows(&self) -> Option<crate::shared::flow_proof::Flows> {
         proof::flows(&self.report.report)
     }
+    fn view(&self, view: crate::views::View) -> crate::views::Shown {
+        crate::views::kosi(&self.report.report, view)
+    }
     fn clone_box(&self) -> Box<dyn Backend> {
         Box::new(self.clone())
     }

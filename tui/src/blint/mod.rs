@@ -136,6 +136,9 @@ impl Backend for BlintCtx {
     fn prove(&self, claim: Claim<'_>, reference: Option<&str>) -> Proof {
         proof::prove(&self.reports, claim, reference)
     }
+    fn view(&self, view: crate::views::View) -> crate::views::Shown {
+        crate::views::blint(self, view)
+    }
     fn clone_box(&self) -> Box<dyn Backend> { Box::new(self.clone()) }
 }
 
