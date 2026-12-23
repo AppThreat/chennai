@@ -592,6 +592,19 @@ fn scan_sample(language: &str) {
     let again = run::run(&options, &view, &[]).unwrap();
     assert_eq!(document.to_string(), again.document.to_string());
     assert_eq!(markdown, again.markdown);
+    drop(again);
+
+    let surface = run::surface(&options).unwrap();
+    // A dangerous call is a mark on the path that a surface lists as well.
+    let reached: BTreeSet<(&str, Option<u32>)> =
+        surface.entries.iter().flat_map(|e| &e.reaches).map(|r| (r.file.as_str(), r.line)).collect();
+    for f in document["findings"].as_array().unwrap() {
+        if f["proof"]["witness"]["steps"].as_array().is_some_and(|s| s.len() > 1) {
+            let sink = (f["sink"]["file"].as_str().unwrap(), f["sink"]["line"].as_u64().map(|l| l as u32));
+            assert!(reached.contains(&sink), "{language}: {sink:?} is not in the surface");
+        }
+    }
+    assert!(!surface.render().is_empty());
 }
 
 macro_rules! samples {

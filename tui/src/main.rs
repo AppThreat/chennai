@@ -350,6 +350,43 @@ enum CliCommand {
         #[arg(long, default_value_t = false)]
         list_rules: bool,
     },
+    /// Show where input enters a project and which dangerous calls it reaches.
+    ///
+    /// Lists the entry points with the calls each one reaches, and the functions that most paths go
+    /// through. It uses the analysis of `chennai scan` and no model.
+    Surface {
+        /// The project, or an `.atom` file (default: the current directory).
+        path: Option<PathBuf>,
+        /// The source of an `.atom` file or a binary.
+        #[arg(long)]
+        source: Option<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Directory for the analysis (default: .chen/chennai-reports in the project).
+        #[arg(long)]
+        reports_dir: Option<PathBuf>,
+        /// Print the lists as JSON.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+        /// Also follow the sources and calls of this rule file. Can be given more than once.
+        #[arg(long, value_name = "FILE")]
+        rules: Vec<PathBuf>,
+    },
+    /// Explain a finding of the last scan or audit in words.
+    ///
+    /// Uses templates and no model. It says how the value gets to the dangerous call, why that is
+    /// dangerous, how it is usually fixed, and what is left to check.
+    Explain {
+        /// The id of the finding, or its start.
+        id: String,
+        /// The project.
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        /// The report with the finding (default: .chen/chennai-reports/report.json in the project).
+        #[arg(long, value_name = "FILE")]
+        report: Option<PathBuf>,
+    },
     /// Decide about the findings of the last scan or audit.
     ///
     /// Without a command it lists the findings with the decisions about them. A decision holds
@@ -3058,6 +3095,28 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             }
             Ok(())
         }
+        CliCommand::Surface { path, source, engine, reports_dir, json, rules } => {
+            use_rules(rules);
+            let options = scan::run::Options {
+                path: path.clone().unwrap_or_else(|| PathBuf::from(".")),
+                source: source.clone(),
+                engine: engine.clone(),
+                reports_dir: reports_dir.clone(),
+                ..Default::default()
+            };
+            let surface = scan::run::surface(&options).unwrap_or_else(|e| exit_unreadable(&e));
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&surface)?);
+            } else {
+                println!("{}", surface.render());
+            }
+            Ok(())
+        }
+        CliCommand::Explain { id, path, report } => {
+            let text = run_explain(id, path, report.as_deref()).unwrap_or_else(|e| exit_unreadable(&e));
+            println!("{text}");
+            Ok(())
+        }
         CliCommand::Triage { action, path, report } => {
             let text = run_triage(action.as_ref(), path, report.as_deref()).unwrap_or_else(|e| exit_unreadable(&e));
             println!("{text}");
@@ -3171,15 +3230,28 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Leave with status 2 when a report cannot be read, apart from the 1 of `--fail-on`.
+/// The project, and the last report about it with the decisions that count today.
+fn open_report(
+    path: &Path,
+    report: Option<&Path>,
+) -> Result<(PathBuf, Report, agent::triage::Decisions), String> {
+    let root = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
+    let in_project = root.join(".chen").join("chennai-reports").join("report.json");
+    let mut report = agent::triage::own_report(report.unwrap_or(&in_project))?;
+    let decisions = agent::triage::Decisions::load(&root)?;
+    decisions.show_in(&mut report.findings);
+    Ok((root, report, decisions))
+}
+
+fn run_explain(id: &str, path: &Path, report: Option<&Path>) -> Result<String, String> {
+    let (root, report, _) = open_report(path, report)?;
+    Ok(agent::explain::explain(agent::triage::find(&report, id)?, root.to_str()))
+}
+
 /// `chennai triage`. Returns the text for stdout.
 fn run_triage(action: Option<&TriageCommand>, path: &Path, report: Option<&Path>) -> Result<String, String> {
     use agent::triage::{self, Decisions, POSTPONE_DAYS, Triage, TriageState};
-    let root = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
-    let in_project = root.join(".chen").join("chennai-reports").join("report.json");
-    let mut report = triage::own_report(report.unwrap_or(&in_project))?;
-    let mut decisions = Decisions::load(&root)?;
-    // What the report shows is from its run. The decisions may be newer.
-    decisions.show_in(&mut report.findings);
+    let (root, report, mut decisions) = open_report(path, report)?;
     let Some(action) = action else {
         return Ok(agent::markdown::plain_list(&report.findings));
     };

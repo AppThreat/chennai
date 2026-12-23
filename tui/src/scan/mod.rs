@@ -12,6 +12,7 @@ pub mod own;
 mod rules;
 pub mod run;
 pub mod source;
+pub mod surface;
 #[cfg(test)]
 mod tests;
 
@@ -24,7 +25,8 @@ use crate::agent::submit::flow_steps;
 use crate::engine::Engine;
 use crate::shared::flow_proof::Ends;
 use own::RuleSet;
-use rules::{Input, Origin, Rule};
+use rules::{Origin, Rule};
+pub use rules::{Input, input};
 use serde_json::{Value, json};
 use source::Sources;
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,25 +60,33 @@ pub struct Scan {
     pub complete: bool,
 }
 
-/// Apply the rules to the project that is open in `ctx`.
-pub fn scan(ctx: &AgentCtx) -> Result<Scan, String> {
-    let set = own::active();
-    let root = ctx.source_root.as_deref();
-    let mut notes = Vec::new();
-    let complete;
-    let (analyzer, candidates, gaps) = match (&ctx.engine, &ctx.backend) {
+/// What the analyzer of the open project lists.
+struct Listed {
+    analyzer: Analyzer,
+    candidates: Vec<Candidate>,
+    gaps: Vec<String>,
+    /// What was not asked about, in sentences.
+    notes: Vec<String>,
+    /// Whether all paths were read.
+    complete: bool,
+}
+
+fn listed(ctx: &AgentCtx, set: &RuleSet) -> Result<Listed, String> {
+    match (&ctx.engine, &ctx.backend) {
         (Some(engine), _) => {
-            let AtomPaths { candidates, gaps, notes: other, capped } = atom_paths(&mut engine.lock().unwrap(), set)?;
-            complete = !capped;
-            notes = other;
+            let AtomPaths { candidates, gaps, notes, capped } = atom_paths(&mut engine.lock().unwrap(), set)?;
             let roots = SOURCE_TAGS.split('|').map(String::from).collect();
-            (Analyzer { name: "atom".into(), version: None, roots }, candidates, gaps)
+            let analyzer = Analyzer { name: "atom".into(), version: None, roots };
+            Ok(Listed { analyzer, candidates, gaps, notes, complete: !capped })
         }
         // A binary has no source, so there are only the records of blint.
-        (None, Some(backend)) if backend.backend_name() == "blint" => {
-            complete = true;
-            (backend.analyzer(), Vec::new(), Vec::new())
-        }
+        (None, Some(backend)) if backend.backend_name() == "blint" => Ok(Listed {
+            analyzer: backend.analyzer(),
+            candidates: Vec::new(),
+            gaps: Vec::new(),
+            notes: Vec::new(),
+            complete: true,
+        }),
         (None, Some(backend)) => {
             let flows = backend
                 .flows()
@@ -85,22 +95,24 @@ pub fn scan(ctx: &AgentCtx) -> Result<Scan, String> {
                 .paths
                 .into_iter()
                 .zip(flows.ends)
-                .map(|(path, ends)| Candidate {
-                    input: rules::input(&ends.source),
-                    path,
-                    ends,
-                    builds_text: false,
-                })
+                .map(|(path, ends)| Candidate { input: input(&ends.source), path, ends, builds_text: false })
                 .collect();
             // rusi notes each macro it does not expand and each file no crate uses, which is normal.
             let is_normal = |g: &String| {
                 g.contains("bodies were not analyzed") || g.contains("not reachable from any crate root")
             };
-            complete = flows.gaps.iter().all(is_normal);
-            (backend.analyzer(), candidates, flows.gaps)
+            let complete = flows.gaps.iter().all(is_normal);
+            Ok(Listed { analyzer: backend.analyzer(), candidates, gaps: flows.gaps, notes: Vec::new(), complete })
         }
-        (None, None) => return Err("there is no analysis of the code".into()),
-    };
+        (None, None) => Err("there is no analysis of the code".into()),
+    }
+}
+
+/// Apply the rules to the project that is open in `ctx`.
+pub fn scan(ctx: &AgentCtx) -> Result<Scan, String> {
+    let set = own::active();
+    let root = ctx.source_root.as_deref();
+    let Listed { analyzer, candidates, gaps, notes, complete } = listed(ctx, set)?;
     let mut result = apply(candidates, &analyzer, root, set);
     let facts = facts::facts(ctx, &set.calls);
     result.findings.extend(facts.findings);
@@ -499,6 +511,12 @@ fn finding(rule: &Rule, mut paths: Vec<Candidate>, analyzer: &Analyzer, root: Op
     };
     finding.settle(root);
     finding
+}
+
+/// The built-in rules with their CWE.
+#[cfg(test)]
+pub fn rule_classes() -> impl Iterator<Item = (&'static str, &'static str)> {
+    rules::RULES.iter().map(|r| (r.id, r.cwe)).chain(facts::CALL_RULES.iter().map(|r| (r.id, r.cwe)))
 }
 
 /// The rules, one line each, for `chennai scan --list-rules`.

@@ -229,6 +229,29 @@ The exit status is 0 when the scan ran, 1 when `--fail-on` applies and 2 when no
 report files are the same as those of an audit, so [exports](#reports-and-exports) work the same way, and
 `--json` prints the `chennai.audit.v2` document.
 
+### `explain`
+
+Tells a finding of the last scan or audit in words, from templates and without a model: where input enters, each
+place it passes, why the last call is dangerous, the usual fix for that weakness in the language of the file, and
+what is left for you to check.
+
+```bash
+chennai explain F-38e2
+```
+
+### `surface`
+
+Lists the functions that input enters, the dangerous calls that each of them reaches, and the functions that most
+of the paths go through, where one check covers many paths. It shows all paths to calls that a rule is about, also
+those that `scan` does not report, so it is an overview and not a list of weaknesses.
+
+```bash
+chennai surface ./app
+```
+
+`--json` prints all of it. When a project has no input that the analyzer knows, as a library, the parameters of its
+functions count as input.
+
 ### `triage`
 
 Decide about the findings of the last scan or audit. Without a command it lists them with their ids.

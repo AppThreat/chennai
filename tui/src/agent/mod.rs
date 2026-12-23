@@ -26,6 +26,7 @@ pub mod audit;
 pub(crate) mod budget;
 pub mod coverage;
 pub mod diff;
+pub mod explain;
 pub mod export;
 pub mod group;
 pub mod redact;

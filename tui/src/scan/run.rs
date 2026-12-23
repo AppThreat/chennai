@@ -48,8 +48,20 @@ impl Outcome {
     }
 }
 
-/// Analyze the project when there is no current analysis, apply the rules and write the reports.
-pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<Outcome, String> {
+/// A project with its analysis open.
+struct Prepared {
+    path: PathBuf,
+    reports_dir: PathBuf,
+    /// Without a changed file there is nothing to look at, and nothing was analyzed.
+    unchanged: bool,
+    /// Why there is no analysis.
+    failed: Option<String>,
+    threat_model: Option<ThreatModel>,
+    ctx: AgentCtx,
+}
+
+/// Analyze the project when there is no current analysis, and open it.
+fn prepare(options: &Options) -> Result<Prepared, String> {
     let real = |p: &Path| p.canonicalize().map_err(|e| format!("{}: {e}", p.display()));
     let path = real(&options.path)?;
     let source = match &options.source {
@@ -68,7 +80,6 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
     std::fs::create_dir_all(&reports_dir).map_err(|e| format!("{}: {e}", reports_dir.display()))?;
     let change = options.since.as_deref().map(|rev| Change::since(&source, rev)).transpose()?;
 
-    // Without a changed file there is nothing to look at, and nothing to analyze.
     let unchanged = change.as_ref().is_some_and(Change::is_empty);
     let (mut engine, mut backend, mut failed) = (None, None, None);
     if !unchanged {
@@ -89,7 +100,21 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
     };
     let root = source.to_string_lossy().into_owned();
     let ctx = AgentCtx::without_model(engine, backend, Some(root), reports_dir.clone(), run);
+    Ok(Prepared { path, reports_dir, unchanged, failed, threat_model, ctx })
+}
 
+/// What `chennai surface` shows.
+pub fn surface(options: &Options) -> Result<super::surface::Surface, String> {
+    let prepared = prepare(options)?;
+    match prepared.failed {
+        Some(reason) => Err(format!("the code was not analyzed: {reason}")),
+        None => super::surface::surface(&prepared.ctx),
+    }
+}
+
+/// Analyze the project, apply the rules and write the reports.
+pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<Outcome, String> {
+    let Prepared { path, reports_dir, unchanged, mut failed, threat_model, ctx } = prepare(options)?;
     let mut status = StageStatus::Completed;
     if failed.is_none() && !unchanged {
         match add_findings(&ctx) {
