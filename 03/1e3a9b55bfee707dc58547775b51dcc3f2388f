@@ -1,0 +1,34 @@
+tui/src/agent/orchestrator.rs
+  s_99149a04ea4a5d::t_2c7d0dcef554f5 103-104,220,320
+  s_99149a04ea4a5d::t_6fdb4b1b76d9a3 849
+tui/src/agent/mod.rs
+  s_99149a04ea4a5d::t_81a09676a50c1f 1288-1289,1295-1299,1403-1407,1566
+  s_99149a04ea4a5d::t_7780a614659913 1381-1382,1414,1572
+README.md
+  s_99149a04ea4a5d::t_6fdb4b1b76d9a3 417
+tui/src/main.rs
+  s_99149a04ea4a5d::t_81a09676a50c1f 277-281,2650,2681
+tui/src/agent/review.rs
+  s_99149a04ea4a5d::t_6fdb4b1b76d9a3 21,125,129-134,165,1170,1173-1174
+  s_99149a04ea4a5d::t_81a09676a50c1f 88-100,106,124,126-128,135-150,154,158,160-163,166-170,179-185,187-194,196,198-202,207-214,224-227,232,236-238,282,284,291-292,875,920,981,1058,1102,1112
+  s_99149a04ea4a5d::t_2c7d0dcef554f5 17,1142-1165,1167-1169,1171-1172
+tui/src/agent/audit.rs
+  s_99149a04ea4a5d::t_2c7d0dcef554f5 1171
+  s_99149a04ea4a5d::t_81a09676a50c1f 49-50,57,447,1131
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "031e3a9b55bfee707dc58547775b51dcc3f2388f",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
