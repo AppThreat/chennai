@@ -401,7 +401,7 @@ fn judge(
     if sources.is_generated(&last.file) {
         return no("the call is in a generated file");
     }
-    if last.file.starts_with('/') || is_dependency(root, &last.file) {
+    if is_elsewhere(root, &last.file) {
         return no("the call is in a dependency");
     }
     match input {
@@ -429,6 +429,12 @@ fn judge(
         return Answer::LeftOut(rule, format!("`{check}` is used on the value first ({at}) and a rule cannot tell if that is enough"));
     }
     Answer::Report(rule)
+}
+
+/// Whether a file is outside the project or in a dependency that lies in it.
+fn is_elsewhere(root: Option<&str>, file: &str) -> bool {
+    let has_drive = file.as_bytes().get(1..3) == Some(b":/");
+    file.starts_with('/') || has_drive || is_dependency(root, file)
 }
 
 /// Whether a file holds tests, going by the names that test runners look for.

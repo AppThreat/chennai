@@ -58,7 +58,8 @@ fn files(root: &Path, reports_dir: &Path) -> Option<BTreeMap<String, (u64, u128)
             if kind.is_dir() {
                 pending.push(path);
             } else if let Ok(relative) = path.strip_prefix(root) {
-                found.insert(relative.to_string_lossy().into_owned(), state(&path));
+                // Named as in the reports, also on Windows.
+                found.insert(relative.to_string_lossy().replace('\\', "/"), state(&path));
             }
         }
     }

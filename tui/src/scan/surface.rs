@@ -4,11 +4,10 @@
 //! This is an overview of the paths to all calls that some rule is about, with those that no rule
 //! reports. It says nothing about whether a path is a weakness.
 
-use super::{Input, Listed, is_test, listed, own};
+use super::{Input, is_elsewhere, Listed, is_test, listed, own};
 use crate::agent::AgentCtx;
 use crate::agent::fingerprint::relative_file;
 use crate::agent::markdown::visible;
-use crate::agent::scope::is_dependency;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,25 +60,27 @@ pub struct Hub {
     pub calls: usize,
 }
 
+/// A file and a function in it.
 type Function = (String, String);
+type Place = (String, Option<u32>);
 
 pub fn surface(ctx: &AgentCtx) -> Result<Surface, String> {
     let set = own::active();
     let root = ctx.source_root.as_deref();
     let Listed { analyzer, candidates, gaps, mut notes, .. } = listed(ctx, set)?;
     let mut entries: BTreeMap<Function, Entry> = BTreeMap::new();
-    let mut through: BTreeMap<Function, (BTreeSet<Function>, BTreeSet<(String, Option<u32>)>)> = BTreeMap::new();
+    let mut through: BTreeMap<Function, (BTreeSet<Function>, BTreeSet<Place>)> = BTreeMap::new();
     let is_dangerous = |category: &str| {
         let sinks = set.rules.iter().flat_map(|r| r.sinks);
         sinks.into_iter().any(|s| s.analyzer == analyzer.name && s.category == category)
     };
-    let is_outside = |file: &str| file.starts_with('/') || is_test(file) || is_dependency(root, file);
+    let is_outside = |file: &str| is_test(file) || is_elsewhere(root, file);
     // Where parameters are all there is, as in a library, each public function is an entry.
     let is_known = |input: Input| !matches!(input, Input::Other | Input::Parameter | Input::Field);
     let has_known = candidates.iter().any(|c| is_known(c.input) && is_dangerous(&c.ends.sink));
     let mut parameters = 0;
     let mut elsewhere = 0;
-    let mut seen: BTreeSet<(String, Option<u32>)> = BTreeSet::new();
+    let mut seen: BTreeSet<Place> = BTreeSet::new();
     for candidate in candidates {
         if candidate.input == Input::Other || !is_dangerous(&candidate.ends.sink) {
             continue;
@@ -166,10 +167,10 @@ pub fn surface(ctx: &AgentCtx) -> Result<Surface, String> {
 }
 
 /// The places where an atom has input and that no path goes through.
-fn quiet(ctx: &AgentCtx, seen: &BTreeSet<(String, Option<u32>)>) -> Vec<String> {
+fn quiet(ctx: &AgentCtx, seen: &BTreeSet<Place>) -> Vec<String> {
     let Some(engine) = &ctx.engine else { return Vec::new() };
     let root = ctx.source_root.as_deref();
-    let is_outside = |file: &str| file.starts_with('/') || is_test(file) || is_dependency(root, file);
+    let is_outside = |file: &str| is_test(file) || is_elsewhere(root, file);
     let ask = json!({"kind": "tags", "pattern": "framework-(route|input)|cli-source", "limit": 10_000});
     let reply: Value = engine.lock().unwrap().request("query", ask).unwrap_or_default();
     let text = |row: &Value, at: usize| row[at]["v"].as_str().unwrap_or("").to_string();

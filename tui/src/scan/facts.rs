@@ -12,7 +12,6 @@ use crate::agent::finding::{Confidence, Finding, Location, Severity};
 use crate::agent::fingerprint::relative_file;
 use crate::agent::markdown::{clip, visible};
 use crate::agent::proof::{Analyzer, Proof, ProofKind, ProofState};
-use crate::agent::scope::is_dependency;
 use crate::bom;
 use crate::evidence::{self, Kind};
 use crate::shared::facts::{self, Fact};
@@ -221,7 +220,7 @@ impl<'a> Collector<'a> {
             Some("the place is in a test")
         } else if self.sources.is_generated(&file) {
             Some("the place is in a generated file")
-        } else if !is_binary && (file.starts_with('/') || is_dependency(self.root, &file)) {
+        } else if !is_binary && super::is_elsewhere(self.root, &file) {
             Some("the place is in a dependency")
         } else if let Some(reason) = crypto.then(|| self.harmless(&fact, &file)).flatten() {
             Some(reason)
