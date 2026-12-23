@@ -3,8 +3,8 @@ ThisBuild / organization := "io.appthreat"
 ThisBuild / version      := "1.0.3"
 ThisBuild / scalaVersion := "3.10.0"
 
-val chenVersion   = "3.0.1"
-val circeVersion  = "0.14.16"
+val chenVersion   = "4.0.12"
+val circeVersion  = "0.14.17"
 
 ThisBuild / resolvers ++= Seq(
   Resolver.defaultLocal,
@@ -33,8 +33,8 @@ lazy val engine = (project in file("."))
       "org.scala-lang" %% "scala3-repl"     % scalaVersion.value,
       "io.circe"     %% "circe-core"        % circeVersion,
       "io.circe"     %% "circe-parser"      % circeVersion,
-      "com.github.scopt" %% "scopt"         % "4.1.0",
-      "org.slf4j"     % "slf4j-nop"         % "2.0.18",
+      "com.github.scopt" %% "scopt"         % "4.2.0",
+      "org.slf4j"     % "slf4j-nop"         % "2.0.20",
       "org.scalatest" %% "scalatest"        % "3.2.20" % Test
     ),
     Compile / mainClass := Some("io.appthreat.chennai.engine.Main"),

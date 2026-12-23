@@ -1,6 +1,6 @@
 package io.appthreat.chennai.engine.handlers
 
-import io.appthreat.chennai.engine.ReplBridge
+import io.appthreat.chennai.engine.{EngineContexts, ReplBridge}
 import io.appthreat.dataflowengineoss.language.*
 import io.appthreat.dataflowengineoss.language.Path
 import io.appthreat.dataflowengineoss.queryengine.EngineContext
@@ -327,7 +327,7 @@ object FlowHandler:
     srcTags: Seq[String],
     sinkTags: Seq[String]
   ): Iterator[Path] =
-    given EngineContext = EngineContext()
+    given EngineContext = EngineContexts.forGraph(cpg)
     val lang   = Try(cpg.metaData.language.headOption.getOrElse("")).getOrElse("").toUpperCase
     val srcRe  = tagRegex(srcTags)
     val sinkRe = tagRegex(sinkTags)
@@ -401,7 +401,7 @@ object FlowHandler:
 
   /** Compute the `cryptos` flows (crypto-algorithm → crypto-generate), language-aware. */
   private def computeCryptos(cpg: Cpg, take: Int): List[Path] =
-    given EngineContext = EngineContext()
+    given EngineContext = EngineContexts.forGraph(cpg)
     val lang = Try(cpg.metaData.language.headOption.getOrElse("")).getOrElse("").toUpperCase
     val it =
         if DynamicLangs.contains(lang) then

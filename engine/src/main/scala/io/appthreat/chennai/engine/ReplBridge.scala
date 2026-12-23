@@ -59,8 +59,8 @@ final class ReplBridge(cpg: Cpg):
     "import _root_.io.appthreat.dataflowengineoss.language.*",
     "import _root_.io.appthreat.dataflowengineoss.queryengine.EngineContext",
     "import _root_.scala.jdk.CollectionConverters.*",
-    "given EngineContext = EngineContext()",
-    "val atom: _root_.io.shiftleft.codepropertygraph.Cpg = _root_.io.appthreat.chennai.engine.ReplContext.atom"
+    "val atom: _root_.io.shiftleft.codepropertygraph.Cpg = _root_.io.appthreat.chennai.engine.ReplContext.atom",
+    "given EngineContext = _root_.io.appthreat.chennai.engine.EngineContexts.forGraph(atom)"
   ).mkString("\n")
 
   private var state: State = scala.compiletime.uninitialized
