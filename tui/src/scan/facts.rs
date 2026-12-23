@@ -17,6 +17,7 @@ use crate::evidence::{self, Kind};
 use crate::shared::facts::{self, Fact};
 use regex::Regex;
 use serde_json::{Value, json};
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -25,6 +26,9 @@ use std::sync::LazyLock;
 const MAX_CALLS: usize = 20_000;
 /// The report of `atom memory-safety` in the reports directory.
 const MEMORY_REPORT: &str = "memory-safety.json";
+
+/// The name under which the rules of this file report.
+const OWN: &str = "chennai";
 
 /// A rule about calls that are weak by what they say.
 pub struct CallRule {
@@ -195,7 +199,7 @@ impl<'a> Collector<'a> {
     fn harmless(&mut self, fact: &Fact, file: &str) -> Option<&'static str> {
         static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["'`]([A-Za-z0-9+/=_-]{16,})["'`]"#).unwrap());
         let words = format!("{} {}", fact.rule, fact.title).to_lowercase();
-        let statement = fact.line.map(|l| self.sources.statement_at(file, l)).unwrap_or_default();
+        let statement = fact.line.map(|l| self.sources.code_at(file, l)).unwrap_or_default();
         if words.contains("password") {
             None
         } else if (is_digest(&words) || words.contains("random")) && !protects(&statement) {
@@ -216,6 +220,8 @@ impl<'a> Collector<'a> {
         let file = relative_file(self.root, &fact.file);
         let place = |line: Option<u32>| line.map_or(file.clone(), |l| format!("{file}:{l}"));
         let is_binary = analyzer.name == "blint";
+        // The rules of chennai say how severe they are, and analyzers list much that hardly matters.
+        let is_own = analyzer.name == OWN;
         let reason = if is_test(&file) {
             Some("the place is in a test")
         } else if self.sources.is_generated(&file) {
@@ -224,7 +230,7 @@ impl<'a> Collector<'a> {
             Some("the place is in a dependency")
         } else if let Some(reason) = crypto.then(|| self.harmless(&fact, &file)).flatten() {
             Some(reason)
-        } else if matches!(severity(&fact.severity), Severity::Low | Severity::Info) {
+        } else if !is_own && matches!(severity(&fact.severity), Severity::Low | Severity::Info) {
             Some("its severity is low")
         } else {
             None
@@ -267,9 +273,18 @@ impl<'a> Collector<'a> {
             code_digest: None,
         };
         finding.settle(self.root);
-        let family = finding.cwe.as_deref().map(cwe_family).unwrap_or(fact.rule);
-        // Two analyzers, or two rules of one, can object to the same line.
-        self.found.entry((family, file, fact.line)).or_insert(finding);
+        let family = finding.cwe.as_deref().map(cwe_family).unwrap_or_else(|| fact.rule.clone());
+        // Two analyzers, or two rules of one, can object to the same line. The identity of a finding
+        // has the family and the line, so only one of them can stand.
+        let known = self.found.entry((family, file.clone(), fact.line));
+        if let Entry::Occupied(known) = &known {
+            if is_own && known.get().grounded_by != finding.grounded_by {
+                let reason = "another check of the same kind reports that line";
+                self.left_out.entry((fact.rule, reason)).or_default().insert(place(fact.line));
+            }
+            return;
+        }
+        known.or_insert(finding);
     }
 
     fn add_all(&mut self, facts: Vec<Fact>, analyzer: &Analyzer) {
@@ -320,9 +335,14 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
                          many were read."
                     ));
                 }
-                let analyzer = Analyzer { name: "chennai".into(), version: None, roots: Vec::new() };
-                for fact in calls_that_match(&rows, calls, root, &mut all.sources) {
-                    all.add(fact, &analyzer, false);
+                let analyzer = Analyzer { name: OWN.into(), version: None, roots: Vec::new() };
+                let (facts, excused) = calls_that_match(&rows, calls, root, &mut all.sources);
+                facts.into_iter().for_each(|f| all.add(f, &analyzer, false));
+                for (rule, file, line) in excused {
+                    if !is_test(&file) && !super::is_elsewhere(root, &file) {
+                        let reason = "the statement also has something that the rule takes as harmless";
+                        all.left_out.entry((rule, reason)).or_default().insert(format!("{file}:{line}"));
+                    }
                 }
             }
             Err(e) => {
@@ -344,6 +364,19 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
         }
     }
     if let Some(backend) = &ctx.backend {
+        let set = super::own::active();
+        let mut unused: Vec<String> =
+            calls.iter().filter(|r| set.own.contains(r.id)).map(|r| format!("the rule {}", r.id)).collect();
+        if !set.sources.is_empty() {
+            unused.push(format!("the declared input {}", set.sources.join(", ")));
+        }
+        if !unused.is_empty() {
+            result.left_out.push(format!(
+                "These parts of the rule files work only for the languages of atom, and {} does not use them: {}.",
+                backend.backend_name(),
+                unused.join(", ")
+            ));
+        }
         all.add_all(backend.facts(), &backend.analyzer());
     }
     let evidence = ctx.run.lock().unwrap().evidence.clone();
@@ -404,26 +437,32 @@ fn named_calls(ctx: &AgentCtx, rules: &[&CallRule]) -> Result<(Vec<Call>, bool),
     Ok((calls, reply["total"].as_u64().unwrap_or(0) as usize > MAX_CALLS))
 }
 
-/// The rules that a call breaks. The statement in the source is read as well, because the analyzer
+/// The rules that a call breaks, and those that it would break if one of their `unless` patterns did not
+/// match: the rule, the file and the line. The statement in the source is read as well, because the analyzer
 /// splits long ones and leaves out the name that gets the value.
 pub fn calls_that_match(
     calls: &[Call],
     rules: &[&CallRule],
     root: Option<&str>,
     sources: &mut Sources,
-) -> Vec<Fact> {
+) -> (Vec<Fact>, Vec<(String, String, u32)>) {
     let compile = |patterns: &[&str]| patterns.iter().filter_map(|p| Regex::new(p).ok()).collect::<Vec<_>>();
     let compiled: Vec<_> = rules.iter().map(|r| (*r, compile(r.code), compile(r.unless))).collect();
-    let mut facts = Vec::new();
+    let (mut facts, mut excused) = (Vec::new(), Vec::new());
     for call in calls {
         let file = relative_file(root, &call.file);
         let mut text = None;
         for (rule, code, unless) in compiled.iter().filter(|(r, ..)| r.calls.contains(&call.name.as_str())) {
-            let text = text.get_or_insert_with(|| match sources.statement_at(&file, call.line) {
-                statement if statement.is_empty() => call.code.clone(),
+            let text = text.get_or_insert_with(|| match sources.code_at(&file, call.line) {
+                statement if statement.trim().is_empty() => call.code.clone(),
                 statement => statement,
             });
-            if code.iter().all(|p| p.is_match(text)) && !unless.iter().any(|p| p.is_match(text)) {
+            if !code.iter().all(|p| p.is_match(text)) {
+                continue;
+            }
+            if unless.iter().any(|p| p.is_match(text)) {
+                excused.push((rule.id.to_string(), file.clone(), call.line));
+            } else {
                 facts.push(Fact {
                     rule: rule.id.to_string(),
                     cwe: Some(rule.cwe.to_string()),
@@ -438,7 +477,7 @@ pub fn calls_that_match(
             }
         }
     }
-    facts
+    (facts, excused)
 }
 
 fn is_c(ctx: &AgentCtx) -> bool {

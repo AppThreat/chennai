@@ -28,6 +28,20 @@ trusted_copy() {
   echo "$copy"
 }
 
+# Print the place of the threat model of the target branch, which decides what is left out as well.
+# The file is empty when there is none.
+threat_model() {
+  local file copy="$RUNNER_TEMP/chennai-threat-model.md"
+  for file in .chennai/threat-model.md .oss-scanner/threat_model.md; do
+    if git -C "$SCAN_PATH" show "$SCAN_BASE:./$file" > "$copy" 2>/dev/null; then
+      echo "$copy"
+      return
+    fi
+  done
+  : > "$copy"
+  echo "$copy"
+}
+
 scan() {
   local chennai=${SCAN_EXECUTABLE:-chennai} out="$RUNNER_TEMP/chennai-scan" status=0 copy
   local args=("$SCAN_PATH" --reports-dir "$out" --export sarif)
@@ -38,9 +52,7 @@ scan() {
     if [ "$SCAN_CHANGED_ONLY" = true ]; then
       args+=(--since "$SCAN_BASE")
     fi
-    if ! git diff --quiet "$SCAN_BASE...HEAD" -- '**/.chennai/**' '**/.oss-scanner/**' '.chennai/**' '.oss-scanner/**'; then
-      echo "::warning::This pull request changes a threat model, which decides what the scan leaves out."
-    fi
+    args+=(--threat-model "$(threat_model)")
   fi
   if [ -n "$SCAN_BASELINE" ]; then
     copy=$(trusted_copy "$SCAN_BASELINE") || { echo "$copy"; exit 2; }

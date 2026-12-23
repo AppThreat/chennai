@@ -17,6 +17,7 @@ pub mod surface;
 mod tests;
 
 use crate::agent::AgentCtx;
+use crate::agent::change::Change;
 use crate::agent::finding::{Confidence, Finding, Location, Severity};
 use crate::agent::fingerprint::relative_file;
 use crate::agent::proof::{Analyzer, Claim, FlowPath, bind};
@@ -58,6 +59,8 @@ pub struct Scan {
     pub left_out: Vec<String>,
     /// Whether all paths of the analyzer were read.
     pub complete: bool,
+    /// The fingerprints of findings with a path through the change that is looked at.
+    pub changed_paths: BTreeSet<String>,
 }
 
 /// What the analyzer of the open project lists.
@@ -113,7 +116,8 @@ pub fn scan(ctx: &AgentCtx) -> Result<Scan, String> {
     let set = own::active();
     let root = ctx.source_root.as_deref();
     let Listed { analyzer, candidates, gaps, notes, complete } = listed(ctx, set)?;
-    let mut result = apply(candidates, &analyzer, root, set);
+    let change = ctx.run.lock().unwrap().change.clone();
+    let mut result = apply(candidates, &analyzer, root, set, change.as_deref());
     let facts = facts::facts(ctx, &set.calls);
     result.findings.extend(facts.findings);
     result.left_out.extend(facts.left_out);
@@ -164,7 +168,7 @@ fn atom_paths(engine: &mut Engine, set: &RuleSet) -> Result<AtomPaths, String> {
     // Asked first, because the engine refuses it for an atom that cannot show a path.
     let probe = json!({"preset": "sinks", "sinkTags": "sql", "take": 1, "limit": 1});
     engine.request::<Value>("flows", probe).map_err(|e| e.to_string())?;
-    let library = set.sources.is_empty() && !SOURCE_TAGS.split('|').any(|t| present.contains(t));
+    let library = !SOURCE_TAGS.split('|').any(|t| present.contains(t));
     let (mut found, mut gaps, mut notes) = (Vec::new(), Vec::new(), Vec::new());
     let (mut skipped, mut others) = (Vec::new(), BTreeMap::new());
     for (tag, names) in &tags {
@@ -173,32 +177,41 @@ fn atom_paths(engine: &mut Engine, set: &RuleSet) -> Result<AtomPaths, String> {
         if !named && !present.contains(tag) {
             continue;
         }
-        if library && !named && !LIBRARY_TAGS.contains(&tag) {
+        let follow_parameters = library && (named || LIBRARY_TAGS.contains(&tag));
+        if library && !follow_parameters {
             skipped.push(tag);
-            continue;
         }
-        let args = json!({
-            "preset": "sinks", "sinkTags": tag, "sourceTags": SOURCE_TAGS, "publicParameters": library,
-            "sinkNames": names, "sourceNames": set.sources,
-            // Calls with these tags are asked about by their tag alone.
-            "coveredTags": tags.iter().filter(|t| t.1.is_empty()).map(|t| t.0).collect::<Vec<_>>(),
-            "take": MAX_PATHS, "limit": MAX_PATHS,
-        });
-        let reply: Value = engine.request("flows", args).map_err(|e| e.to_string())?;
-        for (name, count) in reply["otherCalls"].as_object().into_iter().flatten() {
-            others.insert(format!("{tag} {name}"), count.as_u64().unwrap_or(0) as usize);
-        }
-        if reply["capped"] == true {
-            gaps.push(format!("there are more than {MAX_PATHS} paths to `{tag}` calls, and only that many were read"));
-        }
-        for flow in reply["flows"].as_array().ok_or("the engine's reply has no flows")? {
-            let mut candidate = candidate(flow, tag, library);
-            let declared = |s: &str| set.sources.iter().any(|name| name == s);
-            if flow["steps"][0]["symbol"].as_str().is_some_and(declared) {
-                candidate.ends.source = own::DECLARED.into();
-                candidate.input = Input::Remote;
+        // A library can also call what a rule file declares as input.
+        let from_sources = !library || !set.sources.is_empty();
+        for parameters in [true, false] {
+            if !(if parameters { follow_parameters } else { from_sources }) {
+                continue;
             }
-            found.push(candidate);
+            let args = json!({
+                "preset": "sinks", "sinkTags": tag, "sourceTags": SOURCE_TAGS, "publicParameters": parameters,
+                "sinkNames": names, "sourceNames": set.sources,
+                // Calls with these tags are asked about by their tag alone.
+                "coveredTags": tags.iter().filter(|t| t.1.is_empty()).map(|t| t.0).collect::<Vec<_>>(),
+                "take": MAX_PATHS, "limit": MAX_PATHS,
+            });
+            let reply: Value = engine.request("flows", args).map_err(|e| e.to_string())?;
+            for (name, count) in reply["otherCalls"].as_object().into_iter().flatten() {
+                others.insert(format!("{tag} {name}"), count.as_u64().unwrap_or(0) as usize);
+            }
+            if reply["capped"] == true {
+                gaps.push(format!(
+                    "there are more than {MAX_PATHS} paths to `{tag}` calls, and only that many were read"
+                ));
+            }
+            for flow in reply["flows"].as_array().ok_or("the engine's reply has no flows")? {
+                let mut candidate = candidate(flow, tag, parameters);
+                let declared = |s: &str| set.sources.iter().any(|name| name == s);
+                if !parameters && flow["steps"][0]["symbol"].as_str().is_some_and(declared) {
+                    candidate.ends.source = own::DECLARED.into();
+                    candidate.input = Input::Remote;
+                }
+                found.push(candidate);
+            }
         }
     }
     // A model's answer is input as well, and it matters where it is run.
@@ -291,7 +304,13 @@ enum Answer {
 /// The findings that end at one call, with the paths of each.
 type Place = (&'static str, String, u32);
 
-fn apply(candidates: Vec<Candidate>, analyzer: &Analyzer, root: Option<&str>, set: &RuleSet) -> Scan {
+fn apply(
+    candidates: Vec<Candidate>,
+    analyzer: &Analyzer,
+    root: Option<&str>,
+    set: &RuleSet,
+    change: Option<&Change>,
+) -> Scan {
     let mut sources = Sources::new(root);
     let mut groups: BTreeMap<Place, (&'static Rule, Vec<Candidate>)> = BTreeMap::new();
     let mut left_out: BTreeMap<(&'static str, String), BTreeSet<(String, u32)>> = BTreeMap::new();
@@ -351,7 +370,16 @@ fn apply(candidates: Vec<Candidate>, analyzer: &Analyzer, root: Option<&str>, se
     if !kinds.is_empty() {
         result.left_out.push(format!("No rule covers the paths to these calls: {}.", counted(kinds)));
     }
-    result.findings = groups.into_values().map(|(rule, paths)| finding(rule, paths, analyzer, root)).collect();
+    for (rule, paths) in groups.into_values() {
+        let changed = change.is_some_and(|change| {
+            paths.iter().flat_map(|c| &c.path.steps).any(|step| change.holds(&step.file, step.line))
+        });
+        let finding = finding(rule, paths, analyzer, root);
+        if changed {
+            result.changed_paths.insert(finding.fingerprint.clone());
+        }
+        result.findings.push(finding);
+    }
     result
 }
 

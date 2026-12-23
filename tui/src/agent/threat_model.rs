@@ -85,6 +85,24 @@ impl ThreatModel {
         Some(model)
     }
 
+    /// The threat model in a file that the user named, or `None` when the file is empty.
+    pub fn read(path: &Path) -> Result<Option<ThreatModel>, String> {
+        let cannot = |e: std::io::Error| format!("{}: {e}", path.display());
+        let bytes = std::fs::read(path).map_err(cannot)?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(format!("{} is larger than {} KiB", path.display(), MAX_BYTES / 1024));
+        }
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        if text.trim().is_empty() {
+            return Ok(None);
+        }
+        let sha256 = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+        let mut model = ThreatModel { path: path.display().to_string(), sha256, ..Default::default() };
+        model.parse(&text);
+        model.text = text;
+        Ok(Some(model))
+    }
+
     fn warn(&mut self, message: impl Into<String>) {
         self.warnings.push(message.into());
     }

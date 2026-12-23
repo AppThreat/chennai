@@ -175,7 +175,7 @@ impl Decisions {
         for finding in findings {
             if let Known::Decided(triage) = self.about(finding, today) {
                 finding.set_triage(Some(triage));
-            } else if finding.triage.as_ref().is_some_and(|t| t.state != TriageState::Baseline) {
+            } else if finding.triage.as_ref().is_some_and(|t| t.reason.as_deref() != Some(FROM_FILE)) {
                 finding.set_triage(None);
             }
         }
@@ -244,6 +244,10 @@ pub fn apply_to(ctx: &AgentCtx) -> Applied {
     applied
 }
 
+/// The reason that a finding has when a file named with `--baseline` lists it. The decision is not in
+/// the project then, and nobody can take it back there.
+const FROM_FILE: &str = "listed in the file of --baseline";
+
 /// Attach the decisions to the findings of a run. The first of `all` that has one wins.
 pub fn apply(findings: &mut FindingSet, all: &[&Decisions], root: Option<&str>) -> Applied {
     let today = chrono::Local::now().date_naive();
@@ -253,11 +257,14 @@ pub fn apply(findings: &mut FindingSet, all: &[&Decisions], root: Option<&str>) 
         finding.code_digest = Some(code_digest(finding, &mut sources));
         let mut over = false;
         let mut decided = None;
-        for decisions in all {
+        for (number, decisions) in all.iter().enumerate() {
             match decisions.about(finding, today) {
                 Known::Nothing => {}
                 Known::Over => over = true,
-                Known::Decided(triage) => {
+                Known::Decided(mut triage) => {
+                    if number > 0 {
+                        triage.reason = Some(FROM_FILE.into());
+                    }
                     decided = Some(triage);
                     break;
                 }
@@ -279,7 +286,7 @@ fn code_digest(finding: &Finding, sources: &mut Sources) -> String {
     let steps = steps.map(|s| (s.file.as_str(), s.line, s.code.as_str()));
     let ends = [&finding.source, &finding.sink].map(|l| (l.file.as_str(), l.line, ""));
     let mut statement = |(file, line, code): (&str, Option<u32>, &str)| {
-        let text = line.map(|l| sources.statement_at(file, l)).filter(|t| !t.trim().is_empty());
+        let text = line.map(|l| sources.exact_statement(file, l)).filter(|t| !t.trim().is_empty());
         let text = text.unwrap_or_else(|| code.to_string());
         format!("{file}\0{}\0", text.split_whitespace().collect::<Vec<_>>().join(" "))
     };
@@ -344,6 +351,33 @@ mod tests {
 
     fn triage(state: TriageState) -> Triage {
         Triage { state, reason: Some("checked elsewhere".into()), until: None }
+    }
+
+    #[test]
+    fn the_end_of_a_long_statement_counts_too() {
+        for code in [format!("a = 1\nb = a\nrun(\n{}  b)\n", "  1,\n".repeat(60)), format!("a\nb\nrun({}b)\n", "1, ".repeat(900))] {
+            let (dir, mut set) = project(&code);
+            apply(&mut set, &[], dir.path().to_str());
+            let before = set.findings[0].code_digest.clone().unwrap();
+            std::fs::write(dir.path().join("a.py"), code.replace("b)", "c)")).unwrap();
+            apply(&mut set, &[], dir.path().to_str());
+            assert_ne!(set.findings[0].code_digest.as_ref(), Some(&before));
+        }
+    }
+
+    #[test]
+    fn a_known_finding_is_open_again_once_its_own_decision_is_gone() {
+        let (dir, mut set) = project(CODE);
+        let root = dir.path().to_str();
+        apply(&mut set, &[], root);
+        let mut known = Decisions::default();
+        known.decide(&set.findings[0], Triage { state: TriageState::Baseline, reason: None, until: None }).unwrap();
+        for (all, stays) in [(vec![&known], false), (vec![&Decisions::default(), &known], true)] {
+            apply(&mut set, &all, root);
+            assert!(set.findings[0].triage.is_some());
+            Decisions::default().show_in(&mut set.findings);
+            assert_eq!(set.findings[0].triage.is_some(), stays);
+        }
     }
 
     #[test]

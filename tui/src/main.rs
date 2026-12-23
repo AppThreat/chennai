@@ -344,6 +344,9 @@ enum CliCommand {
         /// Leave out the findings that this file lists, written with `chennai triage baseline`.
         #[arg(long, value_name = "FILE")]
         baseline: Option<PathBuf>,
+        /// Use this threat model instead of the one in the project. An empty file stands for none.
+        #[arg(long, value_name = "FILE")]
+        threat_model: Option<PathBuf>,
         /// Also use the rules of this TOML file. Can be given more than once. The file
         /// ~/.config/chennai/rules.toml is always used.
         #[arg(long, value_name = "FILE")]
@@ -2310,6 +2313,9 @@ fn gather_evidence(
     if let Some(missing) = given.iter().find(|p| !p.exists()) {
         return Err(format!("--evidence {}: no such file or directory", missing.display()).into());
     }
+    if reports_dir.ancestors().any(|p| p.ends_with(".chen")) {
+        agent::seal::refuse_links(reports_dir)?;
+    }
     std::fs::create_dir_all(reports_dir)?;
     let project = source_root.map(Path::new).filter(|p| p.is_dir());
     if let (Some(project), true) = (project, make && given.is_empty()) {
@@ -2830,6 +2836,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
         }
         CliCommand::Scan {
             path, source, engine, since, reports_dir, json, export, min_severity, fail_on, rules, list_rules, baseline,
+            threat_model,
         } => {
             use_rules(rules);
             if *list_rules {
@@ -2843,6 +2850,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 since: since.clone(),
                 reports_dir: reports_dir.clone(),
                 baseline: baseline.clone(),
+                threat_model: threat_model.clone(),
             };
             let view = View { min_severity: min_severity.map(Into::into), include_low_value: false };
             let outcome = scan::run::run(&options, &view, export).unwrap_or_else(|e| exit_unreadable(&e));
@@ -3005,7 +3013,13 @@ fn open_report(
 ) -> Result<(PathBuf, Report, agent::triage::Decisions), String> {
     let root = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
     let in_project = root.join(".chen").join("chennai-reports").join("report.json");
+    let given = report.is_some();
     let mut report = agent::triage::own_report(report.unwrap_or(&in_project))?;
+    // A decision about another project would be saved here and never be used.
+    let about = report.path.as_deref().map(Path::new).filter(|p| given && p.is_absolute() && p.is_dir());
+    if let Some(about) = about.filter(|p| p.canonicalize().is_ok_and(|p| p != root)) {
+        return Err(format!("the report is about {0}; add --path {0}", about.display()));
+    }
     let decisions = agent::triage::Decisions::load(&root)?;
     decisions.show_in(&mut report.findings);
     Ok((root, report, decisions))

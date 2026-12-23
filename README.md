@@ -211,8 +211,9 @@ rules = ["path-traversal"]
 `chennai scan . --rules team.toml` uses the file, and so does `chennai audit`. Rules in
 `~/.config/chennai/rules.toml` are always used. A project can hide its weaknesses behind such a file, so
 `.chennai/rules.toml` in the project is used only when `--rules` names it, and the report says which files were
-in use. A sink with `calls` alone and the `[[source]]` entries work for the languages of atom; for another
-analyzer, a sink names it and one of its categories, such as `{ analyzer = "golem", tag = "command" }`.
+in use. A sink with `calls` alone and the `[[call]]` and `[[source]]` entries work for the languages of atom, and
+the report says when they were not used; for another analyzer, a sink names it and one of its categories, such as
+`{ analyzer = "golem", tag = "command" }`.
 
 Mark the lines that have to be found in a directory of samples with a comment `scan: audit-log-forging`, and
 check that the rules find those lines and no others:
@@ -226,6 +227,9 @@ In a build, look only at what changed and fail on serious findings:
 ```bash
 chennai scan . --since origin/main --fail-on high --export sarif
 ```
+
+The threat model of the project can leave findings out. When you scan a change of somebody else, name the one that
+counts with `--threat-model FILE`; an empty file stands for none.
 
 A scan covers the main language of the project. The report names source files in other languages and files that
 the analyzer could not read, and says that it is incomplete when code of the main language is missing.

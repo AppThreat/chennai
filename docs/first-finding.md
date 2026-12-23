@@ -120,9 +120,8 @@ For a project with many old findings, record them once and commit the file:
 chennai triage baseline --output .github/chennai-baseline.json
 ```
 
-Then add `baseline: .github/chennai-baseline.json`. In a pull request the Action reads this file and the rule file
-from the target branch, because a pull request could hide its own findings with them. It warns when a pull
-request changes `.chennai/threat-model.md`, which also decides what is left out.
+Then add `baseline: .github/chennai-baseline.json`. In a pull request the Action reads this file, the rule file and
+the threat model from the target branch, because a pull request could hide its own findings with them.
 
 ## Go on
 

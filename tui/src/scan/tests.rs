@@ -34,7 +34,7 @@ fn analyzer(name: &str) -> Analyzer {
 fn judge_text(name: &str, text: &str, candidates: Vec<Candidate>) -> Scan {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("app.js"), text).unwrap();
-    apply(candidates, &analyzer(name), dir.path().to_str(), &RuleSet::built_in())
+    apply(candidates, &analyzer(name), dir.path().to_str(), &RuleSet::built_in(), None)
 }
 
 /// Code at the sink that has what the rule needs, and code that has not.
@@ -159,10 +159,10 @@ fn paths_to_one_call_are_one_finding_with_the_shortest_as_proof() {
             at("framework-input", &[(3, "c"), (20, SQL)]),
         ]
     };
-    let forward = apply(candidates(), &analyzer("atom"), None, &RuleSet::built_in());
+    let forward = apply(candidates(), &analyzer("atom"), None, &RuleSet::built_in(), None);
     let mut turned = candidates();
     turned.reverse();
-    let backward = apply(turned, &analyzer("atom"), None, &RuleSet::built_in());
+    let backward = apply(turned, &analyzer("atom"), None, &RuleSet::built_in(), None);
     assert_eq!(
         serde_json::to_string(&forward.findings).unwrap(),
         serde_json::to_string(&backward.findings).unwrap()
@@ -178,9 +178,9 @@ fn paths_to_one_call_are_one_finding_with_the_shortest_as_proof() {
 fn what_is_left_out_is_named_once_and_not_beside_a_finding() {
     let bound = || path(ends("framework-input", "sql", "query", Some((2, None))), &["a", "b", SQL]);
     let hit = path(ends("framework-input", "sql", "query", Some((1, None))), &["a", "b", SQL]);
-    let both = apply(vec![bound(), hit], &analyzer("atom"), None, &RuleSet::built_in());
+    let both = apply(vec![bound(), hit], &analyzer("atom"), None, &RuleSet::built_in(), None);
     assert_eq!((both.findings.len(), both.left_out.len()), (1, 0));
-    let left = apply(vec![bound(), bound()], &analyzer("atom"), None, &RuleSet::built_in());
+    let left = apply(vec![bound(), bound()], &analyzer("atom"), None, &RuleSet::built_in(), None);
     assert_eq!(left.left_out.len(), 1);
     assert!(left.left_out[0].contains("1 call(s)") && left.left_out[0].contains("app.js:3"));
 
@@ -191,13 +191,13 @@ fn what_is_left_out_is_named_once_and_not_beside_a_finding() {
             candidate
         })
         .collect();
-    assert!(apply(many, &analyzer("atom"), None, &RuleSet::built_in()).left_out[0].ends_with("and 3 more."));
+    assert!(apply(many, &analyzer("atom"), None, &RuleSet::built_in(), None).left_out[0].ends_with("and 3 more."));
 }
 
 #[test]
 fn paths_without_a_rule_are_counted() {
     let run = |sink: &str, source: &str| {
-        apply(vec![path(ends(source, sink, "f", None), &["a", "b"])], &analyzer("golem"), None, &RuleSet::built_in()).left_out
+        apply(vec![path(ends(source, sink, "f", None), &["a", "b"])], &analyzer("golem"), None, &RuleSet::built_in(), None).left_out
     };
     assert_eq!(run("logging", "http-input"), ["No rule covers the paths to these calls: logging f (1)."]);
     assert!(run("filesystem", "crypto-material")[0].contains("filesystem f from crypto-material (1)"));
@@ -220,11 +220,11 @@ fn tests_dependencies_and_unfinished_paths_are_no_findings() {
         ("node_modules/a/i.js", 0),
         ("/usr/lib/go/src/a.go", 0),
     ] {
-        assert_eq!(apply(vec![at(file)], &analyzer("kosi"), None, &RuleSet::built_in()).findings.len(), reported, "{file}");
+        assert_eq!(apply(vec![at(file)], &analyzer("kosi"), None, &RuleSet::built_in(), None).findings.len(), reported, "{file}");
     }
     let mut goes_on = at("a.kt");
     goes_on.ends.goes_on = true;
-    let result = apply(vec![goes_on], &analyzer("kosi"), None, &RuleSet::built_in());
+    let result = apply(vec![goes_on], &analyzer("kosi"), None, &RuleSet::built_in(), None);
     assert!(result.findings.is_empty() && result.left_out.is_empty());
 }
 
@@ -233,7 +233,7 @@ fn a_parameter_of_a_library_needs_text_that_is_put_together() {
     let run = |builds_text, name: &str| {
         let mut candidate = path(ends("parameter", "sql", "executeQuery", Some((1, None))), &["a", "b", SQL]);
         candidate.builds_text = builds_text;
-        apply(vec![candidate], &analyzer(name), None, &RuleSet::built_in()).findings
+        apply(vec![candidate], &analyzer(name), None, &RuleSet::built_in(), None).findings
     };
     let found = run(true, "atom");
     assert_eq!(found[0].confidence, Confidence::Low);
@@ -320,7 +320,59 @@ fn broken(text: &str, name: &str) -> Vec<String> {
     let call = Call { name: name.into(), code: text.into(), file: "a.py".into(), line: 1 };
     let rules: Vec<_> = CALL_RULES.iter().collect();
     let found = calls_that_match(&[call], &rules, root, &mut source::Sources::new(root));
-    found.into_iter().map(|f| f.rule).collect()
+    found.0.into_iter().map(|f| f.rule).collect()
+}
+
+#[test]
+fn a_comment_does_not_change_what_a_statement_does() {
+    for (code, file, rest) in [
+        ("md5(password)  # not bcrypt", "a.py", "md5(password)  "),
+        ("get('#', \"scan: \" + u, verify=False)", "a.py", "get('#', \"scan: \" + u, verify=False)"),
+        ("a = 7 // 2", "a.py", "a = 7 // 2"),
+        ("x = \"\"\"\nit's # text\n\"\"\"  # note", "a.py", "x = \"\"\"\nit's # text\n\"\"\"  "),
+        ("md5(p /* bcrypt\n */) // more", "a.js", "md5(p  ) "),
+        ("/https?:\\/\\//.test(u) && md5(p)", "a.js", "/https?:\\/\\//.test(u) && md5(p)"),
+        ("'http://x' + `// ${p}`", "a.ts", "'http://x' + `// ${p}`"),
+        ("#[Route] f(); # x", "a.php", "#[Route] f(); "),
+        ("a /* open", "a.c", "a  "),
+        ("é \\", "a.c", "é \\"),
+    ] {
+        assert_eq!(source::without_comments(code, file), rest, "{code}");
+    }
+    assert_eq!(broken("h = hashlib.md5(password)  # TODO: bcrypt", "md5"), ["weak-password-hash"]);
+    assert!(broken("h = hashlib.md5(body)  # not a password", "md5").is_empty());
+}
+
+#[test]
+fn a_path_through_the_change_counts_when_the_finding_shows_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+            "-c", "core.hooksPath=/dev/null"];
+        assert!(std::process::Command::new("git").current_dir(dir.path()).args(identity).args(args).output().unwrap().status.success());
+    };
+    std::fs::write(dir.path().join("app.js"), "exec(v)\n").unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "one"]);
+    std::fs::write(dir.path().join("new.js"), "run(req.query)\n").unwrap();
+    let change = Change::since(dir.path(), "main").unwrap();
+    let from = |file: &str, extra: usize| {
+        let mut candidate = path(ends("http", "code-execution", "exec", None), &["req.query", "v", "exec(v)"]);
+        for step in &mut candidate.path.steps {
+            step.file = "app.js".into();
+            step.line = Some(1);
+        }
+        let middle = FlowStep { file: file.into(), ..candidate.path.steps[1].clone() };
+        candidate.path.steps.splice(1..1, vec![middle; extra]);
+        candidate
+    };
+    let root = dir.path().to_str();
+    let run = |paths| apply(paths, &analyzer("atom"), root, &RuleSet::built_in(), Some(&change));
+    let both = run(vec![from("app.js", 0), from("new.js", 1)]);
+    assert_eq!((both.findings.len(), both.changed_paths.len()), (1, 1));
+    assert!(both.findings[0].proof.witness.iter().flat_map(|w| &w.steps).all(|s| s.file == "app.js"));
+    assert!(run(vec![from("app.js", 0)]).changed_paths.is_empty());
 }
 
 #[test]
@@ -422,7 +474,7 @@ fn a_rule_file_adds_rules_and_switches_them_off() {
         std::fs::write(dir.path().join("app.js"), format!("x\n{code}\n")).unwrap();
         let ends = ends("http", category, call, Some((1, None)));
         let inner = &code[code.find('(').unwrap() + 1..code.len() - 1];
-        apply(vec![path(ends, &["input", inner, code])], &analyzer("atom"), root, &set)
+        apply(vec![path(ends, &["input", inner, code])], &analyzer("atom"), root, &set, None)
     };
     assert_eq!(rule_of(&run("writeAudit(v)", "*", "writeAudit").findings[0]), "audit-log-forging");
     assert!(run("writeAudit(oneLine(v))", "*", "writeAudit").findings.is_empty());
@@ -538,7 +590,7 @@ fn a_file_outside_the_project_is_not_read() {
     std::fs::write(dir.path().join("out.js"), format!("value = input\nif (!A.test(value)) return\n{SQL}\n")).unwrap();
     let mut candidate = path(ends("framework-input", "sql", "query", Some((1, None))), &["input", "value", SQL]);
     candidate.path.steps.iter_mut().for_each(|s| s.file = "../out.js".into());
-    let found = apply(vec![candidate], &analyzer("atom"), dir.path().join("in").to_str(), &RuleSet::built_in());
+    let found = apply(vec![candidate], &analyzer("atom"), dir.path().join("in").to_str(), &RuleSet::built_in(), None);
     assert_eq!(found.findings.len(), 1);
 }
 

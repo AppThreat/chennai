@@ -4,6 +4,7 @@ use super::rules::{Input, Need, TO_NUMBER};
 use crate::agent::proof::{FlowPath, FlowStep};
 use crate::agent::shell::confine_path;
 use regex::Regex;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::rc::Rc;
@@ -24,6 +25,8 @@ const MAX_BEFORE: usize = 25;
 pub struct Sources<'a> {
     root: Option<&'a str>,
     files: HashMap<String, Rc<Vec<String>>>,
+    /// The digests of whole files.
+    digests: HashMap<String, String>,
 }
 
 /// What the code says along one path.
@@ -53,16 +56,38 @@ const MAX_AFTER: usize = 10;
 
 impl<'a> Sources<'a> {
     pub fn new(root: Option<&'a str>) -> Self {
-        Sources { root, files: HashMap::new() }
+        Sources { root, files: HashMap::new(), digests: HashMap::new() }
     }
 
     /// The statement on one line of a file, as one text. Empty when the file cannot be read.
     pub fn statement_at(&mut self, file: &str, line: u32) -> String {
         let lines = self.lines(file);
         let (start, end) = statement(&lines, line as usize);
-        // The mark of a sample names the rule, which can look like a part of the code.
-        let without_mark = |l: &String| l.split("scan: ").next().unwrap_or("").to_string();
-        lines[start..end].iter().map(without_mark).collect::<Vec<_>>().join("\n")
+        lines[start..end].join("\n")
+    }
+
+    /// The statement on one line without its comments, which say nothing about what the code does.
+    pub fn code_at(&mut self, file: &str, line: u32) -> String {
+        without_comments(&self.statement_at(file, line), file)
+    }
+
+    /// Text that changes whenever the statement on one line does. Where the statement may go on after
+    /// what [`Sources::statement_at`] reads, it stands for the whole file.
+    pub fn exact_statement(&mut self, file: &str, line: u32) -> String {
+        let lines = self.lines(file);
+        let (start, end) = statement(&lines, line as usize);
+        let is_cut = end - start >= MAX_STATEMENT || lines[start..end].iter().any(|l| l.chars().count() >= MAX_LINE);
+        if start < end && !is_cut {
+            return lines[start..end].join("\n");
+        }
+        if let Some(digest) = self.digests.get(file) {
+            return digest.clone();
+        }
+        let read = || std::fs::read(confine_path(Path::new(self.root?), file).ok()?).ok();
+        let hex = |bytes: Vec<u8>| Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        let digest: String = read().map(hex).unwrap_or_default();
+        self.digests.insert(file.to_string(), digest.clone());
+        digest
     }
 
     /// Whether a tool wrote the file, going by its name and the usual words at its start.
@@ -282,6 +307,56 @@ fn statement(lines: &[String], at: usize) -> (usize, usize) {
         }
     }
     (start, end)
+}
+
+/// The code of `text` from `file` without comments.
+pub fn without_comments(text: &str, file: &str) -> String {
+    let extension = file.rsplit('.').next().unwrap_or("");
+    let hash = matches!(extension, "py" | "pyi" | "rb" | "php" | "sh");
+    let slash = !matches!(extension, "py" | "pyi" | "rb" | "sh");
+    let chars: Vec<char> = text.chars().collect();
+    let next = |i: usize| chars.get(i).copied().unwrap_or('\n');
+    let (mut out, mut i) = (String::with_capacity(text.len()), 0);
+    // The quote of the text that `i` is in, and how many of them end it.
+    let mut quote: Option<(char, usize)> = None;
+    while i < chars.len() {
+        let c = chars[i];
+        let run = |q: char| (i..i + 3).take_while(|j| next(*j) == q).count();
+        let mut width = 1;
+        match quote {
+            _ if c == '\\' => width = 2,
+            Some((q, n)) if c == q && run(q) >= n => {
+                quote = None;
+                width = n;
+            }
+            // Text in single quotes ends with its line, so this one was no text.
+            Some((q, 1)) if c == '\n' && q != '`' => quote = None,
+            Some(_) => {}
+            None if matches!(c, '"' | '\'' | '`') => {
+                width = if c != '`' && run(c) == 3 { 3 } else { 1 };
+                quote = Some((c, width));
+            }
+            None if hash && c == '#' && next(i + 1) != '[' || slash && c == '/' && next(i + 1) == '/' => {
+                while next(i) != '\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            None if slash && c == '/' && next(i + 1) == '*' => {
+                i += 2;
+                while i < chars.len() && !(chars[i] == '*' && next(i + 1) == '/') {
+                    i += 1;
+                }
+                i += 2;
+                out.push(' ');
+                continue;
+            }
+            None => {}
+        }
+        out.extend(chars[i..chars.len().min(i + width)].iter());
+        i += width;
+    }
+    out
 }
 
 /// The brackets that a line opens, less those it closes. Text in quotes does not count.

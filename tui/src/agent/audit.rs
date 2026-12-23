@@ -466,7 +466,8 @@ pub fn run_audit_with(
 
     // --- Verification ---
     if let Some(change) = &change {
-        let outside = change.apply(&mut ctx.findings.lock().unwrap());
+        let reached = ctx.run.lock().unwrap().changed_paths.clone();
+        let outside = change.apply(&mut ctx.findings.lock().unwrap(), &reached);
         if outside > 0 {
             eprintln!("\n[audit] {outside} finding(s) do not touch the change and are set aside.");
         }

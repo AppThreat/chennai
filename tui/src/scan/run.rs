@@ -9,7 +9,7 @@ use crate::agent::fingerprint::relative_file;
 use crate::agent::record::{RunRecord, StageStatus};
 use crate::agent::report::{self, ExportFormat, Report, SchemaVersion, View};
 use crate::agent::threat_model::ThreatModel;
-use crate::agent::{AgentCtx, group, rate, review, triage};
+use crate::agent::{AgentCtx, group, rate, review, seal, triage};
 use crate::analysis::{self, Analyzer, BackendCtx};
 use crate::bom;
 use crate::engine::Engine;
@@ -29,6 +29,8 @@ pub struct Options {
     pub reports_dir: Option<PathBuf>,
     /// A file with findings that were known before.
     pub baseline: Option<PathBuf>,
+    /// The threat model to use instead of the one in the project. An empty file stands for none.
+    pub threat_model: Option<PathBuf>,
 }
 
 pub struct Outcome {
@@ -77,6 +79,9 @@ fn prepare(options: &Options) -> Result<Prepared, String> {
     }
     let reports_dir =
         options.reports_dir.clone().unwrap_or_else(|| source.join(".chen").join("chennai-reports"));
+    if options.reports_dir.is_none() {
+        seal::refuse_links(&reports_dir)?;
+    }
     std::fs::create_dir_all(&reports_dir).map_err(|e| format!("{}: {e}", reports_dir.display()))?;
     let change = options.since.as_deref().map(|rev| Change::since(&source, rev)).transpose()?;
 
@@ -90,7 +95,10 @@ fn prepare(options: &Options) -> Result<Prepared, String> {
         }
     }
     let baseline = options.baseline.as_deref().map(triage::Decisions::read).transpose()?;
-    let threat_model = ThreatModel::load(&source);
+    let threat_model = match &options.threat_model {
+        Some(file) => ThreatModel::read(file)?,
+        None => ThreatModel::load(&source),
+    };
     let run = RunRecord {
         evidence: Some(Arc::new(Evidence::load(Some(&source), Some(&reports_dir), &[]))),
         threat_model: threat_model.as_ref().map(ThreatModel::info),
@@ -134,7 +142,8 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
     }
     let change = ctx.run.lock().unwrap().change.clone();
     if let Some(change) = change {
-        change.apply(&mut ctx.findings.lock().unwrap());
+        let reached = ctx.run.lock().unwrap().changed_paths.clone();
+        change.apply(&mut ctx.findings.lock().unwrap(), &reached);
     }
     if let Some(model) = &threat_model {
         review::apply_scope_rules(&ctx, model);
@@ -178,7 +187,9 @@ pub fn add_findings(ctx: &AgentCtx) -> Result<bool, String> {
     for finding in result.findings {
         findings.add(finding);
     }
-    ctx.run.lock().unwrap().scan_notes = result.left_out;
+    let mut run = ctx.run.lock().unwrap();
+    run.scan_notes = result.left_out;
+    run.changed_paths = result.changed_paths;
     Ok(result.complete)
 }
 
@@ -215,7 +226,8 @@ fn open(path: &Path, source: &Path, reports_dir: &Path, engine: Option<&str>) ->
     if !current {
         // What an earlier run left must not pass for the result of this one.
         let old = analyzer.map_or(own.clone(), |a| reports_dir.join(a.report));
-        if old.exists() {
+        // A dangling link is no file yet, and the analyzer would write through it.
+        if old.symlink_metadata().is_ok() {
             std::fs::remove_file(&old).map_err(|e| format!("{}: {e}", old.display()))?;
         }
         eprintln!("[scan] Analyzing {} with {}...", source.display(), analyzer.map_or("atom", |a| a.name));
