@@ -1,6 +1,6 @@
 ---
 name: chennai-ai-agents
-description: "Reviews code that uses language models, agents, tools and MCP servers: prompt injection, model output that reaches a shell, query or page, tools with too much power, poisoned tool descriptions and memory, unsafe model files. Use when the user asks about the security of an LLM feature, an agent, a RAG pipeline or an MCP server."
+description: "Reviews code that uses language models, agents, tools and MCP servers: prompt injection, model output that reaches a shell, query or page, tools with too much power, poisoned tool descriptions and memory, unsafe model files. Use when the user asks about the security of an LLM feature, a chatbot, an agent, a RAG pipeline or an MCP server, or whether a message, page or document could make one misbehave."
 ---
 
 # Review an AI application or agent
