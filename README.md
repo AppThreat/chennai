@@ -227,21 +227,38 @@ entrypoints, auth boundaries, confirmed/refuted findings, user corrections) unde
 - Facts are auto-pruned at session start and after each save (de-duplication,
   staleness demotion, eviction of low-priority facts when over budget).
 
-### Structured findings with verified proofs
+### Findings and their proofs
 
-When the AI agent identifies a security weakness it records it as a **structured finding**
-rather than free-form prose, using the `report_finding` tool.
+When the AI agent identifies a security weakness it records it with the `report_finding` tool: a
+title, severity, confidence and CWE, a source and a sink location, and what proves them. With an
+atom open that is `proof_expr`, a chen data-flow expression. With another analyzer it is
+`proof_ref`, a slice or evidence id from its report, or nothing, in which case the analyzer
+searches its report for the claim.
 
-- Each finding carries a source and sink location, a severity and confidence, an optional
-  CWE, the sanitizers that were checked, and a chen DSL **proof expression** that demonstrates
-  the untrusted-input-to-sink data flow.
-- The proof is **re-executed against the engine at submission time**. If the flow resolves to
-  one or more real paths the finding is marked verified and keeps its confidence; if it resolves
-  to zero paths the confidence is demoted to low, so an unproven claim is never reported as a
-  high-confidence result. Repeated submissions of the same proof reuse the first result.
-- In headless mode (`--ask`) the accumulated findings are deduplicated, ranked by severity and
-  confidence, and written to `report.md` and `report.json` in the reports directory. A one-line
-  token-usage and finding-count summary is printed when the run finishes.
+The proof is checked when the finding is submitted. A path only counts when it starts at the
+claimed source and ends at the claimed sink, within two lines.
+
+| State          | Meaning                                                   | Confidence      | Asserted             |
+| -------------- | --------------------------------------------------------- | --------------- | -------------------- |
+| `proven`       | The analyzer reproduced the claim                         | as claimed      | yes                  |
+| `mismatch`     | It returned paths or records, none matching the claim     | Low             | no                   |
+| `refuted`      | It ran to completion and found nothing                    | Low             | no                   |
+| `error`        | It failed, so nothing is known; the proof can be retried  | at most Plausible | unless Low         |
+| `not_assessed` | Nothing checked the claim, or not every path was searched | at most Plausible | unless Low         |
+
+`refuted` says what the analyzer found, not that the code is safe, and `error` and `not_assessed`
+never mean that a path is unreachable. An atom check reads at most 1000 paths of an expression.
+An expression runs once per session when its answer is complete; errors are not remembered.
+
+Findings are merged when they have the same fingerprint, or the same CWE family at the same source
+and sink lines. The fingerprint is built from the CWE family, the sink's file and method, and the
+code at the source and the sink, so it does not change when lines are inserted above or a title is
+reworded. The record with the better proof is kept.
+
+In headless mode (`--ask`) the findings are written to `report.md` and `report.json` in the reports
+directory. `report.md` shows the asserted findings with their state and the two ends of the
+witness path, and counts the others. `report.json` holds every finding. A summary line with token
+use and finding counts is printed when the run finishes.
 
 ### Session working memory
 
@@ -327,13 +344,9 @@ supported for the most stable output.
 - `--resume` skips stages that already completed in a prior run and restores findings/notes
   from `.chen/agent-state/`, so interrupted or truncated audits can pick up where they left off.
   Stage progress is saved incrementally after each completed stage.
-- `--include-low-value` includes low-confidence (`Confidence::Low`) and unreachable findings in
-  the human Markdown report (`report.md`). By default these are hidden (with a count footer);
-  `report.json` always includes all findings regardless.
-- `--json` emits a `chennai.audit.v1` object on **stdout** (all progress stays on stderr), which is
-  the stable contract the benchmark harness in `bench/` consumes. The same `--json` flag on the
-  top-level `--ask` (single-agent) and `--orchestrate` paths emits the same schema with
-  `"mode": "single"` / `"mode": "orchestrate"`, so all three run modes are directly comparable.
+- `--include-low-value` also shows the findings that are not asserted in `report.md`.
+  `report.json` always includes all findings.
+- `--json` prints the [JSON document](#json-output) on stdout.
 
 The recon stage records candidate dangerous sink call sites in the Process Note's `candidate_sinks`
 field (structured as `"file:line sink_api"`), and sink-hunter starts from that list instead of
@@ -341,8 +354,26 @@ re-discovering sinks from scratch.
 
 Reports (`report.md`/`report.json`), the working note, and the reconciling run profile
 (`.chen/agent-state/profile.json`) are written just as with `--orchestrate`. Note that
-`report.md` hides low-confidence and unreachable findings by default (see `--include-low-value`);
+`report.md` hides findings that are not asserted by default (see `--include-low-value`);
 `report.json` always contains the complete set.
+
+### JSON output
+
+`--json` works with `chennai audit` and with `--ask`, with or without `--orchestrate`. Stdout
+carries one `chennai.audit.v2` document and all progress goes to stderr. The document is described
+by [`docs/schema/chennai.audit.v2.schema.json`](docs/schema/chennai.audit.v2.schema.json).
+
+```bash
+chennai ./app --ask "Audit for SQL injection" --json > result.json
+```
+
+Its main keys are `mode` (`audit`, `orchestrate` or `single`), `analyzers`, `findings` (a flat
+list, each with `asserted`, `fingerprint` and a `proof` carrying `state`, `reason` and the
+`witness` path), `totals` (with a count per proof state), `stages` and `profile`. Read `asserted`
+to decide which findings to act on.
+
+`--schema v1` prints the previous `chennai.audit.v1` shape, where `proof.verified` and
+`reachable` are true only for proven findings. It will be removed after one release.
 
 ### Options
 
@@ -352,7 +383,8 @@ Reports (`report.md`/`report.json`), the working note, and the reconciling run p
 | `--theme dark/light`   | dark                  | Color theme                                                         |
 | `--source PATH`        | project dir           | Project source root for file resolution                             |
 | `--ask TEXT`           | --                    | Headless mode: ask a question and print the answer                  |
-| `--json`               | false                 | Emit a `chennai.audit.v1` JSON object on stdout (with `--ask`/`--orchestrate`) |
+| `--json`               | false                 | Print a JSON document on stdout (with `--ask`/`--orchestrate`)      |
+| `--schema v1/v2`       | v2                    | Shape of the `--json` document                                      |
 | `--orchestrate`        | false                 | Coordinate focused sub-agents for a broad audit (see above)         |
 | `--max-subagents N`    | 8                     | Hard cap on sub-agents per orchestrated run (guarantees termination) |
 | `--turn-budget N`      | 80                    | Advisory total turn budget; warns the coordinator, never blocks     |
