@@ -88,7 +88,7 @@ echo "Building linux/${ARCH} musl native image..."
     set -euo pipefail
     microdnf install -y git findutils tar gzip unzip which >/dev/null 2>&1
     if [ ! -f /usr/local/bin/sbt-launch.jar ]; then
-      curl -fsSL https://repo1.maven.org/maven2/org/scala-sbt/sbt-launch/1.12.11/sbt-launch-1.12.11.jar -o /usr/local/bin/sbt-launch.jar
+      curl -fsSL https://repo1.maven.org/maven2/org/scala-sbt/sbt-launch/2.1.4/sbt-launch-2.1.4.jar -o /usr/local/bin/sbt-launch.jar
     fi
     cat > /usr/local/bin/sbt <<"SBT"
 #!/usr/bin/env bash

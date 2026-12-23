@@ -25,8 +25,8 @@ object FlowSink:
   def set(paths: List[Path]): Unit = ref.set(paths)
   def take(): Option[List[Path]]   = Option(ref.getAndSet(null))
 
-/** Holds the open atom for the REPL to pick up via the predef, since `ReplDriver.bind` is a no-op
-  * in Scala 3.8.4. The engine is single-session, so a single global binding is sufficient.
+/** Holds the open atom for the REPL to pick up via the predef. The engine is single-session, so a
+  * single global binding is sufficient.
   */
 object ReplContext:
   @volatile private var cpgRef: Cpg = null
