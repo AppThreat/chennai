@@ -1,0 +1,91 @@
+tui/src/main.rs
+  s_99149a04ea4a5d::t_cbcae751b4111a 2729
+  s_99149a04ea4a5d::t_826947874b4c03 300-359,2658-2728,2730-2748,2896-2932
+tui/src/agent/patch/workspace.rs
+  s_99149a04ea4a5d::t_5ce25dd72e802b 1-182,191-339
+  s_99149a04ea4a5d::t_a25815fa22d578 183-190
+tui/src/agent/report.rs
+  s_99149a04ea4a5d::t_da2b7f28386982 734,1091,1110
+tui/src/dosai/mod.rs
+  s_99149a04ea4a5d::t_826947874b4c03 30,380-381
+  s_99149a04ea4a5d::t_ac90a9f3e361c5 382
+tui/src/kosi/mod.rs
+  s_99149a04ea4a5d::t_826947874b4c03 12,68-69
+  s_99149a04ea4a5d::t_7df9afe55b4a61 70
+tui/src/bom/atom_gen.rs
+  s_99149a04ea4a5d::t_45c1b10c8dcfc9 229-230
+agent-plugin/skills/chennai-patch/SKILL.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 18-19
+tui/src/agent/review.rs
+  s_99149a04ea4a5d::t_da2b7f28386982 772
+tui/src/mcp/project.rs
+  s_99149a04ea4a5d::t_da2b7f28386982 75
+tui/src/agent/mod.rs
+  s_99149a04ea4a5d::t_45c1b10c8dcfc9 44
+  s_99149a04ea4a5d::t_da2b7f28386982 297,314,316,328,2189,2311
+tui/agents/roles/patcher.md
+  s_99149a04ea4a5d::t_45c1b10c8dcfc9 1-23
+README.md
+  s_99149a04ea4a5d::t_1e54f38ce22c74 528-556
+  s_99149a04ea4a5d::t_d3d57737f3db1e 557-558
+tui/src/agent/markdown.rs
+  s_99149a04ea4a5d::t_4f1e24a4426121 549
+tui/src/agent/orchestrator.rs
+  s_99149a04ea4a5d::t_da2b7f28386982 1044
+tui/src/agent/change.rs
+  s_99149a04ea4a5d::t_45c1b10c8dcfc9 139
+tui/src/golem/proof.rs
+  s_99149a04ea4a5d::t_45c1b10c8dcfc9 49
+tui/src/shared/backend.rs
+  s_99149a04ea4a5d::t_45c1b10c8dcfc9 138-142
+  s_99149a04ea4a5d::t_826947874b4c03 1
+tui/src/agent/patch/tests.rs
+  s_99149a04ea4a5d::t_826947874b4c03 1-208,213,216-300
+  s_99149a04ea4a5d::t_da2b7f28386982 209-212,214-215
+tui/src/agent/loop_tests.rs
+  s_99149a04ea4a5d::t_da2b7f28386982 33
+tui/src/rusi/proof.rs
+  s_99149a04ea4a5d::t_45c1b10c8dcfc9 47
+tui/src/shared/flow_proof.rs
+  s_99149a04ea4a5d::t_45c1b10c8dcfc9 44-48
+tui/src/kosi/proof.rs
+  s_99149a04ea4a5d::t_45c1b10c8dcfc9 47
+tui/src/dosai/proof.rs
+  s_99149a04ea4a5d::t_45c1b10c8dcfc9 70
+tui/src/agent/audit.rs
+  s_99149a04ea4a5d::t_da2b7f28386982 664
+tui/src/agent/patch/vet.rs
+  s_99149a04ea4a5d::t_a96300c085b5c4 24-26,29-36,50,52,55-57,60,104-107,124-128,133,136,232-235,240-243,252-267
+  s_99149a04ea4a5d::t_5ce25dd72e802b 1-23,27-28,37-49,51,53-54,58-59,61-103,108-123,129-132,134-135,137-231,236-239,244-251,268-394
+tui/src/agent/submit.rs
+  s_99149a04ea4a5d::t_45c1b10c8dcfc9 308
+tui/src/rusi/mod.rs
+  s_99149a04ea4a5d::t_826947874b4c03 9,83-84
+  s_99149a04ea4a5d::t_2048cf4ef49a55 85
+tui/src/golem/mod.rs
+  s_99149a04ea4a5d::t_826947874b4c03 19,101-102
+  s_99149a04ea4a5d::t_4b4dadfa08a098 103
+tui/src/agent/patch/mod.rs
+  s_99149a04ea4a5d::t_45c1b10c8dcfc9 1-10,12-52,55-95,98-109,112-160,178,193,198-199,201,227-243,245-252,283-550,555-591,593-691
+  s_99149a04ea4a5d::t_da2b7f28386982 257-282
+  s_99149a04ea4a5d::t_4f1e24a4426121 11,53-54,96-97,110-111,161-162,176,222-226,244,253-256,551-554,592
+  s_99149a04ea4a5d::t_52c6348b2a0bdf 163-175,177,179-192,194-197,200,202-221
+tui/agents/roles/patch-reviewer.md
+  s_99149a04ea4a5d::t_45c1b10c8dcfc9 1-19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0be9bbea5969e99f05142a81e65a44fb03d7a676",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
