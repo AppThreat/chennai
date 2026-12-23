@@ -427,10 +427,11 @@ pub(crate) mod tests {
         assert!(reply.contains("Proof: refuted (no path found)"), "{reply}");
         assert_eq!(only_finding(&findings).confidence, Confidence::Low);
 
-        // A weaker resubmission is told which record stands.
+        // Reporting it again without a proof does not bring it back.
         let again = submit(&env, &input(18, 12, ""));
-        assert!(again.contains("Proof: not assessed"), "{again}");
-        assert_eq!(only_finding(&findings).proof.state, ProofState::NotAssessed);
+        assert!(again.contains("already recorded with a better proof"), "{again}");
+        let f = only_finding(&findings);
+        assert_eq!((f.proof.state, f.asserted), (ProofState::Refuted, false));
     }
 
     #[cfg(unix)]

@@ -251,7 +251,7 @@ never mean that a path is unreachable. An atom check reads at most 1000 paths of
 An expression runs once per session when its answer is complete; errors are not remembered.
 
 Findings are merged when they have the same fingerprint, or the same CWE family at the same source
-and sink lines. The fingerprint is built from the CWE family, the sink's file and method, and the
+and sink lines. The fingerprint is built from the CWE family, the sink's file, and the
 code at the source and the sink, so it does not change when lines are inserted above or a title is
 reworded. The record with the better proof is kept.
 

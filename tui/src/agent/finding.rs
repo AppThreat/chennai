@@ -64,9 +64,9 @@ pub struct Finding {
     pub asserted: bool,
     pub source: Location,
     pub sink: Location,
-    /// Further sink locations with the same fingerprint.
+    /// Further places with the same fingerprint, such as a statement that is repeated.
     #[serde(default)]
-    pub other_sinks: Vec<Location>,
+    pub other_sinks: Vec<OtherSink>,
     pub proof: Proof,
     /// Sanitizer/validation routines the agent checked and found absent (or present).
     #[serde(default)]
@@ -77,6 +77,15 @@ pub struct Finding {
     pub remediation: Option<String>,
 }
 
+/// Another place of a merged finding, with the state of its own proof.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OtherSink {
+    pub file: String,
+    pub line: Option<u32>,
+    pub tag: Option<String>,
+    pub state: ProofState,
+}
+
 /// A proven finding is asserted, and so is one that could not be checked unless its confidence
 /// is low.
 pub fn asserted(state: ProofState, confidence: &Confidence) -> bool {
@@ -84,6 +93,18 @@ pub fn asserted(state: ProofState, confidence: &Confidence) -> bool {
         ProofState::Proven => true,
         ProofState::Error | ProofState::NotAssessed => *confidence != Confidence::Low,
         ProofState::Refuted | ProofState::Mismatch => false,
+    }
+}
+
+/// How good a proof is as a reason to keep one record of a finding over another. An answer from
+/// an analyzer stands against a later submission that nothing checked.
+fn proof_rank(state: ProofState) -> u8 {
+    match state {
+        ProofState::Proven => 0,
+        ProofState::Refuted => 1,
+        ProofState::Mismatch => 2,
+        ProofState::NotAssessed => 3,
+        ProofState::Error => 4,
     }
 }
 
@@ -135,21 +156,10 @@ impl Finding {
         Some(finding)
     }
 
-    /// How good the proof is as a reason to keep this record of a finding over another.
-    fn proof_rank(&self) -> u8 {
-        match self.proof.state {
-            ProofState::Proven => 0,
-            ProofState::NotAssessed => 1,
-            ProofState::Error => 2,
-            ProofState::Mismatch => 3,
-            ProofState::Refuted => 4,
-        }
-    }
-
     /// Whether `self` is the record to keep of the two. The trailing fields only make the choice
     /// independent of the order of submission.
     fn beats(&self, other: &Finding) -> bool {
-        let key = |f: &Finding| (f.proof_rank(), f.severity.clone(), f.confidence.clone());
+        let key = |f: &Finding| (proof_rank(f.proof.state), f.severity.clone(), f.confidence.clone());
         let tie = |f: &Finding| {
             (f.sink.file.clone(), f.sink.line, f.title.clone(), f.proof.reference.clone())
         };
@@ -172,10 +182,17 @@ impl Finding {
             return;
         }
         self.other_sinks.extend(other.other_sinks);
-        self.other_sinks.push(other.sink);
-        let own = (self.sink.file.clone(), self.sink.line);
-        self.other_sinks.retain(|l| (&l.file, l.line) != (&own.0, own.1));
-        self.other_sinks.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+        self.other_sinks.push(OtherSink {
+            file: other.sink.file,
+            line: other.sink.line,
+            tag: other.sink.tag,
+            state: other.proof.state,
+        });
+        let own = (&self.sink.file, self.sink.line);
+        self.other_sinks.retain(|l| (&l.file, l.line) != own);
+        self.other_sinks.sort_by(|a, b| {
+            (&a.file, a.line, proof_rank(a.state)).cmp(&(&b.file, b.line, proof_rank(b.state)))
+        });
         self.other_sinks.dedup_by(|a, b| (&a.file, a.line) == (&b.file, b.line));
     }
 }
@@ -364,10 +381,11 @@ pub fn brief_path(path: &FlowPath) -> String {
 }
 
 fn render_finding(f: &Finding) -> String {
-    let location = |l: &Location| {
-        let line = l.line.map(|n| format!(":{n}")).unwrap_or_default();
-        format!("`{}`{line}", l.file)
+    let place = |file: &str, line: Option<u32>| {
+        let line = line.map(|n| format!(":{n}")).unwrap_or_default();
+        format!("`{file}`{line}")
     };
+    let location = |l: &Location| place(&l.file, l.line);
     let hidden = if f.asserted { "" } else { " (not asserted)" };
     let cwe = f.cwe.as_deref().map(|c| format!(" | **CWE:** {c}")).unwrap_or_default();
     let mut out = format!(
@@ -375,7 +393,11 @@ fn render_finding(f: &Finding) -> String {
         f.id, f.title, f.severity, f.confidence, location(&f.source), location(&f.sink),
     );
     if !f.other_sinks.is_empty() {
-        let sinks: Vec<String> = f.other_sinks.iter().map(location).collect();
+        let sinks: Vec<String> = f
+            .other_sinks
+            .iter()
+            .map(|l| format!("{} ({})", place(&l.file, l.line), l.state.words()))
+            .collect();
         out.push_str(&format!("- **Other sinks:** {}\n", sinks.join(", ")));
     }
     // An analyzer's error message can run over several lines.
@@ -898,9 +920,29 @@ mod tests {
             }
             assert_eq!(set.findings.len(), 1);
             assert_eq!(set.findings[0].sink.line, Some(2));
-            let others: Vec<_> = set.findings[0].other_sinks.iter().map(|l| l.line).collect();
-            assert_eq!(others, [Some(3)]);
+            let others: Vec<_> = set.findings[0].other_sinks.iter().map(|l| (l.line, l.state)).collect();
+            assert_eq!(others, [(Some(3), ProofState::Proven)]);
         }
+    }
+
+    #[test]
+    fn a_merged_sink_keeps_the_state_of_its_own_proof() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.py"), "run(q)\nrun(q)\n").unwrap();
+        let at = |line: u32, state: ProofState| {
+            let mut f = finding(Severity::High, Confidence::Confirmed, "CWE-78", "a.py", line, state);
+            f.source = f.sink.clone();
+            f.settle(dir.path().to_str());
+            f
+        };
+        let mut set = FindingSet::new();
+        set.add(at(1, ProofState::Refuted));
+        set.add(at(2, ProofState::Proven));
+        assert_eq!(set.findings.len(), 1);
+        let f = &set.findings[0];
+        assert_eq!((f.sink.line, f.proof.state), (Some(2), ProofState::Proven));
+        assert_eq!((f.other_sinks[0].line, f.other_sinks[0].state), (Some(1), ProofState::Refuted));
+        assert!(set.render_markdown().contains("`a.py`:1 (refuted"), "{}", set.render_markdown());
     }
 
     #[test]

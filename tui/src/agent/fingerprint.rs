@@ -9,8 +9,9 @@ use std::path::Path;
 /// Source files larger than this are not read for a fingerprint.
 const MAX_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
 
-/// `v1:` and 32 hex digits over the CWE family, the sink file, the enclosing method of the sink,
-/// and the code at the source and at the sink. The title and line numbers take no part.
+/// `v1:` and 32 hex digits over the CWE family, the sink file, and the code at the source and at
+/// the sink. The title and line numbers take no part, and neither does the enclosing method: only
+/// a proven finding knows it, and a finding keeps its name whether or not a run proves it.
 ///
 /// A proven finding is read at the ends of its witness, so a claim that is a line or two off
 /// names the same finding. Without any code for the sink, the proof's reference stands in for
@@ -38,8 +39,7 @@ pub fn fingerprint(finding: &Finding, root: Option<&str>) -> String {
     }
 
     let family = finding.cwe.as_deref().map(cwe_family).unwrap_or_default();
-    let method = sink_step.map(|s| s.method.as_str()).unwrap_or_default();
-    let parts = [family.as_str(), &sink_file, method, &source_code, &sink_code];
+    let parts = [family.as_str(), &sink_file, &source_code, &sink_code];
     let digest = Sha256::digest(parts.join("\0").as_bytes());
     let hex: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
     format!("v1:{hex}")

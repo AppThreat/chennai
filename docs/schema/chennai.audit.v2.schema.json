@@ -198,6 +198,44 @@
         }
       }
     },
+    "other_sink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "tag",
+        "state"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "enum": [
+            "proven",
+            "refuted",
+            "mismatch",
+            "error",
+            "not_assessed"
+          ],
+          "description": "refuted means the analyzer found nothing, not that the code is safe. error and not_assessed say nothing about the code."
+        }
+      }
+    },
     "step": {
       "type": "object",
       "additionalProperties": false,
@@ -375,8 +413,9 @@
         },
         "other_sinks": {
           "type": "array",
+          "description": "Further places with the same fingerprint, each with the state of its own proof.",
           "items": {
-            "$ref": "#/$defs/location"
+            "$ref": "#/$defs/other_sink"
           }
         },
         "proof": {

@@ -158,7 +158,7 @@ fn v1_finding(f: &Finding) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::finding::{LedgerDelta, Location, ProfileSegment, Severity, TokenLedger};
+    use crate::agent::finding::{LedgerDelta, Location, OtherSink, ProfileSegment, Severity, TokenLedger};
     use crate::agent::proof::{FlowPath, FlowStep, Proof, ProofKind};
     use crate::agent::provider::{EventSink, LlmProvider, ProviderError, TurnRequest, TurnResult};
     use std::sync::atomic::AtomicBool;
@@ -211,7 +211,7 @@ mod tests {
                 asserted: false,
                 source: location.clone(),
                 sink: location,
-                other_sinks: vec![Location { file, line: None, tag: None }],
+                other_sinks: vec![OtherSink { file, line: None, tag: None, state }],
                 proof,
                 sanitizers_checked: vec![],
                 grounded_by: None,
