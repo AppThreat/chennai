@@ -1,0 +1,142 @@
+{
+ "tool": {
+  "name": "rusi",
+  "version": "4.6.0",
+  "description": "Rust source analysis inspector"
+ },
+ "crypto": {
+  "libraries": [
+   {
+    "id": "crypto-library-564887d838befafd",
+    "path": "aes_gcm",
+    "family": "aead",
+    "package_path": "cr",
+    "file_path": "src/main.rs",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 1,
+     "column": 1
+    },
+    "properties": {
+     "evidence": "import",
+     "confidence": "medium"
+    }
+   }
+  ],
+  "findings": [
+   {
+    "id": "crypto-finding-d9ffe028b211891e",
+    "category": "weak-crypto",
+    "severity": "high",
+    "confidence": "medium",
+    "summary": "MD5 usage detected",
+    "package_path": "cr",
+    "file_path": "src/main.rs",
+    "position": {
+     "filename": "src/main.rs",
+     "line": 7,
+     "column": 13
+    },
+    "properties": {}
+   }
+  ]
+ },
+ "data_flow": {
+  "mode": "security",
+  "nodes": [],
+  "slices": [
+   {
+    "id": "df-slice-2a0d6eedded5696c",
+    "source_id": "df-node-24bdb77fba153fa4",
+    "sink_id": "df-node-46da6117ef076010",
+    "source_name": "std::env::var",
+    "sink_name": "std::fs::read_to_string",
+    "source_function": "demo::main",
+    "sink_function": "demo::main",
+    "source_package_path": "demo",
+    "sink_package_path": "demo",
+    "sourcePurl": "pkg:cargo/demo@0.1.0",
+    "targetPurl": "pkg:cargo/demo@0.1.0",
+    "purls": [
+     "pkg:cargo/demo@0.1.0"
+    ],
+    "source_category": "env",
+    "sink_category": "filesystem-read",
+    "node_ids": [
+     "df-node-24bdb77fba153fa4",
+     "df-node-71f3f4115035a38b",
+     "df-node-46da6117ef076010"
+    ],
+    "path_length": 2,
+    "source_parameter_index": null,
+    "sink_parameter_index": null,
+    "source_type_name": null,
+    "sink_type_name": null,
+    "rule_name": "env-to-filesystem-read",
+    "description": "env data can flow from std::env::var to std::fs::read_to_string",
+    "properties": {}
+   },
+   {
+    "id": "df-slice-4ea2ed8228ead56b",
+    "source_id": "df-node-1216af58e82a6ebe",
+    "sink_id": "df-node-0f886f75cdb5bf5a",
+    "source_name": "std::env::args",
+    "sink_name": "run",
+    "source_function": "demo::main",
+    "sink_function": "demo::main",
+    "source_package_path": "demo",
+    "sink_package_path": "demo",
+    "sourcePurl": "pkg:cargo/demo@0.1.0",
+    "targetPurl": "pkg:cargo/demo@0.1.0",
+    "purls": [
+     "pkg:cargo/demo@0.1.0"
+    ],
+    "source_category": "cli",
+    "sink_category": "process-exec",
+    "node_ids": [
+     "df-node-1216af58e82a6ebe",
+     "df-node-23a320ffb7712b8a",
+     "df-node-0f886f75cdb5bf5a"
+    ],
+    "path_length": 2,
+    "source_parameter_index": null,
+    "sink_parameter_index": null,
+    "source_type_name": null,
+    "sink_type_name": null,
+    "rule_name": "cli-to-process-exec",
+    "description": "cli data can flow from std::env::args to run",
+    "properties": {}
+   },
+   {
+    "id": "df-slice-a4a99f9c883de314",
+    "source_id": "df-node-364b583b1b7978ca",
+    "sink_id": "df-node-f9d2fc8245f0e099",
+    "source_name": "cmd",
+    "sink_name": "arg",
+    "source_function": "demo::run",
+    "sink_function": "demo::run",
+    "source_package_path": "demo",
+    "sink_package_path": "demo",
+    "sourcePurl": "pkg:cargo/demo@0.1.0",
+    "targetPurl": "pkg:cargo/demo@0.1.0",
+    "purls": [
+     "pkg:cargo/demo@0.1.0"
+    ],
+    "source_category": "param-0",
+    "sink_category": "process-exec",
+    "node_ids": [
+     "df-node-364b583b1b7978ca",
+     "df-node-f9d2fc8245f0e099"
+    ],
+    "path_length": 1,
+    "source_parameter_index": 0,
+    "sink_parameter_index": null,
+    "source_type_name": null,
+    "sink_type_name": null,
+    "rule_name": "param-0-to-process-exec",
+    "description": "param-0 data can flow from cmd to arg",
+    "properties": {}
+   }
+  ]
+ }
+}

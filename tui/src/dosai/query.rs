@@ -328,7 +328,14 @@ pub fn query_endpoints(dataflows: &Value, methods: &Option<Value>, pattern: Opti
                 let route = field_str(e, "Route");
                 let anon = e["AllowAnonymous"].as_bool().unwrap_or(false);
                 let policies = e["AuthorizationPolicies"].as_array().map(|a| a.len()).unwrap_or(0);
-                let auth = if anon { " [anonymous]" } else if policies > 0 { " [auth]" } else { "" };
+                let required = e["AuthorizationRequired"].as_bool().unwrap_or(false);
+                let auth = if anon {
+                    " [anonymous]"
+                } else if required || policies > 0 {
+                    " [auth]"
+                } else {
+                    ""
+                };
                 let (file, line) = dosai_loc(e);
                 lines.push(format!("  {verb} {route}{auth} at {file}:{line}"));
             }
@@ -658,5 +665,21 @@ mod tests {
         let empty = json!({});
         assert!(query_dataflow_nodes(&empty, None, 50).contains("No data-flow node"));
         assert!(query_security_signals(&empty, None, 50).contains("No security signal data"));
+    }
+}
+
+#[cfg(test)]
+mod report_5_1_tests {
+    use super::*;
+
+    /// Cut from a dosai 5.1.0 data-flow report of an ASP.NET controller with a bare
+    /// `[Authorize]` action and an `[AllowAnonymous]` one.
+    #[test]
+    fn entry_points_say_whether_authorization_is_required() {
+        let report: Value =
+            serde_json::from_str(include_str!("fixtures/dataflows-web-5.1.0.json")).unwrap();
+        let out = query_endpoints(&report, &None, None);
+        assert!(out.contains("GET /api/users/{name} [auth] at Program.cs:8"), "{out}");
+        assert!(out.contains("POST /api/users [anonymous] at Program.cs:12"), "{out}");
     }
 }

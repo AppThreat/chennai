@@ -4,8 +4,8 @@
 # language toolchains (Java, Scala/sbt, Node, PHP, Ruby) and the Android SDK.
 # This image uses *native binaries end to end* -- it downloads the published
 # chennai release (chennai + chennai-engine), the standalone non-atom backends
-# (rusi, golem, dosai) and ripgrep, and installs blint (+ LLVM) for binary /
-# APK / IPA analysis. Nothing is compiled here, so no GITHUB_TOKEN is needed.
+# (rusi, golem, dosai) and ripgrep, and installs blint for binary / APK / IPA
+# analysis. Nothing is compiled here, so no GITHUB_TOKEN is needed.
 #
 # Everything lands under ${CHENNAI_HOME}/bin, which is placed on PATH.
 ARG ATOM_IMAGE=ghcr.io/appthreat/atom:main
@@ -23,21 +23,20 @@ LABEL maintainer="appthreat" \
 
 # CHENNAI_VERSION=latest pulls /releases/latest/download; set a tag (e.g. v0.3.0) to pin.
 ARG CHENNAI_VERSION=latest
-ARG CDXGEN_PLUGINS_BIN_VERSION=v2.5.1
-ARG DOSAI_VERSION=v3.0.5
+ARG CDXGEN_PLUGINS_BIN_VERSION=v4.6.0
+ARG DOSAI_VERSION=v5.1.0
 
 ENV CHENNAI_HOME=/opt/chennai \
     CHENNAI_ENGINE=/opt/chennai/bin/chennai-engine \
-    NYXSTONE_LLVM_PREFIX=/usr/lib64/llvm18 \
     DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONIOENCODING="utf-8"
 ENV PATH=${CHENNAI_HOME}/bin:${PATH}
 
-# System deps: LLVM (blint disassembly), ripgrep (chennai search tool), uv (blint install).
+# System deps: ripgrep (chennai search tool), uv (blint install).
 RUN set -eux \
-    && microdnf install -y --enablerepo=epel llvm18 llvm18-devel ripgrep \
+    && microdnf install -y --enablerepo=epel ripgrep \
     && python3 -m pip install --no-cache-dir uv \
     && microdnf clean all
 
@@ -46,7 +45,7 @@ RUN set -eux \
 #   atom-tools + appthreat-vulnerability-db via pip/uv.
 RUN set -eux \
     && npm install -g --ignore-scripts --omit=optional @cdxgen/cdxgen \
-    && npm install -g --ignore-scripts @appthreat/atom @appthreat/atom-parsetools \
+    && npm install -g --ignore-scripts @appthreat/atom@^4.0.10 @appthreat/atom-parsetools \
     && uv pip install --system --no-cache atom-tools "appthreat-vulnerability-db[all]" \
     && cdxgen --version && atom --help >/dev/null && atom-tools --version && vdb --help >/dev/null
 
@@ -74,8 +73,8 @@ RUN set -eux \
     && CDXGEN_PLUGINS_BIN_VERSION=${CDXGEN_PLUGINS_BIN_VERSION} \
        DOSAI_VERSION=${DOSAI_VERSION} \
        bash ${CHENNAI_HOME}/scripts/setup.sh --prefix ${CHENNAI_HOME}/bin --no-blint \
-    # blint[extended] (nyxstone builds against LLVM); console script lands on PATH.
-    && uv pip install --system --no-cache "blint[extended]"
+    # blint[extended] adds the nyxstone disassembler, whose wheels carry LLVM.
+    && uv pip install --system --no-cache "blint[extended]>=4.2.0"
 
 RUN set -eux \
     && chennai --version || chennai --help >/dev/null 2>&1 || true \

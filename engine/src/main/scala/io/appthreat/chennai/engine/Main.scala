@@ -2,7 +2,9 @@ package io.appthreat.chennai.engine
 
 import scopt.OParser
 
-import java.io.{BufferedReader, InputStreamReader, PrintStream}
+import java.io.{BufferedOutputStream, BufferedReader, FileDescriptor, FileOutputStream}
+import java.io.{InputStreamReader, PrintStream}
+import java.nio.charset.StandardCharsets.UTF_8
 
 final case class Config(serve: Boolean = false, atom: Option[String] = None)
 
@@ -36,7 +38,13 @@ object Main:
 
   private def serve(cfg: Config): Unit =
     // Reserve real stdout exclusively for the NDJSON protocol; redirect any library chatter to stderr.
-    val protocolOut: PrintStream = System.out
+    // The protocol is UTF-8 in both directions. System.out follows the locale, which writes "?"
+    // for every non-ASCII character under LANG=C.
+    val protocolOut = new PrintStream(
+      new BufferedOutputStream(new FileOutputStream(FileDescriptor.out)),
+      true,
+      UTF_8
+    )
     System.setOut(System.err)
 
     val session = new AtomSession
@@ -48,7 +56,12 @@ object Main:
     }
 
     val server =
-        new Server(session, new BufferedReader(new InputStreamReader(System.in)), protocolOut)
+        new Server(
+          session,
+          new BufferedReader(new InputStreamReader(System.in, UTF_8)),
+          protocolOut
+        )
     try server.run()
     finally session.close()
+  end serve
 end Main

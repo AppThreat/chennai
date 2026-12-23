@@ -1,0 +1,60 @@
+{
+ "Metadata": {
+  "SchemaVersion": "5.1.0",
+  "AnalyzerVersion": "5.1.0.0",
+  "GeneratedAt": "2026-12-23T04:06:51.433763+00:00",
+  "InputPath": "/src/web",
+  "AnalyzerBuild": "5.1.0+eaf34e1ea0a98653aa79a845e0efc200a18ad914",
+  "InputFullPath": "/src/web",
+  "Tool": "Dosai"
+ },
+ "EntryPoints": [
+  {
+   "Id": "ep:op:svc:aspnetcore-mvc:<global namespace>/Users#GET:/api/users/{name}",
+   "Kind": "HttpController",
+   "MethodId": "UsersController.Get(string):string",
+   "MethodName": "Get",
+   "ClassName": "UsersController",
+   "Namespace": "<global namespace>",
+   "FileName": "Program.cs",
+   "Path": "Program.cs",
+   "LineNumber": 8,
+   "ColumnNumber": 5,
+   "HttpMethod": "GET",
+   "Route": "/api/users/{name}",
+   "AuthorizationRequired": true,
+   "AuthorizationPolicies": [],
+   "Roles": [],
+   "AllowAnonymous": false,
+   "AuthenticationSchemes": [],
+   "RequiredClaims": [],
+   "RequiredScopes": [],
+   "CorsPolicies": [],
+   "RawUrls": [],
+   "InputNames": []
+  },
+  {
+   "Id": "ep:op:svc:aspnetcore-mvc:<global namespace>/Users#POST:/api/users",
+   "Kind": "HttpController",
+   "MethodId": "UsersController.Post(string):string",
+   "MethodName": "Post",
+   "ClassName": "UsersController",
+   "Namespace": "<global namespace>",
+   "FileName": "Program.cs",
+   "Path": "Program.cs",
+   "LineNumber": 12,
+   "ColumnNumber": 5,
+   "HttpMethod": "POST",
+   "Route": "/api/users",
+   "AuthorizationPolicies": [],
+   "Roles": [],
+   "AllowAnonymous": true,
+   "AuthenticationSchemes": [],
+   "RequiredClaims": [],
+   "RequiredScopes": [],
+   "CorsPolicies": [],
+   "RawUrls": [],
+   "InputNames": []
+  }
+ ]
+}

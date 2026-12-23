@@ -88,14 +88,15 @@ echo "Building linux/${ARCH} musl native image..."
     set -euo pipefail
     microdnf install -y git findutils tar gzip unzip which >/dev/null 2>&1
     if [ ! -f /usr/local/bin/sbt-launch.jar ]; then
-      curl -fsSL https://repo1.maven.org/maven2/org/scala-sbt/sbt-launch/1.12.11/sbt-launch-1.12.11.jar -o /usr/local/bin/sbt-launch.jar
+      curl -fsSL https://repo1.maven.org/maven2/org/scala-sbt/sbt-launch/2.1.4/sbt-launch-2.1.4.jar -o /usr/local/bin/sbt-launch.jar
     fi
     cat > /usr/local/bin/sbt <<"SBT"
 #!/usr/bin/env bash
 exec java -Xms512M -Xmx4G -jar /usr/local/bin/sbt-launch.jar "$@"
 SBT
     chmod +x /usr/local/bin/sbt
-    cd /workspace/engine && sbt "GraalVMNativeImage / packageBin"
+    # stage: the JVM engine that ci/native-smoke.sh compares the binary with
+    cd /workspace/engine && sbt "stage; GraalVMNativeImage / packageBin"
   '
 
 if [[ ! -f "${REPO_ROOT}/engine/target/graalvm-native-image/chennai-engine" ]]; then

@@ -22,6 +22,7 @@
 //! - `crypto` exposes `libraries`, `materials`, and `findings` (no `assets`).
 
 use crate::shared::{field_i64, field_str, pattern_match, ListHeader};
+use std::collections::HashMap;
 use serde_json::Value;
 
 /// Extract a `(filename, line)` position from a golem entity.
@@ -307,7 +308,7 @@ pub fn query_security_signals(report: &Value, category_filter: Option<&str>, lim
 }
 
 pub fn query_callgraph(report: &Value, pattern: Option<&str>, limit: usize) -> String {
-    let cg = match report["callGraph"].as_object() {
+    let cg = match Some(&report["callGraph"]).filter(|v| v.is_object()) {
         Some(cg) => cg,
         None => return "No call graph data available (not enabled in analysis).".to_string(),
     };
@@ -377,7 +378,7 @@ pub fn query_callgraph(report: &Value, pattern: Option<&str>, limit: usize) -> S
 /// golem represents flows as `dataFlow.summaries` (each links a function's parameters
 /// to the sink categories they reach) rather than a flat slice list.
 pub fn query_dataflow(report: &Value, pattern: Option<&str>, limit: usize) -> String {
-    let df = match report["dataFlow"].as_object() {
+    let df = match Some(&report["dataFlow"]).filter(|v| v.is_object()) {
         Some(df) => df,
         None => return "No data-flow data available (not enabled in analysis).".to_string(),
     };
@@ -398,7 +399,7 @@ pub fn query_dataflow(report: &Value, pattern: Option<&str>, limit: usize) -> St
     let summary_arr = df.get("summaries").and_then(Value::as_array);
     match (slice_arr, summary_arr) {
         (Some(arr), _) if !arr.is_empty() => {
-            lines.push(format_slices(arr, pattern, limit));
+            lines.push(format_slices(arr, df.get("nodes").and_then(Value::as_array), pattern, limit));
         }
         (_, Some(arr)) if !arr.is_empty() => {
             lines.push(format_summaries(arr, pattern, limit));
@@ -415,9 +416,10 @@ pub fn query_dataflow(report: &Value, pattern: Option<&str>, limit: usize) -> St
     lines.join("\n")
 }
 
-/// Extract a `(filename, line)` position from a golem data-flow node id.
+/// Extract a `(filename, line)` position from a golem data-flow node id, for a slice whose
+/// node is not listed in the report.
 ///
-/// Slice node ids are pipe-delimited and encode the position near the end as
+/// These node ids are pipe-delimited and encode the position near the end as
 /// `…|<filename>|<line>|<column>|<category>`, e.g.
 /// `df-node|source|fn|symbol|name|/path/file.go|319|20|parameter`. We read the
 /// filename and line from the trailing fixed-position fields. Returns `("?", 0)`
@@ -436,8 +438,23 @@ fn node_id_loc(id: &str) -> (String, i64) {
 ///
 /// Each slice is a concrete source→sink path. We surface the named source/sink
 /// functions, the firing rule, severity, taint kinds, and the source/sink file
-/// positions (decoded from the node ids).
-fn format_slices(slices: &[Value], pattern: Option<&str>, limit: usize) -> String {
+/// positions, taken from the source and sink nodes.
+fn format_slices(
+    slices: &[Value],
+    nodes: Option<&Vec<Value>>,
+    pattern: Option<&str>,
+    limit: usize,
+) -> String {
+    let by_id: HashMap<&str, &Value> = nodes
+        .into_iter()
+        .flatten()
+        .map(|n| (field_str(n, "id"), n))
+        .collect();
+    let loc = |id: &str| match by_id.get(id) {
+        Some(node) => golem_loc(node),
+        None => node_id_loc(id),
+    };
+
     let matched: Vec<&Value> = slices
         .iter()
         .filter(|s| {
@@ -477,8 +494,8 @@ fn format_slices(slices: &[Value], pattern: Option<&str>, limit: usize) -> Strin
             .as_array()
             .map(|t| t.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
             .unwrap_or_default();
-        let (src_file, src_line) = node_id_loc(field_str(s, "sourceId"));
-        let (sink_file, sink_line) = node_id_loc(field_str(s, "sinkId"));
+        let (src_file, src_line) = loc(field_str(s, "sourceId"));
+        let (sink_file, sink_line) = loc(field_str(s, "sinkId"));
 
         lines.push(format!("    [{severity}][conf={confidence}] {rule}"));
         lines.push(format!("         source: {src_fn} ({src_name}) at {src_file}:{src_line}"));
@@ -622,7 +639,7 @@ pub fn query_imports(report: &Value, pattern: Option<&str>, limit: usize) -> Str
 }
 
 pub fn query_crypto(report: &Value, pattern: Option<&str>) -> String {
-    let crypto = match report["crypto"].as_object() {
+    let crypto = match Some(&report["crypto"]).filter(|v| v.is_object()) {
         Some(c) => c,
         None => return "No crypto evidence available.".to_string(),
     };
@@ -1039,5 +1056,32 @@ mod tests {
         assert!(query_dataflow(&empty, None, 50).contains("No data-flow data"));
         assert!(query_crypto(&empty, None).contains("No crypto evidence"));
         assert!(query_endpoints(&empty, None).contains("No API endpoint data"));
+    }
+}
+
+#[cfg(test)]
+mod report_4_6_tests {
+    use super::*;
+
+    /// Cut from a golem 4.6.0 report: the crypto section has no `materials`, and data-flow
+    /// node ids do not end in a file and line.
+    fn report() -> Value {
+        serde_json::from_str(include_str!("fixtures/report-4.6.0.json")).unwrap()
+    }
+
+    #[test]
+    fn crypto_without_materials_is_listed() {
+        let out = query_crypto(&report(), None);
+        assert!(out.contains("# Crypto Libraries (1)"), "{out}");
+        assert!(out.contains("GOLEM-CRYPTO-WEAK-MD5"), "{out}");
+        assert!(!out.contains("Materials"), "{out}");
+    }
+
+    #[test]
+    fn flow_positions_come_from_the_source_and_sink_nodes() {
+        let out = query_slices_ranked(&report(), 10);
+        assert!(out.contains("(Query) at /src/go/main.go:13"), "{out}");
+        assert!(out.contains("(Command) at /src/go/main.go:15"), "{out}");
+        assert!(out.contains("(Query) at /src/go/main.go:14"), "{out}");
     }
 }
