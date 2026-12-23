@@ -1,0 +1,21 @@
+bench/BASELINE.md
+  s_99149a04ea4a5d::t_74928ecd46e76d 1,3-5,7-9,11,13-58
+bench/README.md
+  s_99149a04ea4a5d::t_a33c472fa4432b 266
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "376115c34de8fb87b972a3995675749604d72c5e",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
