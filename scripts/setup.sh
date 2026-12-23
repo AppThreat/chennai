@@ -4,7 +4,7 @@
 #
 #   rusi  + golem   <- cdxgen-plugins-bin release (Rust + Go data-flow slicing)
 #   dosai (full)    <- owasp-dep-scan/dosai release (.NET data-flow slicing)
-#   blint           <- pip/uv package (binary / APK / IPA analysis); needs LLVM
+#   blint           <- pip/uv package (binary / APK / IPA analysis)
 #
 # Binaries are installed to $HOME/.local/bin by default, or /usr/local/bin with
 # --system (used by the container image). chennai resolves each tool from PATH
@@ -15,7 +15,7 @@
 #   scripts/setup.sh [--system] [--prefix DIR] [--force] [--no-blint]
 set -euo pipefail
 
-# Default to each project's latest release; set a tag (e.g. v2.5.1) to pin.
+# Default to each project's latest release; set a tag (e.g. v4.6.0) to pin.
 CDXGEN_PLUGINS_BIN_VERSION="${CDXGEN_PLUGINS_BIN_VERSION:-latest}"
 DOSAI_VERSION="${DOSAI_VERSION:-latest}"
 
@@ -110,7 +110,7 @@ install_ripgrep() {
     echo "  rg already on PATH ($(command -v rg)); skipping"
     return
   fi
-  local ver="${RIPGREP_VERSION:-14.1.1}" triple
+  local ver="${RIPGREP_VERSION:-16.0.0}" triple
   case "${PB_OS}-${PB_ARCH}" in
     linux-amd64)  triple="x86_64-unknown-linux-musl" ;;
     linux-arm64)  triple="aarch64-unknown-linux-gnu" ;;
@@ -138,7 +138,7 @@ for tool in rusi golem dosai; do
   fi
 done
 
-# --- blint (Python package, needs LLVM for disassembly) -----------------------
+# --- blint (Python package) ---------------------------------------------------
 if [ "$INSTALL_BLINT" -eq 1 ]; then
   echo "==> Installing blint (binary / APK / IPA analysis)"
   if command -v blint >/dev/null 2>&1 && [ "$FORCE" -eq 0 ]; then
@@ -152,8 +152,7 @@ if [ "$INSTALL_BLINT" -eq 1 ]; then
   else
     echo "  warning: no uv/pipx/pip found; install blint manually: pip install 'blint[extended]'" >&2
   fi
-  echo "  note: blint disassembly needs LLVM (set NYXSTONE_LLVM_PREFIX);"
-  echo "        APK/IPA depth needs the Android SDK. The container image bundles both."
+  echo "  note: APK/IPA depth needs the Android SDK, which the container image bundles."
 fi
 
 # --- PATH hint ----------------------------------------------------------------
