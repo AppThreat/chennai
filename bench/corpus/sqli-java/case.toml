@@ -3,6 +3,7 @@
 
 name = "sqli-java"
 lang = "java"
+build = "atom -l java --with-data-deps -o app.atom ."
 source = "vendored"
 description = "SQL injection via string concatenation in JDBC query."
 

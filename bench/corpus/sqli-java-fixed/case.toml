@@ -2,6 +2,7 @@
 
 name = "sqli-java-fixed"
 lang = "java"
+build = "atom -l java --with-data-deps -o app.atom ."
 source = "vendored"
 fixed_of = "sqli-java"
 description = "Repaired SQL injection. Expected: 0 findings."

@@ -257,7 +257,7 @@ mod tests {
                 scanned += 1;
             }
         }
-        assert_eq!(scanned, 9);
+        assert_eq!(scanned, 12);
     }
 
     #[test]

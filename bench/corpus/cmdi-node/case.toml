@@ -3,6 +3,7 @@
 
 name = "cmdi-node"
 lang = "javascript"
+build = "atom -l javascript --with-data-deps -o app.atom ."
 source = "vendored"
 description = "OS command injection via unsanitized user input in exec()."
 

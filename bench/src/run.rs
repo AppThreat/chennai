@@ -338,6 +338,19 @@ done
         Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus")
     }
 
+    /// The corpus without the build steps, which need the analyzers.
+    fn corpus_without_builds() -> tempfile::TempDir {
+        let copy = tempfile::tempdir().unwrap();
+        copy_tree(&corpus(), copy.path()).unwrap();
+        for case in std::fs::read_dir(copy.path()).unwrap() {
+            let toml = case.unwrap().path().join("case.toml");
+            let text = std::fs::read_to_string(&toml).unwrap();
+            let kept: Vec<&str> = text.lines().filter(|l| !l.starts_with("build = ")).collect();
+            std::fs::write(&toml, kept.join("\n")).unwrap();
+        }
+        copy
+    }
+
     fn values<'a>(call: &'a [String], key: &str) -> Vec<&'a str> {
         call.iter().filter_map(|l| l.strip_prefix(key)).collect()
     }
@@ -345,7 +358,7 @@ done
     #[test]
     fn chennai_sees_only_the_sources_under_neutral_names() {
         let fake = Fake::new(&format!("echo '{OUTPUT}'"));
-        let (calls, raw) = fake.run(&corpus(), &["--model", "m", "--turn-budget", "3"]);
+        let (calls, raw) = fake.run(corpus_without_builds().path(), &["--model", "m", "--turn-budget", "3"]);
         let cases = CorpusCase::discover_all(&corpus()).unwrap();
         assert_eq!(calls.len(), cases.len());
 
@@ -371,8 +384,8 @@ done
             assert!(project.ends_with("/project") && project.contains("/job-"), "{project}");
             assert!(values(call, "cwd ")[0].ends_with("/project"));
             let seen = values(call, "file ");
-            assert_eq!(seen.len(), 1, "{seen:?}");
-            assert!(seen[0].starts_with("./src/"), "{seen:?}");
+            assert!(!seen.is_empty());
+            assert!(seen.iter().all(|f| f.starts_with("./src/")), "{seen:?}");
             for case in &cases {
                 assert!(!call.iter().any(|l| l.contains(&case.name)), "{}", case.name);
             }

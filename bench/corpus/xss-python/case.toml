@@ -3,6 +3,7 @@
 
 name = "xss-python"
 lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
 source = "vendored"
 description = "Reflected XSS via unescaped user input in Jinja2 template."
 

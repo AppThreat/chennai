@@ -111,6 +111,7 @@ Each corpus case lives in `corpus/<case-name>/` and contains:
    ```toml
    name = "sqli-java"
    lang = "java"
+   build = "atom -l java --with-data-deps -o app.atom ."
    source = "vendored"
    description = "SQL injection via string concatenation in JDBC query."
 
@@ -119,7 +120,7 @@ Each corpus case lives in `corpus/<case-name>/` and contains:
    cwe = "CWE-89"
    severity = "High"
    sink_file = "src/db/QueryExecutor.java"
-   sink_line = 20
+   sink_line = 16
    sink_code = "stmt.executeQuery(sql)"
    line_window = 5
    must_be_reachable = true
@@ -131,7 +132,10 @@ The sources must not give the answer away. A test rejects comments, docstrings a
 `vulnerable`, `safe` or `fixed` in them; Jinja's `|safe` filter is allowed because it is the weakness
 of the XSS case. Cases carry no `objective` that would do the same.
 
-3. **`build`** (optional) — A build recipe to generate the atom file before analysis.
+3. **`build`** (optional) — A command that runs in the copy before chennai does. The Java, JavaScript
+   and Python cases build their atom with it, so `atom` must be on `PATH`. chennai runs `golem` and
+   `rusi` itself for Go and Rust. The `audit` mode needs an atom, so it fails on those two languages;
+   use `--mode single` or `--mode orchestrate` for them.
 
 A `case.toml` that does not load is an error, and `name` must equal the directory name. A repaired
 copy of a vulnerable case has `fixed_of = "<case>"` and no ground truth.

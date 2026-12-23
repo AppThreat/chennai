@@ -2,6 +2,7 @@
 
 name = "cmdi-node-fixed"
 lang = "javascript"
+build = "atom -l javascript --with-data-deps -o app.atom ."
 source = "vendored"
 fixed_of = "cmdi-node"
 description = "Repaired command injection. Expected: 0 findings."

@@ -815,13 +815,18 @@ fn run_non_atom_mode(
                 }
             }
         }
-        let backend: Option<BackendCtx> = match language.as_deref() {
-            Some("rust") => load_or_generate_rusi(source_dir, &reports_dir, true, config.debug).ok().map(|ctx| Box::new(ctx) as BackendCtx),
-            Some("go") => load_or_generate_golem(source_dir, &reports_dir, true, config.debug).ok().map(|ctx| Box::new(ctx) as BackendCtx),
-            Some("dotnet") => load_or_generate_dosai(source_dir, &reports_dir, true, config.debug).ok().map(|ctx| Box::new(ctx) as BackendCtx),
-            Some("binary") => load_blint_backend(source_dir, &reports_dir).map(|ctx| Box::new(ctx) as BackendCtx),
+        let generated: Option<Result<BackendCtx, String>> = match language.as_deref() {
+            Some("rust") => Some(load_or_generate_rusi(source_dir, &reports_dir, true, config.debug).map(|ctx| Box::new(ctx) as BackendCtx)),
+            Some("go") => Some(load_or_generate_golem(source_dir, &reports_dir, true, config.debug).map(|ctx| Box::new(ctx) as BackendCtx)),
+            Some("dotnet") => Some(load_or_generate_dosai(source_dir, &reports_dir, true, config.debug).map(|ctx| Box::new(ctx) as BackendCtx)),
+            Some("binary") => load_blint_backend(source_dir, &reports_dir).map(|ctx| Ok(Box::new(ctx) as BackendCtx)),
             _ => None,
         };
+        let backend = generated.and_then(|result| {
+            result
+                .inspect_err(|e| eprintln!("No analyzer report, so findings cannot be proven: {e}"))
+                .ok()
+        });
         return finish_non_atom_startup(
             source_dir, source_root, language, config, theme,
             custom_system_prompt, ask, reports_dir,

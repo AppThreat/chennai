@@ -3,5 +3,7 @@
 
 name = "clean-rust"
 lang = "rust"
+# rusi reads the manifest from the top of the project.
+build = "mv src/Cargo.toml ."
 source = "vendored"
 description = "Negative control: no intentional vulnerabilities. Expected: 0 findings."
