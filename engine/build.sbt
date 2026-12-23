@@ -1,6 +1,6 @@
 name                     := "chennai-engine"
 ThisBuild / organization := "io.appthreat"
-ThisBuild / version      := "1.0.3"
+ThisBuild / version      := "2.0.0"
 ThisBuild / scalaVersion := "3.10.1"
 
 val chenVersion   = "4.0.12"

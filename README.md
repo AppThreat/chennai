@@ -40,10 +40,10 @@ The right backend is selected automatically from the target: atom languages spaw
 
 ## Requirements
 
-- For atom-based analysis: an atom file (from the atom tool) to open. The atom file is a Code Property Graph produced by running atom against a codebase.
+- For atom-based analysis: an atom file (from atom 4.0.10 or later) to open. The atom file is a Code Property Graph produced by running atom against a codebase.
 - For Rust and Go analysis: the `rusi` / `golem` binaries, bundled with cdxgen-plugins-bin or built from source. Override resolution with `RUSI_CMD` / `GOLEM_CMD`.
 - For .NET analysis: the `dosai` binary (use the **full** release). Override with `DOSAI_CMD`. The data-flow report is the primary source; the optional methods report is best-effort and will be skipped if dosai cannot load a project's assemblies.
-- For binary / APK / IPA analysis: `blint` on PATH (`uv tool install blint` or `pip install blint[extended]`), plus LLVM for disassembly and the Android SDK for full APK depth. Override with `BLINT_CMD`.
+- For binary / APK / IPA analysis: `blint` on PATH (`uv tool install blint` or `pip install blint[extended]`), the `extended` extra adds the disassembler (its wheels carry LLVM), and full APK depth needs the Android SDK. Override with `BLINT_CMD`.
 - Java 23 or newer if running the engine via the JAR fallback distribution (atom mode only). The native engine needs one too for free-form REPL queries, completions and data-flow expressions; everything else runs without Java.
 - At least 4GB of available memory for the TUI and engine together. Larger codebases may need more. The non-atom backends (rusi, golem, dosai, blint) do not require the Scala engine.
 
@@ -116,7 +116,7 @@ bash scripts/setup.sh --no-blint
 bash scripts/setup.sh --force
 ```
 
-Because the binaries land on `PATH`, chennai resolves them automatically (the `RUSI_CMD` / `GOLEM_CMD` / `DOSAI_CMD` / `BLINT_CMD` env vars override the lookup). `blint` disassembly additionally needs LLVM, and APK/IPA depth needs the Android SDK -- the container image bundles both.
+Because the binaries land on `PATH`, chennai resolves them automatically (the `RUSI_CMD` / `GOLEM_CMD` / `DOSAI_CMD` / `BLINT_CMD` env vars override the lookup). `blint` disassembly comes with its `extended` extra and APK/IPA depth needs the Android SDK -- the container image bundles both.
 
 ## Subcommands
 
@@ -128,7 +128,7 @@ Install or update the required analysis tools (cdxgen, atom, atom-parsetools) vi
 chennai setup
 ```
 
-This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom @appthreat/atom-parsetools`.
+This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.10 @appthreat/atom-parsetools`.
 
 ### `dump-system-prompt`
 
@@ -626,7 +626,7 @@ effort = "high"
 ### Prerequisites
 
 - Rust toolchain (edition 2024)
-- Scala 3.10.0 and sbt 2 (for atom mode engine development)
+- Scala 3.10.1 and sbt 2.1.4 (for atom mode engine development; chen 4.0.12 is fetched from GitHub Packages, so set GITHUB_TOKEN)
 - GraalVM Community Edition 25 for native-image builds (optional for development)
 - Rusi binary (for Rust mode development, optional)
 
@@ -644,6 +644,16 @@ bash ci/native-image.sh
 
 # Rusi (for Rust mode development, optional)
 (cd /path/to/rusi && cargo build --release -p rusi-cli)
+```
+
+### Native image metadata
+
+The native engine reflects only on what `engine/src/main/resources/META-INF/native-image` names. After a dependency change, regenerate it with a GraalVM `JAVA_HOME` and compare the binary with the JVM engine:
+
+```
+bash ci/trace-native-image.sh
+bash ci/native-image.sh
+bash ci/native-smoke.sh engine/target/graalvm-native-image/chennai-engine
 ```
 
 ### Build all npm packages locally
