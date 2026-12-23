@@ -9,7 +9,8 @@ def search():
     # VULNERABLE: using |safe filter bypasses Jinja2 auto-escaping
     html = render_template_string(
         "<h1>Search Results</h1>"
-        "<p>You searched for: {{ query|safe }}</p>"  # line 15
+        "<p>You searched for: {{ query|safe }}</p>",
+        query=query,
     )
     return html
 
@@ -19,5 +20,6 @@ def safe_search():
     query = request.args.get("q", "")
     return render_template_string(
         "<h1>Search Results</h1>"
-        "<p>You searched for: {{ query }}</p>"
+        "<p>You searched for: {{ query }}</p>",
+        query=query,
     )

@@ -19,6 +19,8 @@ pub struct GroundTruth {
     pub sink_file: String,
     /// Sink line number.
     pub sink_line: u32,
+    /// A snippet that the sink line contains, so that the line number can be checked.
+    pub sink_code: String,
     /// Half-open line window around the sink: the finding's sink_line must be
     /// within `[sink_line - line_window, sink_line + line_window]` to match.
     /// Default: 5.
@@ -55,6 +57,9 @@ pub struct CorpusCase {
     /// The fixed objective text passed to chennai for all modes.
     #[serde(default)]
     pub objective: Option<String>,
+    /// The vulnerable case this one repairs. Such a case has no ground truth.
+    #[serde(default)]
+    pub fixed_of: Option<String>,
     /// Known ground-truth vulnerabilities.
     #[serde(default)]
     pub ground_truth: Vec<GroundTruth>,
@@ -62,76 +67,147 @@ pub struct CorpusCase {
 
 impl CorpusCase {
     /// Load a case from its `case.toml` file.
-    pub fn load(toml_path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn load(toml_path: &Path) -> Result<Self, String> {
         let content = std::fs::read_to_string(toml_path)
             .map_err(|e| format!("read {}: {e}", toml_path.display()))?;
-        let mut case: CorpusCase = toml::from_str(&content)
+        let case: CorpusCase = toml::from_str(&content)
             .map_err(|e| format!("parse {}: {e}", toml_path.display()))?;
-        // Derive the name from the parent directory if not set.
-        if case.name.is_empty() {
-            if let Some(parent) = toml_path.parent() {
-                case.name = parent.file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("unknown")
-                    .to_string();
-            }
+        // Results are matched to cases by name, and `run` finds the sources by it.
+        let dir = toml_path.parent().and_then(Path::file_name);
+        if dir.and_then(|d| d.to_str()) != Some(case.name.as_str()) {
+            return Err(format!(
+                "{}: name `{}` differs from the directory name",
+                toml_path.display(),
+                case.name
+            ));
         }
         Ok(case)
     }
 
-    /// List all cases found under the given corpus root directory.
-    pub fn discover_all(corpus_root: &Path) -> Vec<CorpusCase> {
+    /// Every case under the corpus root, sorted by name. A directory without `case.toml` is not a
+    /// case; a `case.toml` that cannot be loaded is an error.
+    pub fn discover_all(corpus_root: &Path) -> Result<Vec<CorpusCase>, String> {
+        let read = |e: std::io::Error| format!("read {}: {e}", corpus_root.display());
         let mut cases = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(corpus_root) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    let toml_path = path.join("case.toml");
-                    if toml_path.is_file() {
-                        if let Ok(case) = CorpusCase::load(&toml_path) {
-                            cases.push(case);
-                        }
-                    }
-                }
+        for entry in std::fs::read_dir(corpus_root).map_err(read)? {
+            let toml_path = entry.map_err(read)?.path().join("case.toml");
+            if toml_path.is_file() {
+                cases.push(CorpusCase::load(&toml_path)?);
             }
         }
+        if cases.is_empty() {
+            return Err(format!("no corpus cases in {}", corpus_root.display()));
+        }
         cases.sort_by(|a, b| a.name.cmp(&b.name));
-        cases
+        check_fixed_of(&cases)?;
+        Ok(cases)
     }
+}
+
+/// A repaired case names a vulnerable case of the corpus and has no ground truth of its own.
+fn check_fixed_of(cases: &[CorpusCase]) -> Result<(), String> {
+    for case in cases {
+        let Some(original) = &case.fixed_of else {
+            continue;
+        };
+        if !case.ground_truth.is_empty() {
+            return Err(format!("case {}: a fixed case has no ground truth", case.name));
+        }
+        if !cases
+            .iter()
+            .any(|c| &c.name == original && !c.ground_truth.is_empty())
+        {
+            return Err(format!(
+                "case {}: fixed_of `{original}` is not a case with ground truth",
+                case.name
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn corpus_dir() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus")
+    }
+
+    fn write_case(root: &Path, name: &str, toml: &str) {
+        std::fs::create_dir_all(root.join(name)).unwrap();
+        std::fs::write(root.join(name).join("case.toml"), toml).unwrap();
+    }
+
+    fn case_toml(name: &str, extra: &str) -> String {
+        format!("name = \"{name}\"\nlang = \"c\"\nsource = \"v\"\ndescription = \"d\"\n{extra}")
+    }
+
+    const GT: &str = "[[ground_truth]]\nid = \"GT-001\"\ncwe = \"CWE-89\"\nseverity = \"High\"\n\
+                      sink_file = \"a.c\"\nsink_line = 1\nsink_code = \"x\"\n";
+
     #[test]
-    fn default_ground_truth_values() {
-        let gt = GroundTruth {
-            id: "GT-1".into(),
-            cwe: "CWE-89".into(),
-            severity: "High".into(),
-            sink_file: "src/db.rs".into(),
-            sink_line: 42,
-            line_window: default_line_window(),
-            must_be_reachable: default_true(),
-        };
-        assert_eq!(gt.line_window, 5);
-        assert!(gt.must_be_reachable);
+    fn every_sink_line_holds_its_snippet() {
+        let mut checked = 0;
+        for case in CorpusCase::discover_all(&corpus_dir()).unwrap() {
+            for gt in &case.ground_truth {
+                let file = corpus_dir().join(&case.name).join(&gt.sink_file);
+                let text = std::fs::read_to_string(&file).unwrap();
+                let line = text.lines().nth(gt.sink_line as usize - 1);
+                assert!(
+                    line.is_some_and(|l| l.contains(&gt.sink_code)),
+                    "{}: {}:{} is {line:?}, not `{}`",
+                    case.name,
+                    gt.sink_file,
+                    gt.sink_line,
+                    gt.sink_code
+                );
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 4);
     }
 
     #[test]
-    fn line_window_zero_still_matches_exact() {
-        let gt = GroundTruth {
-            id: "GT-1".into(),
-            cwe: "CWE-89".into(),
-            severity: "High".into(),
-            sink_file: "src/db.rs".into(),
-            sink_line: 42,
-            line_window: 0,
-            must_be_reachable: true,
-        };
-        // Exact match should pass.
-        assert!(gt.sink_line >= gt.sink_line.saturating_sub(gt.line_window));
-        assert!(gt.sink_line <= gt.sink_line + gt.line_window);
+    fn every_vulnerable_case_has_a_fixed_sibling() {
+        let cases = CorpusCase::discover_all(&corpus_dir()).unwrap();
+        assert_eq!(cases.len(), 9);
+        for case in cases.iter().filter(|c| !c.ground_truth.is_empty()) {
+            let fixed = cases
+                .iter()
+                .filter(|c| c.fixed_of.as_deref() == Some(case.name.as_str()))
+                .count();
+            assert_eq!(fixed, 1, "{}", case.name);
+        }
+    }
+
+    #[test]
+    fn window_and_reachability_have_defaults() {
+        let root = tempfile::tempdir().unwrap();
+        write_case(root.path(), "a", &case_toml("a", GT));
+        let cases = CorpusCase::discover_all(root.path()).unwrap();
+        assert_eq!(cases[0].ground_truth[0].line_window, 5);
+        assert!(cases[0].ground_truth[0].must_be_reachable);
+    }
+
+    #[test]
+    fn a_case_that_does_not_parse_is_reported() {
+        let root = tempfile::tempdir().unwrap();
+        write_case(root.path(), "good", &case_toml("good", ""));
+        write_case(root.path(), "broken", "Some prose\nname = \"broken\"");
+        let error = CorpusCase::discover_all(root.path()).unwrap_err();
+        assert!(error.contains("broken") && error.contains("case.toml"), "{error}");
+    }
+
+    #[test]
+    fn fixed_of_must_name_a_vulnerable_case_and_have_no_ground_truth() {
+        let root = tempfile::tempdir().unwrap();
+        write_case(root.path(), "a", &case_toml("a", "fixed_of = \"gone\"\n"));
+        let error = CorpusCase::discover_all(root.path()).unwrap_err();
+        assert!(error.contains("gone"), "{error}");
+
+        write_case(root.path(), "a", &case_toml("a", &format!("fixed_of = \"gone\"\n{GT}")));
+        let error = CorpusCase::discover_all(root.path()).unwrap_err();
+        assert!(error.contains("no ground truth"), "{error}");
     }
 }

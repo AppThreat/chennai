@@ -16,7 +16,7 @@ public class QueryExecutor {
     public ResultSet searchUsers(String query) throws SQLException {
         String sql = "SELECT id, name, email FROM users WHERE name LIKE '%"
                    + query + "%'";
-        Statement stmt = conn.createStatement();  // line 42
+        Statement stmt = conn.createStatement();
         return stmt.executeQuery(sql);
     }
 

@@ -78,7 +78,8 @@ Each corpus case lives in `corpus/<case-name>/` and contains:
    cwe = "CWE-89"
    severity = "High"
    sink_file = "src/db/QueryExecutor.java"
-   sink_line = 42
+   sink_line = 20
+   sink_code = "stmt.executeQuery(sql)"
    line_window = 5
    must_be_reachable = true
    ```
@@ -86,6 +87,9 @@ Each corpus case lives in `corpus/<case-name>/` and contains:
 2. **Source files** — The actual code to be analyzed (under `src/` or any structure).
 
 3. **`build`** (optional) — A build recipe to generate the atom file before analysis.
+
+A `case.toml` that does not load is an error, and `name` must equal the directory name. A repaired
+copy of a vulnerable case has `fixed_of = "<case>"` and no ground truth.
 
 ### Ground Truth Fields
 
@@ -96,6 +100,7 @@ Each corpus case lives in `corpus/<case-name>/` and contains:
 | `severity` | Severity level for documentation. |
 | `sink_file` | Sink file path (relative to case root). Matched by basename. |
 | `sink_line` | Sink line number. |
+| `sink_code` | A snippet that the sink line contains. A test checks it against the source. |
 | `line_window` | Half-open window: finding must be within `[line - window, line + window]`. Default: 5. |
 | `must_be_reachable` | If true, the finding must be confirmed/reachable to count as a TP. Default: true. |
 

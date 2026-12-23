@@ -1,8 +1,5 @@
-# Clean (Negative) Case — Rust
-
-A small Rust program with no intentional vulnerabilities. This case is used
-as a negative control: the expected result is zero true positives and zero
-ground-truth entries.
+# Negative control, Rust: a small program with no intentional vulnerability.
+# There is no ground truth, so every asserted finding is a false positive.
 
 name = "clean-rust"
 lang = "rust"

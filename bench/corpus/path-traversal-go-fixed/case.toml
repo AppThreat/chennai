@@ -1,0 +1,7 @@
+# path-traversal-go with the file opened through os.OpenInRoot (Go 1.24).
+
+name = "path-traversal-go-fixed"
+lang = "go"
+source = "vendored"
+fixed_of = "path-traversal-go"
+description = "Repaired path traversal. Expected: 0 findings."

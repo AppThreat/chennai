@@ -15,7 +15,7 @@ func ViewHandler(baseDir string) http.HandlerFunc {
 
 		// Construct the full file path. This is vulnerable to directory traversal
 		// because userPath is not validated.
-		fullPath := filepath.Join(baseDir, userPath) // line 28
+		fullPath := filepath.Join(baseDir, userPath)
 
 		data, err := os.ReadFile(fullPath)
 		if err != nil {

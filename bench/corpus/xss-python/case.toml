@@ -1,9 +1,5 @@
-# Reflected XSS — Python Flask
-
-A Python Flask application that renders user input in an HTML template without
-escaping, resulting in a reflected cross-site scripting vulnerability.
-
-Ground truth: one XSS sink at `src/app/views.py:15`.
+# Reflected XSS, Python Flask: a query parameter is rendered through the |safe
+# filter, which turns off Jinja2 auto-escaping.
 
 name = "xss-python"
 lang = "python"
@@ -15,6 +11,7 @@ id = "GT-001"
 cwe = "CWE-79"
 severity = "Medium"
 sink_file = "src/app/views.py"
-sink_line = 15
+sink_line = 10
+sink_code = "render_template_string("
 line_window = 5
 must_be_reachable = true

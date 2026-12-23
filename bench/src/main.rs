@@ -159,10 +159,7 @@ fn cmd_run(
     no_thinking: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("Loading corpus from {}...", corpus_root.display());
-    let cases = CorpusCase::discover_all(corpus_root);
-    if cases.is_empty() {
-        return Err("no corpus cases found".into());
-    }
+    let cases = CorpusCase::discover_all(corpus_root)?;
     eprintln!("Found {} corpus cases.", cases.len());
 
     let _ = std::fs::create_dir_all(results_dir);
@@ -337,13 +334,10 @@ fn cmd_score(
         .map(|p| p.join("corpus"))
         .unwrap_or_else(|| PathBuf::from("./corpus"));
     eprintln!("Loading corpus from {}...", corpus_root.display());
-    let cases: std::collections::HashMap<String, CorpusCase> = CorpusCase::discover_all(&corpus_root)
+    let cases: std::collections::HashMap<String, CorpusCase> = CorpusCase::discover_all(&corpus_root)?
         .into_iter()
         .map(|c| (c.name.clone(), c))
         .collect();
-    if cases.is_empty() {
-        return Err("no corpus cases found".into());
-    }
 
     // Load all raw results.
     eprintln!("Loading results from {}...", results_dir.display());

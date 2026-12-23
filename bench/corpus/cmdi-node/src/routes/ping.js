@@ -10,7 +10,7 @@ const router = express.Router();
 router.get('/ping', (req, res) => {
     const host = req.query.host || 'localhost';
 
-    // Line 12: vulnerable exec() call — no input sanitization
+    // Vulnerable exec() call — no input sanitization
     exec(`ping -c 3 ${host}`, (error, stdout, stderr) => {
         if (error) {
             return res.status(500).json({ error: stderr });
