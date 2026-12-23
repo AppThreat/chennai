@@ -1,0 +1,119 @@
+tui/src/engine.rs
+  s_99149a04ea4a5d::t_e6e87fa7176dd5 154
+  s_99149a04ea4a5d::t_6781d6c09ed84c 48-51
+  s_99149a04ea4a5d::t_52396629d201a6 6,41,43-44,59
+  s_99149a04ea4a5d::t_ba30e023b980b8 31-32,84,88-93,102-110
+  s_99149a04ea4a5d::t_1349f5362dc186 94-95
+tui/src/main.rs
+  s_99149a04ea4a5d::t_7685a173270eb7 682,2466,2697
+  s_99149a04ea4a5d::t_52396629d201a6 2608,2955,3016,3022
+  s_99149a04ea4a5d::t_fe0b3df15e670a 24,647
+  s_99149a04ea4a5d::t_1349f5362dc186 2510-2511,2514
+tui/src/scan/facts.rs
+  s_99149a04ea4a5d::t_1349f5362dc186 491,498-500,503
+tui/src/agent/fingerprint.rs
+  s_99149a04ea4a5d::t_fe0b3df15e670a 3
+  s_99149a04ea4a5d::t_52396629d201a6 52
+tui/src/agent/review.rs
+  s_99149a04ea4a5d::t_fe0b3df15e670a 9
+  s_99149a04ea4a5d::t_52396629d201a6 630
+tui/src/dosai/runner.rs
+  s_99149a04ea4a5d::t_52396629d201a6 1,13
+tui/Cargo.toml
+  s_99149a04ea4a5d::t_52396629d201a6 32
+tui/src/bom/generator.rs
+  s_99149a04ea4a5d::t_52396629d201a6 2,371,382-383
+tui/src/scan/run.rs
+  s_99149a04ea4a5d::t_fe0b3df15e670a 3
+  s_99149a04ea4a5d::t_52396629d201a6 68
+tui/src/kosi/runner.rs
+  s_99149a04ea4a5d::t_52396629d201a6 1,10
+tui/src/rusi/runner.rs
+  s_99149a04ea4a5d::t_52396629d201a6 1,10
+wrapper/nodejs/test/resolve.test.js
+  s_99149a04ea4a5d::t_fe0b3df15e670a 3-6,54,64-103
+tui/src/findings.rs
+  s_99149a04ea4a5d::t_fe0b3df15e670a 4
+  s_99149a04ea4a5d::t_52396629d201a6 335
+tui/src/agent/patch/tests.rs
+  s_99149a04ea4a5d::t_62ff523c6e5c9b 264-281
+tui/src/golem/runner.rs
+  s_99149a04ea4a5d::t_52396629d201a6 1,12
+tui/src/scan/tests.rs
+  s_99149a04ea4a5d::t_6781d6c09ed84c 1
+  s_99149a04ea4a5d::t_52396629d201a6 619
+tui/src/scan/own.rs
+  s_99149a04ea4a5d::t_fe0b3df15e670a 6
+  s_99149a04ea4a5d::t_52396629d201a6 361
+tui/src/views.rs
+  s_99149a04ea4a5d::t_fe0b3df15e670a 8
+  s_99149a04ea4a5d::t_52396629d201a6 277
+tui/src/bom/atom_gen.rs
+  s_99149a04ea4a5d::t_52396629d201a6 19,140,152,272,274,283,334,341,349,357
+  s_99149a04ea4a5d::t_fe0b3df15e670a 18
+tui/src/agent/mod.rs
+  s_99149a04ea4a5d::t_1349f5362dc186 401-402,405
+wrapper/nodejs/packages/chennai/resolve.js
+  s_99149a04ea4a5d::t_fe0b3df15e670a 48,208-210
+tui/src/mcp/tests.rs
+  s_99149a04ea4a5d::t_52396629d201a6 18
+tui/src/agent/shell.rs
+  s_99149a04ea4a5d::t_52396629d201a6 58,60
+  s_99149a04ea4a5d::t_fe0b3df15e670a 7
+tui/src/shared/mod.rs
+  s_99149a04ea4a5d::t_52396629d201a6 4
+tui/src/agent/patch/workspace.rs
+  s_99149a04ea4a5d::t_fe0b3df15e670a 6
+  s_99149a04ea4a5d::t_52396629d201a6 48,342,356
+tui/src/bom/uses.rs
+  s_99149a04ea4a5d::t_1349f5362dc186 106-113,119,326-329
+tui/src/blint/runner.rs
+  s_99149a04ea4a5d::t_52396629d201a6 1,23
+tui/src/agent/seal.rs
+  s_99149a04ea4a5d::t_52396629d201a6 72
+  s_99149a04ea4a5d::t_fe0b3df15e670a 8
+tui/src/evidence/produce.rs
+  s_99149a04ea4a5d::t_e6e87fa7176dd5 56
+  s_99149a04ea4a5d::t_52396629d201a6 3,23-25
+tui/src/agent/reproduce.rs
+  s_99149a04ea4a5d::t_fe0b3df15e670a 13,883,966
+  s_99149a04ea4a5d::t_52396629d201a6 419,569,891,971
+tui/src/shared/programs.rs
+  s_99149a04ea4a5d::t_52396629d201a6 1-4,8-59,74-113,131-139
+  s_99149a04ea4a5d::t_e6e87fa7176dd5 5-7,60-73,114-130
+tui/src/agent/patch/mod.rs
+  s_99149a04ea4a5d::t_52396629d201a6 123-124
+  s_99149a04ea4a5d::t_fe0b3df15e670a 512-525
+  s_99149a04ea4a5d::t_e6e87fa7176dd5 9,564
+tui/src/mcp/mod.rs
+  s_99149a04ea4a5d::t_52396629d201a6 39
+  s_99149a04ea4a5d::t_fe0b3df15e670a 10
+tui/src/agent/patch/vet.rs
+  s_99149a04ea4a5d::t_fe0b3df15e670a 328,330-331,338-342,367-370
+tui/src/mcp/project.rs
+  s_99149a04ea4a5d::t_fe0b3df15e670a 3
+  s_99149a04ea4a5d::t_52396629d201a6 94
+.github/workflows/release.yml
+  s_99149a04ea4a5d::t_0e129184ca1bb7 463,486-499
+  s_99149a04ea4a5d::t_fc0294487d1f05 500
+tui/Cargo.lock
+  s_99149a04ea4a5d::t_d9b73d9cbe7380 303
+tui/build.rs
+  s_99149a04ea4a5d::t_64ee2c343311e1 1-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4952b9184a8451b1387052cb74b1d65cb12a9416",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
