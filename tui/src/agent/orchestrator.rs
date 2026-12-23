@@ -8,6 +8,8 @@
 //! Each sub-agent run is timed and profiled: token deltas and wall-clock durations
 //! are recorded in the shared [`RunProfile`] for visibility during and after the run.
 
+use super::budget::Limits;
+use super::record::StageStatus;
 use super::finding::{format_duration, LedgerDelta, ProfileSegment, TokenLedger};
 use super::process_note::ProcessNote;
 use super::provider::{
@@ -93,9 +95,7 @@ pub struct SubAgentResult {
     pub summary: String,
     /// How many findings this sub-agent added to the shared pool.
     pub findings_delta: usize,
-    /// True if the sub-agent finished on its own (reached end_turn); false if it was
-    /// cut off by the `max_turns` budget or a provider error.
-    pub completed: bool,
+    pub status: StageStatus,
     /// Token and turn difference consumed by this sub-agent.
     pub tokens: LedgerDelta,
     /// Wall-clock time spent on this sub-agent.
@@ -140,7 +140,7 @@ pub fn run_subagent(
     ctx: &AgentCtx,
     role_name: &str,
     objective: &str,
-    max_turns: u32,
+    limits: Limits,
 ) -> SubAgentResult {
     let base = ctx.source_root.as_ref()
         .map(std::path::PathBuf::from)
@@ -164,7 +164,7 @@ pub fn run_subagent(
         None => return SubAgentResult {
             summary: format!("Unknown role: {role_name}"),
             findings_delta: 0,
-            completed: false,
+            status: StageStatus::Failed,
             tokens: LedgerDelta::default(),
             elapsed: start.elapsed(),
         },
@@ -204,10 +204,11 @@ pub fn run_subagent(
     }
 
     let mut final_text = String::new();
-    let mut completed = false;
+    let mut status = StageStatus::Truncated;
 
-    for _turn in 0..max_turns {
+    for _turn in 0..limits.max_turns {
         if cancel.load(Ordering::Relaxed) {
+            status = StageStatus::Cancelled;
             break;
         }
 
@@ -232,7 +233,10 @@ pub fn run_subagent(
             &mut sink,
         ) {
             Ok(r) => r,
-            Err(_) => break,
+            Err(_) => {
+                status = StageStatus::Failed;
+                break;
+            }
         };
 
         // The summary is the assistant's LAST text turn (its closing synthesis), not a
@@ -248,7 +252,7 @@ pub fn run_subagent(
 
         match result.stop_reason.as_str() {
             "end_turn" | "stop" => {
-                completed = true;
+                status = StageStatus::Completed;
                 break;
             }
             "tool_use" | "tool_calls" => {
@@ -282,7 +286,7 @@ pub fn run_subagent(
     SubAgentResult {
         summary: final_text,
         findings_delta: findings_after.saturating_sub(findings_before),
-        completed,
+        status,
         tokens,
         elapsed,
     }
@@ -326,7 +330,7 @@ fn record_orchestrator_segment(ctx: &AgentCtx, run_start: Instant, label: &str) 
         elapsed,
         turns: tokens.turns,
         findings_delta: 0,
-        completed: true,
+        status: StageStatus::Completed,
     });
 }
 
@@ -864,10 +868,10 @@ fn handle_spawn_subagent(
     let SubAgentResult {
         summary,
         findings_delta,
-        completed,
+        status,
         tokens,
         elapsed,
-    } = run_subagent(ctx, role_name, objective, effective_turns);
+    } = run_subagent(ctx, role_name, objective, Limits::turns(effective_turns));
 
     // Build a label with the sub-agent index for disambiguation when the same
     // role is spawned multiple times.
@@ -886,7 +890,7 @@ fn handle_spawn_subagent(
             elapsed,
             turns: tokens.turns,
             findings_delta,
-            completed,
+            status,
         });
 
         // Format a compact live profile line for the console.
@@ -912,7 +916,7 @@ fn handle_spawn_subagent(
     }
 
     // Tell the orchestrator whether this was a real conclusion or a truncated run.
-    let status = if completed {
+    let status = if status.is_completed() {
         format!("[Sub-agent '{role_name}' completed — {findings_delta} findings added]")
     } else {
         format!(
@@ -1072,6 +1076,7 @@ mod tests {
             token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
             process_note: Arc::new(Mutex::new(ProcessNote::default())),
             run_profile: Arc::new(Mutex::new(RunProfile::new())),
+            run: Default::default(),
             max_subagents: 8,
             turn_budget: 80,
             token_budget: 256_000,
@@ -1099,13 +1104,13 @@ mod tests {
         let ctx = make_ctx(Box::new(provider));
 
         // max_turns=2 → should only run 2 turns, then stop.
-        let res = run_subagent(&ctx, "recon", "Map the codebase", 2);
+        let res = run_subagent(&ctx, "recon", "Map the codebase", Limits::turns(2));
         // The third turn never runs, so the sub-agent returns what it has (empty in this test).
         assert_eq!(res.findings_delta, 0);
         // The summary should be empty since no end_turn was reached.
         assert!(res.summary.is_empty());
         // It was cut off by the budget, not a natural conclusion.
-        assert!(!res.completed, "hitting max_turns must be reported as not completed");
+        assert!(!res.status.is_completed(), "hitting max_turns must be reported as not completed");
     }
 
     #[test]
@@ -1114,10 +1119,10 @@ mod tests {
             ("end_turn", vec![ContentBlock::Text("Summary: found 3 entrypoints".into())]),
         ]);
         let ctx = make_ctx(Box::new(provider));
-        let res = run_subagent(&ctx, "recon", "Recon", 10);
+        let res = run_subagent(&ctx, "recon", "Recon", Limits::turns(10));
         assert!(res.summary.contains("found 3 entrypoints"));
         assert_eq!(res.findings_delta, 0);
-        assert!(res.completed, "reaching end_turn must be reported as completed");
+        assert!(res.status.is_completed(), "reaching end_turn must be reported as completed");
     }
 
     #[test]
@@ -1287,8 +1292,8 @@ mod tests {
             ("end_turn", vec![ContentBlock::Text("Done.".into())]),
         ]);
         let ctx = make_ctx(Box::new(provider));
-        let res = run_subagent(&ctx, "recon", "Recon", 10);
-        assert!(res.completed);
+        let res = run_subagent(&ctx, "recon", "Recon", Limits::turns(10));
+        assert!(res.status.is_completed());
         // MockProvider emits usage (100, 50) per turn, so we expect 1 turn recorded.
         assert_eq!(res.tokens.input, 100);
         assert_eq!(res.tokens.output, 50);
@@ -1317,7 +1322,7 @@ mod tests {
         assert_eq!(profile.segments.len(), 1);
         assert_eq!(profile.segments[0].label, "recon");
         assert_eq!(profile.segments[0].findings_delta, 0);
-        assert!(profile.segments[0].completed);
+        assert!(profile.segments[0].status.is_completed());
         assert_eq!(profile.segments[0].tokens.total_tokens(), 160);
         assert!(profile.segments[0].tokens.turns > 0);
     }

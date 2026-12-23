@@ -460,6 +460,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
             process_note: Arc::new(Mutex::new(ProcessNote::default())),
             run_profile: Arc::new(Mutex::new(RunProfile::new())),
+            run: Default::default(),
             max_subagents: config.max_subagents,
             turn_budget: config.turn_budget,
             token_budget: config.token_budget,
@@ -681,6 +682,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
             process_note: Arc::new(Mutex::new(ProcessNote::default())),
             run_profile: Arc::new(Mutex::new(RunProfile::new())),
+            run: Default::default(),
             max_subagents: config.max_subagents,
             turn_budget: config.turn_budget,
             token_budget: config.token_budget,
@@ -849,6 +851,7 @@ fn run_non_atom_mode(
                     token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
                     process_note: Arc::new(Mutex::new(ProcessNote::default())),
                     run_profile: Arc::new(Mutex::new(RunProfile::new())),
+                    run: Default::default(),
                     max_subagents: config.max_subagents,
                     turn_budget: config.turn_budget,
                     token_budget: config.token_budget,
@@ -1023,6 +1026,7 @@ fn finish_non_atom_startup(
                     token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
                     process_note: Arc::new(Mutex::new(ProcessNote::default())),
                     run_profile: Arc::new(Mutex::new(RunProfile::new())),
+                    run: Default::default(),
                     max_subagents: config.max_subagents,
                     turn_budget: config.turn_budget,
                     token_budget: config.token_budget,
@@ -1223,6 +1227,7 @@ fn run_headless_agent(
         token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
         process_note: Arc::new(Mutex::new(ProcessNote::default())),
         run_profile: Arc::new(Mutex::new(RunProfile::new())),
+        run: Default::default(),
         max_subagents: config.max_subagents,
         turn_budget: config.turn_budget,
         token_budget: config.token_budget,
@@ -1288,6 +1293,7 @@ fn run_headless_agent_non_atom(
         token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
         process_note: Arc::new(Mutex::new(ProcessNote::default())),
         run_profile: Arc::new(Mutex::new(RunProfile::new())),
+        run: Default::default(),
         max_subagents: config.max_subagents,
         turn_budget: config.turn_budget,
         token_budget: config.token_budget,
@@ -1450,6 +1456,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
             token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
             process_note: Arc::new(Mutex::new(ProcessNote::default())),
             run_profile: Arc::new(Mutex::new(RunProfile::new())),
+            run: Default::default(),
             max_subagents: config.max_subagents,
             turn_budget: config.turn_budget,
             token_budget: config.token_budget,
@@ -1484,6 +1491,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
                 let token_ledger = ctx.token_ledger.clone();
                 let process_note = ctx.process_note.clone();
                 let run_profile = ctx.run_profile.clone();
+                let run = ctx.run.clone();
                 let max_subagents = ctx.max_subagents;
                 let turn_budget = ctx.turn_budget;
                 let token_budget = ctx.token_budget;
@@ -1508,6 +1516,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
                         token_ledger,
                         process_note,
                         run_profile,
+                        run,
                         max_subagents,
                         turn_budget,
                         token_budget,
@@ -2191,6 +2200,7 @@ fn run_audit_subcommand(
         token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
         process_note: Arc::new(Mutex::new(ProcessNote::default())),
         run_profile: Arc::new(Mutex::new(RunProfile::new())),
+        run: Default::default(),
         max_subagents: config.max_subagents,
         turn_budget: config.turn_budget,
         token_budget: config.token_budget,

@@ -12,7 +12,8 @@
 
 use super::cwe::cwe_family;
 use super::fingerprint::{fingerprint, relative_file};
-use super::proof::{FlowPath, FlowStep, Proof, ProofKind, ProofState};
+use super::record::{Rating, Reproduction, Review, StageStatus};
+use super::proof::{FlowPath, Proof, ProofKind, ProofState};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -75,6 +76,16 @@ pub struct Finding {
     #[serde(default)]
     pub grounded_by: Option<String>,
     pub remediation: Option<String>,
+    /// What the refuter made of it. `None` when no refuter ran.
+    #[serde(default)]
+    pub review: Option<Review>,
+    #[serde(default)]
+    pub reproduction: Option<Reproduction>,
+    #[serde(default)]
+    pub rating: Option<Rating>,
+    /// The id of the group of findings with the same root cause.
+    #[serde(default)]
+    pub group: Option<String>,
 }
 
 /// Another place of a merged finding, with the state of its own proof.
@@ -281,42 +292,6 @@ impl FindingSet {
             .join(", ")
     }
 
-    /// Render all findings as a Markdown string.
-    #[allow(dead_code)]
-    pub fn render_markdown(&self) -> String {
-        self.render_markdown_filtered(true)
-    }
-
-    /// Render findings as Markdown. Without `include_low_value`, only asserted findings are
-    /// shown and a footer counts the others.
-    pub fn render_markdown_filtered(&self, include_low_value: bool) -> String {
-        if self.findings.is_empty() {
-            return "# Security Findings\n\n_No findings submitted._\n".to_string();
-        }
-
-        let visible: Vec<&Finding> = self
-            .findings
-            .iter()
-            .filter(|f| include_low_value || f.asserted)
-            .collect();
-        let hidden = self.findings.len() - visible.len();
-
-        let mut out = String::from("# Security Findings\n\n");
-        if visible.is_empty() {
-            out.push_str("_No asserted findings._\n\n");
-        }
-        for f in &visible {
-            out.push_str(&render_finding(f));
-        }
-        if hidden > 0 {
-            out.push_str(&format!(
-                "_{hidden} finding(s) not asserted and hidden ({}); see report.json._\n",
-                self.hidden_summary()
-            ));
-        }
-        out
-    }
-
     /// Render all findings, asserted or not, for `report.json`.
     pub fn render_json(&self) -> serde_json::Value {
         serde_json::json!({
@@ -353,73 +328,6 @@ impl Default for FindingSet {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// A step as `file:line`.
-pub fn step_position(step: &FlowStep) -> String {
-    match step.line {
-        Some(line) => format!("{}:{line}", step.file),
-        None => step.file.clone(),
-    }
-}
-
-/// The ends of a path with their code, and its length.
-pub fn brief_path(path: &FlowPath) -> String {
-    let end = |step: &FlowStep| {
-        let code: String = step.code.split_whitespace().collect::<Vec<_>>().join(" ");
-        let code = code.replace('`', "'");
-        let short: String = code.chars().take(60).collect();
-        let more = if short.len() < code.len() { "..." } else { "" };
-        format!("{} `{short}{more}`", step_position(step))
-    };
-    match (path.steps.first(), path.steps.last()) {
-        (Some(first), Some(last)) => {
-            format!("{} -> {} ({} steps)", end(first), end(last), path.steps.len())
-        }
-        _ => "no steps".to_string(),
-    }
-}
-
-fn render_finding(f: &Finding) -> String {
-    let place = |file: &str, line: Option<u32>| {
-        let line = line.map(|n| format!(":{n}")).unwrap_or_default();
-        format!("`{file}`{line}")
-    };
-    let location = |l: &Location| place(&l.file, l.line);
-    let hidden = if f.asserted { "" } else { " (not asserted)" };
-    let cwe = f.cwe.as_deref().map(|c| format!(" | **CWE:** {c}")).unwrap_or_default();
-    let mut out = format!(
-        "## {}: {}{hidden}\n**Severity:** {:?} | **Confidence:** {:?}{cwe}\n- **Source:** {}\n- **Sink:** {}\n",
-        f.id, f.title, f.severity, f.confidence, location(&f.source), location(&f.sink),
-    );
-    if !f.other_sinks.is_empty() {
-        let sinks: Vec<String> = f
-            .other_sinks
-            .iter()
-            .map(|l| format!("{} ({})", place(&l.file, l.line), l.state.words()))
-            .collect();
-        out.push_str(&format!("- **Other sinks:** {}\n", sinks.join(", ")));
-    }
-    // An analyzer's error message can run over several lines.
-    let reason = f.proof.reason.split_whitespace().collect::<Vec<_>>().join(" ");
-    out.push_str(&format!("- **Proof:** {}: {reason}\n", f.proof.state.words()));
-    if let Some(witness) = &f.proof.witness {
-        out.push_str(&format!("- **Witness:** {}\n", brief_path(witness)));
-    }
-    if !f.proof.reference.is_empty() {
-        out.push_str(&format!("- **Checked with:** `{}`\n", f.proof.reference));
-    }
-    if !f.sanitizers_checked.is_empty() {
-        out.push_str(&format!("- **Sanitizers checked:** {}\n", f.sanitizers_checked.join(", ")));
-    }
-    if let Some(grounded) = f.grounded_by.as_deref().filter(|s| !s.is_empty()) {
-        out.push_str(&format!("- **Grounded by:** {grounded}\n"));
-    }
-    if let Some(remediation) = &f.remediation {
-        out.push_str(&format!("- **Remediation:** {remediation}\n"));
-    }
-    out.push('\n');
-    out
 }
 
 // ---------------------------------------------------------------------------
@@ -506,6 +414,12 @@ pub struct LedgerDelta {
     pub turns: u64,
 }
 
+impl LedgerSnapshot {
+    pub fn total_tokens(&self) -> u64 {
+        self.input + self.output
+    }
+}
+
 impl LedgerDelta {
     /// Total tokens in this delta (input + output + cache read).
     pub fn total_tokens(&self) -> u64 {
@@ -552,8 +466,9 @@ pub struct ProfileSegment {
     pub turns: u64,
     /// Number of new findings added during this segment.
     pub findings_delta: usize,
-    /// Whether the segment completed normally (vs. truncated by turn budget).
-    pub completed: bool,
+    /// How the segment ended.
+    #[serde(default)]
+    pub status: StageStatus,
 }
 
 /// Accumulates per-segment timing, token, and finding data for an orchestrated run.
@@ -619,7 +534,7 @@ impl RunProfile {
         ));
         for seg in &self.segments {
             let dur = format_duration(seg.elapsed);
-            let status = if seg.completed { "✓" } else { "✗" };
+            let status = if seg.status.is_completed() { "✓" } else { "✗" };
             out.push_str(&format!(
                 "{:<20} {:>10} {:>8} {:>8}  {:>9}  {}\n",
                 seg.label,
@@ -665,7 +580,7 @@ impl RunProfile {
                 "turns": s.turns,
                 "findings_delta": s.findings_delta,
                 "elapsed_secs": s.elapsed.as_secs_f64(),
-                "completed": s.completed,
+                "completed": s.status.is_completed(),
             })
         }).collect();
         serde_json::json!({
@@ -813,6 +728,7 @@ pub fn parse_location(val: Option<&serde_json::Value>) -> Result<Location, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::proof::FlowStep;
     use crate::agent::process_note::ProcessNote;
 
     fn proof(state: ProofState) -> Proof {
@@ -843,6 +759,10 @@ mod tests {
             sanitizers_checked: vec!["escapeHtml".into()],
             grounded_by: Some("atom_reaches".into()),
             remediation: Some("Use safe API".into()),
+            review: None,
+            reproduction: None,
+            rating: None,
+            group: None,
         };
         f.settle(None);
         f
@@ -1146,7 +1066,7 @@ mod tests {
             elapsed: Duration::from_secs(60),
             turns: 3,
             findings_delta: 2,
-            completed: true,
+            status: StageStatus::Completed,
         });
         profile.push_segment(ProfileSegment {
             label: "sink-hunter".into(),
@@ -1154,7 +1074,7 @@ mod tests {
             elapsed: Duration::from_secs(100),
             turns: 5,
             findings_delta: 4,
-            completed: false,
+            status: StageStatus::Truncated,
         });
         assert_eq!(profile.segments.len(), 2);
         assert_eq!(profile.total_tokens(), 4800);
@@ -1181,7 +1101,7 @@ mod tests {
             elapsed: Duration::from_secs(100),
             turns: 3,
             findings_delta: 2,
-            completed: true,
+            status: StageStatus::Completed,
         });
         let report = profile.render_report();
         assert!(report.contains("Run Profile"));
@@ -1208,7 +1128,7 @@ mod tests {
             elapsed: Duration::from_secs(60),
             turns: 3,
             findings_delta: 1,
-            completed: true,
+            status: StageStatus::Completed,
         });
         let json = profile.to_json();
         assert_eq!(json["segments"].as_array().unwrap().len(), 1);
@@ -1231,7 +1151,7 @@ mod tests {
             elapsed: Duration::from_secs(30),
             turns: 2,
             findings_delta: 1,
-            completed: true,
+            status: StageStatus::Completed,
         });
         profile.save(Some(dir.path().to_str().unwrap())).unwrap();
 

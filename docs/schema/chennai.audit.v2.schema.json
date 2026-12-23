@@ -15,7 +15,9 @@
     "findings",
     "totals",
     "stages",
-    "profile"
+    "profile",
+    "groups",
+    "threat_model"
   ],
   "properties": {
     "schema": {
@@ -134,6 +136,22 @@
     },
     "profile": {
       "$ref": "#/$defs/profile"
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/group"
+      }
+    },
+    "threat_model": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/threat_model"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "$defs": {
@@ -366,7 +384,11 @@
         "proof",
         "sanitizers_checked",
         "grounded_by",
-        "remediation"
+        "remediation",
+        "review",
+        "reproduction",
+        "rating",
+        "group"
       ],
       "properties": {
         "id": {
@@ -435,6 +457,42 @@
           ]
         },
         "remediation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/review"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reproduction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/reproduction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rating": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/rating"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "group": {
           "type": [
             "string",
             "null"
@@ -519,7 +577,8 @@
         "findings_delta",
         "completed",
         "tokens",
-        "elapsed_secs"
+        "elapsed_secs",
+        "status"
       ],
       "properties": {
         "role": {
@@ -542,6 +601,17 @@
         "elapsed_secs": {
           "type": "number",
           "minimum": 0
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "truncated",
+            "refused",
+            "failed",
+            "cancelled",
+            "not_run"
+          ],
+          "description": "How the stage ended. Only a completed stage counts as assessed."
         }
       }
     },
@@ -649,6 +719,181 @@
           }
         },
         "budget_warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "review": {
+      "description": "What the refuter made of the finding.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "ground",
+        "reason",
+        "citations"
+      ],
+      "properties": {
+        "verdict": {
+          "enum": [
+            "upheld",
+            "refuted",
+            "not_assessed"
+          ]
+        },
+        "ground": {
+          "enum": [
+            "sanitized",
+            "authorized",
+            "dead_code",
+            "test_code",
+            "trusted_input",
+            "duplicate",
+            "out_of_scope",
+            null
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "citations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/location"
+          }
+        }
+      }
+    },
+    "reproduction": {
+      "description": "The result of a test in a sandbox without a network. It never lowers a proven finding.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "reason",
+        "image",
+        "command",
+        "files",
+        "output"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "reproduced",
+            "not_reproduced",
+            "error",
+            "not_attempted"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "image": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "output": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "rating": {
+      "description": "The severity under the project's rubric beside the one without a threat model.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "severity",
+        "baseline",
+        "reasons"
+      ],
+      "properties": {
+        "severity": {
+          "enum": [
+            "Critical",
+            "High",
+            "Medium",
+            "Low",
+            "Info"
+          ]
+        },
+        "baseline": {
+          "enum": [
+            "Critical",
+            "High",
+            "Medium",
+            "Low",
+            "Info"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "group": {
+      "description": "Findings with one root cause.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "cause",
+        "findings"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^G-[0-9a-f]{16}$"
+        },
+        "cause": {
+          "type": "string"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "threat_model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "warnings"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "warnings": {
           "type": "array",
           "items": {
             "type": "string"

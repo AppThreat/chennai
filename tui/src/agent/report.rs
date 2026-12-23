@@ -26,6 +26,7 @@ pub fn render(
 ) -> Value {
     let findings = ctx.findings.lock().unwrap();
     let profile = ctx.run_profile.lock().unwrap();
+    let run = ctx.run.lock().unwrap();
     let (pipeline, stages) = match outcome {
         Some(o) => (o.pipeline.clone(), o.stages.clone()),
         None => profile_stages(&profile),
@@ -44,6 +45,8 @@ pub fn render(
                 "pipeline": pipeline,
                 "analyzers": analyzers(&findings, session.into_iter().flatten()),
                 "findings": findings.findings,
+                "groups": run.groups,
+                "threat_model": run.threat_model,
                 "totals": totals(&findings),
                 "stages": stages,
                 "profile": profile.to_json(),
@@ -86,7 +89,8 @@ fn profile_stages(profile: &RunProfile) -> (Vec<String>, Vec<StageResult>) {
             role: s.label.clone(),
             summary: String::new(),
             findings_delta: s.findings_delta,
-            completed: s.completed,
+            completed: s.status.is_completed(),
+            status: s.status,
             tokens: s.tokens.total_tokens(),
             elapsed_secs: s.elapsed.as_secs_f64(),
         })
@@ -158,6 +162,7 @@ fn v1_finding(f: &Finding) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::record::StageStatus;
     use crate::agent::finding::{LedgerDelta, Location, OtherSink, ProfileSegment, Severity, TokenLedger};
     use crate::agent::proof::{FlowPath, FlowStep, Proof, ProofKind};
     use crate::agent::provider::{EventSink, LlmProvider, ProviderError, TurnRequest, TurnResult};
@@ -216,6 +221,10 @@ mod tests {
                 sanitizers_checked: vec![],
                 grounded_by: None,
                 remediation: None,
+                review: None,
+                reproduction: None,
+                rating: None,
+                group: None,
             };
             finding.settle(None);
             findings.add(finding);
@@ -227,7 +236,7 @@ mod tests {
             elapsed: std::time::Duration::from_secs(1),
             turns: 1,
             findings_delta: 5,
-            completed: true,
+            status: StageStatus::Completed,
         });
         AgentCtx {
             provider: Box::new(NoProvider),
@@ -247,6 +256,7 @@ mod tests {
             token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
             process_note: Arc::new(Mutex::new(Default::default())),
             run_profile: Arc::new(Mutex::new(profile)),
+            run: Default::default(),
             max_subagents: 1,
             turn_budget: 1,
             token_budget: 1,

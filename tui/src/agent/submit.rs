@@ -1,6 +1,7 @@
 //! The `report_finding` tool: check a claimed weakness with an analyzer and record it.
 
-use super::finding::{self, brief_path, step_position, CachedPaths, Finding};
+use super::finding::{self, CachedPaths, Finding};
+use super::markdown::{brief_path, step_position};
 use super::proof::{bind, Analyzer, Claim, FlowPath, FlowStep, Proof, ProofKind, ProofState};
 use super::{ToolEnv, ToolExecResult};
 use crate::engine::{Engine, EngineError};
@@ -63,6 +64,10 @@ pub fn report_finding(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
         sanitizers_checked,
         grounded_by: given("grounded_by").map(String::from),
         remediation: given("remediation").map(String::from),
+        review: None,
+        reproduction: None,
+        rating: None,
+        group: None,
     };
     finding.settle(env.source_root);
     let reason = finding.proof.reason.clone();

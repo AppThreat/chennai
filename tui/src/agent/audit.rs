@@ -10,9 +10,11 @@
 //!
 //!   recon → sink-hunter → taint-prover → auth-boundary → supply-chain → reporter
 
+use super::budget::{AuditBudget, Limits};
 use super::finding::ProfileSegment;
 use super::orchestrator::{finalize_run_with_options, run_subagent};
 use super::process_note::ProcessNote;
+use super::record::StageStatus;
 use super::roles::{discover_roles, is_valid_role_name, resolve_role};
 use super::AgentCtx;
 use std::path::Path;
@@ -38,8 +40,9 @@ pub struct StageResult {
     pub summary: String,
     /// Number of new findings added during this stage.
     pub findings_delta: usize,
-    /// Whether the stage completed normally (end_turn) or was truncated by the turn budget.
+    /// `status` is `completed`.
     pub completed: bool,
+    pub status: StageStatus,
     /// Tokens consumed by this stage.
     pub tokens: u64,
     /// Wall-clock time spent on this stage (seconds).
@@ -219,6 +222,7 @@ fn run_audit_impl(
         );
     }
 
+    let budget = AuditBudget::new(ctx.token_budget, &pipeline_names);
     let run_start = Instant::now();
     let mut stages: Vec<StageResult> = Vec::new();
     let objective_text = objective.unwrap_or("Perform a full security audit of this codebase.");
@@ -241,6 +245,7 @@ fn run_audit_impl(
                 summary: "skipped (resumed)".to_string(),
                 findings_delta: 0,
                 completed: true,
+                status: StageStatus::Completed,
                 tokens: 0,
                 elapsed_secs: 0.0,
             });
@@ -280,7 +285,11 @@ fn run_audit_impl(
             super::resolve_turn_budget(stage_turn_budget, role_name, role_def.max_turns);
         eprintln!("\n[audit] ▶ Stage '{role_name}' (max {effective_turns} turns)...");
 
-        let result = run_subagent(ctx, role_name, &seed, effective_turns);
+        let limits = Limits {
+            max_turns: effective_turns,
+            max_tokens: budget.allowance(role_name, ledger_before.total_tokens()),
+        };
+        let result = run_subagent(ctx, role_name, &seed, limits);
 
         // Attribute deltas to this stage.
         let findings_delta = {
@@ -302,20 +311,16 @@ fn run_audit_impl(
                 elapsed,
                 turns: ledger_delta.turns,
                 findings_delta,
-                completed: result.completed,
+                status: result.status,
             });
         }
 
         // Persist progress incrementally after each stage that completes.
-        if result.completed {
+        if result.status.is_completed() {
             let _ = audit_progress.mark_completed(role_name, ctx.source_root.as_deref());
         }
 
-        let status = if result.completed {
-            "✓ completed"
-        } else {
-            "✗ truncated (turn budget exhausted)"
-        };
+        let status = result.status.words();
         eprintln!(
             "[audit]   {role_name} — {findings_delta} findings, {tokens} tokens, {:.1}s — {status}",
             elapsed.as_secs_f64(),
@@ -325,7 +330,8 @@ fn run_audit_impl(
             role: role_name.clone(),
             summary: result.summary.clone(),
             findings_delta,
-            completed: result.completed,
+            completed: result.status.is_completed(),
+            status: result.status,
             tokens,
             elapsed_secs: elapsed.as_secs_f64(),
         });
@@ -443,6 +449,7 @@ mod tests {
             token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
             process_note: Arc::new(Mutex::new(ProcessNote::default())),
             run_profile: Arc::new(Mutex::new(RunProfile::new())),
+            run: Default::default(),
             max_subagents: 8,
             turn_budget: 80,
             token_budget: 256_000,

@@ -23,6 +23,9 @@ pub mod tools;
 pub mod finding;
 pub mod memory;
 pub mod audit;
+mod budget;
+mod markdown;
+mod record;
 pub mod orchestrator;
 pub mod transcript;
 pub mod roles;
@@ -314,6 +317,8 @@ pub struct AgentCtx {
     /// Per-run profile accumulator for orchestrated mode. Records per-segment
     /// token usage, timing, and findings. Empty for flat (non-orchestrated) runs.
     pub run_profile: Arc<Mutex<RunProfile>>,
+    /// The threat model and the groups of this run.
+    pub run: Arc<Mutex<record::RunRecord>>,
     /// Maximum number of sub-agents the orchestrator may spawn. Hard cap — the
     /// one guaranteed termination backstop. Default 8, configurable via
     /// `--max-subagents` or `CHENNAI_MAX_SUBAGENTS`.
@@ -1864,6 +1869,7 @@ mod tests {
             token_ledger: Arc::new(Mutex::new(finding::TokenLedger::default())),
             process_note: Arc::new(Mutex::new(ProcessNote::default())),
             run_profile: Arc::new(Mutex::new(RunProfile::new())),
+            run: Default::default(),
             max_subagents: 8,
             turn_budget: 80,
             token_budget: 256_000,
@@ -1981,6 +1987,7 @@ mod tests {
             token_ledger: Arc::new(Mutex::new(finding::TokenLedger::default())),
             process_note: Arc::new(Mutex::new(ProcessNote::default())),
             run_profile: Arc::new(Mutex::new(RunProfile::new())),
+            run: Default::default(),
             max_subagents: 8,
             turn_budget: 80,
             token_budget: 256_000,
