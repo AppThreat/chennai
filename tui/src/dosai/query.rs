@@ -42,12 +42,14 @@ fn node_label(id: &str, idx: &HashMap<&str, &Value>) -> String {
     }
 }
 
-/// Extract a `(filename, line)` position from a dosai entity (flat `FileName`/`LineNumber`).
+/// Extract a `(file, line)` position from a dosai entity. `Path` is relative to the analyzed
+/// directory, while `FileName` is the bare file name.
 fn dosai_loc(obj: &Value) -> (String, i64) {
     let file = obj
-        .get("FileName")
+        .get("Path")
         .and_then(Value::as_str)
-        .or_else(|| obj.get("Path").and_then(Value::as_str))
+        .filter(|p| !p.is_empty())
+        .or_else(|| obj.get("FileName").and_then(Value::as_str))
         .unwrap_or("?");
     (file.to_string(), field_i64(obj, "LineNumber"))
 }
@@ -218,7 +220,8 @@ pub fn query_slices(dataflows: &Value, pattern: Option<&str>, limit: usize) -> S
     let mut matched: Vec<&Value> = slices
         .iter()
         .filter(|s| {
-            pattern_match(field_str(s, "SourceCategory"), pattern)
+            pattern_match(field_str(s, "Id"), pattern)
+                || pattern_match(field_str(s, "SourceCategory"), pattern)
                 || pattern_match(field_str(s, "SinkCategory"), pattern)
                 || pattern_match(field_str(s, "Summary"), pattern)
         })
@@ -681,5 +684,14 @@ mod report_5_1_tests {
         let out = query_endpoints(&report, &None, None);
         assert!(out.contains("GET /api/users/{name} [auth] at Program.cs:8"), "{out}");
         assert!(out.contains("POST /api/users [anonymous] at Program.cs:12"), "{out}");
+    }
+
+    #[test]
+    fn slices_are_listed_with_their_ids_and_positions() {
+        let report: Value =
+            serde_json::from_str(include_str!("fixtures/flows-5.2.1.json")).unwrap();
+        let out = query_slices(&report, Some("dfs1"), 10);
+        assert!(out.contains("[dfs1]"), "{out}");
+        assert!(out.contains("name (Program.cs:12) → Execute (Program.cs:14)"), "{out}");
     }
 }
