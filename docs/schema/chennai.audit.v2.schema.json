@@ -501,7 +501,7 @@
         },
         "asserted": {
           "type": "boolean",
-          "description": "Proven, or unchecked (error, not_assessed) with a confidence above Low. Reports and the benchmark judge asserted findings."
+          "description": "Proven, or unchecked (error, not_assessed) with a confidence above Low, and not refuted by a review. Reports and the benchmark judge asserted findings."
         },
         "source": {
           "$ref": "#/$defs/location"
@@ -623,11 +623,62 @@
         },
         {
           "if": {
-            "properties": {
-              "proof": {
+            "allOf": [
+              {
                 "properties": {
-                  "state": {
-                    "const": "proven"
+                  "proof": {
+                    "properties": {
+                      "state": {
+                        "const": "proven"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "review"
+                  ],
+                  "properties": {
+                    "review": {
+                      "type": "object",
+                      "required": [
+                        "verdict"
+                      ],
+                      "properties": {
+                        "verdict": {
+                          "const": "refuted"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "asserted": {
+                "const": true
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "review"
+            ],
+            "properties": {
+              "review": {
+                "type": "object",
+                "required": [
+                  "verdict"
+                ],
+                "properties": {
+                  "verdict": {
+                    "const": "refuted"
                   }
                 }
               }
@@ -636,7 +687,7 @@
           "then": {
             "properties": {
               "asserted": {
-                "const": true
+                "const": false
               }
             }
           }

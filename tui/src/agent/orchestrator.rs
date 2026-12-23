@@ -21,9 +21,10 @@ use super::tools::{self, spawn_subagent_tool};
 use super::transcript::Transcript;
 use super::{
     cancelled_call, dispatch_tool, drive, filter_tools, incomplete_message, open_conversation,
-    print_text, resolve_turn_budget, Answer, AgentCtx, SlashCommand, ToolCall, ToolExecResult, Turns,
+    print_text, resolve_turn_budget, Answer, Answering, AgentCtx, SlashCommand, ToolCall, ToolExecResult, Turns,
 };
 use serde_json::Value;
+use std::cell::Cell;
 use std::path::Path;
 use std::sync::mpsc;
 use std::sync::atomic::Ordering;
@@ -151,6 +152,19 @@ fn role_settings(ctx: &AgentCtx, name: &str, role: &SlashCommand) -> (Option<Str
     (model, effort.to_string())
 }
 
+/// A sub-agent that chennai runs from code, such as the refuter. Its system prompt and tools are
+/// given here, and its seed is the objective alone: it gets no Process Note and no role file of the
+/// analyzed project.
+pub struct Isolated<'a> {
+    pub system: &'a str,
+    pub tools: Vec<Value>,
+    pub effort: Option<String>,
+    /// The tool that takes the sub-agent's answer. It can still be called at the limit.
+    pub answer_tool: &'a str,
+    /// Runs one tool call. The second value says that the sub-agent has given its answer.
+    pub dispatch: &'a mut dyn FnMut(&str, &str, &Value) -> (ToolExecResult, bool),
+}
+
 /// Run a single sub-agent to completion. The sub-agent shares the same `findings`,
 /// `process_note`, and `token_ledger` from `ctx` but uses its own fresh `Transcript`
 /// and scoped toolset. The refuter judges claims on their own, so it is given neither the note
@@ -160,6 +174,17 @@ pub fn run_subagent(
     role_name: &str,
     objective: &str,
     limits: Limits,
+) -> SubAgentResult {
+    run_subagent_with(ctx, role_name, objective, limits, None)
+}
+
+/// [`run_subagent`], or with `isolated` the run of a built-in stage.
+pub fn run_subagent_with(
+    ctx: &AgentCtx,
+    role_name: &str,
+    objective: &str,
+    limits: Limits,
+    mut isolated: Option<Isolated<'_>>,
 ) -> SubAgentResult {
     let base = ctx.source_root.as_ref()
         .map(std::path::PathBuf::from)
@@ -178,7 +203,11 @@ pub fn run_subagent(
 
     let start = Instant::now();
 
-    let role_def = match roles::resolve_role(&base, role_name) {
+    let resolved = match isolated {
+        Some(ref i) => Some(super::SlashCommand { effort: i.effort.clone(), ..Default::default() }),
+        None => roles::resolve_role(&base, role_name),
+    };
+    let role_def: super::SlashCommand = match resolved {
         Some(r) => r,
         None => return SubAgentResult {
             summary: format!("Unknown role: {role_name}"),
@@ -199,10 +228,16 @@ pub fn run_subagent(
         user_msg.push_str("\n\n");
         user_msg.push_str(&note);
     }
+    if isolated.is_some() {
+        user_msg = objective.to_string();
+    }
     transcript.push_user(&user_msg);
 
     // Build toolset scoped to the role's allowlist.
-    let tool_defs = scoped_tools(ctx, role_def.tools.as_deref());
+    let tool_defs = match &isolated {
+        Some(i) => i.tools.clone(),
+        None => scoped_tools(ctx, role_def.tools.as_deref()),
+    };
     let (model, effort) = role_settings(ctx, role_name, &role_def);
 
     // Silent sink that discards events (sub-agents are invisible to the user).
@@ -212,24 +247,35 @@ pub fn run_subagent(
     }
 
     let env = ctx.tool_env();
+    let answered = Cell::new(false);
+    let answer = isolated.as_ref().map(|i| Answering { tool: i.answer_tool, given: &answered });
+    let system = isolated.as_ref().map_or(ctx.system_prompt.as_str(), |i| i.system);
+    let shared_memory = isolated.is_none();
     let mut run = |calls: &[ToolCall]| {
         calls.iter()
             .map(|(call_id, name, input)| {
                 if ctx.cancel.load(Ordering::Relaxed) {
-                    cancelled_call(call_id)
-                } else {
-                    dispatch_tool(&env, call_id, name, input)
+                    return cancelled_call(call_id);
+                }
+                match &mut isolated {
+                    Some(i) => {
+                        let (result, done) = (i.dispatch)(call_id, name, input);
+                        answered.set(answered.get() || done);
+                        result
+                    }
+                    None => dispatch_tool(&env, call_id, name, input),
                 }
             })
             .collect()
     };
     let turns = Turns {
-        system: &ctx.system_prompt,
+        system,
         tools: &tool_defs,
         model: model.as_deref(),
         effort: &effort,
         limits: Some(limits),
-        shared_memory: role_name != "refuter",
+        shared_memory,
+        answer,
     };
     let ending = drive(ctx, &mut transcript, &turns, &mut SilentSink, &mut run);
     let error = match ending.status {
@@ -437,6 +483,7 @@ pub fn run_orchestrator(
         effort: &ctx.effort,
         limits: None,
         shared_memory: true,
+        answer: None,
     };
     let ending = drive(ctx, &mut transcript, &turns, &mut sink, &mut run);
 
@@ -687,6 +734,7 @@ pub fn run_orchestrator_async(
         effort: &ctx.effort,
         limits: None,
         shared_memory: true,
+        answer: None,
     };
     let ending = drive(ctx, &mut transcript, &turns, &mut ChannelSink(tx.clone()), &mut run);
     // Persist agent state for resumability.

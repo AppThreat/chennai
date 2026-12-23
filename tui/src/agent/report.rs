@@ -755,6 +755,31 @@ mod tests {
     }
 
     #[test]
+    fn a_proven_finding_that_the_refuter_rejected_is_valid_and_not_asserted() {
+        use crate::agent::record::{RefutationGround, Review, Verdict};
+        let ctx = run();
+        {
+            let mut findings = ctx.findings.lock().unwrap();
+            let proven =
+                findings.findings.iter_mut().find(|f| f.proof.state == ProofState::Proven).unwrap();
+            proven.apply_review(Review {
+                verdict: Verdict::Refuted,
+                ground: Some(RefutationGround::Sanitized),
+                reason: "The value is escaped first.".into(),
+                citations: vec![proven.sink.clone()],
+            });
+        }
+        let mut document = render(SchemaVersion::V2, &ctx, "single", None, None);
+        assert_valid(&document);
+        assert_eq!(document["totals"]["confirmed"], 0);
+        let findings = document["findings"].as_array_mut().unwrap();
+        let refuted = findings.iter_mut().find(|f| f["proof"]["state"] == "proven").unwrap();
+        assert_eq!(refuted["asserted"], false);
+        refuted["asserted"] = json!(true);
+        assert!(!schema().is_valid(&document));
+    }
+
+    #[test]
     fn the_schema_rejects_what_chennai_does_not_write() {
         let document = render(SchemaVersion::V2, &run(), "single", None, None);
         let proven = document["findings"]

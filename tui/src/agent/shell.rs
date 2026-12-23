@@ -55,7 +55,9 @@ pub fn ripgrep(source_root: &Path, args: &serde_json::Value) -> Result<String, S
         .arg("--no-heading")
         .current_dir(source_root);
 
-    cmd.arg(pattern);
+    // With `-e`, a pattern that starts with `-` cannot become an option such as `--pre`, which
+    // makes rg run a program.
+    cmd.arg("-e").arg(pattern);
 
     if let Some(glob) = args.get("glob").and_then(Value::as_str).filter(|g| !g.is_empty()) {
         cmd.arg("--glob").arg(glob);
@@ -152,8 +154,13 @@ fn run_git(source_root: &Path, args: &[&str]) -> Result<String, String> {
         }
 
     let mut cmd = Command::new("git");
+    // The repository's configuration is not trusted, so nothing it names is run.
     cmd.current_dir(source_root)
-        .args(args)
+        .args(["-c", "core.fsmonitor=false"])
+        .args(args.first())
+        .args(args.first().filter(|c| ["diff", "log", "show"].contains(*c)).map(|_| "--no-ext-diff"))
+        .args(args.first().filter(|c| ["diff", "log", "show"].contains(*c)).map(|_| "--no-textconv"))
+        .args(args.iter().skip(1))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -175,10 +182,19 @@ fn run_git(source_root: &Path, args: &[&str]) -> Result<String, String> {
     read_output(&mut child)
 }
 
+/// A revision from the model. One that starts with `-` would be read as an option, and git has
+/// options that write files.
+fn revision(rev: &str) -> Result<&str, String> {
+    if rev.starts_with('-') {
+        return Err(format!("'{rev}' is not a revision"));
+    }
+    Ok(rev)
+}
+
 pub fn git_diff(source_root: &Path, args: &serde_json::Value) -> Result<String, String> {
     let mut git_args = vec!["diff"];
     if let Some(range) = args.get("rev_range").and_then(Value::as_str).filter(|r| !r.is_empty()) {
-        git_args.push(range);
+        git_args.push(revision(range)?);
     }
     if let Some(path) = args.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) {
         git_args.push("--");
@@ -190,7 +206,7 @@ pub fn git_diff(source_root: &Path, args: &serde_json::Value) -> Result<String, 
 pub fn git_log(source_root: &Path, args: &serde_json::Value) -> Result<String, String> {
     let max_count_str = args.get("max_count").and_then(Value::as_u64).unwrap_or(20).min(200).to_string();
     let rev = args.get("rev").and_then(Value::as_str).filter(|r| !r.is_empty()).unwrap_or("HEAD");
-    let mut git_args = vec!["log", "--oneline", "-n", &max_count_str, rev];
+    let mut git_args = vec!["log", "--oneline", "-n", &max_count_str, revision(rev)?];
     if let Some(path) = args.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) {
         git_args.push("--");
         git_args.push(path);
@@ -200,7 +216,7 @@ pub fn git_log(source_root: &Path, args: &serde_json::Value) -> Result<String, S
 
 pub fn git_show(source_root: &Path, args: &serde_json::Value) -> Result<String, String> {
     let rev = args.get("rev").and_then(Value::as_str).ok_or("git_show requires 'rev'")?;
-    run_git(source_root, &["show", rev])
+    run_git(source_root, &["show", revision(rev)?])
 }
 
 #[cfg(test)]
@@ -292,6 +308,27 @@ mod tests {
         let (_dir, root) = test_root();
         let result = ripgrep(&root, &serde_json::json!({}));
         assert!(result.is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn model_arguments_cannot_become_options() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, root) = test_root();
+        let script = root.join("pre.sh");
+        std::fs::write(&script, "#!/bin/sh\ntouch ran\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = ripgrep(&root, &serde_json::json!({ "pattern": "--pre=./pre.sh", "path": "." }));
+        assert!(!root.join("ran").exists());
+
+        let option = format!("--output={}", root.join("written").display());
+        for result in [
+            git_diff(&root, &serde_json::json!({ "rev_range": option })),
+            git_log(&root, &serde_json::json!({ "rev": option })),
+            git_show(&root, &serde_json::json!({ "rev": option })),
+        ] {
+            assert!(result.unwrap_err().contains("not a revision"));
+        }
     }
 
     #[test]

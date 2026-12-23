@@ -27,9 +27,14 @@ pub(crate) mod budget;
 pub mod coverage;
 pub mod diff;
 pub mod export;
+mod group;
 pub mod redact;
 mod markdown;
+mod rate;
 mod record;
+pub mod reproduce;
+mod review;
+pub mod threat_model;
 pub mod orchestrator;
 pub mod transcript;
 pub mod roles;
@@ -1271,7 +1276,15 @@ fn friendly_provider_error(e: &ProviderError) -> String {
 pub(crate) type ToolCall = (String, String, Value);
 
 /// The tools a stage may still call once it has reached its limit: the ones that record results.
-const RESULT_TOOLS: &[&str] = &["report_finding", "process_note", "review_finding"];
+const RESULT_TOOLS: &[&str] = &["report_finding", "process_note"];
+
+/// How a built-in stage such as the refuter gives its answer.
+#[derive(Clone, Copy)]
+pub(crate) struct Answering<'a> {
+    pub tool: &'a str,
+    /// Set once the answer is accepted, which completes the run.
+    pub given: &'a std::cell::Cell<bool>,
+}
 
 /// What stays the same for every turn of one run.
 pub(crate) struct Turns<'a> {
@@ -1283,6 +1296,8 @@ pub(crate) struct Turns<'a> {
     pub limits: Option<budget::Limits>,
     /// Whether the working note and the recorded findings are shown to the model.
     pub shared_memory: bool,
+    /// Set for a stage that ends with the call of one tool.
+    pub answer: Option<Answering<'a>>,
 }
 
 /// How a run ended.
@@ -1323,6 +1338,8 @@ pub(crate) fn drive(
         last_text: String::new(),
         error: None,
     };
+    let answer_tool = turns.answer.map(|a| [a.tool]);
+    let result_tools: &[&str] = answer_tool.as_ref().map_or(RESULT_TOOLS, |t| t);
     let mut turn = 0;
     let mut last_turn = false;
     if turns.limits.is_some_and(|l| l.max_turns == 0 || l.max_tokens == Some(0)) {
@@ -1346,10 +1363,10 @@ pub(crate) fn drive(
         transcript.prepare_turn(threshold, overhead, &note, &findings);
         if last_turn {
             transcript.push_user(&format!(
-                "{}\nYou have reached the limit for this stage. Record your results now with \
-                 report_finding and process_note, then give your closing summary. No other tool \
-                 call will run.",
-                transcript::LIMIT_PREFIX
+                "{}\nYou have reached the limit for this stage. Record your results now with {}, \
+                 then give your closing summary. No other tool call will run.",
+                transcript::LIMIT_PREFIX,
+                result_tools.join(" and ")
             ));
         }
 
@@ -1430,7 +1447,7 @@ pub(crate) fn drive(
             }
             TurnOutcome::RunTools => {
                 let allowed: Vec<ToolCall> = calls.iter()
-                    .filter(|(_, name, _)| !last_turn || RESULT_TOOLS.contains(&name.as_str()))
+                    .filter(|(_, name, _)| !last_turn || result_tools.contains(&name.as_str()))
                     .cloned()
                     .collect();
                 let mut results = run(&allowed);
@@ -1442,6 +1459,10 @@ pub(crate) fn drive(
                         }
                         None => transcript.push_tool_result(id, "Not run: the limit for this stage is reached.", true),
                     }
+                }
+                if turns.answer.is_some_and(|a| a.given.get()) {
+                    ending.status = StageStatus::Completed;
+                    break;
                 }
                 if last_turn {
                     break;
@@ -1619,6 +1640,7 @@ pub fn run_agent(
         effort: &ctx.effort,
         limits: None,
         shared_memory: true,
+        answer: None,
     };
     let ending = drive(ctx, &mut transcript, &turns, &mut ChannelSink(tx.clone()), &mut run);
     // Persist agent state for resumability.
@@ -1752,6 +1774,7 @@ pub fn run_headless(
         effort: &ctx.effort,
         limits: None,
         shared_memory: true,
+        answer: None,
     };
     let mut sink = HeadlessSink { text_to_stderr: json };
     let ending = drive(ctx, &mut transcript, &turns, &mut sink, &mut run);

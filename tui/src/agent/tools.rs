@@ -119,6 +119,87 @@ pub fn blint_tool_definitions() -> Vec<Value> {
     tools
 }
 
+/// The tools that only read, for a stage that must not change anything. Left out are the tools that
+/// record (`report_finding`, `process_note`, `project_memory`) and those that run an expression of
+/// the model's in the engine (`atom_dsl_eval`, `atom_flows`, `atom_algorithms`).
+pub fn read_only_tool_definitions(ctx: &crate::agent::AgentCtx) -> Vec<Value> {
+    const READ_ONLY: [&str; 15] = [
+        "atom_traversal_docs", "atom_summary", "atom_query", "atom_flows_through", "atom_callsites",
+        "atom_callgraph", "atom_controlflow", "atom_reaches", "atom_detail", "bom_query", "ripgrep",
+        "read_file", "git_diff", "git_log", "git_show",
+    ];
+    session_tool_definitions(ctx)
+        .into_iter()
+        .filter(|tool| {
+            let name = tool["name"].as_str().unwrap_or_default();
+            READ_ONLY.contains(&name) || crate::shared::backend::backend_command(name).is_some()
+        })
+        .collect()
+}
+
+/// The `review_finding` tool, offered to the refuter only.
+pub fn review_finding_tool() -> Value {
+    json!({
+        "name": "review_finding",
+        "description": "Give your verdict on the finding under review. A refutation needs a ground and at \
+least one citation of a file and line that exist in the source root.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "finding_id": { "type": "string" },
+                "verdict": { "type": "string", "enum": ["upheld", "refuted", "not_assessed"] },
+                "ground": {
+                    "type": "string",
+                    "enum": ["sanitized", "authorized", "dead_code", "test_code", "trusted_input", "duplicate", "out_of_scope"]
+                },
+                "reason": { "type": "string", "description": "What the code shows, in a few sentences" },
+                "citations": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "file": { "type": "string", "description": "Path relative to the source root" },
+                            "line": { "type": "integer" }
+                        },
+                        "required": ["file", "line"]
+                    }
+                }
+            },
+            "required": ["finding_id", "verdict", "reason"]
+        }
+    })
+}
+
+/// The `run_reproducer` tool, offered to the reproducer only.
+pub fn run_reproducer_tool() -> Value {
+    json!({
+        "name": "run_reproducer",
+        "description": "Write test files and run a command on them in a container without a network. The \
+project is at /src and the files at /repro, both read-only; /tmp is writable. The marker to be \
+printed by the claimed effect is in $CHENNAI_MARKER.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "finding_id": { "type": "string" },
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "path": { "type": "string", "description": "Relative path below /repro" },
+                            "content": { "type": "string" }
+                        },
+                        "required": ["path", "content"]
+                    }
+                },
+                "command": { "type": "string", "description": "A shell command, run by /bin/sh in /repro" },
+                "image": { "type": "string", "description": "One of the images listed as available" }
+            },
+            "required": ["finding_id", "files", "command"]
+        }
+    })
+}
+
 // Tool definitions for atom (engine) operations.
 
 fn atom_traversal_docs() -> Value {

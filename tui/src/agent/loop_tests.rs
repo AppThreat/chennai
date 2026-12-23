@@ -358,7 +358,13 @@ fn a_refusal_in_the_middle_of_an_audit_reaches_the_result_and_the_profile() {
     let outcome = audit::run_audit(&ctx, None, Some(&pipeline), None, None, false, false).unwrap();
 
     let statuses: Vec<StageStatus> = outcome.stages.iter().map(|s| s.status).collect();
-    assert_eq!(statuses, [StageStatus::Completed, StageStatus::Refused, StageStatus::Completed]);
+    assert_eq!(statuses, [
+        StageStatus::Completed,
+        StageStatus::Refused,
+        StageStatus::Completed,
+        // The refuter, which had nothing to review.
+        StageStatus::Completed,
+    ]);
     assert!(outcome.stages[1].summary.contains("declined"), "{}", outcome.stages[1].summary);
     assert_eq!(ctx.run_profile.lock().unwrap().segments[1].status, StageStatus::Refused);
     assert!(ctx.process_note.lock().unwrap().render().is_empty());
@@ -386,11 +392,12 @@ fn a_greedy_recon_still_leaves_the_reporter_able_to_run() {
     let dir = tempfile::tempdir().unwrap();
     let provider = Recorder::new(|number, _| Ok(note_turn(number)));
     let mut ctx = context(provider, Default::default(), dir.path());
-    ctx.token_budget = 4_000;
+    ctx.token_budget = 7_000;
     let pipeline = ["recon", "reporter"].map(String::from);
     let outcome = audit::run_audit(&ctx, None, Some(&pipeline), None, Some(40), false, false).unwrap();
-    // Each turn weighs 151 tokens, and recon's share of 4000 is 1000.
-    assert_eq!(outcome.stages.len(), 2);
+    // Each turn weighs 151 tokens, and recon's share of 7000 is 1000, next to the
+    // reporter and the refuter.
+    assert_eq!(outcome.stages.len(), 3);
     let turns: Vec<u64> = ctx.run_profile.lock().unwrap().segments.iter().map(|s| s.tokens.turns).collect();
     assert_eq!(turns[0], 8);
     assert!(turns[1] > 10, "{turns:?}");
@@ -408,7 +415,8 @@ fn default_audit_turns(token_budget: u64) -> Vec<(String, u64, u64)> {
     ctx.token_budget = token_budget;
     let outcome = audit::run_audit(&ctx, None, None, None, None, false, false).unwrap();
     let profile = ctx.run_profile.lock().unwrap();
-    outcome.stages.iter().zip(&profile.segments)
+    // The refuter comes after the pipeline and has nothing to review here.
+    outcome.stages.iter().take(audit::DEFAULT_PIPELINE.len()).zip(&profile.segments)
         .map(|(stage, segment)| {
             assert_eq!(stage.status, StageStatus::Truncated);
             let limit = super::resolve_turn_budget(None, &stage.role, None);
@@ -433,7 +441,7 @@ fn a_small_audit_budget_still_runs_the_reporter() {
     assert!(stages.iter().any(|(_, turns, limit)| turns < limit), "{stages:?}");
     let (role, turns, _) = stages.last().unwrap();
     assert_eq!(role, "reporter");
-    // Its share is 60,000 weighted tokens, and a turn weighs 6,000.
+    // Its share is 46,000 weighted tokens, and a turn weighs 6,000.
     assert!(*turns >= 5, "{stages:?}");
 }
 
@@ -468,4 +476,32 @@ fn role_files_of_the_project_cannot_choose_a_model_or_raise_effort() {
     let body = sent(chosen, "recon");
     assert_eq!(body["model"], "claude-sonnet-5-6");
     assert_eq!(body["output_config"]["effort"], "max");
+}
+
+#[test]
+fn a_built_in_stage_can_still_answer_at_its_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Recorder::new(|number, _| {
+        Ok(thinking_and_call(number, if number < 2 { "read_file" } else { "review_finding" }, json!({})))
+    });
+    let bodies = provider.bodies.clone();
+    let ctx = context(provider, Default::default(), dir.path());
+    ctx.process_note.lock().unwrap().next_steps.push("the finder's opinion".into());
+    let mut dispatch = |id: &str, name: &str, _: &serde_json::Value| {
+        let result = super::ToolExecResult { call_id: id.into(), content: "ok".into(), is_error: false };
+        (result, name == "review_finding")
+    };
+    let isolated = orchestrator::Isolated {
+        system: "Built-in prompt.",
+        tools: vec![json!({"name": "read_file"}), json!({"name": "review_finding"})],
+        effort: None,
+        answer_tool: "review_finding",
+        dispatch: &mut dispatch,
+    };
+    let result = orchestrator::run_subagent_with(&ctx, "refuter", "The claim.", Limits::turns(2), Some(isolated));
+    assert_eq!(result.status, StageStatus::Completed);
+    let bodies = bodies.lock().unwrap();
+    assert_eq!(bodies.len(), 3);
+    assert!(bodies[2].to_string().contains("Record your results now with review_finding,"));
+    assert!(!bodies[2].to_string().contains("the finder's opinion"));
 }
