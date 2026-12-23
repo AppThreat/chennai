@@ -24,6 +24,8 @@ pub mod finding;
 pub mod memory;
 pub mod audit;
 mod budget;
+pub mod coverage;
+pub mod export;
 pub mod redact;
 mod markdown;
 mod record;
@@ -37,6 +39,7 @@ use crate::engine::Engine;
 use crate::shared::backend::{Backend, backend_command};
 use finding::{FindingSet, RunProfile, TokenLedger};
 use process_note::ProcessNote;
+use record::StageStatus;
 use redact::redact_secrets;
 use provider::{
     AgentEvent, ChannelSink, ContentBlock, EventSink, LlmProvider, ProviderError, TurnRequest,
@@ -1458,6 +1461,9 @@ pub fn run_headless(
     let mut sink = HeadlessSink { ledger: ctx.token_ledger.clone(), text_to_stderr: json };
     let cancel: &AtomicBool = &ctx.cancel;
     let run_start = std::time::Instant::now();
+    // Stays `Truncated` when the loop ends without the model finishing its answer.
+    let mut status = StageStatus::Truncated;
+    let mut run_error = None;
 
     loop {
         // Compact the transcript when it exceeds the soft budget.
@@ -1485,7 +1491,12 @@ pub fn run_headless(
             }, &mut sink,
         ) {
             Ok(r) => r,
-            Err(e) => { eprintln!("\n[Error: {e}]"); return Err(e.into()); }
+            Err(e) => {
+                eprintln!("\n[Error: {e}]");
+                status = StageStatus::Failed;
+                run_error = Some(e);
+                break;
+            }
         };
 
         for block in &result.content {
@@ -1494,7 +1505,10 @@ pub fn run_headless(
         transcript.push_assistant(result.content);
 
         match result.stop_reason.as_str() {
-            "end_turn" | "stop" => break,
+            "end_turn" | "stop" => {
+                status = StageStatus::Completed;
+                break;
+            }
             "tool_use" | "tool_calls" => {
                 let calls = transcript.last_tool_calls();
                 let env = ctx.tool_env();
@@ -1516,7 +1530,12 @@ pub fn run_headless(
     // loop records no per-turn segments, so the synthetic "single" segment
     // captures the whole run and profile.totals equals the ledger total — which
     // is what the benchmark harness reads for the single-agent mode.
-    orchestrator::finalize_run(ctx, run_start, reports_dir, Some("single"));
+    orchestrator::finalize_run(ctx, run_start, reports_dir, Some("single"), status);
+
+    // A provider error is returned only once the report says that the run failed.
+    if let Some(e) = run_error {
+        return Err(e.into());
+    }
 
     Ok(final_text)
 }

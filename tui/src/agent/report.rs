@@ -1,18 +1,277 @@
-//! The `--json` document of the audit, orchestrate and single modes.
+//! The report of a run: the `chennai.audit.v2` document, and the files written from it.
 //!
-//! `chennai.audit.v2` is described by `docs/schema/chennai.audit.v2.schema.json`. The
-//! `chennai.audit.v1` rendering is kept for consumers of the old shape.
+//! One document is built per run. `--json` prints it, `report.json` holds it, and the Markdown
+//! forms and the exports are rendered from it, so `chennai report` can render them again from
+//! the file alone. It is described by `docs/schema/chennai.audit.v2.schema.json`. Every string
+//! in it has passed [`redact_value`]. The `chennai.audit.v1` rendering is kept for consumers of
+//! the old shape.
 
-use super::audit::{AuditOutcome, StageResult};
-use super::finding::{Confidence, Finding, FindingSet, RunProfile};
-use super::proof::{Analyzer, ProofState};
 use super::AgentCtx;
-use serde_json::{json, Value};
+use super::audit::{AuditOutcome, DEFAULT_PIPELINE, StageResult};
+use super::coverage::{self, Coverage, CoveredStage};
+use super::export::{self, RootComponent};
+use super::finding::{Confidence, Finding, FindingSet, Location, RunProfile, Severity};
+use super::markdown;
+use super::proof::{Analyzer, Claim, ProofState};
+use super::record::{Group, ThreatModelInfo, Verdict};
+use super::redact::redact_value;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// The only schema [`Report::parse`] reads.
+pub const SCHEMA: &str = "chennai.audit.v2";
+
+/// A `report.json` larger than this is not read.
+const MAX_REPORT_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum SchemaVersion {
     V1,
     V2,
+}
+
+/// A file written beside the report with `--export`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ExportFormat {
+    Sarif,
+    Vdr,
+    Advisory,
+}
+
+/// What `chennai report` renders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ReportFormat {
+    Short,
+    Detailed,
+    Sarif,
+    Vdr,
+    Advisory,
+}
+
+impl From<ExportFormat> for ReportFormat {
+    fn from(format: ExportFormat) -> Self {
+        match format {
+            ExportFormat::Sarif => ReportFormat::Sarif,
+            ExportFormat::Vdr => ReportFormat::Vdr,
+            ExportFormat::Advisory => ReportFormat::Advisory,
+        }
+    }
+}
+
+/// The least severity that `--min-severity` keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum MinSeverity {
+    Critical,
+    High,
+    Medium,
+    Low,
+    Info,
+}
+
+impl From<MinSeverity> for Severity {
+    fn from(minimum: MinSeverity) -> Self {
+        match minimum {
+            MinSeverity::Critical => Severity::Critical,
+            MinSeverity::High => Severity::High,
+            MinSeverity::Medium => Severity::Medium,
+            MinSeverity::Low => Severity::Low,
+            MinSeverity::Info => Severity::Info,
+        }
+    }
+}
+
+/// What the command line asked of this process's reports.
+#[derive(Debug, Clone, Default)]
+pub struct ReportSettings {
+    /// The path that was analyzed, as the document names it.
+    pub path: Option<String>,
+    pub min_severity: Option<Severity>,
+    pub exports: Vec<ExportFormat>,
+}
+
+static SETTINGS: Mutex<ReportSettings> =
+    Mutex::new(ReportSettings { path: None, min_severity: None, exports: Vec::new() });
+
+/// Set once from the command line, before the run.
+pub fn configure(settings: ReportSettings) {
+    *SETTINGS.lock().unwrap() = settings;
+}
+
+pub fn settings() -> ReportSettings {
+    SETTINGS.lock().unwrap().clone()
+}
+
+/// What a rendering leaves out.
+#[derive(Debug, Clone, Default)]
+pub struct View {
+    pub min_severity: Option<Severity>,
+    /// Show findings that are not asserted in the short form. The long form always does.
+    pub include_low_value: bool,
+}
+
+/// The findings a rendering shows, and those it leaves out.
+pub struct Selection<'a> {
+    pub shown: Vec<&'a Finding>,
+    pub below_minimum: usize,
+    pub not_asserted: Vec<&'a Finding>,
+}
+
+pub fn select<'a>(findings: &'a [Finding], view: &View, unasserted: bool) -> Selection<'a> {
+    let mut selection = Selection { shown: Vec::new(), below_minimum: 0, not_asserted: Vec::new() };
+    for finding in findings {
+        if !finding.asserted && !unasserted {
+            selection.not_asserted.push(finding);
+        } else if view.min_severity.as_ref().is_some_and(|minimum| finding.severity > *minimum) {
+            selection.below_minimum += 1;
+        } else {
+            selection.shown.push(finding);
+        }
+    }
+    selection
+}
+
+/// One sentence for each reason that findings are left out.
+pub fn hidden_lines(selection: &Selection<'_>, view: &View) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(minimum) = &view.min_severity
+        && selection.below_minimum > 0
+    {
+        lines.push(format!(
+            "{} finding(s) below the minimum severity {minimum:?} are hidden.",
+            selection.below_minimum
+        ));
+    }
+    if !selection.not_asserted.is_empty() {
+        let reasons = [
+            ("refuted by review", None),
+            ("refuted", Some(ProofState::Refuted)),
+            ("mismatch", Some(ProofState::Mismatch)),
+            ("error", Some(ProofState::Error)),
+            ("not assessed", Some(ProofState::NotAssessed)),
+            ("proven", Some(ProofState::Proven)),
+        ];
+        let by_review = |f: &Finding| {
+            f.review.as_ref().is_some_and(|r| r.verdict == Verdict::Refuted)
+        };
+        let counts: Vec<String> = reasons
+            .iter()
+            .filter_map(|(name, state)| {
+                let count = selection
+                    .not_asserted
+                    .iter()
+                    .filter(|f| match state {
+                        None => by_review(f),
+                        Some(state) => !by_review(f) && f.proof.state == *state,
+                    })
+                    .count();
+                (count > 0).then(|| format!("{count} {name}"))
+            })
+            .collect();
+        lines.push(format!(
+            "{} finding(s) not asserted and hidden ({}).",
+            selection.not_asserted.len(),
+            counts.join(", ")
+        ));
+    }
+    lines
+}
+
+// ---------------------------------------------------------------------------
+// The document
+// ---------------------------------------------------------------------------
+
+/// The parts of a `chennai.audit.v2` document that the renderings read.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Report {
+    pub tool: Tool,
+    #[serde(default)]
+    pub path: Option<String>,
+    pub findings: Vec<Finding>,
+    #[serde(default)]
+    pub groups: Vec<Group>,
+    #[serde(default)]
+    pub threat_model: Option<ThreatModelInfo>,
+    #[serde(default)]
+    pub coverage: Coverage,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Tool {
+    pub version: String,
+}
+
+impl Report {
+    /// Read a document, refusing anything but `chennai.audit.v2`.
+    pub fn parse(document: Value) -> Result<Report, String> {
+        match document.get("schema").and_then(Value::as_str) {
+            Some(SCHEMA) => {}
+            Some(other) => {
+                return Err(format!(
+                    "the schema is \"{}\", and only {SCHEMA} is read",
+                    markdown::visible(&markdown::clip(other, 80))
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "there is no \"schema\" field, so this is not a {SCHEMA} document (the \
+                     report.json of an earlier chennai had another shape; run the audit again)"
+                ));
+            }
+        }
+        let recorded = document.get("coverage").is_some();
+        let mut report: Report =
+            serde_json::from_value(document).map_err(|e| format!("malformed {SCHEMA}: {e}"))?;
+        // Ids and fingerprints name files and match findings, so their form is checked.
+        let hex = |s: &str, prefix: &str, len: usize| {
+            s.strip_prefix(prefix)
+                .is_some_and(|h| h.len() == len && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        };
+        if let Some(bad) = report
+            .findings
+            .iter()
+            .find(|f| !hex(&f.id, "F-", 16) || !hex(&f.fingerprint, "v1:", 32))
+        {
+            return Err(format!(
+                "malformed {SCHEMA}: a finding has the id \"{}\" or a fingerprint in another form",
+                markdown::visible(&markdown::clip(&bad.id, 40))
+            ));
+        }
+        if !recorded {
+            report.coverage.not_assessed =
+                vec!["The document records no coverage.".to_string()];
+        }
+        Ok(report)
+    }
+
+    /// Read `report.json` from a file.
+    pub fn read(path: &Path) -> Result<(Report, Value), String> {
+        let fail = |e: String| format!("{}: {e}", path.display());
+        let metadata = std::fs::metadata(path).map_err(|e| fail(e.to_string()))?;
+        if !metadata.is_file() || metadata.len() > MAX_REPORT_BYTES {
+            return Err(fail("not a report file, or larger than 64 MiB".into()));
+        }
+        let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
+        let mut document: Value =
+            serde_json::from_str(&text).map_err(|e| fail(format!("not JSON: {e}")))?;
+        redact_value(&mut document);
+        let report = Report::parse(document.clone()).map_err(fail)?;
+        Ok((report, document))
+    }
+
+    #[cfg(test)]
+    pub fn of_findings(findings: Vec<Finding>) -> Report {
+        Report {
+            tool: Tool::default(),
+            path: None,
+            findings,
+            groups: Vec::new(),
+            threat_model: None,
+            coverage: Coverage::default(),
+        }
+    }
 }
 
 /// Render the run held by `ctx`. `outcome` is the audit pipeline's; the other modes take their
@@ -24,6 +283,9 @@ pub fn render(
     path: Option<&str>,
     outcome: Option<&AuditOutcome>,
 ) -> Value {
+    // Asked before the locks below are taken: both answers come from the analyzers.
+    let loaded = loaded_analyzers(ctx);
+    let languages = languages(ctx);
     let findings = ctx.findings.lock().unwrap();
     let profile = ctx.run_profile.lock().unwrap();
     let run = ctx.run.lock().unwrap();
@@ -31,19 +293,36 @@ pub fn render(
         Some(o) => (o.pipeline.clone(), o.stages.clone()),
         None => profile_stages(&profile),
     };
-    match schema {
+    let mut document = match schema {
         SchemaVersion::V2 => {
-            let session = [
-                ctx.engine.as_ref().map(|_| "atom"),
-                ctx.backend.as_deref().map(|b| b.backend_name()),
-            ];
+            let analyzers = analyzers(&findings, loaded);
+            let covered = |role: &str, status| CoveredStage { name: role.to_string(), status };
+            let coverage = coverage::assess(coverage::Run {
+                pipeline: if outcome.is_some() { &pipeline } else { &[] },
+                // The coordinator of a run without a pipeline can fail too.
+                stages: match outcome {
+                    Some(o) => o.stages.iter().map(|s| covered(&s.role, s.status)).collect(),
+                    None => profile
+                        .segments
+                        .iter()
+                        .filter(|s| s.label != "audit-driver")
+                        .map(|s| covered(&s.label, s.status))
+                        .collect(),
+                },
+                default_stages: if outcome.is_some() { DEFAULT_PIPELINE } else { &[] },
+                analyzers: &analyzers,
+                languages,
+                findings: &findings.findings,
+                threat_model: run.threat_model.as_ref(),
+            });
             json!({
                 "schema": "chennai.audit.v2",
                 "tool": {"name": "chennai", "version": env!("CARGO_PKG_VERSION")},
                 "mode": mode,
                 "path": path,
                 "pipeline": pipeline,
-                "analyzers": analyzers(&findings, session.into_iter().flatten()),
+                "analyzers": analyzers,
+                "coverage": coverage,
                 "findings": findings.findings,
                 "groups": run.groups,
                 "threat_model": run.threat_model,
@@ -75,7 +354,41 @@ pub fn render(
             }
             document
         }
+    };
+    redact_value(&mut document);
+    document
+}
+
+/// The analyzers this run has loaded, with their version and starting points where they give
+/// them without a finding to check.
+fn loaded_analyzers(ctx: &AgentCtx) -> Vec<Analyzer> {
+    let plain = |name: &str| Analyzer { name: name.into(), version: None, roots: Vec::new() };
+    let mut loaded: Vec<Analyzer> = ctx.engine.iter().map(|_| plain("atom")).collect();
+    if let Some(backend) = &ctx.backend {
+        // A claim about no place proves nothing, and the answer still says who gave it.
+        let nowhere = Location { file: String::new(), line: None, tag: None };
+        let claim = Claim { source: &nowhere, sink: &nowhere };
+        let answered = backend.prove(claim, None).analyzer;
+        loaded.push(answered.unwrap_or_else(|| plain(backend.backend_name())));
     }
+    loaded
+}
+
+fn languages(ctx: &AgentCtx) -> Vec<String> {
+    let mut languages = Vec::new();
+    if let Some(engine) = &ctx.engine
+        && let Ok(mut engine) = engine.lock()
+        && let Ok(summary) = engine.request::<crate::model::Summary>("summary", json!({}))
+        && !summary.language.is_empty()
+    {
+        languages.push(summary.language.to_ascii_lowercase());
+    }
+    if let Some(language) =
+        ctx.backend.as_deref().and_then(|b| coverage::backend_language(b.backend_name()))
+    {
+        languages.push(language.to_string());
+    }
+    languages
 }
 
 /// The sub-agents of a run without a fixed pipeline. The segments of the coordinator and the
@@ -98,8 +411,8 @@ fn profile_stages(profile: &RunProfile) -> (Vec<String>, Vec<StageResult>) {
     (stages.iter().map(|s| s.role.clone()).collect(), stages)
 }
 
-/// The analyzers behind the proofs, followed by those loaded that no proof names.
-fn analyzers<'a>(findings: &FindingSet, loaded: impl Iterator<Item = &'a str>) -> Vec<Analyzer> {
+/// The analyzers behind the proofs, and those loaded that no proof names.
+fn analyzers(findings: &FindingSet, loaded: Vec<Analyzer>) -> Vec<Analyzer> {
     let mut all: Vec<Analyzer> = Vec::new();
     for used in findings.findings.iter().filter_map(|f| f.proof.analyzer.as_ref()) {
         match all.iter_mut().find(|a| a.name == used.name && a.version == used.version) {
@@ -107,9 +420,10 @@ fn analyzers<'a>(findings: &FindingSet, loaded: impl Iterator<Item = &'a str>) -
             None => all.push(used.clone()),
         }
     }
-    for name in loaded {
-        if all.iter().all(|a| a.name != name) {
-            all.push(Analyzer { name: name.into(), version: None, roots: Vec::new() });
+    for analyzer in loaded {
+        match all.iter_mut().find(|a| a.name == analyzer.name) {
+            Some(known) => known.roots.extend(analyzer.roots),
+            None => all.push(analyzer),
         }
     }
     for analyzer in &mut all {
@@ -157,6 +471,144 @@ fn v1_finding(f: &Finding) -> Value {
         "grounded_by": f.grounded_by,
         "remediation": f.remediation,
     })
+}
+
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+/// Render one format as file names and contents. Only the advisory form gives a number of files
+/// other than one.
+pub fn render_files(
+    report: &Report,
+    format: ReportFormat,
+    view: &View,
+    root: Option<&RootComponent>,
+) -> Result<Vec<(String, String)>, String> {
+    let json = |value: Value| {
+        serde_json::to_string_pretty(&value).map_err(|e| format!("serialize: {e}"))
+    };
+    Ok(match format {
+        ReportFormat::Short => vec![("report.md".into(), markdown::short(report, view))],
+        ReportFormat::Detailed => {
+            vec![("report.detailed.md".into(), markdown::detailed(report, view))]
+        }
+        ReportFormat::Sarif => {
+            vec![("report.sarif".into(), json(export::sarif::render(report, view))?)]
+        }
+        ReportFormat::Vdr => {
+            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            vec![("report.vdr.json".into(), json(export::vdr::render(report, view, root, &now))?)]
+        }
+        ReportFormat::Advisory => export::advisory::render(report, view, root),
+    })
+}
+
+/// Write `report.json`, both Markdown forms and the requested exports into `dir`, and say what
+/// was written and what was left out. A file that cannot be written is reported and does not
+/// stop the others.
+pub fn write_files(
+    document: &Value,
+    dir: &Path,
+    source_root: Option<&str>,
+    view: &View,
+    exports: &[ExportFormat],
+) -> Vec<String> {
+    let mut messages = Vec::new();
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        return vec![format!("No report was written: {}: {e}", dir.display())];
+    }
+    let mut files = Vec::new();
+    match serde_json::to_string_pretty(document) {
+        Ok(text) => files.push(("report.json".to_string(), text)),
+        Err(e) => messages.push(format!("report.json was not written: {e}")),
+    }
+    match Report::parse(document.clone()) {
+        Ok(report) => {
+            let formats = [ReportFormat::Short, ReportFormat::Detailed]
+                .into_iter()
+                .chain(exports.iter().map(|e| ReportFormat::from(*e)));
+            let root = exports.iter().any(|e| *e != ExportFormat::Sarif).then(|| {
+                export::root_component(&[Some(dir), source_root.map(Path::new)])
+            });
+            for format in formats {
+                match render_files(&report, format, view, root.as_ref().and_then(Option::as_ref)) {
+                    Ok(rendered) => files.extend(rendered),
+                    Err(e) => messages.push(format!("{format:?} was not written: {e}")),
+                }
+            }
+            let selection = select(&report.findings, view, false);
+            if view.min_severity.is_some() || !exports.is_empty() {
+                messages.extend(hidden_lines(&selection, view));
+            }
+            if !report.coverage.complete {
+                messages.push("The run is incomplete; see Coverage in report.md.".into());
+            }
+        }
+        Err(e) => messages.push(format!("Only report.json was written: {e}")),
+    }
+    for (name, content) in &files {
+        if let Err(e) = write_file(&dir.join(name), content) {
+            messages.push(format!("{name} was not written: {e}"));
+        }
+    }
+    messages.push(format!("Reports are in {}", dir.display()));
+    messages
+}
+
+/// Write beside the target and rename, so that a link planted at the name in the analyzed
+/// project is replaced instead of followed.
+pub fn write_file(path: &Path, content: &str) -> std::io::Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let temporary = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&temporary);
+    let result = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(content.as_bytes()))
+        .and_then(|()| std::fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// `chennai report`: render a `report.json` again. Returns the text for stdout and the notes for
+/// stderr.
+pub fn rerender(
+    input: &Path,
+    format: ReportFormat,
+    output: Option<&Path>,
+    view: &View,
+) -> Result<(String, Vec<String>), String> {
+    let (report, _) = Report::read(input)?;
+    let beside = input.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let root = export::root_component(&[Some(beside)]);
+    let files = render_files(&report, format, view, root.as_ref())?;
+    let unasserted = matches!(format, ReportFormat::Detailed)
+        || (format == ReportFormat::Short && view.include_low_value);
+    let mut notes = hidden_lines(&select(&report.findings, view, unasserted), view);
+    if files.is_empty() {
+        notes.push("No confirmed finding, so there is no advisory draft.".into());
+    }
+    let Some(output) = output else {
+        let text: Vec<String> = files.into_iter().map(|(_, content)| content).collect();
+        return Ok((text.join("\n"), notes));
+    };
+    let ends_in_separator = output.to_string_lossy().ends_with(std::path::is_separator);
+    let directory = output.is_dir() || ends_in_separator || format == ReportFormat::Advisory;
+    let fail = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    if directory {
+        std::fs::create_dir_all(output).map_err(|e| fail(output, e))?;
+    }
+    for (name, content) in files {
+        let path: PathBuf = if directory { output.join(name) } else { output.to_path_buf() };
+        write_file(&path, &content).map_err(|e| fail(&path, e))?;
+        notes.push(format!("Wrote {}", path.display()));
+    }
+    Ok((String::new(), notes))
 }
 
 #[cfg(test)]
@@ -349,5 +801,263 @@ mod tests {
         };
         let audit = render(SchemaVersion::V1, &ctx, "audit", Some("/p"), Some(&outcome));
         assert_eq!(audit["path"], "/p");
+    }
+
+    fn outcome(stages: &[(&str, StageStatus)]) -> AuditOutcome {
+        AuditOutcome {
+            pipeline: stages.iter().map(|s| s.0.to_string()).collect(),
+            stages: stages
+                .iter()
+                .map(|(role, status)| StageResult {
+                    role: role.to_string(),
+                    summary: String::new(),
+                    findings_delta: 0,
+                    completed: status.is_completed(),
+                    status: *status,
+                    tokens: 0,
+                    elapsed_secs: 0.0,
+                })
+                .collect(),
+            total_findings: 0,
+            confirmed_findings: 0,
+        }
+    }
+
+    /// A loaded backend that can prove nothing.
+    #[derive(Clone)]
+    struct Loaded;
+
+    impl crate::shared::backend::Backend for Loaded {
+        fn summary(&self) -> String {
+            String::new()
+        }
+        fn query(&self, _: &str, _: Option<&str>, _: usize) -> String {
+            String::new()
+        }
+        fn backend_name(&self) -> &'static str {
+            "rusi"
+        }
+        fn tool_definitions(&self) -> Vec<Value> {
+            vec![]
+        }
+        fn system_prompt(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> String {
+            String::new()
+        }
+        fn clone_box(&self) -> Box<dyn crate::shared::backend::Backend> {
+            Box::new(Loaded)
+        }
+    }
+
+    fn empty_run() -> AgentCtx {
+        let mut ctx = run();
+        ctx.findings = Arc::new(Mutex::new(FindingSet::new()));
+        ctx.backend = Some(Box::new(Loaded));
+        ctx
+    }
+
+    #[test]
+    fn coverage_follows_the_stages_and_the_analyzer() {
+        use StageStatus::{Completed, Failed, Refused};
+        let ctx = empty_run();
+        let done = outcome(&[("recon", Completed), ("reporter", Completed)]);
+        let document = render(SchemaVersion::V2, &ctx, "audit", Some("/p"), Some(&done));
+        assert_valid(&document);
+        assert_eq!(document["coverage"]["complete"], true);
+        assert_eq!(document["coverage"]["languages"], json!(["rust"]));
+        assert_eq!(document["analyzers"][0]["name"], "rusi");
+        let not_assessed = document["coverage"]["not_assessed"].to_string();
+        assert!(not_assessed.contains("did not include the stage \\\"taint-prover"));
+
+        for status in [Failed, Refused] {
+            let broken = outcome(&[("recon", Completed), ("reporter", status)]);
+            let document = render(SchemaVersion::V2, &ctx, "audit", Some("/p"), Some(&broken));
+            assert_valid(&document);
+            assert_eq!(document["coverage"]["complete"], false, "{status:?}");
+        }
+        let mut without = empty_run();
+        without.backend = None;
+        let document = render(SchemaVersion::V2, &without, "audit", None, Some(&done));
+        assert_eq!(document["coverage"]["complete"], false);
+    }
+
+    #[test]
+    fn report_files_are_written_without_findings_and_match_the_document() {
+        let ctx = empty_run();
+        let broken = outcome(&[("recon", StageStatus::Refused)]);
+        let document = render(SchemaVersion::V2, &ctx, "audit", Some("/p"), Some(&broken));
+        let dir = tempfile::tempdir().unwrap();
+        let reports = dir.path().join("reports");
+        let exports = [ExportFormat::Sarif, ExportFormat::Vdr, ExportFormat::Advisory];
+        let messages = write_files(&document, &reports, None, &View::default(), &exports);
+        assert!(messages.iter().any(|m| m.contains("incomplete")), "{messages:?}");
+
+        let read = |name: &str| std::fs::read_to_string(reports.join(name)).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&read("report.json")).unwrap(), document);
+        for name in ["report.md", "report.detailed.md"] {
+            assert!(read(name).starts_with("# Security report (incomplete run)"), "{name}");
+        }
+        read("report.sarif");
+        read("report.vdr.json");
+        let mut names: Vec<_> = std::fs::read_dir(&reports)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["report.detailed.md", "report.json", "report.md", "report.sarif", "report.vdr.json"]
+        );
+
+        let (again, notes) =
+            rerender(&reports.join("report.json"), ReportFormat::Short, None, &View::default())
+                .unwrap();
+        assert_eq!(again, read("report.md"));
+        assert!(notes.is_empty(), "{notes:?}");
+        let out = dir.path().join("out/x.sarif");
+        std::fs::create_dir(dir.path().join("out")).unwrap();
+        rerender(&reports.join("report.json"), ReportFormat::Sarif, Some(&out), &View::default())
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(out).unwrap(), read("report.sarif"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_planted_at_a_report_name_is_replaced_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere");
+        std::fs::write(&target, "keep").unwrap();
+        let link = dir.path().join("report.md");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        write_file(&link, "report").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "report");
+    }
+
+    #[test]
+    fn secrets_leave_no_output_and_fingerprints_stay() {
+        let ctx = run();
+        let fingerprints: Vec<String> = {
+            let mut findings = ctx.findings.lock().unwrap();
+            for f in &mut findings.findings {
+                f.proof.reason = "connects to postgres://app:Sup3rS3cret@db/x".into();
+                if let Some(witness) = &mut f.proof.witness {
+                    witness.steps[0].code = "password = \"Sup3rS3cret\"".into();
+                }
+            }
+            findings.findings.iter().map(|f| f.fingerprint.clone()).collect()
+        };
+        for schema in [SchemaVersion::V1, SchemaVersion::V2] {
+            let document = render(schema, &ctx, "single", None, None);
+            assert!(!document.to_string().contains("Sup3rS3cret"), "{document}");
+        }
+        let document = render(SchemaVersion::V2, &ctx, "single", None, None);
+        assert_valid(&document);
+        let kept: Vec<&str> = document["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["fingerprint"].as_str().unwrap())
+            .collect();
+        assert_eq!(kept, fingerprints);
+        let dir = tempfile::tempdir().unwrap();
+        let exports = [ExportFormat::Sarif, ExportFormat::Vdr, ExportFormat::Advisory];
+        write_files(&document, dir.path(), None, &View::default(), &exports);
+        for entry in std::fs::read_dir(dir.path()).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.contains("Sup3rS3cret"), "{}", path.display());
+        }
+    }
+
+    #[test]
+    fn other_documents_are_refused_with_the_reason() {
+        for (document, reason) in [
+            (json!({"schema": "chennai.audit.v1", "findings": []}), "chennai.audit.v1"),
+            (json!({"findings": [], "total": 0, "confirmed": 0}), "no \"schema\" field"),
+            (json!({"schema": "chennai.audit.v2"}), "malformed"),
+        ] {
+            let error = Report::parse(document).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
+        // An id names a file of the advisory export.
+        let mut document = render(SchemaVersion::V2, &run(), "single", None, None);
+        document["findings"][0]["id"] = json!("F-../../../etc/x");
+        assert!(Report::parse(document).unwrap_err().contains("another form"));
+    }
+
+    /// A provider that fails, or ends its answer for the given reason.
+    struct Ends(Option<&'static str>);
+
+    impl LlmProvider for Ends {
+        fn stream_turn(
+            &self,
+            _req: &TurnRequest,
+            _sink: &mut dyn EventSink,
+        ) -> Result<TurnResult, ProviderError> {
+            match self.0 {
+                Some(reason) => Ok(TurnResult {
+                    content: vec![],
+                    stop_reason: reason.into(),
+                    usage: None,
+                }),
+                None => Err(ProviderError::Protocol("broken".into())),
+            }
+        }
+    }
+
+    fn written(dir: &Path) -> Value {
+        let text = std::fs::read_to_string(dir.join("report.json")).unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn a_run_whose_model_fails_or_refuses_does_not_read_as_clean() {
+        for (reason, orchestrate) in
+            [(None, false), (Some("refusal"), false), (None, true), (Some("max_tokens"), true)]
+        {
+            let mut ctx = empty_run();
+            ctx.run_profile = Default::default();
+            ctx.provider = Box::new(Ends(reason));
+            ctx.orchestrate = orchestrate;
+            let dir = tempfile::tempdir().unwrap();
+            let result = crate::agent::run_headless(&ctx, "audit", Some(dir.path()), false);
+            assert_eq!(result.is_err(), reason.is_none());
+            let document = written(dir.path());
+            assert_valid(&document);
+            assert_eq!(document["coverage"]["complete"], false, "{reason:?} {orchestrate}");
+            assert_eq!(document["findings"], json!([]));
+            let markdown = std::fs::read_to_string(dir.path().join("report.md")).unwrap();
+            assert!(markdown.starts_with("# Security report (incomplete run)"), "{markdown}");
+        }
+    }
+
+    #[test]
+    fn an_audit_writes_the_document_it_prints() {
+        for (reason, complete) in [("end_turn", true), ("refusal", false)] {
+            let mut ctx = empty_run();
+            ctx.run_profile = Default::default();
+            ctx.provider = Box::new(Ends(Some(reason)));
+            let dir = tempfile::tempdir().unwrap();
+            let pipeline = ["recon".to_string(), "reporter".to_string()];
+            let outcome = crate::agent::audit::run_audit(
+                &ctx,
+                None,
+                Some(&pipeline),
+                Some(dir.path()),
+                None,
+                false,
+                false,
+            )
+            .unwrap();
+            let printed = render(SchemaVersion::V2, &ctx, "audit", None, Some(&outcome));
+            assert_eq!(written(dir.path()), printed);
+            assert_eq!(printed["coverage"]["complete"], complete, "{reason}");
+        }
     }
 }

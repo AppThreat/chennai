@@ -9,7 +9,9 @@
 //! are recorded in the shared [`RunProfile`] for visibility during and after the run.
 
 use super::budget::Limits;
+use super::audit::{AuditOutcome, StageResult};
 use super::record::StageStatus;
+use super::report;
 use super::finding::{format_duration, LedgerDelta, ProfileSegment, TokenLedger};
 use super::process_note::ProcessNote;
 use super::provider::{
@@ -441,6 +443,8 @@ pub fn run_orchestrator(
     // Note, findings, profile) so an interrupted run stays resumable, then surface
     // the error to the caller after the post-run bookkeeping below.
     let mut run_error: Option<Box<dyn std::error::Error>> = None;
+    // Stays `Truncated` when the loop ends without the model finishing its answer.
+    let mut status = StageStatus::Truncated;
 
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -487,7 +491,10 @@ pub fn run_orchestrator(
         transcript.push_assistant(result.content);
 
         match result.stop_reason.as_str() {
-            "end_turn" | "stop" => break,
+            "end_turn" | "stop" => {
+                status = StageStatus::Completed;
+                break;
+            }
             "tool_use" | "tool_calls" => {
                 let calls = transcript.last_tool_calls();
                 if calls.is_empty() {
@@ -522,13 +529,26 @@ pub fn run_orchestrator(
     // --- Post-run: write reports, persist state, reconcile profile ---
     // (Extracted into finalize_run so the headless single-agent path and the
     // audit subcommand share the same deadlock-safe bookkeeping sequence.)
-    finalize_run(ctx, run_start, reports_dir, Some("orchestrator"));
+    if run_error.is_some() {
+        status = StageStatus::Failed;
+    } else if cancel.load(Ordering::Relaxed) {
+        status = StageStatus::Cancelled;
+    }
+    finalize_run(ctx, run_start, reports_dir, Some("orchestrator"), status);
 
     // Surface a mid-run error only after state has been persisted above.
     if let Some(e) = run_error {
         return Err(e);
     }
     Ok(final_text)
+}
+
+/// How a run ended, as its report records it.
+pub enum RunEnd<'a> {
+    /// The fixed pipeline, with the result of each stage that was run.
+    Audit { pipeline: &'a [String], stages: &'a [StageResult] },
+    /// A run without a pipeline, and how its coordinator or only loop ended.
+    Agent(StageStatus),
 }
 
 /// Shared post-run bookkeeping: write reports, persist agent state, print the
@@ -548,8 +568,16 @@ pub fn finalize_run(
     run_start: Instant,
     reports_dir: Option<&Path>,
     driver_label: Option<&str>,
+    status: StageStatus,
 ) {
-    finalize_run_with_options(ctx, run_start, reports_dir, driver_label, false)
+    finalize_run_with_options(
+        ctx,
+        run_start,
+        reports_dir,
+        driver_label,
+        false,
+        RunEnd::Agent(status),
+    )
 }
 
 /// Like [`finalize_run`] but exposes the `include_low_value` toggle that
@@ -561,25 +589,11 @@ pub fn finalize_run_with_options(
     reports_dir: Option<&Path>,
     driver_label: Option<&str>,
     include_low_value: bool,
+    end: RunEnd<'_>,
 ) {
-    // --- Write reports ---
     let (total, confirmed, hidden) = {
         let findings = ctx.findings.lock().unwrap();
-        let t = findings.findings.len();
-        let c = findings.confirmed_count();
-
-        if let Some(dir) = reports_dir
-            && !findings.findings.is_empty()
-        {
-            let _ = std::fs::create_dir_all(dir);
-            let md = findings.render_markdown_filtered(include_low_value);
-            let _ = std::fs::write(dir.join("report.md"), &md);
-            let jv = findings.render_json();
-            if let Ok(json_str) = serde_json::to_string_pretty(&jv) {
-                let _ = std::fs::write(dir.join("report.json"), &json_str);
-            }
-        }
-        (t, c, findings.hidden_summary())
+        (findings.findings.len(), findings.confirmed_count(), findings.hidden_summary())
     }; // findings lock released here
 
     // --- Persist Process Note ---
@@ -611,11 +625,52 @@ pub fn finalize_run_with_options(
         );
     } // ledger lock released here
 
-    // --- Record synthetic driver segment + persist profile ---
+    // --- Record synthetic driver segment ---
     // (The ledger lock above MUST be released first: the segment recorder
     // re-locks the ledger, and std Mutex is not reentrant.)
     if let Some(label) = driver_label {
         record_orchestrator_segment(ctx, run_start, label);
+        if let RunEnd::Agent(status) = end {
+            record_driver_status(ctx, label, status);
+        }
+    }
+
+    // --- Write reports ---
+    // After the driver segment, so that report.json and `--json` show the same profile.
+    if let Some(dir) = reports_dir {
+        let (mode, outcome) = match end {
+            RunEnd::Audit { pipeline, stages } => (
+                "audit",
+                Some(AuditOutcome {
+                    pipeline: pipeline.to_vec(),
+                    stages: stages.to_vec(),
+                    total_findings: total,
+                    confirmed_findings: confirmed,
+                }),
+            ),
+            RunEnd::Agent(_) if driver_label == Some("orchestrator") => ("orchestrate", None),
+            RunEnd::Agent(_) => ("single", None),
+        };
+        let settings = report::settings();
+        let document = report::render(
+            report::SchemaVersion::V2,
+            ctx,
+            mode,
+            settings.path.as_deref(),
+            outcome.as_ref(),
+        );
+        let view =
+            report::View { min_severity: settings.min_severity, include_low_value };
+        let messages = report::write_files(
+            &document,
+            dir,
+            ctx.source_root.as_deref(),
+            &view,
+            &settings.exports,
+        );
+        for message in messages {
+            eprintln!("[report] {message}");
+        }
     }
 
     {
@@ -626,6 +681,23 @@ pub fn finalize_run_with_options(
         }
         let _ = profile.save(ctx.source_root.as_deref());
     } // profile lock released here
+}
+
+/// Give the driver's segment the status its loop ended with. A run that failed before its first
+/// answer has no segment yet, and gets one, or the report would not show the failure.
+fn record_driver_status(ctx: &AgentCtx, label: &str, status: StageStatus) {
+    let mut profile = ctx.run_profile.lock().unwrap();
+    match profile.segments.iter_mut().rev().find(|s| s.label == label) {
+        Some(segment) => segment.status = status,
+        None => profile.push_segment(ProfileSegment {
+            label: label.into(),
+            tokens: LedgerDelta::default(),
+            elapsed: std::time::Duration::ZERO,
+            turns: 0,
+            findings_delta: 0,
+            status,
+        }),
+    }
 }
 
 // ---------------------------------------------------------------------------

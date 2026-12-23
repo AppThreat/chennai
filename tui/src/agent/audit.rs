@@ -12,7 +12,7 @@
 
 use super::budget::{AuditBudget, Limits};
 use super::finding::ProfileSegment;
-use super::orchestrator::{finalize_run_with_options, run_subagent};
+use super::orchestrator::{RunEnd, finalize_run_with_options, run_subagent};
 use super::process_note::ProcessNote;
 use super::record::StageStatus;
 use super::roles::{discover_roles, is_valid_role_name, resolve_role};
@@ -343,7 +343,8 @@ fn run_audit_impl(
     // "audit-driver" segment (reconciles the profile TOTAL with the ledger), and
     // saves profile.json. All locks are scoped narrowly inside finalize_run to
     // avoid the std-Mutex non-reentrancy deadlock.
-    finalize_run_with_options(ctx, run_start, reports_dir, Some("audit-driver"), include_low_value);
+    let end = RunEnd::Audit { pipeline: &pipeline_names, stages: &stages };
+    finalize_run_with_options(ctx, run_start, reports_dir, Some("audit-driver"), include_low_value, end);
 
     // Save audit progress one final time so it's up to date even if some stages
     // were truncated (truncated stages are NOT marked completed).
