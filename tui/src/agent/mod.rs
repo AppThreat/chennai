@@ -8,9 +8,11 @@
 //! 4. Repeat until the model produces a final answer (end_turn / stop).
 
 pub mod anthropic;
+pub mod cwe;
 pub mod debug_log;
 pub mod openai;
 pub mod process_note;
+pub mod proof;
 pub mod provider;
 pub mod render;
 pub mod shell;

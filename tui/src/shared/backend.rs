@@ -1,3 +1,4 @@
+use crate::agent::proof::{Claim, Proof, ProofKind, ProofState};
 use serde_json::Value;
 
 /// Shared anti-hallucination block injected into every agent system prompt
@@ -113,6 +114,18 @@ pub trait Backend: Send + Sync {
         bom_components: Option<&str>,
         console_history: Option<&str>,
     ) -> String;
+    /// Check a finding's claim against the report. `reference` is the slice or evidence id the
+    /// finding cites; without one, the backend searches the report for the claim.
+    fn prove(&self, claim: Claim<'_>, reference: Option<&str>) -> Proof {
+        let _ = claim;
+        Proof::without_witness(
+            ProofKind::Dataflow,
+            ProofState::NotAssessed,
+            reference.unwrap_or(""),
+            format!("{} reports cannot be checked against a claim", self.backend_name()),
+            None,
+        )
+    }
     /// Clone this backend into a new boxed trait object.
     fn clone_box(&self) -> Box<dyn Backend>;
 }
