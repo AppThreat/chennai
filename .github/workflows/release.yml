@@ -66,7 +66,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Run Rust tests
-        run: (cd tui && cargo test)
+        run: (cd tui && cargo test) && (cd bench && cargo test)
       - name: Build engine native image + TUI
         run: |
           wget -q https://github.com/upx/upx/releases/download/v5.0.1/upx-5.0.1-amd64_linux.tar.xz

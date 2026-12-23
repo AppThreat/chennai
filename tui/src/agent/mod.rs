@@ -808,7 +808,7 @@ fn get_traversal_docs(root: &str) -> String {
         }
         // Fallback: return a snippet around the match.
         let end = (start + 200).min(DSL_OPERATIONS.len());
-        return format!("…{}\n\nUse `atom_traversal_docs` with a category name (e.g. `filter`, `repeat`) for the full reference.", &DSL_OPERATIONS[start..end].trim());
+        return format!("…{}\n\nUse `atom_traversal_docs` with a category name (e.g. `filter`, `repeat`) for the full reference.", DSL_OPERATIONS[start..end].trim());
     }
 
     format!(
