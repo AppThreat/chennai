@@ -2,7 +2,7 @@
 //!
 //! A report is only as good as this section: an empty list of findings from a run whose stages
 //! failed, or that had no analyzer, says nothing about the code. [`Coverage::complete`] is what
-//! `chennai diff` relies on before it calls a finding that is gone fixed.
+//! `chennai diff` relies on before it calls a finding no longer reported.
 
 use super::finding::Finding;
 use super::proof::{Analyzer, ProofState};

@@ -1,7 +1,8 @@
 //! `chennai diff`: what changed between two `report.json` files, by fingerprint.
 //!
-//! A finding that the new report no longer has is called fixed only when the new run is complete.
-//! Otherwise it is "not seen": the stage that would have found it again may not have run.
+//! A finding that the new report no longer has is "no longer reported" when the new run is complete
+//! and had every stage of the old one. Otherwise it is "not seen": the stage that would have found
+//! it again may not have run. Neither is called fixed, since a model can miss what it found before.
 
 use super::finding::{Finding, Severity};
 use super::markdown::{review_words, visible};
@@ -31,7 +32,9 @@ pub struct Diff {
     pub new_complete: bool,
     pub notes: Vec<String>,
     pub new: Vec<Entry>,
-    pub fixed: Vec<Entry>,
+    /// Gone from a complete run with the same stages. Whether the code was fixed is for a person
+    /// to check.
+    pub no_longer_reported: Vec<Entry>,
     pub not_seen: Vec<Entry>,
     pub changed: Vec<Entry>,
     pub unchanged: Vec<Entry>,
@@ -83,7 +86,7 @@ pub fn diff(old: &Report, new: &Report) -> Diff {
         new_complete: complete,
         notes: Vec::new(),
         new: Vec::new(),
-        fixed: Vec::new(),
+        no_longer_reported: Vec::new(),
         not_seen: Vec::new(),
         changed: Vec::new(),
         unchanged: Vec::new(),
@@ -91,7 +94,7 @@ pub fn diff(old: &Report, new: &Report) -> Diff {
     };
     if !complete {
         diff.notes.push(
-            "The new run is incomplete, so no finding counts as fixed.".to_string(),
+            "The new run is incomplete, so a finding it does not have may still exist.".to_string(),
         );
     }
     if old.path != new.path {
@@ -102,6 +105,8 @@ pub fn diff(old: &Report, new: &Report) -> Diff {
         names.sort_unstable();
         names.join(", ")
     };
+    let covers_old = old.coverage.stages.iter()
+        .all(|s| new.coverage.stages.iter().any(|n| n.name == s.name));
     if stages(old) != stages(new) {
         diff.notes.push("The two runs did not have the same stages.".to_string());
     }
@@ -125,12 +130,16 @@ pub fn diff(old: &Report, new: &Report) -> Diff {
     }
     for (fingerprint, finding) in &before {
         if !after.contains_key(fingerprint) {
-            let gone = if complete { &mut diff.fixed } else { &mut diff.not_seen };
+            let gone = if complete && covers_old {
+                &mut diff.no_longer_reported
+            } else {
+                &mut diff.not_seen
+            };
             gone.push(entry(finding, Vec::new()));
         }
     }
     for list in
-        [&mut diff.new, &mut diff.fixed, &mut diff.not_seen, &mut diff.changed, &mut diff.unchanged]
+        [&mut diff.new, &mut diff.no_longer_reported, &mut diff.not_seen, &mut diff.changed, &mut diff.unchanged]
     {
         list.sort_by(|a, b| (&a.severity, &a.fingerprint).cmp(&(&b.severity, &b.fingerprint)));
     }
@@ -146,7 +155,7 @@ impl Diff {
         }
         let sections = [
             ("New", &self.new),
-            ("Fixed", &self.fixed),
+            ("No longer reported", &self.no_longer_reported),
             ("Not seen", &self.not_seen),
             ("Changed", &self.changed),
             ("Unchanged", &self.unchanged),
@@ -178,21 +187,26 @@ mod tests {
     use crate::agent::proof::ProofState;
 
     #[test]
-    fn a_gone_finding_is_fixed_only_by_a_complete_run() {
+    fn a_gone_finding_is_not_seen_unless_the_run_covers_the_old_one() {
         let kept = finding("kept", "a.py", 1, ProofState::Proven);
         let gone = finding("gone", "b.py", 2, ProofState::Proven);
         let added = finding("added", "c.py", 3, ProofState::Proven);
         let old = report(vec![kept.clone(), gone], true);
 
         let complete = diff(&old, &report(vec![kept.clone(), added.clone()], true));
-        assert_eq!((complete.fixed.len(), complete.not_seen.len()), (1, 0));
+        assert_eq!((complete.no_longer_reported.len(), complete.not_seen.len()), (1, 0));
         assert_eq!((complete.new.len(), complete.unchanged.len()), (1, 1));
         assert_eq!(complete.newly_asserted, 1);
 
         let partial = diff(&old, &report(vec![kept, added], false));
-        assert_eq!((partial.fixed.len(), partial.not_seen.len()), (0, 1));
+        assert_eq!((partial.no_longer_reported.len(), partial.not_seen.len()), (0, 1));
         assert!(partial.render_text().contains("Not seen: 1\n"));
         assert!(partial.notes[0].contains("incomplete"), "{:?}", partial.notes);
+
+        let mut shorter = report(vec![], true);
+        shorter.coverage.stages.clear();
+        let shorter = diff(&old, &shorter);
+        assert_eq!((shorter.no_longer_reported.len(), shorter.not_seen.len()), (0, 2));
     }
 
     #[test]
