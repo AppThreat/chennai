@@ -59,6 +59,7 @@ fn copy_files(from: &Path, to: &Path, files: Vec<String>) -> Result<Vec<String>,
     Ok(copied)
 }
 
+/// The files below `root`, named the way git does, with `/` on every system.
 fn walk(root: &Path, without: &[&str]) -> Result<Vec<String>, String> {
     let mut files = Vec::new();
     let mut directories = vec![root.to_path_buf()];
@@ -68,9 +69,10 @@ fn walk(root: &Path, without: &[&str]) -> Result<Vec<String>, String> {
             if kind.is_dir() && !without.iter().any(|n| entry.file_name() == *n) {
                 directories.push(entry.path());
             } else if kind.is_file()
-                && let Some(name) = entry.path().strip_prefix(root).ok().and_then(Path::to_str)
+                && let Ok(path) = entry.path().strip_prefix(root)
+                && let Some(parts) = path.iter().map(|part| part.to_str()).collect::<Option<Vec<_>>>()
             {
-                files.push(name.to_string());
+                files.push(parts.join("/"));
             }
             if files.len() > MAX_COPIED_FILES {
                 return Err("the project is too large to copy for a patch".into());
@@ -293,7 +295,7 @@ mod tests {
         std::fs::write(work.path().join("p.patch"), &diff.text).unwrap();
         let applied = Command::new("git")
             .current_dir(work.path().join("base"))
-            .args(["apply", "../p.patch"])
+            .args(["-c", "core.autocrlf=false", "apply", "../p.patch"])
             .output()
             .unwrap();
         assert!(applied.status.success(), "{}\n{}", diff.text, String::from_utf8_lossy(&applied.stderr));
