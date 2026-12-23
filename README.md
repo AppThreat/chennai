@@ -398,7 +398,7 @@ to decide which findings to act on.
 | `--no-thinking`        | false                 | Omit thinking blocks from the LLM request                           |
 | `--effort STR`         | high                  | Reasoning effort (low, medium, high, xhigh, max)                    |
 | `--resume`             | false                 | Resume interrupted audit: skip completed stages, restore findings     |
-| `--include-low-value`  | false                 | Include low-confidence/unreachable findings in report.md            |
+| `--include-low-value`  | false                 | Include findings that are not asserted in report.md                 |
 
 ### Environment variables
 
