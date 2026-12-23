@@ -12,16 +12,21 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
+const MODES: [&str; 4] = ["audit", "audit-no-refute", "orchestrate", "single"];
+
 #[derive(Args, Debug)]
 pub struct RunArgs {
     /// Corpus root directory.
     #[arg(long, default_value = "./corpus")]
     pub corpus: PathBuf,
+    /// Run only this case and its repaired copy. Repeatable.
+    #[arg(long = "case", value_name = "NAME")]
+    cases: Vec<String>,
     /// Path to chennai binary (default: chennai on PATH).
     #[arg(long, default_value = "chennai")]
     chennai: PathBuf,
     /// Mode(s) to benchmark. Repeatable.
-    #[arg(long, value_parser = ["audit", "orchestrate", "single"], default_values = ["audit"])]
+    #[arg(long, value_parser = MODES, default_values = ["audit"])]
     pub mode: Vec<String>,
     /// Number of repetitions per case and mode.
     #[arg(long, default_value_t = 1)]
@@ -56,8 +61,8 @@ pub struct RunArgs {
 }
 
 pub fn run(args: &RunArgs) -> Result<(), Box<dyn std::error::Error>> {
-    let cases = CorpusCase::discover_all(&args.corpus)?;
-    eprintln!("Found {} corpus cases.", cases.len());
+    let cases = CorpusCase::select(&args.corpus, &args.cases)?;
+    eprintln!("Running {} corpus cases.", cases.len());
     std::fs::create_dir_all(&args.results_dir)?;
 
     // A relative path to the binary would be resolved against the run's working directory.
@@ -222,6 +227,11 @@ impl RunArgs {
                 .arg("audit")
                 .arg(source)
                 .args(["--json", "--objective", objective]),
+            // The same without the second opinion, to show what that stage changes and costs.
+            "audit-no-refute" => command
+                .arg("audit")
+                .arg(source)
+                .args(["--no-refute", "--json", "--objective", objective]),
             // LLM-driven coordinator.
             "orchestrate" => command
                 .arg(source)
@@ -425,7 +435,10 @@ done
     #[test]
     fn the_other_modes_pass_the_path_first_and_hidden_files_stay_behind() {
         let fake = Fake::new(&format!("echo '{OUTPUT}'"));
-        let (calls, _) = fake.run(one_case().path(), &["--mode", "orchestrate", "--mode", "single"]);
+        let (calls, _) = fake.run(
+            one_case().path(),
+            &["--mode", "orchestrate", "--mode", "single", "--mode", "audit-no-refute"],
+        );
         let flags: Vec<Vec<&str>> = calls
             .iter()
             .map(|c| {
@@ -440,9 +453,10 @@ done
             [
                 vec!["--orchestrate", "--json", "--ask", "--reports-dir"],
                 vec!["--json", "--ask", "--reports-dir"],
+                vec!["--no-refute", "--json", "--objective", "--reports-dir"],
             ]
         );
-        for call in &calls {
+        for call in &calls[..2] {
             assert_eq!(values(call, "arg ")[0], values(call, "project ")[0]);
             assert_eq!(values(call, "file "), ["./src/a.js"]);
         }

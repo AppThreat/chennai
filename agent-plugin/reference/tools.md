@@ -12,6 +12,7 @@ The plugin starts `chennai mcp`, which needs no API key. It may open projects be
 | `callsites`, `callgraph` | Where a function is called, who calls a method and what it calls |
 | `guards` | The conditions a call depends on (projects analyzed with atom) |
 | `detail` | One method, call, file or declaration |
+| `package_uses` | Where the project uses a third-party package and which members (projects analyzed with atom) |
 | `bom_query`, `evidence_query` | Components, and the records of BOM tools about cryptography, services, AI, packages and hosts |
 | `report_finding` | Checks a claimed weakness and records it in the session |
 | `get_findings`, `review_finding` | The recorded claims, and the verdict of a second look |

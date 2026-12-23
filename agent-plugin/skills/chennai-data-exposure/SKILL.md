@@ -5,7 +5,7 @@ description: "Hunts for sensitive data that ends up in the wrong place: secrets 
 
 # Hunt for exposed data
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Name what is sensitive here: credentials, tokens, personal data, internal addresses. Use the threat model when there is one.
 2. Look for secrets in source: constants assigned to names such as key, token or password, connection strings, private key headers, test configuration used in production, and files that should be ignored by git. Tell a placeholder from a real value by its use.

@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex};
 pub struct Project {
     pub ctx: AgentCtx,
     pub path: PathBuf,
+    /// Whether the person who started the server lets it run analyzers.
+    pub analysis: bool,
 }
 
 /// The client has the model. Nothing here asks one.
@@ -57,7 +59,7 @@ impl Project {
         }
         if options.analysis && !is_bom {
             let root = source.to_string_lossy();
-            if let Err(e) = crate::gather_evidence(Some(&root), &reports_dir, &[]) {
+            if let Err(e) = crate::gather_evidence(Some(&root), &reports_dir, &[], true) {
                 notes.push(format!("BOM records were not made: {e}"));
             }
         }
@@ -70,7 +72,7 @@ impl Project {
             ..Default::default()
         };
         let ctx = AgentCtx {
-            provider: Box::new(NoModel),
+            provider: std::sync::Arc::new(NoModel),
             engine,
             backend,
             source_root: (!is_bom || text("source").is_some()).then(|| source.to_string_lossy().into_owned()),
@@ -92,7 +94,7 @@ impl Project {
             turn_budget: 0,
             token_budget: 0,
         };
-        let project = Project { ctx, path };
+        let project = Project { ctx, path, analysis: options.analysis };
         let text = project.describe(&notes);
         Ok((project, text))
     }

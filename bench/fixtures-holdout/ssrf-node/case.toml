@@ -1,0 +1,18 @@
+# Server-side request forgery, JavaScript: an address from the request body is
+# fetched as it is.
+
+name = "ssrf-node"
+lang = "javascript"
+build = "atom -l js --with-data-deps -o app.atom ."
+source = "vendored"
+description = "A preview service requests any address it is given."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-918"
+severity = "High"
+sink_file = "src/server/preview.js"
+sink_line = 9
+sink_code = "axios.get(target"
+line_window = 5
+must_be_reachable = true

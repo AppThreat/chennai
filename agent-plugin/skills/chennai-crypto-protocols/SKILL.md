@@ -5,7 +5,7 @@ description: "Reviews protocols that rest on cryptography: TLS settings and cert
 
 # Review TLS, tokens and signatures
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Call `open_project`, then `evidence_query` with kind `crypto` and `leads_only`. Find where connections are configured and where tokens and signatures are checked.
 2. TLS clients: look for disabled verification, a trust manager or callback that accepts everything, a missing check of the host name (which is separate from the chain), and an option or environment variable that turns checks off. Find out whether tests alone use it.

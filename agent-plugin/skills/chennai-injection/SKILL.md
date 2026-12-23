@@ -5,7 +5,7 @@ description: "Hunts for injection in source code: shell commands, SQL and NoSQL,
 
 # Hunt for injection
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Call `open_project`. Ask `flows` without arguments first: the analyzer's own list is the cheapest start.
 2. Then go by interpreter. Find its calls with `callsites`, and ask `flows` about each one that can receive a built string:

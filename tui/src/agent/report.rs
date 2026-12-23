@@ -11,10 +11,10 @@ use crate::evidence::TransitionItem;
 use super::audit::{AuditOutcome, DEFAULT_PIPELINE, StageResult};
 use super::coverage::{self, Coverage, CoveredStage};
 use super::export::{self, RootComponent};
-use super::finding::{Confidence, Finding, FindingSet, Location, RunProfile, Severity};
+use super::finding::{Finding, FindingSet, Location, RunProfile, Severity};
 use super::markdown;
 use super::proof::{Analyzer, Claim, ProofState};
-use super::record::{Group, ThreatModelInfo, Verdict};
+use super::record::{ChangeInfo, Group, Scope, ThreatModelInfo, Verdict};
 use super::redact::redact_value;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -147,6 +147,8 @@ pub fn hidden_lines(selection: &Selection<'_>, view: &View) -> Vec<String> {
     }
     if !selection.not_asserted.is_empty() {
         let reasons = [
+            ("outside the change", None),
+            ("in dependencies", None),
             ("refuted by review", None),
             ("refuted", Some(ProofState::Refuted)),
             ("mismatch", Some(ProofState::Mismatch)),
@@ -163,9 +165,11 @@ pub fn hidden_lines(selection: &Selection<'_>, view: &View) -> Vec<String> {
                 let count = selection
                     .not_asserted
                     .iter()
-                    .filter(|f| match state {
-                        None => by_review(f),
-                        Some(state) => !by_review(f) && f.proof.state == *state,
+                    .filter(|f| match (f.scope, *name) {
+                        (Scope::OutsideChange, name) => name == "outside the change",
+                        (Scope::Dependency, name) => name == "in dependencies",
+                        (Scope::Project, "refuted by review") => by_review(f),
+                        (Scope::Project, _) => !by_review(f) && Some(f.proof.state) == *state,
                     })
                     .count();
                 (count > 0).then(|| format!("{count} {name}"))
@@ -197,6 +201,9 @@ pub struct Report {
     pub threat_model: Option<ThreatModelInfo>,
     #[serde(default)]
     pub coverage: Coverage,
+    /// Set when the run was limited to a change.
+    #[serde(default)]
+    pub change: Option<ChangeInfo>,
     /// The move to post-quantum cryptography. `None` when nothing looked for cryptography.
     #[serde(default)]
     pub post_quantum: Option<Vec<TransitionItem>>,
@@ -274,6 +281,7 @@ impl Report {
             groups: Vec::new(),
             threat_model: None,
             coverage: Coverage::default(),
+            change: None,
             post_quantum: None,
         }
     }
@@ -317,7 +325,7 @@ pub fn render(
                 },
                 // The audit of a saved BOM has no code to run the other stages on.
                 default_stages: if outcome.is_some() && !(evidence.is_some() && ctx.source_root.is_none()) {
-                    DEFAULT_PIPELINE
+                    if run.change.is_some() { super::audit::CHANGE_PIPELINE } else { DEFAULT_PIPELINE }
                 } else {
                     &[]
                 },
@@ -327,6 +335,12 @@ pub fn render(
                 threat_model: run.threat_model.as_ref(),
             });
             coverage.not_assessed.extend(evidence.map(|e| e.gaps()).unwrap_or_default());
+            if let Some(change) = &run.change {
+                coverage.not_assessed.push(format!(
+                    "Code that the change since {} does not touch: this run looked only at the change.",
+                    change.info.since
+                ));
+            }
             json!({
                 "schema": "chennai.audit.v2",
                 "tool": {"name": "chennai", "version": env!("CARGO_PKG_VERSION")},
@@ -338,6 +352,7 @@ pub fn render(
                 "findings": findings.findings,
                 "groups": run.groups,
                 "threat_model": run.threat_model,
+                "change": run.change.as_ref().map(|c| &c.info),
                 "evidence": evidence.map(|e| e.sources()),
                 "post_quantum": evidence.and_then(|e| e.transition()),
                 "totals": totals(&findings),
@@ -463,7 +478,7 @@ fn totals(findings: &FindingSet) -> Value {
     json!({
         "findings": all.len(),
         "asserted": all.iter().filter(|f| f.asserted).count(),
-        "confirmed": all.iter().filter(|f| f.confidence == Confidence::Confirmed).count(),
+        "confirmed": findings.confirmed_count(),
         "by_state": {
             "proven": in_state(ProofState::Proven),
             "refuted": in_state(ProofState::Refuted),
@@ -637,6 +652,7 @@ pub fn rerender(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::finding::Confidence;
     use crate::agent::record::StageStatus;
     use crate::agent::finding::{LedgerDelta, Location, OtherSink, ProfileSegment, Severity, TokenLedger};
     use crate::agent::proof::{FlowPath, FlowStep, Proof, ProofKind};
@@ -700,6 +716,7 @@ mod tests {
                 reproduction: None,
                 rating: None,
                 group: None,
+                scope: Default::default(),
             };
             finding.settle(None);
             findings.add(finding);
@@ -714,7 +731,7 @@ mod tests {
             status: StageStatus::Completed,
         });
         AgentCtx {
-            provider: Box::new(NoProvider),
+            provider: std::sync::Arc::new(NoProvider),
             engine: None,
             backend: None,
             source_root: None,
@@ -1071,7 +1088,7 @@ mod tests {
         {
             let mut ctx = empty_run();
             ctx.run_profile = Default::default();
-            ctx.provider = Box::new(Ends(reason));
+            ctx.provider = std::sync::Arc::new(Ends(reason));
             ctx.orchestrate = orchestrate;
             let dir = tempfile::tempdir().unwrap();
             let result = crate::agent::run_headless(&ctx, "audit", Some(dir.path()), false);
@@ -1090,7 +1107,7 @@ mod tests {
         for (reason, complete) in [("end_turn", true), ("refusal", false)] {
             let mut ctx = empty_run();
             ctx.run_profile = Default::default();
-            ctx.provider = Box::new(Ends(Some(reason)));
+            ctx.provider = std::sync::Arc::new(Ends(Some(reason)));
             let dir = tempfile::tempdir().unwrap();
             let pipeline = ["recon".to_string(), "reporter".to_string()];
             let outcome = crate::agent::audit::run_audit(

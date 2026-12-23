@@ -1,0 +1,18 @@
+# OS command injection, Rust: a file name from the environment becomes part of a
+# shell command line.
+
+name = "cmdi-rust"
+lang = "rust"
+build = "mv src/Cargo.toml ."
+source = "vendored"
+description = "OS command injection through a shell line built from the environment."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-78"
+severity = "High"
+sink_file = "src/main.rs"
+sink_line = 6
+sink_code = ".arg(&line).status()"
+line_window = 5
+must_be_reachable = true

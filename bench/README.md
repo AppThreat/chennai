@@ -39,16 +39,17 @@ chennai-bench run \
   --model <model>
 ```
 
-Each `--mode` maps to a distinct chennai invocation (the same objective is fed to all three for a
+Each `--mode` maps to a distinct chennai invocation (the same objective is fed to all of them for a
 fair comparison):
 
 | Mode | Invocation |
 |------|-----------|
 | `audit` | `chennai audit <case> --json --objective "<obj>"` — deterministic fixed pipeline |
+| `audit-no-refute` | `chennai audit <case> --no-refute ...` — the same without the second opinion, which shows what that stage changes and costs |
 | `orchestrate` | `chennai <case> --orchestrate --json --ask "<obj>"` — LLM-driven coordinator |
 | `single` | `chennai <case> --json --ask "<obj>"` — flat single-agent |
 
-All three print `chennai.audit.v2` JSON on stdout. A run that cannot start, exits with an error,
+All of them print `chennai.audit.v2` JSON on stdout. A run that cannot start, exits with an error,
 fails its build step or prints something that cannot be scored is recorded as a failed run.
 
 Each run gets a fresh temporary directory with a neutral name, holding a copy of the case's `src/`
@@ -61,7 +62,8 @@ An interrupted harness can leave the temporary directory behind.
 Flags:
 - `--corpus DIR` — Corpus root (default: `./corpus`).
 - `--chennai PATH` — Path to chennai binary (default: `chennai` on PATH).
-- `--mode MODE` — Benchmark mode: `audit`, `orchestrate`, or `single`. Repeatable. Default: `audit`.
+- `--case NAME`: Run only this case and its repaired copy. Repeatable. Default: every case.
+- `--mode MODE` — Benchmark mode: `audit`, `audit-no-refute`, `orchestrate`, or `single`. Repeatable. Default: `audit`.
 - `--reps N` — Repetitions per case × mode. Default: 1.
 - `--results-dir DIR` — Output directory for raw JSON results. Default: `./results`.
 - `--turn-budget`, `--token-budget`, `--provider`, `--model`, `--api-key`, `--base-url`, `--effort`, `--no-thinking` — Forwarded to the chennai binary.
@@ -75,6 +77,8 @@ results directory unless `--output-dir` is given.
 chennai-bench score --results-dir ./results \
   --price-input 3 --price-output 15 --price-cache-read 0.3
 ```
+
+Pass the same `--case` options as to `run` when only some cases ran, or the others count as missing.
 
 The three prices are per million tokens and are optional, but only come together. The numbers above
 are placeholders: use the current prices of the model that was run.
@@ -132,9 +136,10 @@ The sources must not give the answer away. A test rejects comments, docstrings a
 `vulnerable`, `safe` or `fixed` in them; Jinja's `|safe` filter is allowed because it is the weakness
 of the XSS case. Cases carry no `objective` that would do the same.
 
-3. **`build`** (optional) — A command that runs in the copy before chennai does. The Java, JavaScript
-   and Python cases build their atom with it, so `atom` must be on `PATH`. chennai runs `golem` and
-   `rusi` itself for Go and Rust, in every mode.
+3. **`build`** (optional) — A command that runs in the copy before chennai does. The C, Java, JavaScript
+   and Python cases build their atom with it, so `atom` must be on `PATH`. chennai runs `golem`, `rusi`,
+   `kosi` and `dosai` itself for Go, Rust, Kotlin and .NET, in every mode. `kosi` reads the JDK that
+   `JAVA_HOME` names, and version 4.4 cannot read JDK 27.
 
 A `case.toml` that does not load is an error, and `name` must equal the directory name. A repaired
 copy of a vulnerable case has `fixed_of = "<case>"` and no ground truth.
@@ -151,6 +156,12 @@ copy of a vulnerable case has `fixed_of = "<case>"` and no ground truth.
 | `sink_code` | A snippet that the sink line contains. A test checks it against the source. |
 | `line_window` | The finding's line must be within `sink_line - line_window` to `sink_line + line_window`, ends included. Default: 5. |
 | `must_be_reachable` | If true, only a finding whose proof state is `proven` can match. Default: true. |
+
+### Held-out cases
+
+`fixtures-holdout/` has the same format and is not used while chennai is changed: do not look at how
+chennai does on it when you write a prompt or set a limit, or it stops being a fair test. `cargo test`
+checks the shape of these cases only. Run them for an evaluation with `--corpus ./fixtures-holdout`.
 
 ## Scoring Rules
 

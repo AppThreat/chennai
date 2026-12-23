@@ -5,7 +5,7 @@ description: "Maps what an application exposes and what an outsider can reach fr
 
 # Map the attack surface
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules.
 
 1. Call `open_project`. List the entry points with `query`: kind `endpoints` where the project has it, or kind `tags` with the pattern `framework-.*` for an atom. Add `evidence_query` with the kinds `service` and `ai`.
 2. For each entry point, find out who may call it. Read the handler, the router and the middleware, and use `guards` with an atom. A record that does not state the authentication means unknown, not open.

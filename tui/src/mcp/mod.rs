@@ -39,9 +39,17 @@ pub fn analyze(path: &Path, engine: Option<String>) -> Result<String, String> {
     let directory = if path.is_file() { path.parent().unwrap_or(&path) } else { &path };
     let allowed = vec![directory.to_path_buf()];
     let options = Options { allowed, analysis: true, eval: false, engine };
-    let (project, text) = Project::open(&options, &json!({"path": path}))?;
+    let (project, mut text) = Project::open(&options, &json!({"path": path}))?;
     if project.ctx.engine.is_none() && project.ctx.backend.is_none() {
         return Err(text);
+    }
+    // A session that may not start analyzers finds the list of package uses ready.
+    if project.ctx.engine.is_some() {
+        text.push('\n');
+        text.push_str(&match project.ctx.tool_env().package_uses() {
+            Ok(uses) => format!("Uses of packages: {}.", uses.iter().filter(|u| !u.builtin).count()),
+            Err(why) => format!("The uses of packages were not listed: {why}"),
+        });
     }
     Ok(text)
 }

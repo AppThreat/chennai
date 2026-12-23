@@ -45,6 +45,9 @@ enum Command {
         /// Corpus root directory.
         #[arg(long, default_value = "./corpus")]
         corpus: PathBuf,
+        /// Expect results only for this case and its repaired copy. Repeatable.
+        #[arg(long = "case", value_name = "NAME")]
+        cases: Vec<String>,
         #[command(flatten)]
         prices: PriceArgs,
     },
@@ -55,6 +58,9 @@ enum Command {
         /// Corpus root directory.
         #[arg(long, default_value = "./corpus")]
         corpus: PathBuf,
+        /// Expect results only for this case and its repaired copy. Repeatable.
+        #[arg(long = "case", value_name = "NAME")]
+        cases: Vec<String>,
         /// Also write rollup.json and rollup.md here.
         #[arg(long)]
         output_dir: Option<PathBuf>,
@@ -104,9 +110,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             results_dir,
             output_dir,
             corpus,
+            cases,
             prices,
         } => {
-            let rollup = rollup(&results_dir, &corpus, prices.prices())?;
+            let rollup = rollup(&results_dir, &corpus, &cases, prices.prices())?;
             write(&rollup, output_dir.as_deref().unwrap_or(&results_dir))?;
             print!("{}", rollup.to_markdown());
             Ok(())
@@ -114,11 +121,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Command::Replay {
             dir,
             corpus,
+            cases,
             output_dir,
             json,
             prices,
         } => {
-            let rollup = rollup(&dir, &corpus, prices.prices())?;
+            let rollup = rollup(&dir, &corpus, &cases, prices.prices())?;
             if let Some(out) = output_dir {
                 write(&rollup, &out)?;
             }
@@ -132,8 +140,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-fn rollup(results: &Path, corpus: &Path, prices: Option<Prices>) -> Result<Rollup, String> {
-    let cases = CorpusCase::discover_all(corpus)?;
+fn rollup(
+    results: &Path,
+    corpus: &Path,
+    cases: &[String],
+    prices: Option<Prices>,
+) -> Result<Rollup, String> {
+    let cases = CorpusCase::select(corpus, cases)?;
     let runs = results::load(results, &cases)?;
     Ok(Rollup::new(&runs, &cases, prices))
 }
@@ -152,11 +165,16 @@ mod tests {
     use clap::Parser;
     use std::path::{Path, PathBuf};
 
+    /// The cases that the recorded outputs are about.
+    const REPLAYED: [&str; 5] =
+        ["clean-rust", "cmdi-node", "path-traversal-go", "sqli-java", "xss-python"];
+
     #[test]
     fn replay_fixtures_give_the_expected_rollup() {
         let bench = Path::new(env!("CARGO_MANIFEST_DIR"));
         let fixtures = bench.join("fixtures/replay");
-        let rollup = rollup(&fixtures.join("results"), &bench.join("corpus"), None).unwrap();
+        let cases = REPLAYED.map(String::from);
+        let rollup = rollup(&fixtures.join("results"), &bench.join("corpus"), &cases, None).unwrap();
         let expected = |name| std::fs::read_to_string(fixtures.join("expected").join(name)).unwrap();
         assert_eq!(rollup.to_json().unwrap(), expected("rollup.json"));
         assert_eq!(rollup.to_markdown(), expected("rollup.md"));

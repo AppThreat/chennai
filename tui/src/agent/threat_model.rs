@@ -564,6 +564,7 @@ pub(crate) mod tests {
             reproduction: None,
             rating: None,
             group: None,
+            scope: Default::default(),
         }
     }
 

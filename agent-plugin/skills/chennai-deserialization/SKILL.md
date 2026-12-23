@@ -5,7 +5,7 @@ description: "Hunts for data that turns into behaviour: unsafe deserialization, 
 
 # Hunt for unsafe parsing and object creation
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Find the parsers with `callsites`: native object formats (pickle, Java and PHP serialization, .NET binary formatters, Ruby Marshal), YAML loaders, XML parsers, JSON libraries with type information, and `require`, `import` or reflection with a computed name.
 2. Read the options at the call and at the place where the parser is configured. The same function is safe or not depending on the loader class, a type allow list, or external entities being off. Defaults changed between versions, so check the version in the manifest with `bom_query`.

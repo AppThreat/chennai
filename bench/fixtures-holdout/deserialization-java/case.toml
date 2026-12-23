@@ -1,0 +1,17 @@
+# Unsafe deserialization, Java: a servlet reads objects from the request body.
+
+name = "deserialization-java"
+lang = "java"
+build = "atom -l java --with-data-deps -o app.atom ."
+source = "vendored"
+description = "Java objects are read from a request body."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-502"
+severity = "Critical"
+sink_file = "src/web/ImportServlet.java"
+sink_line = 16
+sink_code = "input.readObject()"
+line_window = 5
+must_be_reachable = false

@@ -9,7 +9,7 @@ pub mod runner;
 
 pub use runner::run_kosi;
 
-use crate::agent::proof::{Claim, Proof};
+use crate::agent::proof::{Claim, FlowPath, Proof};
 use crate::shared::backend::Backend;
 use crate::shared::{LoadedReport, make_tool};
 use serde_json::{Value, json};
@@ -64,6 +64,9 @@ impl Backend for KosiCtx {
     }
     fn prove(&self, claim: Claim<'_>, reference: Option<&str>) -> Proof {
         proof::prove(&self.report.report, claim, reference)
+    }
+    fn paths(&self) -> Option<(Vec<FlowPath>, bool)> {
+        crate::shared::flow_proof::all_paths(proof::flows(&self.report.report))
     }
     fn clone_box(&self) -> Box<dyn Backend> {
         Box::new(self.clone())

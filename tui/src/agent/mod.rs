@@ -38,6 +38,10 @@ pub mod threat_model;
 pub mod orchestrator;
 pub mod transcript;
 pub mod roles;
+pub(crate) mod seal;
+pub(crate) mod change;
+pub(crate) mod scope;
+pub mod patch;
 pub use debug_log::DebugLogger;
 
 use crate::config::{Config, ProviderKind};
@@ -67,6 +71,7 @@ const PROMPT_CODE_REVIEW: &str = include_str!("../../agents/code-review.md");
 
 // Embedded role-prompt templates for sub-agents in orchestrated mode.
 const ROLE_RECON: &str = include_str!("../../agents/roles/recon.md");
+const ROLE_CHANGE_REVIEWER: &str = include_str!("../../agents/roles/change-reviewer.md");
 const ROLE_SINK_HUNTER: &str = include_str!("../../agents/roles/sink-hunter.md");
 const ROLE_TAINT_PROVER: &str = include_str!("../../agents/roles/taint-prover.md");
 const ROLE_AUTH_BOUNDARY: &str = include_str!("../../agents/roles/auth-boundary.md");
@@ -143,6 +148,7 @@ pub fn role(name: &str) -> Option<SlashCommand> {
 pub fn builtin_role(name: &str) -> Option<&'static str> {
     match name {
         "recon" => Some(ROLE_RECON),
+        "change-reviewer" => Some(ROLE_CHANGE_REVIEWER),
         "sink-hunter" => Some(ROLE_SINK_HUNTER),
         "taint-prover" => Some(ROLE_TAINT_PROVER),
         "auth-boundary" => Some(ROLE_AUTH_BOUNDARY),
@@ -288,7 +294,7 @@ pub const ROLE_TURN_DEFAULTS: &[(&str, u32)] = &[
 // Provider factory
 // ---------------------------------------------------------------------------
 
-pub fn create_provider(config: &Config) -> Result<Box<dyn LlmProvider + Send + Sync>, ProviderError> {
+pub fn create_provider(config: &Config) -> Result<Arc<dyn LlmProvider + Send + Sync>, ProviderError> {
     let key = config.api_key.as_ref().ok_or_else(|| ProviderError::Config(
         "no API key configured; set ANTHROPIC_API_KEY or OPENAI_API_KEY".into()
     ))?;
@@ -305,9 +311,9 @@ pub fn create_provider(config: &Config) -> Result<Box<dyn LlmProvider + Send + S
                 Some(base_url) => anthropic::AnthropicProvider::with_base_url(key.clone(), config.model.clone(), base_url.clone()),
                 None => anthropic::AnthropicProvider::new(key.clone(), config.model.clone()),
             };
-            Ok(Box::new(provider.with_settings(settings)))
+            Ok(Arc::new(provider.with_settings(settings)))
         }
-        ProviderKind::OpenAI => Ok(Box::new(
+        ProviderKind::OpenAI => Ok(Arc::new(
             openai::OpenAIProvider::new(key.clone(), config.model.clone(), config.base_url.clone())
                 .with_settings(settings),
         )),
@@ -319,7 +325,7 @@ pub fn create_provider(config: &Config) -> Result<Box<dyn LlmProvider + Send + S
 // ---------------------------------------------------------------------------
 
 pub struct AgentCtx {
-    pub provider: Box<dyn LlmProvider + Send + Sync>,
+    pub provider: Arc<dyn LlmProvider + Send + Sync>,
     pub engine: Option<Arc<Mutex<Engine>>>,
     /// Optional loaded backend analysis context (rusi/golem/kosi/dosai/blint).
     pub backend: Option<Box<dyn Backend>>,
@@ -389,6 +395,13 @@ pub struct ToolEnv<'a> {
 
 impl ToolEnv<'_> {
     /// The BOM evidence of the run, read from the reports directory or the project when needed.
+    pub fn package_uses(&self) -> Result<Vec<crate::bom::uses::Use>, String> {
+        let atom = self.engine.and_then(|e| e.lock().unwrap().atom.clone()).ok_or("no atom is open")?;
+        let source = self.source_root.map(std::path::Path::new).ok_or("no source root configured")?;
+        let own = source.join(".chen").join("chennai-reports");
+        crate::bom::uses::load(&atom, source, self.reports_dir.unwrap_or(&own))
+    }
+
     pub fn evidence(&self) -> Arc<crate::evidence::Evidence> {
         let mut run = self.run.map(|r| r.lock().unwrap());
         if let Some(evidence) = run.as_ref().and_then(|r| r.evidence.clone()) {
@@ -744,6 +757,7 @@ pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) ->
         _ if backend_command(name).is_some() => {
             backend_dispatch(env, call_id, backend_command(name).unwrap_or_default(), input)
         }
+        "atom_package_uses" => wrap_result(call_id, package_uses(env, input)),
         "bom_query" => bom_query_dispatch(env, call_id, input),
         "evidence_query" => evidence_query_dispatch(env, call_id, input),
         "project_memory" => memory::memory_dispatch(env.source_root, call_id, input),
@@ -950,6 +964,19 @@ fn bom_query_dispatch(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
         content,
         is_error: false,
     }
+}
+
+/// Where the project uses its packages. The first call for an atom runs the atom CLI on a copy of it.
+fn package_uses(env: &ToolEnv, input: &Value) -> Result<String, String> {
+    use crate::bom::uses::{describe, Question};
+    let text = |key: &str| input[key].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let uses = env.package_uses()?;
+    Ok(describe(&uses, &Question {
+        package: text("package"),
+        file: text("file"),
+        builtins: input["include_builtins"].as_bool().unwrap_or(false),
+        limit: input["limit"].as_u64().unwrap_or(30).clamp(1, 200) as usize,
+    }))
 }
 
 fn evidence_query_dispatch(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecResult {
@@ -1284,15 +1311,18 @@ fn source_root_path(env: &ToolEnv) -> std::path::PathBuf {
 /// so token accounting is centralised.
 struct TokenLedgerSink<S: EventSink> {
     inner: S,
+    /// What this conversation used, while others may add to the shared ledger at the same time.
+    own: TokenLedger,
     ledger: Arc<Mutex<TokenLedger>>,
 }
 
 impl<S: EventSink> EventSink for TokenLedgerSink<S> {
     fn emit(&mut self, event: AgentEvent) {
-        if let AgentEvent::Usage { input_tokens, output_tokens, cache_read_tokens } = &event
-            && let Ok(mut ledger) = self.ledger.lock()
-        {
-            ledger.record_usage(*input_tokens, *output_tokens, *cache_read_tokens);
+        if let AgentEvent::Usage { input_tokens, output_tokens, cache_read_tokens } = &event {
+            self.own.record_usage(*input_tokens, *output_tokens, *cache_read_tokens);
+            if let Ok(mut ledger) = self.ledger.lock() {
+                ledger.record_usage(*input_tokens, *output_tokens, *cache_read_tokens);
+            }
         }
         self.inner.emit(event);
     }
@@ -1374,6 +1404,8 @@ pub(crate) struct Ending {
     /// The text of all turns, and of the last one that had any. A refused turn's text is left out.
     pub text: String,
     pub last_text: String,
+    /// Weighted tokens of this conversation.
+    pub used: u64,
     pub error: Option<ProviderError>,
 }
 
@@ -1394,14 +1426,18 @@ pub(crate) fn drive(
     );
     let tools_size: usize = turns.tools.iter().map(|t| t.to_string().len()).sum();
     let overhead = (turns.system.len() + tools_size) / 4;
-    let used_before = budget::weighted_tokens(&ctx.token_ledger.lock().unwrap().snapshot());
-    let mut sink = TokenLedgerSink { inner: Forward(sink), ledger: ctx.token_ledger.clone() };
+    let mut sink = TokenLedgerSink {
+        inner: Forward(sink),
+        own: TokenLedger::default(),
+        ledger: ctx.token_ledger.clone(),
+    };
 
     let mut ending = Ending {
         status: StageStatus::Truncated,
         stop_reason: String::new(),
         text: String::new(),
         last_text: String::new(),
+        used: 0,
         error: None,
     };
     let answer_tool = turns.answer.map(|a| [a.tool]);
@@ -1553,13 +1589,13 @@ pub(crate) fn drive(
                     break;
                 }
                 if let Some(limits) = turns.limits {
-                    let used = budget::weighted_tokens(&ctx.token_ledger.lock().unwrap().snapshot())
-                        .saturating_sub(used_before);
+                    let used = budget::weighted_tokens(&sink.own.snapshot());
                     last_turn = turn >= limits.max_turns || limits.max_tokens.is_some_and(|max| used >= max);
                 }
             }
         }
     }
+    ending.used = budget::weighted_tokens(&sink.own.snapshot());
     ending
 }
 
@@ -2150,7 +2186,7 @@ mod tests {
     #[test]
     fn dispatch_tool_unknown_tool_returns_error() {
         let ctx = AgentCtx {
-            provider: Box::new(crate::agent::anthropic::AnthropicProvider::new("test".into(), "test".into())),
+            provider: std::sync::Arc::new(crate::agent::anthropic::AnthropicProvider::new("test".into(), "test".into())),
             engine: None,
             backend: None,
             source_root: None,
@@ -2272,7 +2308,7 @@ mod tests {
     #[test]
     fn dispatch_tool_bom_query_without_source_returns_message() {
         let ctx = AgentCtx {
-            provider: Box::new(crate::agent::anthropic::AnthropicProvider::new("test".into(), "test".into())),
+            provider: std::sync::Arc::new(crate::agent::anthropic::AnthropicProvider::new("test".into(), "test".into())),
             engine: None,
             backend: None,
             source_root: None,

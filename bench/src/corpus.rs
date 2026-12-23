@@ -123,6 +123,25 @@ impl CorpusCase {
         check_fixed_of(&cases)?;
         Ok(cases)
     }
+
+    /// The cases of the corpus that `names` name, or all of them when it is empty. A case and its
+    /// repaired copy come together, because what one of them shows means little without the other.
+    pub fn select(corpus_root: &Path, names: &[String]) -> Result<Vec<CorpusCase>, String> {
+        let cases = Self::discover_all(corpus_root)?;
+        if names.is_empty() {
+            return Ok(cases);
+        }
+        if let Some(name) = names.iter().find(|n| !cases.iter().any(|c| c.name == **n)) {
+            return Err(format!("the corpus has no case `{name}`"));
+        }
+        let pair = |case: &CorpusCase| case.fixed_of.clone().unwrap_or_else(|| case.name.clone());
+        let wanted: Vec<String> = cases
+            .iter()
+            .filter(|c| names.contains(&c.name))
+            .map(pair)
+            .collect();
+        Ok(cases.into_iter().filter(|c| wanted.contains(&pair(c))).collect())
+    }
 }
 
 /// A repaired case names a vulnerable case of the corpus and has no ground truth of its own.
@@ -151,8 +170,16 @@ fn check_fixed_of(cases: &[CorpusCase]) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn corpus_dir() -> std::path::PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus")
+    /// The cases for development and the held-out ones, each with its directory.
+    fn all_cases() -> Vec<(std::path::PathBuf, CorpusCase)> {
+        ["corpus", "fixtures-holdout"]
+            .into_iter()
+            .flat_map(|root| {
+                let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(root);
+                let cases = CorpusCase::discover_all(&root).unwrap();
+                cases.into_iter().map(move |c| (root.join(&c.name), c))
+            })
+            .collect()
     }
 
     fn write_case(root: &Path, name: &str, toml: &str) {
@@ -170,9 +197,9 @@ mod tests {
     #[test]
     fn every_sink_line_holds_its_snippet() {
         let mut checked = 0;
-        for case in CorpusCase::discover_all(&corpus_dir()).unwrap() {
+        for (directory, case) in all_cases() {
             for gt in &case.ground_truth {
-                let file = corpus_dir().join(&case.name).join(&gt.sink_file);
+                let file = directory.join(&gt.sink_file);
                 let text = std::fs::read_to_string(&file).unwrap();
                 let line = text.lines().nth(gt.sink_line as usize - 1);
                 assert!(
@@ -186,13 +213,13 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 4);
+        assert_eq!(checked, 12);
     }
 
     #[test]
     fn every_vulnerable_case_has_a_fixed_sibling() {
-        let cases = CorpusCase::discover_all(&corpus_dir()).unwrap();
-        assert_eq!(cases.len(), 9);
+        let cases: Vec<CorpusCase> = all_cases().into_iter().map(|(_, case)| case).collect();
+        assert_eq!(cases.len(), 26);
         for case in cases.iter().filter(|c| !c.ground_truth.is_empty()) {
             let fixed = cases
                 .iter()
@@ -214,8 +241,8 @@ mod tests {
 
     #[test]
     fn a_case_holds_its_metadata_and_its_sources() {
-        for case in CorpusCase::discover_all(&corpus_dir()).unwrap() {
-            for entry in std::fs::read_dir(corpus_dir().join(&case.name)).unwrap() {
+        for (directory, case) in all_cases() {
+            for entry in std::fs::read_dir(directory).unwrap() {
                 let name = entry.unwrap().file_name().into_string().unwrap();
                 assert!(name == "case.toml" || name == "src", "{}: {name}", case.name);
             }
@@ -236,15 +263,16 @@ mod tests {
         ];
         const COMMENTS: [&str; 4] = ["//", "/*", "\"\"\"", "'\'\'"];
         let mut scanned = 0;
-        for case in CorpusCase::discover_all(&corpus_dir()).unwrap() {
-            let root = corpus_dir().join(&case.name);
+        for (root, case) in all_cases() {
             let mut sources = Vec::new();
             files(&root.join("src"), &mut sources);
             for path in sources {
                 let name = path.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
                 let text = std::fs::read_to_string(&path).unwrap();
                 // Jinja's `safe` filter turns escaping off: it is the weakness, not a label.
-                let lower = format!("{name}\n{}", text.replace("|safe", "")).to_lowercase();
+                // Addresses and the name of a database are no hints either.
+                let text = text.replace("|safe", "").replace("://", "").replace("sqlite", "");
+                let lower = format!("{name}\n{text}").to_lowercase();
                 for word in WORDS {
                     assert!(!lower.contains(word), "{}/{name} says `{word}`", case.name);
                 }
@@ -257,7 +285,25 @@ mod tests {
                 scanned += 1;
             }
         }
-        assert_eq!(scanned, 12);
+        assert!(scanned >= all_cases().len());
+    }
+
+    #[test]
+    fn a_selected_case_brings_its_repaired_copy() {
+        let root = tempfile::tempdir().unwrap();
+        write_case(root.path(), "a", &case_toml("a", GT));
+        write_case(root.path(), "a-fixed", &case_toml("a-fixed", "fixed_of = \"a\"\n"));
+        write_case(root.path(), "b", &case_toml("b", ""));
+        let select = |names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            CorpusCase::select(root.path(), &names)
+                .map(|cases| cases.into_iter().map(|c| c.name).collect::<Vec<_>>())
+        };
+        assert_eq!(select(&[]).unwrap(), ["a", "a-fixed", "b"]);
+        assert_eq!(select(&["a"]).unwrap(), ["a", "a-fixed"]);
+        assert_eq!(select(&["a-fixed"]).unwrap(), ["a", "a-fixed"]);
+        assert_eq!(select(&["b"]).unwrap(), ["b"]);
+        assert!(select(&["c"]).unwrap_err().contains("`c`"));
     }
 
     #[test]

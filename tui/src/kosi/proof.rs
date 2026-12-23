@@ -44,7 +44,7 @@ fn step(node: &Value, function: &str) -> FlowStep {
 }
 
 /// `None` when the report has no taint analysis: the `syntax` backend leaves the section out.
-fn flows(report: &Value) -> Option<Flows> {
+pub fn flows(report: &Value) -> Option<Flows> {
     let df = &report["dataFlow"];
     if !df.is_object() || text(&df["mode"]) == "none" {
         return None;

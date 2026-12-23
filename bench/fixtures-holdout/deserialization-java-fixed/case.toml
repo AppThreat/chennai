@@ -1,0 +1,8 @@
+# deserialization-java with one line of text for each row.
+
+name = "deserialization-java-fixed"
+lang = "java"
+build = "atom -l java --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "deserialization-java"
+description = "Repaired copy. Expected: 0 findings."

@@ -14,10 +14,11 @@ use super::process_note::ProcessNote;
 use super::record::{RefutationGround, Review, StageStatus, Verdict};
 use super::roles::project_roles_dir;
 use super::threat_model::ThreatModel;
-use super::{AgentCtx, ToolEnv, ToolExecResult, budget::{weighted_tokens, Limits}};
+use super::{AgentCtx, ToolEnv, ToolExecResult, budget::Limits};
 use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::{Condvar, Mutex};
 
 const ROLE: &str = include_str!("../../agents/roles/refuter.md");
 
@@ -84,12 +85,27 @@ pub fn save(ctx: &AgentCtx) {
     let _ = ProcessNote::save_findings(ctx.source_root.as_deref(), &findings);
 }
 
-/// Review every asserted finding that has no answer yet, the most severe first.
+/// The budget of the stage while several reviews run.
+#[derive(Default)]
+struct Spending {
+    /// What the finished reviews used.
+    used: u64,
+    /// What the running reviews may use.
+    promised: u64,
+    /// How many reviews were handed out.
+    started: usize,
+    /// The findings whose verdict is recorded.
+    settled: Vec<String>,
+}
+
+/// Review every asserted finding that has no answer yet, the most severe first, with up to `jobs`
+/// conversations at a time.
 pub fn run(
     ctx: &AgentCtx,
     model: Option<&ThreatModel>,
     allowance: Option<u64>,
     max_turns: u32,
+    jobs: usize,
 ) -> StageRun {
     warn_of_role_file(ctx, "refuter");
     let pending: Vec<Finding> = {
@@ -107,42 +123,49 @@ pub fn run(
     let mut tools = super::tools::read_only_tool_definitions(ctx);
     tools.push(super::tools::review_finding_tool());
 
-    let started = weighted_tokens(&ctx.token_ledger.lock().unwrap().snapshot());
-    let mut status = StageStatus::Completed;
-    let (mut upheld, mut refuted, mut open) = (0, 0, 0);
-
-    for (index, finding) in pending.iter().enumerate() {
-        let spent = weighted_tokens(&ctx.token_ledger.lock().unwrap().snapshot()) - started;
-        let left = allowance.map(|a| a.saturating_sub(spent));
-        let (stage, review) = if ctx.cancel.load(Ordering::Relaxed) {
-            (StageStatus::Cancelled, not_assessed("the run was cancelled before this finding"))
-        } else if left == Some(0) {
+    let spending = Mutex::new(Spending::default());
+    let returned = Condvar::new();
+    let status = Mutex::new(StageStatus::Completed);
+    let work = || loop {
+        let (index, share, settled) = {
+            // A review rarely uses all it was promised, so wait for what the running ones give back.
+            let mut spending = returned
+                .wait_while(spending.lock().unwrap(), |s| {
+                    s.promised > 0 && allowance.is_some_and(|a| a <= s.used + s.promised)
+                })
+                .unwrap();
+            let index = spending.started;
+            if index == pending.len() {
+                return;
+            }
+            spending.started += 1;
+            let share = allowance.map(|allowance| {
+                let left = allowance.saturating_sub(spending.used + spending.promised);
+                (left / (pending.len() - index) as u64).max(MIN_TOKENS_PER_FINDING).min(left)
+            });
+            spending.promised += share.unwrap_or(0);
+            (index, share, spending.settled.clone())
+        };
+        let finding = &pending[index];
+        let (stage, review, used) = if ctx.cancel.load(Ordering::Relaxed) {
+            (StageStatus::Cancelled, not_assessed("the run was cancelled before this finding"), 0)
+        } else if share == Some(0) {
             (
                 StageStatus::Truncated,
                 not_assessed("the refuter's token budget was used up before this finding"),
+                0,
             )
         } else {
-            let share = left.map(|left| {
-                (left / (pending.len() - index) as u64).max(MIN_TOKENS_PER_FINDING).min(left)
-            });
             let limits = Limits { max_turns, max_tokens: share };
-            review_one(ctx, model, finding, &role, &tools, limits)
+            let open: Vec<&str> =
+                pending.iter().map(|f| f.id.as_str()).filter(|id| !settled.iter().any(|s| s == id)).collect();
+            review_one(ctx, model, finding, &open, &role, &tools, limits)
         };
-        status = worst(status, stage);
-        match review.verdict {
-            Verdict::Upheld => upheld += 1,
-            Verdict::Refuted => refuted += 1,
-            Verdict::NotAssessed => open += 1,
+        {
+            let mut status = status.lock().unwrap();
+            *status = worst(*status, stage);
         }
-        eprintln!(
-            "[audit]   refuter: {} {}",
-            finding.id,
-            match review.verdict {
-                Verdict::Upheld => "upheld",
-                Verdict::Refuted => "refuted",
-                Verdict::NotAssessed => "not assessed",
-            }
-        );
+        eprintln!("[audit]   refuter: {} {}", finding.id, words(review.verdict));
         {
             let mut findings = ctx.findings.lock().unwrap();
             if let Some(own) = findings.findings.iter_mut().find(|f| f.id == finding.id) {
@@ -150,15 +173,47 @@ pub fn run(
             }
             findings.rank();
         }
+        {
+            let mut spending = spending.lock().unwrap();
+            spending.promised -= share.unwrap_or(0);
+            spending.used += used;
+            spending.settled.push(finding.id.clone());
+        }
+        returned.notify_all();
         save(ctx);
-    }
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..jobs.clamp(1, pending.len()) {
+            scope.spawn(work);
+        }
+        work();
+    });
 
+    let findings = ctx.findings.lock().unwrap();
+    let count = |verdict: Verdict| {
+        let answered = |id: &str| {
+            let review = findings.findings.iter().find(|f| f.id == id).and_then(|f| f.review.as_ref());
+            review.is_some_and(|r| r.verdict == verdict)
+        };
+        pending.iter().filter(|f| answered(&f.id)).count()
+    };
     StageRun {
-        status,
+        status: *status.lock().unwrap(),
         summary: format!(
-            "reviewed {} finding(s): {upheld} upheld, {refuted} refuted, {open} not assessed",
-            pending.len()
+            "reviewed {} finding(s): {} upheld, {} refuted, {} not assessed",
+            pending.len(),
+            count(Verdict::Upheld),
+            count(Verdict::Refuted),
+            count(Verdict::NotAssessed),
         ),
+    }
+}
+
+fn words(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Upheld => "upheld",
+        Verdict::Refuted => "refuted",
+        Verdict::NotAssessed => "not assessed",
     }
 }
 
@@ -171,16 +226,21 @@ fn not_assessed(reason: impl Into<String>) -> Review {
     }
 }
 
-/// One finding in one fresh conversation.
+/// One finding in one fresh conversation, with the weighted tokens it used.
+///
+/// `open` holds the findings without a verdict. None of them is offered as a claim this one may
+/// repeat, since that claim could still be refuted, and then both would be lost.
 fn review_one(
     ctx: &AgentCtx,
     model: Option<&ThreatModel>,
     finding: &Finding,
+    open: &[&str],
     role: &super::SlashCommand,
     tools: &[Value],
     limits: Limits,
-) -> (StageStatus, Review) {
-    let others = other_claims(&ctx.findings.lock().unwrap(), finding);
+) -> (StageStatus, Review, u64) {
+    let mut others = other_claims(&ctx.findings.lock().unwrap(), finding);
+    others.retain(|other| !open.contains(&other.id.as_str()));
     let seed = seed(ctx, model, finding, &others);
 
     let evidence = ctx.tool_env().evidence();
@@ -224,16 +284,17 @@ fn review_one(
 
     if !result.status.is_completed() {
         let why = format!("the refuter did not finish: it was {}", result.status.words());
-        return (result.status, not_assessed(why));
+        return (result.status, not_assessed(why), result.used);
     }
-    match (answer, rejection) {
+    let (status, review) = match (answer, rejection) {
         (Some(review), _) => (StageStatus::Completed, review),
         (None, Some(why)) => (
             StageStatus::Failed,
             not_assessed(format!("the refuter's verdict did not count: {why}")),
         ),
         (None, None) => (StageStatus::Failed, not_assessed("the refuter gave no verdict")),
-    }
+    };
+    (status, review, result.used)
 }
 
 /// Record a verdict that came from outside the pipeline. The same checks apply, and two verdicts that
@@ -713,7 +774,7 @@ pub(crate) mod tests {
     pub fn ctx(root: Option<&Path>, script: Script) -> (AgentCtx, Arc<Mutex<Vec<Seen>>>) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let ctx = AgentCtx {
-            provider: Box::new(Scripted { script, seen: seen.clone() }),
+            provider: std::sync::Arc::new(Scripted { script, seen: seen.clone() }),
             engine: None,
             backend: None,
             source_root: root.map(|r| r.to_str().unwrap().to_string()),
@@ -795,6 +856,7 @@ pub(crate) mod tests {
             reproduction: None,
             rating: None,
             group: None,
+            scope: Default::default(),
         };
         finding.settle(ctx.source_root.as_deref());
         ctx.findings.lock().unwrap().add(finding).id
@@ -816,7 +878,7 @@ pub(crate) mod tests {
         let dir = project();
         let (ctx, _) = ctx(Some(dir.path()), script);
         let id = finding(&ctx, "src/live.py", "CWE-78", ProofState::Proven);
-        let run = run(&ctx, None, None, 6);
+        let run = run(&ctx, None, None, 6, 1);
         (ctx, id, run, dir)
     }
 
@@ -861,7 +923,7 @@ pub(crate) mod tests {
 
         let model = ThreatModel::load(dir.path()).unwrap();
         assert_eq!(apply_scope_rules(&ctx, &model), 1);
-        let stage = run(&ctx, Some(&model), None, 6);
+        let stage = run(&ctx, Some(&model), None, 6, 1);
         assert_eq!(stage.status, StageStatus::Completed, "{}", stage.summary);
 
         for ((file, ground), id) in cases.iter().zip(&ids) {
@@ -922,7 +984,7 @@ pub(crate) mod tests {
         finding(&ctx, "src/live.py", "CWE-78", ProofState::Proven);
         finding(&ctx, "src/safe.py", "not a number FINDER-CWE", ProofState::NotAssessed);
         let model = ThreatModel::load(dir.path()).unwrap();
-        run(&ctx, Some(&model), None, 4);
+        run(&ctx, Some(&model), None, 4, 1);
 
         let seen = seen.lock().unwrap();
         for turn in seen.iter() {
@@ -999,7 +1061,7 @@ pub(crate) mod tests {
             });
             let (ctx, _) = ctx(Some(dir.path()), script);
             let id = finding(&ctx, "src/live.py", "CWE-78", ProofState::Proven);
-            run(&ctx, None, None, 4);
+            run(&ctx, None, None, 4, 1);
             let f = get(&ctx, &id);
             let review = f.review.unwrap();
             assert_eq!(review.verdict, Verdict::NotAssessed, "{name}");
@@ -1043,7 +1105,7 @@ pub(crate) mod tests {
         let (first, _) = ctx(Some(dir.path()), script);
         let dead = finding(&first, "src/dead.py", "CWE-78", ProofState::Proven);
         let live = finding(&first, "src/live.py", "CWE-78", ProofState::Proven);
-        run(&first, None, None, 4);
+        run(&first, None, None, 4, 1);
         let _ = AuditProgress::default().save(first.source_root.as_deref());
 
         let (second, seen) = ctx(
@@ -1053,7 +1115,7 @@ pub(crate) mod tests {
         *second.findings.lock().unwrap() = FindingSet::load(second.source_root.as_deref());
         // The finder reports the refuted finding again.
         finding(&second, "src/dead.py", "CWE-78", ProofState::Proven);
-        run(&second, None, None, 4);
+        run(&second, None, None, 4, 1);
 
         assert!(get(&second, &dead).refuted());
         assert!(!get(&second, &dead).asserted);
@@ -1083,11 +1145,58 @@ pub(crate) mod tests {
                 None => verdict(seen, "upheld", "", "src/live.py", 3),
             }
         });
+        let script = Arc::new(script);
+        for jobs in [1, 4] {
+            let script = script.clone();
+            let (ctx, _) = ctx(Some(dir.path()), Box::new(move |seen| script(seen)));
+            let a = finding_at(&ctx, "src/live.py", (2, 1), "CWE-78", ProofState::Proven, "cli-source");
+            let b = finding_at(&ctx, "src/live.py", (2, 3), "CWE-78", ProofState::Proven, "cli-source");
+            run(&ctx, None, None, 4, jobs);
+            let refuted = [&a, &b].iter().filter(|id| get(&ctx, id).refuted()).count();
+            // Side by side, the claim to repeat may have no verdict yet. Then both stay.
+            assert!(refuted == 1 || (jobs > 1 && refuted == 0), "{refuted} with {jobs} at a time");
+        }
+    }
+
+    /// A finding under review can still be refuted, and a duplicate of it would go with it.
+    #[test]
+    fn a_claim_without_a_verdict_is_not_offered_for_duplicates() {
+        let dir = project();
+        let both = Arc::new(std::sync::Barrier::new(2));
+        let script: Script = Box::new(move |seen| {
+            both.wait();
+            assert!(!seen.seed().contains("## Other claims, for the duplicate ground\n{"));
+            verdict(seen, "upheld", "", "src/live.py", 3)
+        });
         let (ctx, _) = ctx(Some(dir.path()), script);
         let a = finding_at(&ctx, "src/live.py", (2, 1), "CWE-78", ProofState::Proven, "cli-source");
         let b = finding_at(&ctx, "src/live.py", (2, 3), "CWE-78", ProofState::Proven, "cli-source");
-        run(&ctx, None, None, 4);
-        let refuted = [&a, &b].iter().filter(|id| get(&ctx, id).refuted()).count();
-        assert_eq!(refuted, 1);
+        run(&ctx, None, None, 4, 2);
+        for id in [a, b] {
+            assert_eq!(get(&ctx, &id).review.unwrap().verdict, Verdict::Upheld);
+        }
+    }
+
+    #[test]
+    fn reviews_run_side_by_side_and_share_the_allowance() {
+        let dir = project();
+        let running = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let most = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (now, peak) = (running.clone(), most.clone());
+        let script: Script = Box::new(move |seen| {
+            peak.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            now.fetch_sub(1, Ordering::SeqCst);
+            verdict(seen, "upheld", "", "src/live.py", 3)
+        });
+        let (ctx, _) = ctx(Some(dir.path()), script);
+        for cwe in ["CWE-78", "CWE-89", "CWE-22"] {
+            finding(&ctx, "src/live.py", cwe, ProofState::Proven);
+        }
+        // Enough for two shares of the least size: the third review waits for one to end.
+        let stage = run(&ctx, None, Some(2 * MIN_TOKENS_PER_FINDING), 4, 3);
+        assert_eq!(most.load(Ordering::SeqCst), 2);
+        assert_eq!(stage.status, StageStatus::Completed);
+        assert_eq!(stage.summary, "reviewed 3 finding(s): 3 upheld, 0 refuted, 0 not assessed");
     }
 }

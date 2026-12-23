@@ -62,6 +62,7 @@ pub fn all_tool_definitions() -> Vec<Value> {
         project_memory(),
         report_finding_tool(),
         process_note_tool(),
+        atom_package_uses(),
         bom_query(),
         evidence_query(),
         ripgrep_tool(),
@@ -684,6 +685,22 @@ fn git_show_tool() -> Value {
     })
 }
 
+fn atom_package_uses() -> Value {
+    json!({
+        "name": "atom_package_uses",
+        "description": "Where the project uses its third-party packages, from atom's callsites slice: calls, references, decorators and base classes, each with file, line and the member used. Without arguments it lists the packages with the number of uses. No use found does not prove that a package is unused. This is about packages; atom_callsites finds the calls of one function. The first call can take a minute.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "package": { "type": "string", "description": "A module, package name or purl, such as lodash or pkg:maven/org.yaml/snakeyaml" },
+                "file": { "type": "string", "description": "Only the uses in this file" },
+                "include_builtins": { "type": "boolean", "description": "Also list the language's standard library" },
+                "limit": { "type": "integer", "description": "Lines to show, 30 by default" }
+            }
+        }
+    })
+}
+
 fn bom_query() -> Value {
     json!({
         "name": "bom_query",
@@ -838,7 +855,10 @@ Fields:\n\
 fn report_finding_tool() -> Value {
     json!({
         "name": "report_finding",
-        "description": "Record a security finding and have it checked. Give the title, severity, confidence, \
+        "description": "Record a security finding and have it checked. A finding is something an attacker gains from: \
+untrusted input that reaches a call which is safe as written, such as a query with bound parameters or \
+a fixed program with an argument list, is not one. Record a weakness once, at the place where it does \
+harm. Give the title, severity, confidence, \
 CWE, source and sink, and what proves them: `proof_expr`, a chen data-flow expression, when an atom \
 is open (the expression you would give atom_reaches or atom_flows), or `proof_ref`, the slice or \
 evidence id another analyzer reported. The result is one of: proven (a path starts at your source \

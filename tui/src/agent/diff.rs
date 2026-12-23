@@ -80,10 +80,11 @@ pub fn diff(old: &Report, new: &Report) -> Diff {
         report.findings.iter().map(|f| (f.fingerprint.clone(), f.clone())).collect()
     };
     let (before, after) = (by_fingerprint(old), by_fingerprint(new));
-    let complete = new.coverage.complete;
+    // A run about a change says nothing about the findings elsewhere.
+    let complete = new.coverage.complete && new.change.is_none();
     let mut diff = Diff {
         schema: SCHEMA,
-        new_complete: complete,
+        new_complete: new.coverage.complete,
         notes: Vec::new(),
         new: Vec::new(),
         no_longer_reported: Vec::new(),
@@ -92,7 +93,13 @@ pub fn diff(old: &Report, new: &Report) -> Diff {
         unchanged: Vec::new(),
         newly_asserted: 0,
     };
-    if !complete {
+    if let Some(change) = &new.change {
+        diff.notes.push(format!(
+            "The new run looked only at the change since {}, so findings elsewhere are not seen.",
+            change.since
+        ));
+    }
+    if !new.coverage.complete {
         diff.notes.push(
             "The new run is incomplete, so a finding it does not have may still exist.".to_string(),
         );
@@ -207,6 +214,20 @@ mod tests {
         shorter.coverage.stages.clear();
         let shorter = diff(&old, &shorter);
         assert_eq!((shorter.no_longer_reported.len(), shorter.not_seen.len()), (0, 2));
+    }
+
+    #[test]
+    fn a_run_about_a_change_says_nothing_about_other_findings() {
+        let old = report(vec![finding("elsewhere", "b.py", 2, ProofState::Proven)], true);
+        let mut new = report(vec![], true);
+        new.change = Some(crate::agent::record::ChangeInfo {
+            since: "origin/main".into(),
+            base: "0".repeat(40),
+            files: vec!["a.py".into()],
+        });
+        let diff = diff(&old, &new);
+        assert_eq!((diff.no_longer_reported.len(), diff.not_seen.len()), (0, 1));
+        assert!(diff.notes[0].contains("since origin/main"), "{:?}", diff.notes);
     }
 
     #[test]

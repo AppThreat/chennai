@@ -9,6 +9,7 @@ use crate::rusi::{self, RusiCtx};
 use crate::shared::LoadedReport;
 use crate::shared::backend::Backend;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 pub type BackendCtx = Box<dyn Backend>;
 
@@ -139,6 +140,16 @@ pub fn load_existing(language: &str, source: &Path, reports_dir: &Path) -> Optio
 /// Load the report of the language's analyzer, running the analyzer first when there is none.
 /// Reports on binaries are only loaded.
 pub fn load_or_run(language: &str, source: &Path, reports_dir: &Path) -> Result<BackendCtx, String> {
+    load_or_run_after(language, source, reports_dir, None)
+}
+
+/// [`load_or_run`], where a report that is older than `written` does not count.
+pub fn load_or_run_after(
+    language: &str,
+    source: &Path,
+    reports_dir: &Path,
+    written: Option<SystemTime>,
+) -> Result<BackendCtx, String> {
     let Some(analyzer) = Analyzer::for_language(language) else {
         return load_existing(language, source, reports_dir).ok_or_else(|| {
             format!(
@@ -149,11 +160,22 @@ pub fn load_or_run(language: &str, source: &Path, reports_dir: &Path) -> Result<
             )
         });
     };
-    if let Some(existing) = analyzer.existing(source, reports_dir) {
+    let stale = [reports_dir, source]
+        .into_iter()
+        .map(|dir| dir.join(analyzer.report))
+        .find(|report| report.is_file())
+        .is_some_and(|report| is_older(&report, written));
+    if !stale && let Some(existing) = analyzer.existing(source, reports_dir) {
         return existing;
     }
     analyzer.run(source, reports_dir)?;
     analyzer.open_in(reports_dir, source)
+}
+
+/// Whether `path` was written before `written`.
+pub fn is_older(path: &Path, written: Option<SystemTime>) -> bool {
+    let own = path.metadata().and_then(|m| m.modified()).ok();
+    matches!((own, written), (Some(own), Some(written)) if own < written)
 }
 
 /// Load blint reports for a binary `artifact`, searching the artifact's own directory

@@ -33,6 +33,7 @@ Install chennai first, with `npm install -g @appthreat/chennai` or another way f
 | `chennai-crypto-protocols` | TLS, tokens and signatures |
 | `chennai-crypto-constructions` | Modes, nonces and custom schemes |
 | `chennai-pqc-readiness` | What has to move to post-quantum cryptography |
+| `chennai-package-use` | Where a dependency is used, and whether an advisory about it matters here |
 | `chennai-attack-surface` | What is exposed, and to whom |
 | `chennai-host` | A saved BOM of a host, an image or hardware |
 | `chennai-binary` | A compiled program, from its blint report |

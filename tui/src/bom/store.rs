@@ -70,8 +70,10 @@ impl ComponentRow {
         self.component.name.as_deref().unwrap_or("-")
     }
 
+    /// The version, or the range of versions of a package that is declared but not resolved.
     pub fn version_display(&self) -> &str {
-        self.component.version.as_deref().unwrap_or("-")
+        let range = || self.component.extra.get("versionRange").and_then(|v| v.as_str());
+        self.component.version.as_deref().filter(|v| !v.is_empty()).or_else(range).unwrap_or("-")
     }
 
     pub fn purl_display(&self) -> &str {
@@ -923,6 +925,18 @@ mod tests {
 
         store.set_type_filter(None);
         assert_eq!(store.filtered_components_count(), 3);
+    }
+
+    #[test]
+    fn an_unresolved_package_shows_its_range() {
+        let shown = |json: &str| {
+            let component = serde_json::from_str(json).unwrap();
+            ComponentRow { component }.version_display().to_string()
+        };
+        let range = r#""type":"library","name":"lodash","versionRange":"vers:npm/4.17.15""#;
+        assert_eq!(shown(&format!("{{{range}}}")), "vers:npm/4.17.15");
+        assert_eq!(shown(&format!(r#"{{{range},"version":"4.17.15"}}"#)), "4.17.15");
+        assert_eq!(shown(r#"{"type":"library","name":"lodash"}"#), "-");
     }
 
     #[test]

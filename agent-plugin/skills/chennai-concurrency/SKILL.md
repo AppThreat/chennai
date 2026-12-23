@@ -5,7 +5,7 @@ description: "Hunts for race conditions and concurrency bugs: check-then-act, ti
 
 # Hunt for race conditions
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Find what runs at the same time: request handlers, threads, goroutines, async tasks, workers, scheduled jobs, signal handlers, and more than one process or replica.
 2. Find what they share: global and static variables, caches, singletons, files, database rows and external accounts. `callsites` on the writers, and `callgraph` upwards from them, show who gets there.

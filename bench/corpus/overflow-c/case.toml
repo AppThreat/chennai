@@ -1,0 +1,19 @@
+# Out-of-bounds write, C: a length byte read from a file decides how much is copied
+# into a buffer of 32 bytes. A data flow does not show the size of a buffer, so a
+# finding need not be proven.
+
+name = "overflow-c"
+lang = "c"
+build = "atom -l c --with-data-deps -o app.atom ."
+source = "vendored"
+description = "Stack buffer overflow from a length byte in a file."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-787"
+severity = "High"
+sink_file = "src/record.c"
+sink_line = 21
+sink_code = "memcpy(out->name, line, length)"
+line_window = 5
+must_be_reachable = false

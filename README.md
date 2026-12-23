@@ -134,7 +134,7 @@ This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.1
 
 ### `analyze`
 
-Makes the analysis of a project without a model: the atom or the report of its analyzer, the SBOM, and what the BOM rules say about it. An analysis that exists is kept.
+Makes the analysis of a project without a model: the atom or the report of its analyzer, the SBOM, what the BOM rules say about it and, with an atom, where the project uses its packages. An analysis that exists is kept.
 
 ```bash
 chennai analyze ./app
@@ -241,7 +241,11 @@ entrypoints, auth boundaries, confirmed/refuted findings, user corrections) unde
   and **recalls** full fact bodies on demand via the `project_memory` tool.
 - Use the `:memory` REPL command to inspect and manage stored facts:
   `:memory list`, `:memory show <name>`, `:memory forget <name>`,
-  `:memory prune`, `:memory rebuild`.
+  `:memory prune`, `:memory trust <name>`.
+- Only facts that chennai wrote for you are used. A project can put files in this folder too, so
+  each fact has a seal made with a key in `~/.config/chennai/state.key`. `:memory list` names the
+  files without a valid seal, which includes facts of chennai 1.x and ones edited by hand. Read
+  such a file before you accept it with `:memory trust <name>`.
 - Facts are auto-pruned at session start and after each save (de-duplication,
   staleness demotion, eviction of low-priority facts when over budget).
 
@@ -399,16 +403,43 @@ chennai audit ./app --evidence ./depscan-reports
 chennai audit ./obom.cdx.json
 ```
 
+#### Auditing a change
+
+```bash
+chennai audit . --since origin/main
+```
+
+With `--since REVISION` an audit looks only at what changed: everything between the merge base with that
+revision and the files on disk, uncommitted and new files included. One role, `change-reviewer`, gets the
+diff instead of the whole pipeline, and the reporter and the refuter follow it. A finding counts when its
+source, its sink or a step of its proof is in a function that the change touches. The others are set
+aside in `report.json` with the scope `outside_change`. When nothing changed, no model is called. An atom
+or a report that is older than the change is made again in the reports directory.
+
+Such a run says nothing about the rest of the project, and its Coverage section states that. To compare
+it with a saved full audit use `chennai diff`, which counts findings outside the change as not seen.
+
+#### Findings in dependencies
+
+A finding that starts and ends in a dependency stored in the project (`node_modules`, `site-packages`,
+`third_party`, `Pods`, or a `vendor` directory that a package manager filled) is not asserted. The report
+lists it under "In dependencies", because the fix is an update or a report to that other project. A flow
+from the project's own code into a dependency is still a finding of the project.
+
+#### Audit options
+
 - `--pipeline recon,sink-hunter,reporter` overrides the default sequence (names must be discovered
   roles; `reporter` should stay last or you get a warning).
 - `--skip-missing-roles` drops unknown role names with a warning instead of erroring.
 - `--resume` skips stages that already completed in a prior run and restores findings/notes
   from `.chen/agent-state/`, so interrupted or truncated audits can pick up where they left off.
   Stage progress is saved incrementally after each completed stage.
-  Use it only for runs of your own, since it trusts that folder.
+  State that chennai did not write for the same user is ignored with a warning. In a container, set
+  `CHENNAI_STATE_KEY_FILE` to a file on a volume to resume in a later container.
 - `--include-low-value` also shows the findings that are not asserted in `report.md`.
   `report.json` always includes all findings.
 - `--json` prints the [JSON document](#json-output) on stdout.
+- `--refute-jobs N` sets how many findings the refuter reviews at the same time (4 by default).
 - `--no-refute` skips the refuter, and `--reproduce` adds the reproducer (see below).
 - `--role-model role=model` and `--role-effort role=effort` set the model and effort of one role.
   Both can be repeated.
@@ -494,6 +525,37 @@ finding is newly asserted. It never calls a missing finding fixed, because a mod
 found before: the finding is "no longer reported" when the new run was complete and had the same
 stages, and "not seen" otherwise.
 
+### Patches (`chennai patch`)
+
+```bash
+chennai patch F-89064c1a984ea133 ./app
+chennai patch F-89064c1a ./app --test-command "npm test"
+```
+
+`chennai patch` writes up to three different fixes for one finding of a saved `report.json`. It works on
+copies in a temporary directory and changes nothing in the project. One agent writes the fixes. Code
+then applies each to a copy and analyzes that copy again, and a second agent, which is not told what the
+first one thought, looks for a reason against it. The patches go to `patches/<finding>/` in the reports
+directory, with `patches.md` and `patches.json`. Nothing is committed or pushed.
+
+Each patch has one of these states:
+
+- `verified`: the analyzer no longer finds the path, and the reviewer found nothing against the patch.
+- `reviewed`: the reviewer found nothing against it and named the line that stops the attack, but the
+  analyzer cannot confirm it. Data flow does not see that a value was checked before it was used, so a
+  correct check leaves the path in place.
+- `rejected`: the patch does not parse, removes a function or the operation itself, gives the dangerous
+  call another name, adds a new path to a dangerous call, breaks the tests, or the reviewer found a
+  reason against it. The reason is stated.
+- `not reviewed`: no second agent gave an answer, for example because the run was stopped.
+
+`--max-patches` (1 to 3, default 3) limits the number of patches and `--token-budget` (default 400000) what
+they may cost, `--report` names another saved report, and the model options of `chennai audit` work here
+too. The project's own tests run only with `--test-command`, with a shell and outside a container, because they
+run code of the project. Keys of the model provider are not passed on to them. When the project has a file
+`.chennai/patch-guidelines.md`, the first agent follows it for style and method. The command exits with
+status 1 when no patch is verified or reviewed. Read every patch before you use it.
+
 ### JSON output
 
 `--json` works with `chennai audit` and with `--ask`, with or without `--orchestrate`. Stdout
@@ -538,6 +600,7 @@ to decide which findings to act on.
 | `--no-thinking`        | false                 | Omit thinking blocks from the LLM request                           |
 | `--effort STR`         | medium                | Reasoning effort (low, medium, high, xhigh, max; not every model accepts each) |
 | `--resume`             | false                 | Resume interrupted audit: skip completed stages, restore findings     |
+| `--since REVISION`     | --                    | Audit only what changed since the merge base with this revision       |
 | `--include-low-value`  | false                 | Include findings that are not asserted in report.md                 |
 | `--evidence PATH`      | --                    | Saved BOMs or a dep-scan scan directory for `audit` (repeatable)     |
 | `--export LIST`        | --                    | Also write `sarif`, `vdr` or `advisory` files                       |
@@ -722,7 +785,7 @@ Free text input (without a slash) is also routed to the agent for ad hoc questio
 
 The agent's available tools depend on the analysis mode. These are the same tools a human can run with `:tool` (see below).
 
-**Atom mode (20 tools):** atom_traversal_docs, atom_summary, atom_query, atom_dsl_eval, atom_flows, atom_flows_through, atom_callsites, atom_callgraph, atom_controlflow, atom_reaches, atom_detail, atom_algorithms, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
+**Atom mode (21 tools):** atom_traversal_docs, atom_summary, atom_query, atom_dsl_eval, atom_flows, atom_flows_through, atom_callsites, atom_callgraph, atom_controlflow, atom_reaches, atom_detail, atom_algorithms, atom_package_uses, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
 
 **Rust/rusi mode (15 tools):** rusi_endpoints, rusi_summary, rusi_query, rusi_callgraph, rusi_flows, rusi_detail, rusi_crypto, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
 
@@ -750,6 +813,7 @@ Every agent tool can also be run by hand from the REPL — no API key or LLM rou
 :atom_callsites name=executeQuery
 :atom_reaches name=executeQuery sourceTags=framework-input,cli-source
 :bom_query query=log4j
+:atom_package_uses package=lodash
 ```
 
 Arguments are parsed as `key=value` pairs; values that parse as integers or booleans are coerced (`limit=20`, `deep=true`), everything else is a string. For a value that contains spaces, pass a JSON object instead:
@@ -757,6 +821,8 @@ Arguments are parsed as `key=value` pairs; values that parse as integers or bool
 ```
 :atom_dsl_eval {"expr": "atom.method.name(\".*Handler\").caller.toJson"}
 ```
+
+`atom_package_uses` shows where the project uses its third-party packages, from the `callsites` slice of atom 4. Without arguments it lists the packages with their number of uses and the members used most; `package=` takes a module, a package name or a purl, and `file=` one file. The slice is made when it is first asked for, from a copy of the open atom, and is kept in the reports directory until the atom changes. The standard library is left out unless you add `include_builtins=true`.
 
 Type `:` and press Ctrl+Space to autocomplete tool names; after a tool name and a space, Ctrl+Space completes that tool's argument keys. Only the tools for the current analysis mode are offered, so backend tools such as `:blint_strings`, `:rusi_flows`, `:golem_query`, `:kosi_flows`, and `:dosai_trace` appear automatically when their backend is loaded.
 

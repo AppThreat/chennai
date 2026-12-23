@@ -5,7 +5,7 @@ description: "Hunts for server-side request forgery and unsafe outbound requests
 
 # Hunt for unsafe outbound requests
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Find the clients with `callsites`: HTTP libraries, URL openers, headless browsers, image, PDF and XML libraries, SMTP and database connections. `evidence_query` with kind `service` lists services that a BOM tool saw.
 2. Ask `flows` for each. Control over the host is the serious case. Control over only the path or the query matters when the other service trusts this one.

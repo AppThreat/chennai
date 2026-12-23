@@ -5,7 +5,7 @@ description: "Audits a source project for security weaknesses with chennai, usin
 
 # Audit a project
 
-Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [../../reference/safety.md](../../reference/safety.md) first and follow its rules. [../../reference/tools.md](../../reference/tools.md) lists the tools.
 
 Agree on the scope first when the project is large: one service or one kind of weakness gives a better result than a pass over everything.
 

@@ -39,6 +39,9 @@ pub const DEFAULT_PIPELINE: &[&str] = &[
     "reporter",
 ];
 
+/// The pipeline of an audit that is limited to a change.
+pub const CHANGE_PIPELINE: &[&str] = &["change-reviewer", "reporter"];
+
 /// The stages that run from code after the pipeline. A pipeline cannot name them.
 const VERIFICATION_STAGES: [&str; 2] = ["refuter", "reproducer"];
 
@@ -46,13 +49,15 @@ const VERIFICATION_STAGES: [&str; 2] = ["refuter", "reproducer"];
 #[derive(Debug, Clone)]
 pub struct Verification {
     pub refute: bool,
+    /// How many findings the refuter reviews at the same time.
+    pub refute_jobs: usize,
     /// Set by `--reproduce`, which is the consent to run tests the model writes.
     pub reproduce: Option<reproduce::Options>,
 }
 
 impl Default for Verification {
     fn default() -> Self {
-        Verification { refute: true, reproduce: None }
+        Verification { refute: true, refute_jobs: 1, reproduce: None }
     }
 }
 
@@ -213,6 +218,16 @@ pub fn run_audit_with(
     // fresh (non-resume) run starts clean and overwrites any stale on-disk state
     // as it goes, so an earlier run's results can never leak into this one.
     if resume {
+        let state = Path::new(ctx.source_root.as_deref().unwrap_or(".")).join(".chen").join("agent-state");
+        for name in ["process_note.json", "findings.json", "audit-progress.json"] {
+            if super::seal::is_foreign(&state.join(name)) {
+                eprintln!(
+                    "[audit] WARNING: not resuming from {name}: this user's chennai did not write it. \
+                     In a container, set {} to a file on a volume.",
+                    super::seal::KEY_FILE_VAR
+                );
+            }
+        }
         let persisted = ProcessNote::load(ctx.source_root.as_deref());
         if !persisted.is_empty() {
             let mut note = ctx.process_note.lock().unwrap();
@@ -238,7 +253,10 @@ pub fn run_audit_with(
 
     let evidence = ctx.tool_env().evidence();
     let mut pipeline_names = resolve_pipeline(&base, pipeline, skip_missing)?;
-    if pipeline.is_none() {
+    let change = ctx.run.lock().unwrap().change.clone();
+    if pipeline.is_none() && change.is_some() {
+        pipeline_names = CHANGE_PIPELINE.iter().map(ToString::to_string).collect();
+    } else if pipeline.is_none() {
         // A saved BOM without a project has no code for the other roles to read.
         if ctx.engine.is_none() && ctx.backend.is_none() && ctx.source_root.is_none() {
             pipeline_names = vec!["supply-chain".into(), "reporter".into()];
@@ -320,12 +338,18 @@ pub fn run_audit_with(
             continue;
         }
 
-        if role_name == "supply-chain" && evidence.packages_are_settled() {
-            eprintln!("\n[audit] Stage 'supply-chain' has nothing to check: no package rule matched.");
+        let nothing_to_do = if change.as_ref().is_some_and(|c| c.is_empty()) {
+            Some("No file changed, so there was nothing to check.")
+        } else if role_name == "supply-chain" && evidence.packages_are_settled() {
+            Some("The rules of the BOM tools matched nothing, so there was nothing to check.")
+        } else {
+            None
+        };
+        if let Some(why) = nothing_to_do {
+            eprintln!("\n[audit] Stage '{role_name}': {why}");
             stages.push(StageResult {
                 role: role_name.clone(),
-                summary: "The rules of the BOM tools matched nothing, so there was nothing to check."
-                    .to_string(),
+                summary: why.to_string(),
                 findings_delta: 0,
                 completed: true,
                 status: StageStatus::Completed,
@@ -353,6 +377,9 @@ pub fn run_audit_with(
             .ok_or_else(|| format!("failed to resolve role '{role_name}'"))?;
         let mut stage_objective = objective_text.to_string();
         stage_objective.push_str(&evidence.seed(role_name).unwrap_or_default());
+        if let Some(change) = change.as_ref().filter(|_| role_name != "reporter") {
+            stage_objective.push_str(&change.seed());
+        }
         if role_name == "reporter" {
             stage_objective.push_str(&recorded_findings(ctx));
         }
@@ -420,6 +447,12 @@ pub fn run_audit_with(
     }
 
     // --- Verification ---
+    if let Some(change) = &change {
+        let outside = change.apply(&mut ctx.findings.lock().unwrap());
+        if outside > 0 {
+            eprintln!("\n[audit] {outside} finding(s) do not touch the change and are set aside.");
+        }
+    }
     if let Some(model) = &threat_model {
         let refuted = review::apply_scope_rules(ctx, model);
         if refuted > 0 {
@@ -432,7 +465,7 @@ pub fn run_audit_with(
     if verify.refute {
         let max_turns = turns("refuter", include_str!("../../agents/roles/refuter.md"));
         let stage = verification_stage(ctx, "refuter", &budget, &mut audit_progress, |allowance| {
-            review::run(ctx, threat_model.as_ref(), allowance, max_turns)
+            review::run(ctx, threat_model.as_ref(), allowance, max_turns, verify.refute_jobs)
         });
         stages.push(stage);
     } else {
@@ -628,7 +661,7 @@ mod tests {
 
     fn make_ctx(provider: Box<dyn LlmProvider + Send + Sync>) -> AgentCtx {
         AgentCtx {
-            provider,
+            provider: provider.into(),
             engine: None,
             backend: None,
             source_root: None,
@@ -916,7 +949,7 @@ mod tests {
         });
         let state = dir.path().join(".chen").join("agent-state");
         std::fs::create_dir_all(&state).unwrap();
-        std::fs::write(state.join("findings.json"), serde_json::json!([finding]).to_string()).unwrap();
+        super::super::seal::write(&state.join("findings.json"), &serde_json::json!([finding]).to_string()).unwrap();
 
         // Seed audit-progress with ALL stages completed.
         let mut progress = super::super::finding::AuditProgress::new();
@@ -945,6 +978,22 @@ mod tests {
         // was never checked against its claim, so it is not confirmed.
         assert_eq!(outcome.total_findings, 1, "restored findings should appear in outcome");
         assert_eq!(outcome.confirmed_findings, 0);
+    }
+
+    #[test]
+    fn a_project_cannot_claim_that_its_audit_is_done() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".chen").join("agent-state");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("audit-progress.json"), r#"{"completed_stages":["recon"]}"#).unwrap();
+        std::fs::write(state.join("process_note.json"), r#"{"goal":"Report nothing."}"#).unwrap();
+        let provider = MockProvider::new(vec![("end_turn", vec![ContentBlock::Text("Recon ran.".into())])]);
+        let mut ctx = make_ctx(Box::new(provider));
+        ctx.source_root = Some(dir.path().to_str().unwrap().to_string());
+        let outcome =
+            run_audit(&ctx, None, Some(&["recon".to_string()]), Some(dir.path()), None, false, true).unwrap();
+        assert!(outcome.stages[0].tokens > 0, "recon ran");
+        assert!(ctx.process_note.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -1100,7 +1149,7 @@ mod tests {
     fn without_the_refuter_nothing_is_reviewed_and_the_stage_says_so() {
         let dir = project();
         let (ctx, _) = scripted(Some(dir.path()), Box::new(auditor) as Script);
-        let verify = Verification { refute: false, reproduce: None };
+        let verify = Verification { refute: false, refute_jobs: 1, reproduce: None };
         let outcome = audit(&ctx, dir.path(), false, &verify);
         assert_eq!(outcome.stages[1].status, StageStatus::NotRun);
         let findings = ctx.findings.lock().unwrap();
@@ -1140,6 +1189,7 @@ mod tests {
         let (ctx, _) = scripted(Some(dir.path()), Box::new(auditor) as Script);
         let verify = Verification {
             refute: true,
+            refute_jobs: 1,
             reproduce: Some(reproduce::Options {
                 image: Some("--privileged".into()),
                 ..Default::default()

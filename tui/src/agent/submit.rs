@@ -78,6 +78,7 @@ pub fn report_finding(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
         reproduction: None,
         rating: None,
         group: None,
+        scope: Default::default(),
     };
     finding.settle(env.source_root);
     let reason = finding.proof.reason.clone();
@@ -304,7 +305,7 @@ fn sink_matches_nothing(engine: &Arc<Mutex<Engine>>, expr: &str) -> bool {
 }
 
 /// The paths of a `flows` reply that started at offset 0, and whether they are all there are.
-fn read_flows(data: &Value) -> Result<(CachedPaths, bool), String> {
+pub(super) fn read_flows(data: &Value) -> Result<(CachedPaths, bool), String> {
     let flows = data
         .get("flows")
         .and_then(Value::as_array)

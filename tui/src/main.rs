@@ -198,6 +198,11 @@ enum CliCommand {
         /// Analysis objective (free text). Defaults to a full security audit.
         #[arg(long)]
         objective: Option<String>,
+        /// Audit only what changed since this revision, such as origin/main: everything between the
+        /// merge base and the files on disk. One role reviews the change instead of the full
+        /// pipeline, and findings that do not touch a changed function are set aside.
+        #[arg(long, value_name = "REVISION")]
+        since: Option<String>,
         /// Override the default pipeline with a comma-separated list of role names.
         /// Reporter must be last. Example: --pipeline recon,sink-hunter,reporter
         #[arg(long, value_delimiter = ',')]
@@ -274,6 +279,11 @@ enum CliCommand {
         /// rules of a threat model still apply.
         #[arg(long, default_value_t = false)]
         no_refute: bool,
+        /// How many findings the refuter reviews at the same time. Use 1 when the provider limits
+        /// parallel requests.
+        #[arg(long, value_name = "N", default_value_t = 4,
+              value_parser = clap::value_parser!(u64).range(1..=16))]
+        refute_jobs: u64,
         /// Let the model write tests for the findings and run them in a container without a
         /// network. Needs docker or podman.
         #[arg(long, default_value_t = false)]
@@ -286,6 +296,66 @@ enum CliCommand {
         #[arg(long, requires = "reproduce", default_value_t = 120,
               value_parser = clap::value_parser!(u64).range(1..=3600))]
         reproduce_timeout: u64,
+    },
+    /// Write patches for one finding of a saved report, each checked on a copy of the project.
+    ///
+    /// One agent writes the fixes, code checks them with a new analysis, and a second agent tries to
+    /// reject them. The result is patch files; nothing in the project is changed.
+    Patch {
+        /// The id of the finding, its beginning, or its fingerprint.
+        finding: String,
+        /// Project directory (default: cwd).
+        path: Option<PathBuf>,
+        /// The report.json with the finding (default: the one in the reports directory).
+        #[arg(long)]
+        report: Option<PathBuf>,
+        /// How many different fixes to ask for.
+        #[arg(long, value_name = "N", default_value_t = 3, value_parser = clap::value_parser!(u64).range(1..=3))]
+        max_patches: u64,
+        /// A command that runs the project's tests, such as "npm test". It runs with a shell, in copies
+        /// of the project, and it runs the project's own code. Without it no code of the project runs.
+        #[arg(long, value_name = "COMMAND")]
+        test_command: Option<String>,
+        /// Seconds the test command may run.
+        #[arg(long, requires = "test_command", default_value_t = 600,
+              value_parser = clap::value_parser!(u64).range(1..=7200))]
+        test_timeout: u64,
+        /// Directory for the patches and, without --report, of the report.
+        #[arg(long)]
+        reports_dir: Option<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+        /// The most weighted tokens the run may use.
+        #[arg(long, default_value_t = 400_000)]
+        token_budget: u64,
+        /// LLM provider to use (anthropic or openai).
+        #[arg(long)]
+        provider: Option<String>,
+        /// LLM model name.
+        #[arg(long)]
+        model: Option<String>,
+        /// API key for the LLM provider.
+        #[arg(long)]
+        api_key: Option<String>,
+        /// Custom API base URL.
+        #[arg(long)]
+        base_url: Option<String>,
+        /// Reasoning effort: low, medium, high, xhigh or max.
+        #[arg(long)]
+        effort: Option<String>,
+        /// Model of one role (patcher or patch-reviewer), as role=model. May be repeated.
+        #[arg(long, value_name = "ROLE=MODEL", value_parser = role_model)]
+        role_model: Vec<(String, String)>,
+        /// Effort of one role, as role=effort. May be repeated.
+        #[arg(long, value_name = "ROLE=EFFORT", value_parser = role_effort)]
+        role_effort: Vec<(String, String)>,
+        /// Omit the thinking block from the LLM request body.
+        #[arg(long, default_value_t = false)]
+        no_thinking: bool,
+        /// Print patches.json on stdout.
+        #[arg(long, default_value_t = false)]
+        json: bool,
     },
     /// Serve the analysis tools to another agent over the Model Context Protocol on stdio.
     ///
@@ -2266,9 +2336,10 @@ fn open_without_atom(
     language: &str,
     source_dir: &Path,
     reports_dir: Option<&Path>,
+    written: Option<std::time::SystemTime>,
 ) -> Result<AuditTarget, Box<dyn std::error::Error>> {
     let reports_dir = reports_dir.map_or_else(|| default_reports_dir(source_dir), Path::to_path_buf);
-    let backend = analysis::load_or_run(language, source_dir, &reports_dir)?;
+    let backend = analysis::load_or_run_after(language, source_dir, &reports_dir, written)?;
     let bom_store = load_or_generate_bom(source_dir, &reports_dir, language);
     let source_root = project_root(source_dir).to_string_lossy().to_string();
     eprintln!("[audit] Language: {language}, analyzed with {}", backend.backend_name());
@@ -2302,18 +2373,19 @@ fn open_saved_bom(
 }
 
 /// Collect the BOM evidence of an audit: what was given, else the BOMs of an earlier run, else new
-/// ones, and the rules of cdx-audit on them.
+/// ones when `make` is set, and the rules of cdx-audit on them.
 fn gather_evidence(
     source_root: Option<&str>,
     reports_dir: &Path,
     given: &[PathBuf],
+    make: bool,
 ) -> Result<evidence::Evidence, Box<dyn std::error::Error>> {
     if let Some(missing) = given.iter().find(|p| !p.exists()) {
         return Err(format!("--evidence {}: no such file or directory", missing.display()).into());
     }
     std::fs::create_dir_all(reports_dir)?;
     let project = source_root.map(Path::new).filter(|p| p.is_dir());
-    if let (Some(project), true) = (project, given.is_empty()) {
+    if let (Some(project), true) = (project, make && given.is_empty()) {
         let language = bom::detect_language(project).unwrap_or_default();
         load_or_generate_bom(project, reports_dir, &language);
         let ai = reports_dir.join(evidence::produce::AI_BOM);
@@ -2355,8 +2427,31 @@ fn open_atom(
     engine_cmd: Option<&str>,
     reports_dir: Option<&Path>,
     debug: bool,
+    written: Option<std::time::SystemTime>,
 ) -> Result<AuditTarget, Box<dyn std::error::Error>> {
-    let atom_path = resolve_or_generate_atom(path, &source.map(|s| s.to_string()), true)?;
+    let found = resolve_or_generate_atom(path, &source.map(|s| s.to_string()), true);
+    let mut source = source;
+    let root: PathBuf;
+    let atom_path = match found {
+        Ok(atom) if !analysis::is_older(&atom, written) => atom,
+        Err(e) if written.is_none() => return Err(e),
+        // The project's own atom, when there is one, is left as it is.
+        found => {
+            root = source.map_or_else(|| project_root(path).to_path_buf(), PathBuf::from);
+            let reports = reports_dir.map_or_else(|| default_reports_dir(path), Path::to_path_buf);
+            let own = reports.join(bom::atom_gen::ATOM_FILENAME);
+            if analysis::is_older(&own, written) || !own.is_file() {
+                if let Ok(atom) = found {
+                    eprintln!("[audit] {} is older than the change.", atom.display());
+                }
+                eprintln!("[audit] Making an atom of the changed code...");
+                let language = bom::atom_gen::detect_language(&root).unwrap_or("all");
+                bom::generate_atom(&root, &own, language)?;
+            }
+            source = root.to_str();
+            own
+        }
+    };
     let atom_str = atom_path.to_string_lossy().to_string();
 
     let command = Engine::resolve_command(engine_cmd).ok_or(
@@ -2404,6 +2499,7 @@ fn run_audit_subcommand(
     source: Option<&str>,
     engine_cmd: Option<&str>,
     objective: Option<&str>,
+    since: Option<&str>,
     pipeline: Option<&Vec<String>>,
     reports_dir: Option<&Path>,
     turn_budget: Option<u64>,
@@ -2448,21 +2544,45 @@ fn run_audit_subcommand(
     let provider = agent::create_provider(&config).map_err(|e| format!("provider: {e}"))?;
 
     let source_dir = source.map_or_else(|| path.clone(), PathBuf::from);
+    let change = since.map(|rev| agent::change::Change::since(project_root(&source_dir), rev)).transpose()?;
+    if let Some(change) = &change {
+        eprintln!("[audit] {} file(s) changed since {}.", change.info.files.len(), change.info.base);
+    }
+    // An analysis from before the change describes other code.
+    let written = change.as_ref().and_then(|c| c.written);
     let AuditTarget { engine, backend, source_root, system_prompt, reports_dir } =
         if path.extension().is_some_and(|e| e == "json") && evidence::is_bom(path) {
             open_saved_bom(path, source, reports_dir)?
         } else {
             match analysis::language_without_atom(path, &source_dir) {
-                Some(language) => open_without_atom(&language, &source_dir, reports_dir)?,
-                None => open_atom(path, source, engine_cmd, reports_dir, debug)?,
+                Some(language) => open_without_atom(&language, &source_dir, reports_dir, written)?,
+                None => open_atom(path, source, engine_cmd, reports_dir, debug, written)?,
             }
         };
+    // An atom in a subdirectory makes that the source root, and files are named relative to it.
+    let change = match (change, since, &source_root) {
+        (Some(_), Some(rev), Some(root)) if Path::new(root) != project_root(&source_dir) => {
+            Some(agent::change::Change::since(Path::new(root), rev)?)
+        }
+        (change, ..) => change,
+    };
     let mut given = evidence.to_vec();
     if path.is_file() && engine.is_none() && backend.is_none() {
         given.push(path.to_path_buf());
     }
+    let mut evidence = gather_evidence(source_root.as_deref(), &reports_dir, &given, change.is_none())?;
+    let atom = engine.as_ref().and_then(|e| e.lock().unwrap().atom.clone());
+    if let (Some(atom), Some(root)) = (atom, &source_root)
+        && evidence.leads(evidence::Kind::Package).next().is_some()
+    {
+        match bom::uses::load(&atom, Path::new(root), &reports_dir) {
+            Ok(uses) => evidence.add_uses(&uses),
+            Err(e) => eprintln!("[audit] The uses of packages are not listed: {e}"),
+        }
+    }
     let run = agent::record::RunRecord {
-        evidence: Some(Arc::new(gather_evidence(source_root.as_deref(), &reports_dir, &given)?)),
+        evidence: Some(Arc::new(evidence)),
+        change: change.map(Arc::new),
         ..Default::default()
     };
 
@@ -2535,6 +2655,97 @@ fn run_audit_subcommand(
     }
 }
 
+/// `chennai patch`: write and check fixes for one finding.
+#[allow(clippy::too_many_arguments)]
+fn write_patches(
+    id: &str,
+    path: &Path,
+    report: Option<&Path>,
+    reports_dir: Option<&Path>,
+    engine_cmd: Option<&str>,
+    config: &Config,
+    token_budget: u64,
+    options: &agent::patch::Options,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let path = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
+    if !path.is_dir() {
+        return Err("chennai patch needs a project directory with source code".into());
+    }
+    let reports_dir = reports_dir.map_or_else(|| default_reports_dir(&path), Path::to_path_buf);
+    let report = report.map_or_else(|| reports_dir.join("report.json"), Path::to_path_buf);
+    let (report, _) = Report::read(&report)?;
+    let finding = agent::patch::find(&report.findings, id)?;
+    if !config.enabled {
+        return Err("AI agent is not enabled. Set ANTHROPIC_API_KEY or OPENAI_API_KEY to enable.".into());
+    }
+    // The copies hold no atom, so the language alone decides.
+    let language = bom::detect_language(&path).filter(|l| analysis::Analyzer::for_language(l).is_some());
+    let command = match &language {
+        Some(_) => None,
+        None => Some(Engine::resolve_command(engine_cmd).ok_or(
+            "engine binary not found; build it with `sbt stage` in engine/, or set CHENNAI_ENGINE",
+        )?),
+    };
+    let analyze = |root: &Path, reports: &Path| -> Result<agent::patch::Analysis, String> {
+        std::fs::create_dir_all(reports).map_err(|e| e.to_string())?;
+        if let Some(language) = &language {
+            let backend = Some(analysis::load_or_run(language, root, reports)?);
+            return Ok(agent::patch::Analysis { engine: None, backend });
+        }
+        let atom = reports.join(bom::atom_gen::ATOM_FILENAME);
+        bom::generate_atom(root, &atom, bom::atom_gen::detect_language(root).unwrap_or("all"))?;
+        let command = command.as_deref().ok_or("no engine")?;
+        let mut engine = Engine::spawn(command).map_err(|e| e.to_string())?;
+        let place = json!({ "path": atom.to_string_lossy(), "sourceRoot": root.to_string_lossy() });
+        engine.request::<OpenInfo>("open", place).map_err(|e| e.to_string())?;
+        Ok(agent::patch::with_engine(engine))
+    };
+
+    let mut ctx = AgentCtx {
+        provider: agent::create_provider(config).map_err(|e| format!("provider: {e}"))?,
+        engine: None,
+        backend: None,
+        source_root: None,
+        reports_dir: None,
+        system_prompt: String::new(),
+        max_tokens: 8192,
+        no_thinking: config.no_thinking,
+        effort: config.effort.clone(),
+        allowed_tools: None,
+        orchestrate: false,
+        cancel: Arc::new(AtomicBool::new(false)),
+        debug_logger: None,
+        findings: Default::default(),
+        token_ledger: Default::default(),
+        process_note: Default::default(),
+        run_profile: Arc::new(Mutex::new(RunProfile::new())),
+        run: Default::default(),
+        max_subagents: config.max_subagents,
+        turn_budget: config.turn_budget,
+        token_budget,
+    };
+    stop_on_signal(&ctx.cancel);
+    eprintln!("[patch] {}: {}", finding.id, agent::markdown::inline(&finding.title));
+    let out = agent::patch::directory(&reports_dir, finding);
+    let outcome = agent::patch::run(&mut ctx, finding, &path, &out, options, &analyze)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&outcome)?);
+    }
+    let used = ctx.token_ledger.lock().unwrap().snapshot();
+    eprintln!(
+        "[patch] {} of {} patch(es) can be used, {} tokens. See {}.",
+        outcome.usable(),
+        outcome.patches.len(),
+        agent::budget::weighted_tokens(&used),
+        out.join("patches.md").display()
+    );
+    if outcome.usable() == 0 {
+        return Err("no patch passed the checks and the review".into());
+    }
+    Ok(())
+}
+
 /// `chennai threat-model init`: open the project as an audit would, without a model, and write a
 /// draft from what the analyzer reports.
 fn init_threat_model(
@@ -2559,8 +2770,8 @@ fn init_threat_model(
         .or_else(|| bom::detect_language(&source_dir))
         .unwrap_or_else(|| "unknown".into());
     let target = match &without_atom {
-        Some(language) => open_without_atom(language, &source_dir, None),
-        None => open_atom(&path, source, engine_cmd, None, false),
+        Some(language) => open_without_atom(language, &source_dir, None, None),
+        None => open_atom(&path, source, engine_cmd, None, false, None),
     };
     let facts = match &target {
         Ok(target) => agent::threat_model::DraftFacts::gather(
@@ -2620,6 +2831,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             source,
             engine,
             objective,
+            since,
             pipeline,
             reports_dir,
             turn_budget,
@@ -2642,6 +2854,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             export,
             min_severity,
             no_refute,
+            refute_jobs,
             reproduce,
             reproduce_image,
             reproduce_timeout,
@@ -2650,6 +2863,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             source.as_deref(),
             engine.as_deref(),
             objective.as_deref(),
+            since.as_deref(),
             pipeline.as_ref(),
             reports_dir.as_deref(),
             *turn_budget,
@@ -2672,12 +2886,50 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             export,
             &agent::audit::Verification {
                 refute: !no_refute,
+                refute_jobs: *refute_jobs as usize,
                 reproduce: reproduce.then(|| agent::reproduce::Options {
                     image: reproduce_image.clone(),
                     timeout: std::time::Duration::from_secs(*reproduce_timeout),
                 }),
             },
         ),
+        CliCommand::Patch {
+            finding,
+            path,
+            report,
+            max_patches,
+            test_command,
+            test_timeout,
+            reports_dir,
+            engine,
+            token_budget,
+            provider,
+            model,
+            api_key,
+            base_url,
+            effort,
+            role_model,
+            role_effort,
+            no_thinking,
+            json,
+        } => {
+            let mut config = Config::load_with_base_url(
+                provider.as_deref(), model.as_deref(), api_key.as_deref(), base_url.as_deref(),
+                *no_thinking, effort.as_deref(), false, None, None, Some(*token_budget),
+            );
+            config.role_models = role_model.iter().cloned().collect();
+            config.role_efforts = role_effort.iter().cloned().collect();
+            let path = path.clone().map_or_else(std::env::current_dir, Ok)?;
+            let options = agent::patch::Options {
+                max: *max_patches as usize,
+                test: test_command.clone(),
+                test_timeout: std::time::Duration::from_secs(*test_timeout),
+            };
+            write_patches(
+                finding, &path, report.as_deref(), reports_dir.as_deref(), engine.as_deref(), &config,
+                *token_budget, &options, *json,
+            )
+        }
         CliCommand::Mcp { allow_dir, allow_analysis, allow_eval, engine } => {
             let dirs = if allow_dir.is_empty() { vec![PathBuf::from(".")] } else { allow_dir.clone() };
             let allowed: Result<Vec<PathBuf>, String> = dirs

@@ -1,0 +1,8 @@
+# path-traversal-dotnet with a check that the resolved path is inside the base directory.
+
+name = "path-traversal-dotnet-fixed"
+lang = "csharp"
+build = "mv src/Reports.csproj ."
+source = "vendored"
+fixed_of = "path-traversal-dotnet"
+description = "Repaired copy. Expected: 0 findings."

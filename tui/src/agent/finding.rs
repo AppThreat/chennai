@@ -12,7 +12,7 @@
 
 use super::cwe::cwe_family;
 use super::fingerprint::{fingerprint, relative_file};
-use super::record::{Rating, Reproduction, ReproductionState, Review, StageStatus, Verdict};
+use super::record::{Rating, Reproduction, ReproductionState, Review, Scope, StageStatus, Verdict};
 use super::proof::{FlowPath, Proof, ProofKind, ProofState};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -86,6 +86,9 @@ pub struct Finding {
     /// The id of the group of findings with the same root cause.
     #[serde(default)]
     pub group: Option<String>,
+    /// Only findings of the project itself are asserted.
+    #[serde(default)]
+    pub scope: Scope,
 }
 
 /// Another place of a merged finding, with the state of its own proof.
@@ -144,6 +147,15 @@ impl Finding {
         self.id = format!("F-{}", &self.fingerprint["v1:".len()..][..16]);
         self.source.file = relative_file(source_root, &self.source.file);
         self.sink.file = relative_file(source_root, &self.sink.file);
+        let vendored = |file: &str| super::scope::is_dependency(source_root, file);
+        if vendored(&self.sink.file) && vendored(&self.source.file) {
+            self.set_scope(Scope::Dependency);
+        }
+    }
+
+    pub fn set_scope(&mut self, scope: Scope) {
+        self.scope = scope;
+        self.cap_confidence();
     }
 
     fn cap_confidence(&mut self) {
@@ -159,7 +171,8 @@ impl Finding {
         if self.refuted() {
             self.confidence = Confidence::Low;
         }
-        self.asserted = !self.refuted() && asserted(self.proof.state, &self.confidence);
+        self.asserted =
+            self.scope == Scope::Project && !self.refuted() && asserted(self.proof.state, &self.confidence);
     }
 
     /// Read a persisted finding. One written by chennai 1.x was never checked against its claim,
@@ -178,6 +191,10 @@ impl Finding {
             *proof = serde_json::to_value(unchecked).ok()?;
         }
         let mut finding: Finding = serde_json::from_value(record).ok()?;
+        if finding.scope == Scope::OutsideChange {
+            // Which findings a change touches is decided in every run.
+            finding.scope = Scope::Project;
+        }
         if finding.fingerprint.is_empty() {
             finding.settle(source_root);
         } else {
@@ -346,7 +363,7 @@ impl FindingSet {
 
     /// Return the number of findings with `Confirmed` confidence.
     pub fn confirmed_count(&self) -> usize {
-        self.findings.iter().filter(|f| f.confidence == Confidence::Confirmed).count()
+        self.findings.iter().filter(|f| f.asserted && f.confidence == Confidence::Confirmed).count()
     }
 
     /// The findings reports leave out, counted by proof state, such as `2 refuted, 1 mismatch`.
@@ -385,8 +402,8 @@ impl FindingSet {
     }
 
     /// Load a FindingSet from `<source_root>/.chen/agent-state/findings.json`.
-    /// The proof cache starts empty. Returns an empty set when the file is missing or
-    /// unparseable.
+    /// The proof cache starts empty. Returns an empty set when the file is missing,
+    /// unparseable or not written by chennai.
     pub fn load(source_root: Option<&str>) -> Self {
         let mut set = Self::new();
         let Some(root) = source_root else {
@@ -396,8 +413,7 @@ impl FindingSet {
             .join(".chen")
             .join("agent-state")
             .join("findings.json");
-        let records: Vec<serde_json::Value> = std::fs::read_to_string(path)
-            .ok()
+        let records: Vec<serde_json::Value> = super::seal::read(&path)
             .and_then(|content| serde_json::from_str(&content).ok())
             .unwrap_or_default();
         for finding in records.into_iter().filter_map(|r| Finding::from_record(r, source_root)) {
@@ -689,7 +705,7 @@ impl RunProfile {
         std::fs::create_dir_all(&dir).map_err(|e| format!("create agent-state dir: {e}"))?;
         let json = serde_json::to_string_pretty(&self.to_json())
             .map_err(|e| format!("serialize profile: {e}"))?;
-        std::fs::write(dir.join("profile.json"), json)
+        super::seal::write(&dir.join("profile.json"), &json)
             .map_err(|e| format!("write profile: {e}"))?;
         Ok(())
     }
@@ -751,12 +767,13 @@ impl AuditProgress {
         std::fs::create_dir_all(&dir).map_err(|e| format!("create agent-state dir: {e}"))?;
         let path = dir.join("audit-progress.json");
         let json = serde_json::to_string_pretty(self).map_err(|e| format!("serialize audit progress: {e}"))?;
-        std::fs::write(&path, json).map_err(|e| format!("write audit progress: {e}"))?;
+        super::seal::write(&path, &json).map_err(|e| format!("write audit progress: {e}"))?;
         Ok(())
     }
 
     /// Load from `<source_root>/.chen/agent-state/audit-progress.json`.
-    /// Returns an empty record when the file is missing or unparseable.
+    /// Returns an empty record when the file is missing, unparseable or not written
+    /// by chennai.
     pub fn load(source_root: Option<&str>) -> Self {
         let path = match source_root {
             Some(s) => std::path::Path::new(s)
@@ -765,11 +782,7 @@ impl AuditProgress {
                 .join("audit-progress.json"),
             None => return Self::default(),
         };
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => return Self::default(),
-        };
-        serde_json::from_str(&content).unwrap_or_default()
+        super::seal::read(&path).and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default()
     }
 }
 
@@ -848,6 +861,7 @@ mod tests {
             reproduction: None,
             rating: None,
             group: None,
+            scope: Default::default(),
         };
         f.settle(None);
         f
@@ -1357,7 +1371,7 @@ mod tests {
             })
         };
         let records = serde_json::json!([old("verified", "b.py", "Confirmed", true), old("failed", "c.py", "Low", false)]);
-        std::fs::write(state.join("findings.json"), records.to_string()).unwrap();
+        crate::agent::seal::write(&state.join("findings.json"), &records.to_string()).unwrap();
 
         let loaded = FindingSet::load(dir.path().to_str());
         let summary: Vec<_> = loaded

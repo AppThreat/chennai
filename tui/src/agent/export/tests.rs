@@ -50,6 +50,7 @@ pub fn finding(title: &str, file: &str, line: u32, state: ProofState) -> Finding
         reproduction: None,
         rating: None,
         group: None,
+        scope: Default::default(),
     };
     finding.settle(None);
     finding
@@ -490,4 +491,20 @@ fn advisories_are_drafts_of_confirmed_findings_only() {
         assert!(draft.starts_with("# DRAFT advisory: "), "{draft}");
         assert!(draft.contains("A person must review and send this."), "{draft}");
     }
+}
+
+#[test]
+fn a_finding_inside_a_dependency_has_its_own_section_and_is_not_asserted() {
+    let mut inside = finding("Prototype pollution", "node_modules/merge/index.js", 5, ProofState::Proven);
+    inside.source.file = "node_modules/merge/index.js".into();
+    inside.settle(None);
+    let mut through = finding("Injection through a package", "node_modules/db/run.js", 9, ProofState::Proven);
+    through.source.file = "src/app.js".into();
+    through.settle(None);
+    assert!(!inside.asserted && through.asserted);
+    let report = report(vec![inside, through], true);
+    let short = crate::agent::markdown::short(&report, &View::default());
+    let (findings, dependencies) = short.split_once("## In dependencies").unwrap();
+    assert!(findings.contains("Injection through a package") && !findings.contains("Prototype pollution"));
+    assert!(dependencies.contains("Prototype pollution") && short.contains("1 in dependencies"), "{short}");
 }

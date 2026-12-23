@@ -213,14 +213,21 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
             .map_err(|e| format!("failed to create output dir {}: {e}", parent.display()))?;
     }
 
-    let status = std::process::Command::new(&atom_bin)
+    let mut command = std::process::Command::new(&atom_bin);
+    // The SBOM tells atom which package a JavaScript or Python module comes from.
+    let reports = source_dir.join(".chen").join("chennai-reports");
+    if let Some(bom) = super::uses::sbom(source_dir).or_else(|| super::uses::sbom(&reports)) {
+        command.arg("--bom-file").arg(bom);
+    }
+    let status = command
         .arg("--with-data-deps")
         .arg("--language")
         .arg(language)
         .arg("--output")
         .arg(output_path.to_str().unwrap_or("app.atom"))
         .arg(source_dir.to_str().unwrap_or("."))
-        .stdout(std::process::Stdio::inherit())
+        // Stdout belongs to the JSON document of a run.
+        .stdout(std::io::stderr())
         .stderr(std::process::Stdio::inherit())
         .status()
         .map_err(|e| format!("failed to execute atom CLI: {e}"))?;
