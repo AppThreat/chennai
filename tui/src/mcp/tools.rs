@@ -283,7 +283,7 @@ fn package_uses(project: &Project, input: &Value) -> Result<String, String> {
     let reports = project.ctx.reports_dir.as_deref().unwrap_or(Path::new("."));
     if !project.analysis && crate::bom::uses::saved(&atom, reports).is_none() {
         return Err("the uses of packages were not listed for this atom yet, and this server may not start \
-                    analyzers. The person who starts it can add --allow-analysis"
+                    analyzers. The person who starts it can run `chennai analyze <project>` or add --allow-analysis"
             .into());
     }
     dispatch(project, "atom_package_uses", input.clone())

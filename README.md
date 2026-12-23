@@ -134,7 +134,7 @@ This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.1
 
 ### `analyze`
 
-Makes the analysis of a project without a model: the atom or the report of its analyzer, the SBOM, and what the BOM rules say about it. An analysis that exists is kept.
+Makes the analysis of a project without a model: the atom or the report of its analyzer, the SBOM, what the BOM rules say about it and, with an atom, where the project uses its packages. An analysis that exists is kept.
 
 ```bash
 chennai analyze ./app
