@@ -340,7 +340,8 @@ envelope* are deterministic; the LLM's per-stage text is not.
 The audit enforces its token budget, 2,000,000 by default, in which input read from the cache counts
 a tenth. Every stage keeps a share that earlier stages cannot use, and a stage at its limit gets one
 last turn to record its results. A stage that was cut off, refused by the model or failed is named in
-the report, and the run counts as incomplete.
+the report, and the run counts as incomplete. When every stage failed or was refused, the command
+exits with status 1.
 
 - `--pipeline recon,sink-hunter,reporter` overrides the default sequence (names must be discovered
   roles; `reporter` should stay last or you get a warning).
@@ -479,7 +480,7 @@ to decide which findings to act on.
 | `--reports-dir PATH`   | .chen/chennai-reports | Directory for markdown reports and BOM files                        |
 | `--system-prompt PATH` | --                    | Path to a custom system prompt file (overrides the built-in prompt) |
 | `--no-thinking`        | false                 | Omit thinking blocks from the LLM request                           |
-| `--effort STR`         | medium                | Reasoning effort (low, medium, high, xhigh, max)                    |
+| `--effort STR`         | medium                | Reasoning effort (low, medium, high, xhigh, max; not every model accepts each) |
 | `--resume`             | false                 | Resume interrupted audit: skip completed stages, restore findings     |
 | `--include-low-value`  | false                 | Include findings that are not asserted in report.md                 |
 | `--export LIST`        | --                    | Also write `sarif`, `vdr` or `advisory` files                       |

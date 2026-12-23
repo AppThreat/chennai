@@ -87,6 +87,17 @@ pub struct AuditOutcome {
     pub confirmed_findings: usize,
 }
 
+impl AuditOutcome {
+    /// Whether no stage of the pipeline did any work, for example because the provider rejected
+    /// every request. The verification stages do not count: they complete when there is nothing to
+    /// check.
+    pub fn assessed_nothing(&self) -> bool {
+        !self.stages.iter().filter(|s| self.pipeline.contains(&s.role)).any(|s| {
+            matches!(s.status, StageStatus::Completed | StageStatus::Truncated)
+        })
+    }
+}
+
 /// Run the deterministic audit pipeline (strict mode): a pipeline containing an
 /// invalid or undiscovered role name is rejected up front with an error.
 #[cfg(test)]

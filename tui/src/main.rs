@@ -2381,6 +2381,9 @@ fn run_audit_subcommand(
                 println!("{output}");
             }
             eprintln!("[audit] Done. {} findings ({} confirmed).", outcome.total_findings, outcome.confirmed_findings);
+            if outcome.assessed_nothing() {
+                return Err("every stage of the audit failed or was refused, so nothing was assessed".into());
+            }
             Ok(())
         }
         Err(e) => {

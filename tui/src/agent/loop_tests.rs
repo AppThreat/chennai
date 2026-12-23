@@ -505,3 +505,22 @@ fn a_built_in_stage_can_still_answer_at_its_limit() {
     assert!(bodies[2].to_string().contains("Record your results now with review_finding,"));
     assert!(!bodies[2].to_string().contains("the finder's opinion"));
 }
+
+#[test]
+fn an_audit_whose_stages_all_fail_assessed_nothing() {
+    let run = |fail_from: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = Recorder::new(move |number, _| {
+            if number >= fail_from {
+                return Err(ProviderError::Stream("no balance".into()));
+            }
+            Ok(("end_turn", vec![ContentBlock::Text("Done.".into())]))
+        });
+        let ctx = context(provider, Default::default(), dir.path());
+        audit::run_audit(&ctx, None, None, None, None, false, false).unwrap()
+    };
+    let failed = run(0);
+    assert_eq!(failed.stages.last().unwrap().status, StageStatus::Completed);
+    assert!(failed.assessed_nothing());
+    assert!(!run(1).assessed_nothing());
+}
