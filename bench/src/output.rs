@@ -57,9 +57,9 @@ pub struct Finding {
     /// Whether chennai reports the finding. Only asserted findings are judged.
     pub asserted: bool,
     pub proof: ProofState,
-    /// `sink` followed by `other_sinks`, the places of the findings that chennai merged into this
-    /// one. No place is listed twice.
-    pub sinks: Vec<Location>,
+    /// `sink` followed by those `other_sinks` that chennai still claims, which are the places of
+    /// the findings it merged into this one. No place is listed twice.
+    pub sinks: Vec<Place>,
 }
 
 /// Token counts as chennai records them: the three do not overlap for Anthropic, and an
@@ -86,10 +86,19 @@ pub struct Location {
     pub line: Option<u32>,
 }
 
-fn sinks(sink: Location, others: Vec<Location>) -> Vec<Location> {
+/// A sink of a finding, with the state of the proof for that sink.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Place {
+    #[serde(flatten)]
+    pub location: Location,
+    pub state: ProofState,
+}
+
+fn sinks(sink: Place, others: Vec<Place>) -> Vec<Place> {
     let mut all = vec![sink];
     for other in others {
-        if !all.contains(&other) {
+        let claimed = !matches!(other.state, ProofState::Refuted | ProofState::Mismatch);
+        if claimed && all.iter().all(|p| p.location != other.location) {
             all.push(other);
         }
     }
@@ -135,7 +144,7 @@ struct V2Finding {
     proof: V2Proof,
     sink: Location,
     #[serde(default)]
-    other_sinks: Vec<Location>,
+    other_sinks: Vec<Place>,
 }
 
 #[derive(Deserialize)]
@@ -179,24 +188,27 @@ pub fn parse(json: &Value) -> Result<Output, String> {
                 confidence: f.confidence,
                 asserted: f.asserted,
                 proof: f.proof.state,
-                sinks: sinks(f.sink, f.other_sinks),
+                sinks: sinks(Place { location: f.sink, state: f.proof.state }, f.other_sinks),
             });
             Ok(output(Some(doc.tool.version), findings.collect(), doc.profile))
         }
         Some("chennai.audit.v1") => {
             let doc = V1::deserialize(json).map_err(malformed)?;
-            let findings = doc.findings.findings.into_iter().map(|f| Finding {
-                fingerprint: String::new(),
-                cwe: f.cwe,
-                severity: f.severity,
-                confidence: f.confidence,
-                asserted: f.reachable && f.confidence != Confidence::Low,
-                proof: if f.reachable {
+            let findings = doc.findings.findings.into_iter().map(|f| {
+                let state = if f.reachable {
                     ProofState::Proven
                 } else {
                     ProofState::Unrecorded
-                },
-                sinks: vec![f.sink],
+                };
+                Finding {
+                    fingerprint: String::new(),
+                    cwe: f.cwe,
+                    severity: f.severity,
+                    confidence: f.confidence,
+                    asserted: f.reachable && f.confidence != Confidence::Low,
+                    proof: state,
+                    sinks: vec![Place { location: f.sink, state }],
+                }
             });
             Ok(output(None, findings.collect(), doc.profile))
         }
@@ -257,21 +269,27 @@ mod tests {
         let f = &out.findings[0];
         assert!(f.asserted);
         assert_eq!(f.proof, ProofState::NotAssessed);
-        assert_eq!(f.sinks, [at("a.java", 2)]);
+        assert_eq!(f.sinks, [at("a.java", 2, ProofState::NotAssessed)]);
     }
 
-    fn at(file: &str, line: u32) -> Location {
-        Location { file: file.into(), line: Some(line) }
+    fn at(file: &str, line: u32, state: ProofState) -> Place {
+        Place { location: Location { file: file.into(), line: Some(line) }, state }
     }
 
     #[test]
-    fn other_sinks_follow_the_sink_without_repeats() {
+    fn other_sinks_that_are_still_claimed_follow_the_sink() {
         let mut finding = v2_finding(true, "proven");
-        let location = |line| json!({"file": "a.java", "line": line, "tag": null});
-        finding["other_sinks"] = json!([location(9), location(2), location(9)]);
+        let place = |line, state| json!({"file": "a.java", "line": line, "tag": null, "state": state});
+        finding["other_sinks"] = json!([
+            place(9, "not_assessed"), place(2, "proven"), place(9, "not_assessed"),
+            place(12, "refuted"), place(15, "mismatch"),
+        ]);
         let doc = json!({"schema": "chennai.audit.v2", "tool": {"version": "2"},
                          "findings": [finding]});
-        assert_eq!(parse(&doc).unwrap().findings[0].sinks, [at("a.java", 2), at("a.java", 9)]);
+        assert_eq!(
+            parse(&doc).unwrap().findings[0].sinks,
+            [at("a.java", 2, ProofState::Proven), at("a.java", 9, ProofState::NotAssessed)]
+        );
 
         let mut bad = v2_finding(true, "proven");
         bad["other_sinks"] = json!([9]);

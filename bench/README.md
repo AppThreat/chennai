@@ -162,7 +162,8 @@ proof state.
 3. A matched finding is a true positive. A finding stands for its `sink` and its `other_sinks`, the
    places chennai merged into it, so it can be matched with several entries, one per place. Each of
    those entries counts towards recall and the finding counts once in precision. Its severity is
-   compared with the most severe of them, and its proof state applies to all its places.
+   compared with the most severe of them. Each place has its own proof state, and a merged place that
+   was refuted or mismatched is not claimed.
 4. A further asserted finding with the family, file and line of a matched entry is a **duplicate**.
    It is reported on its own and is not part of precision.
 5. In a `fixed_of` case, an asserted finding in a CWE family of the vulnerable case's ground truth is

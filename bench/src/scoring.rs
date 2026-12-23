@@ -3,7 +3,7 @@
 //! Only asserted findings are judged; the others are counted by proof state. An asserted finding
 //! can match a ground-truth entry when the CWE family is the same, the sink files end in the same
 //! path components, the sink line is within the entry's window and, if the entry requires it, the
-//! proof state is `proven`.
+//! proof state of that sink is `proven`.
 //!
 //! [`assign`] pairs entries with sink places one to one. A finding with `other_sinks` stands for
 //! several places and may so be paired with several entries: each counts towards recall, and the
@@ -14,7 +14,7 @@
 use crate::corpus::{CorpusCase, GroundTruth, Severity};
 use crate::cwe::cwe_family;
 use crate::matching::assign;
-use crate::output::{Confidence, Finding, Location, ProofState};
+use crate::output::{Confidence, Finding, Place, ProofState};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -119,13 +119,13 @@ fn same_file(a: &str, b: &str) -> bool {
     !short.is_empty() && long.ends_with(short)
 }
 
-/// The line distance of one of the finding's sinks, when the finding is about the entry's weakness and place. Whether the proof
-/// is good enough for the entry is a separate question.
-fn distance(finding: &Finding, sink: &Location, gt: &GroundTruth) -> Option<u32> {
+/// The line distance of one of the finding's sinks, when the finding is about the entry's weakness
+/// and place. Whether the proof is good enough for the entry is a separate question.
+fn distance(finding: &Finding, sink: &Place, gt: &GroundTruth) -> Option<u32> {
     let family = cwe_family(finding.cwe.as_deref()?);
-    let distance = sink.line?.abs_diff(gt.sink_line);
+    let distance = sink.location.line?.abs_diff(gt.sink_line);
     (family == cwe_family(&gt.cwe)
-        && same_file(&sink.file, &gt.sink_file)
+        && same_file(&sink.location.file, &gt.sink_file)
         && distance <= gt.line_window)
         .then_some(distance)
 }
@@ -151,8 +151,8 @@ pub fn score(case: &CorpusCase, original: Option<&CorpusCase>, findings: &[Findi
     // A fixed order of both sides makes ties independent of how the inputs were listed.
     asserted.sort_by_cached_key(|f| {
         (
-            f.sinks[0].file.clone(),
-            f.sinks[0].line,
+            f.sinks[0].location.file.clone(),
+            f.sinks[0].location.line,
             f.fingerprint.clone(),
             f.severity,
         )
@@ -161,7 +161,7 @@ pub fn score(case: &CorpusCase, original: Option<&CorpusCase>, findings: &[Findi
     entries.sort_by(|a, b| a.id.cmp(&b.id));
 
     // One column per sink place of every finding.
-    let places: Vec<(usize, &Location)> = asserted
+    let places: Vec<(usize, &Place)> = asserted
         .iter()
         .enumerate()
         .flat_map(|(i, f)| f.sinks.iter().map(move |sink| (i, sink)))
@@ -173,7 +173,7 @@ pub fn score(case: &CorpusCase, original: Option<&CorpusCase>, findings: &[Findi
                 .iter()
                 .map(|&(i, sink)| {
                     distance(asserted[i], sink, gt).filter(|_| {
-                        !gt.must_be_reachable || asserted[i].proof == ProofState::Proven
+                        !gt.must_be_reachable || sink.state == ProofState::Proven
                     })
                 })
                 .collect()
@@ -234,6 +234,7 @@ pub fn score(case: &CorpusCase, original: Option<&CorpusCase>, findings: &[Findi
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::output::Location;
 
     pub fn gt(id: &str, cwe: &str, severity: Severity, line: u32) -> GroundTruth {
         GroundTruth {
@@ -273,8 +274,11 @@ pub mod tests {
         }
     }
 
-    fn at(line: u32) -> Location {
-        Location { file: "src/db/Query.java".into(), line: Some(line) }
+    fn at(line: u32) -> Place {
+        Place {
+            location: Location { file: "src/db/Query.java".into(), line: Some(line) },
+            state: ProofState::Proven,
+        }
     }
 
     use Severity::{Critical, High, Low, Medium};
@@ -354,6 +358,7 @@ pub mod tests {
     fn must_be_reachable_means_proven() {
         let unproven = Finding {
             proof: ProofState::NotAssessed,
+            sinks: vec![Place { state: ProofState::NotAssessed, ..at(50) }],
             confidence: Confidence::Plausible,
             ..finding("CWE-89", High, 50)
         };
@@ -484,6 +489,14 @@ pub mod tests {
     }
 
     #[test]
+    fn a_merged_sink_needs_its_own_proof() {
+        let mut f = merged(High, &[7, 50]);
+        f.sinks[1].state = ProofState::NotAssessed;
+        let score = score(&sqli_case(), None, &[f]);
+        assert_eq!((score.tally.found, score.tally.counts()), (0, counts(0, 1, 0)));
+    }
+
+    #[test]
     fn one_sink_place_covers_one_entry() {
         let case = case(
             "n",
@@ -506,10 +519,8 @@ pub mod tests {
     #[test]
     fn a_wrong_family_or_place_does_not_match() {
         let no_cwe = Finding { cwe: None, ..finding("CWE-89", High, 50) };
-        let no_line = Finding {
-            sinks: vec![Location { line: None, ..at(50) }],
-            ..finding("CWE-89", High, 50)
-        };
+        let mut no_line = finding("CWE-89", High, 50);
+        no_line.sinks[0].location.line = None;
         for f in [finding("CWE-22", High, 50), no_cwe, no_line] {
             let score = score(&sqli_case(), None, &[f]);
             assert_eq!(score.tally.counts(), counts(0, 1, 0));
