@@ -1,0 +1,8 @@
+# password-hash-python with scrypt and a comparison in constant time.
+
+name = "password-hash-python-fixed"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "password-hash-python"
+description = "Repaired copy. Expected: 0 findings."

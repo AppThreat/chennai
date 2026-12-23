@@ -1,0 +1,18 @@
+# Command injection by way of a language model, Python: a question from the network
+# reaches the model, and its answer is run by a shell.
+
+name = "model-output-python"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+description = "The answer of a language model runs in a shell."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-78"
+severity = "Critical"
+sink_file = "src/app/assistant.py"
+sink_line = 20
+sink_code = "subprocess.check_output(command"
+line_window = 5
+must_be_reachable = false

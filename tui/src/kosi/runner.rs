@@ -59,7 +59,10 @@ pub fn run_kosi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
         .map_err(|e| format!("failed to execute kosi: {e}"))?;
 
     if !status.success() {
-        return Err(format!("kosi exited with {status}"));
+        return Err(format!(
+            "kosi exited with {status}. It reads the classes of the JDK that JAVA_HOME names, and \
+             cannot read a JDK newer than the ones it knows; the message it printed says more"
+        ));
     }
     if !out_path.is_file() {
         return Err(format!("kosi completed but did not create {}", out_path.display()));

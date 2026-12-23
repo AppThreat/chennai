@@ -1,0 +1,8 @@
+# model-output-python that shows the answer and does not run it.
+
+name = "model-output-python-fixed"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "model-output-python"
+description = "Repaired copy. Expected: 0 findings."

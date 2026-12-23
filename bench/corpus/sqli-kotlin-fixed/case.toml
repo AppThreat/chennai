@@ -1,0 +1,8 @@
+# sqli-kotlin with a bound value in the query.
+
+name = "sqli-kotlin-fixed"
+lang = "kotlin"
+build = "mv src/build.gradle.kts ."
+source = "vendored"
+fixed_of = "sqli-kotlin"
+description = "Repaired copy. Expected: 0 findings."

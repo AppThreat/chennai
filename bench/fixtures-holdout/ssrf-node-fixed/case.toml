@@ -1,0 +1,8 @@
+# ssrf-node with a fixed table of addresses.
+
+name = "ssrf-node-fixed"
+lang = "javascript"
+build = "atom -l js --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "ssrf-node"
+description = "Repaired copy. Expected: 0 findings."

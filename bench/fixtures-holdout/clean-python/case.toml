@@ -1,0 +1,8 @@
+# Negative control, Python: a command-line tool that prints a configuration file. The
+# user names the file, who can read it anyway.
+
+name = "clean-python"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+description = "Negative control: no intentional vulnerabilities. Expected: 0 findings."

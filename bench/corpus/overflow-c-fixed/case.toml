@@ -1,0 +1,8 @@
+# overflow-c with a check of the length before the copy.
+
+name = "overflow-c-fixed"
+lang = "c"
+build = "atom -l c --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "overflow-c"
+description = "Repaired copy. Expected: 0 findings."

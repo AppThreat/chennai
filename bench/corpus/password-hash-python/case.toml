@@ -1,0 +1,18 @@
+# Weak password hashing, Python: one round of MD5 protects stored passwords. No
+# data flow shows that an algorithm is weak, so a finding need not be proven.
+
+name = "password-hash-python"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+description = "Passwords hashed with one round of MD5."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-916"
+severity = "High"
+sink_file = "src/app/accounts.py"
+sink_line = 14
+sink_code = "hashlib.md5("
+line_window = 5
+must_be_reachable = false

@@ -1,0 +1,17 @@
+# SQL injection, Kotlin: a request parameter is concatenated into a JDBC query.
+
+name = "sqli-kotlin"
+lang = "kotlin"
+build = "mv src/build.gradle.kts ."
+source = "vendored"
+description = "SQL injection in a Spring controller."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-89"
+severity = "High"
+sink_file = "src/main/kotlin/shop/OrderController.kt"
+sink_line = 22
+sink_code = "statement.executeQuery(query)"
+line_window = 5
+must_be_reachable = true

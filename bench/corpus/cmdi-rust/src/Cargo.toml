@@ -1,0 +1,8 @@
+[package]
+name = "thumbs"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "thumbs"
+path = "src/main.rs"

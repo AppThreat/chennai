@@ -1,14 +1,10 @@
-# Hold-out Corpus
-#
-# This directory is reserved for held-out corpus cases that are NOT used during
-# development or tuning. Cases here must not be moved to the main corpus/
-# directory until a formal evaluation cycle is declared.
-#
-# CONTAMINATION GUARD: Do not reference cases in this directory when writing
-# prompts, tuning thresholds, or adjusting CWE-family mappings. Doing so
-# invalidates the hold-out split and risks overfitting.
-#
-# To add a case:
-#   1. Create a subdirectory with the same structure as corpus/<case>/.
-#   2. Add a case.toml with ground truth.
-#   3. Do NOT run `chennai-bench score` against this directory.
+# Held-out cases
+
+These cases are for evaluations, not for development. Do not look at how chennai does on them while you
+write a prompt, set a limit or change how CWE families are matched, because a benchmark that was used for
+tuning no longer measures anything. A case that was used that way belongs in `../corpus`, and a new one
+should take its place here.
+
+The format is that of `../corpus`. `cargo test` checks the shape of the cases without running chennai. For
+an evaluation, pass `--corpus ./fixtures-holdout` to `chennai-bench run` and `chennai-bench score`, with a
+results directory of its own.

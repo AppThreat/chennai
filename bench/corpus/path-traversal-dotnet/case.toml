@@ -1,0 +1,18 @@
+# Path traversal, C#: a query parameter is combined with a base directory and the
+# result is read. An absolute name replaces the base directory altogether.
+
+name = "path-traversal-dotnet"
+lang = "csharp"
+build = "mv src/Reports.csproj ."
+source = "vendored"
+description = "Path traversal in an ASP.NET Core controller."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-22"
+severity = "High"
+sink_file = "src/Controllers/ReportsController.cs"
+sink_line = 16
+sink_code = "File.ReadAllBytes(path)"
+line_window = 5
+must_be_reachable = true
