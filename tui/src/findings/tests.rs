@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent::finding::Confidence;
+use crate::agent::fingerprint::fingerprint;
 use crate::agent::proof::{FlowPath, FlowStep, Proof, ProofKind, ProofState};
 use crate::agent::provider::AgentEvent;
 use crate::app::AgentEntry;
@@ -22,7 +23,7 @@ pub fn finding(title: &str, sink: (&str, u32), severity: Severity, steps: &[(&st
     let mut proof = Proof::without_witness(ProofKind::Dataflow, ProofState::Proven, "", "", None);
     let source = steps.first().map_or(at(sink.0, 1), |s| at(&s.file, s.line.unwrap()));
     proof.witness = (!steps.is_empty()).then_some(FlowPath { id: None, steps });
-    Finding {
+    let mut finding = Finding {
         id: String::new(),
         fingerprint: String::new(),
         title: title.into(),
@@ -45,6 +46,17 @@ pub fn finding(title: &str, sink: (&str, u32), severity: Severity, steps: &[(&st
         scope: Default::default(),
         code_digest: None,
         triage: None,
+    };
+    finding.fingerprint = fingerprint(&finding, None);
+    finding.id = format!("F-{}", &finding.fingerprint[..4]);
+    finding
+}
+
+impl App {
+    /// Show `findings` as the result of a scan of `root`.
+    pub fn open_findings(&mut self, root: &Path, findings: Vec<Finding>) {
+        self.findings.root = Some(root.to_path_buf());
+        self.finish_scan(Ok(Outcome { findings, complete: true, ..Default::default() }));
     }
 }
 
@@ -266,7 +278,20 @@ fn a_binary_opens_with_what_blint_reports() {
     app.non_atom = true;
     app.backend = Some(Box::new(crate::views::tests::binary()));
     wait(&mut app, dir.path(), |app| app.findings.progress == Progress::Done);
-    shows(&screen(&mut app, 160, 40), &["Missing Canary Prote"]);
+    let text = screen(&mut app, 160, 40);
+    shows(&text, &["): not reviewed", "Missing Canary Prot", "Path (1/1)", "place "]);
+    assert!(!text.contains("path found") && !text.contains("1 source"), "{text}");
+
+    // Without a weakness, the view shows what else blint reports.
+    let mut app = App::new(None, "x".into(), Summary::default(), None);
+    app.non_atom = true;
+    let mut quiet = crate::views::tests::binary();
+    quiet.reports.findings = None;
+    app.backend = Some(Box::new(quiet));
+    wait(&mut app, dir.path(), |app| app.findings.progress == Progress::Done);
+    shows(&screen(&mut app, 160, 40), &["Reported by the analyzer", "the rules have no findings"]);
+    app.show_findings();
+    shows(&screen(&mut app, 100, 40), &["blint does not follow values through a binary"]);
 }
 
 #[test]

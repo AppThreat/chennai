@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::AgentEntry;
+use crate::agent::triage::Decisions;
 use crate::findings::tests::{finding, screen};
 use crate::agent::finding::Severity;
 use crate::model::{Cell, FlowSet, NodeDetail, ResultTable, Summary};
@@ -30,7 +31,7 @@ fn with_findings() -> App {
     let steps = [("a.go", 1, "in"), ("a.go", 2, "mid"), ("a.go", 3, "out")];
     app.findings.all = vec![
         finding("One", ("a.go", 3), Severity::High, &steps),
-        finding("Two", ("a.go", 9), Severity::High, &steps),
+        finding("Two", ("b.go", 9), Severity::Medium, &[("b.go", 1, "in"), ("b.go", 2, "mid"), ("b.go", 9, "run")]),
     ];
     app.findings.complete = true;
     app.findings.open = true;
@@ -46,6 +47,10 @@ fn app_in(context: Context) -> App {
         Context::InsideFinding => {
             app = with_findings();
             app.findings.pane = Pane::Path;
+        }
+        Context::Reason => {
+            app = with_findings();
+            app.findings.asking = Some(String::new());
         }
         Context::Table | Context::Filter | Context::Detail | Context::InsideDetail => {
             app.output = Some(table());
@@ -86,7 +91,7 @@ fn every_key_of_the_table_does_what_the_table_says() {
 
 #[test]
 fn a_key_that_is_not_in_the_table_does_nothing_outside_of_text() {
-    let texts = [Context::Filter, Context::Repl, Context::EmptyRepl, Context::Completion, Context::Palette];
+    let texts = [Context::Filter, Context::Reason, Context::Repl, Context::EmptyRepl, Context::Completion, Context::Palette];
     for context in Context::ALL.into_iter().filter(|c| !texts.contains(c)) {
         let known = |app: &App, c| find(app, &KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)).is_some();
         let mut app = app_in(context);
@@ -160,6 +165,125 @@ fn escape_goes_one_step_back_before_it_quits() {
     assert_eq!(app.findings.places.selected, 1);
     press(&mut app, KeyCode::Esc);
     assert!(app.should_quit);
+}
+
+#[test]
+fn decisions_are_kept_and_seen_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = with_findings();
+    let all = std::mem::take(&mut app.findings.all);
+    let mut found = crate::agent::finding::FindingSet::default();
+    all.into_iter().for_each(|f| drop(found.add(f)));
+    let root = dir.path().to_str().unwrap();
+    crate::agent::triage::apply(&mut found, &[], Some(root));
+    app.open_findings(dir.path(), found.findings);
+    let saved = || {
+        // A new scan of the same code applies what was decided.
+        let decisions = Decisions::load(dir.path()).unwrap();
+        let mut again = app_findings(&found_again(root));
+        decisions.show_in(&mut again);
+        again.into_iter().map(|f| f.triage.map(|t| t.words())).collect::<Vec<_>>()
+    };
+
+    press(&mut app, KeyCode::Char('a'));
+    assert_eq!(saved(), [Some("accepted".into()), None]);
+    let text = screen(&mut app, 80, 24);
+    assert!(text.contains("Findings (2)") && text.contains("1 source  accepted"), "{text}");
+
+    // The letters of a reason are text, also those that are keys elsewhere.
+    press(&mut app, KeyCode::Char('x'));
+    press(&mut app, KeyCode::Enter);
+    assert!(app.status.contains("a reason is needed") && app.findings.asking.is_some());
+    for c in "quite fine?\u{1b}x".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Backspace);
+    let text = screen(&mut app, 80, 24);
+    assert!(text.contains("Why is it dismissed?") && text.contains("quite fine?_"), "{text}");
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Enter);
+    assert!(!app.should_quit && app.findings.asking.is_none());
+    assert_eq!(saved(), [Some("dismissed: quite fine?".into()), None]);
+    let text = screen(&mut app, 80, 24);
+    assert!(text.contains("Findings (1)") && text.contains("1 set aside"), "{text}");
+    assert_eq!(app.selected_finding().unwrap().title, "Two", "the next open finding is chosen");
+    assert_eq!(app.findings.all[1].title, "One");
+
+    press(&mut app, KeyCode::Char('z'));
+    let until = chrono::Local::now().date_naive() + chrono::Days::new(30);
+    assert_eq!(saved()[1], Some(format!("postponed until {until}")));
+    let text = screen(&mut app, 80, 24);
+    assert!(text.contains("Findings (0)") && text.contains("Set aside by a decision"), "{text}");
+
+    // Taking a decision back puts the finding where it was.
+    app.findings.list.selected = app.findings.all.iter().position(|f| f.title == "One").unwrap();
+    press(&mut app, KeyCode::Char('u'));
+    assert_eq!(app.selected_finding().unwrap().title, "One");
+    assert_eq!((app.findings.open_count(), saved()[0].clone()), (1, None));
+    press(&mut app, KeyCode::Char('u'));
+    assert!(app.status.contains("no decision of yours"), "{}", app.status);
+    press(&mut app, KeyCode::Char('x'));
+    press(&mut app, KeyCode::Char('n'));
+    press(&mut app, KeyCode::Esc);
+    assert!(app.findings.asking.is_none() && saved()[0].is_none() && !app.should_quit);
+}
+
+fn found_again(root: &str) -> crate::agent::finding::FindingSet {
+    let mut found = crate::agent::finding::FindingSet::default();
+    with_findings().findings.all.into_iter().for_each(|f| drop(found.add(f)));
+    crate::agent::triage::apply(&mut found, &[], Some(root));
+    found
+}
+
+fn app_findings(found: &crate::agent::finding::FindingSet) -> Vec<crate::agent::finding::Finding> {
+    found.findings.clone()
+}
+
+#[test]
+fn a_decision_that_cannot_be_kept_changes_nothing() {
+    // The digest of the code is missing, as in a report of an older version.
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = with_findings();
+    let all = std::mem::take(&mut app.findings.all);
+    app.open_findings(dir.path(), all);
+    press(&mut app, KeyCode::Char('a'));
+    assert!(app.status.starts_with("not recorded:"), "{}", app.status);
+    assert!(app.findings.all.iter().all(|f| f.triage.is_none()));
+    // Decisions that came with the project are neither used nor replaced.
+    app.open_findings(dir.path(), found_again(dir.path().to_str().unwrap()).findings);
+    std::fs::create_dir(dir.path().join(".chen")).unwrap();
+    let file = dir.path().join(".chen/triage.json");
+    std::fs::write(&file, "{}").unwrap();
+    press(&mut app, KeyCode::Char('z'));
+    assert!(app.status.contains("not recorded: .chen/triage.json was not written by chennai"), "{}", app.status);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "{}");
+}
+
+#[test]
+fn a_finding_is_told_in_words() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.go"), "in()\nmid()\nout(\"\u{1b}[2J\u{202e}\")\n").unwrap();
+    let mut app = with_findings();
+    let all = std::mem::take(&mut app.findings.all);
+    app.open_findings(dir.path(), all);
+    press(&mut app, KeyCode::Char('e'));
+    let text = screen(&mut app, 80, 40);
+    for part in ["In words (e closes)", "How the value gets there", "input enters", "A shell reads characters"] {
+        assert!(text.contains(part), "no {part:?} in\n{text}");
+    }
+    assert!(!text.chars().any(|c| (c.is_control() && c != '\n') || c == '\u{202e}'), "{text:?}");
+    press(&mut app, KeyCode::End);
+    press(&mut app, KeyCode::PageDown);
+    press(&mut app, KeyCode::PageDown);
+    press(&mut app, KeyCode::PageDown);
+    press(&mut app, KeyCode::PageDown);
+    let end = screen(&mut app, 80, 24);
+    assert!(end.contains("x dismisses it") && !end.contains("chennai triage"), "{end}");
+    press(&mut app, KeyCode::Esc);
+    assert!(screen(&mut app, 80, 24).contains("Path (3/3)") && !app.should_quit);
+    press(&mut app, KeyCode::Char('e'));
+    press(&mut app, KeyCode::Char('e'));
+    assert_eq!(app.findings.pane, Pane::List);
 }
 
 #[test]

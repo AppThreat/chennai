@@ -66,6 +66,22 @@ fn a_tool_that_needs_an_argument_is_put_into_the_repl() {
 }
 
 #[test]
+fn decisions_are_offered_for_a_finding_on_the_screen() {
+    let mut app = app(1);
+    assert!(found(&app, "dismiss").is_empty());
+    let steps = [("a.go", 1, "in"), ("a.go", 3, "out")];
+    let one = crate::findings::tests::finding("One", ("a.go", 3), crate::agent::finding::Severity::High, &steps);
+    app.open_findings(Path::new("."), vec![one]);
+    for (word, name) in [("explain", "Explain the finding (e)"), ("dismiss", "Dismiss the finding (x)")] {
+        assert_eq!(found(&app, word)[0], name);
+    }
+    let mut palette = Palette::new(&app);
+    "dismiss".chars().for_each(|c| palette.type_char(c));
+    palette.chosen().unwrap().run(&mut app, Path::new("."));
+    assert!(app.findings.asking.is_some());
+}
+
+#[test]
 fn the_palette_fits_a_small_terminal() {
     let mut app = app(1);
     app.palette = Some(Palette::new(&app));

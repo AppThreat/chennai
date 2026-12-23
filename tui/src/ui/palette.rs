@@ -149,6 +149,10 @@ fn entries(app: &App) -> Vec<Entry> {
         }
     }
     for binding in BINDINGS.iter().filter(|b| b.in_palette) {
+        // A decision is about the finding that is on the screen.
+        if binding.context == Context::Findings && !app.showing_findings() {
+            continue;
+        }
         let name = format!("{} ({})", action_name(binding.action), binding.shown());
         entries.push(Entry::new(name, binding.what, Does::Act(binding.context, binding.action)));
     }
@@ -244,6 +248,11 @@ fn action_name(action: Action) -> &'static str {
         Action::Reachable => "Data flows with packages",
         Action::SubFlows => "Parts of longer flows",
         Action::Mitigated => "Flows with a check",
+        Action::Explain => "Explain the finding",
+        Action::Accept => "Accept the finding",
+        Action::Dismiss => "Dismiss the finding",
+        Action::Postpone => "Postpone the finding",
+        Action::Reopen => "Take the decision back",
         Action::Cancel => "Stop",
         Action::Quit => "Quit",
         _ => "Other",

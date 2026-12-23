@@ -17,6 +17,8 @@ pub enum Context {
     Findings,
     /// The path or the code of the findings view.
     InsideFinding,
+    /// While the reason for dismissing a finding is typed.
+    Reason,
     Panels,
     Table,
     Filter,
@@ -32,11 +34,12 @@ pub enum Context {
 
 impl Context {
     /// In the order of the key overview.
-    pub const ALL: [Context; 14] = [
+    pub const ALL: [Context; 15] = [
         Context::Anywhere,
         Context::Panels,
         Context::Findings,
         Context::InsideFinding,
+        Context::Reason,
         Context::Table,
         Context::Filter,
         Context::Detail,
@@ -54,7 +57,8 @@ impl Context {
             Context::Anywhere => "Anywhere",
             Context::Panels => "In the panels, outside the REPL",
             Context::Findings => "Findings",
-            Context::InsideFinding => "Findings, in the path or the code",
+            Context::InsideFinding => "Findings, below the list",
+            Context::Reason => "While the reason for dismissing a finding is typed",
             Context::Table => "Tables",
             Context::Filter => "While a table filter is typed",
             Context::Detail => "Next to an open detail pane",
@@ -97,6 +101,11 @@ pub enum Action {
     Back,
     NextStep,
     PreviousStep,
+    Explain,
+    Accept,
+    Dismiss,
+    Postpone,
+    Reopen,
     Filter,
     Sort,
     Erase,
@@ -225,6 +234,14 @@ pub const BINDINGS: &[Binding] = &[
     bind(Context::Findings, &[ENTER, RIGHT, on('l')], Action::Into, "Go into the path of the finding, then into the code"),
     bind(Context::Findings, &[on('n')], Action::NextStep, "Show the code of the next step of the path"),
     bind(Context::Findings, &[on('p')], Action::PreviousStep, "Show the code of the previous step of the path"),
+    offer(Context::Findings, &[on('e')], Action::Explain, "Tell the finding in words, with the usual fix, or go back to the path"),
+    offer(Context::Findings, &[on('a')], Action::Accept, "Accept the finding: it is real and stays in the list"),
+    offer(Context::Findings, &[on('x')], Action::Dismiss, "Dismiss the finding, for a reason that is asked for"),
+    offer(Context::Findings, &[on('z')], Action::Postpone, "Postpone the finding for 30 days"),
+    offer(Context::Findings, &[on('u')], Action::Reopen, "Take the decision about the finding back"),
+    bind(Context::Reason, &[ENTER], Action::Enter, "Dismiss the finding for this reason"),
+    bind(Context::Reason, &[ESC], Action::Leave, "Do not dismiss the finding"),
+    bind(Context::Reason, &[BACKSPACE], Action::Erase, "Delete the last character"),
     bind(Context::InsideFinding, &[LEFT, on('h'), ESC], Action::Back, "Go back towards the list of findings"),
     // Tables
     bind(Context::Table, &[on('/')], Action::Filter, "Filter the rows by a text"),
@@ -315,6 +332,10 @@ pub fn contexts(app: &App) -> Vec<Context> {
     }
     if app.focus == Panel::Output {
         if app.showing_findings() {
+            if app.findings.asking.is_some() {
+                now.push(Context::Reason);
+                return now;
+            }
             if app.findings.pane != Pane::List {
                 now.push(Context::InsideFinding);
             }
@@ -367,6 +388,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent, reports_dir: &Path) {
             }
         }
         Some(Context::Filter) => app.table_filter_input(c),
+        Some(Context::Reason) => app.type_reason(c),
         Some(Context::Repl) => {
             app.repl.close_completion();
             app.repl.insert(c);
@@ -380,6 +402,9 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
     // Every other key in the REPL closes the completions, as text does.
     if context == Context::Repl && action != Action::Complete {
         app.repl.close_completion();
+    }
+    if context != Context::Reason {
+        app.findings.asking = None;
     }
     match (context, action) {
         (_, Action::Palette) => app.palette = Some(Palette::new(app)),
@@ -425,6 +450,18 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         (_, Action::EraseNext) => app.repl.delete(),
         (Context::Repl, Action::Erase) => app.repl.backspace(),
 
+        (Context::Reason, Action::Enter) => app.dismiss_finding(),
+        (Context::Reason, Action::Erase) => {
+            if let Some(reason) = &mut app.findings.asking {
+                reason.pop();
+            }
+        }
+        (Context::Reason, _) => app.findings.asking = None,
+        (_, Action::Explain) => app.explain_finding(),
+        (_, Action::Accept) => app.accept_finding(),
+        (_, Action::Dismiss) => app.ask_reason(),
+        (_, Action::Postpone) => app.postpone_finding(),
+        (_, Action::Reopen) => app.reopen_finding(),
         (Context::Filter, Action::Enter) => app.end_table_filter(),
         (Context::Filter, Action::Leave) => app.clear_table_filter(),
         (_, Action::Erase) => app.table_filter_backspace(),

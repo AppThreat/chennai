@@ -7,7 +7,10 @@
 use super::{panel_block, render_scrollbar, row_style, theme::Theme, truncate};
 use crate::agent::finding::{Finding, Severity};
 use crate::app::{App, Panel};
-use crate::findings::{Findings, Pane, Place, Progress, notes_lines, same_call, severity_name, without_findings};
+use crate::findings::{
+    Findings, Pane, Place, Progress, explained_lines, has_path, notes_lines, same_call, set_aside, severity_name,
+    without_findings,
+};
 use crate::views::one_line;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -25,6 +28,19 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     findings.path_rows.clear();
     (findings.path_area, findings.code_area) = (None, None);
     findings.list_area = Some(area);
+    let area = match &findings.asking {
+        Some(reason) => {
+            let [rest, line] = Layout::vertical([Constraint::Min(3), Constraint::Length(3)]).areas(area);
+            let title = " Why is it dismissed? Enter records it, Esc cancels ";
+            let block = panel_block(title.into(), focused, theme);
+            let inner = block.inner(line);
+            let text = format!("{}_", end_of(one_line(reason), (inner.width as usize).saturating_sub(1)));
+            frame.render_widget(block, line);
+            frame.render_widget(Paragraph::new(text).style(Style::default().fg(theme.fg)), inner);
+            rest
+        }
+        None => area,
+    };
 
     if findings.all.is_empty() {
         let state = match &findings.progress {
@@ -49,6 +65,12 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
         (list, path, code)
     };
     render_list(frame, findings, theme, list, focused && findings.pane == Pane::List);
+    if findings.pane == Pane::Explained && findings.selected().is_some() {
+        let below = path.union(code);
+        findings.code_area = Some(below);
+        text_pane(frame, findings, theme, below, "In words (e closes)", focused, explained_lines);
+        return;
+    }
     match findings.load_code() {
         Some(place) => {
             render_path(frame, findings, theme, path, focused && findings.pane == Pane::Path);
@@ -121,23 +143,36 @@ fn call_line(finding: &Finding, theme: &Theme) -> Line<'static> {
 }
 
 fn finding_line(finding: &Finding, theme: &Theme, width: usize) -> Line<'static> {
-    let sources = 1 + finding.other_sources.len();
-    let sources = format!("  {sources} source{}", if sources == 1 { "" } else { "s" });
-    let doubt = if finding.asserted { "" } else { "  uncertain" };
+    let sources = match 1 + finding.other_sources.len() {
+        _ if set_aside(finding) || !has_path(finding) => String::new(),
+        1 => "  1 source".into(),
+        n => format!("  {n} sources"),
+    };
+    // The reason of a decision is in the text that explains the finding.
+    let state = match &finding.triage {
+        Some(t) => format!("  {}{}", t.state.words(), t.until.map(|d| format!(" until {d}")).unwrap_or_default()),
+        None if !finding.asserted => "  uncertain".into(),
+        None => String::new(),
+    };
     let severity = format!("  {:8} ", severity_name(&finding.severity));
     let cwe = format!("{:8} ", one_line(finding.cwe.as_deref().unwrap_or("")));
-    let used = severity.len() + cwe.len() + sources.len() + doubt.len();
+    let used = severity.len() + cwe.len() + sources.len() + state.len();
     Line::from(vec![
         Span::styled(severity, severity_style(&finding.severity, theme)),
         Span::styled(cwe, Style::default().fg(theme.num)),
         Span::raw(truncate(&one_line(&finding.title), width.saturating_sub(used).max(12))),
         Span::styled(sources, Style::default().fg(theme.muted)),
-        Span::styled(doubt, Style::default().fg(theme.muted)),
+        Span::styled(state, Style::default().fg(theme.accent)),
     ])
 }
 
 fn render_list(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: Rect, focused: bool) {
-    let mut title = format!(" Findings ({}): path found, not reviewed", findings.all.len());
+    let open = findings.open_count();
+    let paths = findings.all[..open].iter().all(has_path);
+    let mut title = format!(" Findings ({open}): {}not reviewed", if paths { "path found, " } else { "" });
+    if findings.all.len() > open {
+        title.push_str(&format!(" · {} set aside", findings.all.len() - open));
+    }
     if !findings.complete {
         title.push_str(" · scan not complete");
     }
@@ -152,7 +187,10 @@ fn render_list(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: 
     let mut chosen = 0..0;
     for (i, finding) in findings.all.iter().enumerate() {
         let start = lines.len();
-        if i == 0 || !same_call(&findings.all[i - 1], finding) {
+        if i == open {
+            lines.push((Line::styled("Set aside by a decision (u takes it back)", Style::default().fg(theme.accent)), i));
+        }
+        if i == 0 || i == open || !same_call(&findings.all[i - 1], finding) {
             lines.push((call_line(finding, theme), i));
         }
         let selected = i == findings.list.selected;

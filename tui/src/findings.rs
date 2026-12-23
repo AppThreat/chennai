@@ -1,15 +1,17 @@
 //! The findings of the rules in the interface: the scan in the background, which finding and which
 //! step of its path is chosen, and the code around that step.
 
+use crate::agent::explain::explain_with;
 use crate::agent::finding::{Finding, Location, Severity};
 use crate::agent::fingerprint::relative_file;
 use crate::agent::record::RunRecord;
 use crate::agent::shell::confine_path;
 use crate::agent::threat_model::ThreatModel;
+use crate::agent::triage::{self, Decisions, POSTPONE_DAYS, Triage, TriageState};
 use crate::agent::{AgentCtx, rate, review};
 use crate::app::{App, BgStatus, ListState, Panel, contains};
 use crate::evidence::Evidence;
-use crate::scan::{self, rules};
+use crate::scan::{self, own};
 use crate::views::{View, one_line, wrap};
 use ratatui::layout::Rect;
 use std::collections::BTreeSet;
@@ -22,6 +24,8 @@ use std::thread;
 const MAX_FILE: u64 = 2 * 1024 * 1024;
 /// The most characters of a line of code.
 const MAX_LINE: usize = 400;
+/// The most characters of a reason.
+const MAX_REASON: usize = 500;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Progress {
@@ -41,6 +45,8 @@ pub enum Pane {
     List,
     Path,
     Code,
+    /// The finding in words, in the place of the path and the code.
+    Explained,
 }
 
 /// What the background thread sends.
@@ -73,7 +79,8 @@ pub struct Place {
 #[derive(Default)]
 pub struct Findings {
     pub progress: Progress,
-    /// The findings, those with the same call next to each other.
+    /// The findings, those with the same call next to each other. Those that a decision sets
+    /// aside are at the end.
     pub all: Vec<Finding>,
     pub left_out: Vec<String>,
     pub complete: bool,
@@ -93,6 +100,12 @@ pub struct Findings {
     /// How far the code is scrolled away from the chosen step.
     pub code_offset: isize,
     pub code: Option<Code>,
+    /// What is said about the chosen finding in [`Pane::Explained`].
+    pub explained: String,
+    /// The reason for dismissing the chosen finding, while it is typed.
+    pub asking: Option<String>,
+    /// The ids of the findings in the order of the scan.
+    order: Vec<String>,
     /// The first line shown of the list, which has headings between the findings.
     pub list_top: usize,
     pub list_area: Option<Rect>,
@@ -118,11 +131,26 @@ impl Findings {
 
     /// Whether the arrow keys scroll text: the code, or what is said when there are no findings.
     pub fn scrolls_text(&self) -> bool {
-        self.pane == Pane::Code || self.all.is_empty()
+        matches!(self.pane, Pane::Code | Pane::Explained) || self.all.is_empty()
     }
 
     pub fn selected(&self) -> Option<&Finding> {
         self.all.get(self.list.selected)
+    }
+
+    /// How many findings are not set aside. They come first in the list.
+    pub fn open_count(&self) -> usize {
+        self.all.iter().filter(|f| !set_aside(f)).count()
+    }
+
+    /// Put the findings into the order of the list.
+    fn arrange(&mut self) {
+        let mut all = std::mem::take(&mut self.all);
+        all.sort_by_key(|f| self.order.iter().position(|id| *id == f.id));
+        let (aside, open): (Vec<_>, Vec<_>) = all.into_iter().partition(set_aside);
+        self.all = by_call(open);
+        self.all.extend(by_call(aside));
+        self.chosen = None;
     }
 
     /// Where the path of the chosen finding goes, and where else input comes from.
@@ -157,7 +185,7 @@ impl Findings {
 
     /// What the rules looked for, in words.
     pub fn looked_for(&self) -> String {
-        let kinds: BTreeSet<&str> = rules::RULES.iter().map(|r| r.reaches).collect();
+        let kinds: BTreeSet<&str> = own::active().rules.iter().map(|r| r.reaches).collect();
         kinds.into_iter().collect::<Vec<_>>().join(", ")
     }
 
@@ -165,7 +193,8 @@ impl Findings {
         let analyzer = std::mem::take(&mut self.analyzer);
         *self = Findings {
             progress: Progress::Done,
-            all: by_call(outcome.findings),
+            order: outcome.findings.iter().map(|f| f.id.clone()).collect(),
+            all: outcome.findings,
             left_out: outcome.left_out,
             complete: outcome.complete,
             analyzer,
@@ -173,6 +202,7 @@ impl Findings {
             root: self.root.take(),
             ..Default::default()
         };
+        self.arrange();
     }
 }
 
@@ -190,6 +220,19 @@ fn by_call(findings: Vec<Finding>) -> Vec<Finding> {
 
 pub fn same_call(a: &Finding, b: &Finding) -> bool {
     a.sink.file == b.sink.file && a.sink.line == b.sink.line
+}
+
+/// Whether a decision takes the finding out of the reports.
+pub fn set_aside(finding: &Finding) -> bool {
+    finding.triage.as_ref().is_some_and(Triage::hides)
+}
+
+/// Whether the finding goes from one place to another. Others are about a single call, or a record
+/// of the analyzer.
+pub fn has_path(finding: &Finding) -> bool {
+    let steps = finding.proof.witness.as_ref().map_or(0, |w| w.steps.len());
+    let ends = (&finding.source.file, finding.source.line) != (&finding.sink.file, finding.sink.line);
+    steps > 1 || ends
 }
 
 fn places(finding: &Finding) -> Vec<Place> {
@@ -216,7 +259,11 @@ fn places(finding: &Finding) -> Vec<Place> {
             code: s.code.clone(),
         })
         .collect();
-    if places.is_empty() {
+    if !has_path(finding) {
+        // The whole weakness is at one place.
+        let code = finding.proof.witness.as_ref().and_then(|w| w.steps.last()).map(|s| s.code.clone());
+        places = vec![Place { code: code.unwrap_or_default(), ..at("place", &finding.sink) }];
+    } else if places.is_empty() {
         places = vec![at("source", &finding.source), at("sink", &finding.sink)];
     }
     places.extend(finding.other_sources.iter().map(|s| at("also from", s)));
@@ -261,6 +308,7 @@ fn run(ctx: &AgentCtx) -> Result<Outcome, String> {
     if let Some(model) = &threat_model {
         review::apply_scope_rules(ctx, model);
     }
+    triage::apply_to(ctx);
     let mut findings = std::mem::take(&mut *ctx.findings.lock().unwrap());
     rate::rate(&mut findings, threat_model.as_ref());
     let (refuted, shown): (Vec<_>, Vec<_>) = findings.findings.into_iter().partition(Finding::refuted);
@@ -280,7 +328,130 @@ fn relative_steps(mut finding: Finding, root: Option<&str>) -> Finding {
     finding
 }
 
+/// Keep a decision about `finding`, or take it back without one.
+fn record(root: Option<&Path>, finding: &Finding, triage: Option<Triage>) -> Result<(), String> {
+    let root = root.ok_or("the folder with the source code is not known")?;
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    // Another run may have decided about something else in the meantime.
+    let change = || {
+        let mut decisions = Decisions::load(&root)?;
+        match triage {
+            Some(triage) => decisions.decide(finding, triage)?,
+            None if decisions.clear(finding) => {}
+            None => return Err("there is no decision of yours about this finding".into()),
+        }
+        decisions.save(&root)
+    };
+    // The status has one line, and the folder is known.
+    change().map_err(|e: String| e.replace(&format!("{}/", root.display()), ""))
+}
+
 impl App {
+    /// Tell the chosen finding in words, or go back to its path and code.
+    pub fn explain_finding(&mut self) {
+        if self.findings.pane == Pane::Explained {
+            self.findings.pane = Pane::List;
+            self.findings.code_offset = 0;
+            return;
+        }
+        if self.has_chosen() {
+            self.tell();
+            self.findings.pane = Pane::Explained;
+            self.findings.code_offset = 0;
+        }
+    }
+
+    fn tell(&mut self) {
+        let root = self.findings.root.as_deref().map(|r| r.to_string_lossy().into_owned());
+        let how = "a accepts it, x dismisses it and z postpones it.";
+        let text = self.findings.selected().map(|f| explain_with(f, root.as_deref(), how));
+        self.findings.explained = text.unwrap_or_default();
+    }
+
+    /// Whether there is a finding to act on. The status says so when there is none.
+    fn has_chosen(&mut self) -> bool {
+        let chosen = self.showing_findings() && self.selected_finding().is_some();
+        if chosen {
+            self.focus = Panel::Output;
+        } else {
+            self.status = "choose a finding first".into();
+        }
+        chosen
+    }
+
+    /// Say that the chosen finding is real. It stays in the list.
+    pub fn accept_finding(&mut self) {
+        self.decide(Some(Triage { state: TriageState::Accepted, reason: None, until: None }));
+    }
+
+    pub fn postpone_finding(&mut self) {
+        let today = chrono::Local::now().date_naive();
+        let until = today.checked_add_days(chrono::Days::new(POSTPONE_DAYS));
+        self.decide(Some(Triage { state: TriageState::Postponed, reason: None, until }));
+    }
+
+    /// Take the decision about the chosen finding back.
+    pub fn reopen_finding(&mut self) {
+        self.decide(None);
+    }
+
+    /// Ask why the chosen finding is dismissed.
+    pub fn ask_reason(&mut self) {
+        if self.has_chosen() {
+            self.findings.asking = Some(String::new());
+        }
+    }
+
+    pub fn type_reason(&mut self, c: char) {
+        if let Some(reason) = &mut self.findings.asking
+            && reason.chars().count() < MAX_REASON
+        {
+            reason.push(c);
+        }
+    }
+
+    /// Dismiss the chosen finding for the reason that was typed.
+    pub fn dismiss_finding(&mut self) {
+        let reason = self.findings.asking.as_deref().unwrap_or_default().trim().to_string();
+        if reason.is_empty() {
+            self.status = "a reason is needed, so that others can follow the decision".into();
+            return;
+        }
+        self.findings.asking = None;
+        self.decide(Some(Triage { state: TriageState::Dismissed, reason: Some(reason), until: None }));
+    }
+
+    fn decide(&mut self, triage: Option<Triage>) {
+        if !self.has_chosen() {
+            return;
+        }
+        let at = self.findings.list.selected;
+        let finding = &mut self.findings.all[at];
+        let id = finding.id.clone();
+        let words = triage.as_ref().map_or("open again".into(), Triage::words);
+        if let Err(why) = record(self.findings.root.as_deref(), finding, triage.clone()) {
+            self.status = one_line(&format!("not recorded: {why}"));
+            return;
+        }
+        let was_aside = set_aside(finding);
+        finding.set_triage(triage);
+        let aside = set_aside(finding);
+        self.findings.arrange();
+        self.findings.list.selected = if aside && !was_aside {
+            // The next open finding is where this one was.
+            at.min(self.findings.open_count().saturating_sub(1))
+        } else {
+            self.findings.all.iter().position(|f| f.id == id).unwrap_or(0)
+        };
+        if self.findings.pane == Pane::Explained && !aside {
+            self.tell();
+        } else {
+            self.findings.pane = Pane::List;
+        }
+        self.findings.code_offset = 0;
+        self.status = one_line(&format!("{id} is {words}"));
+    }
+
     /// The finding that is chosen in the findings view, for what acts on one.
     pub fn selected_finding(&self) -> Option<&Finding> {
         self.findings.selected()
@@ -313,7 +484,8 @@ impl App {
     }
 
     fn findings_status(&self) -> String {
-        match (&self.findings.progress, self.findings.all.len()) {
+        match (&self.findings.progress, self.findings.open_count()) {
+            (Progress::Done, 0) if !self.findings.all.is_empty() => "all findings are set aside".into(),
             (Progress::Done, 0) if !self.findings.complete => "no findings, but the scan is not complete".into(),
             (Progress::Done, 0) => "no findings".into(),
             (Progress::Done, n) => format!("{n} finding(s), not reviewed"),
@@ -408,16 +580,16 @@ impl App {
                 if !self.showing_findings() {
                     self.status.push_str("; press f to see them");
                 }
+                // The screen of blint is more useful than one without findings.
+                if idle && self.findings.analyzer == "blint" && self.findings.all.is_empty() {
+                    self.show_view(View::Signals);
+                    self.status = "the rules have no findings, so this is what blint reports".into();
+                }
             }
             Err(why) => {
                 self.findings.open = true;
                 self.findings.progress = Progress::Failed(why);
                 self.status = "the rules were not applied; f shows why".into();
-                // What blint reports by itself is more useful than the reason why there are no flows.
-                if idle && self.findings.analyzer == "blint" {
-                    self.show_view(View::Signals);
-                    self.status = "blint lists no data flows for the rules, so this is what blint reports".into();
-                }
             }
         }
         // Without an agent the first key goes to the result. Whoever has pressed a key stays put.
@@ -446,7 +618,7 @@ impl App {
                 Some((&mut self.findings.list, entries))
             }
             Pane::Path => Some((&mut self.findings.places, places)),
-            Pane::Code => None,
+            Pane::Code | Pane::Explained => None,
         }
     }
 
@@ -455,6 +627,7 @@ impl App {
         self.findings.pane = match self.findings.pane {
             _ if self.findings.all.is_empty() => return,
             Pane::List if self.selected_finding().is_some() => Pane::Path,
+            Pane::Explained => Pane::Explained,
             _ => Pane::Code,
         };
     }
@@ -463,7 +636,10 @@ impl App {
     pub fn previous_pane(&mut self) {
         self.findings.pane = match self.findings.pane {
             Pane::Code if self.selected_finding().is_some() => Pane::Path,
-            _ => Pane::List,
+            _ => {
+                self.findings.code_offset = 0;
+                Pane::List
+            }
         };
     }
 
@@ -471,6 +647,9 @@ impl App {
     pub fn move_step(&mut self, down: bool) {
         self.findings.follow();
         self.findings.code_offset = 0;
+        if self.findings.pane == Pane::Explained {
+            self.findings.pane = Pane::Path;
+        }
         let places = self.findings.places_of_selected().len();
         if down { self.findings.places.down(places) } else { self.findings.places.up() }
     }
@@ -483,6 +662,10 @@ impl App {
     pub fn click_findings(&mut self, col: u16, row: u16) -> bool {
         if !self.showing_findings() {
             return false;
+        }
+        if self.findings.asking.is_some() {
+            // The reason belongs to the finding that is chosen.
+            return true;
         }
         let inside = |area: Option<Rect>| area.is_some_and(|a| contains(&a, col, row));
         let entry = |rows: &[(u16, usize)]| rows.iter().find(|(y, _)| *y == row).map(|(_, i)| *i);
@@ -498,7 +681,9 @@ impl App {
                 self.findings.code_offset = 0;
             }
         } else if inside(self.findings.code_area) {
-            self.findings.pane = Pane::Code;
+            if self.findings.pane != Pane::Explained {
+                self.findings.pane = Pane::Code;
+            }
         } else {
             return false;
         }
@@ -510,6 +695,9 @@ impl App {
         if !self.showing_findings() {
             return false;
         }
+        if self.findings.asking.is_some() {
+            return true;
+        }
         let inside = |area: Option<Rect>| area.is_some_and(|a| contains(&a, col, row));
         if inside(self.findings.code_area) || self.findings.all.is_empty() {
             self.scroll_code(if down { 3 } else { -3 });
@@ -517,6 +705,11 @@ impl App {
             self.move_step(down);
         } else if inside(self.findings.list_area) {
             let entries = self.findings.entries();
+            if self.findings.pane == Pane::Explained {
+                // The text is about the finding that was chosen.
+                self.findings.pane = Pane::List;
+                self.findings.code_offset = 0;
+            }
             if down { self.findings.list.down(entries) } else { self.findings.list.up() }
         } else {
             return false;
@@ -527,11 +720,16 @@ impl App {
 
 /// What the view says when there is no finding to show, as lines of at most `width` characters.
 pub fn without_findings(findings: &Findings, width: usize) -> Vec<String> {
-    let looked = format!(
-        "They follow the data flows that {} lists, and look for untrusted input that reaches: {}.",
-        findings.analyzer,
-        findings.looked_for()
-    );
+    let analyzer = &findings.analyzer;
+    let looked = if analyzer == "blint" {
+        "blint does not follow values through a binary, so they only use the weaknesses that it reports.".into()
+    } else {
+        format!(
+            "They follow the data flows that {analyzer} lists, and look for untrusted input that reaches: {}. They \
+             also look for single calls that are a weakness by themselves, and use what {analyzer} reports.",
+            findings.looked_for()
+        )
+    };
     let more = "The other views do not depend on the rules: v goes through them, and Ctrl+P lists everything.";
     let mut parts: Vec<String> = match &findings.progress {
         Progress::Waiting => vec!["The rules start when the analysis of the code is there.".into()],
@@ -539,7 +737,9 @@ pub fn without_findings(findings: &Findings, width: usize) -> Vec<String> {
         Progress::Failed(why) => vec![format!("The rules were not applied: {why}. So nothing is known about findings.")],
         Progress::Done => vec![
             "The rules reported nothing. That does not show that the code is safe.".into(),
-            if findings.complete {
+            if findings.complete && analyzer == "blint" {
+                "All records of blint were read.".into()
+            } else if findings.complete {
                 format!("All paths that {} lists were read.", findings.analyzer)
             } else {
                 "The scan is not complete: some of the code or some of the paths were not looked at.".into()
@@ -564,6 +764,21 @@ pub fn without_findings(findings: &Findings, width: usize) -> Vec<String> {
     // Without an analyzer there is nothing to view.
     if !findings.analyzer.is_empty() {
         lines.extend(wrap(more, width));
+    }
+    lines
+}
+
+/// The finding in words, with the indentation that the text has.
+pub fn explained_lines(findings: &Findings, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for line in findings.explained.lines() {
+        let text = line.trim_start();
+        let indent = (line.len() - text.len()).min(width / 2);
+        let wrapped = wrap(text, width.saturating_sub(indent));
+        lines.extend(wrapped.iter().map(|l| format!("{:indent$}{l}", "")));
+        if text.is_empty() {
+            lines.push(String::new());
+        }
     }
     lines
 }

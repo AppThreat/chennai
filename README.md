@@ -833,7 +833,17 @@ The list is grouped by the dangerous call. Each call has its file, line and code
 
 Enter or the right arrow goes from the list into the path and then into the code, and Esc or the left arrow goes back. `n` and `p` go through the steps without leaving the list. Code is read from the project folder only, and only from files up to 2 MiB.
 
-A finding says that a path was found. Nobody has reviewed it. The last entry of the list says what was left out, for example paths with a check that the rules cannot judge or files that the analyzer could not read, and the title says when the scan is not complete. When there are no findings, the screen says what was looked at. blint does not follow values through a binary, so for binaries the first screen shows what blint itself reports.
+Most findings say that a path was found. Others are about a single call or a record of the analyzer, and have one place and no path. Nobody has reviewed them. The last entry of the list says what was left out, for example paths with a check that the rules cannot judge or files that the analyzer could not read, and the title says when the scan is not complete. When there are no findings, the screen says what was looked at. blint does not follow values through a binary, so for binaries the findings are the weaknesses that blint reports, and when there are none the first screen shows its other records.
+
+You can decide about the chosen finding, as [`chennai triage`](#triage) does, and the list changes at once:
+
+- `e` tells the finding in words, with the usual fix, as [`chennai explain`](#explain) does. `e` or Esc goes back.
+- `a` accepts it. It is real and stays in the list.
+- `x` dismisses it. The reason is asked for, because others have to be able to follow the decision.
+- `z` postpones it for 30 days.
+- `u` takes the decision back.
+
+Findings that are dismissed, postponed or in a baseline are at the end of the list, under a line of their own. The decisions are the same ones that the commands use, so the next `chennai scan` applies them. Your rules in `~/.config/chennai/rules.toml` are used here too.
 
 `f` brings the findings back from any other view.
 
@@ -898,6 +908,9 @@ These are the most important keys. `?` lists all of them, also those that only a
 | f                            | Show the findings                                           |
 | v / V                        | Go to the next or the previous view                         |
 | n / p                        | Next or previous step of the path of a finding              |
+| e                            | Tell the finding in words                                   |
+| a / x / z                    | Accept, dismiss or postpone the finding                     |
+| u                            | Take the decision about the finding back                    |
 | Tab / Shift+Tab              | Cycle panels forward/backward                               |
 | Up/Down (or j/k)             | Navigate lists, scroll output                               |
 | PageUp/PageDown (or b/Space) | Page through lists                                          |

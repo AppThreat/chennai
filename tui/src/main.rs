@@ -646,6 +646,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(cmd) = &args.command {
         return run_subcommand(cmd);
     }
+    use_rules(&[]);
 
     eprintln!(
         r#"
