@@ -202,6 +202,64 @@ mod tests {
         }
     }
 
+    fn files(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            match path.is_dir() {
+                true => files(&path, found),
+                false => found.push(path),
+            }
+        }
+    }
+
+    #[test]
+    fn a_case_holds_its_metadata_and_its_sources() {
+        for case in CorpusCase::discover_all(&corpus_dir()).unwrap() {
+            for entry in std::fs::read_dir(corpus_dir().join(&case.name)).unwrap() {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                assert!(name == "case.toml" || name == "src", "{}: {name}", case.name);
+            }
+            for gt in &case.ground_truth {
+                assert!(gt.sink_file.starts_with("src/"), "{}", gt.sink_file);
+            }
+            // The objective is passed to chennai.
+            assert_eq!(case.objective, None, "{}", case.name);
+        }
+    }
+
+    #[test]
+    fn no_source_gives_the_answer_away() {
+        const WORDS: [&str; 22] = [
+            "vulnerab", "safe", "secur", "saniti", "fixed", "repair", "patched", "inject",
+            "travers", "exploit", "attack", "malicious", "taint", "escap", "parameteri",
+            "unvalidated", "xss", "sqli", "cmdi", "cwe", "ground truth", "negative control",
+        ];
+        const COMMENTS: [&str; 4] = ["//", "/*", "\"\"\"", "'\'\'"];
+        let mut scanned = 0;
+        for case in CorpusCase::discover_all(&corpus_dir()).unwrap() {
+            let root = corpus_dir().join(&case.name);
+            let mut sources = Vec::new();
+            files(&root.join("src"), &mut sources);
+            for path in sources {
+                let name = path.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
+                let text = std::fs::read_to_string(&path).unwrap();
+                // Jinja's `safe` filter turns escaping off: it is the weakness, not a label.
+                let lower = format!("{name}\n{}", text.replace("|safe", "")).to_lowercase();
+                for word in WORDS {
+                    assert!(!lower.contains(word), "{}/{name} says `{word}`", case.name);
+                }
+                for mark in COMMENTS {
+                    assert!(!text.contains(mark), "{}/{name} has a comment", case.name);
+                }
+                if name.ends_with(".py") {
+                    assert!(!text.contains('#'), "{}/{name} has a comment", case.name);
+                }
+                scanned += 1;
+            }
+        }
+        assert_eq!(scanned, 9);
+    }
+
     #[test]
     fn window_and_reachability_have_defaults() {
         let root = tempfile::tempdir().unwrap();

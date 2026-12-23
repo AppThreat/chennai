@@ -9,7 +9,6 @@ public class QueryExecutor {
         this.conn = conn;
     }
 
-    /** Search users by name. */
     public ResultSet searchUsers(String query) throws SQLException {
         String sql = "SELECT id, name, email FROM users WHERE name LIKE ?";
         PreparedStatement stmt = conn.prepareStatement(sql);

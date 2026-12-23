@@ -6,12 +6,10 @@ import (
 	"os"
 )
 
-// ViewHandler serves static files based on a user-supplied path parameter.
 func ViewHandler(baseDir string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userPath := r.URL.Query().Get("path")
 
-		// OpenInRoot refuses any path, or symbolic link, that leaves baseDir.
 		file, err := os.OpenInRoot(baseDir, userPath)
 		if err != nil {
 			http.Error(w, "File not found", http.StatusNotFound)

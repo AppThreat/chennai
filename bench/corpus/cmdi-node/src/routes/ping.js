@@ -3,14 +3,9 @@ const { exec } = require('child_process');
 
 const router = express.Router();
 
-/**
- * Ping endpoint: runs a network ping to a user-supplied host.
- * VULNERABLE: user input is concatenated directly into the command string.
- */
 router.get('/ping', (req, res) => {
     const host = req.query.host || 'localhost';
 
-    // Vulnerable exec() call — no input sanitization
     exec(`ping -c 3 ${host}`, (error, stdout, stderr) => {
         if (error) {
             return res.status(500).json({ error: stderr });
@@ -19,10 +14,7 @@ router.get('/ping', (req, res) => {
     });
 });
 
-/**
- * Safe version using spawn with argument array (no shell injection).
- */
-router.get('/safe-ping', (req, res) => {
+router.get('/probe', (req, res) => {
     const host = req.query.host || 'localhost';
     const { spawn } = require('child_process');
     const ping = spawn('ping', ['-c', '3', host]);

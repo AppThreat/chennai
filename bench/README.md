@@ -49,7 +49,14 @@ fair comparison):
 | `single` | `chennai <case> --json --ask "<obj>"` — flat single-agent |
 
 All three print `chennai.audit.v2` JSON on stdout. A run that cannot start, exits with an error,
-fails its build step or prints something other than JSON is recorded as a failed run.
+fails its build step or prints something that cannot be scored is recorded as a failed run.
+
+Each run gets a fresh temporary directory with a neutral name, holding a copy of the case's `src/`
+without hidden files and nothing else. chennai is started there, the arguments do not name the case,
+and the directory is removed afterwards. A case's `build` command runs in that copy. The reports are
+kept under `<results-dir>/reports/<case>/<mode>_rep<n>`, and the result file is named by case. This
+keeps the answers out of chennai's way; it is not a sandbox, and the agent runs as the same user.
+An interrupted harness can leave the temporary directory behind.
 
 Flags:
 - `--corpus DIR` — Corpus root (default: `./corpus`).
@@ -118,7 +125,11 @@ Each corpus case lives in `corpus/<case-name>/` and contains:
    must_be_reachable = true
    ```
 
-2. **Source files** — The actual code to be analyzed (under `src/` or any structure).
+2. **`src/`** — The code to be analyzed. Nothing outside it is shown to chennai.
+
+The sources must not give the answer away. A test rejects comments, docstrings and words such as
+`vulnerable`, `safe` or `fixed` in them; Jinja's `|safe` filter is allowed because it is the weakness
+of the XSS case. Cases carry no `objective` that would do the same.
 
 3. **`build`** (optional) — A build recipe to generate the atom file before analysis.
 
@@ -132,7 +143,7 @@ copy of a vulnerable case has `fixed_of = "<case>"` and no ground truth.
 | `id` | Unique identifier for this entry within the case. |
 | `cwe` | CWE identifier (e.g. `CWE-89`, `CWE-22`), compared by family. |
 | `severity` | `Critical`, `High`, `Medium`, `Low` or `Info`; compared with the severity of the matching finding. |
-| `sink_file` | Sink file path, relative to the case root. |
+| `sink_file` | Sink file path, relative to the case root, under `src/`. |
 | `sink_line` | Sink line number. |
 | `sink_code` | A snippet that the sink line contains. A test checks it against the source. |
 | `line_window` | The finding's line must be within `sink_line - line_window` to `sink_line + line_window`, ends included. Default: 5. |
@@ -180,9 +191,6 @@ Token counts are what chennai records. It does not record cache writes, so cost 
 for OpenAI-compatible providers cached tokens are part of `input`. Failed runs print no profile, so
 their tokens are not counted either.
 
-`run` points chennai at the case directory, which also holds `case.toml` with the ground truth, and a
-repaired case is named `-fixed`. Keep that in mind before reading a funded run as a measurement.
-
 ## CWE Family Mapping
 
 A finding and a ground-truth entry must belong to the same CWE family. The families come from
@@ -220,7 +228,7 @@ Any other identifier is a family of its own.
 ## Adding a New Case
 
 1. Create a directory: `corpus/<case-name>/`.
-2. Add source files under the directory.
+2. Add source files under `corpus/<case-name>/src/`.
 3. Add a `case.toml` with ground-truth entries.
 4. Run `cargo test`, which checks the case files and every `sink_line`.
 5. Update the expected rollup in `fixtures/replay/expected`: a new case shows up there as missing.
