@@ -5,7 +5,7 @@ description: "Examines a compiled program with chennai from a blint report: capa
 
 # Examine a binary
 
-The rules in [reference/safety.md](../../reference/safety.md) apply. Never run the binary.
+Read [reference/safety.md](../../reference/safety.md) first and follow its rules. Never run the binary.
 
 1. Chennai reads the report that blint made next to the file. When there is none, ask before you make one:
 

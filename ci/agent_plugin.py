@@ -188,6 +188,7 @@ def check_binary(binary):
         # A name in backticks with an underscore is a tool or an argument, or one of these words.
         for name in re.findall(r"`([a-z]+(?:_[a-z]+)+)`", text):
             words = {"dead_code", "test_code", "trusted_input", "out_of_scope", "not_assessed"}
+            words |= {"pull_request_target", "workflow_run", "owner_id"}
             if name not in known | words:
                 problems.append(f"{path}: {name} is not a tool or an argument")
     return problems

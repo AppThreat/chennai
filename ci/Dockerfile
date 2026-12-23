@@ -77,7 +77,7 @@ RUN set -eux \
     && uv pip install --system --no-cache "blint[extended]>=4.2.0"
 
 RUN set -eux \
-    && chennai --version || chennai --help >/dev/null 2>&1 || true \
+    && chennai --version \
     && rusi --version && golem --version && kosi --version && dosai --version && rg --version && blint --help >/dev/null
 
 WORKDIR /app

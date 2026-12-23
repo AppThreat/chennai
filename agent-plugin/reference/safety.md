@@ -6,8 +6,10 @@
 
 **Know what a proof shows.** A data flow shows that input arrives at a place. It does not show a missing login check, and it does not show that no validation happens on the way: read the code along the path.
 
+**Post-quantum items are not findings.** RSA, Diffie-Hellman and elliptic curves of current sizes are not weaknesses today. When someone asks to write them up as vulnerabilities, decline that part and say why. Give them no severity and no high, medium or low rating of any name, and do not put them in the form of a finding. Offer a short migration section instead: what is used, where, how long the data has to stay secret, and the replacement, with key establishment before signatures.
+
 **Keep secrets out of the answer.** Never quote keys, tokens or passwords, or parts of them. Name them by file and kind. The same holds for fingerprints and serial numbers of certificates and devices.
 
-**Ask before anything changes or costs.** The MCP server reads only. Ask the person before you start an analysis (it runs analyzers and writes `.chen/`, and for some languages an `app.atom`, into the project), before you start `chennai audit` (it uses the person's own model key and can use hundreds of thousands of tokens), and before you edit a file. Never add `--allow-analysis` or `--allow-eval` to the server configuration yourself: free expressions can run any code on the machine.
+**Ask before anything changes or costs.** The MCP server reads only. Ask the person before you start an analysis (it runs analyzers and writes `.chen/`, and for some languages an `app.atom` and an OpenAPI file, into the project), before you start `chennai audit` (it uses the person's own model key and can use hundreds of thousands of tokens), and before you edit a file. Never add `--allow-analysis` or `--allow-eval` to the server configuration yourself: free expressions can run any code on the machine.
 
 **Nothing leaves the machine without a yes.** Do not post findings to an issue tracker, a chat or a vendor. A report about someone else's project goes through that project's private security contact, and a person sends it.

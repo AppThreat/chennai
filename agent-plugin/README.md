@@ -10,10 +10,30 @@ Install chennai first, with `npm install -g @appthreat/chennai` or another way f
 | --- | --- |
 | `chennai-explore` | How a program works: callers, flows, entry points, blast radius |
 | `chennai-audit` | A security audit of a project |
+| `chennai-variants` | The same mistake elsewhere, and incomplete fixes |
+| `chennai-change-review` | The security effect of a diff or pull request |
+| `chennai-injection` | Commands, queries, templates, HTML |
+| `chennai-access-control` | Missing checks, object references, tenants |
+| `chennai-file-access` | Paths, archives, uploads, temporary files |
+| `chennai-ssrf` | Outbound requests, redirects, webhooks |
+| `chennai-deserialization` | Object formats, XML, prototype pollution |
+| `chennai-data-exposure` | Secrets and personal data in the wrong place |
+| `chennai-ai-agents` | Prompt injection, tools, MCP servers, model output |
+| `chennai-build-pipeline` | CI workflows, images and release steps |
+| `chennai-bugs` | Error handling, edge cases and business logic |
+| `chennai-concurrency` | Races, locks and repeated requests |
+| `chennai-memory-safety` | C, C++ and unsafe borders |
+| `chennai-dos` | Input that exhausts a service |
+| `chennai-malicious-code` | Backdoors and planted code |
+| `chennai-indicators` | Is this project affected by a report or advisory? |
 | `chennai-prove` | Is this one claim true? |
 | `chennai-refute` | A second, skeptical look at recorded findings |
-| `chennai-crypto` | Misuse of cryptography and post-quantum readiness |
-| `chennai-attack-surface` | What is exposed, including AI and agent parts |
+| `chennai-crypto` | Overview of a project's cryptography |
+| `chennai-crypto-keys` | Keys, passwords and randomness |
+| `chennai-crypto-protocols` | TLS, tokens and signatures |
+| `chennai-crypto-constructions` | Modes, nonces and custom schemes |
+| `chennai-pqc-readiness` | What has to move to post-quantum cryptography |
+| `chennai-attack-surface` | What is exposed, and to whom |
 | `chennai-host` | A saved BOM of a host, an image or hardware |
 | `chennai-binary` | A compiled program, from its blint report |
 | `chennai-threat-model` | The project's threat model |
@@ -46,4 +66,4 @@ The plugin sends nothing anywhere. What the tools return becomes part of the con
 
 ## Development
 
-`python3 ci/agent_plugin.py` writes the manifests of all clients. `python3 ci/agent_plugin.py --check --chennai tui/target/debug/chennai` checks them, the skills, and every command and tool name in the documents. `claude plugin validate --strict ./agent-plugin` runs the validator of Claude Code. The cases in `evals/` run with `claude plugin eval ./agent-plugin`, which uses your Claude account.
+`python3 ci/agent_plugin.py` writes the manifests of all clients. `python3 ci/agent_plugin.py --check --chennai tui/target/debug/chennai` checks them, the skills, and every command and tool name in the documents. `claude plugin validate --strict ./agent-plugin` runs the validator of Claude Code. The cases in `evals/` run with `claude plugin eval ./agent-plugin`. They need `ANTHROPIC_API_KEY` or another credential in the environment, and use it.

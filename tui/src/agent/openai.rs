@@ -341,14 +341,17 @@ fn parse_sse_stream<R: Read>(
         }
 
         // Usage info (may appear in the final chunk for some providers).
-        if let Some(u) = chunk.get("usage") {
-            let input_tokens = u.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
+        if let Some(u) = chunk.get("usage").filter(|u| u.is_object()) {
+            let prompt_tokens = u.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
+            // The prompt count includes what came from the cache, which costs less.
+            let cached = u.pointer("/prompt_tokens_details/cached_tokens").and_then(Value::as_u64);
+            let cached = cached.map(|c| (c as u32).min(prompt_tokens));
             let output_tokens = u.get("completion_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
-            usage = Some((input_tokens, output_tokens));
+            usage = Some((prompt_tokens, output_tokens));
             sink.emit(AgentEvent::Usage {
-                input_tokens,
+                input_tokens: prompt_tokens - cached.unwrap_or(0),
                 output_tokens,
-                cache_read_tokens: None,
+                cache_read_tokens: cached,
             });
         }
     }
@@ -494,6 +497,30 @@ mod tests {
         } else {
             panic!("expected tool_use block");
         }
+    }
+
+    #[test]
+    fn cached_input_is_counted_apart() {
+        let stream = concat!(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}],\"usage\":null}\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":7,\"prompt_tokens_details\":{\"cached_tokens\":80}}}\n",
+            "data: [DONE]\n",
+        );
+        let mut sink = TestSink::new();
+        let result =
+            parse_sse_stream(stream.as_bytes(), &mut sink, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        assert_eq!(result.usage, Some((100, 7)));
+        let counts: Vec<_> = sink
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Usage { input_tokens, output_tokens, cache_read_tokens } => {
+                    Some((*input_tokens, *output_tokens, *cache_read_tokens))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(counts, [(20, 7, Some(80))]);
     }
 
     #[test]

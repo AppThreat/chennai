@@ -5,13 +5,13 @@ description: "Audits a source project for security weaknesses with chennai, usin
 
 # Audit a project
 
-The rules in [reference/safety.md](../../reference/safety.md) apply. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
 
 Agree on the scope first when the project is large: one service or one kind of weakness gives a better result than a pass over everything.
 
 1. **Open.** Call `open_project`. Without an analysis nothing can be proven, so offer to run `chennai analyze` before you go on. Read `.chennai/threat-model.md` or `SECURITY.md` when there is one: it is the project's description of what counts.
 2. **Map.** Use `summary`, `query` and `evidence_query` with `leads_only`. Write down who can send input, and where it enters.
-3. **Hunt.** Start from `flows` without arguments, then look for dangerous calls with `callsites` and ask `flows` about each. Look for missing checks with `guards` and by reading the handlers. Follow the leads of `evidence_query`; the crypto, attack surface and host skills say how.
+3. **Hunt.** Start from `flows` without arguments, then look for dangerous calls with `callsites` and ask `flows` about each. Look for missing checks with `guards` and by reading the handlers. Follow the leads of `evidence_query`; the crypto, attack surface and host skills say how. For depth in one kind of weakness, use its own skill: chennai-injection, chennai-access-control, chennai-file-access, chennai-ssrf, chennai-deserialization, chennai-data-exposure, chennai-ai-agents, chennai-memory-safety, chennai-concurrency, chennai-dos or chennai-build-pipeline. When a finding holds, chennai-variants looks for its siblings.
 4. **Check.** Read the code along the path. When you believe the claim, call `report_finding` with the exact source and sink. Take its answer as it is. Correct a claim that came back as a mismatch once, and drop it when it does not hold.
 5. **Review.** Give each asserted finding to the `finding-refuter` agent, with the finding id and nothing about why you believe it. Without that agent, use the chennai-refute skill.
 6. **Report.** Use `get_report`. Lead with the findings that are proven and were upheld. List the others as unproven, and say what was not covered.

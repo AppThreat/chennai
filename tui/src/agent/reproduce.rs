@@ -15,7 +15,7 @@ use super::finding::Finding;
 use super::orchestrator::{run_subagent_with, Isolated};
 use super::record::{Reproduction, ReproductionState, StageStatus};
 use super::review::{
-    check_citation, claim_json, dispatch_read_only, save, warn_of_role_file, worst, StageRun,
+    check_citation, claim_json, dispatch_read_only, quoted_places, save, warn_of_role_file, worst, StageRun,
 };
 use super::{redact_secrets, AgentCtx, ToolExecResult};
 use serde_json::{json, Value};
@@ -667,6 +667,7 @@ fn seed(ctx: &AgentCtx, finding: &Finding, images: &[String]) -> String {
         serde_json::to_string_pretty(&claim).unwrap_or_default(),
         images.join(", ")
     );
+    out.push_str(&quoted_places(ctx, finding));
     if ctx.engine.is_none() {
         out.push_str("\n\nThere is no atom here, so use the analysis, search and read tools you have.");
     }

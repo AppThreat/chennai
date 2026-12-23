@@ -5,7 +5,7 @@ description: "Reviews a saved BOM of a host, a container image or hardware (OBOM
 
 # Review a host from its BOM
 
-The rules in [reference/safety.md](../../reference/safety.md) apply. These files describe a real machine, so keep user names, addresses and serial numbers out of the answer unless the question needs them.
+Read [reference/safety.md](../../reference/safety.md) first and follow its rules. These files describe a real machine, so keep user names, addresses and serial numbers out of the answer unless the question needs them.
 
 1. Call `open_project` with the path of the BOM file. `evidence_query` with kind `host` lists its records.
 2. When it reports no leads, the rules of `cdx-audit` have not run on the file. Ask before you run them, and put the result next to the BOM:

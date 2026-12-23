@@ -125,11 +125,10 @@ pub fn blint_tool_definitions() -> Vec<Value> {
 /// record (`report_finding`, `process_note`, `project_memory`) and those that run an expression of
 /// the model's in the engine (`atom_dsl_eval`, `atom_flows`, `atom_algorithms`).
 pub fn read_only_tool_definitions(ctx: &crate::agent::AgentCtx) -> Vec<Value> {
-    const READ_ONLY: [&str; 16] = [
-        "evidence_query",
-        "atom_traversal_docs", "atom_summary", "atom_query", "atom_flows_through", "atom_callsites",
-        "atom_callgraph", "atom_controlflow", "atom_reaches", "atom_detail", "bom_query", "ripgrep",
-        "read_file", "git_diff", "git_log", "git_show",
+    // Every definition is sent with every turn, so only what one claim needs is here.
+    const READ_ONLY: [&str; 9] = [
+        "evidence_query", "atom_query", "atom_callsites", "atom_callgraph", "atom_controlflow",
+        "atom_reaches", "atom_detail", "ripgrep", "read_file",
     ];
     session_tool_definitions(ctx)
         .into_iter()

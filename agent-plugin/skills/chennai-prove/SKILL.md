@@ -5,7 +5,7 @@ description: "Checks one claimed weakness against the code with an analyzer: doe
 
 # Prove or refute one claim
 
-The rules in [reference/safety.md](../../reference/safety.md) apply. [reference/tools.md](../../reference/tools.md) lists the tools.
+Read [reference/safety.md](../../reference/safety.md) first and follow its rules. [reference/tools.md](../../reference/tools.md) lists the tools.
 
 1. Put the claim into one sentence: which input, which dangerous call, which harm. Ask when the place is not clear.
 2. Call `open_project`, and find the exact lines of the source and the sink with `callsites`, `query` and by reading.

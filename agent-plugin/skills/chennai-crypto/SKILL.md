@@ -5,7 +5,7 @@ description: "Reviews how a project uses cryptography with chennai: disabled cer
 
 # Review cryptography
 
-The rules in [reference/safety.md](../../reference/safety.md) apply.
+Read [reference/safety.md](../../reference/safety.md) first and follow its rules. This is the overview. For depth, continue with chennai-crypto-keys (keys, passwords, randomness), chennai-crypto-protocols (TLS, tokens, signatures), chennai-crypto-constructions (modes, nonces, custom schemes) or chennai-pqc-readiness.
 
 1. Call `open_project`, then `evidence_query` with kind `crypto` and `leads_only`. When it says that nothing looked for cryptography, offer to run `chennai analyze`, which makes a CBOM with cdxgen.
 2. For each lead, read the code and decide what the primitive is for. MD5 for a cache key is harmless; MD5 for a password or a signature is not.
