@@ -1,0 +1,25 @@
+tui/Cargo.lock
+  s_99149a04ea4a5d::t_0205ad2a32cfbb 295
+tui/Cargo.toml
+  s_99149a04ea4a5d::t_14f89f16ec18cf 30
+tui/src/agent/mod.rs
+  s_99149a04ea4a5d::t_e8be74f90687fc 27,40
+tui/src/agent/redact.rs
+  s_99149a04ea4a5d::t_83d12627da1458 1-399
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7b7da5e1ae1161951431b471eb203d402e026050",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
