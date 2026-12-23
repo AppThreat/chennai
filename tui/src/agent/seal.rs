@@ -5,6 +5,7 @@
 //! nothing was found. Each file chennai writes there therefore has a seal beside it, made with a
 //! key that stays in the user's home directory, and a file without a valid seal is not read.
 
+use crate::shared::programs::RealPath;
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -68,7 +69,7 @@ fn seal_path(path: &Path) -> PathBuf {
 
 /// The seal covers the place as well, so that a sealed file cannot be moved to another project.
 fn seal(path: &Path, content: &str) -> Option<String> {
-    let place = path.parent()?.canonicalize().ok()?.join(path.file_name()?);
+    let place = path.parent()?.real_path().ok()?.join(path.file_name()?);
     let key = key()?;
     let mut inner = Sha256::new();
     inner.update(key);

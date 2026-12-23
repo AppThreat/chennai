@@ -3,6 +3,7 @@
 //! A rule file is TOML. It is used when the user names it or keeps it in their configuration. One
 //! that lies in the analyzed project is not used on its own, because it could switch rules off.
 
+use crate::shared::programs::RealPath;
 use super::facts::{CALL_RULES, CallRule};
 use super::rules::{Need, Origin, RULES, Rule, Sink};
 use super::run;
@@ -357,7 +358,7 @@ pub fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
 pub fn test(dir: &Path, engine: Option<String>) -> Result<(String, bool), String> {
     let set = active();
     let temporary = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let root = temporary.path().canonicalize().map_err(|e| e.to_string())?.join("project");
+    let root = temporary.path().real_path().map_err(|e| e.to_string())?.join("project");
     copy(dir, &root).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut expected = BTreeSet::new();
     marks(&root, &root, &mut expected);

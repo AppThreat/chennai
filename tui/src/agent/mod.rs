@@ -398,10 +398,11 @@ pub struct ToolEnv<'a> {
 impl ToolEnv<'_> {
     /// The BOM evidence of the run, read from the reports directory or the project when needed.
     pub fn package_uses(&self) -> Result<Vec<crate::bom::uses::Use>, String> {
-        let atom = self.engine.and_then(|e| e.lock().unwrap().atom.clone()).ok_or("no atom is open")?;
+        let engine = self.engine.ok_or("no atom is open")?;
+        let atom = engine.lock().unwrap().atom.clone().ok_or("no atom is open")?;
         let source = self.source_root.map(std::path::Path::new).ok_or("no source root configured")?;
         let own = source.join(".chen").join("chennai-reports");
-        crate::bom::uses::load(&atom, source, self.reports_dir.unwrap_or(&own))
+        crate::bom::uses::load(&atom, source, self.reports_dir.unwrap_or(&own), |to| engine.lock().unwrap().copy_atom(to))
     }
 
     pub fn evidence(&self) -> Arc<crate::evidence::Evidence> {

@@ -3,6 +3,7 @@
 use crate::bom::uses::AtomFile;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
+use crate::shared::programs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -27,6 +28,8 @@ pub struct Engine {
     next_id: i64,
     /// The atom that is open, for tools that read it in another process.
     pub atom: Option<AtomFile>,
+    /// A copy from before the atom was opened, where it cannot be read afterwards.
+    copy: Option<tempfile::TempPath>,
 }
 
 impl Engine {
@@ -35,21 +38,17 @@ impl Engine {
     pub fn resolve_command(explicit: Option<&str>) -> Option<PathBuf> {
         if let Some(p) = explicit {
             let pb = PathBuf::from(p);
-            return pb.exists().then_some(pb);
+            return programs::startable(&pb);
         }
-        if let Ok(p) = std::env::var("CHENNAI_ENGINE") {
-            let pb = PathBuf::from(p);
-            if pb.exists() {
-                return Some(pb);
-            }
+        if let Some(engine) = programs::given("CHENNAI_ENGINE") {
+            return Some(engine);
         }
         // Look relative to the TUI binary (npm/bundled layout: bin/chennai + bin/chennai-engine)
         if let Ok(exe) = std::env::current_exe()
-            && let Some(parent) = exe.parent() {
-                let sibling = parent.join("chennai-engine");
-                if sibling.exists() {
-                    return Some(sibling);
-                }
+            && let Some(parent) = exe.parent()
+            && let Some(sibling) = programs::startable(&parent.join("chennai-engine"))
+        {
+            return Some(sibling);
         }
         let candidates = [
             "engine/target/universal/stage/bin/chennai-engine",
@@ -57,8 +56,7 @@ impl Engine {
         ];
         candidates
             .iter()
-            .map(PathBuf::from)
-            .find(|pb| pb.exists())
+            .find_map(|c| programs::startable(Path::new(c)))
     }
 
     /// Spawn the engine in `--serve` mode.
@@ -83,7 +81,16 @@ impl Engine {
             stdout: BufReader::new(stdout),
             next_id: 0,
             atom: None,
+            copy: None,
         })
+    }
+
+    /// Copy the open atom to `to`, for a tool that reads it in another process.
+    pub fn copy_atom(&self, to: &Path) -> Result<(), String> {
+        let open = &self.atom.as_ref().ok_or("no atom is open")?.path;
+        std::fs::copy(self.copy.as_deref().unwrap_or(open), to)
+            .map(drop)
+            .map_err(|e| format!("{}: {e}", open.display()))
     }
 
     /// Send a request and block for its response, returning the `data` payload deserialized.
@@ -92,6 +99,15 @@ impl Engine {
         cmd: &str,
         args: Value,
     ) -> Result<T, EngineError> {
+        // The engine locks the atom, and Windows then lets no other process read it. Closing it for a
+        // moment is no way out, because the engine writes to the file when it closes it.
+        if cfg!(windows) && cmd == "open" {
+            self.copy = args["path"].as_str().and_then(|atom| {
+                let copy = tempfile::NamedTempFile::new().ok()?.into_temp_path();
+                std::fs::copy(atom, &copy).ok()?;
+                Some(copy)
+            });
+        }
         self.next_id += 1;
         let id = self.next_id;
         let req = json!({"id": id, "cmd": cmd, "args": args});
@@ -135,8 +151,7 @@ impl Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        programs::end(&mut self.child);
     }
 }
 

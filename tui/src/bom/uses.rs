@@ -103,14 +103,20 @@ pub fn saved(atom: &AtomFile, reports: &Path) -> Option<Vec<Use>> {
     parse(&seal::read(&path)?).ok()
 }
 
-/// The uses for this atom, made with the atom CLI when they are not there yet.
-pub fn load(atom: &AtomFile, source: &Path, reports: &Path) -> Result<Vec<Use>, String> {
+/// The uses for this atom, made with the atom CLI when they are not there yet. `copy_atom` writes a
+/// copy of the atom to a path, which atom works on.
+pub fn load(
+    atom: &AtomFile,
+    source: &Path,
+    reports: &Path,
+    copy_atom: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<Vec<Use>, String> {
     if let Some(uses) = saved(atom, reports) {
         return Ok(uses);
     }
     let work = tempfile::tempdir().map_err(|e| e.to_string())?;
     let (copy, slice) = (work.path().join("copy.atom"), work.path().join(SLICE));
-    std::fs::copy(&atom.path, &copy).map_err(|e| format!("{}: {e}", atom.path.display()))?;
+    copy_atom(&copy)?;
 
     let mut command = Command::new(super::find_atom()?);
     command.arg("callsites").arg("--reuse-atom").arg("-l").arg(&atom.language);
@@ -317,7 +323,10 @@ mod tests {
         let path = crate::bom::generate_atom(dir.path(), &dir.path().join("app.atom"), "js").unwrap();
         let before = std::fs::read(&path).unwrap();
         let atom = AtomFile { path: path.clone(), language: "JSSRC".into() };
-        let uses = load(&atom, dir.path(), &dir.path().join("reports")).unwrap();
+        let uses = load(&atom, dir.path(), &dir.path().join("reports"), |to| {
+            std::fs::copy(&path, to).map(drop).map_err(|e| e.to_string())
+        })
+        .unwrap();
         assert!(uses.iter().any(|u| u.is_of("lodash") && u.path == "template" && u.line == 2), "{uses:?}");
         assert_eq!(std::fs::read(&path).unwrap(), before, "the open atom is left alone");
         assert!(saved(&atom, &dir.path().join("reports")).is_some());

@@ -6,6 +6,7 @@
 //! replace them. A refutation counts only when the stage completed and every cited file and line
 //! exists inside the source root. Anything else leaves the finding not assessed.
 
+use crate::shared::programs::RealPath;
 use super::cwe::cwe_family;
 use crate::evidence::Evidence;
 use super::finding::{Finding, FindingSet, Location};
@@ -626,7 +627,7 @@ pub fn check_citation(root: Option<&str>, file: &str, line: u64) -> Result<Locat
 }
 
 fn cited_line(root: &str, file: &str, line: u64) -> Result<Location, String> {
-    let root_real = Path::new(root).canonicalize().map_err(|_| "there is no source root")?;
+    let root_real = Path::new(root).real_path().map_err(|_| "there is no source root")?;
     let path = Path::new(file);
     let relative: &Path = if path.is_absolute() {
         path.strip_prefix(&root_real)

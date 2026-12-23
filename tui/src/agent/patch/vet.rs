@@ -325,14 +325,21 @@ fn removed_functions(before: &str, after: &str) -> Vec<String> {
 /// Let the language's own parser read the text. `None` when there is none for it here. Nothing of
 /// the project is run.
 fn parses(file: &str, text: &str) -> Option<Result<(), String>> {
+    let python: &[&str] = &["-I", "-c", "import ast,sys; ast.parse(sys.stdin.buffer.read())"];
     let (program, args): (&str, &[&str]) = match file.rsplit_once('.')?.1 {
-        "py" => ("python3", &["-I", "-c", "import ast,sys; ast.parse(sys.stdin.buffer.read())"]),
+        // On Windows `python3` is often a placeholder that only names the Microsoft Store.
+        "py" => return parsed_by("python3", python, text).or_else(|| parsed_by("python", python, text)),
         "go" => ("gofmt", &["-e"]),
         "php" => ("php", &["-n", "-l"]),
         "rb" => ("ruby", &["--disable=gems", "-c"]),
         "rs" => ("rustfmt", &["--edition", "2024", "--emit", "stdout"]),
         _ => return None,
     };
+    parsed_by(program, args, text)
+}
+
+/// What `program` says about `text`. `None` when it is not there or says nothing about it.
+fn parsed_by(program: &str, args: &[&str], text: &str) -> Option<Result<(), String>> {
     let mut child = Command::new(program)
         .args(args)
         .current_dir(std::env::temp_dir())
@@ -357,6 +364,10 @@ fn parses(file: &str, text: &str) -> Option<Result<(), String>> {
         return None;
     }
     let last = error.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
+    // Python names the exception, and a placeholder or another failure of the program does not.
+    if program.starts_with("python") && !last.contains("Error") {
+        return None;
+    }
     Some(Err(last.trim().chars().take(200).collect()))
 }
 

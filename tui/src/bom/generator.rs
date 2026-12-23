@@ -1,4 +1,5 @@
 use crate::bom::store::BomStore;
+use crate::shared::programs;
 use std::path::{Path, PathBuf};
 
 /// Known lifecycle phases for multi-phase BOM generation.
@@ -367,14 +368,7 @@ pub fn ensure_bom(
 /// 2. `cdxgen` in PATH
 /// 3. `node_modules/.bin/cdxgen` relative to the TUI binary
 pub fn find_cdxgen() -> Result<PathBuf, String> {
-    if let Ok(path) = std::env::var("CDXGEN_CMD") {
-        let pb = PathBuf::from(&path);
-        if pb.is_file() {
-            return Ok(pb);
-        }
-    }
-
-    if let Some(path) = which("cdxgen") {
+    if let Some(path) = programs::given("CDXGEN_CMD").or_else(|| programs::on_path("cdxgen")) {
         return Ok(path);
     }
 
@@ -385,25 +379,13 @@ pub fn find_cdxgen() -> Result<PathBuf, String> {
                 parent.join("..").join("node_modules").join(".bin").join("cdxgen"),
             ];
             for c in &candidates {
-                if c.is_file() {
-                    return Ok(c.clone());
+                if let Some(program) = programs::startable(c) {
+                    return Ok(program);
                 }
             }
     }
 
     Err("cdxgen not found. Install it with: npm install -g @cdxgen/cdxgen".to_string())
-}
-
-/// Simple `which` replacement that checks PATH.
-fn which(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var("PATH").ok()?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 #[cfg(test)]

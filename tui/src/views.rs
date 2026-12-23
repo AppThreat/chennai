@@ -5,6 +5,7 @@
 //! built from the report that is already loaded. When a report cannot have a view, the view says
 //! so in words, because an empty table would read as "there is none".
 
+use crate::shared::programs::RealPath;
 use crate::agent::markdown::visible;
 use crate::blint::BlintCtx;
 use crate::bom::uses::Use;
@@ -273,7 +274,7 @@ pub fn of_backend(backend: &dyn Backend, view: View, source_root: Option<&str>) 
 fn flow_set(flows: Flows, source_root: Option<&str>) -> FlowSet {
     // Some reports name files by their full path, and a temporary folder can have two of them.
     let root = source_root.unwrap_or("");
-    let canonical = std::path::Path::new(root).canonicalize().unwrap_or_default();
+    let canonical = std::path::Path::new(root).real_path().unwrap_or_default();
     let canonical = canonical.to_string_lossy();
     let file = |step: &crate::agent::proof::FlowStep| one_line(&relative(&step.file, &[root, &canonical]));
     // The kind of input or call is the shorter name, and where it is follows as a tag.

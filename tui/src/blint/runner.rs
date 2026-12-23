@@ -1,3 +1,4 @@
+use crate::shared::programs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,14 +20,7 @@ pub const BLINT_CALLGRAPH_FILENAME: &str = "callgraph.graphml";
 /// 2. `blint` on PATH (pip/uv install)
 #[allow(dead_code)]
 pub fn find_blint() -> Result<PathBuf, String> {
-    if let Ok(path) = std::env::var("BLINT_CMD") {
-        let pb = PathBuf::from(&path);
-        if pb.is_file() {
-            return Ok(pb);
-        }
-    }
-
-    if let Some(path) = which("blint") {
+    if let Some(path) = programs::given("BLINT_CMD").or_else(|| programs::on_path("blint")) {
         return Ok(path);
     }
 
@@ -96,17 +90,6 @@ pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<
     };
 
     Ok((metadata_path, sbom_path))
-}
-
-fn which(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var("PATH").ok()?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 #[cfg(test)]

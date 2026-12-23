@@ -1,5 +1,6 @@
 //! The project a session works on, and the limits on what may be opened.
 
+use crate::shared::programs::RealPath;
 use super::Options;
 use crate::agent::record::RunRecord;
 use crate::agent::AgentCtx;
@@ -90,7 +91,7 @@ impl Project {
 
 /// `path` without symlinks, when it is below an allowed directory.
 fn allowed(options: &Options, path: &Path) -> Result<PathBuf, String> {
-    let real = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
+    let real = path.real_path().map_err(|e| format!("{}: {e}", path.display()))?;
     if options.allowed.iter().any(|dir| real.starts_with(dir)) {
         return Ok(real);
     }

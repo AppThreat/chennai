@@ -15,7 +15,7 @@ fn go_project() -> TempDir {
 }
 
 fn server(dirs: &[&Path]) -> Server {
-    let allowed = dirs.iter().map(|d| d.canonicalize().unwrap()).collect();
+    let allowed = dirs.iter().map(|d| d.real_path().unwrap()).collect();
     Server::new(Options { allowed, analysis: false, eval: false, engine: None })
 }
 

@@ -15,6 +15,8 @@
 //! When the tools are missing but `npm` is available, chennai can install all three packages
 //! globally with a single `npm install -g --ignore-scripts` invocation.
 
+use crate::shared::programs::RealPath;
+use crate::shared::programs;
 use std::path::{Path, PathBuf};
 
 /// Filename used for the generated atom file.
@@ -135,14 +137,7 @@ fn has_glob(dir: &Path, pattern: &str) -> bool {
 /// 1. `ATOM_CMD` environment variable
 /// 2. `atom` on `PATH`
 pub fn find_atom() -> Result<PathBuf, String> {
-    if let Ok(path) = std::env::var("ATOM_CMD") {
-        let pb = PathBuf::from(&path);
-        if pb.is_file() {
-            return Ok(pb);
-        }
-    }
-
-    if let Some(path) = which("atom") {
+    if let Some(path) = programs::given("ATOM_CMD").or_else(|| programs::on_path("atom")) {
         return Ok(path);
     }
 
@@ -154,7 +149,7 @@ pub fn find_atom() -> Result<PathBuf, String> {
 
 /// Check whether `npm` is available on PATH.
 pub fn find_npm() -> Option<PathBuf> {
-    which("npm").or_else(|| which("npm.cmd"))
+    programs::on_path("npm")
 }
 
 // ---------------------------------------------------------------------------
@@ -274,9 +269,9 @@ pub fn atom_output_path(source_dir: &Path) -> PathBuf {
 /// The `php-parse` of the atom-parsetools whose `phpastgen` is on `path`. A program of the project
 /// itself is not used.
 fn php_parser(path: &std::ffi::OsStr, project: &Path) -> Option<PathBuf> {
-    let project = project.canonicalize().ok()?;
+    let project = project.real_path().ok()?;
     for dir in std::env::split_paths(path).filter(|d| d.is_absolute()) {
-        let Ok(program) = dir.join("phpastgen").canonicalize() else { continue };
+        let Ok(program) = dir.join("phpastgen").real_path() else { continue };
         // A link leads into the package. On Windows npm writes a script next to it instead.
         let packages = [
             program.parent().map(Path::to_path_buf),
@@ -285,21 +280,9 @@ fn php_parser(path: &std::ffi::OsStr, project: &Path) -> Option<PathBuf> {
         ];
         for package in packages.into_iter().flatten() {
             let parser = package.join("plugins").join("bin").join("php-parse");
-            if parser.is_file() && parser.canonicalize().is_ok_and(|p| !p.starts_with(&project)) {
+            if parser.is_file() && parser.real_path().is_ok_and(|p| !p.starts_with(&project)) {
                 return Some(parser);
             }
-        }
-    }
-    None
-}
-
-/// Simple `<stdin.h>` / `which` replacement.
-fn which(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var("PATH").ok()?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
         }
     }
     None
@@ -348,14 +331,14 @@ mod tests {
     #[test]
     fn test_which_returns_none_for_nonexistent() {
         assert!(
-            which("this-command-definitely-does-not-exist-12345xyz").is_none()
+            programs::on_path("this-command-definitely-does-not-exist-12345xyz").is_none()
         );
     }
 
     #[test]
     fn the_php_parser_comes_from_the_tools_and_not_from_the_project() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = dir.path().real_path().unwrap();
         let project = root.join("project");
         let install = |modules: &Path| {
             let parser = modules.join("@appthreat/atom-parsetools/plugins/bin/php-parse");
@@ -363,7 +346,7 @@ mod tests {
                 std::fs::create_dir_all(file.parent().unwrap()).unwrap();
                 std::fs::write(file, "").unwrap();
             }
-            (modules.join(".bin"), parser.canonicalize().unwrap())
+            (modules.join(".bin"), parser.real_path().unwrap())
         };
         let (own, _) = install(&project.join("node_modules"));
         let (tools, parser) = install(&root.join("tools/node_modules"));
@@ -371,7 +354,7 @@ mod tests {
         let path = std::env::join_paths([Path::new("relative"), &own]).unwrap();
         assert_eq!(php_parser(&path, &project), None);
         let path = std::env::join_paths([own, tools]).unwrap();
-        assert_eq!(php_parser(&path, &project).map(|p| p.canonicalize().unwrap()), Some(parser));
+        assert_eq!(php_parser(&path, &project).map(|p| p.real_path().unwrap()), Some(parser));
     }
 
     #[test]

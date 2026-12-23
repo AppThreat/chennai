@@ -1,6 +1,7 @@
 //! The findings of the rules in the interface: the scan in the background, which finding and which
 //! step of its path is chosen, and the code around that step.
 
+use crate::shared::programs::RealPath;
 use crate::agent::explain::explain_with;
 use crate::agent::finding::{Finding, Location, Severity};
 use crate::agent::fingerprint::relative_file;
@@ -331,7 +332,7 @@ fn relative_steps(mut finding: Finding, root: Option<&str>) -> Finding {
 /// Keep a decision about `finding`, or take it back without one.
 fn record(root: Option<&Path>, finding: &Finding, triage: Option<Triage>) -> Result<(), String> {
     let root = root.ok_or("the folder with the source code is not known")?;
-    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let root = root.real_path().map_err(|e| e.to_string())?;
     // Another run may have decided about something else in the meantime.
     let change = || {
         let mut decisions = Decisions::load(&root)?;

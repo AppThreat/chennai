@@ -488,18 +488,19 @@ fn is_c(ctx: &AgentCtx) -> bool {
 
 /// Run `atom memory-safety` on the open atom, which stays as it is.
 fn memory_safety(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
-    let (Some(root), Some(reports_dir)) = (&ctx.source_root, &ctx.reports_dir) else {
+    let (Some(root), Some(reports_dir), Some(engine)) = (&ctx.source_root, &ctx.reports_dir, &ctx.engine) else {
         return Err("the source directory is not known".into());
     };
-    let engine = ctx.engine.as_ref().map(|e| e.lock().unwrap());
-    let atom = engine.and_then(|e| e.atom.as_ref().map(|a| a.path.clone())).ok_or("the atom file is not known")?;
     let out = Path::new(reports_dir).join(MEMORY_REPORT);
     if out.exists() {
         std::fs::remove_file(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     }
+    let work = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let copy = work.path().join("copy.atom");
+    engine.lock().unwrap().copy_atom(&copy)?;
     let status = std::process::Command::new(bom::atom_gen::find_atom()?)
         .args(["memory-safety", "--reuse-atom", "--language", "c", "--output"])
-        .arg(&atom)
+        .arg(&copy)
         .arg("--slice-outfile")
         .arg(&out)
         .arg(root)

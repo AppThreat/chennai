@@ -10,6 +10,7 @@
 //! of the claimed weakness: a test could be written to notice the emptied file, or could load the
 //! file and print the marker in its own code. The test's files are kept for a reader to judge.
 
+use crate::shared::programs::RealPath;
 use super::budget::{weighted_tokens, Limits};
 use super::finding::Finding;
 use super::orchestrator::{run_subagent_with, Isolated};
@@ -415,7 +416,7 @@ impl Bench<'_> {
         };
 
         std::fs::create_dir_all(self.reports).map_err(|e| format!("cannot create the reports directory: {e}"))?;
-        let reports = self.reports.canonicalize().map_err(|e| e.to_string())?;
+        let reports = self.reports.real_path().map_err(|e| e.to_string())?;
         let base = directory(&reports, &Path::new("reproducers").join(&self.finding_id))?;
         let token = random_hex();
         let run = directory(&base, Path::new(&format!("run-{}", &token[..8])))?;
@@ -565,7 +566,7 @@ pub fn run(ctx: &AgentCtx, options: &Options, allowance: Option<u64>, max_turns:
         }
         StageRun { status: StageStatus::NotRun, summary: reason }
     };
-    let Some(source) = ctx.source_root.as_ref().and_then(|r| Path::new(r).canonicalize().ok()) else {
+    let Some(source) = ctx.source_root.as_ref().and_then(|r| Path::new(r).real_path().ok()) else {
         return unavailable("there is no source root to test".into());
     };
     let Some(reports) = ctx.reports_dir.clone() else {
@@ -879,6 +880,7 @@ mod tests {
     fn sandbox_holds() {
         // Below the build directory, which a runtime in a virtual machine can mount.
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        std::fs::create_dir_all(&base).unwrap();
         let dir = tempfile::tempdir_in(base).unwrap();
         let source = dir.path().join("source");
         std::fs::create_dir(&source).unwrap();
@@ -886,7 +888,7 @@ mod tests {
         readable_by_all(dir.path(), 0o755).unwrap();
         readable_by_all(&source, 0o755).unwrap();
         readable_by_all(&source.join("app.sh"), 0o644).unwrap();
-        let source = source.canonicalize().unwrap();
+        let source = source.real_path().unwrap();
 
         let Some(runtime) = Runtime::find(&source) else {
             eprintln!("skipped: neither docker nor podman answers");
@@ -961,11 +963,12 @@ mod tests {
         use crate::agent::review::tests::{ctx, finding_at, get, Reply};
 
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        std::fs::create_dir_all(&base).unwrap();
         let dir = tempfile::tempdir_in(base).unwrap();
         std::fs::write(dir.path().join("app.sh"), "# app\nv=$1\neval \"$v\"\n").unwrap();
         readable_by_all(dir.path(), 0o755).unwrap();
         readable_by_all(&dir.path().join("app.sh"), 0o644).unwrap();
-        let source = dir.path().canonicalize().unwrap();
+        let source = dir.path().real_path().unwrap();
         let local = Runtime::find(&source).map(|r| r.official_images()).unwrap_or_default();
         let Some(image) = local.into_iter().find(|i| {
             ["debian:", "alpine:", "busybox:", "ubuntu:"].iter().any(|p| i.contains(p))

@@ -300,6 +300,7 @@ dependencies = [
  "clap",
  "crossterm",
  "ctrlc",
+ "dunce",
  "getrandom 0.4.4",
  "jsonschema",
  "ratatui",

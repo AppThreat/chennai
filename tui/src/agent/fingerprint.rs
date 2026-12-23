@@ -1,5 +1,6 @@
 //! The fingerprint that names a finding across runs, and the reading of source lines behind it.
 
+use crate::shared::programs::RealPath;
 use super::cwe::cwe_family;
 use super::finding::{Finding, Location};
 use super::shell::confine_path;
@@ -48,7 +49,7 @@ pub fn fingerprint(finding: &Finding, root: Option<&str>) -> String {
 /// `file` with `/` separators, relative to the source root when it names a file inside it.
 pub fn relative_file(root: Option<&str>, file: &str) -> String {
     let inside = root.and_then(|root| {
-        let canonical_root = Path::new(root).canonicalize().ok()?;
+        let canonical_root = Path::new(root).real_path().ok()?;
         let path = confine_path(Path::new(root), file).ok()?;
         let relative = path.strip_prefix(canonical_root).ok()?;
         Some(relative.to_string_lossy().into_owned())

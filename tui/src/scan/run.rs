@@ -1,5 +1,6 @@
 //! Opening a project for a scan, and what follows once its paths are judged.
 
+use crate::shared::programs::RealPath;
 use super::files::{self, Analyzed};
 use super::scan;
 use crate::agent::audit::{AuditOutcome, StageResult};
@@ -64,7 +65,7 @@ struct Prepared {
 
 /// Analyze the project when there is no current analysis, and open it.
 fn prepare(options: &Options) -> Result<Prepared, String> {
-    let real = |p: &Path| p.canonicalize().map_err(|e| format!("{}: {e}", p.display()));
+    let real = |p: &Path| p.real_path().map_err(|e| format!("{}: {e}", p.display()));
     let path = real(&options.path)?;
     let source = match &options.source {
         Some(source) => real(source)?,

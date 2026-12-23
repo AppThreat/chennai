@@ -3,6 +3,7 @@
 //! Everything happens in copies below a temporary directory, so the user's checkout, its index and
 //! its list of worktrees stay as they are.
 
+use crate::shared::programs::RealPath;
 use crate::agent::change::is_output;
 use crate::agent::shell::git_text;
 use serde_json::Value;
@@ -44,7 +45,7 @@ fn copy_files(from: &Path, to: &Path, files: Vec<String>) -> Result<Vec<String>,
         let source = from.join(&file);
         let regular = source.symlink_metadata().is_ok_and(|m| m.is_file());
         // A file below a linked directory is not in the project either.
-        let inside = source.canonicalize().is_ok_and(|p| p == from.join(&file));
+        let inside = source.real_path().is_ok_and(|p| p == from.join(&file));
         if !regular || !inside {
             continue;
         }
@@ -338,7 +339,7 @@ mod tests {
     #[test]
     fn a_copy_has_no_links_and_no_output_of_chennai() {
         let project = tempfile::tempdir().unwrap();
-        let root = project.path().canonicalize().unwrap();
+        let root = project.path().real_path().unwrap();
         std::fs::write(root.join("a.py"), "x").unwrap();
         std::fs::write(root.join("app.atom"), "x").unwrap();
         std::fs::create_dir(root.join(".chen")).unwrap();
@@ -352,7 +353,7 @@ mod tests {
     #[test]
     fn a_second_copy_holds_what_the_first_one_does() {
         let first = tempfile::tempdir().unwrap();
-        let root = first.path().canonicalize().unwrap();
+        let root = first.path().real_path().unwrap();
         std::fs::create_dir_all(root.join("src/target")).unwrap();
         std::fs::write(root.join("src/target/h.py"), "x").unwrap();
         std::fs::write(root.join("a.py"), "x").unwrap();

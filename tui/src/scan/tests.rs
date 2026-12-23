@@ -1,3 +1,4 @@
+use crate::shared::programs::RealPath;
 use super::facts::{Call, CALL_RULES, calls_that_match};
 use super::own::{RuleSet, copy, marks, rule_of};
 use super::rules::{self, Input, Need, Origin, RULES};
@@ -615,7 +616,7 @@ fn scan_sample(language: &str) {
     let samples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/scan");
     let dir = tempfile::tempdir().unwrap();
     // The analyzers name files by their real paths. The analyzer of C leaves out directories whose name starts with a dot.
-    let root = dir.path().canonicalize().unwrap().join("project");
+    let root = dir.path().real_path().unwrap().join("project");
     copy(&samples.join(language), &root).unwrap();
     let mut expected = BTreeSet::new();
     marks(&root, &root, &mut expected);

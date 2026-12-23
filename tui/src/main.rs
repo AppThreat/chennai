@@ -21,6 +21,7 @@ mod shared;
 mod ui;
 mod views;
 
+use crate::shared::programs::RealPath;
 use agent::report::{ExportFormat, MinSeverity, Report, ReportFormat, ReportSettings, View};
 use agent::{report::SchemaVersion, finding::FindingSet, finding::RunProfile, finding::TokenLedger, process_note::ProcessNote, AgentCtx, DebugLogger};
 use app::{App, BgStatus, BgTaskInfo, InitPhase, Panel};
@@ -643,6 +644,7 @@ fn fetch_atom_tags(eng: &mut Engine) -> Option<String> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    shared::programs::keep_out_of_the_current_folder();
     let args = Args::parse();
 
     // Check for subcommands before anything else.
@@ -677,7 +679,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     // Prefer an absolute path over a relative one like "."; fall back to the raw path if
     // canonicalization fails (e.g. the path does not exist yet).
-    let path_buf = std::fs::canonicalize(&path_buf).unwrap_or(path_buf);
+    let path_buf = path_buf.real_path().unwrap_or(path_buf);
     let path = &path_buf;
 
     let mut config = Config::load_with_base_url(args.provider.as_deref(), args.model.as_deref(), args.api_key.as_deref(), args.base_url.as_deref(), args.no_thinking, args.effort.as_deref(), args.orchestrate, args.max_subagents, args.turn_budget, args.token_budget);
@@ -2461,7 +2463,7 @@ fn run_audit_subcommand(
         Some(p) => p.to_path_buf(),
         None => std::env::current_dir()?,
     };
-    let path_buf = std::fs::canonicalize(&path_buf).unwrap_or(path_buf);
+    let path_buf = path_buf.real_path().unwrap_or(path_buf);
     let path = &path_buf;
     configure_reports(path, min_severity, exports);
 
@@ -2505,11 +2507,11 @@ fn run_audit_subcommand(
         given.push(path.to_path_buf());
     }
     let mut evidence = gather_evidence(source_root.as_deref(), &reports_dir, &given, change.is_none())?;
-    let atom = engine.as_ref().and_then(|e| e.lock().unwrap().atom.clone());
-    if let (Some(atom), Some(root)) = (atom, &source_root)
+    let atom = engine.as_ref().and_then(|e| e.lock().unwrap().atom.clone().map(|atom| (e, atom)));
+    if let (Some((engine, atom)), Some(root)) = (atom, &source_root)
         && evidence.leads(evidence::Kind::Package).next().is_some()
     {
-        match bom::uses::load(&atom, Path::new(root), &reports_dir) {
+        match bom::uses::load(&atom, Path::new(root), &reports_dir, |to| engine.lock().unwrap().copy_atom(to)) {
             Ok(uses) => evidence.add_uses(&uses),
             Err(e) => eprintln!("[audit] The uses of packages are not listed: {e}"),
         }
@@ -2603,7 +2605,7 @@ fn write_patches(
     options: &agent::patch::Options,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let path = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
+    let path = path.real_path().map_err(|e| format!("{}: {e}", path.display()))?;
     if !path.is_dir() {
         return Err("chennai patch needs a project directory with source code".into());
     }
@@ -2692,7 +2694,7 @@ fn init_threat_model(
         Some(p) => p.to_path_buf(),
         None => std::env::current_dir()?,
     };
-    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    let path = path.real_path().unwrap_or(path);
     let source_dir = source.map_or_else(|| path.clone(), PathBuf::from);
     let root = project_root(&source_dir).to_path_buf();
     if let Some(found) = agent::threat_model::existing(&root) {
@@ -2950,7 +2952,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             let dirs = if allow_dir.is_empty() { vec![PathBuf::from(".")] } else { allow_dir.clone() };
             let allowed: Result<Vec<PathBuf>, String> = dirs
                 .iter()
-                .map(|d| d.canonicalize().map_err(|e| format!("--allow-dir {}: {e}", d.display())))
+                .map(|d| d.real_path().map_err(|e| format!("--allow-dir {}: {e}", d.display())))
                 .collect();
             let options = mcp::Options {
                 allowed: allowed?,
@@ -3011,13 +3013,13 @@ fn open_report(
     path: &Path,
     report: Option<&Path>,
 ) -> Result<(PathBuf, Report, agent::triage::Decisions), String> {
-    let root = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
+    let root = path.real_path().map_err(|e| format!("{}: {e}", path.display()))?;
     let in_project = root.join(".chen").join("chennai-reports").join("report.json");
     let given = report.is_some();
     let mut report = agent::triage::own_report(report.unwrap_or(&in_project))?;
     // A decision about another project would be saved here and never be used.
     let about = report.path.as_deref().map(Path::new).filter(|p| given && p.is_absolute() && p.is_dir());
-    if let Some(about) = about.filter(|p| p.canonicalize().is_ok_and(|p| p != root)) {
+    if let Some(about) = about.filter(|p| p.real_path().is_ok_and(|p| p != root)) {
         return Err(format!("the report is about {0}; add --path {0}", about.display()));
     }
     let decisions = agent::triage::Decisions::load(&root)?;

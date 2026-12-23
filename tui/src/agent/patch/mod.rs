@@ -6,6 +6,7 @@
 mod vet;
 mod workspace;
 
+use crate::shared::programs::{self, RealPath};
 use super::budget::{Limits, weighted_tokens};
 use super::finding::{Finding, Location};
 use super::markdown::{capitalized, clip, code_span, inline, place};
@@ -119,8 +120,8 @@ pub fn run(
     analyze: &Analyze<'_>,
 ) -> Result<Outcome, String> {
     let temporary = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let work = temporary.path().canonicalize().map_err(|e| e.to_string())?;
-    let source = source.canonicalize().map_err(|e| e.to_string())?;
+    let work = temporary.path().real_path().map_err(|e| e.to_string())?;
+    let source = source.real_path().map_err(|e| e.to_string())?;
     let base = work.join("base");
     let copied = copy_project(&source, &base)?;
     eprintln!("[patch] Working on a copy of {} files.", copied.len());
@@ -508,9 +509,20 @@ fn run_tests(
     let log = work.join(format!("{directory}-tests.log"));
     let output = std::fs::File::create(&log).map_err(|e| e.to_string())?;
     let errors = output.try_clone().map_err(|e| e.to_string())?;
-    let (shell, flag) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
-    let mut run = Command::new(shell);
-    run.args([flag, command]).current_dir(&root).stdin(Stdio::null()).stdout(output).stderr(errors);
+    #[cfg(windows)]
+    let mut run = {
+        // `cmd` has rules of its own for quotes: with `/S` it takes what is between the outer ones.
+        let mut run = Command::new("cmd");
+        std::os::windows::process::CommandExt::raw_arg(&mut run, format!("/D /S /C \"{command}\""));
+        run
+    };
+    #[cfg(not(windows))]
+    let mut run = {
+        let mut run = Command::new("sh");
+        run.args(["-c", command]);
+        run
+    };
+    run.current_dir(&root).stdin(Stdio::null()).stdout(output).stderr(errors);
     // The project's code has no use for the keys of the model provider.
     for (name, _) in std::env::vars_os() {
         let name = name.to_string_lossy().into_owned();
@@ -549,8 +561,7 @@ fn run_tests(
 fn stop_group(child: &mut std::process::Child) {
     #[cfg(unix)]
     let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", child.id())]).stderr(Stdio::null()).status();
-    let _ = child.kill();
-    let _ = child.wait();
+    programs::end(child);
 }
 
 /// Write the patch files, `patches.json` and `patches.md`. Files of an earlier run are replaced.

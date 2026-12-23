@@ -460,7 +460,7 @@ jobs:
         shell: pwsh
         run: |
           cd tui
-          cargo test
+          cargo test --no-fail-fast
       - name: Build engine native image + TUI
         shell: pwsh
         run: |
@@ -483,6 +483,21 @@ jobs:
       - name: Compare the native engine with the JVM engine
         shell: bash
         run: bash ci/native-smoke.sh ./chennai-engine-win-amd64.exe engine/target/universal/stage/bin/chennai-engine.bat
+      # The programs of npm, the locks on open files and the paths differ on Windows.
+      - name: Scan the samples with the analyzers
+        shell: bash
+        env:
+          CHENNAI_ENGINE: ${{ github.workspace }}/chennai-engine-win-amd64.exe
+        run: |
+          npm install --no-save --no-fund --prefix "$RUNNER_TEMP/analyzers" @appthreat/atom@4.0.10 @appthreat/atom-parsetools@2.0.1 @cdxgen/cdxgen-plugins-bin-windows-amd64@4.4.0
+          modules="$(cygpath -m "$RUNNER_TEMP")/analyzers/node_modules"
+          bin="$(cygpath -u "$modules")/.bin"
+          export PATH="$bin:$PATH"
+          for tool in golem rusi; do
+            export "${tool^^}_CMD=$modules/@cdxgen/cdxgen-plugins-bin-windows-amd64/plugins/$tool/$tool-windows-amd64.exe"
+          done
+          cd tui
+          cargo test --bin chennai -- --ignored --test-threads 2 the_c_sample the_go_sample the_node_sample the_php_sample the_python_sample the_rust_sample atom_lists_the_uses
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
