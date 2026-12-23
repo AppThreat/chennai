@@ -1,0 +1,21 @@
+tui/src/agent/mod.rs
+  s_0006fa0aacffc5::t_e7ea807846c6ef 28
+tui/src/main.rs
+  s_0006fa0aacffc5::t_13c4f0176a8808 18,250-266,2406-2425,2429
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "df81e224c7d95f2575c2d3265d43902972942931",
+  "prompts": {},
+  "sessions": {
+    "s_0006fa0aacffc5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d3c4075b-78ba-4fe0-9c8d-5a3ae8ca2085",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
