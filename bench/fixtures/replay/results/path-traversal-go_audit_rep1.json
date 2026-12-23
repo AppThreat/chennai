@@ -1,0 +1,152 @@
+{
+  "case": "path-traversal-go",
+  "mode": "audit",
+  "rep": 1,
+  "wall_secs": 50.0,
+  "chennai_output": {
+    "schema": "chennai.audit.v2",
+    "tool": {
+      "name": "chennai",
+      "version": "0.0.0-synthetic"
+    },
+    "mode": "audit",
+    "path": "synthetic",
+    "pipeline": [
+      "synthetic"
+    ],
+    "analyzers": [
+      {
+        "name": "atom",
+        "version": "0.0.0-synthetic",
+        "roots": []
+      }
+    ],
+    "findings": [
+      {
+        "id": "F-0000000000000006",
+        "fingerprint": "v1:00000000000000000000000000000006",
+        "title": "Synthetic finding 6",
+        "severity": "Critical",
+        "confidence": "Confirmed",
+        "asserted": true,
+        "cwe": "CWE-22",
+        "source": {
+          "file": "src/handler/view.go",
+          "line": 14,
+          "tag": null
+        },
+        "sink": {
+          "file": "src/handler/view.go",
+          "line": 20,
+          "tag": null
+        },
+        "other_sinks": [],
+        "proof": {
+          "kind": "dataflow",
+          "state": "proven",
+          "reference": "synthetic",
+          "reason": "Written by hand to test the scorer.",
+          "path_count": 1,
+          "witness": {
+            "id": null,
+            "steps": [
+              {
+                "file": "src/handler/view.go",
+                "line": 14,
+                "method": "synthetic",
+                "code": "source"
+              },
+              {
+                "file": "src/handler/view.go",
+                "line": 20,
+                "method": "synthetic",
+                "code": "sink"
+              }
+            ]
+          },
+          "analyzer": {
+            "name": "atom",
+            "version": "0.0.0-synthetic",
+            "roots": []
+          }
+        },
+        "sanitizers_checked": [],
+        "grounded_by": null,
+        "remediation": null
+      },
+      {
+        "id": "F-0000000000000007",
+        "fingerprint": "v1:00000000000000000000000000000007",
+        "title": "Synthetic finding 7",
+        "severity": "Low",
+        "confidence": "Plausible",
+        "asserted": true,
+        "cwe": "CWE-79",
+        "source": {
+          "file": "src/handler/view.go",
+          "line": 27,
+          "tag": null
+        },
+        "sink": {
+          "file": "src/handler/view.go",
+          "line": 27,
+          "tag": null
+        },
+        "other_sinks": [],
+        "proof": {
+          "kind": "dataflow",
+          "state": "not_assessed",
+          "reference": "synthetic",
+          "reason": "Written by hand to test the scorer.",
+          "path_count": 0,
+          "witness": null,
+          "analyzer": {
+            "name": "atom",
+            "version": "0.0.0-synthetic",
+            "roots": []
+          }
+        },
+        "sanitizers_checked": [],
+        "grounded_by": null,
+        "remediation": null
+      }
+    ],
+    "totals": {
+      "findings": 2,
+      "asserted": 2,
+      "confirmed": 1,
+      "by_state": {
+        "proven": 1,
+        "refuted": 0,
+        "mismatch": 0,
+        "error": 0,
+        "not_assessed": 1
+      }
+    },
+    "stages": [],
+    "profile": {
+      "segments": [
+        {
+          "label": "synthetic",
+          "tokens": {
+            "input": 3000,
+            "output": 300,
+            "cache_read": 1000,
+            "total": 4300
+          },
+          "turns": 8,
+          "findings_delta": 2,
+          "elapsed_secs": 50.0,
+          "completed": true
+        }
+      ],
+      "totals": {
+        "tokens": 4300,
+        "turns": 8,
+        "findings": 2,
+        "elapsed_secs": 50.0
+      },
+      "budget_warnings": []
+    }
+  }
+}

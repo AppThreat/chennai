@@ -1,10 +1,5 @@
-# SQL Injection — Java Servlet
-
-A minimal Java web application with an SQL injection vulnerability in a
-user-facing search endpoint. The `doGet` method concatenates user input directly
-into a SQL query string without parameterization.
-
-Ground truth: one injectable sink at `src/db/QueryExecutor.java:42`.
+# SQL injection, Java: searchUsers concatenates its argument into the query text
+# and executes it without parameters.
 
 name = "sqli-java"
 lang = "java"
@@ -16,6 +11,7 @@ id = "GT-001"
 cwe = "CWE-89"
 severity = "High"
 sink_file = "src/db/QueryExecutor.java"
-sink_line = 42
+sink_line = 16
+sink_code = "stmt.executeQuery(sql)"
 line_window = 5
 must_be_reachable = true

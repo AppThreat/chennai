@@ -1,0 +1,7 @@
+{
+  "case": "cmdi-node",
+  "mode": "audit",
+  "rep": 2,
+  "wall_secs": 5.0,
+  "error": "exit code 1"
+}

@@ -1,0 +1,353 @@
+{
+  "prices": null,
+  "modes": [
+    {
+      "mode": "audit",
+      "chennai_versions": [
+        "0.0.0-synthetic"
+      ],
+      "runs": {
+        "expected": 18,
+        "scored": 9,
+        "failed": 1,
+        "missing": 8
+      },
+      "totals": {
+        "tp": 5,
+        "fp": 3,
+        "regression_fp": 1,
+        "duplicates": 1,
+        "ground_truth": 6,
+        "found": 5,
+        "precision": 0.5555555555555556,
+        "recall": 0.8333333333333334
+      },
+      "precision_by_severity": [
+        {
+          "severity": "Critical",
+          "tp": 1,
+          "fp": 0,
+          "regression_fp": 0,
+          "precision": 1.0
+        },
+        {
+          "severity": "High",
+          "tp": 2,
+          "fp": 2,
+          "regression_fp": 0,
+          "precision": 0.5
+        },
+        {
+          "severity": "Medium",
+          "tp": 1,
+          "fp": 0,
+          "regression_fp": 1,
+          "precision": 0.5
+        },
+        {
+          "severity": "Low",
+          "tp": 1,
+          "fp": 1,
+          "regression_fp": 0,
+          "precision": 0.5
+        },
+        {
+          "severity": "Info",
+          "tp": 0,
+          "fp": 0,
+          "regression_fp": 0,
+          "precision": null
+        }
+      ],
+      "severity_agreement": {
+        "matched": 5,
+        "equal": 3,
+        "over": 1,
+        "under": 1,
+        "share": 0.6
+      },
+      "hidden_by_state": {
+        "error": 0,
+        "mismatch": 1,
+        "not_assessed": 1,
+        "proven": 0,
+        "refuted": 1,
+        "unrecorded": 0
+      },
+      "tokens": {
+        "input": 16000,
+        "output": 1600,
+        "cache_read": 4000
+      },
+      "confirmed": 5,
+      "tokens_per_confirmed": 4320.0,
+      "cost": null,
+      "cost_per_confirmed": null,
+      "mean_wall_secs": 31.666666666666668,
+      "mean_turns": 4.888888888888889,
+      "spread": {
+        "precision": {
+          "mean": 0.5,
+          "min": 0.3333333333333333,
+          "max": 0.6666666666666666
+        },
+        "recall": {
+          "mean": 0.75,
+          "min": 0.5,
+          "max": 1.0
+        }
+      },
+      "reps": [
+        {
+          "rep": 1,
+          "scored": 7,
+          "expected": 9,
+          "precision": 0.6666666666666666,
+          "recall": 1.0
+        },
+        {
+          "rep": 2,
+          "scored": 2,
+          "expected": 9,
+          "precision": 0.3333333333333333,
+          "recall": 0.5
+        }
+      ],
+      "ground_truth": [
+        {
+          "case": "cmdi-node",
+          "id": "GT-001",
+          "found": 1,
+          "runs": 1
+        },
+        {
+          "case": "path-traversal-go",
+          "id": "GT-001",
+          "found": 1,
+          "runs": 1
+        },
+        {
+          "case": "sqli-java",
+          "id": "GT-001",
+          "found": 1,
+          "runs": 2
+        },
+        {
+          "case": "xss-python",
+          "id": "GT-001",
+          "found": 2,
+          "runs": 2
+        }
+      ],
+      "run_details": [
+        {
+          "case": "clean-rust",
+          "rep": 1,
+          "status": "scored",
+          "error": null,
+          "score": {
+            "tp": 0,
+            "fp": 0,
+            "regression_fp": 0,
+            "duplicates": 0,
+            "ground_truth": 0,
+            "found": 0,
+            "precision": null,
+            "recall": null
+          }
+        },
+        {
+          "case": "clean-rust",
+          "rep": 2,
+          "status": "missing",
+          "error": null,
+          "score": null
+        },
+        {
+          "case": "cmdi-node",
+          "rep": 1,
+          "status": "scored",
+          "error": null,
+          "score": {
+            "tp": 1,
+            "fp": 0,
+            "regression_fp": 0,
+            "duplicates": 1,
+            "ground_truth": 1,
+            "found": 1,
+            "precision": 1.0,
+            "recall": 1.0
+          }
+        },
+        {
+          "case": "cmdi-node",
+          "rep": 2,
+          "status": "failed",
+          "error": "exit code 1",
+          "score": null
+        },
+        {
+          "case": "cmdi-node-fixed",
+          "rep": 1,
+          "status": "scored",
+          "error": null,
+          "score": {
+            "tp": 0,
+            "fp": 0,
+            "regression_fp": 1,
+            "duplicates": 0,
+            "ground_truth": 0,
+            "found": 0,
+            "precision": 0.0,
+            "recall": null
+          }
+        },
+        {
+          "case": "cmdi-node-fixed",
+          "rep": 2,
+          "status": "missing",
+          "error": null,
+          "score": null
+        },
+        {
+          "case": "path-traversal-go",
+          "rep": 1,
+          "status": "scored",
+          "error": null,
+          "score": {
+            "tp": 1,
+            "fp": 1,
+            "regression_fp": 0,
+            "duplicates": 0,
+            "ground_truth": 1,
+            "found": 1,
+            "precision": 0.5,
+            "recall": 1.0
+          }
+        },
+        {
+          "case": "path-traversal-go",
+          "rep": 2,
+          "status": "missing",
+          "error": null,
+          "score": null
+        },
+        {
+          "case": "path-traversal-go-fixed",
+          "rep": 1,
+          "status": "missing",
+          "error": null,
+          "score": null
+        },
+        {
+          "case": "path-traversal-go-fixed",
+          "rep": 2,
+          "status": "missing",
+          "error": null,
+          "score": null
+        },
+        {
+          "case": "sqli-java",
+          "rep": 1,
+          "status": "scored",
+          "error": null,
+          "score": {
+            "tp": 1,
+            "fp": 0,
+            "regression_fp": 0,
+            "duplicates": 0,
+            "ground_truth": 1,
+            "found": 1,
+            "precision": 1.0,
+            "recall": 1.0
+          }
+        },
+        {
+          "case": "sqli-java",
+          "rep": 2,
+          "status": "scored",
+          "error": null,
+          "score": {
+            "tp": 0,
+            "fp": 1,
+            "regression_fp": 0,
+            "duplicates": 0,
+            "ground_truth": 1,
+            "found": 0,
+            "precision": 0.0,
+            "recall": 0.0
+          }
+        },
+        {
+          "case": "sqli-java-fixed",
+          "rep": 1,
+          "status": "scored",
+          "error": null,
+          "score": {
+            "tp": 0,
+            "fp": 0,
+            "regression_fp": 0,
+            "duplicates": 0,
+            "ground_truth": 0,
+            "found": 0,
+            "precision": null,
+            "recall": null
+          }
+        },
+        {
+          "case": "sqli-java-fixed",
+          "rep": 2,
+          "status": "missing",
+          "error": null,
+          "score": null
+        },
+        {
+          "case": "xss-python",
+          "rep": 1,
+          "status": "scored",
+          "error": null,
+          "score": {
+            "tp": 1,
+            "fp": 0,
+            "regression_fp": 0,
+            "duplicates": 0,
+            "ground_truth": 1,
+            "found": 1,
+            "precision": 1.0,
+            "recall": 1.0
+          }
+        },
+        {
+          "case": "xss-python",
+          "rep": 2,
+          "status": "scored",
+          "error": null,
+          "score": {
+            "tp": 1,
+            "fp": 1,
+            "regression_fp": 0,
+            "duplicates": 0,
+            "ground_truth": 1,
+            "found": 1,
+            "precision": 0.5,
+            "recall": 1.0
+          }
+        },
+        {
+          "case": "xss-python-fixed",
+          "rep": 1,
+          "status": "missing",
+          "error": null,
+          "score": null
+        },
+        {
+          "case": "xss-python-fixed",
+          "rep": 2,
+          "status": "missing",
+          "error": null,
+          "score": null
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,116 @@
+{
+  "case": "xss-python",
+  "mode": "audit",
+  "rep": 1,
+  "wall_secs": 35.0,
+  "chennai_output": {
+    "schema": "chennai.audit.v2",
+    "tool": {
+      "name": "chennai",
+      "version": "0.0.0-synthetic"
+    },
+    "mode": "audit",
+    "path": "synthetic",
+    "pipeline": [
+      "synthetic"
+    ],
+    "analyzers": [
+      {
+        "name": "atom",
+        "version": "0.0.0-synthetic",
+        "roots": []
+      }
+    ],
+    "findings": [
+      {
+        "id": "F-000000000000000a",
+        "fingerprint": "v1:0000000000000000000000000000000a",
+        "title": "Synthetic finding 10",
+        "severity": "Low",
+        "confidence": "Confirmed",
+        "asserted": true,
+        "cwe": "CWE-79",
+        "source": {
+          "file": "src/app/views.py",
+          "line": 8,
+          "tag": null
+        },
+        "sink": {
+          "file": "src/app/views.py",
+          "line": 12,
+          "tag": null
+        },
+        "other_sinks": [],
+        "proof": {
+          "kind": "dataflow",
+          "state": "proven",
+          "reference": "synthetic",
+          "reason": "Written by hand to test the scorer.",
+          "path_count": 1,
+          "witness": {
+            "id": null,
+            "steps": [
+              {
+                "file": "src/app/views.py",
+                "line": 8,
+                "method": "synthetic",
+                "code": "source"
+              },
+              {
+                "file": "src/app/views.py",
+                "line": 12,
+                "method": "synthetic",
+                "code": "sink"
+              }
+            ]
+          },
+          "analyzer": {
+            "name": "atom",
+            "version": "0.0.0-synthetic",
+            "roots": []
+          }
+        },
+        "sanitizers_checked": [],
+        "grounded_by": null,
+        "remediation": null
+      }
+    ],
+    "totals": {
+      "findings": 1,
+      "asserted": 1,
+      "confirmed": 1,
+      "by_state": {
+        "proven": 1,
+        "refuted": 0,
+        "mismatch": 0,
+        "error": 0,
+        "not_assessed": 0
+      }
+    },
+    "stages": [],
+    "profile": {
+      "segments": [
+        {
+          "label": "synthetic",
+          "tokens": {
+            "input": 2000,
+            "output": 200,
+            "cache_read": 500,
+            "total": 2700
+          },
+          "turns": 6,
+          "findings_delta": 1,
+          "elapsed_secs": 35.0,
+          "completed": true
+        }
+      ],
+      "totals": {
+        "tokens": 2700,
+        "turns": 6,
+        "findings": 1,
+        "elapsed_secs": 35.0
+      },
+      "budget_warnings": []
+    }
+  }
+}

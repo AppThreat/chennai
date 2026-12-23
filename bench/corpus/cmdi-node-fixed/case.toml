@@ -1,0 +1,7 @@
+# cmdi-node with the host validated and passed to ping without a shell.
+
+name = "cmdi-node-fixed"
+lang = "javascript"
+source = "vendored"
+fixed_of = "cmdi-node"
+description = "Repaired command injection. Expected: 0 findings."

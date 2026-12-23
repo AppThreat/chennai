@@ -9,6 +9,6 @@ Update after each formal evaluation cycle.
 
 ## Evaluation History
 
-| Date | Commit | Model | Modes | Cases | Recall | FP Rate |
-|------|--------|-------|-------|-------|--------|---------|
+| Date | Commit | Model | Modes | Cases | Precision | Recall |
+|------|--------|-------|-------|-------|-----------|--------|
 | —    | —      | —     | —     | —     | —      | —       |

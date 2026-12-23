@@ -1,0 +1,7 @@
+# sqli-java with the search term bound as a query parameter.
+
+name = "sqli-java-fixed"
+lang = "java"
+source = "vendored"
+fixed_of = "sqli-java"
+description = "Repaired SQL injection. Expected: 0 findings."

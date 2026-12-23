@@ -6,6 +6,27 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// Finding severity, ordered from the least to the most severe.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Severity {
+    Info,
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+impl Severity {
+    /// All bands, the most severe first.
+    pub const ALL: [Severity; 5] = [
+        Severity::Critical,
+        Severity::High,
+        Severity::Medium,
+        Severity::Low,
+        Severity::Info,
+    ];
+}
+
 /// A single ground-truth vulnerability entry for a corpus case.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GroundTruth {
@@ -13,18 +34,20 @@ pub struct GroundTruth {
     pub id: String,
     /// CWE family identifier (e.g. "CWE-89", "CWE-22").
     pub cwe: String,
-    /// Severity level.
-    pub severity: String,
+    /// Severity that a matching finding should report.
+    pub severity: Severity,
     /// Sink file path (relative to the case source root).
     pub sink_file: String,
     /// Sink line number.
     pub sink_line: u32,
+    /// A snippet that the sink line contains, so that the line number can be checked.
+    pub sink_code: String,
     /// Half-open line window around the sink: the finding's sink_line must be
     /// within `[sink_line - line_window, sink_line + line_window]` to match.
     /// Default: 5.
     #[serde(default = "default_line_window")]
     pub line_window: u32,
-    /// If true, the finding must be confirmed/reachable to count as a TP.
+    /// If true, only a finding whose proof state is `proven` can match.
     /// Default: true.
     #[serde(default = "default_true")]
     pub must_be_reachable: bool,
@@ -55,6 +78,9 @@ pub struct CorpusCase {
     /// The fixed objective text passed to chennai for all modes.
     #[serde(default)]
     pub objective: Option<String>,
+    /// The vulnerable case this one repairs. Such a case has no ground truth.
+    #[serde(default)]
+    pub fixed_of: Option<String>,
     /// Known ground-truth vulnerabilities.
     #[serde(default)]
     pub ground_truth: Vec<GroundTruth>,
@@ -62,130 +88,205 @@ pub struct CorpusCase {
 
 impl CorpusCase {
     /// Load a case from its `case.toml` file.
-    pub fn load(toml_path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn load(toml_path: &Path) -> Result<Self, String> {
         let content = std::fs::read_to_string(toml_path)
             .map_err(|e| format!("read {}: {e}", toml_path.display()))?;
-        let mut case: CorpusCase = toml::from_str(&content)
+        let case: CorpusCase = toml::from_str(&content)
             .map_err(|e| format!("parse {}: {e}", toml_path.display()))?;
-        // Derive the name from the parent directory if not set.
-        if case.name.is_empty() {
-            if let Some(parent) = toml_path.parent() {
-                case.name = parent.file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("unknown")
-                    .to_string();
-            }
+        // Results are matched to cases by name, and `run` finds the sources by it.
+        let dir = toml_path.parent().and_then(Path::file_name);
+        if dir.and_then(|d| d.to_str()) != Some(case.name.as_str()) {
+            return Err(format!(
+                "{}: name `{}` differs from the directory name",
+                toml_path.display(),
+                case.name
+            ));
         }
         Ok(case)
     }
 
-    /// List all cases found under the given corpus root directory.
-    pub fn discover_all(corpus_root: &Path) -> Vec<CorpusCase> {
+    /// Every case under the corpus root, sorted by name. A directory without `case.toml` is not a
+    /// case; a `case.toml` that cannot be loaded is an error.
+    pub fn discover_all(corpus_root: &Path) -> Result<Vec<CorpusCase>, String> {
+        let read = |e: std::io::Error| format!("read {}: {e}", corpus_root.display());
         let mut cases = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(corpus_root) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    let toml_path = path.join("case.toml");
-                    if toml_path.is_file() {
-                        if let Ok(case) = CorpusCase::load(&toml_path) {
-                            cases.push(case);
-                        }
-                    }
-                }
+        for entry in std::fs::read_dir(corpus_root).map_err(read)? {
+            let toml_path = entry.map_err(read)?.path().join("case.toml");
+            if toml_path.is_file() {
+                cases.push(CorpusCase::load(&toml_path)?);
             }
         }
+        if cases.is_empty() {
+            return Err(format!("no corpus cases in {}", corpus_root.display()));
+        }
         cases.sort_by(|a, b| a.name.cmp(&b.name));
-        cases
+        check_fixed_of(&cases)?;
+        Ok(cases)
     }
 }
 
-/// Coarse CWE-family mapping: groups related CWEs so that minor CWE number
-/// differences (e.g. CWE-78 vs CWE-89, both injection) still match.
-pub fn cwe_family(cwe: &str) -> &str {
-    // Strip the numeric part and match by prefix/family.
-    let num = cwe.strip_prefix("CWE-").unwrap_or(cwe);
-    match num.parse::<u32>() {
-        Ok(n) => {
-            // Group by hundreds range (coarse but practical).
-            if n == 78 || (79..=119).contains(&n) {
-                "injection" // CWE-78: OS Command, CWE-89: SQL, CWE-90: LDAP, etc.
-            } else if (22..=23).contains(&n) {
-                "path-traversal"
-            } else if (287..=306).contains(&n) || (352..=400).contains(&n) {
-                "auth"
-            } else if (494..=502).contains(&n) {
-                "dos"
-            } else if (200..=220).contains(&n) {
-                "info-leak"
-            } else if (787..=799).contains(&n) {
-                "deserialization"
-            } else {
-                cwe
-            }
+/// A repaired case names a vulnerable case of the corpus and has no ground truth of its own.
+fn check_fixed_of(cases: &[CorpusCase]) -> Result<(), String> {
+    for case in cases {
+        let Some(original) = &case.fixed_of else {
+            continue;
+        };
+        if !case.ground_truth.is_empty() {
+            return Err(format!("case {}: a fixed case has no ground truth", case.name));
         }
-        Err(_) => cwe,
+        if !cases
+            .iter()
+            .any(|c| &c.name == original && !c.ground_truth.is_empty())
+        {
+            return Err(format!(
+                "case {}: fixed_of `{original}` is not a case with ground truth",
+                case.name
+            ));
+        }
     }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn corpus_dir() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus")
+    }
+
+    fn write_case(root: &Path, name: &str, toml: &str) {
+        std::fs::create_dir_all(root.join(name)).unwrap();
+        std::fs::write(root.join(name).join("case.toml"), toml).unwrap();
+    }
+
+    fn case_toml(name: &str, extra: &str) -> String {
+        format!("name = \"{name}\"\nlang = \"c\"\nsource = \"v\"\ndescription = \"d\"\n{extra}")
+    }
+
+    const GT: &str = "[[ground_truth]]\nid = \"GT-001\"\ncwe = \"CWE-89\"\nseverity = \"High\"\n\
+                      sink_file = \"a.c\"\nsink_line = 1\nsink_code = \"x\"\n";
+
     #[test]
-    fn cwe_family_groups_injection_variants() {
-        assert_eq!(cwe_family("CWE-78"), "injection");  // OS Command
-        assert_eq!(cwe_family("CWE-89"), "injection");  // SQL
-        assert_eq!(cwe_family("CWE-90"), "injection");  // LDAP
-        assert_eq!(cwe_family("CWE-79"), "injection");   // XSS
+    fn every_sink_line_holds_its_snippet() {
+        let mut checked = 0;
+        for case in CorpusCase::discover_all(&corpus_dir()).unwrap() {
+            for gt in &case.ground_truth {
+                let file = corpus_dir().join(&case.name).join(&gt.sink_file);
+                let text = std::fs::read_to_string(&file).unwrap();
+                let line = text.lines().nth(gt.sink_line as usize - 1);
+                assert!(
+                    line.is_some_and(|l| l.contains(&gt.sink_code)),
+                    "{}: {}:{} is {line:?}, not `{}`",
+                    case.name,
+                    gt.sink_file,
+                    gt.sink_line,
+                    gt.sink_code
+                );
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 4);
     }
 
     #[test]
-    fn cwe_family_groups_path_traversal() {
-        assert_eq!(cwe_family("CWE-22"), "path-traversal");
-        assert_eq!(cwe_family("CWE-23"), "path-traversal");
+    fn every_vulnerable_case_has_a_fixed_sibling() {
+        let cases = CorpusCase::discover_all(&corpus_dir()).unwrap();
+        assert_eq!(cases.len(), 9);
+        for case in cases.iter().filter(|c| !c.ground_truth.is_empty()) {
+            let fixed = cases
+                .iter()
+                .filter(|c| c.fixed_of.as_deref() == Some(case.name.as_str()))
+                .count();
+            assert_eq!(fixed, 1, "{}", case.name);
+        }
+    }
+
+    fn files(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            match path.is_dir() {
+                true => files(&path, found),
+                false => found.push(path),
+            }
+        }
     }
 
     #[test]
-    fn cwe_family_groups_auth() {
-        assert_eq!(cwe_family("CWE-287"), "auth");
-        assert_eq!(cwe_family("CWE-306"), "auth");
+    fn a_case_holds_its_metadata_and_its_sources() {
+        for case in CorpusCase::discover_all(&corpus_dir()).unwrap() {
+            for entry in std::fs::read_dir(corpus_dir().join(&case.name)).unwrap() {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                assert!(name == "case.toml" || name == "src", "{}: {name}", case.name);
+            }
+            for gt in &case.ground_truth {
+                assert!(gt.sink_file.starts_with("src/"), "{}", gt.sink_file);
+            }
+            // The objective is passed to chennai.
+            assert_eq!(case.objective, None, "{}", case.name);
+        }
     }
 
     #[test]
-    fn cwe_family_passthrough_for_unknown() {
-        assert_eq!(cwe_family("CWE-999"), "CWE-999");
-        assert_eq!(cwe_family("SOME-OTHER"), "SOME-OTHER");
+    fn no_source_gives_the_answer_away() {
+        const WORDS: [&str; 22] = [
+            "vulnerab", "safe", "secur", "saniti", "fixed", "repair", "patched", "inject",
+            "travers", "exploit", "attack", "malicious", "taint", "escap", "parameteri",
+            "unvalidated", "xss", "sqli", "cmdi", "cwe", "ground truth", "negative control",
+        ];
+        const COMMENTS: [&str; 4] = ["//", "/*", "\"\"\"", "'\'\'"];
+        let mut scanned = 0;
+        for case in CorpusCase::discover_all(&corpus_dir()).unwrap() {
+            let root = corpus_dir().join(&case.name);
+            let mut sources = Vec::new();
+            files(&root.join("src"), &mut sources);
+            for path in sources {
+                let name = path.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
+                let text = std::fs::read_to_string(&path).unwrap();
+                // Jinja's `safe` filter turns escaping off: it is the weakness, not a label.
+                let lower = format!("{name}\n{}", text.replace("|safe", "")).to_lowercase();
+                for word in WORDS {
+                    assert!(!lower.contains(word), "{}/{name} says `{word}`", case.name);
+                }
+                for mark in COMMENTS {
+                    assert!(!text.contains(mark), "{}/{name} has a comment", case.name);
+                }
+                if name.ends_with(".py") {
+                    assert!(!text.contains('#'), "{}/{name} has a comment", case.name);
+                }
+                scanned += 1;
+            }
+        }
+        assert_eq!(scanned, 9);
     }
 
     #[test]
-    fn default_ground_truth_values() {
-        let gt = GroundTruth {
-            id: "GT-1".into(),
-            cwe: "CWE-89".into(),
-            severity: "High".into(),
-            sink_file: "src/db.rs".into(),
-            sink_line: 42,
-            line_window: default_line_window(),
-            must_be_reachable: default_true(),
-        };
-        assert_eq!(gt.line_window, 5);
-        assert!(gt.must_be_reachable);
+    fn window_and_reachability_have_defaults() {
+        let root = tempfile::tempdir().unwrap();
+        write_case(root.path(), "a", &case_toml("a", GT));
+        let cases = CorpusCase::discover_all(root.path()).unwrap();
+        assert_eq!(cases[0].ground_truth[0].line_window, 5);
+        assert!(cases[0].ground_truth[0].must_be_reachable);
     }
 
     #[test]
-    fn line_window_zero_still_matches_exact() {
-        let gt = GroundTruth {
-            id: "GT-1".into(),
-            cwe: "CWE-89".into(),
-            severity: "High".into(),
-            sink_file: "src/db.rs".into(),
-            sink_line: 42,
-            line_window: 0,
-            must_be_reachable: true,
-        };
-        // Exact match should pass.
-        assert!(gt.sink_line >= gt.sink_line.saturating_sub(gt.line_window));
-        assert!(gt.sink_line <= gt.sink_line + gt.line_window);
+    fn a_case_that_does_not_parse_is_reported() {
+        let root = tempfile::tempdir().unwrap();
+        write_case(root.path(), "good", &case_toml("good", ""));
+        write_case(root.path(), "broken", "Some prose\nname = \"broken\"");
+        let error = CorpusCase::discover_all(root.path()).unwrap_err();
+        assert!(error.contains("broken") && error.contains("case.toml"), "{error}");
+    }
+
+    #[test]
+    fn fixed_of_must_name_a_vulnerable_case_and_have_no_ground_truth() {
+        let root = tempfile::tempdir().unwrap();
+        write_case(root.path(), "a", &case_toml("a", "fixed_of = \"gone\"\n"));
+        let error = CorpusCase::discover_all(root.path()).unwrap_err();
+        assert!(error.contains("gone"), "{error}");
+
+        write_case(root.path(), "a", &case_toml("a", &format!("fixed_of = \"gone\"\n{GT}")));
+        let error = CorpusCase::discover_all(root.path()).unwrap_err();
+        assert!(error.contains("no ground truth"), "{error}");
     }
 }
