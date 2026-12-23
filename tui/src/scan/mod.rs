@@ -11,7 +11,7 @@ mod files;
 pub mod own;
 mod rules;
 pub mod run;
-mod source;
+pub mod source;
 #[cfg(test)]
 mod tests;
 
@@ -494,6 +494,8 @@ fn finding(rule: &Rule, mut paths: Vec<Candidate>, analyzer: &Analyzer, root: Op
         rating: None,
         group: None,
         scope: Default::default(),
+        triage: None,
+        code_digest: None,
     };
     finding.settle(root);
     finding

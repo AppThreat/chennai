@@ -858,6 +858,8 @@ pub(crate) mod tests {
             rating: None,
             group: None,
             scope: Default::default(),
+            triage: None,
+            code_digest: None,
         };
         finding.settle(ctx.source_root.as_deref());
         ctx.findings.lock().unwrap().add(finding).id

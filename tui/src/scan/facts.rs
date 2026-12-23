@@ -264,6 +264,8 @@ impl<'a> Collector<'a> {
             rating: None,
             group: None,
             scope: Default::default(),
+            triage: None,
+            code_digest: None,
         };
         finding.settle(self.root);
         let family = finding.cwe.as_deref().map(cwe_family).unwrap_or(fact.rule);
@@ -319,7 +321,7 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
                          many were read."
                     ));
                 }
-                let analyzer = Analyzer { name: "chennai scan".into(), version: None, roots: Vec::new() };
+                let analyzer = Analyzer { name: "chennai".into(), version: None, roots: Vec::new() };
                 for fact in calls_that_match(&rows, calls, root, &mut all.sources) {
                     all.add(fact, &analyzer, false);
                 }

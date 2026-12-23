@@ -35,6 +35,7 @@ pub(crate) mod record;
 pub mod reproduce;
 pub mod review;
 pub mod threat_model;
+pub mod triage;
 pub mod orchestrator;
 pub mod transcript;
 pub mod roles;

@@ -562,18 +562,18 @@ fn the_reply_of_the_engine_becomes_a_path() {
 fn scan_sample(language: &str) {
     let samples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/scan");
     let dir = tempfile::tempdir().unwrap();
-    // The analyzers name files by their real paths.
-    // The analyzer of C leaves out directories whose name starts with a dot.
+    // The analyzers name files by their real paths. The analyzer of C leaves out directories whose name starts with a dot.
     let root = dir.path().canonicalize().unwrap().join("project");
     copy(&samples.join(language), &root).unwrap();
     let mut expected = BTreeSet::new();
     marks(&root, &root, &mut expected);
     assert!(!expected.is_empty());
 
-    let options = run::Options { path: root.clone(), source: None, engine: None, since: None, reports_dir: None };
+    let options = run::Options { path: root.clone(), ..Default::default() };
     let view = crate::agent::report::View { min_severity: None, include_low_value: false };
     let outcome = run::run(&options, &view, &[]).unwrap();
     assert_eq!(outcome.failed, None);
+    crate::agent::report::tests::assert_valid(&outcome.document);
     let text = |v: &Value| v.as_str().unwrap().to_string();
     let found: BTreeSet<(String, String, u32)> = outcome.document["findings"]
         .as_array()
@@ -627,7 +627,7 @@ fn an_atom_that_cannot_show_a_path_is_an_error() {
     command.args(["-l", "javascript", "-o", "app.atom", "."]).current_dir(dir.path());
     assert!(command.output().unwrap().status.success());
     let path = dir.path().join("app.atom");
-    let options = run::Options { path, source: None, engine: None, since: None, reports_dir: None };
+    let options = run::Options { path, ..Default::default() };
     let view = crate::agent::report::View { min_severity: None, include_low_value: false };
     let outcome = run::run(&options, &view, &[]).unwrap();
     assert!(outcome.failed.unwrap().contains("no data dependencies"));
@@ -642,10 +642,8 @@ fn what_could_not_be_analyzed_is_in_the_report() {
     std::fs::write(dir.path().join("app.atom"), "not an atom").unwrap();
     let options = run::Options {
         path: dir.path().join("app.atom"),
-        source: None,
         engine: Some("/nonexistent/chennai-engine".into()),
-        since: None,
-        reports_dir: None,
+        ..Default::default()
     };
     let view = crate::agent::report::View { min_severity: None, include_low_value: false };
     let outcome = run::run(&options, &view, &[ExportFormat::Sarif]).unwrap();
@@ -661,7 +659,7 @@ fn a_bom_and_a_missing_directory_are_refused() {
     std::fs::write(&bom, r#"{"bomFormat": "CycloneDX", "specVersion": "1.6", "components": []}"#).unwrap();
     let view = crate::agent::report::View { min_severity: None, include_low_value: false };
     let run = |path: PathBuf| {
-        let options = run::Options { path, source: None, engine: None, since: None, reports_dir: None };
+        let options = run::Options { path, ..Default::default() };
         run::run(&options, &view, &[]).err().unwrap()
     };
     assert!(run(bom).contains("is a BOM"));

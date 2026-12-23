@@ -187,6 +187,9 @@ enum CliCommand {
     /// per-stage text is not. Recommend `--effort high` (or `--effort max`) and
     /// temperature 0 where supported for maximum reproducibility.
     Audit {
+        /// Leave out the findings that this file lists, written with `chennai triage baseline`.
+        #[arg(long, value_name = "FILE")]
+        baseline: Option<PathBuf>,
         /// Also use the scan rules of this TOML file. Can be given more than once.
         #[arg(long, value_name = "FILE")]
         rules: Vec<PathBuf>,
@@ -336,6 +339,9 @@ enum CliCommand {
         /// Exit with status 1 when there is a finding of at least this severity.
         #[arg(long, value_enum, value_name = "SEVERITY")]
         fail_on: Option<MinSeverity>,
+        /// Leave out the findings that this file lists, written with `chennai triage baseline`.
+        #[arg(long, value_name = "FILE")]
+        baseline: Option<PathBuf>,
         /// Also use the rules of this TOML file. Can be given more than once. The file
         /// ~/.config/chennai/rules.toml is always used.
         #[arg(long, value_name = "FILE")]
@@ -343,6 +349,20 @@ enum CliCommand {
         /// Print the rules and exit.
         #[arg(long, default_value_t = false)]
         list_rules: bool,
+    },
+    /// Decide about the findings of the last scan or audit.
+    ///
+    /// Without a command it lists the findings with the decisions about them. A decision holds
+    /// until the code of the finding changes.
+    Triage {
+        #[command(subcommand)]
+        action: Option<TriageCommand>,
+        /// The project.
+        #[arg(long, global = true, default_value = ".")]
+        path: PathBuf,
+        /// The report to decide about (default: .chen/chennai-reports/report.json in the project).
+        #[arg(long, global = true, value_name = "FILE")]
+        report: Option<PathBuf>,
     },
     /// Check rules of your own against samples.
     ///
@@ -480,6 +500,45 @@ enum CliCommand {
         /// Exit with status 1 when the new report asserts a finding that the old one did not.
         #[arg(long, value_enum)]
         fail_on: Option<FailOn>,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum TriageCommand {
+    /// The finding is real. It stays in the reports.
+    Accept {
+        /// The id of the finding, or its start.
+        id: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// The finding is not a problem. Reports leave it out and give the reason.
+    Dismiss {
+        /// The id of the finding, or its start.
+        id: String,
+        #[arg(long)]
+        reason: String,
+    },
+    /// Leave the finding out until a date.
+    Postpone {
+        /// The id of the finding, or its start.
+        id: String,
+        /// The day on which it is back, such as 2027-03-31 (default: in 30 days).
+        #[arg(long)]
+        until: Option<chrono::NaiveDate>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Take a decision back.
+    Clear {
+        /// The id of the finding, or its start.
+        id: String,
+    },
+    /// Record all findings without a decision as known, so that later runs show only new ones.
+    Baseline {
+        /// Write them to a file for --baseline, instead of storing them for this user.
+        #[arg(long, value_name = "FILE")]
+        output: Option<PathBuf>,
     },
 }
 
@@ -2558,6 +2617,7 @@ fn open_atom(
 /// construct AgentCtx, call audit::run_audit, emit JSON if requested, and exit.
 #[allow(clippy::too_many_arguments)]
 fn run_audit_subcommand(
+    baseline: Option<&Path>,
     path: Option<&Path>,
     source: Option<&str>,
     engine_cmd: Option<&str>,
@@ -2646,6 +2706,7 @@ fn run_audit_subcommand(
     let run = agent::record::RunRecord {
         evidence: Some(Arc::new(evidence)),
         change: change.map(Arc::new),
+        baseline: baseline.map(agent::triage::Decisions::read).transpose()?.map(Arc::new),
         ..Default::default()
     };
 
@@ -2891,6 +2952,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
         }
         CliCommand::Audit {
             rules,
+            baseline,
             path,
             source,
             engine,
@@ -2925,6 +2987,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
         } => {
             use_rules(rules);
             run_audit_subcommand(
+            baseline.as_deref(),
             path.as_deref(),
             source.as_deref(),
             engine.as_deref(),
@@ -2961,7 +3024,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
         )
         }
         CliCommand::Scan {
-            path, source, engine, since, reports_dir, json, export, min_severity, fail_on, rules, list_rules,
+            path, source, engine, since, reports_dir, json, export, min_severity, fail_on, rules, list_rules, baseline,
         } => {
             use_rules(rules);
             if *list_rules {
@@ -2974,6 +3037,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 engine: engine.clone(),
                 since: since.clone(),
                 reports_dir: reports_dir.clone(),
+                baseline: baseline.clone(),
             };
             let view = View { min_severity: min_severity.map(Into::into), include_low_value: false };
             let outcome = scan::run::run(&options, &view, export).unwrap_or_else(|e| exit_unreadable(&e));
@@ -2992,6 +3056,11 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                     std::process::exit(1);
                 }
             }
+            Ok(())
+        }
+        CliCommand::Triage { action, path, report } => {
+            let text = run_triage(action.as_ref(), path, report.as_deref()).unwrap_or_else(|e| exit_unreadable(&e));
+            println!("{text}");
             Ok(())
         }
         CliCommand::TestRules { samples, rules, engine } => {
@@ -3102,6 +3171,61 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Leave with status 2 when a report cannot be read, apart from the 1 of `--fail-on`.
+/// `chennai triage`. Returns the text for stdout.
+fn run_triage(action: Option<&TriageCommand>, path: &Path, report: Option<&Path>) -> Result<String, String> {
+    use agent::triage::{self, Decisions, POSTPONE_DAYS, Triage, TriageState};
+    let root = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
+    let in_project = root.join(".chen").join("chennai-reports").join("report.json");
+    let mut report = triage::own_report(report.unwrap_or(&in_project))?;
+    let mut decisions = Decisions::load(&root)?;
+    // What the report shows is from its run. The decisions may be newer.
+    decisions.show_in(&mut report.findings);
+    let Some(action) = action else {
+        return Ok(agent::markdown::plain_list(&report.findings));
+    };
+    let (id, triage) = match action {
+        TriageCommand::Accept { id, reason } => {
+            (id, Some(Triage { state: TriageState::Accepted, reason: reason.clone(), until: None }))
+        }
+        TriageCommand::Dismiss { id, reason } => {
+            (id, Some(Triage { state: TriageState::Dismissed, reason: Some(reason.clone()), until: None }))
+        }
+        TriageCommand::Postpone { id, until, reason } => {
+            let today = chrono::Local::now().date_naive();
+            let until = until.or(today.checked_add_days(chrono::Days::new(POSTPONE_DAYS)));
+            if until.is_none_or(|until| until <= today) {
+                return Err("the date of --until has to be after today".into());
+            }
+            (id, Some(Triage { state: TriageState::Postponed, reason: reason.clone(), until }))
+        }
+        TriageCommand::Clear { id } => (id, None),
+        TriageCommand::Baseline { output: Some(file) } => {
+            let mut baseline = Decisions::default();
+            let count = baseline.add_baseline(&report)?;
+            baseline.write_baseline(file)?;
+            return Ok(format!("{count} finding(s) are in {}.", file.display()));
+        }
+        TriageCommand::Baseline { output: None } => {
+            let count = decisions.add_baseline(&report)?;
+            decisions.save(&root)?;
+            return Ok(format!("{count} finding(s) are known now. The next run leaves them out."));
+        }
+    };
+    let finding = triage::find(&report, id)?;
+    let done = match triage {
+        Some(triage) => {
+            let words = triage.words();
+            decisions.decide(finding, triage)?;
+            words
+        }
+        None if decisions.clear(finding) => "open again".into(),
+        None => return Err(format!("there is no decision about {}", finding.id)),
+    };
+    decisions.save(&root)?;
+    let (title, place) = (&finding.title, agent::markdown::plain_place(finding));
+    Ok(agent::markdown::visible(&format!("{} {title} ({place}): {done}. The next run uses it.", finding.id)))
+}
+
 /// Add the user's own rule file and `files` to the built-in rules.
 fn use_rules(files: &[PathBuf]) {
     let files: Vec<PathBuf> = scan::own::user_file().into_iter().chain(files.iter().cloned()).collect();

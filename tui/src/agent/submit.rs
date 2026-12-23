@@ -80,6 +80,8 @@ pub fn report_finding(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
         rating: None,
         group: None,
         scope: Default::default(),
+        triage: None,
+        code_digest: None,
     };
     finding.settle(env.source_root);
     let reason = finding.proof.reason.clone();

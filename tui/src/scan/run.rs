@@ -9,7 +9,7 @@ use crate::agent::fingerprint::relative_file;
 use crate::agent::record::{RunRecord, StageStatus};
 use crate::agent::report::{self, ExportFormat, Report, SchemaVersion, View};
 use crate::agent::threat_model::ThreatModel;
-use crate::agent::{AgentCtx, group, rate, review};
+use crate::agent::{AgentCtx, group, rate, review, triage};
 use crate::analysis::{self, Analyzer, BackendCtx};
 use crate::bom;
 use crate::engine::Engine;
@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+#[derive(Default)]
 pub struct Options {
     /// A directory, or an `.atom` file.
     pub path: PathBuf,
@@ -26,6 +27,8 @@ pub struct Options {
     /// Look only at what changed since this revision.
     pub since: Option<String>,
     pub reports_dir: Option<PathBuf>,
+    /// A file with findings that were known before.
+    pub baseline: Option<PathBuf>,
 }
 
 pub struct Outcome {
@@ -75,11 +78,13 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
             Err(e) => failed = Some(e),
         }
     }
+    let baseline = options.baseline.as_deref().map(triage::Decisions::read).transpose()?;
     let threat_model = ThreatModel::load(&source);
     let run = RunRecord {
         evidence: Some(Arc::new(Evidence::load(Some(&source), Some(&reports_dir), &[]))),
         threat_model: threat_model.as_ref().map(ThreatModel::info),
         change: change.map(Arc::new),
+        baseline: baseline.map(Arc::new),
         ..Default::default()
     };
     let root = source.to_string_lossy().into_owned();
@@ -109,6 +114,7 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
     if let Some(model) = &threat_model {
         review::apply_scope_rules(&ctx, model);
     }
+    triage::apply_to(&ctx);
     let (total, confirmed) = {
         let mut findings = ctx.findings.lock().unwrap();
         rate::rate(&mut findings, threat_model.as_ref());

@@ -361,7 +361,7 @@ pub fn test(dir: &Path, engine: Option<String>) -> Result<(String, bool), String
     copy(dir, &root).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut expected = BTreeSet::new();
     marks(&root, &root, &mut expected);
-    let options = run::Options { path: root, source: None, engine, since: None, reports_dir: None };
+    let options = run::Options { path: root, engine, ..Default::default() };
     let view = View { min_severity: None, include_low_value: false };
     let outcome = run::run(&options, &view, &[])?;
     if let Some(reason) = outcome.failed {

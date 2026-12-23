@@ -280,6 +280,7 @@
             "kosi",
             "dosai",
             "blint",
+            "chennai",
             "cdx-audit",
             "dep-scan",
             "bom"
@@ -538,7 +539,7 @@
         },
         "asserted": {
           "type": "boolean",
-          "description": "Proven, or unchecked (error, not_assessed) with a confidence above Low, and not refuted by a review. Reports and the benchmark judge asserted findings."
+          "description": "Proven, or unchecked (error, not_assessed) with a confidence above Low, not refuted by a review, and not dismissed, postponed or in a baseline. Reports and the benchmark judge asserted findings."
         },
         "source": {
           "$ref": "#/$defs/location"
@@ -624,6 +625,14 @@
             "dependency"
           ],
           "description": "Whose problem the finding is. Only findings of the project are asserted. outside_change: the audit was limited to a change that the finding does not touch. dependency: it starts and ends in a copy of another project."
+        },
+        "triage": {
+          "$ref": "#/$defs/triage"
+        },
+        "code_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "Names the code of the finding. A decision about the finding ends when it changes."
         }
       },
       "allOf": [
@@ -701,6 +710,26 @@
                       "properties": {
                         "verdict": {
                           "const": "refuted"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "triage"
+                  ],
+                  "properties": {
+                    "triage": {
+                      "properties": {
+                        "state": {
+                          "enum": [
+                            "dismissed",
+                            "postponed",
+                            "baseline"
+                          ]
                         }
                       }
                     }
@@ -1206,6 +1235,40 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "triage": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What a person decided about the finding. Absent when nobody has. Accepted findings stay asserted, and the others are not.",
+      "required": [
+        "state",
+        "reason",
+        "until"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "accepted",
+            "dismissed",
+            "postponed",
+            "baseline"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "The first day on which a postponed finding is shown again."
         }
       }
     }
