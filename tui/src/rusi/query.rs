@@ -292,7 +292,8 @@ pub fn query_dataflow(report: &Value, pattern: Option<&str>, limit: usize) -> St
             slice_list
                 .iter()
                 .filter(|s| {
-                    s["source_name"].as_str().unwrap_or("").to_lowercase().contains(&pat_lower)
+                    s["id"].as_str().unwrap_or("").to_lowercase().contains(&pat_lower)
+                        || s["source_name"].as_str().unwrap_or("").to_lowercase().contains(&pat_lower)
                         || s["sink_name"].as_str().unwrap_or("").to_lowercase().contains(&pat_lower)
                         || s["rule_name"].as_str().unwrap_or("").to_lowercase().contains(&pat_lower)
                         || s["description"].as_str().unwrap_or("").to_lowercase().contains(&pat_lower)
@@ -301,6 +302,12 @@ pub fn query_dataflow(report: &Value, pattern: Option<&str>, limit: usize) -> St
                 .collect()
         } else {
             slice_list.iter().take(limit).collect()
+        };
+
+        let at = |id: &Value| {
+            let node = df["nodes"].as_array()?.iter().find(|n| &n["id"] == id)?;
+            let position = &node["position"];
+            Some(format!("{}:{}", position["filename"].as_str()?, position["line"].as_i64()?))
         };
 
         lines.push(format!("  Slices (showing {} of {}):", matched.len(), slices));
@@ -314,6 +321,12 @@ pub fn query_dataflow(report: &Value, pattern: Option<&str>, limit: usize) -> St
 
             lines.push(format!(
                 "    [{rule}] {src_name} ({src_cat}) → {sink_name} ({sink_cat}) — {path_len} steps"
+            ));
+            lines.push(format!(
+                "        id: {} | source: {} | sink: {}",
+                s["id"].as_str().unwrap_or("?"),
+                at(&s["source_id"]).as_deref().unwrap_or("?"),
+                at(&s["sink_id"]).as_deref().unwrap_or("?"),
             ));
         }
     }
@@ -592,6 +605,17 @@ mod report_4_6_tests {
         assert!(out.contains("[aead] aes_gcm"), "{out}");
         assert!(out.contains("MD5 usage detected"), "{out}");
         assert!(!out.contains("Components"), "{out}");
+    }
+
+    #[test]
+    fn slices_are_listed_with_their_ids() {
+        let report: Value =
+            serde_json::from_str(include_str!("fixtures/flows-4.6.0.json")).unwrap();
+        let out = query_dataflow(&report, Some("df-slice-79f833b1e88f4faa"), 10);
+        assert!(
+            out.contains("id: df-slice-79f833b1e88f4faa | source: src/main.rs:4 | sink: src/main.rs:6"),
+            "{out}"
+        );
     }
 
     #[test]

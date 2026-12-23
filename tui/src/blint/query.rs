@@ -197,6 +197,7 @@ pub fn query_capabilities(reviews: &Option<Value>, pattern: Option<&str>, limit:
         }).unwrap_or_default();
 
         lines.push(format!("  [{severity}] {id} — {title}"));
+        lines.push(format!("         {}", record_line("review", c, "review_id")));
         if !summary.is_empty() && summary != "?" {
             lines.push(format!("         {summary}"));
         }
@@ -239,14 +240,28 @@ pub fn query_findings(findings: &Option<Value>, pattern: Option<&str>, limit: us
         let desc = field_str(f, "description");
 
         lines.push(format!("  [{severity}] {id} — {title}"));
+        lines.push(format!("         {}", record_line("finding", f, "finding_id")));
         if !desc.is_empty() && desc != "?" {
             // Truncate long descriptions
-            let truncated = if desc.len() > 160 { format!("{}...", &desc[..157]) } else { desc.to_string() };
+            let truncated = match desc.char_indices().nth(160) {
+                Some((end, _)) => format!("{}...", &desc[..end]),
+                None => desc.to_string(),
+            };
             lines.push(format!("         {truncated}"));
         }
     }
 
     lines.join("\n")
+}
+
+/// The reference of a finding or review record and the file it is in. The record's own id names
+/// one record, where the rule id is shared by every file the rule fired on.
+fn record_line(kind: &str, record: &Value, own_id: &str) -> String {
+    let id = record[own_id].as_str().unwrap_or_else(|| field_str(record, "id"));
+    match record["filename"].as_str() {
+        Some(file) => format!("ref: {kind}:{id} | file: {file}"),
+        None => format!("ref: {kind}:{id}"),
+    }
 }
 
 pub fn query_symbols(metadata: &Value, pattern: Option<&str>, limit: usize) -> String {
@@ -560,7 +575,7 @@ pub fn query_disassembly(metadata: &Value, pattern: Option<&str>, limit: usize) 
     let mut lines: Vec<String> = Vec::new();
     lines.push(format!("# Disassembled functions ({} total, {} shown)", total, total.min(limit)));
 
-    for (_, f) in matched.into_iter().take(limit) {
+    for (key, f) in matched.into_iter().take(limit) {
         let name = f["name"].as_str().unwrap_or("?");
         let addr = f["address"].as_str().unwrap_or("");
         let icount = f["instruction_count"].as_i64().unwrap_or(0);
@@ -582,6 +597,7 @@ pub fn query_disassembly(metadata: &Value, pattern: Option<&str>, limit: usize) 
         if let Some(t) = ftype { header.push_str(&format!(" [{t}]")); }
         if !flags.is_empty() { header.push_str(&format!(" {{{}}}", flags.join(", "))); }
         lines.push(header);
+        lines.push(format!("      ref: function:{key}"));
 
         // Resolved direct callees — the per-function edge list, useful even without the
         // top-level callgraph (e.g. when only a few functions were disassembled).
@@ -863,6 +879,31 @@ mod tests {
         assert!(!query_disassembly(&metadata, Some("crypto"), 50).contains("tiny"));
         // missing data
         assert!(query_disassembly(&json!({}), None, 50).contains("No disassembly data"));
+    }
+
+    #[test]
+    fn records_are_listed_with_their_references() {
+        let load = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+        let findings = load(include_str!("fixtures/apk-findings-4.2.0.json"));
+        let out = query_findings(&Some(findings), Some("canary"), 10);
+        assert!(
+            out.contains("ref: finding:d6d2e5d0b82a299d26ae1b9837b6d188 | file: a5-jni-arm64-v8a.apk!lib/arm64-v8a/libjnidyn.so"),
+            "{out}"
+        );
+        let reviews = load(include_str!("fixtures/reviews-4.2.0.json"));
+        let out = query_capabilities(&Some(reviews), None, 10);
+        assert!(out.contains("ref: review:49838bd8fb1863146c347358578d17b9 | file: /src/bin/vuln"), "{out}");
+        let metadata = load(include_str!("fixtures/metadata-4.2.0.json"));
+        let out = query_disassembly(&metadata, Some("run_command"), 10);
+        assert!(out.contains("ref: function:0x100000460::_run_command"), "{out}");
+    }
+
+    #[test]
+    fn a_long_description_is_cut_between_characters() {
+        let description = format!("{}\u{2014}{}", "a".repeat(156), "b".repeat(40));
+        let findings = json!({ "findings": [{ "id": "X", "description": description }] });
+        let out = query_findings(&Some(findings), None, 10);
+        assert!(out.contains("\u{2014}bbb..."), "{out}");
     }
 
     #[test]

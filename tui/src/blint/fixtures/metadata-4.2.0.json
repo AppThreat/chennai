@@ -1,0 +1,53 @@
+{
+ "name": "/src/bin/vuln",
+ "file_path": "/src/bin/vuln",
+ "binary_type": "MachO",
+ "exe_type": "MachO",
+ "cpu_type": "ARM64",
+ "security_properties": {
+  "nx": true,
+  "w_xor_x": true,
+  "pie": true,
+  "canary": false,
+  "stripped": false,
+  "is_signed": true,
+  "hardened_runtime": false,
+  "library_validation": false,
+  "get_task_allow": false,
+  "packed": false
+ },
+ "disassembled_functions": {
+  "0x100000460::_run_command": {
+   "name": "_run_command",
+   "address": "0x100000460",
+   "instruction_count": 35,
+   "function_type": "",
+   "direct_calls": [
+    "___strcpy_chk",
+    "_system",
+    "_run_command",
+    "_printf"
+   ],
+   "has_indirect_call": false,
+   "has_system_call": false,
+   "has_crypto_call": false,
+   "has_loop": false,
+   "has_pac": false
+  },
+  "0x100000498::_main": {
+   "name": "_main",
+   "address": "0x100000498",
+   "instruction_count": 21,
+   "function_type": "",
+   "direct_calls": [
+    "_run_command",
+    "_printf"
+   ],
+   "has_indirect_call": false,
+   "has_system_call": false,
+   "has_crypto_call": false,
+   "has_loop": false,
+   "has_pac": false
+  }
+ }
+}
