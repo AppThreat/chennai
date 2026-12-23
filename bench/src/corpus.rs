@@ -6,6 +6,27 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// Finding severity, ordered from the least to the most severe.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Severity {
+    Info,
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+impl Severity {
+    /// All bands, the most severe first.
+    pub const ALL: [Severity; 5] = [
+        Severity::Critical,
+        Severity::High,
+        Severity::Medium,
+        Severity::Low,
+        Severity::Info,
+    ];
+}
+
 /// A single ground-truth vulnerability entry for a corpus case.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GroundTruth {
@@ -13,8 +34,8 @@ pub struct GroundTruth {
     pub id: String,
     /// CWE family identifier (e.g. "CWE-89", "CWE-22").
     pub cwe: String,
-    /// Severity level.
-    pub severity: String,
+    /// Severity that a matching finding should report.
+    pub severity: Severity,
     /// Sink file path (relative to the case source root).
     pub sink_file: String,
     /// Sink line number.
@@ -26,7 +47,7 @@ pub struct GroundTruth {
     /// Default: 5.
     #[serde(default = "default_line_window")]
     pub line_window: u32,
-    /// If true, the finding must be confirmed/reachable to count as a TP.
+    /// If true, only a finding whose proof state is `proven` can match.
     /// Default: true.
     #[serde(default = "default_true")]
     pub must_be_reachable: bool,

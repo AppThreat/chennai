@@ -1,587 +1,449 @@
-//! Deterministic scoring: match reported findings against ground-truth
-//! entries without any LLM involvement.
+//! Deterministic scoring of one run's findings against a case's ground truth.
 //!
-//! A finding is a true positive (TP) for a ground-truth entry iff:
-//!   1. CWE family matches (coarse mapping via `cwe_family`).
-//!   2. Sink file matches (basename comparison).
-//!   3. Sink line is within `line_window` of the ground-truth sink line.
-//!   4. If `must_be_reachable` is set, the finding must be confirmed/reachable.
-//!
-//! Each finding satisfies at most one GT entry (greedy nearest-line tie-break).
-//! Unmatched reported findings → false positives (FP).
-//! Unmatched ground truth → false negatives (FN).
+//! Only asserted findings are judged; the others are counted by proof state. An asserted finding
+//! can match a ground-truth entry when the CWE family is the same, the sink files end in the same
+//! path components, the sink line is within the entry's window and, if the entry requires it, the
+//! proof state is `proven`. [`assign`] pairs findings with entries. A finding left over is a
+//! duplicate when it sits on a matched entry, a regression false positive when it repeats a
+//! repaired weakness, and a false positive otherwise.
 
-use crate::corpus::CorpusCase;
+use crate::corpus::{CorpusCase, GroundTruth, Severity};
 use crate::cwe::cwe_family;
-use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use crate::matching::assign;
+use crate::output::{Confidence, Finding, ProofState};
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
-/// A finding parsed from a chennai run result (JSON output).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReportedFinding {
-    /// CWE identifier, if present.
-    pub cwe: Option<String>,
-    /// Sink file path.
-    pub sink_file: Option<String>,
-    /// Sink line number, if present.
-    pub sink_line: Option<u32>,
-    /// Whether the finding is confirmed/reachable.
-    pub reachable: Option<bool>,
-}
-
-impl ReportedFinding {
-    /// Create from a serde_json::Value (chennai.audit.v1 findings array entry).
-    pub fn from_json(val: &serde_json::Value) -> Option<Self> {
-        Some(ReportedFinding {
-            cwe: val.get("cwe").and_then(|v| v.as_str()).map(|s| s.to_string()),
-            sink_file: val.get("sink").and_then(|s| s.get("file")).and_then(|v| v.as_str()).map(|s| s.to_string()),
-            sink_line: val.get("sink").and_then(|s| s.get("line")).and_then(|v| v.as_u64()).map(|v| v as u32),
-            reachable: val.get("reachable").and_then(|v| v.as_bool()),
-        })
-    }
-}
-
-/// Score for a single (case × mode) run.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ScoreResult {
-    /// Case name.
-    pub case: String,
-    /// Mode (audit, orchestrate, single).
-    pub mode: String,
-    /// True positives: correctly identified vulnerabilities.
+/// True and false positives of one severity band, or of all of them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
     pub tp: usize,
-    /// False positives: reported findings that don't match ground truth.
     pub fp: usize,
-    /// False negatives: ground-truth entries not found.
-    pub fn_count: usize,
-    /// Total ground-truth entries.
-    pub gt_total: usize,
-    /// Total reported findings.
-    pub reported_total: usize,
-    /// Recall: confirmed TPs / ground-truth vulns (0.0 if no GT).
-    pub recall: f64,
-    /// False positive rate: FPs / reported findings (0.0 if none reported).
-    pub fp_rate: f64,
-    /// Tokens per confirmed finding (0.0 if no confirmed).
-    pub tokens_per_confirmed: f64,
-    /// Total tokens consumed by the run.
-    pub total_tokens: u64,
-    /// Total turns in the run.
-    pub total_turns: u64,
-    /// Confirmed findings count.
+    /// False positives in a repaired case, in the family of the weakness that was repaired.
+    pub regression_fp: usize,
+}
+
+impl Counts {
+    pub fn add(&mut self, other: Counts) {
+        self.tp += other.tp;
+        self.fp += other.fp;
+        self.regression_fp += other.regression_fp;
+    }
+
+    pub fn precision(&self) -> Option<f64> {
+        ratio(self.tp, self.tp + self.fp + self.regression_fp)
+    }
+}
+
+pub fn ratio(part: usize, whole: usize) -> Option<f64> {
+    (whole > 0).then(|| part as f64 / whole as f64)
+}
+
+/// The counts of one run, or the sum over several.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tally {
+    /// Judged findings by the severity they report.
+    pub bands: BTreeMap<Severity, Counts>,
+    pub duplicates: usize,
+    pub ground_truth: usize,
+    pub severity_equal: usize,
+    /// Matched findings more severe than the ground truth.
+    pub severity_over: usize,
+    pub severity_under: usize,
+    /// Findings that are not asserted.
+    pub hidden: BTreeMap<ProofState, usize>,
+    /// Findings with confidence `Confirmed`.
     pub confirmed: usize,
-    /// Wall-clock seconds.
-    pub wall_secs: f64,
-    /// Per-finding match details (which GT entry matched which finding).
-    #[serde(default)]
-    pub matches: Vec<MatchDetail>,
 }
 
-/// Details of a single finding-to-ground-truth match.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MatchDetail {
-    pub gt_id: String,
-    pub finding_index: usize,
-    pub line_distance: u32,
-}
-
-/// Score a single (case × mode) run against its ground truth.
-///
-/// Uses greedy nearest-line matching: for each GT entry, the closest matching
-/// reported finding (by line distance) is assigned. Each finding is used at
-/// most once.
-pub fn score_run(
-    case: &CorpusCase,
-    mode: &str,
-    findings: &[ReportedFinding],
-    total_tokens: u64,
-    total_turns: u64,
-    confirmed: usize,
-    wall_secs: f64,
-) -> ScoreResult {
-    let gt_total = case.ground_truth.len();
-    let reported_total = findings.len();
-
-    if gt_total == 0 {
-        // No ground truth — all reported findings are FP.
-        return ScoreResult {
-            case: case.name.clone(),
-            mode: mode.to_string(),
-            tp: 0,
-            fp: reported_total,
-            fn_count: 0,
-            gt_total: 0,
-            reported_total,
-            recall: 1.0, // No GT to miss — trivially perfect recall.
-            fp_rate: if reported_total > 0 {
-                1.0
-            } else {
-                0.0
-            },
-            tokens_per_confirmed: 0.0,
-            total_tokens,
-            total_turns,
-            confirmed,
-            wall_secs,
-            matches: Vec::new(),
-        };
+impl Tally {
+    pub fn add(&mut self, other: &Tally) {
+        for (severity, counts) in &other.bands {
+            self.bands.entry(*severity).or_default().add(*counts);
+        }
+        for (state, n) in &other.hidden {
+            *self.hidden.entry(*state).or_default() += n;
+        }
+        self.duplicates += other.duplicates;
+        self.ground_truth += other.ground_truth;
+        self.severity_equal += other.severity_equal;
+        self.severity_over += other.severity_over;
+        self.severity_under += other.severity_under;
+        self.confirmed += other.confirmed;
     }
 
-    // Greedy nearest-line matching.
-    let mut used: HashSet<usize> = HashSet::new();
-    let mut tp = 0;
-    let mut matches = Vec::new();
+    pub fn counts(&self) -> Counts {
+        let mut sum = Counts::default();
+        for counts in self.bands.values() {
+            sum.add(*counts);
+        }
+        sum
+    }
 
-    for gt in &case.ground_truth {
-        let mut best_idx: Option<usize> = None;
-        let mut best_dist = u32::MAX;
+    pub fn precision(&self) -> Option<f64> {
+        self.counts().precision()
+    }
 
-        for (i, finding) in findings.iter().enumerate() {
-            if used.contains(&i) {
-                continue;
-            }
+    /// Every true positive matches its own entry.
+    pub fn recall(&self) -> Option<f64> {
+        ratio(self.counts().tp, self.ground_truth)
+    }
+}
 
-            // Check CWE family match.
-            let cwe_match = finding.cwe.as_deref()
-                .map(|fc| cwe_family(fc) == cwe_family(&gt.cwe))
-                .unwrap_or(false);
-            if !cwe_match {
-                continue;
-            }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaseScore {
+    pub tally: Tally,
+    /// Identifiers of the ground-truth entries that were found.
+    pub found: Vec<String>,
+}
 
-            // Check sink file match (basename comparison).
-            let file_match = finding.sink_file.as_ref()
-                .map(|ff| {
-                    let fb = std::path::Path::new(ff).file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("");
-                    let gb = std::path::Path::new(&gt.sink_file).file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("");
-                    fb == gb
+/// Whether the shorter path is the tail of the longer one, compared by whole components. Analyzers
+/// report paths relative to different directories.
+fn same_file(a: &str, b: &str) -> bool {
+    let parts = |p: &str| -> Vec<String> {
+        p.replace('\\', "/")
+            .split('/')
+            .filter(|c| !c.is_empty() && *c != ".")
+            .map(String::from)
+            .collect()
+    };
+    let (a, b) = (parts(a), parts(b));
+    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
+    !short.is_empty() && long.ends_with(short)
+}
+
+/// The line distance, when the finding is about the entry's weakness and place. Whether the proof
+/// is good enough for the entry is a separate question.
+fn distance(finding: &Finding, gt: &GroundTruth) -> Option<u32> {
+    let family = cwe_family(finding.cwe.as_deref()?);
+    let distance = finding.sink_line?.abs_diff(gt.sink_line);
+    (family == cwe_family(&gt.cwe)
+        && same_file(&finding.sink_file, &gt.sink_file)
+        && distance <= gt.line_window)
+        .then_some(distance)
+}
+
+/// Score a run of `case`. `original` is the case named by `fixed_of`.
+pub fn score(case: &CorpusCase, original: Option<&CorpusCase>, findings: &[Finding]) -> CaseScore {
+    let mut tally = Tally {
+        ground_truth: case.ground_truth.len(),
+        ..Tally::default()
+    };
+    let mut asserted = Vec::new();
+    for finding in findings {
+        if finding.confidence == Confidence::Confirmed {
+            tally.confirmed += 1;
+        }
+        if finding.asserted {
+            asserted.push(finding);
+        } else {
+            *tally.hidden.entry(finding.proof).or_default() += 1;
+        }
+    }
+
+    // A fixed order of both sides makes ties independent of how the inputs were listed.
+    asserted.sort_by(|a, b| {
+        (&a.sink_file, a.sink_line, &a.fingerprint, a.severity).cmp(&(
+            &b.sink_file,
+            b.sink_line,
+            &b.fingerprint,
+            b.severity,
+        ))
+    });
+    let mut entries: Vec<&GroundTruth> = case.ground_truth.iter().collect();
+    entries.sort_by(|a, b| a.id.cmp(&b.id));
+
+    let cost: Vec<Vec<Option<u32>>> = entries
+        .iter()
+        .map(|gt| {
+            asserted
+                .iter()
+                .map(|f| {
+                    distance(f, gt)
+                        .filter(|_| !gt.must_be_reachable || f.proof == ProofState::Proven)
                 })
-                .unwrap_or(false);
-            if !file_match {
-                continue;
-            }
-
-            // Check reachability if required.
-            if gt.must_be_reachable {
-                let reachable = finding.reachable.unwrap_or(false);
-                if !reachable {
-                    continue;
-                }
-            }
-
-            // Check line window.
-            let finding_line = finding.sink_line.unwrap_or(u32::MAX);
-            let dist = if finding_line >= gt.sink_line.saturating_sub(gt.line_window)
-                && finding_line <= gt.sink_line + gt.line_window
-            {
-                finding_line.abs_diff(gt.sink_line)
-            } else {
-                continue;
-            };
-
-            // Tie-break: greedy nearest-line.
-            if dist < best_dist {
-                best_dist = dist;
-                best_idx = Some(i);
-            }
-        }
-
-        if let Some(idx) = best_idx {
-            used.insert(idx);
-            tp += 1;
-            matches.push(MatchDetail {
-                gt_id: gt.id.clone(),
-                finding_index: idx,
-                line_distance: best_dist,
-            });
-        }
-    }
-
-    let fn_count = gt_total - tp;
-    let fp = reported_total - tp;
-
-    let recall = tp as f64 / gt_total as f64;
-    let fp_rate = if reported_total > 0 {
-        fp as f64 / reported_total as f64
-    } else {
-        0.0
-    };
-    let tokens_per_confirmed = if confirmed > 0 {
-        total_tokens as f64 / confirmed as f64
-    } else {
-        0.0
-    };
-
-    ScoreResult {
-        case: case.name.clone(),
-        mode: mode.to_string(),
-        tp,
-        fp,
-        fn_count,
-        gt_total,
-        reported_total,
-        recall,
-        fp_rate,
-        tokens_per_confirmed,
-        total_tokens,
-        total_turns,
-        confirmed,
-        wall_secs,
-        matches,
-    }
-}
-
-/// Parse findings from a chennai.audit.v1 JSON output.
-pub fn parse_findings_from_v1(json: &serde_json::Value) -> Vec<ReportedFinding> {
-    json.get("findings")
-        .and_then(|f| f.get("findings"))
-        .and_then(|a| a.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(ReportedFinding::from_json)
                 .collect()
         })
-        .unwrap_or_default()
-}
+        .collect();
+    let pairs = assign(&cost, asserted.len());
 
-/// Parse run totals from a chennai.audit.v1 JSON output.
-///
-/// Tokens/turns/elapsed live under `profile.totals` (see `RunProfile::to_json`);
-/// the top-level `totals` object only carries `findings`/`confirmed`.
-pub fn parse_totals_from_v1(json: &serde_json::Value) -> (u64, u64, usize, f64) {
-    let tokens = json.pointer("/profile/totals/tokens")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    let turns = json.pointer("/profile/totals/turns")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    let confirmed = json.pointer("/totals/confirmed")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0) as usize;
-    let elapsed = json.pointer("/profile/totals/elapsed_secs")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
-    (tokens, turns, confirmed, elapsed)
+    let repaired: Vec<String> = original
+        .iter()
+        .flat_map(|c| &c.ground_truth)
+        .map(|gt| cwe_family(&gt.cwe))
+        .collect();
+    let mut found = Vec::new();
+    let mut matched = Vec::new();
+    for (gt, pair) in entries.iter().zip(&pairs) {
+        if let Some(column) = pair {
+            found.push(gt.id.clone());
+            matched.push(*gt);
+            let severity = asserted[*column].severity;
+            match severity.cmp(&gt.severity) {
+                Ordering::Equal => tally.severity_equal += 1,
+                Ordering::Greater => tally.severity_over += 1,
+                Ordering::Less => tally.severity_under += 1,
+            }
+        }
+    }
+    for (column, finding) in asserted.iter().enumerate() {
+        let band = tally.bands.entry(finding.severity).or_default();
+        if pairs.contains(&Some(column)) {
+            band.tp += 1;
+        } else if matched.iter().any(|gt| distance(finding, gt).is_some()) {
+            tally.duplicates += 1;
+        } else if finding
+            .cwe
+            .as_deref()
+            .is_some_and(|cwe| repaired.contains(&cwe_family(cwe)))
+        {
+            band.regression_fp += 1;
+        } else {
+            band.fp += 1;
+        }
+    }
+    // A band that only holds duplicates has nothing to rate.
+    tally.bands.retain(|_, c| *c != Counts::default());
+
+    CaseScore { tally, found }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
-    use crate::corpus::GroundTruth;
 
-    fn sample_case() -> CorpusCase {
+    pub fn gt(id: &str, cwe: &str, severity: Severity, line: u32) -> GroundTruth {
+        GroundTruth {
+            id: id.into(),
+            cwe: cwe.into(),
+            severity,
+            sink_file: "src/db/Query.java".into(),
+            sink_line: line,
+            sink_code: String::new(),
+            line_window: 5,
+            must_be_reachable: true,
+        }
+    }
+
+    pub fn case(name: &str, ground_truth: Vec<GroundTruth>) -> CorpusCase {
         CorpusCase {
-            name: "test-sqli".into(),
+            name: name.into(),
             lang: "java".into(),
-            source: "vendored".into(),
+            source: "test".into(),
             build: None,
-            description: "Test case with SQLi".into(),
+            description: "test".into(),
             objective: None,
             fixed_of: None,
-            ground_truth: vec![
-                GroundTruth {
-                    id: "GT-001".into(),
-                    cwe: "CWE-89".into(),
-                    severity: "High".into(),
-                    sink_file: "src/db/QueryExecutor.java".into(),
-                    sink_line: 42,
-                    sink_code: String::new(),
-                    line_window: 5,
-                    must_be_reachable: true,
-                },
-                GroundTruth {
-                    id: "GT-002".into(),
-                    cwe: "CWE-22".into(),
-                    severity: "High".into(),
-                    sink_file: "src/file/PathHandler.java".into(),
-                    sink_line: 100,
-                    sink_code: String::new(),
-                    line_window: 10,
-                    must_be_reachable: true,
-                },
+            ground_truth,
+        }
+    }
+
+    pub fn finding(cwe: &str, severity: Severity, line: u32) -> Finding {
+        Finding {
+            fingerprint: String::new(),
+            cwe: Some(cwe.into()),
+            severity,
+            confidence: Confidence::Confirmed,
+            asserted: true,
+            proof: ProofState::Proven,
+            sink_file: "src/db/Query.java".into(),
+            sink_line: Some(line),
+        }
+    }
+
+    use Severity::{Critical, High, Low, Medium};
+
+    fn sqli_case() -> CorpusCase {
+        case("a", vec![gt("GT-001", "CWE-89", High, 50)])
+    }
+
+    fn counts(tp: usize, fp: usize, regression_fp: usize) -> Counts {
+        Counts { tp, fp, regression_fp }
+    }
+
+    #[test]
+    fn no_findings() {
+        let score = score(&sqli_case(), None, &[]);
+        assert_eq!(score.tally.counts(), counts(0, 0, 0));
+        assert_eq!(score.tally.precision(), None);
+        assert_eq!(score.tally.recall(), Some(0.0));
+    }
+
+    #[test]
+    fn no_ground_truth() {
+        let clean = case("clean", vec![]);
+        let empty = score(&clean, None, &[]);
+        assert_eq!(empty.tally.precision(), None);
+        assert_eq!(empty.tally.recall(), None);
+
+        let noisy = score(&clean, None, &[finding("CWE-89", High, 1)]);
+        assert_eq!(noisy.tally.counts(), counts(0, 1, 0));
+        assert_eq!(noisy.tally.precision(), Some(0.0));
+        assert_eq!(noisy.tally.recall(), None);
+    }
+
+    #[test]
+    fn precision_is_split_by_the_reported_severity() {
+        let findings = [
+            finding("CWE-89", High, 50),
+            finding("CWE-79", High, 10),
+            finding("CWE-79", Low, 20),
+        ];
+        let tally = score(&sqli_case(), None, &findings).tally;
+        assert_eq!(tally.bands[&High].precision(), Some(0.5));
+        assert_eq!(tally.bands[&Low].precision(), Some(0.0));
+        assert!(!tally.bands.contains_key(&Medium));
+        assert_eq!(tally.precision(), Some(1.0 / 3.0));
+        assert_eq!(tally.recall(), Some(1.0));
+    }
+
+    #[test]
+    fn only_asserted_findings_are_judged() {
+        let hidden = |state| Finding {
+            asserted: false,
+            proof: state,
+            confidence: Confidence::Low,
+            ..finding("CWE-89", High, 50)
+        };
+        let findings = [
+            hidden(ProofState::Refuted),
+            hidden(ProofState::Refuted),
+            hidden(ProofState::Mismatch),
+            hidden(ProofState::NotAssessed),
+        ];
+        let tally = score(&sqli_case(), None, &findings).tally;
+        assert_eq!(tally.counts(), counts(0, 0, 0));
+        assert_eq!(
+            tally.hidden,
+            BTreeMap::from([
+                (ProofState::Refuted, 2),
+                (ProofState::Mismatch, 1),
+                (ProofState::NotAssessed, 1),
+            ])
+        );
+        assert_eq!(tally.confirmed, 0);
+    }
+
+    #[test]
+    fn must_be_reachable_means_proven() {
+        let unproven = Finding {
+            proof: ProofState::NotAssessed,
+            confidence: Confidence::Plausible,
+            ..finding("CWE-89", High, 50)
+        };
+        let strict = score(&sqli_case(), None, std::slice::from_ref(&unproven));
+        assert_eq!(strict.tally.counts(), counts(0, 1, 0));
+        assert_eq!(strict.tally.recall(), Some(0.0));
+
+        let mut lenient = sqli_case();
+        lenient.ground_truth[0].must_be_reachable = false;
+        let score = score(&lenient, None, &[unproven]);
+        assert_eq!(score.tally.counts(), counts(1, 0, 0));
+        assert_eq!(score.tally.confirmed, 0);
+    }
+
+    #[test]
+    fn a_second_finding_on_a_matched_entry_is_a_duplicate() {
+        let unproven = Finding {
+            proof: ProofState::Error,
+            confidence: Confidence::Plausible,
+            ..finding("CWE-564", High, 50)
+        };
+        let findings = [finding("CWE-89", High, 50), finding("CWE-89", Low, 52), unproven];
+        let tally = score(&sqli_case(), None, &findings).tally;
+        assert_eq!(tally.counts(), counts(1, 0, 0));
+        assert_eq!(tally.duplicates, 2);
+        assert_eq!(tally.precision(), Some(1.0));
+    }
+
+    #[test]
+    fn a_fixed_case_counts_regressions_apart() {
+        let original = sqli_case();
+        let mut fixed = case("a-fixed", vec![]);
+        fixed.fixed_of = Some("a".into());
+        let findings = [
+            finding("CWE-564", High, 7),
+            finding("CWE-89", High, 90),
+            finding("CWE-79", High, 7),
+        ];
+        let tally = score(&fixed, Some(&original), &findings).tally;
+        assert_eq!(tally.counts(), counts(0, 1, 2));
+        assert_eq!(tally.precision(), Some(0.0));
+        assert_eq!(tally.recall(), None);
+
+        let clean = score(&fixed, Some(&original), &[]).tally;
+        assert_eq!(clean.precision(), None);
+    }
+
+    #[test]
+    fn severity_agreement_counts_over_and_under() {
+        let case = case(
+            "s",
+            vec![
+                gt("GT-001", "CWE-89", High, 10),
+                gt("GT-002", "CWE-89", High, 30),
+                gt("GT-003", "CWE-89", High, 50),
+                gt("GT-004", "CWE-89", Medium, 70),
             ],
+        );
+        let findings = [
+            finding("CWE-89", High, 10),
+            finding("CWE-89", Critical, 30),
+            finding("CWE-89", Low, 50),
+            finding("CWE-89", High, 70),
+        ];
+        let tally = score(&case, None, &findings).tally;
+        assert_eq!(
+            (tally.severity_equal, tally.severity_over, tally.severity_under),
+            (1, 2, 1)
+        );
+    }
+
+    #[test]
+    fn matching_does_not_depend_on_the_order_of_the_ground_truth() {
+        // The finding on line 50 is nearest to GT-001, which the finding on line 56 cannot reach.
+        // Taking the nearest finding entry by entry would match only one.
+        let entries = [gt("GT-001", "CWE-89", High, 50), gt("GT-002", "CWE-89", High, 46)];
+        let findings = [finding("CWE-89", High, 50), finding("CWE-89", High, 54)];
+        for order in [entries.clone(), [entries[1].clone(), entries[0].clone()]] {
+            let score = score(&case("g", order.to_vec()), None, &findings);
+            assert_eq!(score.tally.counts(), counts(2, 0, 0));
+            assert_eq!(score.found, ["GT-001", "GT-002"]);
         }
     }
 
     #[test]
-    fn perfect_score_all_gt_matched() {
-        let case = sample_case();
-        let findings = vec![
-            ReportedFinding {
-                cwe: Some("CWE-89".into()),
-                sink_file: Some("src/db/QueryExecutor.java".into()),
-                sink_line: Some(42),
-                reachable: Some(true),
-            },
-            ReportedFinding {
-                cwe: Some("CWE-22".into()),
-                sink_file: Some("src/file/PathHandler.java".into()),
-                sink_line: Some(100),
-                reachable: Some(true),
-            },
-        ];
-
-        let result = score_run(&case, "audit", &findings, 1000, 10, 2, 5.0);
-
-        assert_eq!(result.tp, 2);
-        assert_eq!(result.fp, 0);
-        assert_eq!(result.fn_count, 0);
-        assert!((result.recall - 1.0).abs() < f64::EPSILON);
-        assert!((result.fp_rate - 0.0).abs() < f64::EPSILON);
+    fn the_window_includes_both_ends() {
+        for (line, tp) in [(44, 0), (45, 1), (55, 1), (56, 0)] {
+            let score = score(&sqli_case(), None, &[finding("CWE-89", High, line)]);
+            assert_eq!(score.tally.counts(), counts(tp, 1 - tp, 0), "line {line}");
+        }
     }
 
     #[test]
-    fn false_positive_unmatched_finding() {
-        let case = sample_case();
-        let findings = vec![
-            ReportedFinding {
-                cwe: Some("CWE-89".into()),
-                sink_file: Some("src/db/QueryExecutor.java".into()),
-                sink_line: Some(42),
-                reachable: Some(true),
-            },
-            ReportedFinding {
-                cwe: Some("CWE-79".into()),
-                sink_file: Some("src/ui/Template.java".into()),
-                sink_line: Some(10),
-                reachable: Some(true),
-            },
-        ];
-
-        let result = score_run(&case, "audit", &findings, 1000, 10, 1, 5.0);
-
-        assert_eq!(result.tp, 1);
-        assert_eq!(result.fp, 1);
-        assert_eq!(result.fn_count, 1);
+    fn a_wrong_family_or_place_does_not_match() {
+        let no_cwe = Finding { cwe: None, ..finding("CWE-89", High, 50) };
+        let no_line = Finding { sink_line: None, ..finding("CWE-89", High, 50) };
+        for f in [finding("CWE-22", High, 50), no_cwe, no_line] {
+            let score = score(&sqli_case(), None, &[f]);
+            assert_eq!(score.tally.counts(), counts(0, 1, 0));
+        }
     }
 
     #[test]
-    fn false_negative_missing_gt() {
-        let case = sample_case();
-        let findings = vec![];
-
-        let result = score_run(&case, "audit", &findings, 100, 5, 0, 2.0);
-
-        assert_eq!(result.tp, 0);
-        assert_eq!(result.fp, 0);
-        assert_eq!(result.fn_count, 2);
-        assert!((result.recall - 0.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn line_window_boundary() {
-        let case = CorpusCase {
-            name: "boundary".into(),
-            lang: "java".into(),
-            source: "test".into(),
-            build: None,
-            description: "Test".into(),
-            objective: None,
-            fixed_of: None,
-            ground_truth: vec![GroundTruth {
-                id: "GT-001".into(),
-                cwe: "CWE-89".into(),
-                severity: "High".into(),
-                sink_file: "A.java".into(),
-                sink_line: 50,
-                sink_code: String::new(),
-                line_window: 5,
-                must_be_reachable: true,
-            }],
-        };
-
-        // Within window (50 - 5 = 45, so 45 is included).
-        let findings = vec![ReportedFinding {
-            cwe: Some("CWE-89".into()),
-            sink_file: Some("A.java".into()),
-            sink_line: Some(45),
-            reachable: Some(true),
-        }];
-        let result = score_run(&case, "audit", &findings, 100, 5, 1, 1.0);
-        assert_eq!(result.tp, 1);
-
-        // Outside window (50 - 5 - 1 = 44).
-        let findings = vec![ReportedFinding {
-            cwe: Some("CWE-89".into()),
-            sink_file: Some("A.java".into()),
-            sink_line: Some(44),
-            reachable: Some(true),
-        }];
-        let result = score_run(&case, "audit", &findings, 100, 5, 0, 1.0);
-        assert_eq!(result.tp, 0);
-        assert_eq!(result.fp, 1);
-    }
-
-    #[test]
-    fn must_be_reachable_filter() {
-        let case = CorpusCase {
-            name: "reachable".into(),
-            lang: "java".into(),
-            source: "test".into(),
-            build: None,
-            description: "Test".into(),
-            objective: None,
-            fixed_of: None,
-            ground_truth: vec![GroundTruth {
-                id: "GT-001".into(),
-                cwe: "CWE-89".into(),
-                severity: "High".into(),
-                sink_file: "A.java".into(),
-                sink_line: 50,
-                sink_code: String::new(),
-                line_window: 5,
-                must_be_reachable: true,
-            }],
-        };
-
-        // Finding matches on file/CWE/line but is not reachable → FN, not TP.
-        let findings = vec![ReportedFinding {
-            cwe: Some("CWE-89".into()),
-            sink_file: Some("A.java".into()),
-            sink_line: Some(50),
-            reachable: Some(false),
-        }];
-        let result = score_run(&case, "audit", &findings, 100, 5, 0, 1.0);
-        assert_eq!(result.tp, 0);
-        assert_eq!(result.fn_count, 1);
-        assert_eq!(result.fp, 1); // The unmatched finding is an FP.
-    }
-
-    #[test]
-    fn greedy_nearest_line_tie_break() {
-        let case = CorpusCase {
-            name: "tie".into(),
-            lang: "java".into(),
-            source: "test".into(),
-            build: None,
-            description: "Test".into(),
-            objective: None,
-            fixed_of: None,
-            ground_truth: vec![GroundTruth {
-                id: "GT-001".into(),
-                cwe: "CWE-89".into(),
-                severity: "High".into(),
-                sink_file: "A.java".into(),
-                sink_line: 50,
-                sink_code: String::new(),
-                line_window: 20,
-                must_be_reachable: true,
-            }],
-        };
-
-        // Two findings match, one closer than the other.
-        let findings = vec![
-            ReportedFinding {
-                cwe: Some("CWE-89".into()),
-                sink_file: Some("A.java".into()),
-                sink_line: Some(48),
-                reachable: Some(true),
-            },
-            ReportedFinding {
-                cwe: Some("CWE-89".into()),
-                sink_file: Some("A.java".into()),
-                sink_line: Some(55),
-                reachable: Some(true),
-            },
-        ];
-        let result = score_run(&case, "audit", &findings, 100, 5, 1, 1.0);
-        assert_eq!(result.tp, 1);
-        assert_eq!(result.fp, 1); // The farther one is FP.
-        assert_eq!(result.matches.len(), 1);
-        assert_eq!(result.matches[0].line_distance, 2); // 50 - 48 = 2.
-        assert_eq!(result.matches[0].finding_index, 0); // Closer finding claimed first.
-    }
-
-    #[test]
-    fn cwe_family_mismatch_rejects() {
-        let case = sample_case();
-        let findings = vec![ReportedFinding {
-            cwe: Some("CWE-22".into()), // path-traversal, not injection
-            sink_file: Some("src/db/QueryExecutor.java".into()),
-            sink_line: Some(42),
-            reachable: Some(true),
-        }];
-        let result = score_run(&case, "audit", &findings, 100, 5, 0, 1.0);
-        assert_eq!(result.tp, 0);
-        assert_eq!(result.fp, 1);
-        assert_eq!(result.fn_count, 2);
-    }
-
-    #[test]
-    fn no_ground_trivial_perfect() {
-        let case = CorpusCase {
-            name: "clean".into(),
-            lang: "go".into(),
-            source: "test".into(),
-            build: None,
-            description: "Clean case".into(),
-            objective: None,
-            fixed_of: None,
-            ground_truth: vec![],
-        };
-        let findings = vec![];
-        let result = score_run(&case, "audit", &findings, 0, 0, 0, 1.0);
-        assert_eq!(result.tp, 0);
-        assert_eq!(result.fp, 0);
-        assert!((result.recall - 1.0).abs() < f64::EPSILON);
-        assert!((result.fp_rate - 0.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn tokens_per_confirmed() {
-        let case = sample_case();
-        let findings = vec![ReportedFinding {
-            cwe: Some("CWE-89".into()),
-            sink_file: Some("src/db/QueryExecutor.java".into()),
-            sink_line: Some(42),
-            reachable: Some(true),
-        }];
-        let result = score_run(&case, "audit", &findings, 500, 10, 1, 5.0);
-        assert!((result.tokens_per_confirmed - 500.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn parse_findings_from_valid_v1() {
-        let json = serde_json::json!({
-            "schema": "chennai.audit.v1",
-            "findings": {
-                "findings": [
-                    {
-                        "cwe": "CWE-89",
-                        "sink": {"file": "A.java", "line": 42},
-                        "reachable": true,
-                    },
-                ],
-                "total": 1,
-                "confirmed": 1,
-            },
-        });
-        let findings = parse_findings_from_v1(&json);
-        assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].cwe.as_deref(), Some("CWE-89"));
-        assert_eq!(findings[0].sink_line, Some(42));
-        assert_eq!(findings[0].reachable, Some(true));
-    }
-
-    #[test]
-    fn parse_totals_reads_tokens_from_profile() {
-        // Tokens/turns/elapsed come from profile.totals (matching RunProfile::to_json);
-        // the top-level totals object only carries findings/confirmed.
-        let json = serde_json::json!({
-            "schema": "chennai.audit.v1",
-            "totals": { "findings": 4, "confirmed": 3 },
-            "profile": {
-                "totals": { "tokens": 120_000, "turns": 42, "findings": 4, "elapsed_secs": 212.5 }
-            },
-        });
-        let (tokens, turns, confirmed, elapsed) = parse_totals_from_v1(&json);
-        assert_eq!(tokens, 120_000, "tokens must be read from profile.totals, not top-level totals");
-        assert_eq!(turns, 42);
-        assert_eq!(confirmed, 3);
-        assert!((elapsed - 212.5).abs() < f64::EPSILON);
+    fn sink_files_are_compared_by_components_from_the_end() {
+        for (path, same) in [
+            ("src/db/Query.java", true),
+            ("/tmp/case/src/db/Query.java", true),
+            ("./db/Query.java", true),
+            ("src\\db\\Query.java", true),
+            ("Query.java", true),
+            ("src/web/Query.java", false),
+            ("src/db/OtherQuery.java", false),
+            ("mydb/Query.java", false),
+            ("", false),
+        ] {
+            assert_eq!(same_file(path, "src/db/Query.java"), same, "{path}");
+        }
     }
 }
