@@ -1,0 +1,45 @@
+bench/corpus/clean-rust/src/Cargo.toml
+  s_99149a04ea4a5d::t_6a28f032bdda05 1-4
+bench/corpus/path-traversal-go/src/go.mod
+  s_99149a04ea4a5d::t_6a28f032bdda05 1-3
+bench/corpus/path-traversal-go-fixed/src/go.mod
+  s_99149a04ea4a5d::t_6a28f032bdda05 1-3
+bench/README.md
+  s_99149a04ea4a5d::t_5df6e99fb4c7b1 114,123,135-138
+bench/corpus/clean-rust/case.toml
+  s_99149a04ea4a5d::t_c345d6b25271ee 6-7
+bench/corpus/cmdi-node-fixed/case.toml
+  s_99149a04ea4a5d::t_a8d2f6bf40517b 5
+bench/corpus/cmdi-node/case.toml
+  s_99149a04ea4a5d::t_a3b4071766a551 6
+bench/corpus/sqli-java-fixed/case.toml
+  s_99149a04ea4a5d::t_d2265a45f9213c 5
+bench/corpus/sqli-java/case.toml
+  s_99149a04ea4a5d::t_25fc978f4fd3db 6
+bench/corpus/xss-python-fixed/case.toml
+  s_99149a04ea4a5d::t_22682c9b83579d 5
+bench/corpus/xss-python/case.toml
+  s_99149a04ea4a5d::t_868ab8255f53da 6
+bench/src/corpus.rs
+  s_99149a04ea4a5d::t_145c1fd0f162a2 260
+bench/src/run.rs
+  s_99149a04ea4a5d::t_b881f6ddacc1b1 341-353,361,387-388
+tui/src/main.rs
+  s_99149a04ea4a5d::t_f30adfd048edf1 818-822,825-829
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "70f0054a6aae4d854af76706f88fae81d25986b2",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
