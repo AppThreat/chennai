@@ -291,6 +291,8 @@ fn try_tool(probe: &Path, name: &str, variable: Option<&str>, mode: Mode) -> See
     let said = format!("{}{}", out.join().unwrap(), errors.join().unwrap());
     let _ = std::fs::remove_file(&tmp_file);
     let _ = Command::new("/usr/bin/defaults").args(["delete", &domain]).stderr(Stdio::null()).status();
+    // `defaults` leaves the file of a domain without keys.
+    let _ = std::fs::remove_file(real_home.join("Library/Preferences").join(format!("{domain}.plist")));
     // What the stand-in left behind, which is ended here.
     std::thread::sleep(Duration::from_millis(300));
     let left = std::mem::take(&mut seen.left);
