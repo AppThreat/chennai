@@ -3,10 +3,11 @@
 use super::{header_row, panel_block, render_scrollbar, row_style, theme::Theme};
 use crate::app::{App, Panel};
 use crate::model::Cell as ModelCell;
+use crate::views::one_line;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table, Wrap};
 use ratatui::Frame;
 
 pub(super) fn style_for_kind(kind: &str, theme: &Theme) -> Style {
@@ -210,12 +211,26 @@ pub(super) fn render_output_table(frame: &mut Frame, app: &mut App, theme: &Them
         .column_spacing(1);
     frame.render_widget(widget, inner);
     render_scrollbar(frame, area, theme, len, scroll, viewport);
+
+    if len == 0 && inner.height > 1 {
+        let message = if table.rows.is_empty() {
+            let asked = one_line(&app.asked);
+            let asked = if asked.is_empty() { one_line(&table.title) } else { asked };
+            format!("There are no rows for the query: {asked}")
+        } else {
+            format!("No row matches /{}. Press / and erase it to see all rows.", one_line(&app.table_filter))
+        };
+        let below = Rect { y: inner.y + 1, height: inner.height - 1, ..inner };
+        let message = Paragraph::new(message).style(Style::default().fg(theme.muted)).wrap(Wrap { trim: true });
+        frame.render_widget(message, below);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::testing::rendered_text;
+    use crate::ui::testing::{SIZES, drawn, rendered_text, text_of};
+    use crate::ui::theme::Theme;
     use crate::model::{Cell, ResultTable, Summary};
 
     #[test]
@@ -313,5 +328,22 @@ mod tests {
         let names: Vec<&str> =
             app.table_visible.iter().map(|&i| app.output.as_ref().unwrap().rows[i][0].v.as_str()).collect();
         assert_eq!(names, vec!["alpha", "bravo", "charlie"]);
+    }
+
+    #[test]
+    fn a_table_without_rows_says_for_which_query() {
+        for (width, height) in SIZES {
+            let mut app = methods_table_app();
+            app.table_filter = "zzz".into();
+            app.recompute_table_view();
+            let screen = text_of(&drawn(&mut app, &Theme::dark(), width, height));
+            assert!(screen.contains("No row matches /zzz"), "{width}x{height}");
+            app.output.as_mut().unwrap().rows.clear();
+            app.table_filter.clear();
+            app.asked = "atom.call.name(\"none\")".into();
+            app.recompute_table_view();
+            let screen = text_of(&drawn(&mut app, &Theme::dark(), width, height));
+            assert!(screen.contains("There are no rows for the query: atom.call.name(\"none\")"), "{width}x{height}");
+        }
     }
 }

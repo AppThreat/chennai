@@ -3,6 +3,7 @@
 pub(crate) mod agent;
 mod code;
 mod detail;
+mod failure;
 pub mod findings;
 mod flows;
 pub mod help;
@@ -66,6 +67,7 @@ fn render_panels(frame: &mut Frame, app: &mut App, theme: &Theme) {
     let summary_collapsed =
         app.focus != Panel::Summary
         && (app.output.is_some()
+            || app.failure.is_some()
             || app.flows.is_some()
             || app.agent_active
             || !app.agent_transcript.is_empty()
@@ -145,10 +147,25 @@ fn render_output(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let focused = app.focus == Panel::Output;
     app.table_header_cells.clear();
 
+    if app.failure.is_some() {
+        app.starter_questions_area = None;
+        failure::render(frame, app, theme, area);
+        return;
+    }
+
     // The findings are the first screen, and what shows when no other result does.
     if app.showing_findings() {
         app.starter_questions_area = None;
         findings::render(frame, app, theme, area);
+        return;
+    }
+
+    // The findings say why there is no analysis. Without them the panel says it.
+    if app.output.is_none() && app.flows.is_none() && app.agent_transcript.is_empty()
+        && let Some(why) = app.start_problem()
+    {
+        app.starter_questions_area = None;
+        failure::render_start_problem(frame, app, theme, area, &why);
         return;
     }
 

@@ -62,6 +62,7 @@ fn app_in(context: Context) -> App {
             }
         }
         Context::Agent => app.agent_transcript.push(AgentEntry::Text("answer".into())),
+        Context::Failure => app.failure = Some(crate::app::Failure { what: String::new(), message: "no".into(), scroll: 0 }),
         Context::Repl | Context::EmptyRepl => app.focus = Panel::Repl,
         Context::Completion => {
             app.focus = Panel::Repl;

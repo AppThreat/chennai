@@ -17,6 +17,8 @@ pub enum Context {
     Findings,
     /// The path or the code of the findings view.
     InsideFinding,
+    /// Over the message of something that failed.
+    Failure,
     /// While the reason for dismissing a finding is typed.
     Reason,
     Panels,
@@ -34,12 +36,13 @@ pub enum Context {
 
 impl Context {
     /// In the order of the key overview.
-    pub const ALL: [Context; 15] = [
+    pub const ALL: [Context; 16] = [
         Context::Anywhere,
         Context::Panels,
         Context::Findings,
         Context::InsideFinding,
         Context::Reason,
+        Context::Failure,
         Context::Table,
         Context::Filter,
         Context::Detail,
@@ -58,6 +61,7 @@ impl Context {
             Context::Panels => "In the panels, outside the REPL",
             Context::Findings => "Findings",
             Context::InsideFinding => "Findings, below the list",
+            Context::Failure => "Over the message of something that failed",
             Context::Reason => "While the reason for dismissing a finding is typed",
             Context::Table => "Tables",
             Context::Filter => "While a table filter is typed",
@@ -243,6 +247,12 @@ pub const BINDINGS: &[Binding] = &[
     bind(Context::Reason, &[ESC], Action::Leave, "Do not dismiss the finding"),
     bind(Context::Reason, &[BACKSPACE], Action::Erase, "Delete the last character"),
     bind(Context::InsideFinding, &[LEFT, on('h'), ESC], Action::Back, "Go back towards the list of findings"),
+    // Failures
+    bind(Context::Failure, &[UP, on('k')], Action::Up, "Scroll up"),
+    bind(Context::Failure, &[DOWN, on('j')], Action::Down, "Scroll down"),
+    bind(Context::Failure, &[PAGE_UP, on('b')], Action::PageUp, "Scroll up by a page"),
+    bind(Context::Failure, &[PAGE_DOWN, on(' ')], Action::PageDown, "Scroll down by a page"),
+    bind(Context::Failure, &[ESC], Action::Leave, "Close the message"),
     // Tables
     bind(Context::Table, &[on('/')], Action::Filter, "Filter the rows by a text"),
     bind(
@@ -331,7 +341,9 @@ pub fn contexts(app: &App) -> Vec<Context> {
         return now;
     }
     if app.focus == Panel::Output {
-        if app.showing_findings() {
+        if app.failure.is_some() {
+            now.push(Context::Failure);
+        } else if app.showing_findings() {
             if app.findings.asking.is_some() {
                 now.push(Context::Reason);
                 return now;
@@ -413,7 +425,15 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         (_, Action::Quit) => app.should_quit = true,
         (_, Action::NextPanel) => app.focus = app.focus.next(app.non_atom),
         (_, Action::PreviousPanel) => app.focus = app.focus.prev(app.non_atom),
-        (_, Action::Findings) => app.show_findings(),
+        (_, Action::Findings) => {
+            app.failure = None;
+            app.show_findings();
+        }
+        (Context::Failure, Action::Up) => app.scroll_failure(-1),
+        (Context::Failure, Action::Down) => app.scroll_failure(1),
+        (Context::Failure, Action::PageUp) => app.scroll_failure(-(PAGE as isize)),
+        (Context::Failure, Action::PageDown) => app.scroll_failure(PAGE as isize),
+        (Context::Failure, Action::Leave) => app.failure = None,
         (_, Action::NextView) => app.cycle_view(true),
         (_, Action::PreviousView) => app.cycle_view(false),
         (_, Action::DataFlows) => app.run_dataflows(),

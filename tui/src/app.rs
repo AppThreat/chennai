@@ -28,6 +28,7 @@ use std::time::Instant;
 mod agent;
 mod command_line;
 mod completion;
+mod failure;
 mod flows;
 mod input;
 mod report;
@@ -38,6 +39,7 @@ mod table;
 
 use requests::ask;
 
+pub use failure::Failure;
 pub use source::SourceText;
 pub use command_line::{help_text, map_atom_to_backend_tool, parse_flow_command};
 #[cfg(test)]
@@ -282,6 +284,10 @@ pub struct App {
     last_click: Option<(Instant, usize)>,
 
     // Node detail panel state.
+    /// What was asked for last, for what is said about its result.
+    pub asked: String,
+    /// The last thing that failed, shown in the Output panel until something else is.
+    pub failure: Option<Failure>,
     pub detail: Option<NodeDetail>,
     /// The code of `detail`, ready to be shown.
     pub detail_source: Option<SourceText>,
@@ -448,6 +454,8 @@ impl App {
             panel_rects: Vec::new(),
             repl_caret: None,
             last_click: None,
+            asked: String::new(),
+            failure: None,
             detail: None,
             detail_source: None,
             highlights: Default::default(),

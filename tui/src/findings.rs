@@ -741,7 +741,10 @@ pub fn without_findings(findings: &Findings, width: usize) -> Vec<String> {
     let mut parts: Vec<String> = match &findings.progress {
         Progress::Waiting => vec!["The rules start when the analysis of the code is there.".into()],
         Progress::Running => vec!["The rules are being applied to the code. The other views can be used.".into(), looked],
-        Progress::Failed(why) => vec![format!("The rules were not applied: {why}. So nothing is known about findings.")],
+        Progress::Failed(why) => vec![
+            format!("The rules were not applied: {why}. So nothing is known about findings."),
+            "`chennai doctor` on the folder says which analyzer or program is missing.".into(),
+        ],
         Progress::Done => vec![
             "The rules reported nothing. That does not show that the code is safe.".into(),
             if findings.complete && analyzer == "blint" {

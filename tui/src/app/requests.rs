@@ -30,6 +30,8 @@ impl App {
             return;
         }
         self.view = Some(view);
+        self.failure = None;
+        self.asked = view.title().into();
         if self.engine.is_none() {
             let outcome = match self.backend.as_deref().map(|b| views::of_backend(b, view, self.source_root.as_deref())) {
                 Some(shown) => shown.into(),
@@ -116,6 +118,7 @@ impl App {
         job: impl FnOnce(Option<&Arc<Mutex<Engine>>>, &AtomicBool) -> Outcome + Send + 'static,
     ) {
         self.cancel_flow();
+        self.failure = None;
         self.pending = Some(Pending { entry_idx: entry, focus });
         let Some(engine) = self.engine.clone() else {
             let outcome = job(None, &AtomicBool::new(false));
@@ -159,7 +162,14 @@ impl App {
     pub(crate) fn settle(&mut self, outcome: Outcome) {
         let pending = self.pending.take().unwrap_or(Pending { entry_idx: None, focus: false });
         let (ok, status) = self.apply_outcome(outcome);
-        self.finish(pending.entry_idx, ok, &status);
+        // All of a message is shown in the Output panel, and its first line elsewhere.
+        match ok {
+            true => self.finish(pending.entry_idx, ok, &status),
+            false => {
+                self.finish(pending.entry_idx, ok, status.lines().next().unwrap_or_default());
+                self.fail(status.clone());
+            }
+        }
         if ok && pending.focus {
             self.focus = Panel::Output;
         }
@@ -175,6 +185,7 @@ impl App {
         match outcome {
             Outcome::Flows(mut flows) => {
                 views::clean_flows(&mut flows);
+                self.failure = None;
                 let status = flow_status(&flows);
                 self.flows = Some(flows);
                 self.output = None;
@@ -212,6 +223,7 @@ impl App {
     /// Put a table into the Output panel, unfiltered and unsorted.
     pub(crate) fn install_table(&mut self, table: ResultTable, kind: Option<String>) {
         self.output = Some(table);
+        self.failure = None;
         self.flows = None;
         self.detail = None;
         self.detail_focused = false;

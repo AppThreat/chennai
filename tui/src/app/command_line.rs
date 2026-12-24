@@ -28,6 +28,7 @@ impl App {
         self.flows = None;
         self.detail = None;
         self.view = None;
+        self.failure = None;
     }
 
     /// Run the query for a summary row, echoing the command into the REPL first.
@@ -68,6 +69,9 @@ impl App {
         if t.is_empty() {
             return;
         }
+
+        self.failure = None;
+        self.asked = t.clone();
 
         // A previewed removal is confirmed by the next command or not at all.
         let previewed = self.session_plan.take();
