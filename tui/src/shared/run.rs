@@ -25,6 +25,8 @@ const CONTAINERS: &str = "containers.json";
 const LABEL: &str = "chennai.run";
 /// How long a program has to end after it is asked to.
 const GRACE: Duration = Duration::from_secs(2);
+/// How long a removal waits for a file that is still locked.
+const LOCKED: Duration = Duration::from_secs(2);
 const RUNTIME_LIMIT: Duration = Duration::from_secs(10);
 
 struct Folder {
@@ -140,17 +142,29 @@ pub fn temp_dir_beside(dir: &Path) -> io::Result<tempfile::TempDir> {
     Ok(made)
 }
 
+/// Remove with `remove`, and try again for a moment where that fails. Windows keeps the files of a
+/// program that was just ended locked for a short while.
+fn patiently(mut remove: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let start = Instant::now();
+    loop {
+        match remove().or_else(gone) {
+            Err(_) if cfg!(windows) && start.elapsed() < LOCKED => std::thread::sleep(Duration::from_millis(20)),
+            result => return result,
+        }
+    }
+}
+
 /// Remove a file that a program did not finish. A link stays.
 fn remove_part(path: &Path) {
     if path.symlink_metadata().is_ok_and(|m| m.is_file() && sys::is_mine(&m)) {
-        let _ = std::fs::remove_file(path);
+        let _ = patiently(|| std::fs::remove_file(path));
     }
 }
 
 fn remove_beside(path: &Path) {
     let ours = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(BESIDE));
     if ours && own_folder(path) {
-        let _ = std::fs::remove_dir_all(path);
+        let _ = patiently(|| std::fs::remove_dir_all(path));
     }
 }
 
@@ -256,15 +270,11 @@ pub fn remove_leftover(leftover: &Leftover) -> io::Result<()> {
         if last.iter().any(|name| entry.file_name() == OsStr::new(name)) {
             continue;
         }
-        let removed = if entry.file_type()?.is_dir() {
-            std::fs::remove_dir_all(entry.path())
-        } else {
-            std::fs::remove_file(entry.path())
-        };
-        removed.or_else(gone)?;
+        let folder = entry.file_type()?.is_dir();
+        patiently(|| if folder { std::fs::remove_dir_all(entry.path()) } else { std::fs::remove_file(entry.path()) })?;
     }
     drop(lock);
-    std::fs::remove_dir_all(path).or_else(gone)
+    patiently(|| std::fs::remove_dir_all(path))
 }
 
 fn gone(error: io::Error) -> io::Result<()> {
@@ -584,6 +594,9 @@ impl Launch {
         command.stderr(errors);
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(command, 0);
+        // A group of its own does not get Ctrl-C from the console, so chennai decides when it ends.
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(command, sys::CREATE_NEW_PROCESS_GROUP);
         let mut children = held(&CHILDREN);
         // The process can have begun to end while this thread waited.
         if stopping() {
@@ -695,10 +708,17 @@ fn note(command: &Command, group: u32, unfinished: &[PathBuf]) -> Option<PathBuf
         seal::write(&path, &note.to_string()).ok()?;
         Some(path)
     }
+    // A job ends what was started. What is left to note is what was not finished.
     #[cfg(not(unix))]
     {
-        let _ = (command, group, unfinished);
-        None
+        let _ = command;
+        if unfinished.is_empty() {
+            return None;
+        }
+        let note = json!({ "unfinished": unfinished });
+        let path = folder().ok()?.join(format!("group-{group}.json"));
+        seal::write(&path, &note.to_string()).ok()?;
+        Some(path)
     }
 }
 
@@ -724,7 +744,7 @@ pub struct Running {
 }
 
 impl Running {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn id(&self) -> u32 {
         self.child.id()
     }
@@ -823,7 +843,7 @@ impl Running {
         {
             let jobs = held(&CHILDREN);
             match jobs.iter().find(|c| c.id == self.child.id()).and_then(|c| c.job.as_ref()) {
-                Some(job) => job.terminate(),
+                Some(job) => job.end(),
                 None => sys::taskkill(self.child.id()),
             }
         }
@@ -878,7 +898,7 @@ pub fn end_all() {
         #[cfg(windows)]
         for child in children.iter() {
             match &child.job {
-                Some(job) => job.terminate(),
+                Some(job) => job.end(),
                 None => sys::taskkill(child.id),
             }
         }
@@ -895,10 +915,9 @@ pub fn end_all() {
         return;
     }
     // A thread that was still writing can bring a file back.
-    for _ in 0..5 {
-        if std::fs::remove_dir_all(&run).is_ok() || !run.exists() {
-            break;
-        }
+    let start = Instant::now();
+    let patience = if cfg!(windows) { LOCKED } else { Duration::from_millis(250) };
+    while std::fs::remove_dir_all(&run).is_err() && run.exists() && start.elapsed() < patience {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -1107,10 +1126,14 @@ mod sys {
 mod sys {
     use std::os::windows::io::AsRawHandle;
     use std::process::{Child, Command, Stdio};
+    use std::time::Instant;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    pub use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
-        TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
 
     /// The temp folder of Windows belongs to one user.
@@ -1125,11 +1148,54 @@ mod sys {
     unsafe impl Send for Job {}
 
     impl Job {
-        pub fn terminate(&self) {
+        /// End every process of the job and wait until they are gone. A program that is still
+        /// ending keeps its files locked, also when the one that started it has ended.
+        pub fn end(&self) {
+            // The handles are opened first, while the processes can still be found.
+            let processes = self.processes();
             // SAFETY: the handle is open as long as `self` lives.
             unsafe {
                 TerminateJobObject(self.0, 1);
             }
+            let start = Instant::now();
+            for process in processes {
+                let left = super::GRACE.saturating_sub(start.elapsed()).as_millis() as u32;
+                // SAFETY: the handle was opened above, to be waited for, and is closed once.
+                unsafe {
+                    WaitForSingleObject(process, left);
+                    CloseHandle(process);
+                }
+            }
+        }
+
+        /// A handle of each process of the job, as far as the list holds them.
+        fn processes(&self) -> Vec<HANDLE> {
+            /// `JOBOBJECT_BASIC_PROCESS_ID_LIST` with room for more than one number.
+            #[repr(C)]
+            struct Ids {
+                assigned: u32,
+                listed: u32,
+                numbers: [usize; 256],
+            }
+            let mut ids = Ids { assigned: 0, listed: 0, numbers: [0; 256] };
+            // SAFETY: the handle is open, and the structure has the size that is given. A job with
+            // more processes fills it and says so, which leaves a list that can be used.
+            unsafe {
+                QueryInformationJobObject(
+                    self.0,
+                    JobObjectBasicProcessIdList,
+                    (&raw mut ids).cast(),
+                    size_of::<Ids>() as u32,
+                    std::ptr::null_mut(),
+                );
+            }
+            ids.numbers
+                .iter()
+                .take(ids.listed as usize)
+                // SAFETY: the call takes numbers only, and returns no handle for a process that is gone.
+                .map(|&number| unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, number as u32) })
+                .filter(|process| !process.is_null())
+                .collect()
         }
     }
 
@@ -1392,6 +1458,63 @@ mod tests {
         let (kept, removed) = (there(&other), !there(&labelled));
         let _ = quietly(&runtime, &["rm", "--force", &other]);
         assert!(removed && kept && !dead.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_unfinished_files_of_a_program_are_noted_and_go_with_the_leftover() {
+        let (temp, target) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let half = target.path().join("report.json");
+        let running = Launch::new(Tool::Tests, Path::new("cmd"))
+            .args(["/D", "/C", "ping -n 30 127.0.0.1 >nul"])
+            .unfinished(&half)
+            .spawn()
+            .unwrap();
+        let note: Value = serde_json::from_str(&seal::read(running.note.as_deref().unwrap()).unwrap()).unwrap();
+        drop(running);
+
+        std::fs::write(&half, "{").unwrap();
+        let dead = left_over(temp.path());
+        seal::write(&dead.join("group-1.json"), &note.to_string()).unwrap();
+        remove_leftover(&leftovers_in(temp.path())[0]).unwrap();
+        assert!(!dead.exists() && !half.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_is_locked_for_a_moment_is_removed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("held");
+        std::fs::write(&file, "x").unwrap();
+        let held = File::options().read(true).share_mode(0).open(&file).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        patiently(|| std::fs::remove_file(&file)).unwrap();
+        release.join().unwrap();
+        assert!(!file.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_files_of_a_program_behind_a_batch_file_are_free_when_it_has_been_ended() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let held = dir.path().join("held");
+        let script = dir.path().join("hold.cmd");
+        std::fs::write(&script, format!("@ping -n 30 127.0.0.1 >\"{}\"\r\n", held.display())).unwrap();
+        for _ in 0..5 {
+            let running = Launch::new(Tool::Tests, &script).spawn().unwrap();
+            let start = Instant::now();
+            while !held.metadata().is_ok_and(|m| m.len() > 0) && start.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            drop(running);
+            File::options().read(true).share_mode(0).open(&held).expect("the program still holds its file");
+            std::fs::remove_file(&held).unwrap();
+        }
     }
 
     /// What a batch file starts must not outlive it.
