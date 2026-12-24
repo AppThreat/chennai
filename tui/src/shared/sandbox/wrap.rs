@@ -54,6 +54,11 @@ pub fn wrap(plain: &Plain) -> io::Result<Option<Wrapped>> {
         return Ok(None);
     }
     let profile = super::profile(plain.tool);
+    // There is no sandbox for any tool, which is said once.
+    if cfg!(windows) && mode == Mode::Auto {
+        say("windows", &format!("programs run without a sandbox: {}", safer::NOT_ON_WINDOWS));
+        return Ok(None);
+    }
     if let Some(why) = profile.never {
         if plain.tool == Tool::Npm {
             say("npm", &format!("npm runs without a sandbox: {why}"));

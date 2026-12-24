@@ -48,7 +48,7 @@ struct Hostile {
 
 fn hostile() -> Hostile {
     let root = tempfile::tempdir().unwrap();
-    let top = root.path().canonicalize().unwrap();
+    let top = root.path().real_path().unwrap();
     let project = top.join("app");
     let reports = top.join("reports");
     let outside = top.join("elsewhere");
@@ -118,8 +118,50 @@ fn plant_links(hostile: &mut Hostile) {
     hostile.foreign.push(outside);
 }
 
-#[cfg(not(unix))]
-fn plant_links(_: &mut Hostile) {}
+/// The same with junctions, which Windows lets every user make.
+#[cfg(windows)]
+fn plant_links(hostile: &mut Hostile) {
+    let outside = hostile.top.join("elsewhere");
+    let chen = hostile.project.join(".chen");
+    for link in [
+        chen.join("astgen").join("b".repeat(64)),
+        chen.join("chennai-reports").join("parts"),
+        chen.join("facts-memory"),
+        hostile.reports.join("reproducers"),
+    ] {
+        junction(&link, &outside);
+    }
+    hostile.foreign.push(outside);
+}
+
+#[cfg(windows)]
+fn junction(link: &Path, target: &Path) {
+    let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).args([link, target]).output().unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_chen_folder_that_is_a_junction_is_not_looked_into() {
+    let (root, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let project = root.path().real_path().unwrap();
+    let kept = put(&elsewhere.path().join(format!("{}.frag", "a".repeat(64))), "frag");
+    junction(&project.join(".chen"), elsewhere.path());
+    let why = plan::plan(&project, Action::Delete { decisions: true }).unwrap_err();
+    assert!(why.contains("is a link"), "{why}");
+    assert!(kept.is_file());
+}
+
+#[test]
+fn a_file_with_a_second_name_is_kept() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().real_path().unwrap().join("app");
+    let frag = put(&project.join(".chen").join(format!("{}.frag", "a".repeat(64))), "frag");
+    std::fs::hard_link(&frag, project.join("second-name")).unwrap();
+    let plan = plan::plan(&project, Action::Clear).unwrap();
+    assert!(plan.remove.is_empty(), "{:?}", plan.remove);
+    assert!(plan.keep[0].1.contains("hard link"), "{:?}", plan.keep);
+}
 
 fn run(hostile: &Hostile, action: Action) -> (Plan, plan::Done) {
     let before = snapshot(&[&hostile.top, hostile.archives.path()]);
