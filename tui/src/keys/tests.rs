@@ -33,6 +33,7 @@ fn with_findings() -> App {
         finding("One", ("a.go", 3), Severity::High, &steps),
         finding("Two", ("b.go", 9), Severity::Medium, &[("b.go", 1, "in"), ("b.go", 2, "mid"), ("b.go", 9, "run")]),
     ];
+    app.findings.relist();
     app.findings.complete = true;
     app.findings.open = true;
     app
@@ -151,7 +152,7 @@ fn a_question_mark_after_text_is_text() {
 }
 
 #[test]
-fn escape_goes_one_step_back_before_it_quits() {
+fn escape_goes_one_step_back_and_never_quits() {
     let mut app = with_findings();
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Right);
@@ -163,8 +164,89 @@ fn escape_goes_one_step_back_before_it_quits() {
     assert_eq!(app.selected_finding().unwrap().title, "Two");
     press(&mut app, KeyCode::Char('p'));
     assert_eq!(app.findings.places.selected, 1);
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Esc);
+    }
+    assert!(!app.should_quit);
+    assert_eq!(app.status, "q leaves chennai");
+    // From a table it goes back to the findings, and in the REPL it clears the line first.
+    app.output = Some(table());
+    app.recompute_table_view();
     press(&mut app, KeyCode::Esc);
+    assert!(app.showing_findings());
+    app.focus = Panel::Repl;
+    press(&mut app, KeyCode::Char('a'));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!((app.repl.text(), app.focus), (String::new(), Panel::Repl));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!((app.focus, app.should_quit), (Panel::Output, false));
+}
+
+#[test]
+fn q_asks_again_while_there_is_something_to_lose() {
+    let mut app = with_findings();
+    press(&mut app, KeyCode::Char('q'));
+    assert!(!app.should_quit);
+    assert_eq!(app.status, "press q again to quit");
+    // Any other key takes the question back.
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('q'));
+    assert!(!app.should_quit);
+    press(&mut app, KeyCode::Char('q'));
     assert!(app.should_quit);
+    let mut empty = plain();
+    press(&mut empty, KeyCode::Char('q'));
+    assert!(empty.should_quit);
+}
+
+#[test]
+fn a_key_with_ctrl_or_alt_is_no_letter() {
+    let held = |app: &mut App, c, modifiers| handle_key(app, KeyEvent::new(KeyCode::Char(c), modifiers), Path::new("."));
+    let mut app = with_findings();
+    for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+        for c in ['a', 'x', 'z', 'u', 'q', 'w', 'o'] {
+            held(&mut app, c, modifiers);
+        }
+    }
+    assert!(app.findings.all.iter().all(|f| f.triage.is_none()));
+    assert!(app.findings.asking.is_none() && !app.should_quit && !app.quit_asked);
+    app.focus = Panel::Repl;
+    held(&mut app, 'b', KeyModifiers::CONTROL);
+    held(&mut app, 'b', KeyModifiers::ALT);
+    assert_eq!(app.repl.text(), "");
+    // AltGr writes characters on many keyboards.
+    held(&mut app, '@', KeyModifiers::CONTROL | KeyModifiers::ALT);
+    assert_eq!(app.repl.text(), "@");
+    // Ctrl+C asks as q does, in the REPL and over an overlay too.
+    held(&mut app, 'c', KeyModifiers::CONTROL);
+    assert_eq!((app.repl.text().as_str(), app.status.as_str()), ("@", "press Ctrl+C again to quit"));
+    app.help = Some(0);
+    held(&mut app, 'c', KeyModifiers::CONTROL);
+    assert!(app.should_quit);
+}
+
+#[test]
+fn a_search_takes_every_letter_as_text() {
+    let mut app = with_findings();
+    press(&mut app, KeyCode::Char('/'));
+    for c in "quxaz".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    assert_eq!(app.findings.filter, "quxaz");
+    assert!(!app.should_quit && app.findings.all.iter().all(|f| f.triage.is_none()));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!((app.findings.filter.as_str(), app.findings.filtering), ("", false));
+    press(&mut app, KeyCode::Char('/'));
+    press(&mut app, KeyCode::Char('T'));
+    press(&mut app, KeyCode::Char('w'));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!((app.findings.visible.len(), app.findings.filtering), (1, false));
+    assert_eq!(app.status, "1 of 2 findings listed; Esc lists all");
+    // The letters are commands again, and Esc lists all.
+    press(&mut app, KeyCode::Char('w'));
+    assert_eq!(app.findings.grouping, crate::findings::Grouping::File);
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.findings.visible.len(), 2);
 }
 
 #[test]
@@ -188,7 +270,8 @@ fn decisions_are_kept_and_seen_at_once() {
     press(&mut app, KeyCode::Char('a'));
     assert_eq!(saved(), [Some("accepted".into()), None]);
     let text = screen(&mut app, 80, 24);
-    assert!(text.contains("Findings (2)") && text.contains("1 source  accepted"), "{text}");
+    assert!(text.contains("Findings (2)") && text.contains("  accepted"), "{text}");
+    assert_eq!(app.status, "accepted: One (a.go:3); u undoes");
 
     // The letters of a reason are text, also those that are keys elsewhere.
     press(&mut app, KeyCode::Char('x'));
@@ -215,17 +298,37 @@ fn decisions_are_kept_and_seen_at_once() {
     let text = screen(&mut app, 80, 24);
     assert!(text.contains("Findings (0)") && text.contains("Set aside by a decision"), "{text}");
 
-    // Taking a decision back puts the finding where it was.
-    app.findings.list.selected = app.findings.all.iter().position(|f| f.title == "One").unwrap();
+    // The last decision is undone, wherever the choice is, and then the ones before it.
     press(&mut app, KeyCode::Char('u'));
-    assert_eq!(app.selected_finding().unwrap().title, "One");
-    assert_eq!((app.findings.open_count(), saved()[0].clone()), (1, None));
+    assert_eq!(app.selected_finding().unwrap().title, "Two");
+    assert_eq!(app.status, "undone, open again: Two (b.go:9)");
+    assert_eq!((app.findings.open_count(), saved()[1].clone()), (1, None));
+    press(&mut app, KeyCode::Char('u'));
+    assert_eq!((app.findings.open_count(), saved()[0].clone()), (2, Some("accepted".into())));
+    press(&mut app, KeyCode::Char('u'));
+    assert_eq!(saved(), [None, None]);
     press(&mut app, KeyCode::Char('u'));
     assert!(app.status.contains("no decision of yours"), "{}", app.status);
     press(&mut app, KeyCode::Char('x'));
     press(&mut app, KeyCode::Char('n'));
     press(&mut app, KeyCode::Esc);
     assert!(app.findings.asking.is_none() && saved()[0].is_none() && !app.should_quit);
+}
+
+#[test]
+fn a_decision_of_an_earlier_session_can_be_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = with_findings();
+    let root = dir.path().to_str().unwrap();
+    app.open_findings(dir.path(), found_again(root).findings);
+    press(&mut app, KeyCode::Char('a'));
+    // A new scan knows the decision but not what there is to undo.
+    let mut found = found_again(root).findings;
+    Decisions::load(dir.path()).unwrap().show_in(&mut found);
+    app.open_findings(dir.path(), found);
+    assert_eq!(app.findings.undo_steps(), 0);
+    press(&mut app, KeyCode::Char('u'));
+    assert!(app.findings.all.iter().all(|f| f.triage.is_none()), "{}", app.status);
 }
 
 fn found_again(root: &str) -> crate::agent::finding::FindingSet {
@@ -270,7 +373,7 @@ fn a_finding_is_told_in_words() {
     app.open_findings(dir.path(), all);
     press(&mut app, KeyCode::Char('e'));
     let text = screen(&mut app, 80, 40);
-    for part in ["In words (e closes)", "How the value gets there", "input enters", "A shell reads characters"] {
+    for part in ["[In words]", "How the value gets there", "input enters", "A shell reads characters"] {
         assert!(text.contains(part), "no {part:?} in\n{text}");
     }
     assert!(!text.chars().any(|c| (c.is_control() && c != '\n') || c == '\u{202e}'), "{text:?}");
@@ -282,7 +385,7 @@ fn a_finding_is_told_in_words() {
     let end = screen(&mut app, 80, 24);
     assert!(end.contains("x dismisses it") && !end.contains("chennai triage"), "{end}");
     press(&mut app, KeyCode::Esc);
-    assert!(screen(&mut app, 80, 24).contains("Path (3/3)") && !app.should_quit);
+    assert!(screen(&mut app, 80, 24).contains("Path 3/3") && !app.should_quit);
     press(&mut app, KeyCode::Char('e'));
     press(&mut app, KeyCode::Char('e'));
     assert_eq!(app.findings.pane, Pane::List);

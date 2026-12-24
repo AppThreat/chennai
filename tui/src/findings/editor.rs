@@ -1,0 +1,125 @@
+//! Opening the place of a finding in the user's editor. Only `VISUAL` and `EDITOR` of the user's
+//! own environment name the editor: nothing of an analyzed project does. No shell takes part.
+
+use crate::agent::shell::confine_path;
+use crate::app::App;
+use crate::shared::programs;
+use crate::views::one_line;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::thread;
+
+/// How to start the editor on one place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditorCommand {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    /// Whether the editor draws in the terminal, which an interface there has to give up meanwhile.
+    pub in_terminal: bool,
+}
+
+impl EditorCommand {
+    /// Start the editor. One that draws in the terminal is waited for.
+    pub fn run(&self) -> Result<(), String> {
+        let mut command = std::process::Command::new(&self.program);
+        command.args(&self.args);
+        let failed = |e: std::io::Error| format!("{} did not start: {e}", self.program.display());
+        if self.in_terminal {
+            let status = command.status().map_err(failed)?;
+            return status.success().then_some(()).ok_or_else(|| format!("the editor ended with {status}"));
+        }
+        let mut child =
+            command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(failed)?;
+        thread::spawn(move || child.wait());
+        Ok(())
+    }
+}
+
+/// What `VISUAL` names, or else `EDITOR`.
+fn chosen_editor() -> Option<String> {
+    ["VISUAL", "EDITOR"].into_iter().filter_map(|v| std::env::var(v).ok()).find(|v| !v.trim().is_empty())
+}
+
+/// The program that the first word of the editor names. A bare name is looked for on `PATH`
+/// outside of the analyzed project, and a relative path is not taken.
+fn find(word: &str) -> Option<PathBuf> {
+    let path = Path::new(word);
+    if path.is_absolute() {
+        programs::startable(path)
+    } else if path.components().count() == 1 {
+        programs::on_path(word)
+    } else {
+        None
+    }
+}
+
+/// The command that opens `file` at `line` with `editor`, a program and its arguments separated by
+/// spaces. An editor whose way of taking a line is not known gets the file alone.
+pub fn command(
+    editor: &str,
+    file: &Path,
+    line: Option<u32>,
+    find: impl Fn(&str) -> Option<PathBuf>,
+) -> Result<EditorCommand, String> {
+    let mut words = editor.split_whitespace();
+    let first = words.next().ok_or("set VISUAL or EDITOR to open files")?;
+    let program = find(first).ok_or_else(|| format!("the editor {} was not found", one_line(first)))?;
+    let mut args: Vec<OsString> = words.map(OsString::from).collect();
+    let name = Path::new(first).file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let at = |line: u32| {
+        let mut place = file.as_os_str().to_os_string();
+        place.push(format!(":{line}"));
+        place
+    };
+    let mut in_terminal = true;
+    match (name.as_str(), line) {
+        ("vi" | "vim" | "nvim" | "nano" | "emacs" | "emacsclient" | "micro" | "hx" | "helix", line) => {
+            args.extend(line.map(|l| format!("+{l}").into()));
+            args.push(file.into());
+        }
+        ("code" | "code-insiders" | "codium", line) => {
+            in_terminal = false;
+            match line {
+                Some(line) => args.extend(["-g".into(), at(line)]),
+                None => args.push(file.into()),
+            }
+        }
+        ("subl", line) => {
+            in_terminal = false;
+            args.push(line.map_or_else(|| file.into(), at));
+        }
+        ("idea", line) => {
+            in_terminal = false;
+            args.extend(line.into_iter().flat_map(|l| ["--line".into(), OsString::from(l.to_string())]));
+            args.push(file.into());
+        }
+        _ => args.push(file.into()),
+    }
+    Ok(EditorCommand { program, args, in_terminal })
+}
+
+impl App {
+    /// Ask the interface to open the chosen place in the user's editor. It takes the command from
+    /// [`App::editor_request`] and runs it.
+    pub fn open_in_editor(&mut self) {
+        let place = self.showing_findings().then(|| self.findings.place()).flatten();
+        let Some(place) = place else {
+            self.status = "there is no place to open".into();
+            return;
+        };
+        let root = self.findings.root.as_deref().filter(|root| root.join(&place.file).is_file());
+        let Some(file) = root.and_then(|root| confine_path(root, &place.file).ok()) else {
+            self.status = "the file is not in the project folder, so it is not opened".into();
+            return;
+        };
+        let Some(editor) = chosen_editor() else {
+            self.status = "set VISUAL or EDITOR to open files".into();
+            return;
+        };
+        match command(&editor, &file, place.line, find) {
+            Ok(command) => self.editor_request = Some(command),
+            Err(why) => self.status = one_line(&why),
+        }
+    }
+}

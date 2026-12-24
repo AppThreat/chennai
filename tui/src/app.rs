@@ -390,6 +390,10 @@ pub struct App {
     pub touched: bool,
     /// Called by the background threads when they have something for [`crate::driver::Driver::tick`].
     pub waker: Waker,
+    /// Whether leaving was asked for once while there is something to lose.
+    pub quit_asked: bool,
+    /// The editor that the interface is to start.
+    pub editor_request: Option<crate::findings::editor::EditorCommand>,
 }
 
 impl App {
@@ -490,6 +494,8 @@ impl App {
             help: None,
             touched: false,
             waker: Waker::default(),
+            quit_asked: false,
+            editor_request: None,
         }
     }
 

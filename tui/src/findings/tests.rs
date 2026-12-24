@@ -1,12 +1,17 @@
+use super::code::{MAX_FILE, MAX_LINE, read_code};
 use super::*;
-use crate::agent::finding::Confidence;
+use crate::agent::finding::{Confidence, Location, Severity};
 use crate::agent::fingerprint::fingerprint;
 use crate::agent::proof::{FlowPath, FlowStep, Proof, ProofKind, ProofState};
 use crate::agent::provider::AgentEvent;
-use crate::app::AgentEntry;
+use crate::app::{AgentEntry, App, BgStatus, Panel};
 use crate::model::Summary;
+use crate::views::View;
 use crate::ui::{render, theme::Theme};
 use ratatui::{Terminal, backend::TestBackend};
+use std::path::Path;
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
 pub fn finding(title: &str, sink: (&str, u32), severity: Severity, steps: &[(&str, u32, &str)]) -> Finding {
@@ -48,7 +53,8 @@ pub fn finding(title: &str, sink: (&str, u32), severity: Severity, steps: &[(&st
         triage: None,
     };
     finding.fingerprint = fingerprint(&finding, None);
-    finding.id = format!("F-{}", &finding.fingerprint[..4]);
+    // Behind the version of the fingerprint.
+    finding.id = format!("F-{}", &finding.fingerprint[3..11]);
     finding
 }
 
@@ -107,21 +113,29 @@ fn three() -> Vec<Finding> {
 fn findings_are_grouped_by_call_with_the_path_and_the_code() {
     let (_dir, mut app) = app_with(three(), &[], true);
     assert_eq!(app.focus, Panel::Output, "nothing was pressed, so the result has the focus");
-    for (width, height) in [(80, 24), (100, 40), (200, 50)] {
+    for (width, height) in [(120, 40), (200, 60)] {
         let text = screen(&mut app, width, height);
         shows(&text, &[
             "Findings (3): path found, not reviewed",
             "app.go:20  exec(cmd)",
-            "HIGH     CWE-78",
+            " HIGH \u{2192} a shell command  :20",
             "2 sources",
             "source app.go:4 handler",
             "sink app.go:20 handler",
-            ">20 call_20(x);",
+            ">20     call_20(x);",
         ]);
         assert!(!text.to_lowercase().contains("vulnerab"), "{text}");
         // Both findings at line 20 are under one heading, although another one is between them.
         assert_eq!(text.matches("app.go:20  exec(cmd)").count(), 1, "{text}");
     }
+    // A narrow screen has the list and one tab, which is the code until another is chosen.
+    let text = screen(&mut app, 80, 24);
+    shows(&text, &["app.go:20  exec(cmd)", "Path 2/3 ", "[Code]", "In words", ">20     call_20(x);"]);
+    assert!(!text.contains("source app.go:4 handler"), "{text}");
+    app.next_pane();
+    shows(&screen(&mut app, 80, 24), &["[Path 2/3]", "source app.go:4 handler", "sink app.go:20 handler"]);
+    app.previous_pane();
+    assert_eq!(app.findings.tab(), Pane::Path, "the tab stays when the keys go back to the list");
     let titles: Vec<&str> = app.findings.all.iter().map(|f| &f.title[24..]).collect();
     assert_eq!(titles, ["a shell command", "code that is run", "a redirect"]);
     assert_eq!(app.selected_finding().unwrap().sink.line, Some(20));
@@ -133,22 +147,62 @@ fn the_code_follows_the_chosen_step() {
     app.next_pane();
     assert_eq!(app.findings.pane, Pane::Path);
     app.move_step(false);
-    shows(&screen(&mut app, 100, 40), &["Path (1/3)", "> 4 call_4(x);"]);
+    shows(&screen(&mut app, 100, 40), &["Path (1/3)", "> 4     call_4(x);"]);
     app.move_step(true);
     app.move_step(true);
-    shows(&screen(&mut app, 100, 40), &["also from app.go:33", ">33 call_33(x);"]);
+    shows(&screen(&mut app, 100, 40), &["also from app.go:33", ">33     call_33(x);"]);
     app.next_pane();
     app.scroll_code(-500);
-    shows(&screen(&mut app, 100, 40), &["  1 call_1(x);"]);
+    shows(&screen(&mut app, 100, 40), &["  1     call_1(x);"]);
     // The position does not run away beyond the end of the file.
     app.scroll_code(1);
-    assert!(!screen(&mut app, 100, 40).contains(" 1 call_1(x);"));
+    assert!(!screen(&mut app, 100, 40).contains(" 1     call_1(x);"));
     app.previous_pane();
     app.previous_pane();
     app.findings_list().unwrap().0.down(3);
     app.findings_list().unwrap().0.down(3);
+    app.sync_findings();
     let text = screen(&mut app, 100, 40);
-    shows(&text, &[">30 call_30(x);", "Path (2/2)"]);
+    shows(&text, &[">30     call_30(x);", "Path (2/2)"]);
+}
+
+#[test]
+fn long_lines_of_code_scroll_to_the_side_and_keep_their_indentation() {
+    let dir = tempfile::tempdir().unwrap();
+    let line = format!("    start();{}end_of_line();", "x".repeat(150));
+    std::fs::write(dir.path().join("a.go"), format!("func f() {{\n{line}\n}}\n")).unwrap();
+    let mut app = App::new(None, "x".into(), Summary::default(), None);
+    app.non_atom = true;
+    let one = finding("Untrusted input reaches SQL", ("a.go", 2), Severity::High, &[("a.go", 2, "start()")]);
+    app.open_findings(dir.path(), vec![one]);
+    for (width, height) in [(80, 24), (120, 40), (200, 60)] {
+        app.findings.pane = Pane::List;
+        app.findings.code_column = 0;
+        let text = screen(&mut app, width, height);
+        shows(&text, &[">2     start();"]);
+        assert!(!text.contains("end_of_line"), "{text}");
+        app.next_pane();
+        app.next_pane();
+        assert_eq!(app.findings.pane, Pane::Code);
+        (0..40).for_each(|_| app.next_pane());
+        shows(&screen(&mut app, width, height), &["end_of_line();"]);
+        // The drawing keeps the column within the longest line, so one key already goes back.
+        let column = app.findings.code_column;
+        assert!(column > 0 && column < line.len());
+        app.previous_pane();
+        assert!(app.findings.code_column < column && app.findings.pane == Pane::Code);
+        (0..40).for_each(|_| app.previous_pane());
+        assert_eq!(app.findings.pane, Pane::List);
+    }
+}
+
+#[test]
+fn drawing_reads_no_file() {
+    let (dir, mut app) = app_with(three(), &[], true);
+    std::fs::write(dir.path().join("app.go"), "changed").unwrap();
+    for (width, height) in [(80, 24), (120, 40), (200, 60)] {
+        shows(&screen(&mut app, width, height), &["call_20(x);"]);
+    }
 }
 
 #[test]
@@ -339,7 +393,7 @@ fn the_mouse_chooses_findings_and_steps() {
     assert_eq!(app.findings.list.selected, 2);
     screen(&mut app, 100, 40);
     let y = row_of(&app.findings.path_rows, 0);
-    app.on_click(5, y);
+    app.on_click(app.findings.path_area.unwrap().x + 2, y);
     assert_eq!((app.findings.pane, app.findings.places.selected), (Pane::Path, 0));
     let code = app.findings.code_area.unwrap();
     app.scroll_at(code.x + 2, code.y + 2, true);
@@ -378,4 +432,140 @@ fn a_query_waits_for_the_scan_without_stopping_the_interface() {
     app.cancel_flow();
     assert_eq!(app.repl.entries[1].status, "cancelled");
     assert!(app.result_rx.is_none() && app.pending.is_none());
+}
+
+#[test]
+fn the_mouse_changes_tabs_on_a_narrow_screen() {
+    let (_dir, mut app) = app_with(three(), &[], true);
+    screen(&mut app, 80, 24);
+    for wanted in [Pane::Path, Pane::Explained, Pane::Code] {
+        let tab = app.findings.tab_areas.iter().find(|(_, p)| *p == wanted).unwrap().0;
+        app.on_click(tab.x + 1, tab.y);
+        assert_eq!(app.findings.pane, wanted);
+        screen(&mut app, 80, 24);
+    }
+}
+
+/// Findings in two files, of two severities and two kinds.
+fn mixed() -> Vec<Finding> {
+    let mut sql = finding("Untrusted input reaches SQL", ("db.go", 5), Severity::Critical, &[("app.go", 4, "id")]);
+    sql.cwe = Some("CWE-89".into());
+    let mut found = three();
+    found.push(sql);
+    found
+}
+
+fn titles(app: &App) -> Vec<&str> {
+    let all = &app.findings.all;
+    app.findings.visible.iter().map(|i| all[*i].title.trim_start_matches("Untrusted input reaches ")).collect()
+}
+
+#[test]
+fn the_filter_lists_the_findings_that_have_all_words() {
+    let (_dir, mut app) = app_with(mixed(), &["A note."], true);
+    for (filter, found) in [
+        ("sql", vec!["SQL"]),
+        ("CRIT cwe-89", vec!["SQL"]),
+        ("db.go", vec!["SQL"]),
+        ("handler exec shell", vec!["a shell command"]),
+        ("redirect", vec!["a redirect"]),
+        ("sql redirect", vec![]),
+    ] {
+        app.findings.set_filter(filter);
+        assert_eq!(titles(&app), found, "{filter}");
+        assert_eq!(app.findings.entries(), found.len(), "what was left out is not a match");
+    }
+    for (width, height) in [(80, 24), (120, 40), (200, 60)] {
+        let text = screen(&mut app, width, height);
+        shows(&text, &["Findings 0 of 4 · /sql redirect", "No finding of 4 matches", "No finding is chosen"]);
+    }
+    app.findings.set_filter("sql");
+    shows(&screen(&mut app, 120, 40), &["Findings 1 of 4 · /sql", "db.go:5", "Path ("]);
+}
+
+#[test]
+fn the_choice_stays_on_its_finding_through_filter_and_grouping() {
+    let (_dir, mut app) = app_with(mixed(), &[], true);
+    app.findings_list().unwrap().0.select(2, 4);
+    app.sync_findings();
+    let id = app.selected_finding().unwrap().id.clone();
+    for grouping in [Grouping::File, Grouping::Cwe, Grouping::Severity, Grouping::Call] {
+        app.cycle_grouping();
+        assert_eq!(app.findings.grouping, grouping);
+        assert_eq!(app.selected_finding().unwrap().id, id);
+    }
+    // A filter that hides it chooses another, and the choice comes back with the finding.
+    app.findings.set_filter("sql");
+    assert_ne!(app.selected_finding().unwrap().id, id);
+    app.findings.set_filter("");
+    assert_eq!(app.selected_finding().unwrap().id, id);
+    // A choice by hand counts from then on.
+    app.findings.set_filter("cwe-78");
+    let list = app.findings_list().unwrap().0;
+    if list.selected == 0 { list.down(3) } else { list.home() }
+    app.sync_findings();
+    let other = app.selected_finding().unwrap().id.clone();
+    assert_ne!(other, id);
+    app.findings.set_filter("");
+    assert_eq!(app.selected_finding().unwrap().id, other);
+}
+
+#[test]
+fn every_grouping_has_its_headings_at_every_size() {
+    let (_dir, mut app) = app_with(mixed(), &[], true);
+    let groupings = [
+        (Grouping::File, vec!["SQL", "a shell command", "code that is run", "a redirect"], "app.go"),
+        (Grouping::Cwe, vec!["a shell command", "code that is run", "a redirect", "SQL"], "CWE-78  Untrusted"),
+        (Grouping::Severity, vec!["SQL", "a shell command", "a redirect", "code that is run"], "CRITICAL (1)"),
+        (Grouping::Call, vec!["a shell command", "code that is run", "a redirect", "SQL"], "db.go:5  id"),
+    ];
+    for (grouping, order, heading) in groupings {
+        app.findings.set_grouping(grouping);
+        let mut found = titles(&app);
+        if grouping == Grouping::File {
+            found.sort();
+            let mut order = order.clone();
+            order.sort();
+            assert_eq!(found, order);
+        } else {
+            assert_eq!(found, order, "{grouping:?}");
+        }
+        for (width, height) in [(80, 40), (120, 40), (200, 60)] {
+            shows(&screen(&mut app, width, height), &[heading]);
+        }
+    }
+}
+
+#[test]
+fn an_editor_is_given_the_line_in_its_own_way() {
+    use super::editor::command;
+    let file = Path::new("/p/a.go");
+    let of = |editor: &str, line| {
+        let made = command(editor, file, line, |w| Some(w.into())).unwrap();
+        let args: Vec<String> = made.args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        (args.join(" "), made.in_terminal)
+    };
+    for editor in ["vi", "vim", "nvim", "nano", "emacs", "micro", "hx", "/usr/bin/vim"] {
+        assert_eq!(of(editor, Some(7)), ("+7 /p/a.go".into(), true), "{editor}");
+    }
+    assert_eq!(of("emacs -nw", Some(7)), ("-nw +7 /p/a.go".into(), true));
+    assert_eq!(of("code --wait", Some(7)), ("--wait -g /p/a.go:7".into(), false));
+    assert_eq!(of("subl", Some(7)), ("/p/a.go:7".into(), false));
+    assert_eq!(of("idea", Some(7)), ("--line 7 /p/a.go".into(), false));
+    assert_eq!(of("ed", Some(7)), ("/p/a.go".into(), true));
+    assert_eq!(of("vim", None), ("/p/a.go".into(), true));
+    // No shell reads the value, so what a shell would do is part of a word.
+    assert_eq!(of("vim ;rm $(x)", None).0, ";rm $(x) /p/a.go");
+    assert!(command("", file, None, |w| Some(w.into())).is_err());
+    assert!(command("gone", file, None, |_| None).unwrap_err().contains("was not found"));
+}
+
+#[test]
+fn only_a_file_of_the_project_is_opened_in_the_editor() {
+    let steps = [("../outside.txt", 1, "x")];
+    let one = finding("Untrusted input", ("../outside.txt", 1), Severity::High, &steps);
+    let (_dir, mut app) = app_with(vec![one], &[], true);
+    app.open_in_editor();
+    assert!(app.editor_request.is_none());
+    assert!(app.status.contains("not in the project folder"), "{}", app.status);
 }

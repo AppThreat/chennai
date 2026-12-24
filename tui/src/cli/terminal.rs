@@ -2,6 +2,7 @@
 //! of this is in the library, so that another interface never touches the terminal.
 
 use chennai::driver::Driver;
+use chennai::findings::editor::EditorCommand;
 use chennai::startup::{Host, Notice};
 use chennai::ui::{self, theme::Theme};
 use chennai::{keys, shared};
@@ -105,5 +106,29 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
             Event::Mouse(m) => keys::handle_mouse(&mut driver.app, m),
             _ => {}
         }
+        if let Some(editor) = driver.app.editor_request.take() {
+            open_editor(terminal, &mut driver.app.status, &editor)?;
+        }
     }
+}
+
+/// Run the editor, with the screen given back to it while one that draws in the terminal runs.
+fn open_editor<B: ratatui::backend::Backend<Error = io::Error>>(
+    terminal: &mut ratatui::Terminal<B>,
+    status: &mut String,
+    editor: &EditorCommand,
+) -> io::Result<()> {
+    if !editor.in_terminal {
+        *status = editor.run().map_or_else(|why| why, |()| "opened in the editor".into());
+        return Ok(());
+    }
+    disable_raw_mode()?;
+    execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::Show)?;
+    let ran = editor.run();
+    enable_raw_mode()?;
+    execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+    // The screen holds nothing of what was drawn before.
+    terminal.clear()?;
+    *status = ran.map_or_else(|why| why, |()| "back from the editor".into());
+    Ok(())
 }

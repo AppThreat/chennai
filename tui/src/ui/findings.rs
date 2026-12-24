@@ -1,38 +1,43 @@
 //! The findings view: the list, the path of the chosen finding and the code around the chosen
-//! step.
+//! step. Drawing reads no file and changes nothing but the places that the mouse can hit and how
+//! far a pane is scrolled.
 //!
-//! On a wide terminal the three are next to each other. Otherwise the list is above, with the
-//! path and the code side by side below it.
+//! On a wide terminal the list is on the left, with the path above the code on the right. On a
+//! narrow one the list is above, and one of path, code and explanation is below it, as tabs.
 
 use super::{panel_block, render_scrollbar, row_style, theme::Theme, truncate};
 use crate::agent::finding::{Finding, Severity};
 use crate::app::{App, Panel};
 use crate::findings::{
-    Findings, Pane, Place, Progress, explained_lines, has_path, notes_lines, same_call, set_aside, severity_name,
-    without_findings,
+    Findings, Grouping, Pane, Place, Progress, explained_lines, has_path, name_of, notes_lines, set_aside,
+    severity_mark, short_title, without_findings,
 };
 use crate::views::one_line;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Paragraph};
 
 /// From this width on, the list is beside the path and the code.
-const WIDE: u16 = 150;
+const WIDE: u16 = 100;
+/// The narrowest list that still names the kind of weakness on each line.
+const WITH_CWE: usize = 56;
 
 pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let focused = app.focus == Panel::Output;
     let findings = &mut app.findings;
     findings.list_rows.clear();
     findings.path_rows.clear();
+    findings.tab_areas.clear();
     (findings.path_area, findings.code_area) = (None, None);
     findings.list_area = Some(area);
     let area = match &findings.asking {
         Some(reason) => {
             let [rest, line] = Layout::vertical([Constraint::Min(3), Constraint::Length(3)]).areas(area);
-            let title = " Why is it dismissed? Enter records it, Esc cancels ";
-            let block = panel_block(title.into(), focused, theme);
+            let name = findings.selected().map(name_of).unwrap_or_default();
+            let title = format!(" Why is it dismissed? Enter records, Esc cancels: {name} ");
+            let block = panel_block(title, focused, theme);
             let inner = block.inner(line);
             let text = format!("{}_", end_of(one_line(reason), (inner.width as usize).saturating_sub(1)));
             frame.render_widget(block, line);
@@ -49,39 +54,118 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
             Progress::Done if findings.complete => "Findings: none reported",
             Progress::Done => "Findings: none reported, and the scan is not complete",
         };
-        text_pane(frame, findings, theme, area, state, focused, without_findings);
+        let block = titled(state, focused, theme);
+        text_pane(frame, findings, theme, area, block, without_findings);
         return;
     }
 
-    let (list, path, code) = if area.width >= WIDE {
-        let [list, path, code] =
-            Layout::horizontal([Constraint::Fill(3), Constraint::Fill(2), Constraint::Fill(4)]).areas(area);
-        (list, path, code)
+    if area.width >= WIDE {
+        let [list, right] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(area);
+        render_list(frame, findings, theme, list, focused && findings.pane == Pane::List);
+        render_beside(frame, findings, theme, right, focused);
     } else {
-        // Two lines for each finding, but the code keeps more than half of the height.
-        let wanted = (findings.all.len() * 2 + 3).min(area.height as usize * 2 / 5).max(5) as u16;
+        // The list takes what it needs, up to half of the height.
+        let wanted = (findings.entries() * 2 + 2).min(area.height as usize / 2).max(5) as u16;
         let [list, below] = Layout::vertical([Constraint::Length(wanted), Constraint::Min(4)]).areas(area);
-        let [path, code] = Layout::horizontal([Constraint::Fill(2), Constraint::Fill(3)]).areas(below);
-        (list, path, code)
-    };
-    render_list(frame, findings, theme, list, focused && findings.pane == Pane::List);
+        render_list(frame, findings, theme, list, focused && findings.pane == Pane::List);
+        render_tabbed(frame, findings, theme, below, focused);
+    }
+}
+
+fn titled<'a>(title: &str, focused: bool, theme: &Theme) -> Block<'a> {
+    panel_block(format!(" {title} "), focused, theme)
+}
+
+/// The path above the code, or what is said in words.
+fn render_beside(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: Rect, focused: bool) {
     if findings.pane == Pane::Explained && findings.selected().is_some() {
-        let below = path.union(code);
-        findings.code_area = Some(below);
-        text_pane(frame, findings, theme, below, "In words (e closes)", focused, explained_lines);
+        findings.code_area = Some(area);
+        let block = titled("In words (e closes)", focused, theme);
+        text_pane(frame, findings, theme, area, block, explained_lines);
         return;
     }
-    match findings.load_code() {
-        Some(place) => {
-            render_path(frame, findings, theme, path, focused && findings.pane == Pane::Path);
-            render_code(frame, findings, &place, theme, code, focused && findings.pane == Pane::Code);
+    let Some(place) = findings.selected().and(findings.place()) else {
+        render_no_finding(frame, findings, theme, area, focused);
+        return;
+    };
+    let places = findings.places_of_selected().len();
+    let high = (places * 2 + 2).min(area.height as usize * 2 / 5).max(4) as u16;
+    let [path, code] = Layout::vertical([Constraint::Length(high), Constraint::Min(4)]).areas(area);
+
+    let title = format!(" Path ({}/{places}) ", findings.places.selected + 1);
+    let block = panel_block(title, focused && findings.pane == Pane::Path, theme);
+    let inner = block.inner(path);
+    frame.render_widget(block, path);
+    findings.path_area = Some(path);
+    render_path(frame, findings, theme, inner, path, focused && findings.pane == Pane::Path);
+
+    let room = (code.width as usize).saturating_sub(4);
+    let title = format!(" {} ", end_of(at(&place.file, place.line), room));
+    let block = panel_block(title, focused && findings.pane == Pane::Code, theme);
+    let inner = block.inner(code);
+    frame.render_widget(block, code);
+    findings.code_area = Some(code);
+    render_code(frame, findings, &place, theme, inner, code);
+}
+
+/// One of path, code and explanation, with the names of all three above it.
+fn render_tabbed(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: Rect, focused: bool) {
+    let Some(place) = findings.selected().and(findings.place()) else {
+        render_no_finding(frame, findings, theme, area, focused);
+        return;
+    };
+    let tab = findings.tab();
+    let places = findings.places_of_selected().len();
+    let path = format!("Path {}/{places}", findings.places.selected + 1);
+    let names = [(path, Pane::Path), ("Code".into(), Pane::Code), ("In words".into(), Pane::Explained)];
+    let mut title = String::new();
+    // The title starts behind the corner.
+    let mut x = area.x + 1;
+    for (name, pane) in names {
+        let shown = if pane == tab { format!("[{name}]") } else { format!(" {name} ") };
+        let width = shown.chars().count() as u16;
+        if x + width < area.right() {
+            findings.tab_areas.push((Rect { x, y: area.y, width, height: 1 }, pane));
         }
-        None => {
-            let below = path.union(code);
-            findings.code_area = Some(below);
-            let inside = focused && findings.pane != Pane::List;
-            text_pane(frame, findings, theme, below, "What was left out", inside, notes_lines);
+        x += width;
+        title.push_str(&shown);
+    }
+    if tab == Pane::Code {
+        let room = (area.right().saturating_sub(x) as usize).saturating_sub(3);
+        if room > 8 {
+            title.push_str(&format!(" {} ", end_of(at(&place.file, place.line), room)));
         }
+    }
+    let inside = focused && findings.pane != Pane::List;
+    let block = panel_block(title, inside, theme);
+    let inner = block.inner(area);
+    match tab {
+        Pane::Explained => {
+            findings.code_area = Some(area);
+            text_pane(frame, findings, theme, area, block, explained_lines);
+        }
+        Pane::Path => {
+            frame.render_widget(block, area);
+            findings.path_area = Some(area);
+            render_path(frame, findings, theme, inner, area, inside);
+        }
+        _ => {
+            frame.render_widget(block, area);
+            findings.code_area = Some(area);
+            render_code(frame, findings, &place, theme, inner, area);
+        }
+    }
+}
+
+/// Where no finding is chosen: what was left out, or that the filter hides all.
+fn render_no_finding(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: Rect, focused: bool) {
+    findings.code_area = Some(area);
+    let inside = focused && findings.pane != Pane::List;
+    if findings.entries() > 0 {
+        let block = titled("What was left out", inside, theme);
+        text_pane(frame, findings, theme, area, block, notes_lines);
+    } else {
+        frame.render_widget(titled("No finding is chosen", inside, theme), area);
     }
 }
 
@@ -91,11 +175,9 @@ fn text_pane(
     findings: &mut Findings,
     theme: &Theme,
     area: Rect,
-    title: &str,
-    focused: bool,
+    block: Block,
     text: fn(&Findings, usize) -> Vec<String>,
 ) {
-    let block = panel_block(format!(" {title} "), focused, theme);
     let inner = block.inner(area);
     let lines = text(findings, inner.width as usize);
     let viewport = inner.height as usize;
@@ -116,9 +198,16 @@ fn severity_style(severity: &Severity, theme: &Theme) -> Style {
     }
 }
 
+fn line_of(line: Option<u32>) -> String {
+    line.map(|l| format!(":{l}")).unwrap_or_default()
+}
+
 fn at(file: &str, line: Option<u32>) -> String {
-    let file = one_line(file);
-    line.map_or(file.clone(), |l| format!("{file}:{l}"))
+    format!("{}{}", one_line(file), line_of(line))
+}
+
+fn file_name(file: &str) -> &str {
+    file.rsplit(['/', '\\']).next().unwrap_or(file)
 }
 
 /// `text` with its end kept when it has more than `max` characters, because a path ends with the
@@ -131,22 +220,55 @@ fn end_of(text: String, max: usize) -> String {
     std::iter::once('…').chain(text.chars().skip(length + 1 - max.max(1))).collect()
 }
 
-/// The heading of a call: where it is, and its code when the analyzer has it.
-fn call_line(finding: &Finding, theme: &Theme) -> Line<'static> {
-    let code = finding.proof.witness.as_ref().and_then(|w| w.steps.last()).map_or("", |s| s.code.as_str());
-    let code = if code.trim().is_empty() { finding.sink.tag.as_deref().unwrap_or("") } else { code };
-    Line::from(vec![
-        Span::styled(at(&finding.sink.file, finding.sink.line), Style::default().fg(theme.link)),
-        Span::raw("  "),
-        Span::styled(one_line(code), Style::default().fg(theme.code)),
-    ])
+/// The heading over the findings of the group that starts with `finding`, which has `count`.
+fn heading(finding: &Finding, grouping: Grouping, count: usize, theme: &Theme, width: usize) -> Line<'static> {
+    let place = Style::default().fg(theme.link);
+    match grouping {
+        Grouping::Call => {
+            let code = finding.proof.witness.as_ref().and_then(|w| w.steps.last()).map_or("", |s| s.code.as_str());
+            let code = if code.trim().is_empty() { finding.sink.tag.as_deref().unwrap_or("") } else { code };
+            let code = one_line(code);
+            // The code keeps a third of the line when the place is long.
+            let room = width.saturating_sub(code.chars().count().min(width / 3) + 2);
+            Line::from(vec![
+                Span::styled(end_of(at(&finding.sink.file, finding.sink.line), room), place),
+                Span::raw("  "),
+                Span::styled(code, Style::default().fg(theme.code)),
+            ])
+        }
+        Grouping::File => Line::styled(end_of(one_line(&finding.sink.file), width), place),
+        Grouping::Cwe => {
+            let cwe = one_line(finding.cwe.as_deref().unwrap_or("No CWE"));
+            Line::styled(format!("{cwe}  {} ({count})", one_line(&finding.title)), place)
+        }
+        Grouping::Severity => Line::styled(
+            format!("{} ({count})", crate::findings::severity_name(&finding.severity)),
+            severity_style(&finding.severity, theme),
+        ),
+    }
 }
 
-fn finding_line(finding: &Finding, theme: &Theme, width: usize) -> Line<'static> {
+/// One finding in one line: its severity, what tells it apart under its heading, and where it is.
+fn finding_line(finding: &Finding, grouping: Grouping, theme: &Theme, width: usize) -> Line<'static> {
+    let severity = format!(" {} ", severity_mark(&finding.severity));
+    let what = match grouping {
+        // The heading has the title, so the line has the place.
+        Grouping::Cwe => at(&finding.sink.file, finding.sink.line),
+        Grouping::Severity => format!("{}  {}", file_name(&finding.sink.file), short_title(&finding.title)),
+        _ => short_title(&finding.title),
+    };
+    let what = one_line(&what);
+    let line = match grouping {
+        Grouping::Cwe => String::new(),
+        _ => format!("  {}", line_of(finding.sink.line)),
+    };
+    let cwe = match (&finding.cwe, grouping) {
+        (Some(cwe), grouping) if grouping != Grouping::Cwe && width >= WITH_CWE => format!("  {}", one_line(cwe)),
+        _ => String::new(),
+    };
     let sources = match 1 + finding.other_sources.len() {
-        _ if set_aside(finding) || !has_path(finding) => String::new(),
-        1 => "  1 source".into(),
-        n => format!("  {n} sources"),
+        n if n > 1 && !set_aside(finding) && has_path(finding) => format!("  {n} sources"),
+        _ => String::new(),
     };
     // The reason of a decision is in the text that explains the finding.
     let state = match &finding.triage {
@@ -154,54 +276,81 @@ fn finding_line(finding: &Finding, theme: &Theme, width: usize) -> Line<'static>
         None if !finding.asserted => "  uncertain".into(),
         None => String::new(),
     };
-    let severity = format!("  {:8} ", severity_name(&finding.severity));
-    let cwe = format!("{:8} ", one_line(finding.cwe.as_deref().unwrap_or("")));
-    let used = severity.len() + cwe.len() + sources.len() + state.len();
+    let used: usize = [&severity, &line, &cwe, &sources, &state].iter().map(|s| s.chars().count()).sum();
+    let room = width.saturating_sub(used).max(12);
+    let what = if grouping == Grouping::Cwe { end_of(what, room) } else { truncate(&what, room) };
     Line::from(vec![
         Span::styled(severity, severity_style(&finding.severity, theme)),
+        Span::raw(what),
+        Span::styled(line, Style::default().fg(theme.link)),
         Span::styled(cwe, Style::default().fg(theme.num)),
-        Span::raw(truncate(&one_line(&finding.title), width.saturating_sub(used).max(12))),
         Span::styled(sources, Style::default().fg(theme.muted)),
         Span::styled(state, Style::default().fg(theme.accent)),
     ])
 }
 
-fn render_list(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: Rect, focused: bool) {
+fn list_title(findings: &Findings) -> String {
     let open = findings.open_count();
-    let paths = findings.all[..open].iter().all(has_path);
+    let aside = findings.all.len() - open;
+    let by = match findings.grouping {
+        Grouping::Call => String::new(),
+        grouping => format!(" · by {}", grouping.words()),
+    };
+    if findings.filtering || !findings.filter.is_empty() {
+        let caret = if findings.filtering { "_" } else { "" };
+        let (shown, all) = (findings.visible.len(), findings.all.len());
+        return format!(" Findings {shown} of {all} · /{}{caret}{by} ", one_line(&findings.filter));
+    }
+    let paths = findings.all.iter().filter(|f| !set_aside(f)).all(has_path);
     let mut title = format!(" Findings ({open}): {}not reviewed", if paths { "path found, " } else { "" });
-    if findings.all.len() > open {
-        title.push_str(&format!(" · {} set aside", findings.all.len() - open));
+    if aside > 0 {
+        title.push_str(&format!(" · {aside} set aside"));
     }
     if !findings.complete {
         title.push_str(" · scan not complete");
     }
-    title.push(' ');
-    let block = panel_block(title, focused, theme);
+    title + &by + " "
+}
+
+fn render_list(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: Rect, focused: bool) {
+    let block = panel_block(list_title(findings), focused, theme);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     findings.list_area = Some(area);
+    let width = inner.width as usize;
 
+    if findings.entries() == 0 {
+        let filter = one_line(&findings.filter);
+        let text = format!("No finding of {} matches \"{filter}\". Esc lists all of them.", findings.all.len());
+        let lines: Vec<Line> = crate::views::wrap(&text, width).into_iter().map(Line::raw).collect();
+        frame.render_widget(Paragraph::new(lines).style(Style::default().fg(theme.accent)), inner);
+        return;
+    }
+
+    let shown: Vec<&Finding> = findings.visible.iter().map(|i| &findings.all[*i]).collect();
+    let open = findings.visible_open();
+    let grouping = findings.grouping;
     // The lines, and the finding that each one belongs to.
     let mut lines: Vec<(Line, usize)> = Vec::new();
     let mut chosen = 0..0;
-    for (i, finding) in findings.all.iter().enumerate() {
+    for (i, finding) in shown.iter().enumerate() {
         let start = lines.len();
         if i == open {
-            lines.push((Line::styled("Set aside by a decision (u takes it back)", Style::default().fg(theme.accent)), i));
+            lines.push((Line::styled("Set aside by a decision (u undoes)", Style::default().fg(theme.accent)), i));
         }
-        if i == 0 || i == open || !same_call(&findings.all[i - 1], finding) {
-            lines.push((call_line(finding, theme), i));
+        if i == 0 || i == open || !grouping.same(shown[i - 1], finding) {
+            let end = if i < open { open } else { shown.len() };
+            let count = shown[i..end].iter().take_while(|f| grouping.same(finding, f)).count();
+            lines.push((heading(finding, grouping, count, theme, width), i));
         }
         let selected = i == findings.list.selected;
-        let line = finding_line(finding, theme, inner.width as usize);
-        lines.push((line.style(row_style(selected, focused, theme)), i));
+        lines.push((finding_line(finding, grouping, theme, width).style(row_style(selected, focused, theme)), i));
         if selected {
             chosen = start..lines.len();
         }
     }
     if findings.has_notes() {
-        let i = findings.all.len();
+        let i = shown.len();
         let text = match (findings.left_out.len(), findings.complete) {
             (0, _) => "Not all of the paths were read".to_string(),
             (n, true) => format!("What was left out ({n})"),
@@ -222,37 +371,29 @@ fn render_list(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: 
     top = top.min(chosen.start);
     findings.list_top = top;
     let total = lines.len();
-    let mut shown = Vec::new();
+    let mut rows = Vec::new();
     for (row, (line, i)) in lines.into_iter().skip(top).take(viewport).enumerate() {
         findings.list_rows.push((inner.y + row as u16, i));
-        shown.push(line);
+        rows.push(line);
     }
-    frame.render_widget(Paragraph::new(shown), inner);
+    frame.render_widget(Paragraph::new(rows), inner);
     render_scrollbar(frame, area, theme, total, top, viewport);
 }
 
-fn render_path(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: Rect, focused: bool) {
+fn render_path(frame: &mut Frame, findings: &mut Findings, theme: &Theme, inner: Rect, area: Rect, focused: bool) {
     let places = findings.places_of_selected();
-    let title = format!(" Path ({}/{}) ", findings.places.selected + 1, places.len());
-    let block = panel_block(title, focused, theme);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    findings.path_area = Some(area);
-
-    // Every place has a line for where it is and one for its code.
     let viewport = inner.height as usize;
-    let fits = (viewport / 2).max(1);
+    // Every place has a line for where it is and one for its code, when all of that fits.
+    let tall = places.len() * 2 <= viewport;
+    let fits = if tall { places.len() } else { viewport }.max(1);
     findings.places.visible = fits;
     let top = &mut findings.places.scroll;
     *top = (*top).min(findings.places.selected).max((findings.places.selected + 1).saturating_sub(fits));
     *top = (*top).min(places.len().saturating_sub(fits));
     let mut lines = Vec::new();
-    for (i, place) in places.iter().enumerate().skip(*top) {
-        if lines.len() >= viewport {
-            break;
-        }
+    for (i, place) in places.iter().enumerate().skip(*top).take(fits) {
         let row = inner.y + lines.len() as u16;
-        findings.path_rows.extend([(row, i), (row + 1, i)]);
+        findings.path_rows.push((row, i));
         let role = match place.role {
             "source" => Style::default().fg(theme.header).add_modifier(Modifier::BOLD),
             "sink" => Style::default().fg(theme.error).add_modifier(Modifier::BOLD),
@@ -260,29 +401,47 @@ fn render_path(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: 
         };
         let style = row_style(i == findings.places.selected, focused, theme);
         let room = (inner.width as usize).saturating_sub(place.role.len() + 1);
-        lines.push(
-            Line::from(vec![
-                Span::styled(format!("{} ", place.role), role),
-                Span::styled(end_of(at(&place.file, place.line), room), Style::default().fg(theme.link)),
-                Span::styled(format!(" {}", one_line(&place.method)), Style::default().fg(theme.muted)),
-            ])
-            .style(style),
-        );
-        lines.push(Line::styled(format!("  {}", one_line(&place.code)), Style::default().fg(theme.code)).style(style));
+        let code = Span::styled(one_line(&place.code), Style::default().fg(theme.code));
+        let mut first = vec![Span::styled(format!("{} ", place.role), role)];
+        if tall {
+            first.push(Span::styled(end_of(at(&place.file, place.line), room), Style::default().fg(theme.link)));
+            first.push(Span::styled(format!(" {}", one_line(&place.method)), Style::default().fg(theme.muted)));
+            lines.push(Line::from(first).style(style));
+            findings.path_rows.push((row + 1, i));
+            lines.push(Line::from(vec![Span::raw("  "), code]).style(style));
+        } else {
+            let at = at(file_name(&place.file), place.line);
+            first.push(Span::styled(end_of(at, room), Style::default().fg(theme.link)));
+            first.extend([Span::raw("  "), code]);
+            lines.push(Line::from(first).style(style));
+        }
     }
-    lines.truncate(viewport);
     let first = findings.places.scroll;
     frame.render_widget(Paragraph::new(lines), inner);
     render_scrollbar(frame, area, theme, places.len(), first, fits);
 }
 
-fn render_code(frame: &mut Frame, findings: &mut Findings, place: &Place, theme: &Theme, area: Rect, focused: bool) {
-    let room = (area.width as usize).saturating_sub(4);
-    let block = panel_block(format!(" {} ", end_of(at(&place.file, place.line), room)), focused, theme);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    findings.code_area = Some(area);
-    let Some(code) = &findings.code else { return };
+/// The colours of one line of code. Highlighting goes here: it gives the spans of the whole line,
+/// and [`scrolled`] then cuts off what is left of the pane.
+fn code_spans(line: &str, theme: &Theme) -> Vec<Span<'static>> {
+    vec![Span::styled(line.to_string(), Style::default().fg(theme.code))]
+}
+
+/// `spans` without their first `columns` characters.
+fn scrolled(spans: Vec<Span<'static>>, mut columns: usize) -> impl Iterator<Item = Span<'static>> {
+    spans.into_iter().filter_map(move |span| {
+        let length = span.content.chars().count();
+        if columns >= length {
+            columns -= length;
+            return None;
+        }
+        let rest: String = span.content.chars().skip(std::mem::take(&mut columns)).collect();
+        Some(Span::styled(rest, span.style))
+    })
+}
+
+fn render_code(frame: &mut Frame, findings: &mut Findings, place: &Place, theme: &Theme, inner: Rect, area: Rect) {
+    let Some(code) = findings.code.as_ref().filter(|c| c.file == place.file) else { return };
     let lines = match &code.lines {
         Ok(lines) => lines,
         Err(why) => {
@@ -299,10 +458,12 @@ fn render_code(frame: &mut Frame, findings: &mut Findings, place: &Place, theme:
     // Scrolling back starts to move at once, however far a key was pressed beyond the end.
     findings.code_offset = findings.code_offset.clamp(-start, (last - start).max(-start));
     let top = top as usize;
-    let shown = &lines[top..(top + viewport).min(lines.len())];
-    let indent = |l: &&String| l.len() - l.trim_start().len();
-    let shared = shown.iter().filter(|l| !l.trim().is_empty()).map(|l| indent(&l)).min().unwrap_or(0);
+    let shown = &lines[top.min(lines.len())..(top + viewport).min(lines.len())];
     let digits = (top + shown.len()).to_string().len();
+    let width = (inner.width as usize).saturating_sub(digits + 2);
+    let longest = shown.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    findings.code_column = findings.code_column.min(longest.saturating_sub(width));
+    let column = findings.code_column;
     let text: Vec<Line> = shown
         .iter()
         .enumerate()
@@ -311,11 +472,10 @@ fn render_code(frame: &mut Frame, findings: &mut Findings, place: &Place, theme:
             let here = number == step && place.line.is_some();
             let mark = if here { ">" } else { " " };
             let style = if here { Style::default().bg(theme.muted_selection_bg) } else { Style::default() };
-            Line::from(vec![
-                Span::styled(format!("{mark}{:digits$} ", number + 1), Style::default().fg(theme.muted)),
-                Span::styled(line.get(shared..).unwrap_or("").to_string(), Style::default().fg(theme.code)),
-            ])
-            .style(style)
+            let mut spans =
+                vec![Span::styled(format!("{mark}{:digits$} ", number + 1), Style::default().fg(theme.muted))];
+            spans.extend(scrolled(code_spans(line, theme), column));
+            Line::from(spans).style(style)
         })
         .collect();
     frame.render_widget(Paragraph::new(text), inner);

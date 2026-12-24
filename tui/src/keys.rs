@@ -1,7 +1,7 @@
 //! What each key does. One table is behind the key handler, the key overview and the actions of
 //! the palette, so that they cannot say different things.
 
-use crate::app::{App, Panel};
+use crate::app::{App, InitPhase, Panel};
 use crate::findings::Pane;
 use crate::palette::Palette;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -60,7 +60,7 @@ impl Context {
             Context::InsideFinding => "Findings, below the list",
             Context::Reason => "While the reason for dismissing a finding is typed",
             Context::Table => "Tables",
-            Context::Filter => "While a table filter is typed",
+            Context::Filter => "While a filter is typed",
             Context::Detail => "Next to an open detail pane",
             Context::InsideDetail => "In the detail pane",
             Context::Agent => "Answer of the agent",
@@ -79,6 +79,8 @@ pub enum Action {
     Save,
     Help,
     Quit,
+    /// Ctrl+C.
+    Interrupt,
     Leave,
     Cancel,
     NextPanel,
@@ -105,8 +107,10 @@ pub enum Action {
     Accept,
     Dismiss,
     Postpone,
-    Reopen,
+    Undo,
     Filter,
+    Group,
+    Editor,
     Sort,
     Erase,
     Thinking,
@@ -149,8 +153,12 @@ const DELETE: Key = Key(KeyCode::Delete, false);
 const NULL: Key = Key(KeyCode::Null, false);
 
 impl Key {
+    /// A key with Ctrl or Alt held is another key, so it matches only where Ctrl is named.
     fn is(self, event: &KeyEvent) -> bool {
-        self.0 == event.code && (!self.1 || event.modifiers.contains(KeyModifiers::CONTROL))
+        let held = event.modifiers;
+        self.0 == event.code
+            && (self.0 == KeyCode::Null
+                || self.1 == held.contains(KeyModifiers::CONTROL) && !held.contains(KeyModifiers::ALT))
     }
 
     /// How the key is written in the overview.
@@ -209,6 +217,7 @@ const fn offer(context: Context, keys: &'static [Key], action: Action, what: &'s
 pub const BINDINGS: &[Binding] = &[
     bind(Context::Anywhere, &[ctrl('p')], Action::Palette, "Search all views, commands and tools"),
     offer(Context::Anywhere, &[ctrl('s')], Action::Save, "Save what is shown as a Markdown report"),
+    bind(Context::Anywhere, &[ctrl('c')], Action::Interrupt, "Stop what is running, else leave chennai as q does"),
     // Panels
     offer(Context::Panels, &[on('?')], Action::Help, "Show this overview of the keys"),
     offer(Context::Panels, &[on('f'), on('F')], Action::Findings, "Show the findings of the rules"),
@@ -228,21 +237,24 @@ pub const BINDINGS: &[Binding] = &[
     bind(Context::Panels, &[END, on('G')], Action::Bottom, "Go to the last row"),
     bind(Context::Panels, &[ENTER], Action::Enter, "Open the row, or run it when it is a question"),
     offer(Context::Panels, &[on('c'), on('C')], Action::Cancel, "Stop a request that is still running"),
-    offer(Context::Panels, &[on('q'), on('Q')], Action::Quit, "Leave chennai"),
-    bind(Context::Panels, &[ESC], Action::Leave, "Stop what is running, or leave chennai when nothing is"),
+    offer(Context::Panels, &[on('q'), on('Q')], Action::Quit, "Leave chennai. It asks once more while there is something to lose"),
+    bind(Context::Panels, &[ESC], Action::Leave, "Stop what is running, or go one step back"),
     // Findings
-    bind(Context::Findings, &[ENTER, RIGHT, on('l')], Action::Into, "Go into the path of the finding, then into the code"),
+    bind(Context::Findings, &[ENTER, RIGHT, on('l')], Action::Into, "Go into the path, then the code, which then scrolls to the right"),
     bind(Context::Findings, &[on('n')], Action::NextStep, "Show the code of the next step of the path"),
     bind(Context::Findings, &[on('p')], Action::PreviousStep, "Show the code of the previous step of the path"),
     offer(Context::Findings, &[on('e')], Action::Explain, "Tell the finding in words, with the usual fix, or go back to the path"),
     offer(Context::Findings, &[on('a')], Action::Accept, "Accept the finding: it is real and stays in the list"),
     offer(Context::Findings, &[on('x')], Action::Dismiss, "Dismiss the finding, for a reason that is asked for"),
     offer(Context::Findings, &[on('z')], Action::Postpone, "Postpone the finding for 30 days"),
-    offer(Context::Findings, &[on('u')], Action::Reopen, "Take the decision about the finding back"),
+    offer(Context::Findings, &[on('u')], Action::Undo, "Undo the last decision, or take back the one about the finding"),
+    offer(Context::Findings, &[on('/')], Action::Filter, "Search the findings by words"),
+    offer(Context::Findings, &[on('w')], Action::Group, "Group the findings by call, file, CWE or severity"),
+    offer(Context::Findings, &[on('o')], Action::Editor, "Open the place in $VISUAL or $EDITOR"),
     bind(Context::Reason, &[ENTER], Action::Enter, "Dismiss the finding for this reason"),
     bind(Context::Reason, &[ESC], Action::Leave, "Do not dismiss the finding"),
     bind(Context::Reason, &[BACKSPACE], Action::Erase, "Delete the last character"),
-    bind(Context::InsideFinding, &[LEFT, on('h'), ESC], Action::Back, "Go back towards the list of findings"),
+    bind(Context::InsideFinding, &[LEFT, on('h'), ESC], Action::Back, "Scroll the code back to the left, then go towards the list"),
     // Tables
     bind(Context::Table, &[on('/')], Action::Filter, "Filter the rows by a text"),
     bind(
@@ -254,6 +266,8 @@ pub const BINDINGS: &[Binding] = &[
     bind(Context::Filter, &[ENTER], Action::Enter, "Keep the filter and go back to the rows"),
     bind(Context::Filter, &[ESC], Action::Leave, "Remove the filter"),
     bind(Context::Filter, &[BACKSPACE], Action::Erase, "Delete the last character"),
+    bind(Context::Filter, &[UP], Action::Up, "Move up"),
+    bind(Context::Filter, &[DOWN], Action::Down, "Move down"),
     // Details
     bind(Context::Detail, &[RIGHT, on('l')], Action::Into, "Go into the detail pane"),
     bind(Context::Detail, &[ESC], Action::Leave, "Close the detail pane"),
@@ -288,7 +302,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(Context::Repl, &[DELETE], Action::EraseNext, "Delete the character after the cursor"),
     bind(Context::Repl, &[TAB], Action::NextPanel, "Go to the next panel"),
     bind(Context::Repl, &[BACK_TAB], Action::PreviousPanel, "Go to the previous panel"),
-    bind(Context::Repl, &[ESC], Action::Quit, "Leave chennai"),
+    bind(Context::Repl, &[ESC], Action::Leave, "Stop what is running, clear the line, or go back to the result"),
     bind(Context::EmptyRepl, &[on('?')], Action::Help, "Show this overview of the keys. After other text it is a question mark"),
     bind(Context::Completion, &[UP], Action::Up, "Choose the previous one"),
     bind(Context::Completion, &[DOWN], Action::Down, "Choose the next one"),
@@ -336,6 +350,10 @@ pub fn contexts(app: &App) -> Vec<Context> {
                 now.push(Context::Reason);
                 return now;
             }
+            if app.findings.filtering {
+                now.push(Context::Filter);
+                return now;
+            }
             if app.findings.pane != Pane::List {
                 now.push(Context::InsideFinding);
             }
@@ -367,6 +385,10 @@ pub fn contexts(app: &App) -> Vec<Context> {
 
 /// What a key means now.
 fn find(app: &App, key: &KeyEvent) -> Option<(Context, Action)> {
+    // Ctrl+C means the same everywhere, also where only a list takes keys.
+    if BINDINGS.iter().any(|b| b.action == Action::Interrupt && b.keys.iter().any(|k| k.is(key))) {
+        return Some((Context::Anywhere, Action::Interrupt));
+    }
     contexts(app).into_iter().find_map(|context| {
         let mut known = BINDINGS.iter().filter(|b| b.context == context);
         known.find(|b| b.keys.iter().any(|k| k.is(key))).map(|b| (context, b.action))
@@ -375,18 +397,28 @@ fn find(app: &App, key: &KeyEvent) -> Option<(Context, Action)> {
 
 pub fn handle_key(app: &mut App, key: KeyEvent, reports_dir: &Path) {
     app.touched = true;
-    if let Some((context, action)) = find(app, &key) {
-        apply(app, context, action, key.code, reports_dir);
+    match find(app, &key) {
+        Some((context, action)) => apply(app, context, action, key.code, reports_dir),
+        None => type_text(app, &key),
+    }
+    app.sync_findings();
+}
+
+/// What is no command is text where text can be typed.
+fn type_text(app: &mut App, key: &KeyEvent) {
+    app.quit_asked = false;
+    let KeyCode::Char(c) = key.code else { return };
+    // Ctrl or Alt alone make a command, both together are the AltGr of many keyboards.
+    if key.modifiers.contains(KeyModifiers::CONTROL) != key.modifiers.contains(KeyModifiers::ALT) {
         return;
     }
-    // What is no command is text where text can be typed.
-    let KeyCode::Char(c) = key.code else { return };
     match contexts(app).last() {
         Some(Context::Palette) => {
             if let Some(palette) = &mut app.palette {
                 palette.type_char(c);
             }
         }
+        Some(Context::Filter) if app.showing_findings() => app.type_finding_filter(c),
         Some(Context::Filter) => app.table_filter_input(c),
         Some(Context::Reason) => app.type_reason(c),
         Some(Context::Repl) => {
@@ -406,11 +438,19 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
     if context != Context::Reason {
         app.findings.asking = None;
     }
+    if !matches!(action, Action::Quit | Action::Interrupt) {
+        app.quit_asked = false;
+    }
     match (context, action) {
         (_, Action::Palette) => app.palette = Some(Palette::new(app)),
         (_, Action::Save) => app.save_report(reports_dir),
         (_, Action::Help) => app.help = Some(0),
-        (_, Action::Quit) => app.should_quit = true,
+        (_, Action::Quit) => quit(app, "q"),
+        (_, Action::Interrupt) => {
+            if !stop(app) {
+                quit(app, "Ctrl+C");
+            }
+        }
         (_, Action::NextPanel) => app.focus = app.focus.next(app.non_atom),
         (_, Action::PreviousPanel) => app.focus = app.focus.prev(app.non_atom),
         (_, Action::Findings) => app.show_findings(),
@@ -450,6 +490,16 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         (_, Action::EraseNext) => app.repl.delete(),
         (Context::Repl, Action::Erase) => app.repl.backspace(),
 
+        (Context::Filter, _) if app.showing_findings() => match action {
+            Action::Enter => app.end_finding_filter(),
+            Action::Leave => app.clear_finding_filter(),
+            Action::Erase => app.erase_finding_filter(),
+            _ => navigate(app, action),
+        },
+        (Context::Filter, Action::Up | Action::Down) => navigate(app, action),
+        (Context::Findings, Action::Filter) => app.start_finding_filter(),
+        (_, Action::Group) => app.cycle_grouping(),
+        (_, Action::Editor) => app.open_in_editor(),
         (Context::Reason, Action::Enter) => app.dismiss_finding(),
         (Context::Reason, Action::Erase) => {
             if let Some(reason) = &mut app.findings.asking {
@@ -461,7 +511,7 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         (_, Action::Accept) => app.accept_finding(),
         (_, Action::Dismiss) => app.ask_reason(),
         (_, Action::Postpone) => app.postpone_finding(),
-        (_, Action::Reopen) => app.reopen_finding(),
+        (_, Action::Undo) => app.undo_decision(),
         (Context::Filter, Action::Enter) => app.end_table_filter(),
         (Context::Filter, Action::Leave) => app.clear_table_filter(),
         (_, Action::Erase) => app.table_filter_backspace(),
@@ -511,16 +561,55 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
                 clear_answer(app);
             }
         }
-        (_, Action::Leave) => {
-            if !stop(app) {
-                app.should_quit = true;
-            }
-        }
+        (_, Action::Leave) => go_back(app),
 
         (_, Action::Enter) => app.on_enter(),
         (_, Action::Up | Action::Down | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom) => {
             navigate(app, action)
         }
+    }
+}
+
+/// Whether leaving now would give up an analysis or end work that is running.
+fn has_work(app: &App) -> bool {
+    app.engine.is_some()
+        || app.backend.is_some()
+        || !app.findings.all.is_empty()
+        || app.pending.is_some()
+        || app.agent_active
+        || app.scan_is_running()
+        || app.init_phase == InitPhase::Starting && !app.bg_progress.lock().unwrap().is_empty()
+}
+
+fn quit(app: &mut App, key: &str) {
+    if app.quit_asked || !has_work(app) {
+        app.should_quit = true;
+    } else {
+        app.quit_asked = true;
+        app.status = format!("press {key} again to quit");
+    }
+}
+
+/// Undo the last thing that narrowed or replaced what is shown. Nothing here leaves chennai.
+fn go_back(app: &mut App) {
+    if stop(app) {
+        return;
+    }
+    let other_view = app.output.is_some() || app.flows.is_some() || !app.agent_transcript.is_empty();
+    if app.focus == Panel::Repl {
+        if app.repl.text().is_empty() {
+            app.focus = Panel::Output;
+        } else {
+            app.repl.clear();
+        }
+    } else if app.showing_findings() && !app.findings.filter.is_empty() {
+        app.clear_finding_filter();
+    } else if app.output.is_some() && !app.table_filter.is_empty() {
+        app.clear_table_filter();
+    } else if !app.showing_findings() && other_view && app.findings.open {
+        app.show_findings();
+    } else {
+        app.status = "q leaves chennai".into();
     }
 }
 
@@ -573,6 +662,7 @@ pub fn handle_mouse(app: &mut App, event: MouseEvent) {
         _ => return,
     };
     app.touched = true;
+    app.quit_asked = false;
     if app.help.is_some() || app.palette.is_some() {
         // An overlay takes the wheel, and a click does not reach what is behind it.
         let action = match down {
