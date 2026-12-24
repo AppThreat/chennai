@@ -6,7 +6,9 @@
 //! written down with the place, so that nothing disappears without a word. A finding of the scan
 //! says that a path exists. Nobody has reviewed it.
 
+mod android;
 pub mod doctor;
+mod dotnet;
 mod facts;
 pub use facts::MEMORY_REPORT;
 mod files;
