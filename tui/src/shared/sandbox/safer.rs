@@ -7,7 +7,6 @@ use std::process::{Command, Output, Stdio};
 
 /// The variable that names safer-exec when it is not on `PATH`.
 pub const VARIABLE: &str = "SAFER_EXEC_CMD";
-pub(super) const NOT_ON_WINDOWS: &str = "chennai does not use safer-exec on Windows yet";
 const INSTALL: &str = "install it with `npm install -g @cdxgen/safer-exec` or set SAFER_EXEC_CMD";
 
 /// How much of a profile the machine can enforce.
@@ -81,9 +80,17 @@ impl SaferExec {
         if profile.input && !self.stdin {
             return Some(format!("safer-exec {} has no --stdin, so it cannot be given its input", self.version));
         }
-        (profile.graal && !self.no_default_tmp).then(|| {
-            format!("safer-exec {} stops programs built with GraalVM when they start", self.version)
-        })
+        if profile.graal && !self.no_default_tmp {
+            return Some(format!("safer-exec {} stops programs built with GraalVM when they start", self.version));
+        }
+        // Java asks for the real path of a file by looking into every folder above it, which a Windows
+        // container refuses. atom then ends well with no code in the atom, and cdxgen starts atom.
+        if cfg!(windows) && profile.graal {
+            return Some(
+                "Java cannot resolve the path of a file in a Windows container, so files would be left out".into(),
+            );
+        }
+        None
     }
 
     /// What `chennai doctor` adds about it.
@@ -94,6 +101,13 @@ impl SaferExec {
             Level::Reduced(why) | Level::None(why) => notes.push(why.clone()),
         }
         notes.extend(self.missing_for_all());
+        if cfg!(windows) && self.level == Level::Full {
+            notes.push(
+                "on Windows a program in the sandbox may start any program that it can read, which includes those \
+                 of Windows"
+                    .into(),
+            );
+        }
         if !self.denials {
             notes.push(format!(
                 "safer-exec {} does not list what it refused, so chennai can only check the results",
@@ -122,10 +136,6 @@ fn locate(variable: Option<PathBuf>, on_path: Option<PathBuf>, project: Option<&
 }
 
 pub(super) fn find(project: Option<&Path>) -> Result<SaferExec, String> {
-    // Not looked for, so that nobody is told to install what would not be used.
-    if cfg!(windows) {
-        return Err(NOT_ON_WINDOWS.into());
-    }
     find_from(
         std::env::var_os(VARIABLE).filter(|v| !v.is_empty()).map(PathBuf::from),
         programs::on_path("safer-exec"),
@@ -148,6 +158,8 @@ pub(super) fn find_from(
         }
     };
     let mut safer = SaferExec::of_help(program.clone(), &ask("--version")?, &ask("--help")?);
+    // safer-exec 1.4.5 on Windows fails when it writes that file, and the exit status is lost with it.
+    safer.denials &= !cfg!(windows);
     safer.level = level(&safer, project);
     Ok(safer)
 }
@@ -155,7 +167,14 @@ pub(super) fn find_from(
 /// safer-exec as chennai starts it itself: without the keys of the user, and with a `PATH` that does
 /// not lead into the project, since it is a script of Node.js.
 pub(super) fn start(program: &Path, project: Option<&Path>) -> Command {
-    let mut command = Command::new(program);
+    let mut command = match node_and_script(program, project) {
+        Some((node, script)) => {
+            let mut command = Command::new(node);
+            command.arg(script);
+            command
+        }
+        None => Command::new(program),
+    };
     command.stdin(Stdio::null()).current_dir(std::env::temp_dir());
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_some_and(super::grants::is_credential) {
@@ -168,6 +187,28 @@ pub(super) fn start(program: &Path, project: Option<&Path>) -> Command {
     command
 }
 
+/// The launcher that npm writes on Windows is a batch file, through which cmd would read every argument
+/// again. So its script is given to Node.js directly.
+fn node_and_script(program: &Path, project: Option<&Path>) -> Option<(PathBuf, PathBuf)> {
+    let batch = program.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    if !cfg!(windows) || !batch {
+        return None;
+    }
+    let folder = program.parent()?;
+    // A global installation, and the `.bin` folder of a local one.
+    let script = [Some(folder.join("node_modules")), folder.parent().map(Path::to_path_buf)]
+        .into_iter()
+        .flatten()
+        .map(|modules| modules.join("@cdxgen").join("safer-exec").join("src").join("cli.js"))
+        .find(|script| script.is_file())?;
+    Some((node(project)?, script))
+}
+
+/// Node.js of `PATH`, outside of the project.
+fn node(project: Option<&Path>) -> Option<PathBuf> {
+    programs::in_folders(&programs::path_outside(project)?, "node", cfg!(windows))
+}
+
 fn last_line(output: &Output) -> String {
     let said = [&output.stderr, &output.stdout].map(|text| String::from_utf8_lossy(text).into_owned()).join("\n");
     let line = said.lines().rev().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("[safer-exec] Command"));
@@ -177,7 +218,7 @@ fn last_line(output: &Output) -> String {
 /// Find out by running a program that does nothing.
 fn level(safer: &SaferExec, project: Option<&Path>) -> Level {
     if cfg!(windows) {
-        return Level::None(NOT_ON_WINDOWS.into());
+        return windows_level(safer, project);
     }
     let nothing = if Path::new("/usr/bin/true").is_file() { "/usr/bin/true" } else { "/bin/true" };
     let run = |strict: bool| {
@@ -214,4 +255,38 @@ fn level(safer: &SaferExec, project: Option<&Path>) -> Level {
         Ok(output) => Level::None(format!("safer-exec cannot run a program here ({})", last_line(&output))),
         Err(e) => Level::None(format!("safer-exec cannot run a program here ({e})")),
     }
+}
+
+/// On Windows a policy is enforced in full or the program is not started, so there is no level between.
+/// cmd shows that there is a container, and Node.js that the session can start programs that use the
+/// desktop's libraries in one.
+fn windows_level(safer: &SaferExec, project: Option<&Path>) -> Level {
+    if !safer.strict {
+        return Level::None(format!(
+            "safer-exec {} has no --strict, so it cannot be told whether a policy is enforced in full",
+            safer.version
+        ));
+    }
+    let root = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    let system = root.join("System32");
+    let run = |program: &Path, args: &[&str]| {
+        let mut cwd = std::ffi::OsString::from("--cwd=");
+        cwd.push(&system);
+        let mut command = start(&safer.program, project);
+        command.args(["--timeout=60000", "--disable-network", "--strict"]).arg(cwd).arg("--").arg(program);
+        command.args(args).output()
+    };
+    let refused = |output: std::io::Result<Output>| match output {
+        Ok(output) if output.status.success() => None,
+        Ok(output) if String::from_utf8_lossy(&output.stderr).contains("STATUS_DLL_INIT_FAILED") => Some(
+            "this session has no desktop (SSH, or a service), and Windows cannot start Node.js, Java or git in a \
+             container there; run chennai in a terminal of a signed-in user"
+                .to_string(),
+        ),
+        Ok(output) => Some(format!("safer-exec cannot run a program here ({})", last_line(&output))),
+        Err(e) => Some(format!("safer-exec cannot run a program here ({e})")),
+    };
+    let why = refused(run(&system.join("cmd.exe"), &["/c", "exit", "0"]))
+        .or_else(|| node(project).and_then(|node| refused(run(&node, &["--version"]))));
+    why.map_or(Level::Full, Level::None)
 }
