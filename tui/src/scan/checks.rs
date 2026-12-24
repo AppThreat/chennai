@@ -437,6 +437,124 @@ pub struct Project {
     proofs: HashMap<(String, u32, Class, String), Option<String>>,
 }
 
+/// The line, counted from 1, of the check in C that rules out the memory error that the rule `rule`
+/// reports on line `line`, and what it says. `title` starts with the value that the report is about.
+pub fn bounded(sources: &mut Sources, file: &str, line: Option<u32>, rule: &str, title: &str) -> Option<(&'static str, u32)> {
+    if !matches!(rule, "MS-BOUND-002" | "MS-INT-001" | "MS-INT-002") {
+        return None;
+    }
+    let line = (line? as usize).checked_sub(1)?;
+    let value = title.split_once(": ")?.0;
+    // Comments, texts and blocks of C are written as in Java. The code of a file is made once.
+    let code = match sources.project.code.get(file) {
+        Some(known) => known.clone(),
+        None => {
+            let code = Some(Rc::new(Code::new(sources.lines(file), Lang::Java)));
+            sources.project.code.insert(file.to_string(), code.clone());
+            code
+        }
+    }?;
+    if line >= code.lines.len() {
+        return None;
+    }
+    // A function of C ends with a bracket at the start of a line.
+    let start = code.lines[..line].iter().rposition(|l| l.starts_with('}')).map_or(0, |i| i + 1);
+    let found = match rule {
+        "MS-BOUND-002" => ("the memory that it copies to was allocated for this length", allocated(&code, start, line, value)?),
+        "MS-INT-001" => ("the code leaves before when the sum overflows", overflow_checked(&code, start, line, value)?),
+        _ => ("the code leaves before when the value does not fit the type", range_checked(&code, start, line, value)?),
+    };
+    Some((found.0, found.1 as u32 + 1))
+}
+
+/// The last line before `line` that `found` matches and that is passed on every way to it, with no
+/// change of one of `names` in between.
+fn earlier(code: &Code, start: usize, line: usize, names: &[&str], found: impl Fn(usize) -> bool) -> Option<usize> {
+    let changes: Vec<Regex> = names
+        .iter()
+        .map(|name| {
+            let n = regex::escape(name);
+            Regex::new(&format!(
+                r"(?:^|[^\w.>]){n}\s*(?:(?:[-+*/%|&^]|<<|>>)?=(?:$|[^=])|\+\+|--)|(?:\+\+|--){n}(?:$|[^\w])|(?:^|[^&])&{n}(?:$|[^\w.-])"
+            ))
+        })
+        .collect::<Result<_, _>>()
+        .ok()?;
+    let at = (start..line).rev().find(|i| found(*i))?;
+    let deep = code.indent(at);
+    // A label or a line of the preprocessor says nothing about the blocks.
+    let passed = deep <= code.indent(line)
+        && (at + 1..=line).all(|i| code.is_blank(i) || code.lines[i].starts_with('#') || code.indent(i) >= deep);
+    let unchanged = (at + 1..line).all(|i| changes.iter().all(|c| !c.is_match(&code.bare[i])));
+    (passed && unchanged).then_some(at)
+}
+
+/// `dest = malloc(len + 1)` before `memcpy(dest, from, len)`.
+fn allocated(code: &Code, start: usize, line: usize, length: &str) -> Option<usize> {
+    let n = regex::escape(length);
+    let copy = Regex::new(&format!(r"\bmem(?:cpy|move)\s*\(\s*(\w+(?:(?:->|\.)\w+)*)\s*,[^;]*,\s*{n}\s*\)")).ok()?;
+    let dest = copy.captures(&code.bare[line])?.get(1)?.as_str().to_string();
+    let base = dest.split(['-', '.']).next()?.to_string();
+    let given = Regex::new(&format!(
+        r"(?:^|[^\w.>]){}\s*=\s*(?:\([\w\s*]+\)\s*)?\w*(?:malloc|realloc)\s*\((?:[^,()]+,)?\s*(?:{n}(?:\s*\+\s*\d+)?|\d+\s*\+\s*{n})\s*\)\s*;",
+        regex::escape(&dest)
+    ))
+    .ok()?;
+    earlier(code, start, line, &[length, &dest, &base], |i| given.is_match(&code.bare[i]))
+}
+
+/// Whether the function declares `name` as a `size_t`.
+fn is_size(code: &Code, start: usize, line: usize, name: &str) -> bool {
+    let Ok(declared) = Regex::new(&format!(r"\bsize_t\s+(?:[^;(){{}}]*,\s*)?{}\b", regex::escape(name))) else { return false };
+    (start..=line).any(|i| declared.is_match(&code.bare[i]))
+}
+
+/// Whether the `if` on line `at` has this condition and leaves.
+fn leaves_on(code: &Code, at: usize, condition: impl Fn(&str) -> bool) -> bool {
+    let (statement, end) = code.statement(at, false);
+    let Some((found, body)) = if_statement(&statement, Lang::Java) else { return false };
+    static LEAVES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[\s{]*(?:return|goto|break|continue|exit|_exit|abort)\b").unwrap());
+    let found: String = found.bare.chars().filter(|c| !c.is_whitespace()).collect();
+    condition(&found) && (LEAVES.is_match(&body.bare) || body.bare.trim_start_matches(['{', ' ']).is_empty() && leaves(code, at, end, &body, false))
+}
+
+/// `if (a + b + 1 <= a) return;` before the sum is used.
+fn overflow_checked(code: &Code, start: usize, line: usize, sum: &str) -> Option<usize> {
+    let sum: String = sum.chars().filter(|c| !c.is_whitespace()).collect();
+    let terms: Vec<&str> = sum.split('+').collect();
+    let is_name = |t: &str| t.chars().all(|c| c.is_alphanumeric() || c == '_') && !t.is_empty();
+    let names: Vec<&str> = terms.iter().copied().filter(|t| !t.starts_with(|c: char| c.is_ascii_digit())).collect();
+    // More than two numbers could go around twice.
+    if terms.len() < 2 || !terms.iter().all(|t| is_name(t)) || names.len() > 2 {
+        return None;
+    }
+    // One `size_t` among them makes all of the sum unsigned, so that going around can be seen.
+    if !names.iter().any(|n| is_size(code, start, line, n)) {
+        return None;
+    }
+    let meant: Vec<String> = names.iter().map(|n| format!("{sum}<={n}")).collect();
+    earlier(code, start, line, &names, |i| leaves_on(code, i, |c| meant.iter().any(|m| m == c)))
+}
+
+/// `if (len > INT_MAX) return;` before `(int)len`.
+fn range_checked(code: &Code, start: usize, line: usize, cast: &str) -> Option<usize> {
+    let (kind, name) = cast.strip_prefix('(')?.split_once(')')?;
+    let limit = match kind {
+        "int" => "INT_MAX",
+        "long" => "LONG_MAX",
+        "ssize_t" => "SSIZE_MAX",
+        "int32_t" => "INT32_MAX",
+        "int64_t" => "INT64_MAX",
+        _ => return None,
+    };
+    if !is_size(code, start, line, name) {
+        return None;
+    }
+    let meant = [format!("{name}>{limit}"), format!("{name}>(size_t){limit}"), format!("{name}>={limit}")];
+    earlier(code, start, line, &[name], |i| leaves_on(code, i, |c| meant.iter().any(|m| m == c)))
+}
+
 /// Why nothing that gets to the call can be dangerous, in words for the report.
 pub fn proven(
     sources: &mut Sources,

@@ -1126,3 +1126,30 @@ fn a_number_of_each_part_is_a_check_and_a_pattern_only_of_all_of_the_value() {
     assert!(!php("    if (!is_numeric($a)) {\n        error_log($a);\n    }\n    system('ping ' . $a); // USE"));
     assert!(!php("    system('ping'); // USE"), "constants only: the value is elsewhere");
 }
+
+#[test]
+fn a_check_of_c_counts_when_it_covers_the_use() {
+    let bounded = |rule: &str, title: &str, body: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.c"), format!("void f(const char *s, size_t len, size_t n)\n{{\n{body}\n}}\n")).unwrap();
+        let line = body.lines().position(|l| l.contains("USE")).unwrap() as u32 + 3;
+        let mut sources = Sources::new(dir.path().to_str());
+        super::checks::bounded(&mut sources, "a.c", Some(line), rule, title).is_some()
+    };
+    let copy = |body: &str| bounded("MS-BOUND-002", "len: copy", body);
+    assert!(copy("    char *d = x_malloc(len + 1);\n    memcpy(d, s, len); /* USE */"));
+    assert!(!copy("    char *d = x_malloc(n + 1);\n    memcpy(d, s, len); /* USE */"));
+    assert!(!copy("    char *d = x_malloc(len + 1);\n    len = len + n;\n    memcpy(d, s, len); /* USE */"));
+    assert!(!copy("    char *d = x_malloc(len + 1);\n    d = other;\n    memcpy(d, s, len); /* USE */"));
+    assert!(!copy("    char *d = small;\n    if (n) {\n        d = x_malloc(len + 1);\n    }\n    memcpy(d, s, len); /* USE */"));
+    assert!(!copy("    char *d = x_malloc(len + 1);\n    memcpy(d + n, s, len); /* USE */"));
+    let sum = |body: &str| bounded("MS-INT-001", "len + n: sum", body);
+    assert!(sum("    if (len + n <= len)\n        return;\n    p = malloc(len + n); /* USE */"));
+    assert!(!sum("    if (len + n <= len)\n        log();\n    p = malloc(len + n); /* USE */"));
+    assert!(!sum("    p = malloc(len + n); /* USE */\n    if (len + n <= len)\n        return;"));
+    assert!(!sum("    if (len + 1 <= len)\n        return;\n    p = malloc(len + n); /* USE */"));
+    let cast = |body: &str| bounded("MS-INT-002", "(int)len: cast", body);
+    assert!(cast("    if (len > INT_MAX) return;\n    g((int)len); /* USE */"));
+    assert!(!cast("    if (n > INT_MAX) return;\n    g((int)len); /* USE */"));
+    assert!(!cast("    if (len > UINT_MAX) return;\n    g((int)len); /* USE */"));
+}
