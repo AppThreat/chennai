@@ -421,7 +421,9 @@ fn open_part(
     // What was made while the sandbox refused something is not kept for the next scan, which would not
     // say that it is incomplete.
     let remember = || {
-        if crate::shared::sandbox::refusals().is_empty() {
+        // Nor is a report without a module, which the next scan makes again when the module is there.
+        let whole = part.analyzer.is_none_or(|a| a.name != "golem" || !crate::golem::runner::lacks_modules(reports_dir));
+        if whole && crate::shared::sandbox::refusals().is_empty() {
             files::remember(code.as_deref(), reports_dir, &results());
         }
     };

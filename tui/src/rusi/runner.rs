@@ -1,5 +1,7 @@
 use crate::shared::programs;
-use crate::shared::run::{Launch, Tool};
+use crate::golem::runner::knows;
+use crate::shared::run::{Errors, Launch, Tool};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const RUSI_REPORT_FILENAME: &str = "rusi-report.json";
@@ -12,6 +14,43 @@ pub fn find_rusi() -> Result<PathBuf, String> {
     }
 
     Err("rusi CLI not found. Set RUSI_CMD or install cdxgen-plugins-bin which bundles rusi.".to_string())
+}
+
+/// Keep Cargo and rustup from the network, also for a rusi that does not know `--offline`.
+pub(crate) fn keep_cargo_offline(command: &mut Launch) {
+    command.env("CARGO_NET_OFFLINE", "true").env("RUSTUP_AUTO_INSTALL", "0");
+}
+
+/// A command for rusi that downloads nothing.
+fn offline(tool: Tool, rusi: &Path) -> Launch {
+    let mut command = Launch::new(tool, rusi);
+    keep_cargo_offline(&mut command);
+    // Older versions do not know the flag.
+    if knows(Tool::Rusi, rusi, &["--help"], "--offline") {
+        command.arg("--offline");
+    }
+    command
+}
+
+/// The line of what rusi printed that says what failed, with what to do about a missing crate.
+fn reason(said: &str) -> String {
+    let lines = || said.lines().map(str::trim).filter(|l| !l.is_empty());
+    let line = lines()
+        .find(|l| l.contains("offline mode:"))
+        .or_else(|| lines().find(|l| l.starts_with("error")))
+        .or_else(|| lines().next())
+        .unwrap_or("no message");
+    // rusi names its own flag, which chennai has no option to leave out.
+    let line = line.trim_end_matches(", or run without --offline");
+    let mut reason: String = crate::agent::markdown::visible(line).chars().take(300).collect();
+    if said.contains("offline") {
+        reason.push_str(if line.contains("cargo fetch") {
+            ". Then scan again"
+        } else {
+            ". Run `cargo fetch` where the network is allowed, then scan again"
+        });
+    }
+    reason
 }
 
 pub fn rusi_report_path(source_dir: &Path) -> PathBuf {
@@ -30,31 +69,21 @@ pub fn rusi_dataflow_path(source_dir: &Path) -> PathBuf {
 
 /// Keep the settings for Cargo in a project from starting a program of the project. rusi starts Cargo in
 /// the project, where `.cargo/config.toml` can name a compiler or a wrapper for it, and
-/// `rust-toolchain.toml` a folder with another Cargo.
-fn without_project_programs(command: &mut Launch, project: &Path) {
+/// `rust-toolchain.toml` a folder with another Cargo. A program that knows the password of a registry is
+/// not started either, because Cargo asks no registry.
+fn without_project_programs(command: &mut Launch) {
     command.env("RUSTC", "rustc").env("RUSTC_WRAPPER", "").env("RUSTC_WORKSPACE_WRAPPER", "");
     if std::env::var_os("RUSTUP_TOOLCHAIN").is_none()
         && let Some(rustup) = programs::on_path("rustup")
-        && let Ok(shown) = Launch::new(Tool::Rustup, &rustup).args(["show", "active-toolchain"]).current_dir(std::env::temp_dir()).output()
+        && let Ok(shown) = Launch::new(Tool::Rustup, &rustup)
+            .args(["show", "active-toolchain"])
+            .env("RUSTUP_AUTO_INSTALL", "0")
+            .current_dir(std::env::temp_dir())
+            .output()
         && let Some(name) = String::from_utf8_lossy(&shown.stdout).split_whitespace().next()
     {
         command.env("RUSTUP_TOOLCHAIN", name);
     }
-    // A registry can have a program that knows its password. Offline, Cargo asks no registry.
-    if names_a_credential_program(project) {
-        command.env("CARGO_NET_OFFLINE", "true");
-    }
-}
-
-fn names_a_credential_program(project: &Path) -> bool {
-    let home = std::env::home_dir();
-    let project = project.canonicalize().unwrap_or_else(|_| project.to_path_buf());
-    let folders = project.ancestors().take_while(|dir| home.as_deref() != Some(dir));
-    folders.flat_map(|dir| ["config.toml", "config"].map(|name| dir.join(".cargo").join(name))).any(|file| {
-        // One file can include another one.
-        file.symlink_metadata().is_ok()
-            && std::fs::read_to_string(&file).map_or(true, |text| text.contains("credential") || text.contains("include"))
-    })
 }
 
 /// The lock file that Cargo writes for a crate that has none, which is not left in the project.
@@ -139,14 +168,14 @@ pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Resu
     if out.symlink_metadata().is_ok() {
         std::fs::remove_file(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     }
-    let mut command = Launch::new(if build { Tool::RusiBuild } else { Tool::Rusi }, &find_rusi()?);
+    let mut command = offline(if build { Tool::RusiBuild } else { Tool::Rusi }, &find_rusi()?);
     command.reads(source_dir).writes(out_dir);
     command.unfinished(&out);
     let _target = build.then(|| BuildFolder::of(source_dir));
     if build {
         command.writes(source_dir.join("target"));
     } else {
-        without_project_programs(&mut command, source_dir);
+        without_project_programs(&mut command);
     }
     let _lock = writes_lock_file(&mut command, source_dir);
     let result = command
@@ -162,9 +191,7 @@ pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Resu
         return Ok(());
     }
     let _ = std::fs::remove_file(&out);
-    let lines: Vec<&str> = said.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    let error = lines.iter().find(|l| l.starts_with("error")).or(lines.first()).unwrap_or(&"no message");
-    Err(crate::agent::markdown::visible(error).chars().take(300).collect())
+    Err(reason(&said))
 }
 
 /// Run rusi against `source_dir`, writing the report and graph sidecars into `out_dir`.
@@ -178,12 +205,12 @@ pub fn run_rusi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let cg_path = out_dir.join(RUSI_CALLGRAPH_FILENAME);
     let df_path = out_dir.join(RUSI_DATAFLOW_FILENAME);
 
-    let mut command = Launch::new(Tool::Rusi, &rusi_bin);
+    let mut command = offline(Tool::Rusi, &rusi_bin);
     command.reads(source_dir).writes(out_dir);
     command.unfinished(&out_path).unfinished(&cg_path).unfinished(&df_path);
-    without_project_programs(&mut command, source_dir);
+    without_project_programs(&mut command);
     let _lock = writes_lock_file(&mut command, source_dir);
-    let status = command
+    let result = command
         .args([
             "analyze",
             "--dir",
@@ -206,12 +233,15 @@ pub fn run_rusi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
             "graphml",
         ])
         .stdout(std::process::Stdio::null())
-        .stderr(crate::shared::messages())
-        .status()
+        .stderr(Errors::Piped)
+        .output()
         .map_err(|e| format!("failed to execute rusi: {e}"))?;
 
-    if !status.success() {
-        return Err(format!("rusi exited with {status}"));
+    if !crate::shared::screen_in_use() {
+        let _ = std::io::stderr().write_all(&result.stderr);
+    }
+    if !result.status.success() {
+        return Err(format!("rusi exited with {}: {}", result.status, reason(&String::from_utf8_lossy(&result.stderr))));
     }
 
     if out_path.is_file() {
@@ -263,13 +293,21 @@ mod tests {
     }
 
     #[test]
-    fn a_credential_program_is_noticed() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".cargo")).unwrap();
-        let config = dir.path().join(".cargo/config.toml");
-        std::fs::write(&config, "[net]\nretry = 1\n").unwrap();
-        assert!(!names_a_credential_program(dir.path()));
-        std::fs::write(&config, "[registries.x]\ncredential-provider = [\"./own.sh\"]\n").unwrap();
-        assert!(names_a_credential_program(&dir.path().join("crates")) || names_a_credential_program(dir.path()));
+    fn every_run_keeps_cargo_offline_so_that_no_credential_program_of_the_project_is_asked() {
+        let mut command = Launch::new(Tool::Rusi, Path::new("/none/rusi"));
+        keep_cargo_offline(&mut command);
+        let set: Vec<_> = command.parts().0.get_envs().collect();
+        assert!(set.contains(&("CARGO_NET_OFFLINE".as_ref(), Some("true".as_ref()))), "{set:?}");
+    }
+
+    #[test]
+    fn a_missing_crate_is_named_with_what_to_do() {
+        let said = "offline mode: the crate 'x' is needed but is not in the cargo home or a vendor directory, \
+                    and rusi does not download it. Run `cargo fetch` where the network is allowed, or run without --offline";
+        let reason = reason(said);
+        assert!(reason.contains("the crate 'x'") && reason.contains("cargo fetch") && !reason.contains("--offline"), "{reason}");
+        let old = super::reason("error: no matching package named `x` found\n  As a reminder, you're using offline mode");
+        assert!(old.contains("`x`") && old.contains("cargo fetch"), "{old}");
+        assert_eq!(super::reason(""), "no message");
     }
 }

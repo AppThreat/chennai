@@ -153,7 +153,7 @@ pub fn find_atom() -> Result<PathBuf, String> {
     }
 
     Err(
-        "atom CLI not found. Install it with: npm install -g @appthreat/atom@^4.0.12 @appthreat/atom-parsetools"
+        "atom CLI not found. Install it with: npm install -g @appthreat/atom@^4.0.13 @appthreat/atom-parsetools"
             .to_string(),
     )
 }
@@ -169,7 +169,7 @@ pub fn find_npm() -> Option<PathBuf> {
 
 /// Automatically install the required npm packages globally.
 ///
-/// Runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.12
+/// Runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.13
 /// @appthreat/atom-parsetools`.
 pub fn auto_install_npm() -> Result<(), String> {
     let npm = find_npm().ok_or_else(|| "npm not found on PATH".to_string())?;
@@ -179,7 +179,7 @@ pub fn auto_install_npm() -> Result<(), String> {
             "-g",
             "--ignore-scripts",
             "@cdxgen/cdxgen",
-            "@appthreat/atom@^4.0.12",
+            "@appthreat/atom@^4.0.13",
             "@appthreat/atom-parsetools",
         ])
         .stdout(std::process::Stdio::inherit())

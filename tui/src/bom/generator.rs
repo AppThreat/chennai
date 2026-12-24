@@ -287,6 +287,10 @@ pub fn generate_bom(
         cmd.arg("--lifecycle").arg(lifecycle_val);
     }
 
+    // cdxgen starts go and cargo, which download nothing.
+    crate::golem::runner::keep_go_offline(&mut cmd);
+    crate::rusi::runner::keep_cargo_offline(&mut cmd);
+
     // The project is not trusted, so its package manager is not started. The cryptography pass
     // gives the crypto role something to check.
     cmd.args(["--no-install-deps", "--include-crypto"]);
@@ -330,7 +334,10 @@ fn has_slices(folder: &Path) -> bool {
 pub fn generate_ai_bom(source_dir: &Path, output: &Path) -> Result<(), String> {
     let output = &std::path::absolute(output).map_err(|e| e.to_string())?;
     let source_dir = std::path::absolute(source_dir).map_err(|e| e.to_string())?;
-    let status = Launch::new(Tool::Cdxgen, &find_cdxgen()?)
+    let mut cmd = Launch::new(Tool::Cdxgen, &find_cdxgen()?);
+    crate::golem::runner::keep_go_offline(&mut cmd);
+    crate::rusi::runner::keep_cargo_offline(&mut cmd);
+    let status = cmd
         .reads(&source_dir)
         .writes(output.parent().unwrap_or(Path::new("/")))
         .current_dir(output.parent().unwrap_or(Path::new("/")))

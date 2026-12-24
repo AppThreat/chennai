@@ -10,7 +10,7 @@ fail() {
 
 install() {
   npm install --global --no-fund --no-audit "@appthreat/chennai@$CHENNAI_VERSION" \
-    '@appthreat/atom@^4.0.12' @appthreat/atom-parsetools
+    '@appthreat/atom@^4.0.13' @appthreat/atom-parsetools
   bash "$GITHUB_ACTION_PATH/scripts/setup.sh" --no-blint
   echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 }
