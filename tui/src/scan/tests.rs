@@ -68,6 +68,7 @@ fn code_for(need: Need) -> (&'static str, Option<&'static str>) {
         Need::Document => ("call({ $where: 'a' + value })", Some("call(x => x == value)")),
         Need::LocationHeader => ("call('Location: ' + value)", Some("call('Location: /a.php?b=' + value)")),
         Need::Curl => ("call(c, CURLOPT_URL, value)", Some("call(c, CURLOPT_TIMEOUT, value)")),
+        Need::Bound => ("call(value)", Some("db.ExecuteSqlRaw(\"a = {0}\", value)")),
         Need::Statement => ("call(value)", Some("call(q, args...); q = '$%d'")),
         Need::FreeStart => ("call(value)", Some("call('https://example.com/a/' + value)")),
     }
@@ -1017,4 +1018,232 @@ fn a_source_file_that_cannot_be_read_makes_the_run_incomplete() {
     let texts = super::text::read(dir.path(), &dir.path().join("reports"));
     assert!(texts.incomplete);
     assert!(texts.notes.iter().any(|n| n.contains("could not be read") && n.contains("a.py")), "{:?}", texts.notes);
+}
+
+/// Whether the values of the first call named `call` on the line with `USE` are proven for `rule`.
+fn all_proven(rule: &str, file: &str, text: &str, call: &str) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(file), text).unwrap();
+    let line = text.lines().position(|l| l.contains("USE")).unwrap() as u32 + 1;
+    let mut sources = Sources::new(dir.path().to_str());
+    super::checks::proven(&mut sources, rule, file, line, call, None).is_some()
+}
+
+#[test]
+fn a_value_that_a_condition_checks_is_proven_only_where_the_check_holds() {
+    let python = |body: &str| {
+        let text = format!("PAGES = {{'a': '/a'}}\n\ndef view(request):\n    x = request.args['x']\n    y = request.args['y']\n{body}\n");
+        all_proven("open-redirect", "a.py", &text, "redirect")
+    };
+    for proven in [
+        "    if x not in ('/a', '/b'):\n        abort(400)\n    redirect(x)  # USE",
+        "    if x in PAGES:\n        redirect(x)  # USE",
+        "    if x == '/a' and y:\n        redirect(x)  # USE",
+        "    x = PAGES.get(x, '/a')\n    redirect(x)  # USE",
+        "    x = PAGES[x]\n    redirect(x)  # USE",
+        "    if y:\n        x = '/a'\n    elif x:\n        x = '/b'\n    else:\n        x = '/c'\n    redirect(x)  # USE",
+        "    x = int(x)\n    redirect('/n/' + str(uuid4()))  # USE",
+        "    x = url_for('home')\n    x += '?next=' + y\n    redirect(x)  # USE",
+    ] {
+        assert!(python(proven), "{proven}");
+    }
+    for open in [
+        // Another value is checked.
+        "    if y not in PAGES:\n        abort(400)\n    redirect(x)  # USE",
+        // The check comes too late.
+        "    redirect(x)  # USE\n    if x not in PAGES:\n        abort(400)",
+        // It only logs.
+        "    if x not in PAGES:\n        log(x)\n    redirect(x)  # USE",
+        // A list of what is forbidden.
+        "    if x in ('//evil', '/b'):\n        abort(400)\n    redirect(x)  # USE",
+        "    if x not in BLOCKED:\n        redirect(x)  # USE",
+        // Either side of `or` lets the value through.
+        "    if x in PAGES or y:\n        redirect(x)  # USE",
+        // The value changes after the check.
+        "    if x in PAGES:\n        x = y\n        redirect(x)  # USE",
+        // Only one branch gives a fixed value.
+        "    if y:\n        x = '/a'\n    redirect(x)  # USE",
+        "    for n in y:\n        redirect(x)  # USE\n        x = n",
+        "    x = PAGES.get(x, x)\n    redirect(x)  # USE",
+        "    x = '/' + y\n    redirect(x)  # USE",
+        "    if y:\n        pass\n    else:\n        x = '/a'\n    redirect(x)  # USE",
+        "    if y:\n        x = '/a'\n    elif x:\n        pass\n    else:\n        x = '/c'\n    redirect(x)  # USE",
+        "    parts = ['/a']\n    parts.append(y)\n    redirect(parts[0])  # USE",
+    ] {
+        assert!(!python(open), "{open}");
+    }
+}
+
+#[test]
+fn a_value_from_a_function_or_a_caller_is_proven_only_when_all_of_them_are() {
+    let run = |functions: &str| {
+        let text = format!("from flask import redirect, request, url_for\n\n{functions}\n");
+        all_proven("open-redirect", "a.py", &text, "redirect")
+    };
+    let safe = "def safe(t):\n    return urlparse(t).netloc == urlparse(request.host_url).netloc\n\n";
+    let target = "def target():\n    t = request.args['t']\n    if t and safe(t):\n        return t\n    return url_for('home')\n\n";
+    let view = "def view():\n    redirect(target())  # USE\n";
+    assert!(run(&format!("{safe}{target}{view}")));
+    // Read by its body and not by its name.
+    let logs = "def safe(t):\n    log(urlparse(t).netloc)\n    return True\n\n";
+    let denies = "def safe(t):\n    return urlparse(t).netloc != 'evil.example'\n\n";
+    let itself = "def safe(t):\n    other = urlparse(t)\n    return other.netloc == urlparse(t).netloc\n\n";
+    for check in [logs, denies, itself] {
+        assert!(!run(&format!("{check}{target}{view}")), "{check}");
+    }
+    let unchecked = target.replace("return url_for('home')", "return t");
+    assert!(!run(&format!("{safe}{unchecked}{view}")));
+    // Two functions of one name: which is meant is not known.
+    let twice = "class A:\n    def target(self):\n        return '/a'\n\n";
+    assert!(run(&format!("{safe}{target}{twice}{view}")), "a method is not what a plain call means");
+    assert!(!run(&format!("{safe}{target}{target}{view}")));
+
+    let ensure = "def ensure(v):\n    if v not in ('/a', '/b'):\n        raise ValueError(v)\n\n";
+    let checked = "def view():\n    t = request.args['t']\n    ensure(t)\n    redirect(t)  # USE\n";
+    assert!(run(&format!("{ensure}{checked}")));
+    for weak in [ensure.replace("raise ValueError(v)", "log(v)"), ensure.replace("raise ValueError(v)", "return")] {
+        assert!(!run(&format!("{weak}{checked}")), "{weak}");
+    }
+    assert!(!run(&format!("{ensure}{}", checked.replace("ensure(t)", "ensure(other)"))));
+
+    let forward = "def forward(to):\n    redirect(to)  # USE\n\n";
+    let one = "def one():\n    forward(url_for('home'))\n\n";
+    let two = "def two():\n    forward(request.args['t'])\n";
+    assert!(run(&format!("{forward}{one}")));
+    assert!(!run(&format!("{forward}{one}{two}")));
+    assert!(!run(forward), "no caller is visible");
+    assert!(!run(&format!("{forward}{one}register(forward)\n")), "anything may call it");
+    assert!(!run(&format!("@app.route('/f')\n{forward}{one}")));
+}
+
+#[test]
+fn a_number_of_each_part_is_a_check_and_a_pattern_only_of_all_of_the_value() {
+    let php = |body: &str| all_proven("command-injection", "a.php", &format!("<?php\nfunction f() {{\n    $a = $_GET['a'];\n{body}\n}}\n"), "system");
+    assert!(php("    if (is_numeric($a)) {\n        system('ping ' . $a); // USE\n    }"));
+    assert!(php("    if (!preg_match('/^[a-z0-9]+$/', $a)) {\n        return;\n    }\n    system(\"ping $a\"); // USE"));
+    assert!(!php("    if (is_numeric($a[0])) {\n        system('ping ' . $a); // USE\n    }"));
+    assert!(!php("    if (!preg_match('/^[a-z0-9]+/', $a)) {\n        return;\n    }\n    system('ping ' . $a); // USE"));
+    assert!(!php("    if (in_array($a, ['1', '2'])) {\n        system('ping ' . $a); // USE\n    }"));
+    assert!(!php("    if (!is_numeric($a)) {\n        error_log($a);\n    }\n    system('ping ' . $a); // USE"));
+    assert!(!php("    system('ping'); // USE"), "constants only: the value is elsewhere");
+}
+
+#[test]
+fn a_check_of_c_counts_when_it_covers_the_use() {
+    let bounded = |rule: &str, title: &str, body: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.c"), format!("void f(const char *s, size_t len, size_t n)\n{{\n{body}\n}}\n")).unwrap();
+        let line = body.lines().position(|l| l.contains("USE")).unwrap() as u32 + 3;
+        let mut sources = Sources::new(dir.path().to_str());
+        super::checks::bounded(&mut sources, "a.c", Some(line), rule, title).is_some()
+    };
+    let copy = |body: &str| bounded("MS-BOUND-002", "len: copy", body);
+    assert!(copy("    char *d = x_malloc(len + 1);\n    memcpy(d, s, len); /* USE */"));
+    assert!(!copy("    char *d = x_malloc(n + 1);\n    memcpy(d, s, len); /* USE */"));
+    assert!(!copy("    char *d = x_malloc(len + 1);\n    len = len + n;\n    memcpy(d, s, len); /* USE */"));
+    assert!(!copy("    char *d = x_malloc(len + 1);\n    d = other;\n    memcpy(d, s, len); /* USE */"));
+    assert!(!copy("    char *d = small;\n    if (n) {\n        d = x_malloc(len + 1);\n    }\n    memcpy(d, s, len); /* USE */"));
+    assert!(!copy("    char *d = x_malloc(len + 1);\n    memcpy(d + n, s, len); /* USE */"));
+    let sum = |body: &str| bounded("MS-INT-001", "len + n: sum", body);
+    assert!(sum("    if (len + n <= len)\n        return;\n    p = malloc(len + n); /* USE */"));
+    assert!(!sum("    if (len + n <= len)\n        log();\n    p = malloc(len + n); /* USE */"));
+    assert!(!sum("    p = malloc(len + n); /* USE */\n    if (len + n <= len)\n        return;"));
+    assert!(!sum("    if (len + 1 <= len)\n        return;\n    p = malloc(len + n); /* USE */"));
+    let cast = |body: &str| bounded("MS-INT-002", "(int)len: cast", body);
+    assert!(cast("    if (len > INT_MAX) return;\n    g((int)len); /* USE */"));
+    assert!(!cast("    if (n > INT_MAX) return;\n    g((int)len); /* USE */"));
+    assert!(!cast("    if (len > UINT_MAX) return;\n    g((int)len); /* USE */"));
+}
+
+#[test]
+fn what_only_looks_checked_is_not_proven() {
+    let mut failed = false;
+    let script = |body: &str| {
+        let text = format!("const PAGES = {{'a': '/a'}};\n\nfunction view(req, res) {{\n  let x = req.query.x;\n{body}\n}}\n");
+        all_proven("open-redirect", "a.js", &text, "redirect")
+    };
+    assert!(script("  if (x === '/a') {\n    res.redirect(x); // USE\n  }"));
+    assert!(script("  if (x === '/a')\n    res.redirect(x); // USE"));
+    assert!(script("  x = PAGES[x];\n  res.redirect(x); // USE"));
+    for open in [
+        // The indentation does not say what the brackets say.
+        "  if (req.query.y) {\n  x = '/a';\n  }\n  res.redirect(x); // USE",
+        "  if (req.query.y)\n  x = '/a';\n  res.redirect(x); // USE",
+        "  if (x === '/a')\n    log(x);\n    res.redirect(x); // USE",
+        "  if (x === '/a') {\n    log(x);\n  }\n    res.redirect(x); // USE",
+        // The table changes.
+        "  PAGES.b = req.query.y;\n  x = PAGES[x];\n  res.redirect(x); // USE",
+        "  Object.assign(PAGES, req.query);\n  x = PAGES[x];\n  res.redirect(x); // USE",
+        // A quote in a pattern starts no text.
+        "  x = '/a';\n  log(x.replace(/`/g, ''));\n  x = req.query.y;\n  log(x.replace(/`/g, ''));\n  res.redirect(x); // USE",
+        "  x = '/a'; log(/[/'\"]/);\n  if (/'/.test(req.query.z)) x = req.query.y;\n  res.redirect(x); // USE",
+    ] {
+        if script(open) { eprintln!("HOLE {open}"); failed = true; }
+    }
+    let php = |body: &str| all_proven("command-injection", "a.php", &format!("<?php\nfunction f() {{\n    $a = '1';\n{body}\n}}\n"), "system");
+    assert!(php("    system('ping ' . $a); // USE"));
+    for open in [
+        "    ?><p>Don't</p><?php $a = $_GET['a'];\n    system('ping ' . $a); // USE",
+        "    ?><a href=\"#\">x</a> # <?php $a = $_GET['a'];\n    system('ping ' . $a); // USE",
+        "    $t = <<<END\n/*\nEND;\n    $a = $_GET['a'];\n    $t = '*/';\n    system('ping ' . $a); // USE",
+    ] {
+        if php(open) { eprintln!("HOLE {open}"); failed = true; }
+    }
+    assert!(!failed);
+    let long = format!("  x = '/a'; log('{}'); x = req.query.y;\n  res.redirect(x); // USE", "a".repeat(2000));
+    assert!(!script(&long), "the end of a long line is not read");
+    let c = "void f(const char *s, size_t len, size_t n)\n{\n    char *d = small;\n    if (n) {\n    d = x_malloc(len + 1);\n    }\n    memcpy(d, s, len);\n}\n";
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.c"), c).unwrap();
+    let mut sources = Sources::new(dir.path().to_str());
+    assert!(super::checks::bounded(&mut sources, "a.c", Some(7), "MS-BOUND-002", "len: copy").is_none());
+}
+
+#[test]
+fn a_proof_of_an_argument_says_nothing_about_what_the_call_is_made_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "class A {\n    void f(String x) {\n        String y = \"/a\";\n        x.redirect(y); // USE\n    }\n}\n";
+    std::fs::write(dir.path().join("A.java"), text).unwrap();
+    let mut sources = Sources::new(dir.path().to_str());
+    let mut of = |argument| super::checks::proven(&mut sources, "open-redirect", "A.java", 4, "redirect", argument).is_some();
+    assert!(of(Some(1)));
+    assert!(!of(Some(0)));
+}
+
+#[test]
+fn broken_code_is_searched_for_checks_without_a_crash() {
+    const PIECES: [&str; 14] = ["(", ")", "{", "}", "\"", "'", "`", "é", "/", "/*", "<<<é", "?>", "\\é", "\n"];
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scan");
+    let rounds: usize = std::env::var("CHENNAI_CHECK_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(3);
+    std::thread::scope(|scope| {
+        for (file, name) in [
+            ("python/app/checks.py", "a.py"), ("node/src/checks.js", "a.js"), ("php/checks.php", "a.php"),
+            ("go/checks.go", "a.go"), ("java/src/main/java/shop/ReportStore.java", "a.java"), ("c/checks.c", "a.c"),
+        ] {
+            let text = std::fs::read_to_string(samples.join(file)).unwrap();
+            scope.spawn(move || {
+                let call = regex::Regex::new(r"(\w+)\s*\(").unwrap();
+                let mut seed = 0x9e37_79b9_u64;
+                for round in 0..rounds {
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                    let from = (seed >> 33) as usize % text.len();
+                    let at = (from..=text.len()).find(|i| text.is_char_boundary(*i)).unwrap();
+                    let mut broken = text.clone();
+                    broken.insert_str(at, PIECES[round % PIECES.len()]);
+                    let dir = tempfile::tempdir().unwrap();
+                    std::fs::write(dir.path().join(name), &broken).unwrap();
+                    let mut sources = Sources::new(dir.path().to_str());
+                    for (i, line) in broken.lines().enumerate() {
+                        let line_number = i as u32 + 1;
+                        for found in call.captures_iter(line) {
+                            for rule in ["open-redirect", "command-injection"] {
+                                super::checks::proven(&mut sources, rule, name, line_number, &found[1], None);
+                            }
+                        }
+                        super::checks::bounded(&mut sources, name, Some(line_number), "MS-BOUND-002", "len: copy");
+                    }
+                }
+            });
+        }
+    });
 }

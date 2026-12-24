@@ -271,6 +271,17 @@ fn clone(labels: &Labels, target: &Path) -> Result<(), String> {
     git(&["checkout", "--quiet", "FETCH_HEAD"])
 }
 
+/// Why a scan failed as a whole. Its report still lists what the text of the files shows, which would
+/// otherwise be counted as the result.
+fn not_assessed(report: &Value) -> Option<String> {
+    let failed = |s: &Value| s["status"] == "failed";
+    if !report["coverage"]["stages"].as_array().into_iter().flatten().any(failed) {
+        return None;
+    }
+    let mut notes = report["coverage"]["not_assessed"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    Some(notes.find(|n| n.contains("not analyzed:")).unwrap_or("the scan failed").to_string())
+}
+
 pub fn run(args: &RealArgs) -> Result<(), Box<dyn std::error::Error>> {
     let mut scores = Vec::new();
     let mut files: Vec<PathBuf> = std::fs::read_dir(&args.labels)?.flatten().map(|e| e.path()).collect();
@@ -299,6 +310,12 @@ pub fn run(args: &RealArgs) -> Result<(), Box<dyn std::error::Error>> {
             .output()?;
         let report: Value = serde_json::from_slice(&output.stdout)
             .map_err(|e| format!("chennai exited with {} for {name}: {e}", output.status))?;
+        if let Some(reason) = not_assessed(&report) {
+            return Err(format!("chennai assessed nothing in {name}: {reason}").into());
+        }
+        if report["coverage"]["complete"] == false {
+            eprintln!("The scan of {name} is not complete, so some of its code was not looked at.");
+        }
         scores.push(score(&name, &labels, &report));
     }
     let (reviews, labelled): (Vec<Score>, Vec<Score>) = scores.into_iter().partition(|s| s.reviewed.is_some());
@@ -331,7 +348,7 @@ pub fn run(args: &RealArgs) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Labels, review_table, score, table};
+    use super::{Labels, not_assessed, review_table, score, table};
     use serde_json::json;
     use std::path::Path;
 
@@ -358,6 +375,18 @@ mod tests {
         assert_eq!((s.found.len(), s.named.len(), s.silent.len()), (1, 1, 1), "{s:?}");
         assert_eq!((s.wrong.len(), s.others.len(), s.beyond), (1, 1, 1), "{s:?}");
         assert!(table(&[s]).ends_with("| All | 3 | 1 | 1 | 1 | 1 | 1 | 1 |\n"));
+    }
+
+    #[test]
+    fn a_failed_scan_is_not_a_result() {
+        let report = |status: &str| {
+            json!({"findings": [], "coverage": {
+                "stages": [{"name": "scan", "status": status}],
+                "not_assessed": ["2 line(s) are too long.", "The code was not analyzed: the engine was not found"],
+            }})
+        };
+        assert_eq!(not_assessed(&report("completed")), None);
+        assert!(not_assessed(&report("failed")).unwrap().contains("the engine was not found"));
     }
 
     #[test]

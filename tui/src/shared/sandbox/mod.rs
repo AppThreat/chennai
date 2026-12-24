@@ -4,13 +4,13 @@
 //! when it cannot be had, which is said once. With `require` the program does not run then.
 
 mod grants;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", windows)))]
 mod hostile;
 mod profiles;
 mod safer;
 #[cfg(test)]
 mod tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod toolchains;
 mod wrap;
 

@@ -4,7 +4,7 @@ use super::profiles::{Home, Needs, Profile, Starts};
 use crate::shared::programs::{self, RealPath};
 use crate::shared::run::Tool;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
@@ -91,6 +91,9 @@ impl Host {
         if folder.parent().is_none() || system.iter().any(|s| folder == Path::new(s)) {
             return true;
         }
+        if cfg!(windows) && self.windows_folders().iter().any(|p| p.starts_with(folder)) {
+            return true;
+        }
         let own = [&self.temp].into_iter().chain(&self.home);
         if own.into_iter().any(|p| p.starts_with(folder)) {
             return true;
@@ -101,6 +104,17 @@ impl Host {
         }
         let inside = [".cargo", ".config", ".local", ".local/share", ".cache", "go", "Library", ".docker", ".m2", ".gradle"];
         self.home.as_ref().is_some_and(|home| inside.iter().any(|i| folder == home.join(i)))
+    }
+
+    /// The folders of Windows that hold many programs or the settings of all of them.
+    fn windows_folders(&self) -> Vec<PathBuf> {
+        let names = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "APPDATA", "LOCALAPPDATA"];
+        let var = |name: &str| self.vars.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v);
+        let mut found: Vec<PathBuf> = names.iter().filter_map(|n| var(n)).map(|v| resolved(Path::new(v))).collect();
+        if let Some(local) = var("LOCALAPPDATA") {
+            found.push(resolved(&Path::new(local).join("Programs")));
+        }
+        found
     }
 
     /// What has to be read so that the program at `path` can run: its file, and the folder of its
@@ -117,8 +131,10 @@ impl Host {
             }
         }
         let Some(parent) = real.parent() else { return found };
+        // Git for Windows starts from `cmd`, and the programs of Python's packages from `Scripts`.
+        let below = |name: &OsStr| name == "bin" || cfg!(windows) && (name == "cmd" || name == "Scripts");
         let folder = match parent.file_name() {
-            Some(name) if name == "bin" => parent.parent(),
+            Some(name) if below(name) => parent.parent(),
             _ => Some(parent),
         };
         found.extend(folder.filter(|f| !self.is_broad(f)).map(Path::to_path_buf));
@@ -260,7 +276,9 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
     // What a toolchain brings, which may also be started.
     let mut programs: Vec<PathBuf> = host.program(request.program);
     for helper in profile.helpers {
-        if let Some(path) = host.find(helper) {
+        // Python is installed as `python` on Windows, where `python3` can be a placeholder of the Store.
+        let other = (cfg!(windows) && *helper == "python3").then_some("python");
+        for path in [Some(*helper), other].into_iter().flatten().filter_map(|name| host.find(name)) {
             programs.extend(host.program(&path));
         }
     }
@@ -294,6 +312,9 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
             }
             Needs::PythonPackages => {
                 reads.extend(["Library/Python", ".local/lib"].iter().filter_map(|d| home(d)));
+                if cfg!(windows) {
+                    reads.extend(home("AppData").map(|d| d.join("Roaming").join("Python")));
+                }
             }
             Needs::Go => {
                 let Some(go) = host.find("go") else { continue };
@@ -393,6 +414,9 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
     }
     grants.writes.insert(resolved(request.work));
     match profile.starts {
+        // Windows has no list of the programs that may start, and safer-exec refuses a run that asks for
+        // one. What is left is what the program can read.
+        Starts::Listed if cfg!(windows) => {}
         Starts::Listed => {
             grants.starts = Some(programs.iter().filter(|p| p.exists()).map(|p| resolved(p)).collect());
         }
@@ -413,7 +437,13 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
     grants.set.insert("TMP".into(), request.work.as_os_str().to_owned());
     grants.set.insert("TEMP".into(), request.work.as_os_str().to_owned());
     if profile.home == Home::Empty {
-        grants.set.insert("HOME".into(), request.work.join("home").into_os_string());
+        let empty = request.work.join("home");
+        // Programs of Windows look for the home folder under these names.
+        if cfg!(windows) {
+            grants.set.insert("USERPROFILE".into(), empty.clone().into_os_string());
+            grants.set.insert("APPDATA".into(), empty.join("AppData").join("Roaming").into_os_string());
+        }
+        grants.set.insert("HOME".into(), empty.into_os_string());
     }
     let asked = profile.env.iter().map(|name| name.to_string()).filter(|name| host.vars.contains_key(name));
     grants.pass.extend(asked.chain(request.env.iter().cloned()).filter(|name| !is_credential(name)));

@@ -23,7 +23,7 @@ LABEL maintainer="appthreat" \
 
 # CHENNAI_VERSION=latest pulls /releases/latest/download; set a tag (e.g. v0.3.0) to pin.
 ARG CHENNAI_VERSION=latest
-ARG CDXGEN_PLUGINS_BIN_VERSION=v4.6.0
+ARG CDXGEN_PLUGINS_BIN_VERSION=v4.7.2
 ARG DOSAI_VERSION=v5.1.0
 
 ENV CHENNAI_HOME=/opt/chennai \
@@ -45,7 +45,7 @@ RUN set -eux \
 #   atom-tools + appthreat-vulnerability-db via pip/uv.
 RUN set -eux \
     && npm install -g --ignore-scripts --omit=optional @cdxgen/cdxgen \
-    && npm install -g --ignore-scripts @appthreat/atom@^4.0.12 @appthreat/atom-parsetools \
+    && npm install -g --ignore-scripts @appthreat/atom@^4.0.13 @appthreat/atom-parsetools \
     && uv pip install --system --no-cache atom-tools "appthreat-vulnerability-db[all]" \
     && cdxgen --version && atom --help >/dev/null && atom-tools --version && vdb --help >/dev/null
 

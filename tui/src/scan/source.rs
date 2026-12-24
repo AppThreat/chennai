@@ -15,7 +15,7 @@ const MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// The most lines that one statement has.
 const MAX_STATEMENT: usize = 30;
 /// The most of a line that is looked at. Longer lines are generated.
-const MAX_LINE: usize = 2000;
+pub(super) const MAX_LINE: usize = 2000;
 /// The most lines between two steps in one file that are searched for a check.
 const MAX_REGION: usize = 200;
 /// How far before a call a shell may be named.
@@ -23,10 +23,12 @@ const MAX_BEFORE: usize = 25;
 
 /// The files of the project, read once.
 pub struct Sources<'a> {
-    root: Option<&'a str>,
+    pub(super) root: Option<&'a str>,
     files: HashMap<String, Rc<Vec<String>>>,
     /// The digests of whole files.
     digests: HashMap<String, String>,
+    /// The functions of the project, for [`super::checks`].
+    pub(super) project: super::checks::Project,
 }
 
 /// What the code says along one path.
@@ -60,7 +62,7 @@ const MAX_AFTER: usize = 10;
 
 impl<'a> Sources<'a> {
     pub fn new(root: Option<&'a str>) -> Self {
-        Sources { root, files: HashMap::new(), digests: HashMap::new() }
+        Sources { root, files: HashMap::new(), digests: HashMap::new(), project: Default::default() }
     }
 
     /// The statement on one line of a file, as one text. Empty when the file cannot be read.
@@ -114,7 +116,7 @@ impl<'a> Sources<'a> {
     }
 
     /// The lines of a file inside the source root. None when it cannot be read.
-    fn lines(&mut self, file: &str) -> Rc<Vec<String>> {
+    pub(super) fn lines(&mut self, file: &str) -> Rc<Vec<String>> {
         if let Some(lines) = self.files.get(file) {
             return lines.clone();
         }
@@ -545,6 +547,11 @@ fn matches(pattern: &'static LazyLock<Regex>, texts: &[&String]) -> bool {
 static SHELL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)["'](/[\w/]*/)?((ba|z|da|k|a)?sh|cmd(\.exe)?|powershell(\.exe)?|pwsh)["' ]"#).unwrap()
 });
+/// A call of Entity Framework whose text is fixed, has numbered placeholders and gets the values beside it.
+static BOUND: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b(FromSqlRaw|FromSql|SqlQueryRaw|ExecuteSqlRaw(Async)?|ExecuteSqlCommand(Async)?)\s*(<[^>]*>)?\(\s*@?"[^"]*\{\d+\}[^"]*"\s*,"#)
+        .unwrap()
+});
 /// A statement that starts a program and names it.
 static PROGRAM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(Command::new|exec\.Command|exec\.CommandContext\([^,"']+,\s*|Process\.Start|ProcessStartInfo|ProcessBuilder|\.exec)\(?["']"#).unwrap()
@@ -559,7 +566,8 @@ static UNESCAPED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\|\s*safe\b|autoescape\s+false|autoescape\s*=\s*False|Markup\(").unwrap());
 /// Text that starts with a host and a `/`, or with one `/`, and goes on with a value.
 static FIXED_START: LazyLock<Regex> = LazyLock::new(|| {
-    let start = r"https?://[\w.-]+(:\d+)?/|(?:redirect:)?/\w";
+    // `~/` starts a path of the application in ASP.NET.
+    let start = r"https?://[\w.-]+(:\d+)?/|(?:redirect:)?/\w|~/\w";
     Regex::new(&format!(r#"(^|[^+\s])\s*[fbru$@]{{0,2}}["'`]({start})[^"'`]*(["'`]\s*[+%.]|[{{%])"#)).unwrap()
 });
 
@@ -637,6 +645,8 @@ impl Around {
                 return None;
             }
             Need::Statement => "the statement gets its values separately, for placeholders that the program numbers",
+            Need::Bound if !BOUND.is_match(&self.statement) => return None,
+            Need::Bound => "the statement gets its values separately, for numbered placeholders in a fixed text",
             Need::Curl if !self.statement.contains("CURLOPT_URL") => "another option than the address is set",
             Need::Curl | Need::FreeStart if self.is_own_path(&written) => {
                 "the value is the path of the request, which names a host only where a route takes any path"

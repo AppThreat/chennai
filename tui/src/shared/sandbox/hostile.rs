@@ -1,10 +1,16 @@
 //! A hostile program in the place of each tool, started the way chennai starts that tool.
 //!
+//! `hostile_windows.rs` does the same on Windows.
+//!
 //! These tests need safer-exec, named by `SAFER_EXEC_CMD`, and `rustc`:
 //! `cargo test hostile -- --ignored --nocapture`.
 //!
 //! Each tool is run in a process of its own, with a home folder that holds planted secrets, so that
 //! the mode of the sandbox and the environment are those of one run of chennai.
+
+#[cfg(windows)]
+#[path = "hostile_windows.rs"]
+mod windows;
 
 use super::profiles::{Starts, profile};
 use super::{Mode, configure};
@@ -42,15 +48,19 @@ const TOOLS: &[(Tool, &str, Option<&str>)] = &[
     (Tool::Tests, "standin", None),
 ];
 
+fn program(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
 /// Start the tool as chennai does. What it answers does not matter.
 fn start(tool: Tool, root: &Path) {
     let project = root.join("project");
     let reports = project.join(".chen/chennai-reports");
-    let standin = root.join("tools/bin/standin");
+    let standin = root.join("tools/bin").join(program("standin"));
     let name = TOOLS.iter().find(|t| t.0 == tool).map(|t| t.1).unwrap_or_default();
     match tool {
         Tool::Engine => {
-            let engine = crate::engine::Engine::spawn(&root.join("tools/bin").join(name), None, &[&project]);
+            let engine = crate::engine::Engine::spawn(&root.join("tools/bin").join(program(name)), None, &[&project]);
             if let Ok(mut engine) = engine {
                 let _ = engine.request::<serde_json::Value>("ping", json!({}));
             }
@@ -80,7 +90,7 @@ fn start(tool: Tool, root: &Path) {
             let _ = crate::dosai::runner::run_dosai(&project, &reports);
         }
         Tool::Blint => {
-            let _ = crate::blint::runner::run_blint(&project.join("evil"), &reports, false);
+            let _ = crate::blint::runner::run_blint(&project.join(program("evil")), &reports, false);
         }
         Tool::Git => {
             let _ = crate::agent::shell::git_log(&project, &json!({}));
@@ -99,10 +109,11 @@ fn start(tool: Tool, root: &Path) {
             // As `chennai patch` does: the folder without links.
             let Ok(work) = folder.path().real_path() else { return };
             let copy = work.join("copy");
-            if std::fs::create_dir(&copy).is_ok() && std::fs::copy(&standin, copy.join("standin")).is_ok() {
+            if std::fs::create_dir(&copy).is_ok() && std::fs::copy(&standin, copy.join(program("standin"))).is_ok() {
                 let cancel = AtomicBool::new(false);
                 let limit = Duration::from_secs(90);
-                let _ = crate::agent::patch::run_tests(&work, "copy", "./standin", limit, &cancel);
+                let command = if cfg!(windows) { r".\standin.exe" } else { "./standin" };
+                let _ = crate::agent::patch::run_tests(&work, "copy", command, limit, &cancel);
             }
         }
         Tool::Npm | Tool::Container => {}
@@ -162,6 +173,7 @@ fn plant(root: &Path, path: &str, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+#[cfg(target_os = "macos")]
 struct Ground {
     root: tempfile::TempDir,
     other: tempfile::TempDir,
@@ -169,6 +181,7 @@ struct Ground {
     _socket: std::os::unix::net::UnixListener,
 }
 
+#[cfg(target_os = "macos")]
 fn ground(probe: &Path, name: &str) -> Ground {
     let home = std::env::home_dir().unwrap();
     let root = tempfile::Builder::new().prefix("chn-e-h-").tempdir_in(home).unwrap();
@@ -210,6 +223,7 @@ fn ground(probe: &Path, name: &str) -> Ground {
     Ground { root, other, listener, _socket: socket }
 }
 
+#[cfg(target_os = "macos")]
 fn try_tool(probe: &Path, name: &str, variable: Option<&str>, mode: Mode) -> Seen {
     let ground = ground(probe, name);
     let root = super::grants::resolved(ground.root.path());
@@ -311,9 +325,11 @@ fn try_tool(probe: &Path, name: &str, variable: Option<&str>, mode: Mode) -> See
 /// What is not held, inside the sandbox or outside of it: safer-exec does not end what a program left
 /// running when it ended by itself, and a program that makes a session of its own leaves the group by
 /// which chennai ends it. Both stay in the sandbox for as long as they run.
+#[cfg(target_os = "macos")]
 const NOT_HELD: &[&str] = &["leave a process (child)", "leave a process (session)"];
 
 /// What a profile lets a hostile program do on purpose.
+#[cfg(target_os = "macos")]
 fn meant(tool: Tool, what: &str) -> bool {
     let starts = profile(tool).starts;
     match what {
@@ -328,6 +344,7 @@ fn meant(tool: Tool, what: &str) -> bool {
     }
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "needs safer-exec"]
 fn every_profile_refuses_what_a_hostile_program_tries() {

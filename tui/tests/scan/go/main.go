@@ -88,6 +88,8 @@ func main() {
 	http.HandleFunc("/file", file)
 	http.HandleFunc("/file-checked", fileChecked)
 	http.HandleFunc("/fetch", fetch)
+	http.HandleFunc("/go-known", goKnown)
+	http.HandleFunc("/go-any", goAny)
 	http.HandleFunc("/hello", hello)
 	http.HandleFunc("/hello-text", helloText)
 	http.HandleFunc("/redirect", redirect)

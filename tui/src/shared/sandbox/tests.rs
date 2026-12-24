@@ -139,8 +139,11 @@ fn a_tool_reads_its_installation_and_the_project_and_writes_its_temp_folder() {
     }
     assert_eq!(grants.writes, [machine.at("work")].into());
     assert!(!grants.reads.contains(&machine.at("home")));
-    let starts = grants.starts.unwrap();
-    assert!(starts.contains(&program) && !starts.contains(&machine.at("project")));
+    #[cfg(unix)]
+    {
+        let starts = grants.starts.unwrap();
+        assert!(starts.contains(&program) && !starts.contains(&machine.at("project")));
+    }
 }
 
 #[test]
@@ -267,7 +270,8 @@ fn what_safer_exec_lacks_is_said_for_each_tool() {
     assert!(old.cannot_hold(profile(Tool::Golem)).is_none());
     assert!(old.notes().iter().any(|n| n.contains("does not list")));
     let new = SaferExec::of_help("/s".into(), "1.5.0", "--strict --stdin --no-default-tmp --denials-output-file=<f>");
-    assert!(ALL.iter().all(|p| new.cannot_hold(p).is_none()) && new.missing_for_all().is_none());
+    // On Windows the programs that resolve paths in Java are not held by any release.
+    assert!(ALL.iter().all(|p| cfg!(windows) && p.graal || new.cannot_hold(p).is_none()) && new.missing_for_all().is_none());
     assert_eq!(new.level, Level::Full);
 }
 
@@ -382,6 +386,48 @@ fn the_errors_of_a_wrapped_program_end_soon_after_it_does() {
 
 #[cfg(windows)]
 #[test]
-fn safer_exec_is_not_looked_for_on_windows() {
-    assert_eq!(super::safer::find(None).unwrap_err(), super::safer::NOT_ON_WINDOWS);
+fn on_windows_no_list_of_programs_is_asked_for_and_the_home_of_windows_is_empty() {
+    let machine = Machine::new();
+    let program = machine.program("tools/bin/kosi.exe", "x");
+    let grants = machine.grants(Tool::Kosi, &program, &[]).unwrap();
+    assert_eq!(grants.starts, None);
+    assert!(!grants.block_fork);
+    let empty = machine.at("work/home").into_os_string();
+    assert_eq!((&grants.set["HOME"], &grants.set["USERPROFILE"]), (&empty, &empty));
+}
+
+#[cfg(windows)]
+#[test]
+fn on_windows_the_programs_that_resolve_paths_in_java_are_not_held() {
+    let safer = SaferExec::of_help("safer-exec".into(), "1.4.5", "--strict --stdin --no-default-tmp");
+    for tool in [Tool::Atom, Tool::Cdxgen, Tool::Kosi] {
+        assert!(safer.cannot_hold(profile(tool)).is_some(), "{tool:?}");
+    }
+    for tool in [Tool::Engine, Tool::Golem, Tool::Rusi, Tool::Dosai] {
+        assert!(safer.cannot_hold(profile(tool)).is_none(), "{tool:?}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn the_folders_of_windows_are_too_broad_and_an_installation_in_them_is_not() {
+    let mut machine = Machine::new();
+    let files = machine.at("Program Files");
+    machine.host.vars.insert("ProgramFiles".into(), files.display().to_string());
+    let git = machine.program("Program Files/Git/cmd/git.exe", "x");
+    assert!(machine.host.is_broad(&files));
+    let found = machine.host.installation(&git);
+    assert!(found.contains(&machine.at("Program Files/Git")) && !found.contains(&files), "{found:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn the_launcher_that_npm_writes_is_not_given_to_cmd() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("node_modules/@cdxgen/safer-exec/src/cli.js");
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    std::fs::write(&script, "").unwrap();
+    let command = super::safer::start(&dir.path().join("safer-exec.cmd"), None);
+    assert!(command.get_program().to_string_lossy().to_ascii_lowercase().ends_with("node.exe"));
+    assert_eq!(command.get_args().next().map(std::path::PathBuf::from), Some(script));
 }

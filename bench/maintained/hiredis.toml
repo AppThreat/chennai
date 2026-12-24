@@ -23,25 +23,11 @@ verdict = "wrong"
 reason = "The index starts at -1 and is increased before it is used."
 
 [[reviewed]]
-cwe = "CWE-787"
-file = "hiredis.c"
-line = 154
-verdict = "wrong"
-reason = "The buffer is allocated with this length plus one."
-
-[[reviewed]]
 cwe = "CWE-476"
 file = "hiredis.c"
 line = 161
 verdict = "wrong"
 reason = "The reader calls the function with its own task, which is never NULL."
-
-[[reviewed]]
-cwe = "CWE-787"
-file = "hiredis.c"
-line = 248
-verdict = "wrong"
-reason = "The buffer is allocated with this length plus one."
 
 [[reviewed]]
 cwe = "CWE-401"
@@ -81,13 +67,6 @@ reason = "The whole block runs only when p is not NULL."
 [[reviewed]]
 cwe = "CWE-190"
 file = "sds.c"
-line = 97
-verdict = "wrong"
-reason = "The line above returns when the sum overflows."
-
-[[reviewed]]
-cwe = "CWE-190"
-file = "sds.c"
 line = 266
 verdict = "wrong"
 reason = "The length is that of a string that already exists in memory with its header."
@@ -112,13 +91,6 @@ file = "sds.c"
 line = 702
 verdict = "wrong"
 reason = "The length is that of a part of the string itself."
-
-[[reviewed]]
-cwe = "CWE-197"
-file = "sds.c"
-line = 746
-verdict = "wrong"
-reason = "The function returns above when the length is larger than SSIZE_MAX."
 
 [[reviewed]]
 cwe = "CWE-787"

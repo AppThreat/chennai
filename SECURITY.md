@@ -25,6 +25,9 @@ chennai does not run the build scripts, tests or package managers of a project u
 client run any code in the engine. Do not use these on a project that you do not trust, except
 `--reproduce`, which keeps its test in the container.
 
+chennai tells Go, Cargo and the analyzers to download nothing while they look at a project. That keeps an ordinary
+project from causing requests. It does not hold back a tool that a project has taken over; the sandbox does.
+
 ## A hostile project without the sandbox
 
 This is the default. The analyzers parse the project's files with your rights. A project that exploits a
@@ -43,8 +46,9 @@ outside its output, the project's `.chen`, its temp folder and the few caches th
 It can still read the project and whole package caches, write wrong results, fill the disk or use the
 processor, leave a process behind, and, for the tools that may, start other programs that it can read. The
 model provider still receives what the agent reads. Under `auto` a program runs without the sandbox when the
-sandbox cannot be had, which chennai says once; use `require` when that is not acceptable. Windows has no
-sandbox yet. The [limits](docs/sandbox.md#limits) are listed in full.
+sandbox cannot be had, which chennai says once; use `require` when that is not acceptable. On
+Windows the sandbox does not hold atom, cdxgen or kosi, and does not limit which readable programs a tool in it
+starts. The [limits](docs/sandbox.md#limits) are listed in full.
 
 ## Removing files
 

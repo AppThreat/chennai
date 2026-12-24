@@ -165,7 +165,9 @@ pub fn load_or_run_after(
         .into_iter()
         .map(|dir| dir.join(analyzer.report))
         .find(|report| report.is_file())
-        .is_some_and(|report| is_older(&report, written));
+        .is_some_and(|report| is_older(&report, written))
+        // A module that was missing may be there now.
+        || (analyzer.name == "golem" && golem::runner::lacks_modules(reports_dir));
     if !stale && let Some(existing) = analyzer.existing(source, reports_dir) {
         return existing;
     }

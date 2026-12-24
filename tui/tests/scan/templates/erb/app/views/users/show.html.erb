@@ -1,0 +1,6 @@
+<p><%== @bio %></p> <%# scan: cross-site-scripting %>
+<p><%= raw @bio %></p> <%# scan: cross-site-scripting %>
+<p><%= @bio.html_safe %></p> <%# scan: cross-site-scripting %>
+<p><%= @bio %></p>
+<p><%= raw sanitize(@bio) %></p>
+<p><%= raw @tagline %></p>

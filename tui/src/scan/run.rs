@@ -214,10 +214,14 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
         let all = &prepared.ctx;
         let mut analyzed = Some(Analyzed::default());
         let mut scanned = 0;
-        let texts = match prepared.path.is_dir() {
+        let mut texts = match prepared.path.is_dir() {
             true => super::text::read(&prepared.source, &prepared.reports_dir),
             false => Default::default(),
         };
+        if prepared.path.is_dir() {
+            super::android::read(&prepared.source, &prepared.reports_dir, &mut texts);
+            super::dotnet::read(&prepared.source, &prepared.reports_dir, &mut texts);
+        }
         if texts.incomplete {
             status = StageStatus::Truncated;
         }
@@ -274,8 +278,24 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
         let mut more = vec![super::facts::of_evidence(all)];
         more.push(super::facts::of_text(all, texts.facts));
         all.run.lock().unwrap().scan_notes.extend(texts.notes);
-        for more in more {
+        if prepared.path.is_dir() {
+            let change = all.run.lock().unwrap().change.clone();
+            let pages = super::templates::read(&prepared.source, &prepared.reports_dir, change.as_deref());
+            if pages.incomplete {
+                status = StageStatus::Truncated;
+            }
+            pages.findings.into_iter().for_each(|f| {
+                all.findings.lock().unwrap().add(f);
+            });
+            let mut run = all.run.lock().unwrap();
+            run.scan_notes.extend(pages.notes);
+            run.changed_paths.extend(pages.changed_paths);
+        }
+        for (mut more, from_text) in more.into_iter().zip([false, true]) {
             let mut findings = all.findings.lock().unwrap();
+            if from_text {
+                super::facts::leave_to_flows(&mut more, &findings.findings);
+            }
             more.findings.into_iter().for_each(|f| {
                 findings.add(f);
             });
@@ -421,7 +441,9 @@ fn open_part(
     // What was made while the sandbox refused something is not kept for the next scan, which would not
     // say that it is incomplete.
     let remember = || {
-        if crate::shared::sandbox::refusals().is_empty() {
+        // Nor is a report without a module, which the next scan makes again when the module is there.
+        let whole = part.analyzer.is_none_or(|a| a.name != "golem" || !crate::golem::runner::lacks_modules(reports_dir));
+        if whole && crate::shared::sandbox::refusals().is_empty() {
             files::remember(code.as_deref(), reports_dir, &results());
         }
     };

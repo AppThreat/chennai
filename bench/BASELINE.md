@@ -9,6 +9,38 @@ from different cases or models cannot be compared. To add one, run `chennai-benc
 | 2026-12-23 | `021638c` | GLM-5.3-Flash, effort low | audit | 3 pairs, 1 repetition | 30.0% | 100.0% (3 of 3) |
 | 2026-12-23 | the commit that adds `chennai scan` | none | scan | all 21, 1 repetition | 100.0% | 90.0% (9 of 10) |
 
+## 2026-12-24: templates, Android, .NET and checks in other functions
+
+`chennai-bench real` for the projects of the two entries below, with atom 4.0.13, chen 4.0.16, cdxgen-plugins-bin
+4.7.2 and cdxgen 13.12.0. "Before" are the rules of those entries. Projects whose numbers did not change are left out.
+
+| Project | Labels | Found before | Found | Repaired code reported before | Now | Without a label before | Now |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| dvcsharp-api | 6 | 2 | 6 | 0 | 0 | 4 | 4 |
+| DVWA | 103 | 47 | 47 | 2 | 0 | 24 | 24 |
+| InsecureShop | 10 | 2 | 10 | 0 | 0 | 0 | 9 |
+| NodeGoat | 33 | 10 | 29 | 0 | 0 | 4 | 11 |
+| pygoat | 49 | 37 | 41 | 0 | 0 | 33 | 33 |
+| WebGoat | 58 | 26 | 29 | 1 | 0 | 19 | 19 |
+| All twelve | 559 | 298 | 336 | 9 | 6 | 227 | 243 |
+
+| Maintained project | Findings before | Findings | Real | Intended | Wrong |
+|---|--:|--:|--:|--:|--:|
+| flask-admin | 5 | 0 | 0 | 0 | 0 |
+| healthchecks | 0 | 2 | 0 | 2 | 0 |
+| hiredis | 19 | 15 | 0 | 1 | 14 |
+| linkding | 7 | 6 | 0 | 1 | 5 |
+| All ten | 47 | 39 | 0 | 17 | 22 |
+
+The rules were written while looking at these projects, so the numbers say that known gaps were closed and not
+what to expect elsewhere. Of the 26 labels that the templates added, 8 are about stored data and have low
+confidence. On two projects that were not used for the labels the Android and .NET rules did worse: 6 of 14
+findings in SimplCommerce were right, and 7 of 8 in Feeder. The 14 calls that are now left out because of a
+check in another place were each compared with the code, and the check holds in all of them.
+
+Several of these scans say that they are not complete, for example because a file is too large or a template
+could not be connected with the code. What such a scan does not report is not known to be safe.
+
 ## 2026-12-24: ten maintained projects without a model
 
 `chennai-bench real --labels maintained` with atom 4.0.12, chen 4.0.15 and golem of cdxgen-plugins-bin 4.7.1. AI

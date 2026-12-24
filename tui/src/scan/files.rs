@@ -5,6 +5,7 @@ use super::is_test;
 use crate::agent::scope::{copied_folder, is_dependency};
 use crate::agent::markdown::{clip, visible};
 use crate::agent::seal;
+use crate::agent::shell::confine_path;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -12,6 +13,8 @@ use std::time::UNIX_EPOCH;
 
 /// Larger projects are analyzed every time, and their files are not compared.
 const MAX_ENTRIES: usize = 200_000;
+/// Larger files are not searched as text.
+const MAX_BYTES: u64 = 1024 * 1024;
 /// Directories with installed packages or data of tools.
 const SKIPPED: &[&str] = &["node_modules", "site-packages", "venv"];
 /// What the last scan analyzed, in the reports directory.
@@ -110,6 +113,30 @@ pub fn own_files(root: &Path, reports_dir: &Path) -> Option<Vec<String>> {
     let files = files(root, reports_dir)?;
     let root = root.to_str();
     Some(files.into_keys().filter(|f| is_own(root, f)).collect())
+}
+
+/// Why the text of a file was not read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unread {
+    /// It is too large.
+    Large,
+    /// It is no file, or a link that leaves the project or leads nowhere.
+    Elsewhere,
+    /// It cannot be opened.
+    Closed,
+}
+
+/// The text of a file below `root`.
+pub fn text(root: &Path, file: &str) -> Result<String, Unread> {
+    let path = confine_path(root, file).map_err(|_| Unread::Elsewhere)?;
+    let metadata = path.metadata().map_err(|_| Unread::Elsewhere)?;
+    if !metadata.is_file() {
+        return Err(Unread::Elsewhere);
+    }
+    if metadata.len() > MAX_BYTES {
+        return Err(Unread::Large);
+    }
+    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|_| Unread::Closed)
 }
 
 /// Whether an analyzer reads files with this ending.

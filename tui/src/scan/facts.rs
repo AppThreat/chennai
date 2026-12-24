@@ -4,6 +4,7 @@
 //! The analyzers record most of them. For the languages of atom, a [`CallRule`] names the calls and
 //! what their code has to say.
 
+use super::checks;
 use super::source::Sources;
 use super::{MAX_PLACES, is_test};
 use crate::agent::AgentCtx;
@@ -212,7 +213,7 @@ struct Collector<'a> {
     root: Option<&'a str>,
     sources: Sources<'a>,
     found: BTreeMap<(String, String, Option<u32>), Finding>,
-    left_out: BTreeMap<(String, &'static str), BTreeSet<String>>,
+    left_out: BTreeMap<(String, String), BTreeSet<String>>,
 }
 
 impl<'a> Collector<'a> {
@@ -252,6 +253,10 @@ impl<'a> Collector<'a> {
         let file = relative_file(self.root, &fact.file);
         let place = |line: Option<u32>| line.map_or(file.clone(), |l| format!("{file}:{l}"));
         let is_binary = analyzer.name == "blint";
+        let bounded = match is_binary {
+            false => checks::bounded(&mut self.sources, &file, fact.line, &fact.rule, &fact.title),
+            true => None,
+        };
         // The rules of chennai say how severe they are, and analyzers list much that hardly matters.
         let is_own = analyzer.name == OWN;
         let reason = if is_test(&file) {
@@ -271,6 +276,9 @@ impl<'a> Collector<'a> {
         } else {
             None
         };
+        let reason = reason
+            .map(String::from)
+            .or_else(|| bounded.map(|(why, at)| format!("{why} ({file}:{at})")));
         if let Some(reason) = reason {
             self.left_out.entry((fact.rule, reason)).or_default().insert(place(fact.line));
             return;
@@ -322,7 +330,7 @@ impl<'a> Collector<'a> {
         if let Entry::Occupied(known) = &known {
             if is_own && known.get().grounded_by != finding.grounded_by {
                 let reason = "another check of the same kind reports that line";
-                self.left_out.entry((fact.rule, reason)).or_default().insert(place(fact.line));
+                self.left_out.entry((fact.rule, reason.to_string())).or_default().insert(place(fact.line));
             }
             return;
         }
@@ -383,7 +391,7 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
                 for (rule, file, line) in excused {
                     if !is_test(&file) && !super::is_elsewhere(root, &file) {
                         let reason = "the statement also has something that the rule takes as harmless";
-                        all.left_out.entry((rule, reason)).or_default().insert(format!("{file}:{line}"));
+                        all.left_out.entry((rule, reason.to_string())).or_default().insert(format!("{file}:{line}"));
                     }
                 }
             }
@@ -433,6 +441,23 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
     result.findings.extend(more.findings);
     result.left_out.extend(more.left_out);
     result
+}
+
+/// Take out what the text of a file shows on a line that a data flow of the same kind ends at. The flow
+/// says more.
+pub fn leave_to_flows(facts: &mut Facts, findings: &[Finding]) {
+    let place = |f: &Finding| (f.cwe.as_deref().map(cwe_family).unwrap_or_default(), f.sink.file.clone(), f.sink.line);
+    let flows: BTreeSet<_> =
+        findings.iter().filter(|f| f.proof.kind == ProofKind::Dataflow && f.cwe.is_some()).map(place).collect();
+    let before = facts.findings.len();
+    facts.findings.retain(|f| !flows.contains(&place(f)));
+    let same = before - facts.findings.len();
+    if same > 0 {
+        facts.left_out.push(format!(
+            "{same} check(s) on the text of a file matched a line that a data flow is reported for, and only the \
+             flow is shown."
+        ));
+    }
 }
 
 /// The findings for places that the text of the files shows.

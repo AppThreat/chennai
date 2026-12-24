@@ -1,0 +1,5 @@
+h1!= title // scan: cross-site-scripting
+h2= title
+p Name: !{title} // scan: cross-site-scripting
+p Name: #{title}
+div!= footer

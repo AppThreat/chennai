@@ -1,28 +1,19 @@
 //! What the text of the project's files shows, where no analyzer looks: keys and passwords that are
-//! written into the code, committed private keys, and templates.
+//! written into the code, and committed private keys.
 
+use super::first_of;
+use super::files::Unread;
 use super::files;
 use super::source::without_comments;
-use crate::agent::shell::confine_path;
 use crate::shared::facts::Fact;
 use regex::Regex;
 use std::path::Path;
 use std::sync::LazyLock;
 
-/// Larger files are data or generated.
-const MAX_BYTES: u64 = 1024 * 1024;
 /// Longer lines are generated.
 const MAX_LINE: usize = 1000;
-/// The most places to name in one sentence.
-const MAX_PLACES: usize = 20;
 /// The endings of files with a private key.
 const KEYS: &[&str] = &["pem", "key", "p8"];
-/// The endings of templates that are not a language of an analyzer.
-const TEMPLATES: &[&str] = &[
-    "html", "htm", "ejs", "pug", "jade", "hbs", "handlebars", "mustache", "twig", "jinja", "jinja2", "j2",
-    "erb", "haml", "jsp", "jspx", "ftl", "vm", "cshtml", "razor", "tmpl", "gohtml",
-];
-
 /// A name whose value is a key, whatever it looks like.
 const KEY: &str = r"(?:secret_?key|jwt_?(?:secret|key|passw(?:or)?d)|pepper|(?:signing|sign|encryption|crypto|hmac|aes|session)_?(?:key|secret)|cookie_?secret|(?:client|token|app|refresh|access)_?secret|private_?key|secret)";
 /// A name whose value can also be a label or a word.
@@ -61,14 +52,6 @@ static NOT_SET: LazyLock<Regex> = LazyLock::new(|| {
 });
 static NO_SECRET: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)example|placeholder|x{4}|\*{3}|dummy|sample|redacted|<|\$\{|\{\{|%\(|%s|^(utf-?(8|16)|ascii|latin-?1)$").unwrap());
-/// How templates write a value as it is.
-static UNESCAPED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"\|\s*(?:safe|raw)\b|\{\{\{|<%-\s*[^\s i]|<%==|th:utext|\{!!|Html\.Raw\(|v-html=|autoescape\s+(?:false|off)|\.html_safe|<%=?\s*(?:raw\b|request\.)|\?no_esc",
-    )
-    .unwrap()
-});
-
 /// A setting that the text of a statement shows, for calls that the analyzer of the language does not list.
 struct Setting {
     rule: &'static str,
@@ -110,6 +93,60 @@ const SETTINGS: &[Setting] = &[
         rule: "certificate-check-off", cwe: "CWE-295", severity: "high", title: NO_CHECK, advice: CHECK,
         endings: &["kt", "java"],
         code: r"\bNoopHostnameVerifier\b.*[;)]|\bTrustAllStrategy\(|(?i:hostnameVerifier)\s*[({=].*(->|return)\s*true\b|\bhandler\??\.proceed\(\)",
+    },
+    Setting {
+        rule: "certificate-check-off", cwe: "CWE-295", severity: "high", title: NO_CHECK, advice: CHECK,
+        endings: &["cs"],
+        code: r"\b(Server(Certificate(Custom)?ValidationCallback)|RemoteCertificateValidationCallback)\b.*(=>\s*true\b|delegate\b.*return\s+true\b)|\bDangerousAcceptAnyServerCertificateValidator\b",
+    },
+    Setting {
+        rule: "unsafe-type-handling", cwe: "CWE-502", severity: "medium",
+        title: "The JSON can name the type of the object that is made from it",
+        advice: "Leave TypeNameHandling at None, or allow only a fixed list of types with a SerializationBinder.",
+        endings: &["cs"],
+        code: r"\bTypeNameHandling\s*=\s*(Newtonsoft\.Json\.)?TypeNameHandling\.(All|Auto|Objects|Arrays)\b",
+    },
+    Setting {
+        rule: "xml-dtd-allowed", cwe: "CWE-611", severity: "medium",
+        title: "An XML parser is set to read document type definitions",
+        advice: "Keep DtdProcessing at Prohibit and XmlResolver at null.",
+        endings: &["cs"],
+        code: r"\bDtdProcessing\s*=\s*DtdProcessing\.Parse\b|\bProhibitDtd\s*=\s*false\b|\bXmlResolver\s*=\s*new\s+XmlUrlResolver\b",
+    },
+    Setting {
+        rule: "sql-text-put-together", cwe: "CWE-89", severity: "medium",
+        title: "The text of a raw SQL statement may be put together from values",
+        advice: "Pass the values as parameters, or use FromSqlInterpolated or ExecuteSqlInterpolated.",
+        endings: &["cs"],
+        code: r#"\b(FromSqlRaw|SqlQueryRaw|ExecuteSqlRaw(Async)?)\s*(<[^>]*>)?\(\s*(\$@?"[^"]*\{[a-zA-Z_]|@?\$"[^"]*\{[a-zA-Z_]|"[^"]*"\s*\+\s*[a-z_])|\b(FromSql|ExecuteSqlCommand(Async)?)\s*(<[^>]*>)?\(\s*"[^"]*"\s*\+\s*[a-z_]"#,
+    },
+    Setting {
+        rule: "webview-file-access", cwe: "CWE-749", severity: "medium",
+        title: "Pages from files may read other files and sites in a WebView",
+        advice: "Leave the access from file addresses off, and serve the files of the app with WebViewAssetLoader.",
+        endings: &["kt", "java"],
+        code: r"\b(setAllowUniversalAccessFromFileURLs|setAllowFileAccessFromFileURLs)\s*\(\s*true\b|\ballow(UniversalAccess|FileAccess)FromFileURLs\s*=\s*true\b",
+    },
+    Setting {
+        rule: "world-accessible-file", cwe: "CWE-732", severity: "medium",
+        title: "Every app can read or write a file of this app",
+        advice: "Use MODE_PRIVATE, and share a file through a FileProvider.",
+        endings: &["kt", "java"],
+        code: r"\bMODE_WORLD_(READABLE|WRITEABLE)\b",
+    },
+    Setting {
+        rule: "foreign-code-loaded", cwe: "CWE-94", severity: "high",
+        title: "Code of another app is loaded without a check of who wrote it",
+        advice: "Do not load code of other apps. When it is needed, check the signature of the package first.",
+        endings: &["kt", "java"],
+        code: r"\bCONTEXT_INCLUDE_CODE\b.*\bCONTEXT_IGNORE_SECURITY\b|\bCONTEXT_IGNORE_SECURITY\b.*\bCONTEXT_INCLUDE_CODE\b",
+    },
+    Setting {
+        rule: "hardcoded-secret", cwe: "CWE-798", severity: "medium",
+        title: "A password may be written into the code",
+        advice: "Change the password, and keep what proves who someone is out of the code.",
+        endings: &["kt", "java"],
+        code: r#"(?i)\b\w*(creds|credentials|passwords)(\[\s*"[^"]+"\s*\]\s*=\s*|\.put\(\s*"[^"]+"\s*,\s*)"[^"\s]{4,}""#,
     },
     Setting {
         rule: "old-tls-version", cwe: "CWE-327", severity: "medium", title: OLD_TLS, advice: USE_TLS,
@@ -184,12 +221,6 @@ fn is_secret(value: &str, sure: bool) -> bool {
     }
 }
 
-fn first_of(places: &[String]) -> String {
-    let more = places.len().saturating_sub(MAX_PLACES);
-    let shown = places.iter().take(MAX_PLACES).cloned().collect::<Vec<_>>().join(", ");
-    if more > 0 { format!("{shown} and {more} more") } else { shown }
-}
-
 /// The line numbers in `text` with a key or a password, and whether the name is one of a key.
 pub fn secrets(text: &str, file: &str) -> Vec<(u32, bool)> {
     let is_property = extension(file) == "properties";
@@ -226,46 +257,40 @@ pub fn secrets(text: &str, file: &str) -> Vec<(u32, bool)> {
 /// Look through the files of the project.
 pub fn read(root: &Path, reports_dir: &Path) -> Texts {
     let mut texts = Texts::default();
-    let (mut templates, mut places, mut exchanges) = (0, Vec::new(), Vec::new());
+    let mut exchanges = Vec::new();
     let settings: Vec<(&Setting, Regex)> =
         SETTINGS.iter().filter_map(|s| Some((s, Regex::new(s.code).ok()?))).collect();
     let Some(files) = files::own_files(root, reports_dir) else {
         texts.incomplete = true;
         texts.notes.push(
-            "The project has too many files, so none was searched for keys, passwords, settings of TLS and templates.".into(),
+            "The project has too many files, so none was searched for keys, passwords and settings of TLS.".into(),
         );
         return texts;
     };
     let (mut large, mut long, mut unread) = (Vec::new(), Vec::new(), Vec::new());
     for file in files {
         let end = extension(&file).to_lowercase();
-        let (is_key, is_template) = (KEYS.contains(&end.as_str()), TEMPLATES.contains(&end.as_str()));
-        if !is_key && !is_template && end != "properties" && !files::is_source(&file) {
+        let is_key = KEYS.contains(&end.as_str());
+        if !is_key && end != "properties" && !files::is_source(&file) {
             continue;
         }
-        let Ok(path) = confine_path(root, &file) else { continue };
-        let Ok(metadata) = path.metadata() else { continue };
-        if metadata.is_file() && metadata.len() > MAX_BYTES {
-            large.push(file);
-            continue;
-        }
-        if !metadata.is_file() {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(path) else {
-            unread.push(file);
-            continue;
+        let text = match files::text(root, &file) {
+            Ok(text) => text,
+            Err(Unread::Elsewhere) => continue,
+            Err(Unread::Large) => {
+                large.push(file);
+                continue;
+            }
+            Err(Unread::Closed) => {
+                unread.push(file);
+                continue;
+            }
         };
-        let text = String::from_utf8_lossy(&bytes);
         if !is_key {
             let is_long = |(_, line): &(usize, &str)| line.len() > MAX_LINE;
             long.extend(text.lines().enumerate().filter(is_long).map(|(i, _)| format!("{file}:{}", i + 1)));
         }
-        if is_template {
-            templates += 1;
-            let lines = text.lines().enumerate().filter(|(_, l)| l.len() <= MAX_LINE && UNESCAPED.is_match(l));
-            places.extend(lines.map(|(i, _)| format!("{file}:{}", i + 1)));
-        } else if is_key {
+        if is_key {
             let begins = text.lines().position(|l| l.starts_with("-----BEGIN") && l.contains("PRIVATE KEY"));
             texts.facts.extend(begins.map(|i| Fact {
                 rule: "private-key-in-project".into(),
@@ -330,16 +355,6 @@ pub fn read(root: &Path, reports_dir: &Path) -> Texts {
             let (n, places) = (places.len(), first_of(places));
             texts.notes.push(format!("{n} {what} to be searched for keys, passwords and settings of TLS: {places}."));
         }
-    }
-    if templates > 0 {
-        let mut note = format!("{templates} template(s) of pages were not analyzed.");
-        if !places.is_empty() {
-            note.push_str(&format!(
-                " These lines write a value without escaping it, and nobody looked at where it comes from: {}.",
-                first_of(&places)
-            ));
-        }
-        texts.notes.push(note);
     }
     if !exchanges.is_empty() {
         texts.notes.push(format!(
@@ -442,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn private_keys_and_templates_are_read() {
+    fn private_keys_are_read() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         // In two parts, so that nobody takes this file for one with a key.
@@ -451,10 +466,8 @@ mod tests {
         std::fs::write(root.join("server.key"), &key).unwrap();
         std::fs::write(root.join("tests/server.key"), &key).unwrap();
         std::fs::write(root.join("public.pem"), "-----BEGIN PUBLIC KEY-----\n").unwrap();
-        std::fs::write(root.join("a.html"), "<p>{{ a }}</p>\n<p>{{ b | safe }}</p>\n<%- include('x') %>\n").unwrap();
         let texts = read(root, &root.join("reports"));
         assert_eq!(texts.facts.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["server.key"]);
-        assert_eq!(texts.notes.len(), 1);
-        assert!(texts.notes[0].starts_with("1 template(s)") && texts.notes[0].ends_with(": a.html:2."), "{:?}", texts.notes);
+        assert_eq!(texts.notes, Vec::<String>::new());
     }
 }
