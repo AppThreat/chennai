@@ -230,6 +230,16 @@ fn repository(host: &Host, folder: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// The settings of PHP below `etc`. Without them PHP on Debian and Fedora loads no extension, and its
+/// parser cannot read code. The settings of its web server can hold passwords and are left out.
+pub(super) fn php_settings(etc: &Path) -> Vec<PathBuf> {
+    let mut found = vec![etc.join("php.ini"), etc.join("php.d")];
+    for version in std::fs::read_dir(etc.join("php")).into_iter().flatten().flatten() {
+        found.extend(["cli", "mods-available"].map(|part| version.path().join(part)));
+    }
+    found
+}
+
 /// A settings file of Cargo that can be shown to a program: one that names no credential.
 fn holds_no_secret(file: &Path) -> bool {
     let secret = |text: &str| {
@@ -343,6 +353,17 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
                 }
                 if let Some(nuget) = home(".nuget/packages") {
                     grants.set.insert("NUGET_PACKAGES".into(), host.var_path("NUGET_PACKAGES").unwrap_or(nuget).into_os_string());
+                }
+            }
+            Needs::Php => {
+                if host.find("php").is_some() {
+                    reads.extend(php_settings(Path::new("/etc")));
+                    for name in ["PHPRC", "PHP_INI_SCAN_DIR"] {
+                        reads.extend(host.var_path(name).filter(|p| !host.is_broad(&resolved(p))));
+                        if host.vars.contains_key(name) {
+                            grants.pass.insert(name.into());
+                        }
+                    }
                 }
             }
             Needs::GitSettings => {
