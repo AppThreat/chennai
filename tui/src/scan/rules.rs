@@ -34,6 +34,8 @@ pub enum Need {
     LocationHeader,
     /// The values are not passed to the statement beside a text with numbered placeholders.
     Statement,
+    /// The value is not passed to the statement beside a fixed text with numbered placeholders.
+    Bound,
     /// The option that is set is the address of a request.
     Curl,
     /// The analyzer cannot tell the value that is dangerous from one that is not.
@@ -258,7 +260,7 @@ pub const RULES: &[Rule] = &[
             sink("golem", "data").calls(&["database/sql", "jmoiron/sqlx", "jackc/pgx", "gorm.io/gorm"])
                 .need(Need::Statement),
             sink("kosi", "sql-query"),
-            sink("dosai", "sql"),
+            sink("dosai", "sql").need(Need::Bound),
         ],
         checks: checks!["escape_string(", "escapeSql(", "quote_ident(", "escapeId("],
         settings: &[],

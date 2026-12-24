@@ -68,6 +68,7 @@ fn code_for(need: Need) -> (&'static str, Option<&'static str>) {
         Need::Document => ("call({ $where: 'a' + value })", Some("call(x => x == value)")),
         Need::LocationHeader => ("call('Location: ' + value)", Some("call('Location: /a.php?b=' + value)")),
         Need::Curl => ("call(c, CURLOPT_URL, value)", Some("call(c, CURLOPT_TIMEOUT, value)")),
+        Need::Bound => ("call(value)", Some("db.ExecuteSqlRaw(\"a = {0}\", value)")),
         Need::Statement => ("call(value)", Some("call(q, args...); q = '$%d'")),
         Need::FreeStart => ("call(value)", Some("call('https://example.com/a/' + value)")),
     }
