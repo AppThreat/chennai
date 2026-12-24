@@ -463,3 +463,58 @@ fn the_words_of_the_views_work_in_the_repl() {
     }
     assert_eq!(app.output.as_ref().unwrap().title, "Packages in use");
 }
+
+#[test]
+fn what_a_key_did_is_said_on_the_screen_at_every_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = with_findings();
+    let found = found_again(dir.path().to_str().unwrap()).findings;
+    app.open_findings(dir.path(), found);
+    for (width, height) in [(80, 24), (120, 40), (200, 60)] {
+        press(&mut app, KeyCode::Char('a'));
+        assert!(screen(&mut app, width, height).contains("accepted: "), "{}", app.status);
+        press(&mut app, KeyCode::Char('u'));
+        assert!(screen(&mut app, width, height).contains("undone, open again"), "{}", app.status);
+        press(&mut app, KeyCode::Char('x'));
+        assert!(screen(&mut app, width, height).contains("Why is it dismissed?"));
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('o'));
+        assert!(screen(&mut app, width, height).contains("not in the project folder"), "{}", app.status);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(screen(&mut app, width, height).contains("press q again to quit"));
+        press(&mut app, KeyCode::Esc);
+        assert!(!app.should_quit);
+        press(&mut app, KeyCode::Char('?'));
+        let mut help = String::new();
+        for _ in 0..12 {
+            help.push_str(&screen(&mut app, width, height));
+            press(&mut app, KeyCode::PageDown);
+        }
+        for line in ["Search the findings by words", "Group the findings by", "Open the place in $VISUAL"] {
+            assert!(help.contains(line), "{width}: no {line:?}");
+        }
+        press(&mut app, KeyCode::Esc);
+    }
+}
+
+#[test]
+fn ctrl_c_stops_what_runs_before_it_asks_to_quit() {
+    let mut app = with_findings();
+    app.agent_active = true;
+    press_ctrl(&mut app, 'c');
+    assert_eq!((app.status.as_str(), app.quit_asked, app.should_quit), ("agent cancelled", false, false));
+    // The agent has stopped.
+    app.agent_active = false;
+    press_ctrl(&mut app, 'c');
+    assert_eq!(app.status, "press Ctrl+C again to quit");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_editor_that_fails_is_reported() {
+    use crate::findings::editor::EditorCommand;
+    let run = |program: &str| EditorCommand { program: program.into(), args: Vec::new(), in_terminal: true }.run();
+    assert_eq!(run("/usr/bin/true"), Ok(()));
+    assert!(run("/usr/bin/false").unwrap_err().contains("the editor ended with"));
+    assert!(run("/nonexistent").unwrap_err().contains("did not start"));
+}

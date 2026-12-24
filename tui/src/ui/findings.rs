@@ -21,8 +21,6 @@ use ratatui::widgets::{Block, Paragraph};
 
 /// From this width on, the list is beside the path and the code.
 const WIDE: u16 = 100;
-/// The narrowest list that still names the kind of weakness on each line.
-const WITH_CWE: usize = 56;
 
 pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let focused = app.focus == Panel::Output;
@@ -262,10 +260,6 @@ fn finding_line(finding: &Finding, grouping: Grouping, theme: &Theme, width: usi
         Grouping::Cwe => String::new(),
         _ => format!("  {}", line_of(finding.sink.line)),
     };
-    let cwe = match (&finding.cwe, grouping) {
-        (Some(cwe), grouping) if grouping != Grouping::Cwe && width >= WITH_CWE => format!("  {}", one_line(cwe)),
-        _ => String::new(),
-    };
     let sources = match 1 + finding.other_sources.len() {
         n if n > 1 && !set_aside(finding) && has_path(finding) => format!("  {n} sources"),
         _ => String::new(),
@@ -276,7 +270,16 @@ fn finding_line(finding: &Finding, grouping: Grouping, theme: &Theme, width: usi
         None if !finding.asserted => "  uncertain".into(),
         None => String::new(),
     };
-    let used: usize = [&severity, &line, &cwe, &sources, &state].iter().map(|s| s.chars().count()).sum();
+    let mut used: usize = [&severity, &line, &sources, &state].iter().map(|s| s.chars().count()).sum();
+    // The kind of weakness gives way to the title where both do not fit.
+    let mut cwe = match (&finding.cwe, grouping) {
+        (Some(cwe), grouping) if grouping != Grouping::Cwe => format!("  {}", one_line(cwe)),
+        _ => String::new(),
+    };
+    if used + cwe.chars().count() + what.chars().count() > width {
+        cwe.clear();
+    }
+    used += cwe.chars().count();
     let room = width.saturating_sub(used).max(12);
     let what = if grouping == Grouping::Cwe { end_of(what, room) } else { truncate(&what, room) };
     Line::from(vec![
