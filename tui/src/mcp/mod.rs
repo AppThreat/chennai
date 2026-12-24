@@ -134,9 +134,37 @@ impl Server {
             self.project = Some(project);
             return Ok(text);
         }
+        // It works without an open project, and a saved BOM has no say in it.
+        if name == "session" {
+            return session(&self.options, self.project.as_ref(), input);
+        }
         let project = self.project.as_ref().ok_or("no project is open; call open_project first")?;
         tools::run(project, name, input)
     }
+}
+
+/// What chennai keeps for a project and what a removal would remove. Nothing is removed here:
+/// this calls no more than the listing and the planning.
+fn session(options: &Options, open: Option<&Project>, input: &Value) -> Result<String, String> {
+    use crate::session::{archive, plan, plan::Action};
+    let path = match (input["path"].as_str(), open) {
+        (Some(path), _) => PathBuf::from(path),
+        (None, Some(open)) => open.ctx.source_root.as_ref().map_or_else(|| open.path.clone(), PathBuf::from),
+        (None, None) => return Err("give a path, or call open_project first".into()),
+    };
+    let project = project::allowed(options, &plan::project_of(&path)?)?;
+    let action = match input["action"].as_str().unwrap_or_default() {
+        action @ ("list" | "show") => {
+            let listing = plan::list(&project, archive::directory().as_deref())?;
+            return Ok(listing.json(action == "show").to_string());
+        }
+        "preview_clear" => Action::Clear,
+        "preview_archive" => Action::Archive,
+        _ => Action::Delete { decisions: false },
+    };
+    let mut preview = plan::plan(&project, action)?.json();
+    preview["note"] = "Nothing was removed. A person removes with `chennai session` in a terminal.".into();
+    Ok(preview.to_string())
 }
 
 fn initialize(params: &Value) -> Value {

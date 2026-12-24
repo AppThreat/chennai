@@ -26,6 +26,21 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str], rea
     })
 }
 
+/// The tool that shows what a removal would do. It has no way to remove.
+fn session_tool() -> Value {
+    tool(
+        "session",
+        "What chennai keeps in the .chen folder of a project (list, show), and what `chennai session` \
+         clear, archive or delete would remove and keep (preview_*). This tool removes nothing.",
+        json!({
+            "action": {"type": "string", "enum": ["list", "show", "preview_clear", "preview_archive", "preview_delete"]},
+            "path": {"type": "string", "description": "The project (default: the open one)"},
+        }),
+        &["action"],
+        true,
+    )
+}
+
 pub fn definitions(eval: bool) -> Vec<Value> {
     let string = |text: &str| json!({"type": "string", "description": text});
     let number = |text: &str| json!({"type": "integer", "description": text});
@@ -55,6 +70,7 @@ pub fn definitions(eval: bool) -> Vec<Value> {
         report_finding["proof_expr"] = string("With an atom: a data-flow expression, instead of sink_call");
     }
     let mut tools = vec![
+        session_tool(),
         tool(
             "open_project",
             "Open a project, an .atom file, a binary with a blint report, or a saved BOM, and close \

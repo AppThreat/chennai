@@ -14,6 +14,12 @@ const NOTICE: &str = "> **Draft. A person must review and send this.** Chennai, 
 analysis tool, wrote it. Nothing was sent. Check every statement, decide the affected versions, \
 and remove what should not be disclosed before you use it.\n\n";
 
+/// Whether `name` is the name of a draft that [`render`] gives.
+pub fn is_draft_name(name: &str) -> bool {
+    let id = name.strip_prefix("advisory-F-").and_then(|n| n.strip_suffix(".md"));
+    id.is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// A file name and its draft for each confirmed finding that the view shows.
 pub fn render(
     report: &Report,

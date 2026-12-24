@@ -152,6 +152,11 @@ fn remove_beside(path: &Path) {
     }
 }
 
+/// Whether a file belongs to the user that runs chennai. Windows has no owner to compare.
+pub fn is_mine(metadata: &std::fs::Metadata) -> bool {
+    sys::is_mine(metadata)
+}
+
 /// A real folder, not a link, of this user.
 fn own_folder(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_dir() && sys::is_mine(&m))
@@ -163,7 +168,6 @@ fn own_folder(path: &Path) -> bool {
 
 /// The folder of a run that is over and did not remove it.
 #[derive(Debug)]
-#[allow(dead_code)] // Read by the commands that list what is left.
 pub struct Leftover {
     pub path: PathBuf,
     pub project: Option<PathBuf>,
@@ -733,6 +737,7 @@ pub fn end_all() {
     for beside in held(&BESIDES).iter() {
         remove_beside(beside);
     }
+    crate::session::finish_all();
     let Some(run) = run else { return };
     // Containers that could not be removed are tried again by the next run.
     if !containers(&run) {

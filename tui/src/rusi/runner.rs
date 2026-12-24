@@ -58,8 +58,8 @@ fn names_a_credential_program(project: &Path) -> bool {
 }
 
 /// What the compiler shows about unsafe code, and what the syntax alone shows.
-const COMPILED_MEMORY: &str = "rusi-memory-safety-compiled.json";
-const SYNTAX_MEMORY: &str = "rusi-memory-safety.json";
+pub const COMPILED_MEMORY: &str = "rusi-memory-safety-compiled.json";
+pub const SYNTAX_MEMORY: &str = "rusi-memory-safety.json";
 
 /// The findings of `rusi memory-safety` in `dir`, those from the compiler first.
 pub fn memory_findings(dir: &Path) -> Vec<crate::shared::facts::Fact> {

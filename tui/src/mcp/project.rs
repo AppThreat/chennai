@@ -19,6 +19,8 @@ pub struct Project {
     pub path: PathBuf,
     /// Whether the person who started the server lets it run analyzers.
     pub analysis: bool,
+    /// Held while the server may write into the project.
+    _recording: Option<crate::session::Recording>,
 }
 
 impl Project {
@@ -39,6 +41,7 @@ impl Project {
             check_links(options, dir)?;
         }
 
+        let recording = (options.analysis && !is_bom).then(|| crate::session::Recording::start(&source, &reports_dir));
         let mut notes = Vec::new();
         let (mut engine, mut backend) = (None, None);
         if !is_bom {
@@ -65,7 +68,7 @@ impl Project {
         };
         let root = (!is_bom || text("source").is_some()).then(|| source.to_string_lossy().into_owned());
         let ctx = AgentCtx::without_model(engine, backend, root, reports_dir, run);
-        let project = Project { ctx, path, analysis: options.analysis };
+        let project = Project { ctx, path, analysis: options.analysis, _recording: recording };
         let text = project.describe(&notes);
         Ok((project, text))
     }
@@ -91,7 +94,7 @@ impl Project {
 }
 
 /// `path` without symlinks, when it is below an allowed directory.
-fn allowed(options: &Options, path: &Path) -> Result<PathBuf, String> {
+pub(super) fn allowed(options: &Options, path: &Path) -> Result<PathBuf, String> {
     let real = path.real_path().map_err(|e| format!("{}: {e}", path.display()))?;
     if options.allowed.iter().any(|dir| real.starts_with(dir)) {
         return Ok(real);
@@ -155,8 +158,15 @@ fn open_atom(
         Some(atom) => atom,
         None if options.analysis && path.is_dir() => {
             let language = crate::bom::atom_gen::detect_language(source).unwrap_or("all");
-            match crate::bom::generate_atom(source, &crate::bom::atom_output_path(source), language) {
-                Ok(atom) => atom,
+            let output = crate::bom::atom_output_path(source);
+            let fresh = output.symlink_metadata().is_err();
+            match crate::bom::generate_atom(source, &output, language) {
+                Ok(atom) => {
+                    if fresh {
+                        crate::session::made(source, &[atom.clone(), crate::bom::atom_gen::left_out_path(&atom)]);
+                    }
+                    atom
+                }
                 Err(e) => {
                     notes.push(format!("Not analyzed: {e}"));
                     return Ok(None);

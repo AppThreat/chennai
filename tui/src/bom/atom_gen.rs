@@ -221,6 +221,7 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
     let parser = (language == "php" && std::env::var_os("PHP_PARSER_BIN").is_none())
         .then(|| php_parser(&std::env::var_os("PATH").unwrap_or_default(), source_dir))
         .flatten();
+    let cache = cache_dir(source_dir, language);
     // The number of files that atom dropped, and of all that it left out.
     let run = |mut command: Launch, output: &Path| -> Result<(usize, usize), String> {
         let report = left_out_path(output);
@@ -243,6 +244,9 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
         if language == "scala" {
             // atom would start sbt, which runs code of the project.
             command.arg("--no-build-tools");
+        }
+        if let Some(cache) = &cache {
+            command.arg("--cache-dir").arg(cache);
         }
         command.args(["--with-data-deps", "--language", language, "--parse-report"]).arg(&report);
         command.unfinished(output).unfinished(&report);
@@ -294,6 +298,21 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
     std::thread::sleep(std::time::Duration::from_millis(500));
 
     Ok(output_path.to_path_buf())
+}
+
+/// The folder for atom's cache, for the frontends that write it where `--cache-dir` says. The
+/// JavaScript, TypeScript and Ruby frontends write to `.chen` whatever it says.
+fn cache_dir(source_dir: &Path, language: &str) -> Option<PathBuf> {
+    if !matches!(language, "py" | "python" | "php" | "c" | "cpp") {
+        return None;
+    }
+    let source_dir = std::path::absolute(source_dir).ok()?;
+    crate::session::layout::ignore(&source_dir);
+    let chen = source_dir.join(crate::session::layout::CHEN);
+    let cache = chen.join("cache");
+    // atom uses the folder only when its parent is there, and nothing is to be written through a link.
+    let linked = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink());
+    (chen.is_dir() && !linked(&chen) && !linked(&cache)).then_some(cache)
 }
 
 /// Run a program, pass its messages on, and return the line that names what went wrong.

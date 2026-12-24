@@ -235,3 +235,23 @@ fn an_atom_answers_the_same_tools() {
     call(&mut server, "callsites", json!({"name": hostile}));
     assert!(!Path::new("/tmp/chennai-mcp-test").exists());
 }
+
+#[test]
+fn the_session_tool_previews_and_never_removes() {
+    let (dir, outside) = (go_project(), go_project());
+    let atom = dir.path().join(".chen/chennai-reports/app.atom");
+    fs::create_dir_all(atom.parent().unwrap()).unwrap();
+    fs::write(&atom, "atom").unwrap();
+    let mut server = server(&[dir.path()]);
+    for action in ["list", "show", "preview_clear", "preview_archive", "preview_delete"] {
+        let text = ok(&mut server, "session", json!({"action": action, "path": dir.path()}));
+        assert!(!action.starts_with("preview") || text.contains("Nothing was removed"), "{text}");
+    }
+    assert!(atom.exists() && !dir.path().join(".chen/session.lock").exists());
+    let text = refused(&mut server, "session", json!({"action": "list", "path": outside.path()}));
+    assert!(text.contains("--allow-dir"), "{text}");
+    for action in ["clear", "delete"] {
+        refused(&mut server, "session", json!({"action": action, "path": dir.path()}));
+    }
+    refused(&mut server, "session", json!({"action": "list"}));
+}

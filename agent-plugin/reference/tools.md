@@ -17,6 +17,7 @@ The plugin starts `chennai mcp`, which needs no API key. It may open projects be
 | `report_finding` | Checks a claimed weakness and records it in the session |
 | `get_findings`, `review_finding` | The recorded claims, and the verdict of a second look |
 | `get_report` | The report as Markdown, JSON, SARIF or VDR text |
+| `session` | What chennai keeps in `.chen` for a project and what a removal would remove. It removes nothing. |
 
 Findings live in the session. Opening another project closes the first and forgets them, so call `get_report` before that.
 

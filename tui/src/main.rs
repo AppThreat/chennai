@@ -17,6 +17,7 @@ mod model;
 mod repl;
 mod rusi;
 mod scan;
+mod session;
 mod shared;
 mod ui;
 mod views;
@@ -43,7 +44,7 @@ use crossterm::{
 };
 use ratatui::backend::CrosstermBackend;
 use serde_json::json;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -514,6 +515,15 @@ enum CliCommand {
         #[arg(long)]
         engine: Option<String>,
     },
+    /// Show and remove what chennai has written for a project.
+    ///
+    /// Atoms, caches, reports, audit state and decisions lie in the `.chen` folder of the project.
+    /// Files of the project itself, `.chennai/` and `.chen/agents/` are never removed, and a file
+    /// that chennai does not know is kept and named.
+    Session {
+        #[command(subcommand)]
+        action: SessionCommand,
+    },
     /// Say what a scan of a project needs and which of it is missing here.
     ///
     /// Looks at the languages of the project, the analyzers, the programs that they start and the build
@@ -566,6 +576,63 @@ enum CliCommand {
         #[arg(long, value_enum)]
         fail_on: Option<FailOn>,
     },
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum SessionCommand {
+    /// What the project holds, by folder, with size, age and owner.
+    List {
+        /// The project (default: the current directory).
+        path: Option<PathBuf>,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Every file that chennai keeps for the project, with its class.
+    Show {
+        /// The project (default: the current directory).
+        path: Option<PathBuf>,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove atoms, slices, caches, tool logs and leftovers of ended runs.
+    Clear {
+        #[command(flatten)]
+        options: RemovalOptions,
+        /// Remove the copies of the engine's Java jars and the leftovers of all runs instead.
+        #[arg(long, conflicts_with = "path")]
+        all_projects: bool,
+    },
+    /// Pack reports, audit state, decisions and notes into one file outside the project, then
+    /// remove them and what `clear` removes. Decisions and notes stay.
+    Archive {
+        #[command(flatten)]
+        options: RemovalOptions,
+    },
+    /// Remove everything that chennai made for the project, except decisions and notes.
+    Delete {
+        #[command(flatten)]
+        options: RemovalOptions,
+        /// Remove decisions about findings and remembered facts as well.
+        #[arg(long)]
+        with_decisions: bool,
+    },
+}
+
+#[derive(clap::Args, Debug)]
+struct RemovalOptions {
+    /// The project (default: the current directory).
+    path: Option<PathBuf>,
+    /// Say what would be removed and kept, and change nothing.
+    #[arg(long)]
+    dry_run: bool,
+    /// Do not ask. `delete` needs this without a terminal.
+    #[arg(long)]
+    yes: bool,
+    /// Print the result as JSON.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(clap::Subcommand, Debug)]
@@ -719,6 +786,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     configure_reports(path, args.min_severity, &args.export);
 
     let source_dir = source_root.as_ref().map(PathBuf::from).unwrap_or_else(|| path.to_path_buf());
+    let written_to = args.reports_dir.clone().unwrap_or_else(|| default_reports_dir(&source_dir));
+    let _recording = session::Recording::start(&source_dir, &written_to);
     if let Some(language) = analysis::language_without_atom(path, &source_dir) {
         // Without an atom the document names the source directory.
         configure_reports(&source_dir, args.min_severity, &args.export);
@@ -1059,8 +1128,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     std::thread::sleep(std::time::Duration::from_millis(500));
                 }
+                let fresh = apath.symlink_metadata().is_err();
                 match bom::generate_atom(&sdir, &apath, &lang) {
                     Ok(_) => {
+                        if fresh {
+                            note_atom(&sdir, &apath);
+                        }
                         let mut tasks = progress.lock().unwrap();
                         if let Some(t) = tasks.iter_mut().find(|t| t.name == "atom") {
                             t.status = BgStatus::Done;
@@ -2109,6 +2182,11 @@ fn try_complete_non_atom_startup(app: &mut App, source_root: &Option<String>, re
     app.init_phase = InitPhase::Ready;
 }
 
+/// Note an atom that chennai made in the project folder, so that `session` can remove it.
+fn note_atom(project: &Path, atom: &Path) {
+    session::made(project, &[atom.to_path_buf(), bom::atom_gen::left_out_path(atom)]);
+}
+
 /// Resolve an atom file from the user-supplied path.  If the path is a directory that does not
 /// contain any `.atom` file, interactively offer to generate one (SBOM + atom CLI).
 ///
@@ -2249,9 +2327,13 @@ fn resolve_or_generate_atom(
     for lifecycle in bom::LIFECYCLES {
         eprint!("Generating SBOM ({lifecycle})... ");
         let _ = std::io::stderr().flush();
+        let fresh = source_dir.join(bom::generator::bom_filename(language.as_deref(), lifecycle)).symlink_metadata().is_err();
         match bom::generate_bom(&source_dir, &source_dir, lifecycle, language.as_deref()) {
-            Ok(_path) => {
+            Ok(path) => {
                 eprintln!("done.");
+                if fresh {
+                    session::made(&source_dir, &[path]);
+                }
                 bom_generated = true;
                 break;
             }
@@ -2267,7 +2349,11 @@ fn resolve_or_generate_atom(
     // ----- step 2: atom -----------------------------------------------------
     let atom_path = bom::atom_output_path(&source_dir);
     eprintln!("Building atom with data-dependencies...");
+    let fresh = atom_path.symlink_metadata().is_err();
     let generated_atom = bom::generate_atom(&source_dir, &atom_path, language_for_atom)?;
+    if fresh {
+        note_atom(&source_dir, &atom_path);
+    }
     eprintln!("Atom generated: {}", generated_atom.display());
 
     // Verify the file is valid by reading a few bytes.
@@ -2511,6 +2597,9 @@ fn run_audit_subcommand(
     }
     // An analysis from before the change describes other code.
     let written = change.as_ref().and_then(|c| c.written);
+    let recorded = source.map_or_else(|| path.to_path_buf(), PathBuf::from);
+    let written_to = reports_dir.map_or_else(|| default_reports_dir(&recorded), Path::to_path_buf);
+    let _recording = session::Recording::start(&recorded, &written_to);
     let AuditTarget { engine, backend, source_root, system_prompt, reports_dir } =
         if path.extension().is_some_and(|e| e == "json") && evidence::is_bom(path) {
             open_saved_bom(path, source, reports_dir)?
@@ -2637,6 +2726,7 @@ fn write_patches(
     let reports_dir = reports_dir.map_or_else(|| default_reports_dir(&path), Path::to_path_buf);
     let report = report.map_or_else(|| reports_dir.join("report.json"), Path::to_path_buf);
     let (report, _) = Report::read(&report)?;
+    let _recording = session::Recording::start(&path, &reports_dir);
     let finding = agent::patch::find(&report.findings, id)?;
     if !config.enabled {
         return Err("AI agent is not enabled. Set ANTHROPIC_API_KEY or OPENAI_API_KEY to enable.".into());
@@ -2721,6 +2811,7 @@ fn init_threat_model(
     };
     let path = path.real_path().unwrap_or(path);
     let source_dir = source.map_or_else(|| path.clone(), PathBuf::from);
+    let _recording = session::Recording::start(&source_dir, &default_reports_dir(&source_dir));
     let root = project_root(&source_dir).to_path_buf();
     if let Some(found) = agent::threat_model::existing(&root) {
         return Err(format!("{} exists and is not overwritten", found.display()).into());
@@ -3003,6 +3094,10 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", mcp::analyze(&path, engine.clone())?);
             Ok(())
         }
+        CliCommand::Session { action } => {
+            run_session(action).unwrap_or_else(|e| exit_unreadable(&e));
+            Ok(())
+        }
         CliCommand::Doctor { path, engine, json } => {
             let path = path.as_deref().unwrap_or(Path::new("."));
             let report = scan::doctor::examine(path, engine.as_deref()).unwrap_or_else(|e| exit_unreadable(&e));
@@ -3054,6 +3149,70 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             init_threat_model(path.as_deref(), source.as_deref(), engine.as_deref())
         }
     }
+}
+
+/// `chennai session`. Leaves with status 1 when something that was to be removed is still there.
+fn run_session(action: &SessionCommand) -> Result<(), String> {
+    use session::plan::{self, Action};
+    let archives = session::archive::directory();
+    let project = |path: &Option<PathBuf>| path.clone().unwrap_or_else(|| PathBuf::from("."));
+    let pretty = |value: serde_json::Value| serde_json::to_string_pretty(&value).map_err(|e| e.to_string());
+    let (options, action, all) = match action {
+        SessionCommand::List { path, json } | SessionCommand::Show { path, json } => {
+            let listing = plan::list(&project(path), archives.as_deref())?;
+            let files = matches!(action, SessionCommand::Show { .. });
+            match (json, files) {
+                (true, _) => println!("{}", pretty(listing.json(files))?),
+                (false, true) => print!("{}", listing.show()),
+                (false, false) => print!("{}", listing.words()),
+            }
+            return Ok(());
+        }
+        SessionCommand::Clear { options, all_projects } => (options, Action::Clear, *all_projects),
+        SessionCommand::Archive { options } => (options, Action::Archive, false),
+        SessionCommand::Delete { options, with_decisions } => {
+            (options, Action::Delete { decisions: *with_decisions }, false)
+        }
+    };
+    let plan = match all {
+        true => plan::plan_all(plan::engine_cache().as_deref()),
+        false => plan::plan(&project(&options.path), action)?,
+    };
+    if options.dry_run {
+        match options.json {
+            true => println!("{}", pretty(plan.json())?),
+            false => println!("{}Nothing was changed.", plan.words()),
+        }
+        return Ok(());
+    }
+    if matches!(action, Action::Delete { .. }) && !options.yes {
+        if options.json || !io::stdin().is_terminal() {
+            return Err("delete needs --yes when it cannot ask".into());
+        }
+        print!("{}Delete these files? [y/N] ", plan.words());
+        io::stdout().flush().map_err(|e| e.to_string())?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
+        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            println!("Nothing was removed.");
+            return Ok(());
+        }
+    } else if !options.json {
+        print!("{}", plan.words());
+    }
+    let done = match all {
+        true => plan::apply_all(&plan),
+        false => plan::apply(&plan, archives.as_deref())?,
+    };
+    match options.json {
+        true => println!("{}", pretty(serde_json::json!({"plan": plan.json(), "done": done.json()}))?),
+        false => print!("{}", done.words()),
+    }
+    if !done.failed.is_empty() {
+        session::finish_all();
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 /// Leave with status 2 when a report cannot be read, apart from the 1 of `--fail-on`.
@@ -3159,6 +3318,7 @@ fn build_dump_prompt(
     engine_cmd: Option<&str>,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let source_dir = source_root.map(PathBuf::from).unwrap_or_else(|| path.to_path_buf());
+    let _recording = session::Recording::start(&source_dir, &default_reports_dir(&source_dir));
     if let Some(language) = analysis::language_without_atom(path, &source_dir) {
         let backend = analysis::load_or_run(&language, &source_dir, &default_reports_dir(&source_dir))?;
         let source_root = project_root(&source_dir).to_string_lossy();

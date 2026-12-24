@@ -142,6 +142,7 @@ impl Decisions {
         let path = Self::path(root);
         seal::refuse_links(&path)?;
         std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| format!("{}: {e}", path.display()))?;
+        crate::session::layout::ignore(root);
         seal::write(&path, &self.to_text()?)?;
         seal::read(&path).map(drop).ok_or_else(|| {
             "there is no key to seal the decisions with, so they will not be used: the home directory \
