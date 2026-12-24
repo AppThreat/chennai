@@ -1,0 +1,38 @@
+tui/src/scan/checks.rs
+  s_a473f3fa4e8177::t_2242bb94d48674 1-1584
+  s_a473f3fa4e8177::t_93d3980ce3f45c 1585-1587
+tui/src/scan/mod.rs
+  s_a473f3fa4e8177::t_d777121ce0385d 9,534-538
+tui/src/scan/source.rs
+  s_a473f3fa4e8177::t_5c4e55aff1863b 26,30-31,65,119
+tui/tests/scan/go/checks.go
+  s_a473f3fa4e8177::t_3fbcc203a9108f 1-32
+tui/tests/scan/go/main.go
+  s_a473f3fa4e8177::t_7ed1736aa21a26 91-92
+tui/tests/scan/java/src/main/java/shop/ReportStore.java
+  s_a473f3fa4e8177::t_d37f58b3f4d7f8 1-28
+tui/tests/scan/node/src/checks.js
+  s_a473f3fa4e8177::t_c2292a0033846b 1-28
+tui/tests/scan/php/checks.php
+  s_a473f3fa4e8177::t_04201c5a7fbfa7 1-52
+tui/tests/scan/python/app/checks.py
+  s_a473f3fa4e8177::t_a2894d7a83ce0c 1-72
+tui/tests/scan/python/app/targets.py
+  s_a473f3fa4e8177::t_6ec9b626f1db9d 1-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "90f1b74b48f7ad45ffb58eed2786f52b682f04c1",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
