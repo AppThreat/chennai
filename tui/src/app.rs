@@ -319,12 +319,10 @@ pub struct App {
     pub agent_viewport: usize,
     /// Whether to auto-scroll to the bottom as new content arrives.
     pub agent_auto_scroll: bool,
-    /// Accumulated text for the current assistant turn (streamed via TextDelta).
-    agent_current_text: String,
-    /// Accumulated thinking for the current assistant turn.
-    agent_current_thinking: String,
-    /// Pending tool call waiting for a result to arrive.
-    agent_pending_tool: Option<(String, String, serde_json::Value)>,
+    /// Whether the last entry of the transcript still grows with what arrives.
+    pub(crate) agent_streaming: bool,
+    /// The lines of the transcript that are made already.
+    pub(crate) agent_lines: crate::ui::agent::Lines,
     /// The agent's last recorded query text (for scrollback entry update).
     pub agent_query_text: String,
     /// Override prompt body loaded from a slash-command template, if any. It is
@@ -482,9 +480,8 @@ impl App {
             agent_total_lines: 0,
             agent_viewport: 0,
             agent_auto_scroll: true,
-            agent_current_text: String::new(),
-            agent_current_thinking: String::new(),
-            agent_pending_tool: None,
+            agent_streaming: false,
+            agent_lines: Default::default(),
             agent_query_text: String::new(),
             agent_slash_prompt: None,
             agent_slash_tools: None,

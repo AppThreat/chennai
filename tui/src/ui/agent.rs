@@ -1,7 +1,9 @@
 //! The answer of the agent, as it arrives and after it is done.
 
-use super::{markdown::*, panel_block, render_scrollbar, theme::Theme};
+use super::{code, markdown::*, panel_block, render_scrollbar, theme::Theme};
+use crate::agent::markdown::visible;
 use crate::app::{tool_label, AgentEntry, App};
+use crate::highlight;
 use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -66,12 +68,12 @@ pub(super) fn render_agent_transcript(frame: &mut Frame, app: &mut App, theme: &
         return;
     }
 
-    // Render every transcript entry to a flat list of lines, then take a
-    // line-level window. `agent_scroll` is the index of the top visible line,
-    // which gives smooth, uniform scrolling regardless of entry sizes.
-    let line_counts: Vec<usize> = app.agent_transcript.iter().map(entry_line_count).collect();
-    let all_lines: Vec<Line> = build_agent_lines(app, theme, &line_counts, content_area.width as usize);
-    let total_lines = all_lines.len();
+    // Make the lines that are not made yet, then take the window of lines that fits.
+    // `agent_scroll` is the index of the top visible line, which gives smooth, uniform scrolling
+    // regardless of entry sizes.
+    let width = content_area.width as usize;
+    update_lines(app, theme, width);
+    let total_lines: usize = app.agent_lines.entries.iter().map(|e| e.lines.len()).sum();
     let max_scroll = total_lines.saturating_sub(viewport);
 
     // Pin to the bottom while auto-scroll is engaged; otherwise clamp the user's
@@ -82,10 +84,20 @@ pub(super) fn render_agent_transcript(frame: &mut Frame, app: &mut App, theme: &
         app.agent_scroll.min(max_scroll)
     };
 
-    let end = (line_scroll + viewport).min(total_lines);
-    let visible: Vec<Line> = all_lines[line_scroll..end].to_vec();
+    let mut skip = line_scroll;
+    let mut visible: Vec<Line> = Vec::with_capacity(viewport);
+    for entry in &app.agent_lines.entries {
+        if visible.len() >= viewport {
+            break;
+        }
+        if skip >= entry.lines.len() {
+            skip -= entry.lines.len();
+            continue;
+        }
+        visible.extend(entry.lines[skip..].iter().take(viewport - visible.len()).cloned());
+        skip = 0;
+    }
     frame.render_widget(Paragraph::new(visible).wrap(Wrap { trim: false }), content_area);
-    drop(all_lines);
 
     // Record the extent so the scroll handlers can clamp on the next event.
     app.agent_total_lines = total_lines;
@@ -94,115 +106,207 @@ pub(super) fn render_agent_transcript(frame: &mut Frame, app: &mut App, theme: &
     render_scrollbar(frame, area, theme, total_lines, line_scroll, viewport);
 }
 
-/// Build the full list of rendered lines from the agent transcript.
-pub(super) fn build_agent_lines<'a>(app: &'a App, theme: &Theme, _line_counts: &[usize], width: usize) -> Vec<Line<'a>> {
+/// The lines of the transcript, kept from one frame to the next.
+#[derive(Default)]
+pub(crate) struct Lines {
+    /// What all entries were made for.
+    made_for: Option<(usize, bool, Theme)>,
+    entries: Vec<Entry>,
+    /// How often lines of an entry were made.
+    #[cfg(test)]
+    made: usize,
+}
+
+struct Entry {
+    stamp: Stamp,
+    lines: Vec<Line<'static>>,
+}
+
+/// What tells whether the lines of an entry are still right: where its text is, how long it is,
+/// and for a tool that runs, the frame of its spinner.
+type Stamp = (u8, usize, usize, usize);
+
+fn stamp_of(entry: &AgentEntry, spinner: usize) -> Stamp {
+    let text = |kind, t: &String| (kind, t.as_ptr() as usize, t.len(), 0);
+    match entry {
+        AgentEntry::UserQuery(t) => text(0, t),
+        AgentEntry::Text(t) => text(1, t),
+        AgentEntry::Thinking(t) => text(2, t),
+        AgentEntry::Error(t) => text(3, t),
+        AgentEntry::ToolCall { _id, result: None, .. } => (4, _id.as_ptr() as usize, _id.len(), 1 + spinner),
+        AgentEntry::ToolCall { _id, .. } => (4, _id.as_ptr() as usize, _id.len(), 0),
+        AgentEntry::Usage { .. } | AgentEntry::StopReason(_) => (5, 0, 0, 0),
+        AgentEntry::Done => (6, 0, 0, 0),
+    }
+}
+
+/// Make the lines of the entries that are new or have changed.
+fn update_lines(app: &mut App, theme: &Theme, width: usize) {
+    let made_for = (width, app.agent_thinking_expanded, theme.clone());
+    let cache = &mut app.agent_lines;
+    if cache.made_for.as_ref() != Some(&made_for) {
+        cache.entries.clear();
+        cache.made_for = Some(made_for);
+    }
+    cache.entries.truncate(app.agent_transcript.len());
+    let spinner = (app.agent_spinner / 2) % SPINNER_FRAMES.len();
+    for (i, entry) in app.agent_transcript.iter().enumerate() {
+        let stamp = stamp_of(entry, spinner);
+        if cache.entries.get(i).is_some_and(|e| e.stamp == stamp) {
+            continue;
+        }
+        let lines = entry_lines(entry, theme, width, app.agent_thinking_expanded, spinner);
+        #[cfg(test)]
+        {
+            cache.made += 1;
+        }
+        match cache.entries.get_mut(i) {
+            Some(kept) => *kept = Entry { stamp, lines },
+            None => cache.entries.push(Entry { stamp, lines }),
+        }
+    }
+}
+
+/// The lines of one entry, with the empty line after it.
+fn entry_lines(
+    entry: &AgentEntry,
+    theme: &Theme,
+    width: usize,
+    thinking_expanded: bool,
+    spinner: usize,
+) -> Vec<Line<'static>> {
     let mut lines: Vec<Line> = Vec::new();
-    for entry in &app.agent_transcript {
-        let start = lines.len();
-        match entry {
-            AgentEntry::UserQuery(text) => {
-                // The submitted prompt, rendered as a distinct user message at the
-                // top of the transcript with a chevron icon and accent styling.
-                let icon_w = 2usize;
-                for (i, raw) in text.split('\n').enumerate() {
-                    for (j, wrapped) in wrap_line(raw, width.saturating_sub(icon_w)).into_iter().enumerate() {
-                        let prefix = if i == 0 && j == 0 { "❯ " } else { "  " };
-                        lines.push(Line::from(vec![
-                            Span::styled(prefix, Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
-                            Span::styled(
-                                wrapped,
-                                Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
-                            ),
-                        ]));
-                    }
-                }
-            }
-            AgentEntry::Text(text) => {
-                let mut in_code = false;
-                let mut table_buf: Vec<&str> = Vec::new();
-                for line in text.split('\n') {
-                    if let Some(lang) = line.trim_start().strip_prefix("```") {
-                        flush_table_buf(&mut lines, &mut table_buf, theme);
-                        in_code = !in_code;
-                        let label = if in_code && !lang.trim().is_empty() {
-                            format!("``` {}", lang.trim())
-                        } else {
-                            "```".to_string()
-                        };
-                        lines.push(Line::from(Span::styled(label, Style::default().fg(theme.muted))));
-                    } else if in_code {
-                        for wrapped in wrap_line(line, width.saturating_sub(2)) {
-                            lines.push(Line::from(vec![
-                                Span::styled("│ ", Style::default().fg(theme.muted)),
-                                Span::styled(wrapped, Style::default().fg(theme.code)),
-                            ]));
-                        }
-                    } else if is_table_line(line) {
-                        table_buf.push(line);
-                    } else {
-                        flush_table_buf(&mut lines, &mut table_buf, theme);
-                        for wrapped in wrap_line(line, width) {
-                            lines.push(render_markdown_line(&wrapped, theme));
-                        }
-                    }
-                }
-                flush_table_buf(&mut lines, &mut table_buf, theme);
-            }
-            AgentEntry::Thinking(text) => {
-                if app.agent_thinking_expanded {
-                    for line in text.split('\n') {
-                        for wrapped in wrap_line(line, width.saturating_sub(2)) {
-                            lines.push(Line::from(vec![
-                                Span::styled("💭 ", Style::default().fg(theme.muted)),
-                                Span::styled(wrapped, Style::default().fg(theme.muted)),
-                            ]));
-                        }
-                    }
-                } else {
-                    let preview: String = text.chars().take(120).collect();
-                    let label = if text.len() > 120 { format!("{}…", preview) } else { preview };
+    match entry {
+        AgentEntry::UserQuery(text) => {
+            // The submitted prompt, rendered as a distinct user message at the
+            // top of the transcript with a chevron icon and accent styling.
+            let icon_w = 2usize;
+            for (i, raw) in visible(text).split('\n').enumerate() {
+                for (j, wrapped) in wrap_line(raw, width.saturating_sub(icon_w)).into_iter().enumerate() {
+                    let prefix = if i == 0 && j == 0 { "❯ " } else { "  " };
                     lines.push(Line::from(vec![
-                        Span::styled("💭 ", Style::default().fg(theme.muted)),
-                        Span::styled(label, Style::default().fg(theme.muted)),
+                        Span::styled(prefix, Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+                        Span::styled(wrapped, Style::default().fg(theme.fg).add_modifier(Modifier::BOLD)),
                     ]));
                 }
             }
-            AgentEntry::ToolCall { name, input, result, .. } => {
-                if result.is_none() {
-                    let spin = SPINNER_FRAMES[(app.agent_spinner / 2) % SPINNER_FRAMES.len()];
-                    let display = tool_label(name);
-                    let mut spans = vec![
-                        Span::styled(spin.to_string(), Style::default().fg(theme.accent)),
-                        Span::styled(" ", Style::default().fg(theme.fg)),
-                        Span::styled(display.to_string(), Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
-                    ];
-                    if display == *name {
-                        let input_str = serde_json::to_string(input).unwrap_or_default();
-                        let preview: String = input_str.chars().take(width.saturating_sub(8)).collect();
-                        spans.push(Span::styled(format!("({preview})"), Style::default().fg(theme.muted)));
+        }
+        AgentEntry::Text(text) => markdown_lines(&mut lines, &visible(text), theme, width),
+        AgentEntry::Thinking(text) => {
+            let muted = Style::default().fg(theme.muted);
+            let text = visible(text);
+            if thinking_expanded {
+                for line in text.split('\n') {
+                    for wrapped in wrap_line(line, width.saturating_sub(2)) {
+                        lines.push(Line::from(vec![Span::styled("∴ ", muted), Span::styled(wrapped, muted)]));
                     }
-                    lines.push(Line::from(spans));
                 }
-            }
-            AgentEntry::Error(msg) => {
-                for wrapped in wrap_line(msg, width) {
-                    lines.push(Line::from(Span::styled(
-                        format!("✗ {wrapped}"),
-                        Style::default().fg(theme.error),
-                    )));
+            } else {
+                let mut preview: String = text.chars().take(120).map(|c| if c == '\n' { ' ' } else { c }).collect();
+                if text.chars().count() > 120 {
+                    preview.push('…');
                 }
-            }
-            AgentEntry::Usage { .. } | AgentEntry::StopReason(_) => {}
-            AgentEntry::Done => {
-                lines.push(Line::from(Span::styled("  ✓ done", Style::default().fg(theme.num))));
+                lines.push(Line::from(vec![Span::styled("∴ ", muted), Span::styled(preview, muted)]));
             }
         }
-        // Add a blank separator after each rendered entry for vertical spacing.
-        if lines.len() > start {
-            lines.push(Line::from(""));
+        AgentEntry::ToolCall { name, input, result, .. } => {
+            if result.is_none() {
+                let display = visible(tool_label(name));
+                let mut spans = vec![
+                    Span::styled(SPINNER_FRAMES[spinner], Style::default().fg(theme.accent)),
+                    Span::styled(" ", Style::default().fg(theme.fg)),
+                    Span::styled(display.clone(), Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+                ];
+                if display == *name {
+                    let input_str = serde_json::to_string(input).unwrap_or_default();
+                    let preview: String = input_str.chars().take(width.saturating_sub(8)).collect();
+                    spans.push(Span::styled(format!("({})", visible(&preview)), Style::default().fg(theme.muted)));
+                }
+                lines.push(Line::from(spans));
+            }
+        }
+        AgentEntry::Error(msg) => {
+            for wrapped in wrap_line(&visible(msg), width) {
+                lines.push(Line::from(Span::styled(format!("✗ {wrapped}"), Style::default().fg(theme.error))));
+            }
+        }
+        AgentEntry::Usage { .. } | AgentEntry::StopReason(_) => {}
+        AgentEntry::Done => {
+            lines.push(Line::from(Span::styled("  ✓ done", Style::default().fg(theme.num))));
         }
     }
+    // Add a blank separator after each rendered entry for vertical spacing.
+    if !lines.is_empty() {
+        lines.push(Line::from(""));
+    }
     lines
+}
+
+/// The lines of a text of the model: Markdown, with its code highlighted.
+fn markdown_lines(lines: &mut Vec<Line<'static>>, text: &str, theme: &Theme, width: usize) {
+    let muted = Style::default().fg(theme.muted);
+    // The language and the lines of the code block that is open.
+    let mut block: Option<(String, Vec<&str>)> = None;
+    let mut table_buf: Vec<&str> = Vec::new();
+    for line in text.split('\n') {
+        if let Some(lang) = line.trim_start().strip_prefix("```") {
+            flush_table_buf(lines, &mut table_buf, theme);
+            let lang = lang.trim();
+            match block.take() {
+                Some((language, code)) => {
+                    code_lines(lines, &language, &code, theme, width);
+                    lines.push(Line::from(Span::styled("```", muted)));
+                }
+                None => {
+                    block = Some((lang.to_string(), Vec::new()));
+                    let label = if lang.is_empty() { "```".to_string() } else { format!("``` {lang}") };
+                    lines.push(Line::from(Span::styled(label, muted)));
+                }
+            }
+        } else if let Some((_, code)) = &mut block {
+            code.push(line);
+        } else if is_table_line(line) {
+            table_buf.push(line);
+        } else {
+            flush_table_buf(lines, &mut table_buf, theme);
+            for wrapped in wrap_line(line, width) {
+                lines.push(render_markdown_line(&wrapped, theme));
+            }
+        }
+    }
+    flush_table_buf(lines, &mut table_buf, theme);
+    // A block that is still being streamed.
+    if let Some((language, code)) = block {
+        code_lines(lines, &language, &code, theme, width);
+    }
+}
+
+/// The lines of a code block, wrapped, with the marks of its language.
+fn code_lines(lines: &mut Vec<Line<'static>>, language: &str, code: &[&str], theme: &Theme, width: usize) {
+    let extension = match language.to_ascii_lowercase().as_str() {
+        "python" => "py",
+        "javascript" => "js",
+        "typescript" => "ts",
+        "rust" => "rs",
+        "kotlin" => "kt",
+        "csharp" | "c#" => "cs",
+        "c++" => "cpp",
+        "ruby" => "rb",
+        "golang" => "go",
+        _ => language,
+    }
+    .to_ascii_lowercase();
+    let marks = highlight::highlight(&format!("block.{extension}"), code);
+    for (line, marks) in code.iter().zip(&marks) {
+        let mut from = 0;
+        for wrapped in wrap_line(line, width.saturating_sub(2)) {
+            let start = line[from..].find(&wrapped).map_or(from, |at| from + at);
+            from = (start + wrapped.len()).min(line.len());
+            let mut spans = vec![Span::styled("│ ", Style::default().fg(theme.muted))];
+            spans.extend(code::spans(&line[..from], marks, start, theme));
+            lines.push(Line::from(spans));
+        }
+    }
 }
 
 /// Wrap a long line at word boundaries to fit within `width` columns.
@@ -284,20 +388,6 @@ pub(super) fn agent_footer_line<'a>(app: &App, theme: &Theme) -> Line<'a> {
     Line::from(spans)
 }
 
-/// Number of rendered lines a transcript entry occupies.
-pub(super) fn entry_line_count(entry: &AgentEntry) -> usize {
-    match entry {
-        AgentEntry::UserQuery(t) => t.split('\n').count().max(1),
-        AgentEntry::Text(t) => t.split('\n').count().max(1),
-        AgentEntry::Thinking(_) => 1,
-        AgentEntry::ToolCall { result, .. } => {
-            if result.is_none() { 1 } else { 0 }
-        }
-        AgentEntry::Error(_) | AgentEntry::Done => 1,
-        AgentEntry::Usage { .. } | AgentEntry::StopReason(_) => 0,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,5 +401,72 @@ mod tests {
         assert_eq!(humanize_count(12_500), "12.5k");
         assert_eq!(humanize_count(2_000_000), "2m");
         assert_eq!(humanize_count(3_450_000), "3.5m");
+    }
+
+    use crate::agent::provider::AgentEvent;
+    use crate::app::Panel;
+    use crate::model::Summary;
+    use crate::ui::testing::{SIZES, drawn, lines_of, text_of};
+
+    fn running() -> App {
+        let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
+        app.agent_active = true;
+        app.focus = Panel::Output;
+        app.agent_transcript.push(AgentEntry::UserQuery("what is here?".into()));
+        app
+    }
+
+    #[test]
+    fn text_is_shown_while_it_arrives_and_goes_on_in_one_entry() {
+        for (width, height) in SIZES {
+            let mut app = running();
+            app.apply_agent_event(AgentEvent::ThinkingDelta("Let me ".into()));
+            app.apply_agent_event(AgentEvent::ThinkingDelta("look.".into()));
+            app.apply_agent_event(AgentEvent::TextDelta("It is a ".into()));
+            let screen = text_of(&drawn(&mut app, &Theme::dark(), width, height));
+            assert!(screen.contains("Let me look.") && screen.contains("It is a"), "{width}x{height}");
+            app.apply_agent_event(AgentEvent::TextDelta("web shop\u{1b}[2J.".into()));
+            let screen = text_of(&drawn(&mut app, &Theme::dark(), width, height));
+            assert!(screen.contains("It is a web shop"), "{width}x{height}");
+            assert!(!screen.contains('\u{1b}'));
+            app.apply_agent_event(AgentEvent::Done);
+            assert_eq!(app.agent_transcript.len(), 4, "query, thinking, text, done");
+            assert!(!app.agent_active && !app.agent_streaming);
+        }
+    }
+
+    #[test]
+    fn the_lines_of_finished_entries_are_made_once() {
+        let mut app = running();
+        for i in 0..20 {
+            app.agent_transcript.push(AgentEntry::Text(format!("answer {i}")));
+        }
+        app.apply_agent_event(AgentEvent::TextDelta("more".into()));
+        drawn(&mut app, &Theme::dark(), 80, 24);
+        let first = app.agent_lines.made;
+        assert_eq!(first, app.agent_transcript.len());
+        drawn(&mut app, &Theme::dark(), 80, 24);
+        assert_eq!(app.agent_lines.made, first);
+        app.apply_agent_event(AgentEvent::TextDelta(" and more".into()));
+        drawn(&mut app, &Theme::dark(), 80, 24);
+        assert_eq!(app.agent_lines.made, first + 1);
+        // Another width or theme needs other lines.
+        drawn(&mut app, &Theme::dark(), 120, 40);
+        assert_eq!(app.agent_lines.made, first + 1 + app.agent_transcript.len());
+        app.clear_transcript();
+        app.agent_transcript.push(AgentEntry::Text("new".into()));
+        assert!(text_of(&drawn(&mut app, &Theme::dark(), 120, 40)).contains("new"));
+    }
+
+    #[test]
+    fn the_code_of_an_answer_is_highlighted_also_while_the_block_is_open() {
+        let theme = Theme::dark();
+        let mut app = running();
+        app.apply_agent_event(AgentEvent::TextDelta("```java\nreturn \"a\";\n".into()));
+        let screen = drawn(&mut app, &theme, 80, 24);
+        let lines = lines_of(&screen);
+        let row = lines.iter().position(|l| l.contains("return \"a\";")).unwrap();
+        let column = lines[row].chars().position(|c| c == 'r').unwrap() as u16;
+        assert_eq!(screen[(column, row as u16)].fg, theme.keyword);
     }
 }

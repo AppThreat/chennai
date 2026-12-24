@@ -525,8 +525,7 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
 }
 
 fn clear_answer(app: &mut App) {
-    app.agent_transcript.clear();
-    app.agent_scroll = 0;
+    app.clear_transcript();
 }
 
 /// Stop the request or the agent that is running. Returns whether there was one.

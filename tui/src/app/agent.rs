@@ -29,12 +29,11 @@ impl App {
                 Ok(e) => e,
                 Err(mpsc::TryRecvError::Empty) => {
                     self.agent_rx = Some(rx);
-                    // Sync accumulated thinking to transcript for real-time display.
-                    self.sync_thinking_to_transcript();
                     return changed;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.agent_active = false;
+                    self.agent_streaming = false;
                     return true;
                 }
             };
@@ -47,29 +46,25 @@ impl App {
     pub(crate) fn apply_agent_event(&mut self, event: AgentEvent) {
         match event {
             AgentEvent::TextDelta(t) => {
-                if self.agent_current_text.is_empty() {
-                    // Flush any accumulated thinking as a block.
-                    if !self.agent_current_thinking.is_empty() {
-                        let t = std::mem::take(&mut self.agent_current_thinking);
-                        self.agent_transcript.push(AgentEntry::Thinking(t));
-                    }
+                match self.agent_transcript.last_mut() {
+                    Some(AgentEntry::Text(text)) if self.agent_streaming => text.push_str(&t),
+                    _ => self.push_streamed(AgentEntry::Text(t)),
                 }
-                self.agent_current_text.push_str(&t);
                 self.agent_last_tool = Some("thinking".into());
             }
             AgentEvent::ThinkingDelta(t) => {
-                self.agent_current_thinking.push_str(&t);
+                match self.agent_transcript.last_mut() {
+                    Some(AgentEntry::Thinking(thinking)) if self.agent_streaming => thinking.push_str(&t),
+                    _ => self.push_streamed(AgentEntry::Thinking(t)),
+                }
                 self.agent_last_tool = Some("thinking".into());
             }
             AgentEvent::ToolCall { id, name, input } => {
-                // Flush accumulated text.
-                self.flush_current_text();
-                self.flush_current_thinking();
+                self.agent_streaming = false;
                 self.agent_last_tool = Some(tool_label(&name).to_string());
                 self.agent_transcript.push(AgentEntry::ToolCall {
                     _id: id, name, input, result: None, is_error: false,
                 });
-                self.agent_pending_tool = None;
             }
             AgentEvent::ToolResult { id, content, is_error } => {
                 // Attach the result to the matching tool card (search from the end
@@ -88,16 +83,15 @@ impl App {
             AgentEvent::Usage { input_tokens, output_tokens, .. } => {
                 self.agent_total_in = self.agent_total_in.saturating_add(input_tokens);
                 self.agent_total_out = self.agent_total_out.saturating_add(output_tokens);
+                self.agent_streaming = false;
                 self.agent_transcript.push(AgentEntry::Usage { input_tokens, output_tokens });
             }
             AgentEvent::StopReason(reason) => {
-                self.flush_current_text();
-                self.flush_current_thinking();
+                self.agent_streaming = false;
                 self.agent_transcript.push(AgentEntry::StopReason(reason));
             }
             AgentEvent::Error(msg) => {
-                self.flush_current_text();
-                self.flush_current_thinking();
+                self.agent_streaming = false;
                 self.agent_transcript.push(AgentEntry::Error(msg));
                 self.agent_active = false;
             }
@@ -106,8 +100,7 @@ impl App {
                 self.agent_history = messages;
             }
             AgentEvent::Done => {
-                self.flush_current_text();
-                self.flush_current_thinking();
+                self.agent_streaming = false;
                 self.agent_transcript.push(AgentEntry::Done);
                 self.agent_active = false;
                 self.agent_rx = None;
@@ -122,6 +115,7 @@ impl App {
             AgentEvent::Profile(line) => {
                 // Live profile updates from the orchestrator (per-sub-agent cost/timing).
                 // Display in the REPL transcript as informational entries.
+                self.agent_streaming = false;
                 self.agent_transcript.push(AgentEntry::Text(format!("\n{line}\n")));
             }
         }
@@ -130,44 +124,23 @@ impl App {
         // there rather than here.
     }
 
-    /// Commit the current TextDelta accumulation as a transcript entry.
-    pub(crate) fn flush_current_text(&mut self) {
-        let t = std::mem::take(&mut self.agent_current_text);
-        if !t.is_empty() {
-            self.agent_transcript.push(AgentEntry::Text(t));
-        }
+    /// Begin an entry that the next deltas go on.
+    fn push_streamed(&mut self, entry: AgentEntry) {
+        self.agent_transcript.push(entry);
+        self.agent_streaming = true;
     }
 
-    /// Commit the current ThinkingDelta accumulation as a transcript entry.
-    pub(crate) fn flush_current_thinking(&mut self) {
-        let t = std::mem::take(&mut self.agent_current_thinking);
-        if t.is_empty() {
-            return;
-        }
-        if let Some(AgentEntry::Thinking(last)) = self.agent_transcript.last()
-            && last == &t {
-                return; // Already synced via sync_thinking_to_transcript.
-            }
-        self.agent_transcript.push(AgentEntry::Thinking(t));
+    /// Forget the answer and what is kept to draw it.
+    pub fn clear_transcript(&mut self) {
+        self.agent_transcript.clear();
+        self.agent_streaming = false;
+        self.agent_scroll = 0;
+        self.agent_lines = Default::default();
     }
 
-    /// Sync accumulated thinking to the transcript for real-time display.
-    /// Updates the last thinking entry in-place if present, or appends a new one.
-    pub(crate) fn sync_thinking_to_transcript(&mut self) {
-        let thinking = &self.agent_current_thinking;
-        if thinking.is_empty() {
-            return;
-        }
-        match self.agent_transcript.last_mut() {
-            Some(AgentEntry::Thinking(last)) => {
-                if thinking.len() > last.len() {
-                    *last = thinking.clone();
-                }
-            }
-            _ => {
-                self.agent_transcript.push(AgentEntry::Thinking(thinking.clone()));
-            }
-        }
+    /// Whether something that is drawn moves without anything happening: the spinner of a run.
+    pub fn animating(&self) -> bool {
+        self.agent_active
     }
 
     /// Scan the transcript backwards for the last successful flow tool call and install its

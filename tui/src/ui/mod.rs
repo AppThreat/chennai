@@ -1,6 +1,6 @@
 //! Rendering: three stacked panels (Summary, REPL, Output) plus a status bar.
 
-mod agent;
+pub(crate) mod agent;
 mod code;
 mod detail;
 pub mod findings;
@@ -64,7 +64,12 @@ fn render_panels(frame: &mut Frame, app: &mut App, theme: &Theme) {
     // Once a result is showing, the Summary panel collapses to a single line to give the result
     // more room; it expands again whenever it has focus (Tab or a click lands on it).
     let summary_collapsed =
-        app.focus != Panel::Summary && (app.output.is_some() || app.flows.is_some() || app.agent_active || app.showing_findings());
+        app.focus != Panel::Summary
+        && (app.output.is_some()
+            || app.flows.is_some()
+            || app.agent_active
+            || !app.agent_transcript.is_empty()
+            || app.showing_findings());
     let summary_constraint = if summary_collapsed {
         Constraint::Length(1)
     } else {

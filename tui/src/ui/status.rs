@@ -16,7 +16,7 @@ pub(super) fn render_status(frame: &mut Frame, app: &App, theme: &Theme, area: R
         let tasks = app.bg_progress.lock().unwrap();
         for task in tasks.iter() {
             let (color, icon) = match &task.status {
-                BgStatus::Running => (theme.accent, "\u{23F3}"),  // ⏳
+                BgStatus::Running => (theme.accent, "\u{2026}"),  // …
                 BgStatus::Done => (theme.num, "\u{2713}"),        // ✓
                 BgStatus::Failed(_) => (theme.error, "\u{2717}"), // ✗
             };

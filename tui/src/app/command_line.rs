@@ -14,7 +14,7 @@ impl App {
     /// session. Keeps the loaded atom/backend/engine and summary panel intact, so the
     /// next query starts from a clean slate without reloading the analysis.
     pub fn clear_session(&mut self) {
-        self.agent_transcript.clear();
+        self.clear_transcript();
         self.agent_total_in = 0;
         self.agent_total_out = 0;
         self.agent_last_tool = None;
@@ -23,9 +23,6 @@ impl App {
         self.agent_report_saved = false;
         self.agent_history.clear();
         self.agent_query_text.clear();
-        self.agent_current_text.clear();
-        self.agent_current_thinking.clear();
-        self.agent_pending_tool = None;
         self.repl.clear_scrollback();
         self.output = None;
         self.flows = None;
@@ -155,7 +152,7 @@ impl App {
                     self.agent_slash_effort = None;
                     self.agent_active = true;
                     self.agent_rx = None;
-                    self.agent_transcript.clear();
+                    self.clear_transcript();
                     self.agent_history.clear(); // Orchestrator starts fresh.
                     self.agent_transcript.push(AgentEntry::UserQuery(t.clone()));
                     self.agent_total_in = 0;
@@ -208,7 +205,7 @@ impl App {
                 // sees this flag.
                 self.agent_active = true;
                 self.agent_rx = None;
-                self.agent_transcript.clear();
+                self.clear_transcript();
                 self.agent_transcript.push(AgentEntry::UserQuery(t.clone()));
                 self.agent_total_in = 0;
                 self.agent_total_out = 0;
@@ -413,7 +410,7 @@ impl App {
             self.agent_query_text = t.clone();
             self.agent_active = true;
             self.agent_rx = None;
-            self.agent_transcript.clear();
+            self.clear_transcript();
             self.agent_transcript.push(AgentEntry::UserQuery(t.clone()));
             self.agent_total_in = 0;
             self.agent_total_out = 0;
