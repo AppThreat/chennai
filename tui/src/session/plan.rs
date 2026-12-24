@@ -14,7 +14,7 @@ use crate::shared::programs::{self, RealPath};
 use crate::shared::run::{self, Launch, Leftover, Tool};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::Metadata;
+use std::fs::{File, Metadata};
 use std::path::{Path, PathBuf};
 
 /// The most files that a preview names one by one in a group.
@@ -63,7 +63,47 @@ pub struct Ident {
 }
 
 impl Ident {
-    pub fn of(metadata: &Metadata) -> Ident {
+    /// The identity of the file, folder or link at `path`, which is not followed.
+    pub fn at(path: &Path, metadata: &Metadata) -> Ident {
+        #[cfg(windows)]
+        let ident = Ident::on_disk(open_itself(path).ok().as_ref(), metadata);
+        #[cfg(not(windows))]
+        let ident = {
+            let _ = path;
+            Ident::of(metadata)
+        };
+        ident
+    }
+
+    /// The identity of an open file.
+    pub fn of_open(file: &File) -> std::io::Result<Ident> {
+        let metadata = file.metadata()?;
+        #[cfg(windows)]
+        let ident = Ident::on_disk(Some(file), &metadata);
+        #[cfg(not(windows))]
+        let ident = Ident::of(&metadata);
+        Ok(ident)
+    }
+
+    /// Windows says which file it is, and how many names it has, only for a file that is open.
+    #[cfg(windows)]
+    fn on_disk(file: Option<&File>, metadata: &Metadata) -> Ident {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+        let mut ident = Ident::of(metadata);
+        let Some(file) = file else { return ident };
+        // SAFETY: the handle is open, and the structure is one that all zero is a value of.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: as above, and the call writes only the structure.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } != 0 {
+            ident.device = info.dwVolumeSerialNumber.into();
+            ident.node = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+            ident.names = info.nNumberOfLinks.into();
+        }
+        ident
+    }
+
+    fn of(metadata: &Metadata) -> Ident {
         let (len, modified) = state_of(metadata);
         let link = metadata.file_type().is_symlink();
         #[cfg(unix)]
@@ -76,6 +116,14 @@ impl Ident {
         let readonly = !link && metadata.permissions().readonly();
         Ident { len, modified, device, node, names, mine: run::is_mine(metadata), readonly, link }
     }
+}
+
+/// Open the file, folder or link at `path` to ask about it, whatever others do with it.
+#[cfg(windows)]
+fn open_itself(path: &Path) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT};
+    File::options().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).open(path)
 }
 
 /// A file or link below `.chen` or in a reports folder that the list of the session names.
@@ -149,7 +197,7 @@ fn closed(project: &Path) -> Option<String> {
     if !metadata.is_dir() {
         return Some(format!("{} is not a folder", chen.display()));
     }
-    if !Ident::of(&metadata).mine {
+    if !Ident::at(&chen, &metadata).mine {
         return Some(format!("{} belongs to another user", chen.display()));
     }
     // On a file system without case, another spelling of the name leads here too.
@@ -160,7 +208,7 @@ fn closed(project: &Path) -> Option<String> {
 /// Whether two paths name one folder, however they are spelled.
 fn same_folder(a: &Path, b: &Path) -> bool {
     if cfg!(unix) {
-        let ident = |p: &Path| p.metadata().ok().map(|m| Ident::of(&m)).map(|i| (i.device, i.node));
+        let ident = |p: &Path| p.metadata().ok().map(|m| Ident::at(p, &m)).map(|i| (i.device, i.node));
         ident(a).is_some() && ident(a) == ident(b)
     } else {
         a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
@@ -204,7 +252,7 @@ fn survey(project: &Path) -> Survey {
             "{CHEN}/{SESSION} was not written by chennai for this user, so its list is not used."
         ));
     }
-    walk_chen(&mut survey, &chen, Ident::of(&metadata).device);
+    walk_chen(&mut survey, &chen, Ident::at(&chen, &metadata).device);
     walk_folders(&mut survey);
     survey.files.sort_by(|a, b| a.path.cmp(&b.path));
     mark_committed(&mut survey);
@@ -229,7 +277,7 @@ fn walk_chen(survey: &mut Survey, chen: &Path, device: u64) {
             let name = entry.file_name();
             parts.push(name.to_string_lossy().into_owned());
             let Ok(metadata) = path.symlink_metadata() else { continue };
-            let ident = Ident::of(&metadata);
+            let ident = Ident::at(&path, &metadata);
             if metadata.is_dir() {
                 let held = if ident.device != device {
                     Some("is on another file system")
@@ -295,7 +343,7 @@ fn unreadable(project: &Path, base: &Path, path: &Path, parts: Vec<String>, why:
         base: base.to_path_buf(),
         parts,
         class: Class::Person,
-        ident: path.symlink_metadata().map(|m| Ident::of(&m)).unwrap_or_default(),
+        ident: path.symlink_metadata().map(|m| Ident::at(path, &m)).unwrap_or_default(),
         outside: false,
         held: Some(why),
     }
@@ -323,7 +371,7 @@ fn walk_folders(survey: &mut Survey) {
             survey.notes.push(format!("{folder} is not the folder it was, so nothing in it is looked at."));
             continue;
         }
-        let device = Ident::of(&metadata).device;
+        let device = Ident::at(&base, &metadata).device;
         for (name, state) in files {
             let parts: Vec<String> = name.split('/').map(String::from).collect();
             if parts.iter().any(|p| p.is_empty() || p == "." || p == ".." || p.contains(['\\', ':'])) {
@@ -338,7 +386,7 @@ fn walk_folders(survey: &mut Survey) {
             if metadata.is_dir() || path.starts_with(survey.project.join(CHEN)) {
                 continue;
             }
-            let ident = Ident::of(&metadata);
+            let ident = Ident::at(&path, &metadata);
             let names: Vec<&str> = parts.iter().map(String::as_str).collect();
             let held = if ident.link || !metadata.is_file() {
                 Some("is not the file that chennai wrote")
@@ -580,7 +628,7 @@ fn way(base: &Path, parts: &[String]) -> Result<(), String> {
             at.push(part);
         }
         let metadata = at.symlink_metadata().map_err(|e| format!("{}: {e}", at.display()))?;
-        let ident = Ident::of(&metadata);
+        let ident = Ident::at(&at, &metadata);
         if ident.link || !metadata.is_dir() {
             return Err(format!("{} is no longer a folder", at.display()));
         }
@@ -602,7 +650,7 @@ fn remove(file: &Found) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.to_string()),
     };
-    if Ident::of(&metadata) != file.ident {
+    if Ident::at(&file.path, &metadata) != file.ident {
         return Err("changed since the plan was made".into());
     }
     remove_entry(&file.path, &metadata).map_err(|e| e.to_string())
@@ -813,7 +861,7 @@ pub fn plan_all(cache: Option<&Path>) -> Plan {
     };
     let Some(cache) = cache else { return plan };
     let Ok(metadata) = cache.symlink_metadata() else { return plan };
-    let ident = Ident::of(&metadata);
+    let ident = Ident::at(cache, &metadata);
     if !metadata.is_dir() || !ident.mine {
         plan.notes.push(format!("{} is not a folder of this user, so it is left.", cache.display()));
         return plan;
@@ -825,7 +873,7 @@ pub fn plan_all(cache: Option<&Path>) -> Plan {
             let mut parts = parts.clone();
             parts.push(entry.file_name().to_string_lossy().into_owned());
             let Ok(metadata) = path.symlink_metadata() else { continue };
-            let ident = Ident::of(&metadata);
+            let ident = Ident::at(&path, &metadata);
             let names: Vec<&str> = parts.iter().map(String::as_str).collect();
             if metadata.is_dir() {
                 if is_cache_folder(&names) {

@@ -142,8 +142,8 @@ fn make_private(directory: &Path) -> io::Result<()> {
 /// Open the file that was planned, not one that has taken its name since.
 fn open_as_planned(file: &Found) -> io::Result<(File, Ident)> {
     let handle = File::open(&file.path)?;
-    let opened = Ident::of(&handle.metadata()?);
-    let named = Ident::of(&file.path.symlink_metadata()?);
+    let opened = Ident::of_open(&handle)?;
+    let named = Ident::at(&file.path, &file.path.symlink_metadata()?);
     if named.link || opened != named || opened != file.ident {
         return Err(io::Error::other("it changed"));
     }
