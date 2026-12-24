@@ -1,0 +1,348 @@
+# What NodeGoat documents about its own weaknesses. See README.md for how labels are made.
+repository = "https://github.com/OWASP/NodeGoat"
+commit = "c5cb68a7084e4ae7dcc60e6a98768720a81841e8"
+
+[[weakness]]
+cwe = "CWE-943"
+file = "app/data/allocations-dao.js"
+line = 78
+title = "NoSQL $where injection through the threshold parameter"
+basis = "app/views/tutorial/a1.html:290 and the comments above the query"
+path = true
+
+[[weakness]]
+cwe = "CWE-943"
+file = "app/data/user-dao.js"
+line = 91
+title = "NoSQL operator injection through userName at login"
+basis = "app/views/tutorial/a1.html:225 describes NoSQL login injection"
+path = true
+
+[[weakness]]
+cwe = "CWE-95"
+file = "app/routes/contributions.js"
+line = 32
+title = "eval of request body field preTax"
+basis = "app/views/tutorial/a1.html:157"
+path = true
+
+[[weakness]]
+cwe = "CWE-95"
+file = "app/routes/contributions.js"
+line = 33
+title = "eval of request body field afterTax"
+basis = "app/views/tutorial/a1.html:157"
+path = true
+
+[[weakness]]
+cwe = "CWE-95"
+file = "app/routes/contributions.js"
+line = 34
+title = "eval of request body field roth"
+basis = "app/views/tutorial/a1.html:157"
+path = true
+
+[[weakness]]
+cwe = "CWE-601"
+file = "app/routes/index.js"
+line = 72
+title = "Open redirect through the url parameter"
+basis = "app/views/tutorial/a10.html:37"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "app/routes/research.js"
+line = 16
+title = "SSRF through url and symbol parameters"
+basis = "app/views/tutorial/ssrf.html:28"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/routes/research.js"
+line = 25
+title = "Fetched response body written as text/html"
+basis = "research.js writes the SSRF response to the page; app/views/tutorial/ssrf.html:20"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/layout.html"
+line = 75
+title = "Stored XSS through first and last name"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:153"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/layout.html"
+line = 56
+title = "XSS through userId in a link (URL parameter on the allocations page)"
+basis = "server.js:137 turns autoescape off; routes/allocations.js:18 takes userId from the URL"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/profile.html"
+line = 78
+title = "Name placed in an href with HTML encoding only"
+basis = "app/views/tutorial/a3.html:197 on output context; comment above the link"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/profile.html"
+line = 41
+title = "XSS through firstName on the profile form"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:153"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/profile.html"
+line = 45
+title = "XSS through lastName on the profile form"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:153"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/profile.html"
+line = 49
+title = "XSS through ssn on the profile form"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:153"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/profile.html"
+line = 53
+title = "XSS through dob on the profile form"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:153"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/profile.html"
+line = 57
+title = "XSS through bankAcc on the profile form"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:153"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/profile.html"
+line = 61
+title = "XSS through bankRouting on the profile form"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:153"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/profile.html"
+line = 66
+title = "XSS through address on the profile form"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:153"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/benefits.html"
+line = 51
+title = "Stored XSS through firstName on the benefits page"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:153"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/benefits.html"
+line = 52
+title = "Stored XSS through lastName on the benefits page"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:153"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/benefits.html"
+line = 57
+title = "Stored XSS through benefitStartDate on the benefits page"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:153"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/login.html"
+line = 110
+title = "Reflected XSS through userName on failed login"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:37"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/signup.html"
+line = 75
+title = "Reflected XSS through userName on signup errors"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:37"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/signup.html"
+line = 102
+title = "Reflected XSS through email on signup errors"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:37"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/allocations.html"
+line = 15
+title = "XSS through userId from the URL in the form action"
+basis = "server.js:137 turns autoescape off; routes/allocations.js:18"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/allocations.html"
+line = 35
+title = "Stored XSS through first and last name on allocations"
+basis = "server.js:137 turns autoescape off; app/views/tutorial/a3.html:153"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "app/views/memos.html"
+line = 31
+title = "Stored XSS through marked 0.3.5 rendering of memos"
+basis = "app/views/tutorial/a9.html:130"
+path = true
+
+[[weakness]]
+cwe = "CWE-256"
+file = "app/data/user-dao.js"
+line = 25
+title = "Password stored in plain text"
+basis = "app/views/tutorial/a2.html:101"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "config/env/all.js"
+line = 8
+title = "Hardcoded session cookie secret"
+basis = "the config file itself; used by server.js session setup"
+path = false
+
+[[weakness]]
+cwe = "CWE-321"
+file = "config/env/all.js"
+line = 9
+title = "Hardcoded crypto key"
+basis = "the config file itself"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "config/env/development.js"
+line = 6
+title = "Hardcoded ZAP API key"
+basis = "the config file itself"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "config/env/test.js"
+line = 6
+title = "Hardcoded ZAP API key"
+basis = "the config file itself"
+path = false
+
+[[weakness]]
+cwe = "CWE-321"
+file = "artifacts/cert/server.key"
+line = 1
+title = "TLS private key committed to the project"
+basis = "project structure; app/views/tutorial/a6.html uses it for HTTPS"
+path = false
+
+[[safe]]
+cwe = "CWE-943"
+file = "app/data/user-dao.js"
+line = 98
+basis = "comment at user-dao.js:96 calls this the good one (userId passed through parseInt)"
+
+[[beyond]]
+cwe = "CWE-117"
+title = "Log injection through userName at login"
+basis = "app/views/tutorial/a1.html A1-3; app/routes/session.js:64"
+
+[[beyond]]
+cwe = "CWE-1333"
+title = "ReDoS in the bank routing pattern"
+basis = "app/routes/profile.js comment above the regex; app/views/tutorial/redos.html"
+
+[[beyond]]
+cwe = "CWE-639"
+title = "Allocations of another user readable through userId"
+basis = "app/views/tutorial/a4.html"
+
+[[beyond]]
+cwe = "CWE-862"
+title = "Benefits pages lack an admin check"
+basis = "app/views/tutorial/a7.html"
+
+[[beyond]]
+cwe = "CWE-352"
+title = "No CSRF protection"
+basis = "app/views/tutorial/a8.html"
+
+[[beyond]]
+cwe = "CWE-319"
+title = "Application served over plain HTTP"
+basis = "app/views/tutorial/a6.html"
+
+[[beyond]]
+cwe = "CWE-311"
+title = "SSN and date of birth stored unencrypted"
+basis = "app/views/tutorial/a6.html"
+
+[[beyond]]
+cwe = "CWE-384"
+title = "Session not regenerated at login"
+basis = "app/views/tutorial/a2.html"
+
+[[beyond]]
+cwe = "CWE-1004"
+title = "Session cookie without HttpOnly and Secure flags"
+basis = "app/views/tutorial/a2.html:140"
+
+[[beyond]]
+cwe = "CWE-613"
+title = "No session timeout"
+basis = "app/views/tutorial/a2.html"
+
+[[beyond]]
+cwe = "CWE-204"
+title = "Username enumeration through login messages"
+basis = "app/views/tutorial/a2.html; app/routes/session.js:86"
+
+[[beyond]]
+cwe = "CWE-521"
+title = "Weak password policy"
+basis = "app/views/tutorial/a2.html; app/routes/session.js:144"
+
+[[beyond]]
+cwe = "CWE-798"
+title = "Seeded accounts with weak passwords"
+basis = "artifacts/db-reset.js"
+
+[[beyond]]
+cwe = "CWE-693"
+title = "Missing security headers"
+basis = "app/views/tutorial/a5.html"
+
+[[beyond]]
+cwe = "CWE-1104"
+title = "Vulnerable dependencies such as marked 0.3.5"
+basis = "app/views/tutorial/a9.html:130"

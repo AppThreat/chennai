@@ -1,0 +1,138 @@
+# What govwa documents about its own weaknesses. See README.md for how labels are made.
+repository = "https://github.com/0c34/govwa"
+commit = "4058f79f31eeb4a36d8f1e64bba1f0c899646e6f"
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerability/sqli/function.go"
+line = 41
+title = "uid formatted into the SQL query (sqli1 cookie, sqli2 parameter)"
+basis = "function.go:40 comment \"here is the vulnerable query\""
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerability/xss/xss.go"
+line = 58
+title = "Search term marked as trusted HTML in the input value"
+basis = "xss.go:33 comment; /xss1"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerability/xss/xss.go"
+line = 59
+title = "Search term marked as trusted HTML in the not found message"
+basis = "xss.go:59 comment \"vulnerable function\""
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerability/xss/xss.go"
+line = 100
+title = "Request uid and profile values formatted into an inline script"
+basis = "xss.go:94 comment \"here is the mistake\"; /xss2"
+path = true
+
+[[weakness]]
+cwe = "CWE-328"
+file = "user/user.go"
+line = 160
+title = "Unsalted MD5 password hash"
+basis = "structure: Md5Sum hashes the login password"
+path = false
+
+[[weakness]]
+cwe = "CWE-328"
+file = "vulnerability/idor/idor.go"
+line = 135
+title = "Unkeyed MD5 of uid used as integrity signature"
+basis = "/idor2 exercise"
+path = true
+
+[[weakness]]
+cwe = "CWE-798"
+file = "vulnerability/csa/csa.go"
+line = 49
+title = "Hardcoded OTP hash"
+basis = "client side authentication exercise"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "config/config.json"
+line = 3
+title = "Database password in the configuration file"
+basis = "README.md GoVWA config section"
+path = false
+
+[[weakness]]
+cwe = "CWE-321"
+file = "user/session/session.go"
+line = 19
+title = "Session cookie key comes from config whose key is misspelled \"sessionkey:\", so it is empty (intended value G0Vw444 is also hardcoded)"
+basis = "structure: config/config.json:10 and util/config/config.go:17"
+path = false
+
+[[safe]]
+cwe = "CWE-89"
+file = "vulnerability/sqli/function.go"
+line = 75
+basis = "SafeQueryGetData uses a prepared statement"
+
+[[safe]]
+cwe = "CWE-89"
+file = "vulnerability/idor/function.go"
+line = 70
+basis = "UpdateProfile uses a prepared statement"
+
+[[safe]]
+cwe = "CWE-89"
+file = "user/user.go"
+line = 154
+basis = "login query is parameterised"
+
+[[beyond]]
+cwe = "CWE-639"
+title = "IDOR in profile update and in the Uid cookie"
+basis = "idor1 and idor2 exercises; vulnerability/idor/idor.go"
+
+[[beyond]]
+cwe = "CWE-603"
+title = "Client side authentication"
+basis = "csa exercise; vulnerability/csa"
+
+[[beyond]]
+cwe = "CWE-807"
+title = "Protection level chosen by a client cookie"
+basis = "util/cookie.go CheckLevel; setting page"
+
+[[beyond]]
+cwe = "CWE-1004"
+title = "Session cookie without HttpOnly or Secure"
+basis = "user/session/session.go:31 comment"
+
+[[beyond]]
+cwe = "CWE-942"
+title = "Wildcard CORS with credentials"
+basis = "util/template.go:26"
+
+[[beyond]]
+cwe = "CWE-352"
+title = "No CSRF protection on state changing requests"
+basis = "structure"
+
+[[beyond]]
+cwe = "CWE-306"
+title = "Unauthenticated database setup and reset"
+basis = "setup/setup.go:26-27"
+
+[[beyond]]
+cwe = "CWE-521"
+title = "Weak default account passwords"
+basis = "README.md user table"
+
+[[beyond]]
+cwe = "CWE-209"
+title = "Database errors returned to the client"
+basis = "vulnerability/sqli/function.go:43 comment"

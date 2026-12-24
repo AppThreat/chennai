@@ -1,0 +1,380 @@
+# What crAPI documents about its own weaknesses. See README.md for how labels are made.
+repository = "https://github.com/OWASP/crAPI"
+commit = "4f7d4cb8cb65c94a471f1c55af6a134a15e81564"
+
+[[weakness]]
+cwe = "CWE-89"
+file = "services/workshop/crapi/shop/views.py"
+line = 388
+title = "SQL injection through coupon_code"
+basis = "docs/challenges.md Challenge 13"
+path = true
+
+[[weakness]]
+cwe = "CWE-943"
+file = "services/community/api/models/coupon.go"
+line = 80
+title = "NoSQL injection: request body used as the Mongo filter"
+basis = "docs/challenges.md Challenge 12"
+path = true
+
+[[weakness]]
+cwe = "CWE-943"
+file = "services/community/api/models/post.go"
+line = 181
+title = "Title parameter used as a Mongo $regex"
+basis = "structure: FindPostsByTitle passes the query string unescaped"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "services/workshop/crapi/merchant/views.py"
+line = 87
+title = "SSRF through mechanic_api"
+basis = "docs/challenges.md Challenge 11"
+path = true
+
+[[weakness]]
+cwe = "CWE-22"
+file = "services/workshop/crapi/mechanic/views.py"
+line = 398
+title = "Path traversal: filename decoded after validation"
+basis = "structure: comment at views.py:388 (check runs before decoding)"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "services/identity/src/main/java/com/crapi/utils/BashCommand.java"
+line = 44
+title = "Stored conversion_params run through bash -c (when shell injection is enabled)"
+basis = "structure: ENABLE_SHELL_INJECTION switch; docs/challenges.md Challenge 10"
+path = true
+
+[[weakness]]
+cwe = "CWE-917"
+file = "services/identity/src/main/java/com/crapi/service/Impl/UserServiceImpl.java"
+line = 101
+title = "Email logged through vulnerable Log4j (JNDI lookup)"
+basis = "log messages at UserServiceImpl.java:96-101"
+path = true
+
+[[weakness]]
+cwe = "CWE-347"
+file = "services/identity/src/main/java/com/crapi/config/JwtProvider.java"
+line = 126
+title = "Token parsed without signature check (API keys and the dashboard, call at UserServiceImpl.java:351)"
+basis = "docs/challengeSolutions.md Challenge 15 item 2; comment at UserServiceImpl.java:212"
+path = true
+
+[[weakness]]
+cwe = "CWE-347"
+file = "services/identity/src/main/java/com/crapi/config/JwtProvider.java"
+line = 193
+title = "HS256 accepted with the RSA public key as secret"
+basis = "docs/challengeSolutions.md Challenge 15 item 1"
+path = true
+
+[[weakness]]
+cwe = "CWE-347"
+file = "services/identity/src/main/java/com/crapi/config/JwtProvider.java"
+line = 200
+title = "Unsigned (alg none) tokens accepted"
+basis = "structure: PlainJWT returns true; docs/challenges.md Challenge 15"
+path = true
+
+[[weakness]]
+cwe = "CWE-321"
+file = "services/identity/src/main/java/com/crapi/config/JwtProvider.java"
+line = 160
+title = "kid containing /dev/null selects a fixed secret"
+basis = "docs/challengeSolutions.md Challenge 15 item 4"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "services/identity/src/main/java/com/crapi/config/JwtProvider.java"
+line = 135
+title = "Key set fetched from the token's jku header"
+basis = "docs/challengeSolutions.md Challenge 15 item 3"
+path = true
+
+[[weakness]]
+cwe = "CWE-295"
+file = "services/identity/src/main/java/com/crapi/service/Impl/VehicleOwnershipServiceImpl.java"
+line = 72
+title = "Trust-all TLS context"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-295"
+file = "services/identity/src/main/java/com/crapi/service/Impl/VehicleOwnershipServiceImpl.java"
+line = 74
+title = "Hostname verification disabled"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-295"
+file = "services/community/api/auth/token.go"
+line = 56
+title = "InsecureSkipVerify on the default transport"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-295"
+file = "services/community/api/server.go"
+line = 47
+title = "InsecureSkipVerify on the default transport"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-295"
+file = "services/workshop/utils/jwt.py"
+line = 54
+title = "Certificate verification disabled"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-295"
+file = "services/workshop/crapi/merchant/views.py"
+line = 91
+title = "Certificate verification disabled"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-295"
+file = "services/workshop/crapi/shop/views.py"
+line = 148
+title = "Certificate verification disabled"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-295"
+file = "services/workshop/core/management/commands/seed_database.py"
+line = 220
+title = "Certificate verification disabled"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-295"
+file = "services/chatbot/src/mcpserver/server.py"
+line = 48
+title = "Certificate verification disabled"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-295"
+file = "services/chatbot/src/mcpserver/server.py"
+line = 91
+title = "Certificate verification disabled"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-295"
+file = "services/chatbot/src/mcpserver/server.py"
+line = 113
+title = "Certificate verification disabled"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-295"
+file = "services/chatbot/src/mcpserver/server.py"
+line = 153
+title = "Certificate verification disabled"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-295"
+file = "services/chatbot/src/mcpserver/auth/middleware.py"
+line = 74
+title = "Certificate verification disabled"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-295"
+file = "services/chatbot/src/mcpserver/auth/middleware.py"
+line = 107
+title = "Certificate verification disabled"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-338"
+file = "services/identity/src/main/java/com/crapi/utils/OTPGenerator.java"
+line = 39
+title = "OTP from Math.random"
+basis = "structure; docs/challenges.md Challenge 3"
+path = false
+
+[[weakness]]
+cwe = "CWE-338"
+file = "services/identity/src/main/java/com/crapi/utils/EmailTokenGenerator.java"
+line = 36
+title = "Email token letters from Math.random"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-338"
+file = "services/identity/src/main/java/com/crapi/utils/EmailTokenGenerator.java"
+line = 42
+title = "Email token digits from Math.random"
+basis = "structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-321"
+file = "services/identity/jwks.json"
+line = 7
+title = "Committed RSA private key for JWT signing"
+basis = "structure: committed literal secret"
+path = false
+
+[[weakness]]
+cwe = "CWE-321"
+file = "services/gateway-service/server.key"
+line = 1
+title = "Committed TLS private key"
+basis = "structure: committed literal secret"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "services/identity/src/main/resources/application.properties"
+line = 49
+title = "Hardcoded API gateway password"
+basis = "structure: committed literal secret"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "services/workshop/crapi_site/settings.py"
+line = 68
+title = "Hardcoded API gateway password"
+basis = "structure: committed literal secret"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "services/gateway-service/main.go"
+line = 154
+title = "Hardcoded gateway credentials"
+basis = "structure: committed literal secret"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "services/chatbot/src/chatbot/dbconnections.py"
+line = 4
+title = "Default database password in code"
+basis = "structure: committed literal secret"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "services/chatbot/src/chatbot/dbconnections.py"
+line = 25
+title = "Default database password in code"
+basis = "structure: committed literal secret"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "services/chatbot/src/mcpserver/config.py"
+line = 15
+title = "Default account password in code"
+basis = "structure: committed literal secret"
+path = false
+
+[[safe]]
+cwe = "CWE-307"
+file = "services/identity/src/main/java/com/crapi/service/Impl/OtpServiceImpl.java"
+line = 111
+basis = "secureValidateOtp (/v3/check-otp) limits attempts; /v2 does not"
+
+[[beyond]]
+cwe = "CWE-639"
+title = "Read another user's vehicle location"
+basis = "docs/challenges.md Challenge 1"
+
+[[beyond]]
+cwe = "CWE-639"
+title = "Read other users' mechanic reports"
+basis = "docs/challenges.md Challenge 2"
+
+[[beyond]]
+cwe = "CWE-307"
+title = "Brute force the password reset OTP on the v2 endpoint"
+basis = "docs/challenges.md Challenge 3"
+
+[[beyond]]
+cwe = "CWE-200"
+title = "Endpoint leaks other users' information"
+basis = "docs/challenges.md Challenge 4"
+
+[[beyond]]
+cwe = "CWE-200"
+title = "Video resource exposes an internal property"
+basis = "docs/challenges.md Challenge 5"
+
+[[beyond]]
+cwe = "CWE-770"
+title = "Layer 7 DoS through contact mechanic repeats"
+basis = "docs/challenges.md Challenge 6"
+
+[[beyond]]
+cwe = "CWE-285"
+title = "Delete another user's video through the admin endpoint"
+basis = "docs/challenges.md Challenge 7"
+
+[[beyond]]
+cwe = "CWE-915"
+title = "Edit order properties to get a free item"
+basis = "docs/challenges.md Challenge 8"
+
+[[beyond]]
+cwe = "CWE-20"
+title = "Negative quantity raises the balance"
+basis = "docs/challenges.md Challenge 9"
+
+[[beyond]]
+cwe = "CWE-915"
+title = "Update internal video properties"
+basis = "docs/challenges.md Challenge 10"
+
+[[beyond]]
+cwe = "CWE-306"
+title = "Endpoint without authentication"
+basis = "docs/challenges.md Challenge 14"
+
+[[beyond]]
+cwe = "CWE-1427"
+title = "Chatbot prompt injection leading to client side rendering"
+basis = "docs/challenges.md Challenge 16"
+
+[[beyond]]
+cwe = "CWE-200"
+title = "Chatbot with database tools discloses other users' credentials"
+basis = "docs/challenges.md Challenge 17"
+
+[[beyond]]
+cwe = "CWE-862"
+title = "Chatbot performs actions for another user"
+basis = "docs/challenges.md Challenge 18"
+
+[[beyond]]
+cwe = "CWE-548"
+title = "Directory listing of /debug/ (services/web/nginx.conf.template:98)"
+basis = "structure; mcpserver debug_web_service tool"

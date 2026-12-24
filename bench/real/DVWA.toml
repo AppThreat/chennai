@@ -1,0 +1,991 @@
+# What DVWA documents about its own weaknesses. See README.md for how labels are made.
+repository = "https://github.com/digininja/DVWA"
+commit = "5c41a21910ff71d9aabfa356193c2fb9af035661"
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli/source/low.php"
+line = 11
+title = "SQL injection through the id parameter"
+basis = "vulnerabilities/sqli/help/help.php:9"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli/source/low.php"
+line = 34
+title = "SQL injection through the id parameter"
+basis = "vulnerabilities/sqli/help/help.php:9"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli/source/medium.php"
+line = 12
+title = "SQL injection through the id parameter"
+basis = "vulnerabilities/sqli/help/help.php:32"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli/source/medium.php"
+line = 30
+title = "SQL injection through the id parameter"
+basis = "vulnerabilities/sqli/help/help.php:32"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli/source/high.php"
+line = 11
+title = "SQL injection through the id parameter"
+basis = "vulnerabilities/sqli/help/help.php:43"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli/source/high.php"
+line = 31
+title = "SQL injection through the id parameter"
+basis = "vulnerabilities/sqli/help/help.php:43"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli_blind/source/low.php"
+line = 13
+title = "SQL injection through the id parameter"
+basis = "vulnerabilities/sqli_blind/help/help.php:10"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli_blind/source/low.php"
+line = 34
+title = "SQL injection through the id parameter"
+basis = "vulnerabilities/sqli_blind/help/help.php:10"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli_blind/source/medium.php"
+line = 15
+title = "SQL injection through the id parameter"
+basis = "vulnerabilities/sqli_blind/help/help.php:33"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli_blind/source/medium.php"
+line = 36
+title = "SQL injection through the id parameter"
+basis = "vulnerabilities/sqli_blind/help/help.php:33"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli_blind/source/high.php"
+line = 13
+title = "SQL injection through the id parameter"
+basis = "vulnerabilities/sqli_blind/help/help.php:10"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli_blind/source/high.php"
+line = 35
+title = "SQL injection through the id parameter"
+basis = "vulnerabilities/sqli_blind/help/help.php:10"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/brute/source/low.php"
+line = 13
+title = "SQL injection in the login query"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/authbypass/change_user_details.php"
+line = 48
+title = "SQL injection through JSON fields in the user update"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/bac/source/low.php"
+line = 81
+title = "SQL injection through X-Forwarded-For in the access log"
+basis = "vulnerabilities/bac/help/help.php:117 says the header manipulates the log"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "vulnerabilities/bac/source/medium.php"
+line = 73
+title = "SQL injection through X-Forwarded-For in the access log"
+basis = "vulnerabilities/bac/help/help.php:117 says the header manipulates the log"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "vulnerabilities/exec/source/low.php"
+line = 10
+title = "Command injection through the ip parameter"
+basis = "vulnerabilities/exec/help/help.php:9"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "vulnerabilities/exec/source/low.php"
+line = 14
+title = "Command injection through the ip parameter"
+basis = "vulnerabilities/exec/help/help.php:9"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "vulnerabilities/exec/source/medium.php"
+line = 19
+title = "Command injection through the ip parameter"
+basis = "vulnerabilities/exec/help/help.php:9"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "vulnerabilities/exec/source/medium.php"
+line = 23
+title = "Command injection through the ip parameter"
+basis = "vulnerabilities/exec/help/help.php:9"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "vulnerabilities/exec/source/high.php"
+line = 26
+title = "Command injection through the ip parameter"
+basis = "vulnerabilities/exec/help/help.php:9"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "vulnerabilities/exec/source/high.php"
+line = 30
+title = "Command injection through the ip parameter"
+basis = "vulnerabilities/exec/help/help.php:9"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "vulnerabilities/api/src/HealthController.php"
+line = 88
+title = "Command injection through the connectivity target"
+basis = "vulnerabilities/api/help/help.php:125"
+path = true
+
+[[weakness]]
+cwe = "CWE-98"
+file = "vulnerabilities/fi/index.php"
+line = 36
+title = "File inclusion (local and remote) through the page parameter, reached by low, medium and high"
+basis = "vulnerabilities/fi/help/help.php:16"
+path = true
+
+[[weakness]]
+cwe = "CWE-22"
+file = "vulnerabilities/view_source.php"
+line = 66
+title = "Path traversal through id and security"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-22"
+file = "vulnerabilities/view_source_all.php"
+line = 14
+title = "Path traversal through id"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-22"
+file = "vulnerabilities/view_source_all.php"
+line = 18
+title = "Path traversal through id"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-22"
+file = "vulnerabilities/view_source_all.php"
+line = 22
+title = "Path traversal through id"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-22"
+file = "vulnerabilities/view_source_all.php"
+line = 26
+title = "Path traversal through id"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-95"
+file = "vulnerabilities/view_help.php"
+line = 20
+title = "eval of a file chosen by id and locale"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-95"
+file = "vulnerabilities/view_help.php"
+line = 22
+title = "eval of a file chosen by id and locale"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/xss_r/source/low.php"
+line = 8
+title = "Reflected XSS through name"
+basis = "vulnerabilities/xss_r/help/help.php:9"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/xss_r/source/medium.php"
+line = 11
+title = "Reflected XSS through name"
+basis = "vulnerabilities/xss_r/help/help.php:9"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/xss_r/source/high.php"
+line = 11
+title = "Reflected XSS through name"
+basis = "vulnerabilities/xss_r/help/help.php:9"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "dvwa/includes/dvwaPage.inc.php"
+line = 626
+title = "Stored XSS through guestbook name and message (low, medium, high)"
+basis = "vulnerabilities/xss_s/help/help.php:8"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "dvwa/includes/dvwaPage.inc.php"
+line = 406
+title = "XSS through the theme cookie in a class attribute"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "dvwa/includes/dvwaPage.inc.php"
+line = 477
+title = "XSS through the theme cookie in a class attribute"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "dvwa/includes/dvwaPage.inc.php"
+line = 513
+title = "XSS through the theme cookie in a class attribute"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/sqli/source/low.php"
+line = 20
+title = "id echoed back without HTML escaping"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/sqli/source/low.php"
+line = 47
+title = "id echoed back without HTML escaping"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/sqli/source/medium.php"
+line = 21
+title = "id echoed back without HTML escaping"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/sqli/source/medium.php"
+line = 43
+title = "id echoed back without HTML escaping"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/sqli/source/high.php"
+line = 20
+title = "id echoed back without HTML escaping"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/sqli/source/high.php"
+line = 44
+title = "id echoed back without HTML escaping"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/sqli/session-input.php"
+line = 14
+title = "Posted id echoed back without escaping"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/brute/source/low.php"
+line = 21
+title = "Username echoed after login without escaping"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/fi/file3.php"
+line = 12
+title = "Request headers echoed without escaping"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/fi/file3.php"
+line = 15
+title = "Request headers echoed without escaping"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/fi/file3.php"
+line = 17
+title = "Request headers echoed without escaping"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/fi/file3.php"
+line = 19
+title = "Request headers echoed without escaping"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/captcha/source/low.php"
+line = 32
+title = "New password reflected into a hidden input"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/captcha/source/low.php"
+line = 33
+title = "New password reflected into a hidden input"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/captcha/source/medium.php"
+line = 32
+title = "New password reflected into a hidden input"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/captcha/source/medium.php"
+line = 33
+title = "New password reflected into a hidden input"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/csp/source/low.php"
+line = 15
+title = "Posted value written into the page"
+basis = "vulnerabilities/csp/help/help.php:10"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/csp/source/medium.php"
+line = 16
+title = "Posted value written into the page"
+basis = "vulnerabilities/csp/help/help.php:10"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/csp/source/high.php"
+line = 10
+title = "Posted value written into the page"
+basis = "vulnerabilities/csp/help/help.php:10"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/csp/source/impossible.php"
+line = 11
+title = "Posted value written into the page (script blocked only by CSP)"
+basis = "vulnerabilities/csp/help/help.php:10"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/csp/source/jsonp.php"
+line = 12
+title = "JSONP callback name echoed unchecked"
+basis = "vulnerabilities/csp/help/help.php:42"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/view_source.php"
+line = 88
+title = "id and security reflected into the page"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/view_source.php"
+line = 100
+title = "id reflected into an onclick handler"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "vulnerabilities/bac/source/low.php"
+line = 90
+title = "Role cookie echoed without escaping"
+basis = "vulnerabilities/bac/help/help.php:12"
+path = true
+
+[[weakness]]
+cwe = "CWE-601"
+file = "vulnerabilities/open_redirect/source/low.php"
+line = 4
+title = "Open redirect through the redirect parameter"
+basis = "vulnerabilities/open_redirect/help/help.php:13"
+path = true
+
+[[weakness]]
+cwe = "CWE-601"
+file = "vulnerabilities/open_redirect/source/medium.php"
+line = 11
+title = "Open redirect through the redirect parameter"
+basis = "vulnerabilities/open_redirect/help/help.php:13"
+path = true
+
+[[weakness]]
+cwe = "CWE-601"
+file = "vulnerabilities/open_redirect/source/high.php"
+line = 5
+title = "Open redirect through the redirect parameter"
+basis = "vulnerabilities/open_redirect/help/help.php:13"
+path = true
+
+[[weakness]]
+cwe = "CWE-340"
+file = "vulnerabilities/weak_id/source/low.php"
+line = 10
+title = "Predictable session cookie value"
+basis = "vulnerabilities/weak_id/help/help.php:19"
+path = false
+
+[[weakness]]
+cwe = "CWE-340"
+file = "vulnerabilities/weak_id/source/medium.php"
+line = 6
+title = "Predictable session cookie value"
+basis = "vulnerabilities/weak_id/help/help.php:9"
+path = false
+
+[[weakness]]
+cwe = "CWE-340"
+file = "vulnerabilities/weak_id/source/high.php"
+line = 10
+title = "Predictable session cookie value"
+basis = "vulnerabilities/weak_id/help/help.php:9"
+path = false
+
+[[weakness]]
+cwe = "CWE-340"
+file = "dvwa/includes/dvwaPage.inc.php"
+line = 651
+title = "Anti-CSRF token derived from uniqid()"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/brute/source/low.php"
+line = 9
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/brute/source/medium.php"
+line = 11
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/brute/source/high.php"
+line = 16
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/brute/source/impossible.php"
+line = 16
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/captcha/source/low.php"
+line = 57
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/captcha/source/medium.php"
+line = 65
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/captcha/source/high.php"
+line = 27
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/captcha/source/impossible.php"
+line = 14
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/captcha/source/impossible.php"
+line = 19
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/captcha/source/impossible.php"
+line = 24
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/csrf/source/low.php"
+line = 12
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/csrf/source/medium.php"
+line = 14
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/csrf/source/high.php"
+line = 39
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/csrf/source/impossible.php"
+line = 15
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/csrf/source/impossible.php"
+line = 29
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/csrf/test_credentials.php"
+line = 19
+title = "Unsalted MD5 password hash"
+basis = "code structure; vulnerabilities/api/help/help.php:42 treats exposed hashes as a finding"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "login.php"
+line = 27
+title = "Unsalted MD5 password hash"
+basis = "code structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "dvwa/includes/DBMS/MySQL.php"
+line = 55
+title = "Seeded passwords hashed with unsalted MD5"
+basis = "code structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "vulnerabilities/api/src/UserController.php"
+line = 167
+title = "Password hashed with unsalted SHA-256"
+basis = "code structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-327"
+file = "vulnerabilities/cryptography/source/low.php"
+line = 10
+title = "Repeating key XOR used as encryption"
+basis = "vulnerabilities/cryptography/help/help.php:45"
+path = false
+
+[[weakness]]
+cwe = "CWE-321"
+file = "vulnerabilities/cryptography/source/low.php"
+line = 16
+title = "Hardcoded XOR key"
+basis = "vulnerabilities/cryptography/help/help.php:63"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "vulnerabilities/cryptography/source/low.php"
+line = 41
+title = "Hardcoded login password"
+basis = "vulnerabilities/cryptography/help/help.php:66"
+path = false
+
+[[weakness]]
+cwe = "CWE-327"
+file = "vulnerabilities/cryptography/source/medium.php"
+line = 3
+title = "AES in ECB mode lets token blocks be rearranged"
+basis = "vulnerabilities/cryptography/help/help.php:77"
+path = true
+
+[[weakness]]
+cwe = "CWE-321"
+file = "vulnerabilities/cryptography/source/medium.php"
+line = 10
+title = "Hardcoded AES key"
+basis = "vulnerabilities/cryptography/help/help.php:77"
+path = false
+
+[[weakness]]
+cwe = "CWE-321"
+file = "vulnerabilities/cryptography/source/token_library_high.php"
+line = 3
+title = "Hardcoded AES key"
+basis = "vulnerabilities/cryptography/help/help.php:155"
+path = false
+
+[[weakness]]
+cwe = "CWE-329"
+file = "vulnerabilities/cryptography/source/token_library_high.php"
+line = 5
+title = "Fixed initialisation vector"
+basis = "vulnerabilities/cryptography/help/help.php:155"
+path = false
+
+[[weakness]]
+cwe = "CWE-327"
+file = "vulnerabilities/cryptography/source/token_library_high.php"
+line = 26
+title = "CBC without integrity check, open to a padding oracle"
+basis = "vulnerabilities/cryptography/help/help.php:155"
+path = true
+
+[[weakness]]
+cwe = "CWE-321"
+file = "vulnerabilities/cryptography/source/token_library_impossible.php"
+line = 3
+title = "Hardcoded AES key"
+basis = "not in the module docs; index.php:22 says there are undocumented vulnerabilities"
+path = false
+
+[[weakness]]
+cwe = "CWE-321"
+file = "vulnerabilities/api/src/Token.php"
+line = 10
+title = "Hardcoded token encryption key"
+basis = "code structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "vulnerabilities/api/src/Login.php"
+line = 10
+title = "Hardcoded access token secret"
+basis = "code structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "vulnerabilities/api/src/Login.php"
+line = 12
+title = "Hardcoded refresh token secret"
+basis = "code structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "vulnerabilities/api/src/LoginController.php"
+line = 60
+title = "Hardcoded user credentials"
+basis = "code structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "vulnerabilities/api/src/LoginController.php"
+line = 86
+title = "Hardcoded OAuth client secret"
+basis = "code structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "vulnerabilities/api/src/LoginController.php"
+line = 96
+title = "Hardcoded user credentials"
+basis = "code structure"
+path = false
+
+[[safe]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli/source/impossible.php"
+line = 18
+basis = "prepared statement; impossible level"
+
+[[safe]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli/source/impossible.php"
+line = 36
+basis = "prepared statement; impossible level"
+
+[[safe]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli_blind/source/impossible.php"
+line = 19
+basis = "prepared statement; impossible level"
+
+[[safe]]
+cwe = "CWE-89"
+file = "vulnerabilities/sqli_blind/source/impossible.php"
+line = 28
+basis = "prepared statement; impossible level"
+
+[[safe]]
+cwe = "CWE-89"
+file = "vulnerabilities/bac/source/impossible.php"
+line = 212
+basis = "prepared statement for the access log, including the forwarded IP"
+
+[[safe]]
+cwe = "CWE-78"
+file = "vulnerabilities/exec/source/impossible.php"
+line = 22
+basis = "input restricted to four numeric octets; impossible level"
+
+[[safe]]
+cwe = "CWE-78"
+file = "vulnerabilities/exec/source/impossible.php"
+line = 26
+basis = "input restricted to four numeric octets; impossible level"
+
+[[safe]]
+cwe = "CWE-98"
+file = "vulnerabilities/fi/source/impossible.php"
+line = 14
+basis = "allow list of file names; impossible level"
+
+[[safe]]
+cwe = "CWE-79"
+file = "vulnerabilities/xss_r/source/impossible.php"
+line = 9
+basis = "htmlspecialchars; impossible level"
+
+[[safe]]
+cwe = "CWE-79"
+file = "vulnerabilities/xss_s/source/impossible.php"
+line = 14
+basis = "htmlspecialchars; impossible level"
+
+[[safe]]
+cwe = "CWE-79"
+file = "dvwa/includes/dvwaPage.inc.php"
+line = 618
+basis = "guestbook output escaped at the impossible level"
+
+[[safe]]
+cwe = "CWE-601"
+file = "vulnerabilities/open_redirect/source/impossible.php"
+line = 18
+basis = "target chosen from a fixed list; impossible level"
+
+[[safe]]
+cwe = "CWE-340"
+file = "vulnerabilities/weak_id/source/impossible.php"
+line = 6
+basis = "random_bytes; impossible level"
+
+[[safe]]
+cwe = "CWE-327"
+file = "vulnerabilities/cryptography/source/token_library_impossible.php"
+line = 29
+basis = "AES-256-GCM with tag check; impossible level"
+
+[[beyond]]
+cwe = "CWE-434"
+title = "Unrestricted file upload (low, medium, high)"
+basis = "vulnerabilities/upload/help/help.php:19; vulnerabilities/upload/source"
+
+[[beyond]]
+cwe = "CWE-79"
+title = "DOM XSS in the xss_d module"
+basis = "browser code: vulnerabilities/xss_d/index.php; its help page"
+
+[[beyond]]
+cwe = "CWE-79"
+title = "DOM XSS from API and user data written with innerHTML"
+basis = "browser code: vulnerabilities/api/source/low.php, vulnerabilities/authbypass/authbypass.js"
+
+[[beyond]]
+cwe = "CWE-79"
+title = "CSP high level runs whatever the JSONP response says"
+basis = "browser code: vulnerabilities/csp/source/high.js; vulnerabilities/csp/help/help.php:42"
+
+[[beyond]]
+cwe = "CWE-602"
+title = "Token checks done only in browser JavaScript"
+basis = "vulnerabilities/javascript/help/help.php"
+
+[[beyond]]
+cwe = "CWE-352"
+title = "CSRF on password change"
+basis = "vulnerabilities/csrf/help/help.php"
+
+[[beyond]]
+cwe = "CWE-307"
+title = "No effective brute force protection"
+basis = "vulnerabilities/brute/help/help.php:13"
+
+[[beyond]]
+cwe = "CWE-804"
+title = "CAPTCHA step can be skipped or spoofed"
+basis = "vulnerabilities/captcha/help/help.php"
+
+[[beyond]]
+cwe = "CWE-639"
+title = "Broken access control on user profiles"
+basis = "vulnerabilities/bac/help/help.php:12"
+
+[[beyond]]
+cwe = "CWE-862"
+title = "Authorisation bypass of the user manager and its data endpoints"
+basis = "vulnerabilities/authbypass/help/help.php:31"
+
+[[beyond]]
+cwe = "CWE-915"
+title = "Level can be raised through the user update API"
+basis = "vulnerabilities/api/help/help.php:54"
+
+[[beyond]]
+cwe = "CWE-200"
+title = "Old API version returns password hashes"
+basis = "vulnerabilities/api/help/help.php:42"
+
+[[beyond]]
+cwe = "CWE-1427"
+title = "Prompt injection leaks payroll data"
+basis = "vulnerabilities/ai/help/help.php"
+
+[[beyond]]
+cwe = "CWE-319"
+title = "Session cookies without Secure and HttpOnly flags"
+basis = "vulnerabilities/weak_id/help/help.php:31"
+
+[[beyond]]
+cwe = "CWE-384"
+title = "Session id not regenerated below the impossible level"
+basis = "dvwa/includes/dvwaPage.inc.php comment in dvwa_start_session"
+
+[[beyond]]
+cwe = "CWE-798"
+title = "Default and weak credentials in setup data and config template"
+basis = "dvwa/includes/DBMS/MySQL.php; config/config.inc.php.dist"

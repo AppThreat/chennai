@@ -1,0 +1,815 @@
+# What java-sec-code documents about its own weaknesses. See README.md for how labels are made.
+repository = "https://github.com/JoyChou93/java-sec-code"
+commit = "4711f4e186258c6e0dd5c3863e7c9592e7e9026a"
+
+[[weakness]]
+cwe = "CWE-78"
+file = "src/main/java/org/joychou/controller/CommandInject.java"
+line = 30
+title = "Command injection through the filepath parameter"
+basis = "CommandInject.java:19 gives the exploit URL; /sec method beside it"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "src/main/java/org/joychou/controller/CommandInject.java"
+line = 47
+title = "Command injection through the Host header"
+basis = "CommandInject.java:35 'Host Injection' comment"
+path = true
+
+[[weakness]]
+cwe = "CWE-502"
+file = "src/main/java/org/joychou/controller/Deserialize.java"
+line = 50
+title = "Deserialization of the rememberMe cookie"
+basis = "class comment 'Deserialize RCE'; /rememberMe/vuln"
+path = true
+
+[[weakness]]
+cwe = "CWE-502"
+file = "src/main/java/org/joychou/controller/Deserialize.java"
+line = 93
+title = "Jackson default typing deserializes the payload parameter"
+basis = "Deserialize.java:87 payload comment; enableDefaultTyping at line 91"
+path = true
+
+[[weakness]]
+cwe = "CWE-502"
+file = "src/main/java/org/joychou/controller/Fastjson.java"
+line = 23
+title = "Fastjson 1.2.24 parseObject on the request body"
+basis = "README lists Fastjson; main method shows the gadget payload"
+path = true
+
+[[weakness]]
+cwe = "CWE-22"
+file = "src/main/java/org/joychou/controller/FileUpload.java"
+line = 63
+title = "Upload path built from the original file name"
+basis = "FileUpload.java:38 'upload any file'; structure: name is concatenated into the path"
+path = true
+
+[[weakness]]
+cwe = "CWE-22"
+file = "src/main/java/org/joychou/controller/FileUpload.java"
+line = 145
+title = "Picture upload path built from the original file name, content checks do not restrict the directory"
+basis = "structure: fileName from getOriginalFilename concatenated at line 144"
+path = true
+
+[[weakness]]
+cwe = "CWE-22"
+file = "src/main/java/org/joychou/controller/FileUpload.java"
+line = 160
+title = "Rejected upload deletes a path built from the original file name"
+basis = "structure: deleteFile(filePath) at lines 107, 125, 136 with filePath from line 92"
+path = true
+
+[[weakness]]
+cwe = "CWE-22"
+file = "src/main/java/org/joychou/controller/PathTraversal.java"
+line = 45
+title = "Arbitrary file read through the filepath parameter"
+basis = "/path_traversal/vul, PathTraversal.java:22 exploit URL"
+path = true
+
+[[weakness]]
+cwe = "CWE-94"
+file = "src/main/java/org/joychou/controller/QLExpress.java"
+line = 26
+title = "QLExpress executes the request body"
+basis = "/vuln1 mapping and class-loading payload comment at line 16"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "src/main/java/org/joychou/controller/Rce.java"
+line = 36
+title = "Runtime.exec of the cmd parameter"
+basis = "class comment 'Java code execute'; README lists RCE Runtime"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "src/main/java/org/joychou/controller/Rce.java"
+line = 70
+title = "ProcessBuilder runs the cmd parameter in a shell"
+basis = "Rce.java:60 POC comment"
+path = true
+
+[[weakness]]
+cwe = "CWE-94"
+file = "src/main/java/org/joychou/controller/Rce.java"
+line = 100
+title = "Script engine loads JavaScript from a caller-supplied URL"
+basis = "Rce.java:87-90 exploit comment"
+path = true
+
+[[weakness]]
+cwe = "CWE-502"
+file = "src/main/java/org/joychou/controller/Rce.java"
+line = 113
+title = "SnakeYAML load of the content parameter"
+basis = "/vuln/yarm and payload comment at line 105"
+path = true
+
+[[weakness]]
+cwe = "CWE-94"
+file = "src/main/java/org/joychou/controller/Rce.java"
+line = 129
+title = "Groovy evaluates the content parameter"
+basis = "Rce.java:123 exploit URL"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "src/main/java/org/joychou/controller/SQLI.java"
+line = 67
+title = "JDBC query concatenates username"
+basis = "/jdbc/vuln, comment 'sqli vuln code'"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "src/main/java/org/joychou/controller/SQLI.java"
+line = 153
+title = "PreparedStatement built by concatenating username"
+basis = "SQLI.java:135 'Incorrect use of prepareStatement'"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "src/main/java/org/joychou/mapper/UserMapper.java"
+line = 20
+title = "MyBatis ${username} in @Select"
+basis = "SQLI.java:177 'Sql injection of mybatis vuln code' (vuln01)"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "src/main/resources/mapper/UserMapper.xml"
+line = 17
+title = "MyBatis ${_parameter} inside a like clause"
+basis = "/mybatis/vuln02"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "src/main/resources/mapper/UserMapper.xml"
+line = 23
+title = "MyBatis ${order} in order by"
+basis = "/mybatis/orderby/vuln03"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/util/HttpUtils.java"
+line = 95
+title = "URLConnection to a caller-supplied URL (also reads file:)"
+basis = "/ssrf/urlConnection/vuln"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/util/HttpUtils.java"
+line = 119
+title = "HttpURLConnection to a caller-supplied URL"
+basis = "/ssrf/HttpURLConnection/vuln"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/controller/SSRF.java"
+line = 130
+title = "openStream on a caller-supplied URL"
+basis = "SSRF.java:111-115 'Download the url file' with file:///etc/passwd example"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/util/HttpUtils.java"
+line = 210
+title = "HttpAsyncClient request to a caller-supplied URL"
+basis = "/ssrf/HttpSyncClients/vuln"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/impl/HttpServiceImpl.java"
+line = 41
+title = "RestTemplate request (redirects off) to a caller-supplied URL"
+basis = "/ssrf/restTemplate/vuln1"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/impl/HttpServiceImpl.java"
+line = 30
+title = "RestTemplate request to a caller-supplied URL"
+basis = "/ssrf/restTemplate/vuln2"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/controller/SSRF.java"
+line = 300
+title = "Hutool HttpUtil.get on a caller-supplied URL"
+basis = "/ssrf/hutool/vuln"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/controller/SSRF.java"
+line = 314
+title = "DNS rebinding bypasses the internal address check"
+basis = "/ssrf/dnsrebind/vuln, SSRF.java:305"
+path = true
+
+[[weakness]]
+cwe = "CWE-1336"
+file = "src/main/java/org/joychou/controller/SSTI.java"
+line = 37
+title = "Velocity evaluates a caller-supplied template"
+basis = "SSTI.java:18-21"
+path = true
+
+[[weakness]]
+cwe = "CWE-917"
+file = "src/main/java/org/joychou/controller/SpEL.java"
+line = 27
+title = "SpEL parses and evaluates the value parameter"
+basis = "/spel/vuln1, comment 'Use Spel to execute cmd'"
+path = true
+
+[[weakness]]
+cwe = "CWE-917"
+file = "src/main/java/org/joychou/controller/SpEL.java"
+line = 40
+title = "SpEL template evaluation with StandardEvaluationContext"
+basis = "/spel/vuln2, comment 'trigger vulnerability point'"
+path = true
+
+[[weakness]]
+cwe = "CWE-601"
+file = "src/main/java/org/joychou/controller/URLRedirect.java"
+line = 33
+title = "redirect: view name from the url parameter"
+basis = "class comment 'vulnerability code ... url redirect'"
+path = true
+
+[[weakness]]
+cwe = "CWE-601"
+file = "src/main/java/org/joychou/controller/URLRedirect.java"
+line = 45
+title = "Location header from the url parameter"
+basis = "/urlRedirect/setHeader"
+path = true
+
+[[weakness]]
+cwe = "CWE-601"
+file = "src/main/java/org/joychou/controller/URLRedirect.java"
+line = 56
+title = "sendRedirect to the url parameter"
+basis = "/urlRedirect/sendRedirect"
+path = true
+
+[[weakness]]
+cwe = "CWE-601"
+file = "src/main/java/org/joychou/controller/URLWhiteList.java"
+line = 114
+title = "Redirect allow list bypassed through java.net.URL host parsing"
+basis = "URLWhiteList.java:90-93 bypass comment; /vuln/url_bypass"
+path = true
+
+[[weakness]]
+cwe = "CWE-321"
+file = "src/main/java/org/joychou/controller/Shiro.java"
+line = 20
+title = "Hardcoded Shiro rememberMe AES key"
+basis = "structure: constant key used to decrypt the cookie at line 35; README lists Shiro"
+path = true
+
+[[weakness]]
+cwe = "CWE-502"
+file = "src/main/java/org/joychou/controller/Shiro.java"
+line = 38
+title = "Deserialization of the decrypted rememberMe cookie"
+basis = "/shiro/deserialize"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "src/main/java/org/joychou/config/WebSocketsCmdEndpoint.java"
+line = 31
+title = "Injected WebSocket endpoint runs messages with cmd.exe"
+basis = "WebSockets.java:19 comment: add a WebSocket to achieve command execution"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "src/main/java/org/joychou/config/WebSocketsCmdEndpoint.java"
+line = 33
+title = "Injected WebSocket endpoint runs messages with bash"
+basis = "WebSockets.java:19 comment: add a WebSocket to achieve command execution"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/config/WebSocketsProxyEndpoint.java"
+line = 79
+title = "Injected WebSocket endpoint proxies to any host and port"
+basis = "structure: /websocket/proxy registers it; address comes from the client message"
+path = true
+
+[[weakness]]
+cwe = "CWE-94"
+file = "src/main/java/org/joychou/controller/WebSockets.java"
+line = 41
+title = "Caller chooses the path at which a command endpoint is registered"
+basis = "WebSockets.java:19"
+path = true
+
+[[weakness]]
+cwe = "CWE-94"
+file = "src/main/java/org/joychou/controller/WebSockets.java"
+line = 64
+title = "Caller chooses the path at which a proxy endpoint is registered"
+basis = "structure: same pattern as /websocket/cmd"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "src/main/java/org/joychou/config/TomcatFilterMemShell.java"
+line = 82
+title = "Backdoor filter executes the cmd_ parameter (registration annotation commented out)"
+basis = "class name and line 21 'backdoor' message"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "src/main/java/org/joychou/controller/XSS.java"
+line = 30
+title = "Reflected XSS"
+basis = "XSS.java:21-22 'Vuln Code. ReflectXSS'"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "src/main/java/org/joychou/controller/XSS.java"
+line = 58
+title = "XSS from the xss cookie"
+basis = "XSS.java:49-50 'Vul Code. StoredXSS Step2'"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "src/main/java/org/joychou/controller/Log4j.java"
+line = 21
+title = "token parameter returned unencoded from a @RestController"
+basis = "structure: same shape as XSS.reflect"
+path = true
+
+[[weakness]]
+cwe = "CWE-917"
+file = "src/main/java/org/joychou/controller/Log4j.java"
+line = 20
+title = "Log4Shell: log4j 2.9.1 logs the token parameter"
+basis = "Log4j.java:14 JNDI payload comment"
+path = true
+
+[[weakness]]
+cwe = "CWE-502"
+file = "src/main/java/org/joychou/controller/XStreamRce.java"
+line = 29
+title = "XStream fromXML with AnyTypePermission"
+basis = "XStreamRce.java:28 comment"
+path = true
+
+[[weakness]]
+cwe = "CWE-94"
+file = "src/main/java/org/joychou/controller/ClassDataLoader.java"
+line = 25
+title = "defineClass on caller-supplied bytes (class has no controller annotation)"
+basis = "structure: classData parameter decoded and loaded"
+path = true
+
+[[weakness]]
+cwe = "CWE-94"
+file = "src/main/java/org/joychou/controller/Jdbc.java"
+line = 25
+title = "Caller-supplied PostgreSQL JDBC URL (CVE-2022-21724)"
+basis = "Jdbc.java:10 'Jdbc Attack', line 18"
+path = true
+
+[[weakness]]
+cwe = "CWE-94"
+file = "src/main/java/org/joychou/controller/Jdbc.java"
+line = 34
+title = "Caller-supplied DB2 JDBC URL (JNDI)"
+basis = "Jdbc.java:10 'Jdbc Attack'"
+path = true
+
+[[weakness]]
+cwe = "CWE-321"
+file = "src/main/java/org/joychou/util/JwtUtils.java"
+line = 20
+title = "Hardcoded weak JWT HMAC secret"
+basis = "structure: SECRET = 123456 signs and verifies tokens; README lists JWT"
+path = false
+
+[[weakness]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 54
+title = "XXE in xmlReader"
+basis = "/xxe/xmlReader/vuln"
+path = true
+
+[[weakness]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 94
+title = "XXE in SAXBuilder"
+basis = "/xxe/SAXBuilder/vuln"
+path = true
+
+[[weakness]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 131
+title = "XXE in SAXReader"
+basis = "/xxe/SAXReader/vuln"
+path = true
+
+[[weakness]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 168
+title = "XXE in SAXParser"
+basis = "/xxe/SAXParser/vuln"
+path = true
+
+[[weakness]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 205
+title = "XXE in Digester"
+basis = "/xxe/Digester/vuln"
+path = true
+
+[[weakness]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 242
+title = "XXE in DocumentBuilder"
+basis = "/xxe/DocumentBuilder/vuln"
+path = true
+
+[[weakness]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 298
+title = "XXE in DocumentBuilder/xinclude"
+basis = "/xxe/DocumentBuilder/xinclude/vuln"
+path = true
+
+[[weakness]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 351
+title = "XXE in XMLReader"
+basis = "/xxe/XMLReader/vuln"
+path = true
+
+[[weakness]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 392
+title = "XXE in DocumentHelper.parseText"
+basis = "/xxe/DocumentHelper/vuln, comment at line 385"
+path = true
+
+[[weakness]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 420
+title = "XXE in XMLBeam request body projection (CVE-2018-1259)"
+basis = "XXE.java:417, /xmlbeam/vuln"
+path = true
+
+[[weakness]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/othervulns/ooxmlXXE.java"
+line = 46
+title = "XXE in poi-ooxml 3.9"
+basis = "comment 'xxe vuln'"
+path = true
+
+[[weakness]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/othervulns/xlsxStreamerXXE.java"
+line = 36
+title = "XXE in xlsx-streamer 2.0.0"
+basis = "xlsxStreamerXXE.java:16 'xxe vuln code'"
+path = true
+
+[[weakness]]
+cwe = "CWE-798"
+file = "src/main/resources/application.properties"
+line = 4
+title = "Hardcoded database password"
+basis = "structure: spring.datasource.password"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "src/main/resources/application.properties"
+line = 59
+title = "Hardcoded access key secret exposed by actuator"
+basis = "application.properties:57 'Fake aksk. Simulate actuator info leak'"
+path = false
+
+[[safe]]
+cwe = "CWE-78"
+file = "src/main/java/org/joychou/controller/CommandInject.java"
+line = 60
+basis = "/codeinject/sec filters the input with SecurityUtil.cmdFilter"
+
+[[safe]]
+cwe = "CWE-113"
+file = "src/main/java/org/joychou/controller/CRLFInjection.java"
+line = 23
+basis = "mapping /crlf/safecode and class comment 'no CRLF vulns'"
+
+[[safe]]
+cwe = "CWE-113"
+file = "src/main/java/org/joychou/controller/CRLFInjection.java"
+line = 24
+basis = "mapping /crlf/safecode and class comment 'no CRLF vulns'"
+
+[[safe]]
+cwe = "CWE-502"
+file = "src/main/java/org/joychou/controller/Deserialize.java"
+line = 77
+basis = "/rememberMe/security uses AntObjectInputStream class deny list"
+
+[[safe]]
+cwe = "CWE-434"
+file = "src/main/java/org/joychou/controller/FileUpload.java"
+line = 145
+basis = "/upload/picture checks suffix, MIME type and image content before writing ('only upload picture')"
+
+[[safe]]
+cwe = "CWE-22"
+file = "src/main/java/org/joychou/controller/PathTraversal.java"
+line = 35
+basis = "/path_traversal/sec calls SecurityUtil.pathFilter first"
+
+[[safe]]
+cwe = "CWE-94"
+file = "src/main/java/org/joychou/controller/QLExpress.java"
+line = 40
+basis = "/sec enables forbidInvokeSecurityRiskMethods and a method allow list"
+
+[[safe]]
+cwe = "CWE-502"
+file = "src/main/java/org/joychou/controller/Rce.java"
+line = 119
+basis = "/sec/yarm uses SafeConstructor"
+
+[[safe]]
+cwe = "CWE-89"
+file = "src/main/java/org/joychou/controller/SQLI.java"
+line = 111
+basis = "/jdbc/sec uses a PreparedStatement parameter ('fix code')"
+
+[[safe]]
+cwe = "CWE-89"
+file = "src/main/java/org/joychou/mapper/UserMapper.java"
+line = 17
+basis = "findByUserName uses #{username}; /mybatis/sec01"
+
+[[safe]]
+cwe = "CWE-89"
+file = "src/main/resources/mapper/UserMapper.xml"
+line = 28
+basis = "findById uses #{id}; /mybatis/sec02"
+
+[[safe]]
+cwe = "CWE-89"
+file = "src/main/resources/mapper/UserMapper.xml"
+line = 33
+basis = "static query; /mybatis/sec03"
+
+[[safe]]
+cwe = "CWE-89"
+file = "src/main/java/org/joychou/controller/SQLI.java"
+line = 242
+basis = "/mybatis/orderby/sec04 filters sort with SecurityUtil.sqlFilter"
+
+[[safe]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/controller/SSRF.java"
+line = 60
+basis = "/urlConnection/sec checks the protocol and starts the SSRF socket hook"
+
+[[safe]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/controller/SSRF.java"
+line = 78
+basis = "/HttpURLConnection/sec starts the SSRF socket hook"
+
+[[safe]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/util/HttpUtils.java"
+line = 44
+basis = "only reached from /ssrf/commonsHttpClient/sec, which starts the SSRF socket hook"
+
+[[safe]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/util/HttpUtils.java"
+line = 59
+basis = "only reached from /ssrf/request/sec, which starts the SSRF socket hook"
+
+[[safe]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/util/HttpUtils.java"
+line = 76
+basis = "only reached from /ssrf/httpclient/sec, which starts the SSRF socket hook"
+
+[[safe]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/util/HttpUtils.java"
+line = 151
+basis = "only reached from /ssrf/Jsoup/sec, which starts the SSRF socket hook"
+
+[[safe]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/util/HttpUtils.java"
+line = 168
+basis = "only reached from /ssrf/okhttp/sec, which starts the SSRF socket hook"
+
+[[safe]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/util/HttpUtils.java"
+line = 182
+basis = "only reached from /ssrf/ImageIO/sec, which starts the SSRF socket hook"
+
+[[safe]]
+cwe = "CWE-918"
+file = "src/main/java/org/joychou/util/HttpUtils.java"
+line = 198
+basis = "only reached from /ssrf/IOUtils/sec, which starts the SSRF socket hook"
+
+[[safe]]
+cwe = "CWE-917"
+file = "src/main/java/org/joychou/controller/SpEL.java"
+line = 52
+basis = "/spel/sec uses SimpleEvaluationContext"
+
+[[safe]]
+cwe = "CWE-601"
+file = "src/main/java/org/joychou/controller/URLRedirect.java"
+line = 70
+basis = "URLRedirect.java:61 'Safe code' (forward stays on the server)"
+
+[[safe]]
+cwe = "CWE-601"
+file = "src/main/java/org/joychou/controller/URLRedirect.java"
+line = 91
+basis = "/sendRedirect/sec checks SecurityUtil.checkURL"
+
+[[safe]]
+cwe = "CWE-79"
+file = "src/main/java/org/joychou/controller/XSS.java"
+line = 68
+basis = "XSS.java:62 'safe Code' HTML-encodes"
+
+[[safe]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 75
+basis = "/xxe/xmlReader/sec disables DOCTYPE and external entities"
+
+[[safe]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 113
+basis = "/xxe/SAXBuilder/sec disables DOCTYPE and external entities"
+
+[[safe]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 152
+basis = "/xxe/SAXReader/sec disables DOCTYPE and external entities"
+
+[[safe]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 189
+basis = "/xxe/SAXParser/sec disables DOCTYPE and external entities"
+
+[[safe]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 223
+basis = "/xxe/Digester/sec disables DOCTYPE and external entities"
+
+[[safe]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 276
+basis = "/xxe/DocumentBuilder/sec disables DOCTYPE and external entities"
+
+[[safe]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 328
+basis = "/xxe/DocumentBuilder/xinclude/sec disables DOCTYPE and external entities"
+
+[[safe]]
+cwe = "CWE-611"
+file = "src/main/java/org/joychou/controller/XXE.java"
+line = 374
+basis = "/xxe/XMLReader/sec disables DOCTYPE and external entities"
+
+[[beyond]]
+cwe = "CWE-639"
+title = "Identity taken from the nick cookie"
+basis = "Cookies.java:17 comment, /cookie/vuln01-06"
+
+[[beyond]]
+cwe = "CWE-942"
+title = "CORS reflects any origin or allows *"
+basis = "/cors/vuln/origin, /vuln/setHeader, /vuln/crossOrigin"
+
+[[beyond]]
+cwe = "CWE-352"
+title = "CSRF protection disabled"
+basis = "README CSRF; application.properties:29, WebSecurityConfig.java:65"
+
+[[beyond]]
+cwe = "CWE-352"
+title = "JSONP hijacking and token leak"
+basis = "README JSONP; Jsonp.java /vuln/*, /getToken; Object2Jsonp.java"
+
+[[beyond]]
+cwe = "CWE-434"
+title = "Unrestricted file upload"
+basis = "FileUpload.java:38 'upload any file'; imageConfig.java serves /tmp/ as /image/**"
+
+[[beyond]]
+cwe = "CWE-863"
+title = "getRequestURI based path exclusion bypass"
+basis = "GetRequestURI.java:15-23"
+
+[[beyond]]
+cwe = "CWE-863"
+title = "CVE-2022-22978 regexMatchers bypass"
+basis = "WebSecurityConfig.java:78-79, Dotall.java:11"
+
+[[beyond]]
+cwe = "CWE-290"
+title = "Client IP taken from headers"
+basis = "IPForge.java:29"
+
+[[beyond]]
+cwe = "CWE-20"
+title = "URL allow list bypass with endsWith, contains and regex"
+basis = "URLWhiteList.java:33-72"
+
+[[beyond]]
+cwe = "CWE-1395"
+title = "Vulnerable dependencies (fastjson, log4j, commons-collections, shiro, poi and others)"
+basis = "pom.xml; controller comments"
+
+[[beyond]]
+cwe = "CWE-200"
+title = "Actuator endpoints open and Jolokia/logback JMX to RCE"
+basis = "README 'Actuators to RCE'; application.properties:11; logback-online.xml:11"
+
+[[beyond]]
+cwe = "CWE-200"
+title = "Swagger UI enabled"
+basis = "README Swagger; SwaggerConfig.java"
+
+[[beyond]]
+cwe = "CWE-502"
+title = "Java RMI registry attack surface"
+basis = "README 'Java RMI'; RMI/Server.java:22"
+
+[[beyond]]
+cwe = "CWE-521"
+title = "Weak user passwords"
+basis = "README login; WebSecurityConfig.java:113-114; create_db.sql"
+
+[[beyond]]
+cwe = "CWE-532"
+title = "Passwords written to the log"
+basis = "LoginFailureHandler.java:26"
+
+[[beyond]]
+cwe = "CWE-489"
+title = "JDWP debug port exposed"
+basis = "docker-compose.yml:5"

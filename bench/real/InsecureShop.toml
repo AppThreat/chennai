@@ -1,0 +1,138 @@
+# What InsecureShop documents about its own weaknesses. See README.md for how labels are made.
+repository = "https://github.com/hax0rgb/InsecureShop"
+commit = "76ed1772a12c61a60f4a685770482e0e1f6cf4a7"
+
+[[weakness]]
+cwe = "CWE-798"
+file = "app/src/main/java/com/insecureshop/util/Util.kt"
+line = 14
+title = "Hardcoded login credentials"
+basis = "README.md Vulnerabilities #1"
+path = false
+
+[[weakness]]
+cwe = "CWE-939"
+file = "app/src/main/java/com/insecureshop/WebViewActivity.kt"
+line = 45
+title = "Deeplink loads an arbitrary URL in the WebView (/web unchecked, /webview endsWith check bypassable)"
+basis = "README.md Vulnerabilities #2 and #3"
+path = true
+
+[[weakness]]
+cwe = "CWE-939"
+file = "app/src/main/java/com/insecureshop/WebView2Activity.kt"
+line = 36
+title = "Intent data URI loaded in WebView"
+basis = "README.md Vulnerabilities #6 and #13"
+path = true
+
+[[weakness]]
+cwe = "CWE-939"
+file = "app/src/main/java/com/insecureshop/WebView2Activity.kt"
+line = 38
+title = "url query parameter loaded in WebView"
+basis = "README.md Vulnerabilities #6"
+path = true
+
+[[weakness]]
+cwe = "CWE-939"
+file = "app/src/main/java/com/insecureshop/WebView2Activity.kt"
+line = 40
+title = "url extra loaded in WebView"
+basis = "README.md Vulnerabilities #6, #9 and #13"
+path = true
+
+[[weakness]]
+cwe = "CWE-939"
+file = "app/src/main/java/com/insecureshop/PrivateActivity.kt"
+line = 34
+title = "url extra loaded in a WebView with universal file access, reachable by intent redirection"
+basis = "structure and README.md Vulnerabilities #5, #17"
+path = true
+
+[[weakness]]
+cwe = "CWE-926"
+file = "app/src/main/java/com/insecureshop/WebView2Activity.kt"
+line = 23
+title = "Embedded intent is passed to startActivity"
+basis = "README.md Vulnerabilities #5"
+path = true
+
+[[weakness]]
+cwe = "CWE-94"
+file = "app/src/main/java/com/insecureshop/LoginActivity.kt"
+line = 59
+title = "Code loaded and invoked from any package with the com.insecureshopapp prefix"
+basis = "README.md Vulnerabilities #4"
+path = true
+
+[[weakness]]
+cwe = "CWE-22"
+file = "app/src/main/java/com/insecureshop/ChooserActivity.kt"
+line = 41
+title = "Caller-supplied path is opened and copied to external storage"
+basis = "README.md Vulnerabilities #7"
+path = true
+
+[[weakness]]
+cwe = "CWE-295"
+file = "app/src/main/java/com/insecureshop/util/CustomWebViewClient.kt"
+line = 11
+title = "WebView proceeds past SSL errors"
+basis = "README.md Vulnerabilities #16"
+path = false
+
+[[beyond]]
+cwe = "CWE-1395"
+title = "Vulnerable third-party component"
+basis = "README.md Vulnerabilities #8"
+
+[[beyond]]
+cwe = "CWE-925"
+title = "Exported activity registers a receiver that takes web_url from any app (CustomReceiver.kt)"
+basis = "README.md Vulnerabilities #9"
+
+[[beyond]]
+cwe = "CWE-798"
+title = "AWS Cognito identity pool id in res/values/strings.xml and misconfigured pool"
+basis = "README.md Vulnerabilities #10"
+
+[[beyond]]
+cwe = "CWE-732"
+title = "FileProvider root-path exposes the whole file system (res/xml/provider_paths.xml:4)"
+basis = "README.md Vulnerabilities #11"
+
+[[beyond]]
+cwe = "CWE-927"
+title = "Credentials sent in an implicit broadcast (AboutUsActivity.kt:35)"
+basis = "README.md Vulnerabilities #12"
+
+[[beyond]]
+cwe = "CWE-927"
+title = "Implicit intents for the WebView can be intercepted (SendingDataViaActionActivity.kt:27, ProductDetailBroadCast.kt:12)"
+basis = "README.md Vulnerabilities #13"
+
+[[beyond]]
+cwe = "CWE-926"
+title = "Exported ResultActivity returns the incoming intent with setResult (ResultActivity.kt:11)"
+basis = "README.md Vulnerabilities #14"
+
+[[beyond]]
+cwe = "CWE-926"
+title = "Exported content provider returns credentials (InsecureShopProvider.kt:34)"
+basis = "README.md Vulnerabilities #15"
+
+[[beyond]]
+cwe = "CWE-749"
+title = "WebViews allow universal access from file URLs (WebViewActivity.kt:28, WebView2Activity.kt:33, PrivateActivity.kt:28)"
+basis = "README.md Vulnerabilities #17"
+
+[[beyond]]
+cwe = "CWE-312"
+title = "Credentials stored unencrypted in SharedPreferences (util/Prefs.kt:35)"
+basis = "README.md Vulnerabilities #18"
+
+[[beyond]]
+cwe = "CWE-532"
+title = "Credentials written to logcat (LoginActivity.kt:39)"
+basis = "README.md Vulnerabilities #19"

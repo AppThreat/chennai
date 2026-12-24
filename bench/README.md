@@ -108,6 +108,21 @@ chennai-bench replay fixtures/replay/results
 `fixtures/replay` holds hand-written sample outputs and the rollup they must give. They test the
 scorer and are not measurements of chennai.
 
+### `real`
+
+Runs `chennai scan` on real projects that document their own weaknesses and compares the findings with
+the labels in `real/`. It calls no model.
+
+```sh
+git clone https://github.com/OWASP/NodeGoat projects/NodeGoat   # and check out the commit of its label file
+./target/release/chennai-bench real --projects ./projects --chennai ../tui/target/release/chennai
+```
+
+A label is found when a finding of the same CWE family ends within five lines of it. A label that is not
+found is either named in the notes of the report, or the report says nothing about it, which is worse.
+Findings without a label are counted and not judged, because no list of a project's weaknesses is complete.
+`real/README.md` says how the labels were made.
+
 ### Accepted input
 
 Each result file records one run: `case`, `mode`, `rep`, `wall_secs`, and either `chennai_output` or

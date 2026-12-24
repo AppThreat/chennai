@@ -1,0 +1,1298 @@
+# What Damn_Vulnerable_C_Program documents about its own weaknesses. See README.md for how labels are made.
+repository = "https://github.com/hardik05/Damn_Vulnerable_C_Program"
+commit = "8dcbd202887f587783952a320a2301de701be529"
+
+[[weakness]]
+cwe = "CWE-674"
+file = "dvcp.c"
+line = 25
+title = "Unbounded recursion exhausts the stack"
+basis = "ReadMe.md lists this class; comment \"stack exhaustion here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-126"
+file = "dvcp.c"
+line = 48
+title = "printf %s on input fields that need not be NUL terminated"
+basis = "structure: raw bytes are printed as strings"
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "dvcp.c"
+line = 54
+title = "Integer overflow in width + height used as allocation size"
+basis = "ReadMe.md lists this class; comment \"integer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "dvcp.c"
+line = 58
+title = "memcpy of img data into an undersized heap buffer"
+basis = "ReadMe.md lists this class; comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-415"
+file = "dvcp.c"
+line = 62
+title = "Double free of buff1"
+basis = "ReadMe.md lists this class; comment \"double free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-416"
+file = "dvcp.c"
+line = 67
+title = "Write to buff1 after free"
+basis = "ReadMe.md lists this class; comment \"use after free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-191"
+file = "dvcp.c"
+line = 74
+title = "Integer underflow in width - height + 100"
+basis = "ReadMe.md lists this class; comment \"integer underflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-369"
+file = "dvcp.c"
+line = 82
+title = "Division by zero when height is 0"
+basis = "ReadMe.md lists this class; comment \"divide by zero\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "dvcp.c"
+line = 87
+title = "memcpy into a buffer of size3 bytes"
+basis = "structure: buff4 is allocated with input-derived size3"
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "dvcp.c"
+line = 90
+title = "Stack out of bounds read at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "dvcp.c"
+line = 91
+title = "Heap out of bounds read from buff4"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-121"
+file = "dvcp.c"
+line = 94
+title = "Stack out of bounds write at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "dvcp.c"
+line = 95
+title = "Heap out of bounds write to buff4"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-401"
+file = "dvcp.c"
+line = 99
+title = "Memory leak: buff4 set to NULL without free"
+basis = "ReadMe.md lists this class; comment \"memory leak here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "dvcp.c"
+line = 104
+title = "Integer overflow in width * height"
+basis = "structure: unchecked product of input fields"
+path = true
+
+[[weakness]]
+cwe = "CWE-400"
+file = "dvcp.c"
+line = 113
+title = "Allocation loop exhausts the heap"
+basis = "ReadMe.md lists this class; comment \"heap exhaustion here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "dvcp.c"
+line = 79
+title = "memcpy into a buffer of size2 bytes"
+basis = "comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-674"
+file = "imgRead.c"
+line = 25
+title = "Unbounded recursion exhausts the stack"
+basis = "ReadMe.md lists this class; comment \"stack exhaustion here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-126"
+file = "imgRead.c"
+line = 48
+title = "printf %s on input fields that need not be NUL terminated"
+basis = "structure: raw bytes are printed as strings"
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "imgRead.c"
+line = 54
+title = "Integer overflow in width + height used as allocation size"
+basis = "ReadMe.md lists this class; comment \"integer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "imgRead.c"
+line = 58
+title = "memcpy of img data into an undersized heap buffer"
+basis = "ReadMe.md lists this class; comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-415"
+file = "imgRead.c"
+line = 62
+title = "Double free of buff1"
+basis = "ReadMe.md lists this class; comment \"double free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-416"
+file = "imgRead.c"
+line = 67
+title = "Write to buff1 after free"
+basis = "ReadMe.md lists this class; comment \"use after free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-191"
+file = "imgRead.c"
+line = 74
+title = "Integer underflow in width - height + 100"
+basis = "ReadMe.md lists this class; comment \"integer underflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-369"
+file = "imgRead.c"
+line = 82
+title = "Division by zero when height is 0"
+basis = "ReadMe.md lists this class; comment \"divide by zero\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "imgRead.c"
+line = 87
+title = "memcpy into a buffer of size3 bytes"
+basis = "structure: buff4 is allocated with input-derived size3"
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "imgRead.c"
+line = 90
+title = "Stack out of bounds read at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "imgRead.c"
+line = 91
+title = "Heap out of bounds read from buff4"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-121"
+file = "imgRead.c"
+line = 94
+title = "Stack out of bounds write at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "imgRead.c"
+line = 95
+title = "Heap out of bounds write to buff4"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-401"
+file = "imgRead.c"
+line = 99
+title = "Memory leak: buff4 set to NULL without free"
+basis = "ReadMe.md lists this class; comment \"memory leak here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "imgRead.c"
+line = 104
+title = "Integer overflow in width * height"
+basis = "structure: unchecked product of input fields"
+path = true
+
+[[weakness]]
+cwe = "CWE-400"
+file = "imgRead.c"
+line = 113
+title = "Allocation loop exhausts the heap"
+basis = "ReadMe.md lists this class; comment \"heap exhaustion here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "imgRead.c"
+line = 79
+title = "memcpy into a buffer of size2 bytes"
+basis = "comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-674"
+file = "linux/imgRead.c"
+line = 25
+title = "Unbounded recursion exhausts the stack"
+basis = "ReadMe.md lists this class; comment \"stack exhaustion here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-126"
+file = "linux/imgRead.c"
+line = 48
+title = "printf %s on input fields that need not be NUL terminated"
+basis = "structure: raw bytes are printed as strings"
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "linux/imgRead.c"
+line = 54
+title = "Integer overflow in width + height used as allocation size"
+basis = "ReadMe.md lists this class; comment \"integer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/imgRead.c"
+line = 58
+title = "memcpy of img data into an undersized heap buffer"
+basis = "ReadMe.md lists this class; comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-415"
+file = "linux/imgRead.c"
+line = 62
+title = "Double free of buff1"
+basis = "ReadMe.md lists this class; comment \"double free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-416"
+file = "linux/imgRead.c"
+line = 67
+title = "Write to buff1 after free"
+basis = "ReadMe.md lists this class; comment \"use after free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-191"
+file = "linux/imgRead.c"
+line = 74
+title = "Integer underflow in width - height + 100"
+basis = "ReadMe.md lists this class; comment \"integer underflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-369"
+file = "linux/imgRead.c"
+line = 82
+title = "Division by zero when height is 0"
+basis = "ReadMe.md lists this class; comment \"divide by zero\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/imgRead.c"
+line = 87
+title = "memcpy into a buffer of size3 bytes"
+basis = "structure: buff4 is allocated with input-derived size3"
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "linux/imgRead.c"
+line = 90
+title = "Stack out of bounds read at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "linux/imgRead.c"
+line = 91
+title = "Heap out of bounds read from buff4"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-121"
+file = "linux/imgRead.c"
+line = 94
+title = "Stack out of bounds write at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/imgRead.c"
+line = 95
+title = "Heap out of bounds write to buff4"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-401"
+file = "linux/imgRead.c"
+line = 99
+title = "Memory leak: buff4 set to NULL without free"
+basis = "ReadMe.md lists this class; comment \"memory leak here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "linux/imgRead.c"
+line = 104
+title = "Integer overflow in width * height"
+basis = "structure: unchecked product of input fields"
+path = true
+
+[[weakness]]
+cwe = "CWE-400"
+file = "linux/imgRead.c"
+line = 113
+title = "Allocation loop exhausts the heap"
+basis = "ReadMe.md lists this class; comment \"heap exhaustion here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/imgRead.c"
+line = 79
+title = "memcpy into a buffer of size2 bytes"
+basis = "comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-674"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 25
+title = "Unbounded recursion exhausts the stack"
+basis = "ReadMe.md lists this class; comment \"stack exhaustion here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-126"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 48
+title = "printf %s on input fields that need not be NUL terminated"
+basis = "structure: raw bytes are printed as strings"
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 54
+title = "Integer overflow in width + height used as allocation size"
+basis = "ReadMe.md lists this class; comment \"integer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 58
+title = "memcpy of img data into an undersized heap buffer"
+basis = "ReadMe.md lists this class; comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-415"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 62
+title = "Double free of buff1"
+basis = "ReadMe.md lists this class; comment \"double free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-416"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 67
+title = "Write to buff1 after free"
+basis = "ReadMe.md lists this class; comment \"use after free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-191"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 74
+title = "Integer underflow in width - height + 100"
+basis = "ReadMe.md lists this class; comment \"integer underflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-369"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 82
+title = "Division by zero when height is 0"
+basis = "ReadMe.md lists this class; comment \"divide by zero\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 87
+title = "memcpy into a buffer of size3 bytes"
+basis = "structure: buff4 is allocated with input-derived size3"
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 90
+title = "Stack out of bounds read at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 91
+title = "Heap out of bounds read from buff4"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-121"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 94
+title = "Stack out of bounds write at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 95
+title = "Heap out of bounds write to buff4"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-401"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 99
+title = "Memory leak: buff4 set to NULL without free"
+basis = "ReadMe.md lists this class; comment \"memory leak here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 104
+title = "Integer overflow in width * height"
+basis = "structure: unchecked product of input fields"
+path = true
+
+[[weakness]]
+cwe = "CWE-400"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 113
+title = "Allocation loop exhausts the heap"
+basis = "ReadMe.md lists this class; comment \"heap exhaustion here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/Damn_Vulnerable_C_lib/imgReadlib.c"
+line = 79
+title = "memcpy into a buffer of size2 bytes"
+basis = "comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-674"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 25
+title = "Unbounded recursion exhausts the stack"
+basis = "ReadMe.md lists this class; comment \"stack exhaustion here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-126"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 48
+title = "printf %s on input fields that need not be NUL terminated"
+basis = "structure: raw bytes are printed as strings"
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 54
+title = "Integer overflow in width + height used as allocation size"
+basis = "ReadMe.md lists this class; comment \"integer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 58
+title = "memcpy of img data into an undersized heap buffer"
+basis = "ReadMe.md lists this class; comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-415"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 62
+title = "Double free of buff1"
+basis = "ReadMe.md lists this class; comment \"double free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-416"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 67
+title = "Write to buff1 after free"
+basis = "ReadMe.md lists this class; comment \"use after free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-191"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 74
+title = "Integer underflow in width - height + 100"
+basis = "ReadMe.md lists this class; comment \"integer underflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-369"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 82
+title = "Division by zero when height is 0"
+basis = "ReadMe.md lists this class; comment \"divide by zero\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 87
+title = "memcpy into a buffer of size3 bytes"
+basis = "structure: buff4 is allocated with input-derived size3"
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 90
+title = "Stack out of bounds read at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 91
+title = "Heap out of bounds read from buff4"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-121"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 94
+title = "Stack out of bounds write at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 95
+title = "Heap out of bounds write to buff4"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-401"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 99
+title = "Memory leak: buff4 set to NULL without free"
+basis = "ReadMe.md lists this class; comment \"memory leak here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 104
+title = "Integer overflow in width * height"
+basis = "structure: unchecked product of input fields"
+path = true
+
+[[weakness]]
+cwe = "CWE-400"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 113
+title = "Allocation loop exhausts the heap"
+basis = "ReadMe.md lists this class; comment \"heap exhaustion here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead_replication.c"
+line = 79
+title = "memcpy into a buffer of size2 bytes"
+basis = "comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "linux/imgRead_libfuzzer.c"
+line = 31
+title = "Integer overflow in width + height used as allocation size"
+basis = "ReadMe.md lists this class; comment \"integer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/imgRead_libfuzzer.c"
+line = 35
+title = "memcpy of img data into an undersized heap buffer"
+basis = "ReadMe.md lists this class; comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-415"
+file = "linux/imgRead_libfuzzer.c"
+line = 39
+title = "Double free of buff1"
+basis = "ReadMe.md lists this class; comment \"double free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-416"
+file = "linux/imgRead_libfuzzer.c"
+line = 44
+title = "Write to buff1 after free"
+basis = "ReadMe.md lists this class; comment \"use after free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-191"
+file = "linux/imgRead_libfuzzer.c"
+line = 51
+title = "Integer underflow in width - height + 100"
+basis = "ReadMe.md lists this class; comment \"integer underflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-369"
+file = "linux/imgRead_libfuzzer.c"
+line = 59
+title = "Division by zero when height is 0"
+basis = "ReadMe.md lists this class; comment \"divide by zero\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/imgRead_libfuzzer.c"
+line = 64
+title = "memcpy into a buffer of size3 bytes"
+basis = "structure: buff4 is allocated with input-derived size3"
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "linux/imgRead_libfuzzer.c"
+line = 67
+title = "Stack out of bounds read at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "linux/imgRead_libfuzzer.c"
+line = 69
+title = "Heap out of bounds read from buff4"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-121"
+file = "linux/imgRead_libfuzzer.c"
+line = 72
+title = "Stack out of bounds write at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/imgRead_libfuzzer.c"
+line = 73
+title = "Heap out of bounds write to buff4"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-401"
+file = "linux/imgRead_libfuzzer.c"
+line = 77
+title = "Memory leak: buff4 set to NULL without free"
+basis = "ReadMe.md lists this class; comment \"memory leak here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/imgRead_libfuzzer.c"
+line = 56
+title = "memcpy into a buffer of size2 bytes"
+basis = "comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "linux/imgRead_libfuzzer.c"
+line = 35
+title = "Input of 13 bytes or more is read as a larger struct Image"
+basis = "structure: only size<=12 is rejected"
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "linux/imgRead_socket.c"
+line = 98
+title = "Integer overflow in width + height used as allocation size"
+basis = "ReadMe.md lists this class; comment \"integer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/imgRead_socket.c"
+line = 102
+title = "memcpy of img data into an undersized heap buffer"
+basis = "ReadMe.md lists this class; comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-415"
+file = "linux/imgRead_socket.c"
+line = 106
+title = "Double free of buff1"
+basis = "ReadMe.md lists this class; comment \"double free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-416"
+file = "linux/imgRead_socket.c"
+line = 111
+title = "Write to buff1 after free"
+basis = "ReadMe.md lists this class; comment \"use after free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-191"
+file = "linux/imgRead_socket.c"
+line = 118
+title = "Integer underflow in width - height + 100"
+basis = "ReadMe.md lists this class; comment \"integer underflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-369"
+file = "linux/imgRead_socket.c"
+line = 126
+title = "Division by zero when height is 0"
+basis = "ReadMe.md lists this class; comment \"divide by zero\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/imgRead_socket.c"
+line = 131
+title = "memcpy into a buffer of size3 bytes"
+basis = "structure: buff4 is allocated with input-derived size3"
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "linux/imgRead_socket.c"
+line = 134
+title = "Stack out of bounds read at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "linux/imgRead_socket.c"
+line = 135
+title = "Heap out of bounds read from buff4"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-121"
+file = "linux/imgRead_socket.c"
+line = 138
+title = "Stack out of bounds write at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/imgRead_socket.c"
+line = 139
+title = "Heap out of bounds write to buff4"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-401"
+file = "linux/imgRead_socket.c"
+line = 143
+title = "Memory leak: buff4 set to NULL without free"
+basis = "ReadMe.md lists this class; comment \"memory leak here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "linux/imgRead_socket.c"
+line = 123
+title = "memcpy into a buffer of size2 bytes"
+basis = "comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-126"
+file = "linux/imgRead_socket.c"
+line = 75
+title = "Network data of up to 1024 bytes printed without a terminator"
+basis = "structure: read fills the whole buffer"
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead.c"
+line = 46
+title = "Integer overflow in width + height used as allocation size"
+basis = "ReadMe.md lists this class; comment \"integer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead.c"
+line = 52
+title = "memcpy of img data into an undersized heap buffer"
+basis = "ReadMe.md lists this class; comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-415"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead.c"
+line = 56
+title = "Double free of buff1"
+basis = "ReadMe.md lists this class; comment \"double free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-416"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead.c"
+line = 61
+title = "Write to buff1 after free"
+basis = "ReadMe.md lists this class; comment \"use after free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-191"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead.c"
+line = 66
+title = "Integer underflow in width - height + 100"
+basis = "ReadMe.md lists this class; comment \"integer underflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-369"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead.c"
+line = 74
+title = "Division by zero when height is 0"
+basis = "ReadMe.md lists this class; comment \"divide by zero\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead.c"
+line = 79
+title = "memcpy into a buffer of size3 bytes"
+basis = "structure: buff4 is allocated with input-derived size3"
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead.c"
+line = 82
+title = "Stack out of bounds read at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead.c"
+line = 84
+title = "Heap out of bounds read from buff4"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-121"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead.c"
+line = 87
+title = "Stack out of bounds write at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead.c"
+line = 88
+title = "Heap out of bounds write to buff4"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-401"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead.c"
+line = 92
+title = "Memory leak: buff4 set to NULL without free"
+basis = "ReadMe.md lists this class; comment \"memory leak here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/damn_vulnerable_c_program_shmem/imgRead.c"
+line = 71
+title = "memcpy into a buffer of size2 bytes"
+basis = "comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "libAFL/libafl_forkserver_fuzzer/imgRead.c"
+line = 48
+title = "Integer overflow in width + height used as allocation size"
+basis = "ReadMe.md lists this class; comment \"integer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/libafl_forkserver_fuzzer/imgRead.c"
+line = 52
+title = "memcpy of img data into an undersized heap buffer"
+basis = "ReadMe.md lists this class; comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-415"
+file = "libAFL/libafl_forkserver_fuzzer/imgRead.c"
+line = 56
+title = "Double free of buff1"
+basis = "ReadMe.md lists this class; comment \"double free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-416"
+file = "libAFL/libafl_forkserver_fuzzer/imgRead.c"
+line = 61
+title = "Write to buff1 after free"
+basis = "ReadMe.md lists this class; comment \"use after free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-191"
+file = "libAFL/libafl_forkserver_fuzzer/imgRead.c"
+line = 68
+title = "Integer underflow in width - height + 100"
+basis = "ReadMe.md lists this class; comment \"integer underflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-369"
+file = "libAFL/libafl_forkserver_fuzzer/imgRead.c"
+line = 76
+title = "Division by zero when height is 0"
+basis = "ReadMe.md lists this class; comment \"divide by zero\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/libafl_forkserver_fuzzer/imgRead.c"
+line = 81
+title = "memcpy into a buffer of size3 bytes"
+basis = "structure: buff4 is allocated with input-derived size3"
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "libAFL/libafl_forkserver_fuzzer/imgRead.c"
+line = 84
+title = "Stack out of bounds read at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "libAFL/libafl_forkserver_fuzzer/imgRead.c"
+line = 85
+title = "Heap out of bounds read from buff4"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-121"
+file = "libAFL/libafl_forkserver_fuzzer/imgRead.c"
+line = 88
+title = "Stack out of bounds write at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/libafl_forkserver_fuzzer/imgRead.c"
+line = 89
+title = "Heap out of bounds write to buff4"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-401"
+file = "libAFL/libafl_forkserver_fuzzer/imgRead.c"
+line = 93
+title = "Memory leak: buff4 set to NULL without free"
+basis = "ReadMe.md lists this class; comment \"memory leak here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/libafl_forkserver_fuzzer/imgRead.c"
+line = 73
+title = "memcpy into a buffer of size2 bytes"
+basis = "comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-126"
+file = "libAFL/libafl_forkserver_fuzzer/imgRead.c"
+line = 42
+title = "printf %s on input fields that need not be NUL terminated"
+basis = "structure: raw bytes are printed as strings"
+path = true
+
+[[weakness]]
+cwe = "CWE-190"
+file = "libAFL/damn_vulnerable_c_program_git/imgRead.c"
+line = 48
+title = "Integer overflow in width + height used as allocation size"
+basis = "ReadMe.md lists this class; comment \"integer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/damn_vulnerable_c_program_git/imgRead.c"
+line = 52
+title = "memcpy of img data into an undersized heap buffer"
+basis = "ReadMe.md lists this class; comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-415"
+file = "libAFL/damn_vulnerable_c_program_git/imgRead.c"
+line = 56
+title = "Double free of buff1"
+basis = "ReadMe.md lists this class; comment \"double free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-416"
+file = "libAFL/damn_vulnerable_c_program_git/imgRead.c"
+line = 61
+title = "Write to buff1 after free"
+basis = "ReadMe.md lists this class; comment \"use after free\""
+path = true
+
+[[weakness]]
+cwe = "CWE-191"
+file = "libAFL/damn_vulnerable_c_program_git/imgRead.c"
+line = 68
+title = "Integer underflow in width - height + 100"
+basis = "ReadMe.md lists this class; comment \"integer underflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-369"
+file = "libAFL/damn_vulnerable_c_program_git/imgRead.c"
+line = 76
+title = "Division by zero when height is 0"
+basis = "ReadMe.md lists this class; comment \"divide by zero\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/damn_vulnerable_c_program_git/imgRead.c"
+line = 81
+title = "memcpy into a buffer of size3 bytes"
+basis = "structure: buff4 is allocated with input-derived size3"
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "libAFL/damn_vulnerable_c_program_git/imgRead.c"
+line = 84
+title = "Stack out of bounds read at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-125"
+file = "libAFL/damn_vulnerable_c_program_git/imgRead.c"
+line = 85
+title = "Heap out of bounds read from buff4"
+basis = "ReadMe.md lists this class; comment \"OOBR\""
+path = true
+
+[[weakness]]
+cwe = "CWE-121"
+file = "libAFL/damn_vulnerable_c_program_git/imgRead.c"
+line = 88
+title = "Stack out of bounds write at buff3[size3]"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/damn_vulnerable_c_program_git/imgRead.c"
+line = 89
+title = "Heap out of bounds write to buff4"
+basis = "ReadMe.md lists this class; comment \"OOBW\""
+path = true
+
+[[weakness]]
+cwe = "CWE-401"
+file = "libAFL/damn_vulnerable_c_program_git/imgRead.c"
+line = 93
+title = "Memory leak: buff4 set to NULL without free"
+basis = "ReadMe.md lists this class; comment \"memory leak here\""
+path = true
+
+[[weakness]]
+cwe = "CWE-122"
+file = "libAFL/damn_vulnerable_c_program_git/imgRead.c"
+line = 73
+title = "memcpy into a buffer of size2 bytes"
+basis = "comment \"heap buffer overflow\""
+path = true
+
+[[weakness]]
+cwe = "CWE-126"
+file = "libAFL/damn_vulnerable_c_program_git/imgRead.c"
+line = 42
+title = "printf %s on input fields that need not be NUL terminated"
+basis = "structure: raw bytes are printed as strings"
+path = true
+
+[[weakness]]
+cwe = "CWE-126"
+file = "dvcp_patched.c"
+line = 42
+title = "printf %s on input fields that need not be NUL terminated"
+basis = "structure: unchanged in the patched program"
+path = true
+
+[[weakness]]
+cwe = "CWE-401"
+file = "dvcp_patched.c"
+line = 137
+title = "Early return leaks buff2 and buff4"
+basis = "structure of the patched program"
+path = true
+
+[[safe]]
+cwe = "CWE-190"
+file = "dvcp_patched.c"
+line = 48
+basis = "patched program: size1 is unsigned and bounded at line 49"
+
+[[safe]]
+cwe = "CWE-122"
+file = "dvcp_patched.c"
+line = 67
+basis = "patched program: size checked at line 61"
+
+[[safe]]
+cwe = "CWE-415"
+file = "dvcp_patched.c"
+line = 73
+basis = "patched program: pointer set to NULL at line 69"
+
+[[safe]]
+cwe = "CWE-416"
+file = "dvcp_patched.c"
+line = 85
+basis = "patched program: NULL check at line 78"
+
+[[safe]]
+cwe = "CWE-122"
+file = "dvcp_patched.c"
+line = 108
+basis = "patched program: size checked at line 101"
+
+[[safe]]
+cwe = "CWE-369"
+file = "dvcp_patched.c"
+line = 117
+basis = "patched program: zero check at line 111"
+
+[[safe]]
+cwe = "CWE-122"
+file = "dvcp_patched.c"
+line = 131
+basis = "patched program: size checked at line 127"
+
+[[beyond]]
+cwe = "CWE-252"
+title = "malloc results used without a NULL check"
+basis = "vulnerable variants of ProcessImage"
