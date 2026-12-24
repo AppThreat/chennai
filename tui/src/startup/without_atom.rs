@@ -1,9 +1,8 @@
 //! A session on a language that atom does not cover. The agent is its main interface.
 
-use super::agent::{debug_logger, first_context};
+use super::agent::provider;
 use super::atom::{bom_job, in_background};
-use super::{default_reports_dir, existing_bom, non_atom_prompt, project_root, Project, StartError};
-use crate::agent::AgentCtx;
+use super::{default_reports_dir, existing_bom, project_root, Project, StartError};
 use crate::analysis::{self, Analyzer};
 use crate::app::{App, InitPhase, Panel};
 use crate::driver::Driver;
@@ -28,12 +27,8 @@ pub(super) fn open(project: Project) -> Result<Driver, StartError> {
     app.project_language = Some(language.clone());
     app.focus = Panel::Repl;
 
-    let system_prompt;
     // Fast path: all data already exists.
     if bom_store.loaded && existing_backend.is_some() {
-        system_prompt = non_atom_prompt(
-            &language, existing_backend.as_ref(), &bom_store, &source_root_str, custom_system_prompt,
-        );
         app.backend = existing_backend;
         app.status = format!(
             "BOM loaded ({} components). AI agent is your primary interface.",
@@ -43,7 +38,6 @@ pub(super) fn open(project: Project) -> Result<Driver, StartError> {
         app.bom_generated = false;
         crate::debug_eprintln!(config.debug, "{}", app.status);
     } else {
-        system_prompt = String::new();
         // Slow path: spawn background tasks for cdxgen and/or the analyzer.
         crate::shared::keep_screen_clean();
         let bg_progress = Arc::new(Mutex::new(Vec::new()));
@@ -66,17 +60,10 @@ pub(super) fn open(project: Project) -> Result<Driver, StartError> {
     }
     app.generate_starter_questions();
 
-    let agent_ctx = first_context(&config).map(|ctx| AgentCtx {
-        backend: app.backend.as_ref().map(|b| b.clone_box()),
-        source_root: Some(source_root_str.clone()),
-        reports_dir: Some(reports_dir.clone()),
-        system_prompt,
-        debug_logger: debug_logger(&config, Some(&source_root_str)),
-        ..ctx
-    });
-    if agent_ctx.is_some() {
+    let provider = provider(&config);
+    if provider.is_some() {
         app.enable_agent();
     }
 
-    Ok(Driver::started(app, agent_ctx, config, Some(source_root_str), reports_dir, None, recording))
+    Ok(Driver::started(app, provider, config, Some(source_root_str), reports_dir, custom_system_prompt, recording))
 }

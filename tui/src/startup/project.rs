@@ -113,13 +113,13 @@ pub fn non_atom_prompt(
     let components = top_components(bom_store);
     let prompt = match backend {
         Some(b) => b.system_prompt(&b.summary(), Some(&bom_summary), components.as_deref(), None),
-        None => build_agent_only_prompt(language, &bom_summary, components.as_deref()),
+        None => agent_only_prompt(language, &bom_summary, components.as_deref()),
     };
     format!("{prompt}{memory}")
 }
 
 /// Build a minimal system prompt for agent-only mode (no structured analysis data).
-fn build_agent_only_prompt(
+pub(crate) fn agent_only_prompt(
     language: &str,
     bom_summary: &str,
     bom_components: Option<&str>,
@@ -248,10 +248,24 @@ pub fn open_atom_engine(
         Some(src) => json!({ "path": atom_str, "sourceRoot": src }),
         None      => json!({ "path": atom_str }),
     };
-    let _open: OpenInfo = eng.request("open", open_args)?;
+    let _open: OpenInfo = eng
+        .request("open", open_args)
+        .map_err(|e| locked_or(&e.to_string(), &atom_str).map_or_else(|| e.into(), Box::<dyn std::error::Error + Send + Sync>::from))?;
     let summary: Summary = eng.request("summary", json!({}))?;
     let tags = fetch_atom_tags(&mut eng);
     Ok(OpenAtom { engine: eng, summary, tags })
+}
+
+/// What to say when the engine could not open `atom` because another process has it open.
+pub(crate) fn locked_or(error: &str, atom: &str) -> Option<String> {
+    let locked = error.contains("file is locked") || error.contains("OverlappingFileLock");
+    locked.then(|| {
+        format!(
+            "another chennai has this project open, so its atom is locked: {}. Close the other one, \
+             then start chennai again",
+            crate::agent::markdown::visible(atom)
+        )
+    })
 }
 
 /// Collect the BOM evidence of an audit: what was given, else the BOMs of an earlier run, else new

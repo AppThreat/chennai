@@ -6,9 +6,9 @@
 //! [`Driver::app`], and at [`Driver::next_deadline`]. `tick` says whether to draw again. Nothing
 //! else needs to be asked for, only the spinner of a running agent needs a timer of its own.
 
-use crate::agent::provider::AgentEvent;
-use crate::agent::{self, AgentCtx};
-use crate::app::{App, BgTaskInfo, InitPhase};
+use crate::agent::provider::{AgentEvent, LlmProvider};
+use crate::agent::{self, AgentCtx, DebugLogger};
+use crate::app::{AgentEntry, App, BgTaskInfo, InitPhase};
 use crate::config::Config;
 use crate::model::StarterQuestion;
 use crate::session::Recording;
@@ -22,6 +22,13 @@ use std::time::{Duration, Instant};
 /// How long the model has to suggest better starter questions.
 const STARTER_TIME: Duration = Duration::from_secs(12);
 
+/// What the status line says while a thread works or a question waits.
+const OPENING: &str = "opening the analysis...";
+const WAITING: &str = "the question waits for the analysis";
+const PREPARING: &str = "preparing the question";
+
+type Provider = Arc<dyn LlmProvider + Send + Sync>;
+
 pub struct Driver {
     /// The state that is shown, and where commands and questions are submitted.
     pub app: App,
@@ -29,8 +36,13 @@ pub struct Driver {
     source_root: Option<String>,
     reports_dir: PathBuf,
     custom_system_prompt: Option<String>,
-    /// The context of the first run of the agent, made at the start. Later runs make their own.
-    agent_ctx: Option<AgentCtx>,
+    /// The model to ask. It is made at the start, or else for the first question.
+    provider: Option<Provider>,
+    debug_logger: Option<DebugLogger>,
+    /// What a thread opens at the end of a start in the background.
+    finishing: Option<mpsc::Receiver<startup::Opened>>,
+    /// The context of the next run of the agent, which a thread is making.
+    preparing: Option<mpsc::Receiver<AgentCtx>>,
     /// The background tasks as the last tick saw them.
     tasks: Vec<BgTaskInfo>,
     /// Held until the session ends.
@@ -39,35 +51,39 @@ pub struct Driver {
 
 impl Driver {
     /// Drive an `App` that was not made by [`crate::startup::start`], such as one of a test.
+    ///
+    /// A driver is made for an interface, so from here on programs that chennai starts print
+    /// nothing on the terminal.
     pub fn new(app: App, config: Config, source_root: Option<String>, reports_dir: PathBuf) -> Self {
         let tasks = tasks_of(&app);
+        let debug_logger = debug_logger(&config, source_root.as_deref());
+        crate::shared::keep_screen_clean();
         Driver {
             app,
             config,
             source_root,
             reports_dir,
             custom_system_prompt: None,
-            agent_ctx: None,
+            provider: None,
+            debug_logger,
+            finishing: None,
+            preparing: None,
             tasks,
             _recording: None,
         }
     }
 
     pub(crate) fn started(
-        mut app: App,
-        agent_ctx: Option<AgentCtx>,
+        app: App,
+        provider: Option<Provider>,
         config: Config,
         source_root: Option<String>,
         reports_dir: PathBuf,
         custom_system_prompt: Option<String>,
         recording: Recording,
     ) -> Self {
-        // Cancelling has to reach the first run too, which has its context already.
-        if let Some(ref ctx) = agent_ctx {
-            app.agent_cancel = Some(ctx.cancel.clone());
-        }
         Driver {
-            agent_ctx,
+            provider,
             custom_system_prompt,
             _recording: Some(recording),
             ..Driver::new(app, config, source_root, reports_dir)
@@ -89,8 +105,8 @@ impl Driver {
 
     /// Do what is due. Returns whether something that is shown changed because of it.
     ///
-    /// It returns at once, except when the start ends: the engine is then started and asked to
-    /// open the atom.
+    /// It returns at once. What takes time, such as starting the engine at the end of a start or
+    /// asking it for the context of a question, is done by threads that call the waker.
     pub fn tick(&mut self) -> bool {
         let mut changed = false;
 
@@ -100,13 +116,8 @@ impl Driver {
             changed = true;
         }
 
-        // Poll background startup tasks and run deferred init when all done.
         if self.app.init_phase == InitPhase::Starting {
-            startup::finish_start(&mut self.app, &self.source_root, &self.reports_dir);
-            if self.app.init_phase == InitPhase::Ready {
-                crate::debug_eprintln!(self.config.debug, "Startup complete: {}", self.app.status);
-                changed = true;
-            }
+            changed |= self.finish_start();
         }
 
         self.refine_starter_questions();
@@ -120,7 +131,7 @@ impl Driver {
             }
         }
 
-        self.start_agent();
+        changed |= self.start_agent();
 
         changed |= self.app.poll_result();
         if self.app.init_phase == InitPhase::Ready {
@@ -129,7 +140,7 @@ impl Driver {
 
         // A run that waited for the engine would otherwise wait for a wake that does not come,
         // when the last one was for the result that was just taken.
-        self.start_agent();
+        changed |= self.start_agent();
 
         changed
     }
@@ -195,20 +206,149 @@ impl Driver {
         changed
     }
 
-    /// Start the run that a submitted question asked for. It waits for the engine, which the scan
-    /// may have, without keeping the interface from drawing.
-    fn start_agent(&mut self) {
+    /// Have what the background tasks made opened by a thread, and then put into the session.
+    fn finish_start(&mut self) -> bool {
+        let Some(finishing) = &self.finishing else {
+            self.finishing =
+                startup::open_in_background(&self.app, self.source_root.as_deref(), &self.reports_dir);
+            if self.finishing.is_none() {
+                return false;
+            }
+            self.app.status = OPENING.into();
+            return true;
+        };
+        match finishing.try_recv() {
+            Ok(opened) => startup::finish_start(&mut self.app, opened),
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.app.status = "the analysis could not be opened".into();
+                self.app.init_phase = InitPhase::Ready;
+            }
+        }
+        self.finishing = None;
+        crate::debug_eprintln!(self.config.debug, "Startup complete: {}", self.app.status);
+        true
+    }
+
+    /// Carry the question that was submitted towards its run: wait for the atom of a start that is
+    /// not over and for the engine, have a thread make the context, and start the run. Returns
+    /// whether something that is shown changed.
+    fn start_agent(&mut self) -> bool {
         // `execute` set `agent_active`, and there are no events to receive yet.
-        if !self.app.agent_active || self.app.agent_rx.is_some() || self.app.engine_is_busy() {
-            return;
+        if !self.app.agent_active || self.app.agent_rx.is_some() {
+            return false;
         }
-        // Recreate agent context if it was consumed by a previous run.
-        if self.agent_ctx.is_none() && self.config.enabled
-            && let Ok(provider) = agent::create_provider(&self.config)
-        {
-            self.agent_ctx = Some(self.next_context(provider));
+        if self.app.agent_cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
+            // The thread that may still make a context has no one to give it to.
+            self.preparing = None;
+            self.app.orchestrate_once = false;
+            self.app.orchestrate_objective = None;
+            self.app.agent_slash_prompt = None;
+            self.app.agent_slash_tools = None;
+            self.app.agent_slash_effort = None;
+            self.app.agent_active = false;
+            self.app.agent_transcript.push(AgentEntry::StopReason("cancelled".into()));
+            return true;
         }
-        let Some(mut ctx) = self.agent_ctx.take() else { return };
+        if let Some(preparing) = &self.preparing {
+            let ctx = match preparing.try_recv() {
+                Ok(ctx) => ctx,
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.preparing = None;
+                    self.app.agent_active = false;
+                    self.app.status = "the question could not be prepared".into();
+                    return true;
+                }
+            };
+            self.preparing = None;
+            self.run(ctx);
+            return true;
+        }
+        // Without its atom the agent has nothing to ask about. Another language has its files.
+        if self.app.init_phase == InitPhase::Starting && self.app.deferred_atom_path.is_some() {
+            let said = self.app.status != WAITING;
+            self.app.status = WAITING.into();
+            return said;
+        }
+        if self.app.engine_is_busy() {
+            return false;
+        }
+        if self.provider.is_none() && self.config.enabled {
+            self.provider = agent::create_provider(&self.config).ok();
+        }
+        let Some(provider) = self.provider.clone() else { return false };
+        self.prepare(provider);
+        self.app.status = PREPARING.into();
+        true
+    }
+
+    /// Make the context of a run from what the session holds now. The engine is asked and files
+    /// are read by a thread.
+    fn prepare(&mut self, provider: Provider) {
+        let app = &mut self.app;
+        let source_root = self.source_root.clone();
+        let bom_summary = app.bom_store.as_ref().map(|s| s.summary());
+        let components = app.bom_store.as_ref()
+            .filter(|s| s.loaded)
+            .and_then(startup::top_components);
+        let console_history = app.build_console_history();
+        let custom = self.custom_system_prompt.clone();
+        let summary = app.summary.clone();
+        let language = app.project_language.clone().filter(|_| app.non_atom);
+        let engine = app.engine.clone();
+        let backend = app.backend.as_ref().map(|b| b.clone_box());
+        let cancel = Arc::new(AtomicBool::new(false));
+        app.agent_cancel = Some(cancel.clone());
+        let ctx = AgentCtx {
+            source_root: source_root.clone(),
+            reports_dir: Some(self.reports_dir.clone()),
+            orchestrate: self.config.orchestrate || app.orchestrate_once,
+            cancel: cancel.clone(),
+            debug_logger: self.debug_logger.clone(),
+            ..AgentCtx::new(provider, &self.config)
+        };
+        let waker = app.waker.clone();
+        let (tx, rx) = mpsc::channel();
+        self.preparing = Some(rx);
+        thread::spawn(move || {
+            let _wake = waker.on_drop();
+            let tx = tx;
+            let memory_index = startup::memory_index(source_root.as_deref());
+            let memory_section = startup::section_of(memory_index.as_deref());
+            // Atom is primary when an engine is open, even if a blint backend is attached too
+            // (the backend just adds blint_* tools).
+            let atom_tags = engine.as_ref().and_then(|e| {
+                let mut guard = e.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if cancel.load(Ordering::SeqCst) {
+                    return None;
+                }
+                startup::fetch_atom_tags(&mut guard)
+            });
+            let system_prompt = if let Some(custom) = custom {
+                format!("{custom}{memory_section}")
+            } else {
+                match (&engine, &backend, &language) {
+                    (None, Some(b), _) => format!("{}{memory_section}", b.system_prompt(
+                        &b.summary(), bom_summary.as_deref(),
+                        components.as_deref(), Some(&console_history),
+                    )),
+                    (None, None, Some(language)) => format!("{}{memory_section}", startup::agent_only_prompt(
+                        language, bom_summary.as_deref().unwrap_or_default(), components.as_deref(),
+                    )),
+                    _ => AgentCtx::build_system_prompt(
+                        &summary.language, &summary.version, &summary.rows,
+                        bom_summary.as_deref(), components.as_deref(),
+                        Some(&console_history), memory_index.as_deref(), atom_tags.as_deref(),
+                    ),
+                }
+            };
+            tx.send(AgentCtx { engine, backend, system_prompt, ..ctx }).ok();
+        });
+    }
+
+    /// Start the run of the agent with `ctx`.
+    fn run(&mut self, mut ctx: AgentCtx) {
         let app = &mut self.app;
         // For /orchestrate and /audit, use the stashed objective as the
         // question; otherwise use the raw query text.
@@ -225,6 +365,9 @@ impl Driver {
         ctx.allowed_tools = app.agent_slash_tools.take();
         if let Some(effort) = app.agent_slash_effort.take() {
             ctx.effort = effort;
+        }
+        if app.status == PREPARING || app.status == WAITING {
+            app.status = "agent thinking...".into();
         }
         let history = app.agent_history.clone();
         let (tx, rx) = mpsc::channel::<AgentEvent>();
@@ -243,54 +386,6 @@ impl Driver {
             }
         });
     }
-
-    /// The context of a run after the first one, from what the session holds by now.
-    fn next_context(&mut self, provider: Arc<dyn agent::provider::LlmProvider + Send + Sync>) -> AgentCtx {
-        let app = &mut self.app;
-        let source_root = self.source_root.as_deref();
-        let bom_summary = app.bom_store.as_ref().map(|s| s.summary());
-        let bom_components_summary = app.bom_store.as_ref()
-            .filter(|s| s.loaded)
-            .and_then(startup::top_components);
-        // Atom is primary when an engine is open: use the atom system prompt even
-        // if a blint backend is also attached (the backend just adds blint_* tools).
-        // Fall back to the backend prompt only in pure non-atom mode.
-        let memory_index = startup::memory_index(source_root);
-        let memory_section = startup::section_of(memory_index.as_deref());
-        let atom_tags = app.engine.as_ref().and_then(|e| {
-            let mut guard = e.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            startup::fetch_atom_tags(&mut guard)
-        });
-        let system_prompt = if let Some(sp) = &self.custom_system_prompt {
-            format!("{sp}{memory_section}")
-        } else {
-            let console_history = app.build_console_history();
-            match (&app.engine, &app.backend) {
-                (None, Some(b)) => format!("{}{memory_section}", b.system_prompt(
-                    &b.summary(), bom_summary.as_deref(),
-                    bom_components_summary.as_deref(), Some(&console_history),
-                )),
-                _ => AgentCtx::build_system_prompt(
-                    &app.summary.language, &app.summary.version, &app.summary.rows,
-                    bom_summary.as_deref(), bom_components_summary.as_deref(),
-                    Some(&console_history), memory_index.as_deref(), atom_tags.as_deref(),
-                ),
-            }
-        };
-        let cancel = Arc::new(AtomicBool::new(false));
-        app.agent_cancel = Some(cancel.clone());
-        AgentCtx {
-            engine: app.engine.clone(),
-            backend: app.backend.as_ref().map(|b| b.clone_box()),
-            source_root: source_root.map(String::from),
-            reports_dir: Some(self.reports_dir.clone()),
-            system_prompt,
-            orchestrate: self.config.orchestrate || app.orchestrate_once,
-            cancel,
-            debug_logger: debug_logger(&self.config, source_root),
-            ..AgentCtx::new(provider, &self.config)
-        }
-    }
 }
 
 fn tasks_of(app: &App) -> Vec<BgTaskInfo> {
@@ -305,5 +400,7 @@ fn labels(questions: &[StarterQuestion]) -> Vec<(String, String)> {
     questions.iter().map(|q| (q.label.clone(), q.command.clone())).collect()
 }
 
+#[cfg(all(test, unix))]
+mod question_tests;
 #[cfg(test)]
 mod tests;
