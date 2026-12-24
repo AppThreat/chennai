@@ -35,6 +35,8 @@ pub struct Around {
     steps: Vec<String>,
     /// The places of `steps`.
     step_places: Vec<String>,
+    /// The code of the first step and the line it is on.
+    first_line: String,
     /// The lines that the steps are on.
     step_lines: Vec<String>,
     /// The statement of the call at the end of the path.
@@ -148,6 +150,9 @@ impl<'a> Sources<'a> {
         let step_lines: Vec<String> = path.steps.iter().filter_map(|s| line_of(self, s)).collect();
         let mut names: BTreeSet<String> = path.steps.iter().filter_map(|s| name(&s.code)).collect();
         names.extend(step_lines.iter().filter_map(|l| assigned(l)));
+        let first_line = path.steps.first().map_or(String::new(), |s| {
+            format!("{}\n{}", s.code, line_of(self, s).unwrap_or_default())
+        });
         let after = (end..lines.len().min(end + MAX_AFTER))
             .map(|i| (format!("{}:{}", last.file, i + 1), lines[i].clone()))
             .collect();
@@ -161,6 +166,7 @@ impl<'a> Sources<'a> {
                 .skip(1)
                 .map(|s| format!("{}:{}", s.file, s.line.unwrap_or(0)))
                 .collect(),
+            first_line,
             step_lines,
             statement: own,
             before: joined(block_start(&lines, start)..start),
@@ -242,7 +248,7 @@ fn constants(lines: &[String], statement: &str) -> String {
 
 /// The arguments of the call `name` in `statement`.
 fn arguments<'t>(statement: &'t str, name: &str) -> Vec<&'t str> {
-    let last = name.rsplit(['.', ':', '/', '#', ' ']).next().unwrap_or(name);
+    let last = name.rsplit(['.', ':', '/', '#', ' ', '>']).next().unwrap_or(name);
     let open = format!("{last}(");
     let Some(at) = statement.find(&open).filter(|_| !last.is_empty()) else { return Vec::new() };
     let text = &statement[at + open.len()..];
@@ -444,7 +450,30 @@ static FIXED_START: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r#"(^|[^+\s])\s*[fbru$@]{{0,2}}["'`]({start})[^"'`]*(["'`]\s*[+%.]|[{{%])"#)).unwrap()
 });
 
+/// A condition with a function of the project that checks a value, going by its name.
+static OWN_CHECK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:if|unless|assert|while)\b.*?\b((?i:(?:is|check|validate|verify|ensure|has|in)_?(?:\w*_?)?(?:safe|valid|allowed|permitted|trusted|white_?list(?:ed)?|allow_?list(?:ed)?|url|uri|host|domain|path)))\s*\(").unwrap()
+});
+
+/// A header that names the target of a redirect.
+static LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)["']\s*(location|refresh)\b"#).unwrap());
+/// One that names the host itself, or a path of this site.
+static FIXED_TARGET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)["']\s*location:\s*(https?://[\w.-]+(:\d+)?/|/?[\w.-]+(\.php|/|\?))"#).unwrap()
+});
+/// Input that a framework parses into objects and lists.
+static OBJECT_INPUT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\.body\b|\.query\b|\breq(uest)?\.(json|data)\b|get_json\(|json\.loads\(|\$_(GET|POST|REQUEST|COOKIE)\b|\$request|RequestBody")
+        .unwrap()
+});
+
 impl Around {
+    /// The first of `settings` between the ends of the path, with its place.
+    pub fn setting(&self, settings: &[&str]) -> Option<(String, String)> {
+        let has = |line: &str| settings.iter().find(|s| line.contains(**s)).map(|s| s.to_string());
+        self.between.iter().find_map(|(place, line)| Some((has(line)?, place.clone())))
+    }
+
     /// Why the path does not have what the rule needs.
     pub fn unmet(&self, need: Need, argument: Option<&(i64, Option<String>)>, call: &str) -> Option<String> {
         let code: Vec<&String> = self.steps.iter().chain([&self.statement]).collect();
@@ -482,15 +511,57 @@ impl Around {
                 "the template escapes the value"
             }
             Need::Unescaped => "the template was not found, so it is not known whether it escapes the value",
+            Need::Document => return self.no_document(call).map(String::from),
+            Need::LocationHeader if !LOCATION.is_match(&self.statement) => "the header does not name a target",
+            Need::LocationHeader if !FIXED_TARGET.is_match(&self.statement) => return None,
+            Need::Curl if !self.statement.contains("CURLOPT_URL") => "another option than the address is set",
+            Need::Curl if !self.has_fixed_start(call) => return None,
             Need::FreeStart if !self.has_fixed_start(call) => return None,
-            Need::FreeStart => "fixed text comes before the value, so it does not choose the host",
+            Need::FreeStart | Need::LocationHeader | Need::Curl => "fixed text comes before the value, so it does not choose the host",
         };
         Some(reason.to_string())
     }
 
+    /// Why the value cannot change the structure of a query of a document database.
+    fn no_document(&self, call: &str) -> Option<&'static str> {
+        const CODE: [&str; 3] = ["$where", "$function", "$accumulator"];
+        let written = [&self.statement, &self.constants];
+        if CODE.iter().any(|w| written.iter().any(|t| t.contains(w)) || self.steps.iter().any(|s| s.contains(w))) {
+            return None;
+        }
+        let first = arguments(&self.statement, call).first().copied().unwrap_or("").to_string();
+        // The methods of lists have the same names.
+        if !first.starts_with('[') && first.contains("=>") || first.starts_with("function") || first.starts_with("lambda") {
+            return Some("the call looks something up in a list");
+        }
+        if first.contains("where") {
+            return Some("the call is one of an SQL mapper, which binds the value");
+        }
+        // A mapper gets the new values of the object that the call belongs to.
+        let last = call.rsplit(['.', '>', ' ']).next().unwrap_or(call);
+        if last.starts_with("update") && arguments(&self.statement, call).len() < 2 {
+            return Some("the call has no filter, only new values");
+        }
+        let is_query = first.starts_with(['{', '[']) || self.statement.to_lowercase().contains("collection");
+        if !is_query {
+            return Some("the call does not look like a query of a document database");
+        }
+        let text = |s: &String| {
+            ["String(", ".toString()", "str(", "ObjectId(", "`", "(string)", "strval("].iter().any(|w| s.contains(w))
+        };
+        let last = format!("{}(", call.rsplit(['.', '>', ' ']).next().unwrap_or(call));
+        if text(&first) || self.steps.iter().any(|s| !s.contains(&last) && text(s)) {
+            return Some("the value is made a text before it gets into the query");
+        }
+        // Only parsed bodies and queries can hold an object where a text is expected.
+        let sources = [&self.first_line];
+        let has_object = |t: &&String| OBJECT_INPUT.is_match(t);
+        (!sources.iter().any(has_object)).then_some("the input is a text there and cannot be an operator")
+    }
+
     /// Whether fixed text comes before the value in the argument that has it, or where it is made.
     fn has_fixed_start(&self, call: &str) -> bool {
-        let last = format!("{}(", call.rsplit(['.', ':', '/', '#', ' ']).next().unwrap_or(call));
+        let last = format!("{}(", call.rsplit(['.', ':', '/', '#', ' ', '>']).next().unwrap_or(call));
         // The code of the call itself has its other arguments too.
         if self.steps.iter().any(|s| !s.contains(&last) && FIXED_START.is_match(s)) {
             return true;
@@ -539,6 +610,9 @@ impl Around {
         for (place, line) in self.between.iter().filter(|(_, line)| own(line)).chain(after) {
             if let Some(check) = checks.iter().find(|c| holds(line, c)) {
                 return Some((check.trim_matches(['.', '(']).to_string(), place.clone()));
+            }
+            if let Some(check) = OWN_CHECK.captures(line) {
+                return Some((check[1].to_string(), place.clone()));
             }
         }
         None

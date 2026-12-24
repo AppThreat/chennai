@@ -168,7 +168,8 @@ object FlowHandler:
     steps: List[Step],
     srcTags: List[String],
     sinkTags: List[String],
-    argument: Option[(Int, Option[String])] = None
+    argument: Option[(Int, Option[String])] = None,
+    sinkName: String = ""
   ):
     val sourceLabel: String = steps.headOption.map(_.code).getOrElse("")
     val sinkLabel: String   = steps.lastOption.map(_.code).getOrElse("")
@@ -184,6 +185,7 @@ object FlowHandler:
       "sinkTags"         -> Json.arr(sinkTags.map(Json.fromString)*),
       "mitigated"        -> Json.fromBoolean(mitigated),
       "hasPurl"          -> Json.fromBoolean(hasPurl),
+      "sinkName"         -> Json.fromString(sinkName),
       "sinkArgument"     -> argument.map(a => Json.fromInt(a._1)).getOrElse(Json.Null),
       "sinkArgumentName" -> argument.flatMap(_._2).map(Json.fromString).getOrElse(Json.Null),
       "length"           -> Json.fromInt(steps.size),
@@ -223,7 +225,8 @@ object FlowHandler:
         steps,
         steps.headOption.map(_.tags).getOrElse(Nil),
         steps.lastOption.map(_.tags).getOrElse(Nil),
-        sinkArgument(p)
+        sinkArgument(p),
+        p.elements.lastOption.collect { case c: Call => c.methodFullName }.getOrElse("")
       )
     }.filter(f => f.steps.sizeIs >= 2 && (!purlOnly || f.hasPurl))
 
@@ -463,7 +466,7 @@ object FlowHandler:
     sinkNames: Seq[String],
     coveredTags: Set[String]
   ): Json =
-    val names = sinkNames.toSet + "import"
+    val names = sinkNames.map(_.split('.').last).toSet + "import"
     val calls =
         if sinkNames.isEmpty || sinkTags == AnyTag then Nil
         else
@@ -473,6 +476,32 @@ object FlowHandler:
               .name.l
     val counts = calls.groupBy(identity).toSeq.sortBy(_._1)
     Json.obj(counts.map((name, all) => name -> Json.fromInt(all.size))*)
+
+  /** Whether a call is one of `names`. A name with a dot also gives the receiver or its class, as in
+    * `axios.get` and `Yaml.load`. A constructor goes by the name of its class, and a name that starts
+    * with a quote is the start of a text that something is added to.
+    */
+  private[engine] def isNamed(names: Seq[String]): Call => Boolean =
+    val (texts, others)  = names.partition(_.startsWith("\""))
+    val (dotted, simple) = others.filterNot(_.startsWith("<")).partition(_.contains('.'))
+    val plain            = simple.toSet
+    val byLast           = dotted.groupBy(_.split('.').last)
+    val classes          = others.map(_.split('.').last).toSet
+    call =>
+        if call.name.isEmpty then false
+        else if call.name == "<init>" then
+          val made = call.code.stripPrefix("new ").takeWhile(c => c != '(' && c != '<')
+          classes.contains(made.split('.').last)
+        else if call.name == "<operator>.addition" then texts.exists(call.code.startsWith)
+        else
+          plain.contains(call.name) || byLast.get(call.name).exists(_.exists(name =>
+              call.methodFullName.contains(name) || hasCall(call.code, name)
+          ))
+
+  /** Whether `code` has the call `name` and not one of a longer name. */
+  private def hasCall(code: String, name: String): Boolean =
+    val at = code.indexOf(name + "(")
+    at == 0 || (at > 0 && !Character.isJavaIdentifierPart(code.charAt(at - 1)))
 
   /** The fields of a model's answer, such as `reply.choices[0].message.content`. The engine does
     * not follow a value into the fields of its fields.
@@ -512,10 +541,10 @@ object FlowHandler:
         "the atom has no data dependencies (made without --with-data-deps)"
       )
     val srcRe  = tagRegex(srcTags)
-    val names  = sinkNames.toSet
+    val named  = isNamed(sinkNames)
     val tagged = if sinkTags == AnyTag then cpg.call else cpg.tag.name(tagRegex(sinkTags)).call
     val sinks = tagged
-        .filter(c => names.isEmpty || names.contains(c.name))
+        .filter(c => sinkNames.isEmpty || named(c))
     val paths =
         if publicParameters then
           sinks.reachableByFlows(cpg.method.isExternal(false).isPublic.parameter.indexGt(0))

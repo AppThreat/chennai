@@ -105,6 +105,31 @@ class FlowHandlerTests extends AnyWordSpec with Matchers:
       FlowHandler.sinkArgument(Path(handedOn)) shouldBe Some((2, Some("query")))
       FlowHandler.sinkArgument(Path(List(g.call.name("sink").head))) shouldBe None
 
+  "FlowHandler.isNamed" should:
+    "compare a call with plain names, receivers, classes and the start of a text" in:
+      def call(name: String, code: String, fullName: String = "") =
+          NewCall().name(name).code(code).methodFullName(fullName)
+      val calls = List(
+        call("get", "axios.get(url)"),
+        call("get", "map.get(url)"),
+        call("get", "myaxios.get(url)"),
+        call("load", "yaml.load(text)", "org.yaml.snakeyaml.Yaml.load:<unresolvedSignature>(1)"),
+        call("<init>", "new org.apache.HttpGet(url)"),
+        call("<init>", "new Date(url)"),
+        call("<operator>.addition", "\"redirect:\" + url"),
+        call("<operator>.addition", "\"hello\" + url"),
+        call("fetch", "fetch(url)")
+      )
+      val cpg = MockCpg().withCustom((diff, _) => calls.foreach(diff.addNode(_))).cpg
+      val names = Seq("axios.get", "Yaml.load", "HttpGet", "\"redirect:", "fetch")
+      cpg.call.filter(FlowHandler.isNamed(names)).code.toSet shouldBe Set(
+        "axios.get(url)",
+        "yaml.load(text)",
+        "new org.apache.HttpGet(url)",
+        "\"redirect:\" + url",
+        "fetch(url)"
+      )
+
   "FlowHandler.needsRepl" should:
     def needsRepl(json: String) = FlowHandler.needsRepl(parser.parse(json).toOption.get.hcursor)
 

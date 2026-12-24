@@ -92,12 +92,21 @@ pub fn languages(root: &Path, reports_dir: &Path) -> Vec<(&'static str, &'static
     found
 }
 
-/// The files called `name`, without those of tests and dependencies.
-pub fn named(root: &Path, reports_dir: &Path, name: &str) -> Vec<String> {
+/// The files that belong to the project itself, without those of tests and dependencies.
+pub fn own_files(root: &Path, reports_dir: &Path) -> Vec<String> {
     let files = files(root, reports_dir).unwrap_or_default();
     let root = root.to_str();
-    let is_named = |f: &String| f.rsplit('/').next() == Some(name) && is_own(root, f);
-    files.into_keys().filter(is_named).collect()
+    files.into_keys().filter(|f| is_own(root, f)).collect()
+}
+
+/// Whether an analyzer reads files with this ending.
+pub fn is_source(file: &str) -> bool {
+    language(file).is_some()
+}
+
+/// The files called `name`, without those of tests and dependencies.
+pub fn named(root: &Path, reports_dir: &Path, name: &str) -> Vec<String> {
+    own_files(root, reports_dir).into_iter().filter(|f| f.rsplit('/').next() == Some(name)).collect()
 }
 
 /// The folders in which `is_copy` says yes for source files that no package manager installed.

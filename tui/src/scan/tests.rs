@@ -33,8 +33,16 @@ fn analyzer(name: &str) -> Analyzer {
 
 /// Apply the rules to paths through one file with this text.
 fn judge_text(name: &str, text: &str, candidates: Vec<Candidate>) -> Scan {
+    judge_file("app.js", name, text, candidates)
+}
+
+/// The same for a file with this name, which the paths then go through.
+fn judge_file(file: &str, name: &str, text: &str, mut candidates: Vec<Candidate>) -> Scan {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("app.js"), text).unwrap();
+    std::fs::write(dir.path().join(file), text).unwrap();
+    for step in candidates.iter_mut().flat_map(|c| &mut c.path.steps) {
+        step.file = file.into();
+    }
     apply(candidates, &analyzer(name), dir.path().to_str(), &RuleSet::built_in(), None)
 }
 
@@ -46,6 +54,9 @@ fn code_for(need: Need) -> (&'static str, Option<&'static str>) {
         Need::Shell => ("start('sh', '-c', value)", Some("start('ping', value)")),
         Need::Html => ("call('<h1>' + value + '</h1>')", Some("call(value)")),
         Need::Unescaped => ("call('{{ v | safe }}', value)", Some("call('{{ v }}', value)")),
+        Need::Document => ("call({ $where: 'a' + value })", Some("call(x => x == value)")),
+        Need::LocationHeader => ("call('Location: ' + value)", Some("call('Location: /a.php?b=' + value)")),
+        Need::Curl => ("call(c, CURLOPT_URL, value)", Some("call(c, CURLOPT_TIMEOUT, value)")),
         Need::FreeStart => ("call(value)", Some("call('https://example.com/a/' + value)")),
     }
 }
@@ -58,10 +69,12 @@ fn every_sink_of_every_rule_is_reported_by_its_rule_only() {
             let call = sink.calls.first().copied().unwrap_or("some.call");
             let at = sink.arguments.first().map(|n| (*n, None)).or(Some((7, None)));
             let (weak, other) = code_for(sink.need);
+            let file = format!("app.{}", sink.files.first().unwrap_or(&"js"));
             let run = |code: &str, source: &str, argument| {
                 let text = format!("value = input\nother()\n{code}\n");
                 let codes = ["input", "value", code];
-                judge_text(sink.analyzer, &text, vec![path(ends(source, sink.category, call, argument), &codes)])
+                let through = path(ends(source, sink.category, call, argument), &codes);
+                judge_file(&file, sink.analyzer, &text, vec![through])
             };
             let place = format!("{} {} {}", rule.id, sink.analyzer, sink.category);
             if !weak.is_empty() {
@@ -80,7 +93,7 @@ fn every_sink_of_every_rule_is_reported_by_its_rule_only() {
             if let Some(other) = other {
                 let left = run(other, "http-input", at);
                 assert!(left.findings.is_empty(), "{place}");
-                assert!(left.left_out[0].contains("app.js:3"), "{place}: {:?}", left.left_out);
+                assert!(left.left_out[0].contains(&format!("{file}:3")), "{place}: {:?}", left.left_out);
             }
             if !sink.arguments.is_empty() && !weak.is_empty() {
                 let left = run(weak, "http-input", Some((9, None)));
@@ -705,6 +718,7 @@ samples! {
     the_python_sample: "python", "needs atom and the engine";
     the_node_sample: "node", "needs atom and the engine";
     the_java_sample: "java", "needs atom and the engine";
+    the_java_web_sample: "java-web", "needs atom and the engine";
     the_c_sample: "c", "needs atom and the engine";
     the_php_sample: "php", "needs atom and the engine";
     the_go_sample: "go", "needs golem";

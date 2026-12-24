@@ -27,6 +27,9 @@ const MAX_CALLS: usize = 20_000;
 /// The report of `atom memory-safety` in the reports directory.
 const MEMORY_REPORT: &str = "memory-safety.json";
 
+/// How many lines after a digest is made the data is looked for.
+const DIGEST_LINES: u32 = 3;
+
 /// The name under which the rules of this file report.
 const OWN: &str = "chennai";
 
@@ -42,6 +45,8 @@ pub struct CallRule {
     pub code: &'static [&'static str],
     /// Patterns of which none may match it.
     pub unless: &'static [&'static str],
+    /// The name of the file can also say what the value is for.
+    pub file_name: bool,
     pub remediation: &'static str,
 }
 
@@ -55,8 +60,9 @@ pub const CALL_RULES: &[CallRule] = &[
             "md5", "sha1", "sha224", "sha256", "sha384", "sha512", "createHash", "update", "digest", "hash",
             "md5Hex", "sha1Hex", "sha256Hex", "sha512Hex",
         ],
-        code: &[r"(?i)(^|[^a-z0-9])(md5|sha[-_]?(1|224|256|384|512))", r"(?i)(passw|passphrase|\bpwd\b)"],
+        code: &[r"(?i)(^|[^a-z0-9])(md5|sha[-_]?(1|224|256|384|512))", r"(?i)(passw|passphrase|\bpwd\b|\bpass(_\w+)?\b)"],
         unless: &[r"(?i)bcrypt|scrypt|argon|pbkdf|hmac|pwned"],
+        file_name: false,
         remediation: "Hash passwords with Argon2id, scrypt or bcrypt and a salt for each of them.",
     },
     CallRule {
@@ -73,6 +79,7 @@ pub const CALL_RULES: &[CallRule] = &[
         )],
         // "ECB" in the name of a transformation of RSA has no meaning.
         unless: &[r#""RSA/"#],
+        file_name: false,
         remediation: "Use an authenticated mode such as AES-GCM with a new nonce for each message.",
     },
     CallRule {
@@ -83,15 +90,17 @@ pub const CALL_RULES: &[CallRule] = &[
         calls: &[
             "get", "post", "put", "patch", "delete", "head", "options", "request", "stream", "Session", "Client",
             "AsyncClient", "_create_unverified_context", "Agent", "connect", "createConnection", "curl_setopt",
-            "setHostnameVerifier", "setSSLHostnameVerifier", "setDefaultHostnameVerifier", "<init>",
+            "setHostnameVerifier", "setSSLHostnameVerifier", "setDefaultHostnameVerifier", "loadTrustMaterial",
+            "hostnameVerifier", "<init>",
             "<operator>.new",
         ],
         code: &[concat!(
             r"\bverify\s*=\s*False\b|_create_unverified_context\(|\brejectUnauthorized\s*:\s*false\b",
             r"|CURLOPT_SSL_VERIFY(PEER|HOST)\s*,\s*(0|false)\b",
-            r"|HostnameVerifier\([^;]*(ALLOW_ALL|Noop|->\s*true)"
+            r"|(?i:HostnameVerifier)\([^;]*(ALLOW_ALL|Noop|->\s*true)|loadTrustMaterial\([^;]*(TrustAll|->\s*true)"
         )],
         unless: &[],
+        file_name: false,
         remediation: "Keep the check on, and add the certificate of a private authority to the trusted ones.",
     },
     CallRule {
@@ -102,6 +111,7 @@ pub const CALL_RULES: &[CallRule] = &[
         calls: &["decode"],
         code: &[r#"(?i)jwt"#, r#"\bverify_signature['"]?\s*:\s*False|\bverify\s*=\s*False"#],
         unless: &[],
+        file_name: false,
         remediation: "Verify the signature with the key of the issuer and a fixed list of algorithms.",
     },
     CallRule {
@@ -111,14 +121,26 @@ pub const CALL_RULES: &[CallRule] = &[
         title: "A secret is made from predictable random numbers",
         calls: &[
             "random", "randint", "choice", "choices", "randrange", "getrandbits", "sample", "rand", "mt_rand",
-            "uniqid",
+            "uniqid", "nextInt", "nextBytes", "nextLong", "randomAlphanumeric", "randomAlphabetic", "randomNumeric",
         ],
         code: &[
-            r"\brandom\.|Math\.random\(|\b(mt_)?rand\(|\buniqid\(",
-            r#"(?i)(token|secret|passw(or)?d|session_?id|otp|csrf|api_?key)\w*['"\])]*\s*(:\s*\w+\s*)?=[^=]"#,
+            r"\brandom\.|Math\.random\(|\b(mt_)?rand\(|\buniqid\(|\bnew Random\(|\bRandomStringUtils\.",
+            r#"(?i)(token|secret|passw(or)?d|session_?id|otp|csrf|api_?key|pin_?code)\w*['"\])]*\s*(:\s*\w+\s*)?=[^=]"#,
         ],
-        unless: &[r"\bsecrets\.|SystemRandom|crypto\.|(?i)(max|num|count|next|n)_?tokens?|tokens?_?(count|index)"],
+        unless: &[r"\bsecrets\.|SystemRandom|SecureRandom|crypto\.|(?i)(max|num|count|next|n)_?tokens?|tokens?_?(count|index)"],
+        file_name: true,
         remediation: "Use the random numbers for cryptography: secrets, crypto.randomBytes or random_bytes.",
+    },
+    CallRule {
+        id: "template-escaping-off",
+        cwe: "CWE-79",
+        severity: Severity::Medium,
+        title: "The templates of the pages do not escape values",
+        calls: &["setDefaults", "configure", "Environment", "Swig", "Jinja2Templates", "Twig_Environment", "<operator>.new"],
+        code: &[r#"(?i)\bautoescape['"]?\s*(:|=>?)\s*false\b"#],
+        unless: &[],
+        file_name: false,
+        remediation: "Leave the escaping on, and mark single values that hold trusted markup.",
     },
     CallRule {
         id: "debug-server",
@@ -128,6 +150,7 @@ pub const CALL_RULES: &[CallRule] = &[
         calls: &["run"],
         code: &[r"\.run\([^#]*\bdebug\s*=\s*True\b"],
         unless: &[],
+        file_name: false,
         remediation: "Take the debug mode from a setting that is off by default.",
     },
 ];
@@ -144,7 +167,7 @@ pub struct Facts {
 /// The words of a statement by which a digest protects something.
 fn protects(statement: &str) -> bool {
     static WORDS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)passw|passphrase|\bpwd\b|secret|token|hmac|signature|\bsign|credential|private_?key").unwrap()
+        Regex::new(r"(?i)passw|passphrase|\bpwd\b|\bpass\b|secret|token|hmac|signature|\bsign|credential|private_?key").unwrap()
     });
     WORDS.is_match(statement)
 }
@@ -199,7 +222,13 @@ impl<'a> Collector<'a> {
     fn harmless(&mut self, fact: &Fact, file: &str) -> Option<&'static str> {
         static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["'`]([A-Za-z0-9+/=_-]{16,})["'`]"#).unwrap());
         let words = format!("{} {}", fact.rule, fact.title).to_lowercase();
-        let statement = fact.line.map(|l| self.sources.code_at(file, l)).unwrap_or_default();
+        let mut statement = fact.line.map(|l| self.sources.code_at(file, l)).unwrap_or_default();
+        // An object for a digest gets the data in one of the next statements.
+        if is_digest(&words) && !statement.trim_end().ends_with('{') {
+            for line in fact.line.into_iter().flat_map(|l| l + 1..=l + DIGEST_LINES) {
+                statement.push_str(&self.sources.code_at(file, line));
+            }
+        }
         if words.contains("password") {
             None
         } else if (is_digest(&words) || words.contains("random")) && !protects(&statement) {
@@ -386,6 +415,16 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
     result
 }
 
+/// The findings for places that the text of the files shows.
+pub fn of_text(ctx: &AgentCtx, facts: Vec<Fact>) -> Facts {
+    let mut result = Facts::default();
+    let mut all = Collector::new(ctx.source_root.as_deref());
+    let analyzer = Analyzer { name: OWN.into(), version: None, roots: Vec::new() };
+    facts.into_iter().for_each(|f| all.add(f, &analyzer, false));
+    all.finish(&mut result);
+    result
+}
+
 /// What BOM tools and the analyzers object to in the cryptography, the services and the use of AI.
 pub fn of_evidence(ctx: &AgentCtx) -> Facts {
     let mut result = Facts::default();
@@ -468,7 +507,9 @@ pub fn calls_that_match(
                 statement if statement.trim().is_empty() => call.code.clone(),
                 statement => statement,
             });
-            if !code.iter().all(|p| p.is_match(text)) {
+            let stem = file.rsplit('/').next().unwrap_or("").split('.').next().unwrap_or("");
+            let named = |p: &Regex| rule.file_name && p.is_match(&format!("{stem} = value"));
+            if !code.iter().all(|p| p.is_match(text) || named(p)) {
                 continue;
             }
             if unless.iter().any(|p| p.is_match(text)) {

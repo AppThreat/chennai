@@ -229,14 +229,19 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
             Ok(())
         });
         // The records of BOM tools are about the whole project, and not about a part of it.
-        let more = super::facts::of_evidence(all);
-        {
+        let mut more = vec![super::facts::of_evidence(all)];
+        if prepared.path.is_dir() {
+            let texts = super::text::read(&prepared.source, &prepared.reports_dir);
+            more.push(super::facts::of_text(all, texts.facts));
+            all.run.lock().unwrap().scan_notes.extend(texts.notes);
+        }
+        for more in more {
             let mut findings = all.findings.lock().unwrap();
             more.findings.into_iter().for_each(|f| {
                 findings.add(f);
             });
+            all.run.lock().unwrap().scan_notes.extend(more.left_out);
         }
-        all.run.lock().unwrap().scan_notes.extend(more.left_out);
         if scanned == 0 {
             failed = Some(reasons(&missed));
         } else {

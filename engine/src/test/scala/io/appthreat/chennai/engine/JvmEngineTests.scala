@@ -1,16 +1,24 @@
 package io.appthreat.chennai.engine
 
+import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path}
 import java.nio.file.attribute.PosixFilePermissions
-import scala.util.Try
+import scala.jdk.CollectionConverters.*
+import scala.util.{Try, Using}
 
-class JvmEngineTests extends AnyWordSpec with Matchers:
+class JvmEngineTests extends AnyWordSpec with Matchers with BeforeAndAfterAll:
 
-  private def tempDir(): Path = Files.createTempDirectory("chennai-jvm-engine-")
+  private lazy val root = Files.createTempDirectory("chennai-jvm-engine-")
+
+  private def tempDir(): Path = Files.createTempDirectory(root, "test-")
+
+  override def afterAll(): Unit =
+    val files = Using.resource(Files.walk(root))(_.iterator().asScala.toList)
+    files.reverse.foreach(Files.deleteIfExists)
 
   /** A fake Java home: an executable `bin/java` and a `release` file naming `version`. */
   private def javaHome(root: Path, name: String, version: String): Path =

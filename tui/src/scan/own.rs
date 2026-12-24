@@ -234,6 +234,7 @@ impl RuleSet {
                     arguments: Box::leak(sink.arguments.clone().into_boxed_slice()),
                     names: keep_all(&sink.names),
                     need: Need::Nothing,
+                    files: &[],
                 });
             }
             let origin = match rule.input.as_deref() {
@@ -249,6 +250,7 @@ impl RuleSet {
                 origin,
                 sinks: Box::leak(sinks.into_boxed_slice()),
                 checks: keep_all(&as_checks(&rule.checks)),
+                settings: &[],
                 remediation: keep(&rule.remediation),
             }));
             self.own.insert(kept.id);
@@ -274,6 +276,7 @@ impl RuleSet {
                 calls: keep_all(&call.calls),
                 code: keep_all(&call.code),
                 unless: keep_all(&call.unless),
+                file_name: false,
                 remediation: keep(&call.remediation),
             }));
             self.own.insert(kept.id);
