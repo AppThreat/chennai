@@ -42,10 +42,3 @@ file = "bookmarks/settings/base.py"
 line = 25
 verdict = "by-design"
 reason = "A default for development. The settings for production replace it with a key from a file or a random one."
-
-[[reviewed]]
-cwe = "CWE-601"
-file = "bookmarks/utils.py"
-line = 155
-verdict = "wrong"
-reason = "Every caller passes the name of a route through reverse()."
