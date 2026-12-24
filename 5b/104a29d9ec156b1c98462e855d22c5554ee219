@@ -1,0 +1,42 @@
+tui/src/scan/parts.rs
+  s_99149a04ea4a5d::t_3dc4421b9afd57 48-49,61,64-70,80,84-89,93,96-101,105-116,202-218
+  s_99149a04ea4a5d::t_e057c3e2d2e8b9 219
+tui/src/scan/files.rs
+  s_99149a04ea4a5d::t_3dc4421b9afd57 106-109,111,119-123
+tui/src/scan/text.rs
+  s_99149a04ea4a5d::t_3dc4421b9afd57 56-60,163-164,200,204-206,232-240,247-252,257-260,289,317-322,371-373,389,395-405,413-415
+.github/workflows/release.yml
+  s_99149a04ea4a5d::t_81af748811e911 106
+tui/src/agent/export/html.rs
+  s_99149a04ea4a5d::t_3dc4421b9afd57 19,33-43,103-106,108,179,195,199-200,278,290-291,307-311,434-445
+  s_99149a04ea4a5d::t_ff45268f88bbbc 446-447
+engine/src/test/scala/io/appthreat/chennai/engine/QueryHandlerTests.scala
+  s_99149a04ea4a5d::t_7a8b29c943d54f 91-94,99,101
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/QueryHandler.scala
+  s_99149a04ea4a5d::t_7a8b29c943d54f 221-230,233-235
+tui/src/rusi/runner.rs
+  s_99149a04ea4a5d::t_3dc4421b9afd57 167-218
+  s_99149a04ea4a5d::t_7a8b29c943d54f 31-59,94-98,127-129
+tui/src/scan/run.rs
+  s_99149a04ea4a5d::t_3dc4421b9afd57 144,149,214-216
+tui/src/scan/tests.rs
+  s_99149a04ea4a5d::t_3dc4421b9afd57 572-573
+tui/src/scan/doctor.rs
+  s_99149a04ea4a5d::t_3dc4421b9afd57 105,110-111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5b104a29d9ec156b1c98462e855d22c5554ee219",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
