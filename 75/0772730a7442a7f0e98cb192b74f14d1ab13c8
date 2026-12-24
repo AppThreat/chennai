@@ -1,0 +1,27 @@
+tui/src/shared/sandbox/hostile.rs
+  s_a473f3fa4e8177::t_93cecc64ef3152 3-4,11-14,51-54,59,63,93,112,115-116,176,184,226,325,331,347
+tui/src/shared/sandbox/hostile_windows.rs
+  s_a473f3fa4e8177::t_574c0480779620 1-251
+tui/src/shared/sandbox/mod.rs
+  s_a473f3fa4e8177::t_263ab12d766a59 7,13
+tui/src/shared/sandbox/toolchains.rs
+  s_a473f3fa4e8177::t_2c2b4707b361fb 94-98,100,131-134
+tui/tests-data/hostile-probe-windows.rs
+  s_a473f3fa4e8177::t_c05e3e8693a424 1-177
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "750772730a7442a7f0e98cb192b74f14d1ab13c8",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
