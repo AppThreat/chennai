@@ -1,0 +1,81 @@
+tui/tests/scan/node/src/tls.js
+  s_99149a04ea4a5d::t_f0a0d2452768c0 1-9
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/QueryHandler.scala
+  s_99149a04ea4a5d::t_54f462f9454e8f 241,243-246
+  s_99149a04ea4a5d::t_ea2003fd304d43 5,112-119,200-240,242
+tui/tests/scan/kotlin/src/main/kotlin/shop/Memory.kt
+  s_99149a04ea4a5d::t_a066b17025ccb1 1-2,10,15-16,24
+  s_99149a04ea4a5d::t_16c68565131aec 3-5,7-9,11-14,17-23
+  s_99149a04ea4a5d::t_a3f6d241c7ae4e 6
+tui/src/shared/facts.rs
+  s_99149a04ea4a5d::t_54f462f9454e8f 3,5,94-191,284-321
+  s_99149a04ea4a5d::t_b4a08994761c85 210-237,330-346
+  s_99149a04ea4a5d::t_e609f6a1074b7f 192-209,322-329
+  s_99149a04ea4a5d::t_fe544dc5f122f8 347
+tui/src/scan/text.rs
+  s_99149a04ea4a5d::t_54f462f9454e8f 16,68-153,181-186,220-222,253-277,295-296,301-308,360-381
+  s_99149a04ea4a5d::t_c0a10e43c5c9e2 382-383
+tui/tests/scan/python/app/tls.py
+  s_99149a04ea4a5d::t_f0a0d2452768c0 1-28
+tui/src/golem/mod.rs
+  s_99149a04ea4a5d::t_e609f6a1074b7f 105,107
+  s_99149a04ea4a5d::t_b4a08994761c85 106
+tui/tests/scan/java/src/main/java/shop/Transport.java
+  s_99149a04ea4a5d::t_f0a0d2452768c0 1-21
+tui/src/kosi/mod.rs
+  s_99149a04ea4a5d::t_e609f6a1074b7f 71-73
+tui/tests/scan/go/memory.go
+  s_99149a04ea4a5d::t_8ef778f7292e0f 1-13
+tui/src/evidence/results.rs
+  s_99149a04ea4a5d::t_54f462f9454e8f 35-38,189-195
+tui/tests/scan/rust/src/shared.rs
+  s_99149a04ea4a5d::t_8ef778f7292e0f 1-7
+tui/src/rusi/runner.rs
+  s_99149a04ea4a5d::t_e609f6a1074b7f 31-50,58-79,81-82
+  s_99149a04ea4a5d::t_8ef778f7292e0f 51-57,80
+tui/tests/scan/rust/src/main.rs
+  s_99149a04ea4a5d::t_a066b17025ccb1 1-2
+tui/src/rusi/proof.rs
+  s_99149a04ea4a5d::t_16c68565131aec 210
+tui/src/main.rs
+  s_99149a04ea4a5d::t_8ef778f7292e0f 355-358,2845,2860
+tui/src/scan/run.rs
+  s_99149a04ea4a5d::t_e609f6a1074b7f 38-39,67,108,151-155
+  s_99149a04ea4a5d::t_54f462f9454e8f 210-214,230-236,253-254,262-267
+  s_99149a04ea4a5d::t_8ef778f7292e0f 369-370,373,376-378,406-411,416-419,423,426-427,429-458
+  s_99149a04ea4a5d::t_76123f02ae28ab 11,21
+  s_99149a04ea4a5d::t_6843a436e05ae3 268
+engine/src/test/scala/io/appthreat/chennai/engine/QueryHandlerTests.scala
+  s_99149a04ea4a5d::t_e83320a677de2d 4-5,73-100
+  s_99149a04ea4a5d::t_d91872385536b5 101
+tui/src/analysis.rs
+  s_99149a04ea4a5d::t_e609f6a1074b7f 37
+tui/src/views/tests.rs
+  s_99149a04ea4a5d::t_e609f6a1074b7f 21
+tui/src/rusi/mod.rs
+  s_99149a04ea4a5d::t_e609f6a1074b7f 26-27,88-90,449,603
+tui/src/golem/runner.rs
+  s_99149a04ea4a5d::t_e609f6a1074b7f 47-52,54
+tui/src/scan/facts.rs
+  s_99149a04ea4a5d::t_54f462f9454e8f 180-181,384-388,390,544,546-594,603-613,615-625,652
+  s_99149a04ea4a5d::t_f0a0d2452768c0 179,595-602,614
+  s_99149a04ea4a5d::t_1da7e65a97b20d 389
+README.md
+  s_99149a04ea4a5d::t_f2c017b0f78dd5 169-173,177-180,240-241
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "21ff34f1720b6c03386d8107d6c6fe56863df693",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
