@@ -1,0 +1,100 @@
+tui/src/scan/run.rs
+  s_a473f3fa4e8177::t_5bf9157e3578d1 282-294
+tui/src/scan/templates/value.rs
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-210,212-243,245-269,271-273,275-385
+  s_a473f3fa4e8177::t_6f029972c48f61 211,244,270,274
+tui/tests/scan/templates/erb/app/controllers/users_controller.rb
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-6
+tui/src/scan/text.rs
+  s_a473f3fa4e8177::t_5bf9157e3578d1 2,269,275,282-283,304,471,482
+tui/src/scan/templates/render.rs
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-4,6-530,532-977
+  s_a473f3fa4e8177::t_76dd59f6b6d9bd 5,531
+tui/tests/scan/templates/django/shop/templates/shop/greet.html
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-10
+tui/tests/scan/templates/handlebars/views/profile.hbs
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-6
+tui/tests/scan/templates/go/main.go
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-13
+tui/tests/scan/templates/jsp/src/demo/ShowServlet.java
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-10
+tui/tests/scan/templates/pug/views/card.pug
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-5
+tui/tests/scan/templates/blade/resources/views/posts/preview.blade.php
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-3
+tui/tests/scan/templates/django/shop/views.py
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-9
+tui/tests/scan/templates/jinja/app.py
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-16
+tui/tests/scan/templates/erb/config/application.rb
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1
+tui/tests/scan/templates/blade/app/Http/Controllers/PostController.php
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-9
+tui/tests/scan/templates/pug/server.js
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-4
+tui/src/scan/templates/tests.rs
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-112
+  s_a473f3fa4e8177::t_7ac38b87a7bea6 113-169
+tui/tests/scan/templates/jsp/webapp/show.jsp
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-8
+tui/tests/scan/templates/twig/src/Controller/NoteController.php
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-9
+tui/tests/scan/templates/go/templates/hello.tmpl
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-5
+tui/tests/scan/templates/thymeleaf/src/main/java/demo/PageController.java
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-14
+tui/tests/scan/templates/go-html/page.gohtml
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-3
+tui/tests/scan/templates/jinja/templates/comments.html
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-3
+tui/tests/scan/templates/ejs/app.js
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-14
+tui/tests/scan/templates/thymeleaf/src/main/resources/templates/page.html
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-9
+tui/src/scan/templates/html.rs
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-188
+tui/src/scan/templates/syntax.rs
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-797
+tui/tests/scan/templates/django/shop/urls.py
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-4
+tui/tests/scan/templates/erb/app/views/users/show.html.erb
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-6
+tui/tests/scan/templates/handlebars/routes.js
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-4
+tui/tests/scan/templates/jinja/templates/part.html
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-3
+tui/tests/scan/templates/jinja/templates/search.html
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-13
+tui/tests/scan/templates/go-html/main.go
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-15
+tui/tests/scan/templates/twig/templates/note/show.html.twig
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-4
+bench/maintained/healthchecks.toml
+  s_a473f3fa4e8177::t_5bf9157e3578d1 3-16
+tui/tests/scan/templates/ejs/views/head.ejs
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1
+tui/tests/scan/templates/ejs/views/hello.ejs
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-6
+tui/src/scan/templates/mod.rs
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-683
+tui/src/scan/mod.rs
+  s_a473f3fa4e8177::t_5bf9157e3578d1 21
+tui/tests/scan/templates/jinja/templates/base.html
+  s_a473f3fa4e8177::t_5bf9157e3578d1 1-3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "83a26cd4ea02cb21d0325e73eda2bb1ea7e839cf",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
