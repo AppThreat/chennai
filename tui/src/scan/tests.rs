@@ -1018,3 +1018,111 @@ fn a_source_file_that_cannot_be_read_makes_the_run_incomplete() {
     assert!(texts.incomplete);
     assert!(texts.notes.iter().any(|n| n.contains("could not be read") && n.contains("a.py")), "{:?}", texts.notes);
 }
+
+/// Whether the values of the first call named `call` on the line with `USE` are proven for `rule`.
+fn all_proven(rule: &str, file: &str, text: &str, call: &str) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(file), text).unwrap();
+    let line = text.lines().position(|l| l.contains("USE")).unwrap() as u32 + 1;
+    let mut sources = Sources::new(dir.path().to_str());
+    super::checks::proven(&mut sources, rule, file, line, call, None).is_some()
+}
+
+#[test]
+fn a_value_that_a_condition_checks_is_proven_only_where_the_check_holds() {
+    let python = |body: &str| {
+        let text = format!("PAGES = {{'a': '/a'}}\n\ndef view(request):\n    x = request.args['x']\n    y = request.args['y']\n{body}\n");
+        all_proven("open-redirect", "a.py", &text, "redirect")
+    };
+    for proven in [
+        "    if x not in ('/a', '/b'):\n        abort(400)\n    redirect(x)  # USE",
+        "    if x in PAGES:\n        redirect(x)  # USE",
+        "    if x == '/a' and y:\n        redirect(x)  # USE",
+        "    x = PAGES.get(x, '/a')\n    redirect(x)  # USE",
+        "    x = PAGES[x]\n    redirect(x)  # USE",
+        "    if y:\n        x = '/a'\n    elif x:\n        x = '/b'\n    else:\n        x = '/c'\n    redirect(x)  # USE",
+        "    x = int(x)\n    redirect('/n/' + str(uuid4()))  # USE",
+        "    x = url_for('home')\n    x += '?next=' + y\n    redirect(x)  # USE",
+    ] {
+        assert!(python(proven), "{proven}");
+    }
+    for open in [
+        // Another value is checked.
+        "    if y not in PAGES:\n        abort(400)\n    redirect(x)  # USE",
+        // The check comes too late.
+        "    redirect(x)  # USE\n    if x not in PAGES:\n        abort(400)",
+        // It only logs.
+        "    if x not in PAGES:\n        log(x)\n    redirect(x)  # USE",
+        // A list of what is forbidden.
+        "    if x in ('//evil', '/b'):\n        abort(400)\n    redirect(x)  # USE",
+        "    if x not in BLOCKED:\n        redirect(x)  # USE",
+        // Either side of `or` lets the value through.
+        "    if x in PAGES or y:\n        redirect(x)  # USE",
+        // The value changes after the check.
+        "    if x in PAGES:\n        x = y\n        redirect(x)  # USE",
+        // Only one branch gives a fixed value.
+        "    if y:\n        x = '/a'\n    redirect(x)  # USE",
+        "    for n in y:\n        redirect(x)  # USE\n        x = n",
+        "    x = PAGES.get(x, x)\n    redirect(x)  # USE",
+        "    x = '/' + y\n    redirect(x)  # USE",
+        "    if y:\n        pass\n    else:\n        x = '/a'\n    redirect(x)  # USE",
+        "    if y:\n        x = '/a'\n    elif x:\n        pass\n    else:\n        x = '/c'\n    redirect(x)  # USE",
+        "    parts = ['/a']\n    parts.append(y)\n    redirect(parts[0])  # USE",
+    ] {
+        assert!(!python(open), "{open}");
+    }
+}
+
+#[test]
+fn a_value_from_a_function_or_a_caller_is_proven_only_when_all_of_them_are() {
+    let run = |functions: &str| {
+        let text = format!("from flask import redirect, request, url_for\n\n{functions}\n");
+        all_proven("open-redirect", "a.py", &text, "redirect")
+    };
+    let safe = "def safe(t):\n    return urlparse(t).netloc == urlparse(request.host_url).netloc\n\n";
+    let target = "def target():\n    t = request.args['t']\n    if t and safe(t):\n        return t\n    return url_for('home')\n\n";
+    let view = "def view():\n    redirect(target())  # USE\n";
+    assert!(run(&format!("{safe}{target}{view}")));
+    // Read by its body and not by its name.
+    let logs = "def safe(t):\n    log(urlparse(t).netloc)\n    return True\n\n";
+    let denies = "def safe(t):\n    return urlparse(t).netloc != 'evil.example'\n\n";
+    let itself = "def safe(t):\n    other = urlparse(t)\n    return other.netloc == urlparse(t).netloc\n\n";
+    for check in [logs, denies, itself] {
+        assert!(!run(&format!("{check}{target}{view}")), "{check}");
+    }
+    let unchecked = target.replace("return url_for('home')", "return t");
+    assert!(!run(&format!("{safe}{unchecked}{view}")));
+    // Two functions of one name: which is meant is not known.
+    let twice = "class A:\n    def target(self):\n        return '/a'\n\n";
+    assert!(run(&format!("{safe}{target}{twice}{view}")), "a method is not what a plain call means");
+    assert!(!run(&format!("{safe}{target}{target}{view}")));
+
+    let ensure = "def ensure(v):\n    if v not in ('/a', '/b'):\n        raise ValueError(v)\n\n";
+    let checked = "def view():\n    t = request.args['t']\n    ensure(t)\n    redirect(t)  # USE\n";
+    assert!(run(&format!("{ensure}{checked}")));
+    for weak in [ensure.replace("raise ValueError(v)", "log(v)"), ensure.replace("raise ValueError(v)", "return")] {
+        assert!(!run(&format!("{weak}{checked}")), "{weak}");
+    }
+    assert!(!run(&format!("{ensure}{}", checked.replace("ensure(t)", "ensure(other)"))));
+
+    let forward = "def forward(to):\n    redirect(to)  # USE\n\n";
+    let one = "def one():\n    forward(url_for('home'))\n\n";
+    let two = "def two():\n    forward(request.args['t'])\n";
+    assert!(run(&format!("{forward}{one}")));
+    assert!(!run(&format!("{forward}{one}{two}")));
+    assert!(!run(forward), "no caller is visible");
+    assert!(!run(&format!("{forward}{one}register(forward)\n")), "anything may call it");
+    assert!(!run(&format!("@app.route('/f')\n{forward}{one}")));
+}
+
+#[test]
+fn a_number_of_each_part_is_a_check_and_a_pattern_only_of_all_of_the_value() {
+    let php = |body: &str| all_proven("command-injection", "a.php", &format!("<?php\nfunction f() {{\n    $a = $_GET['a'];\n{body}\n}}\n"), "system");
+    assert!(php("    if (is_numeric($a)) {\n        system('ping ' . $a); // USE\n    }"));
+    assert!(php("    if (!preg_match('/^[a-z0-9]+$/', $a)) {\n        return;\n    }\n    system(\"ping $a\"); // USE"));
+    assert!(!php("    if (is_numeric($a[0])) {\n        system('ping ' . $a); // USE\n    }"));
+    assert!(!php("    if (!preg_match('/^[a-z0-9]+/', $a)) {\n        return;\n    }\n    system('ping ' . $a); // USE"));
+    assert!(!php("    if (in_array($a, ['1', '2'])) {\n        system('ping ' . $a); // USE\n    }"));
+    assert!(!php("    if (!is_numeric($a)) {\n        error_log($a);\n    }\n    system('ping ' . $a); // USE"));
+    assert!(!php("    system('ping'); // USE"), "constants only: the value is elsewhere");
+}

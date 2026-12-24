@@ -6,6 +6,7 @@
 //! written down with the place, so that nothing disappears without a word. A finding of the scan
 //! says that a path exists. Nobody has reviewed it.
 
+mod checks;
 pub mod doctor;
 mod facts;
 pub use facts::MEMORY_REPORT;
@@ -529,6 +530,11 @@ fn judge(
     }
     if let Some((check, at)) = text.check(rule.checks, &ends.call) {
         return Answer::LeftOut(rule, format!("`{check}` is used on the value first ({at}) and a rule cannot tell if that is enough"));
+    }
+    let at = last.line.unwrap_or(0);
+    let argument = ends.argument.as_ref().map(|a| a.0);
+    if let Some(reason) = checks::proven(sources, rule.id, &last.file, at, &ends.call, argument) {
+        return Answer::LeftOut(rule, reason);
     }
     Answer::Report(rule)
 }

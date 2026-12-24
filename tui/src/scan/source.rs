@@ -23,10 +23,12 @@ const MAX_BEFORE: usize = 25;
 
 /// The files of the project, read once.
 pub struct Sources<'a> {
-    root: Option<&'a str>,
+    pub(super) root: Option<&'a str>,
     files: HashMap<String, Rc<Vec<String>>>,
     /// The digests of whole files.
     digests: HashMap<String, String>,
+    /// The functions of the project, for [`super::checks`].
+    pub(super) project: super::checks::Project,
 }
 
 /// What the code says along one path.
@@ -60,7 +62,7 @@ const MAX_AFTER: usize = 10;
 
 impl<'a> Sources<'a> {
     pub fn new(root: Option<&'a str>) -> Self {
-        Sources { root, files: HashMap::new(), digests: HashMap::new() }
+        Sources { root, files: HashMap::new(), digests: HashMap::new(), project: Default::default() }
     }
 
     /// The statement on one line of a file, as one text. Empty when the file cannot be read.
@@ -114,7 +116,7 @@ impl<'a> Sources<'a> {
     }
 
     /// The lines of a file inside the source root. None when it cannot be read.
-    fn lines(&mut self, file: &str) -> Rc<Vec<String>> {
+    pub(super) fn lines(&mut self, file: &str) -> Rc<Vec<String>> {
         if let Some(lines) = self.files.get(file) {
             return lines.clone();
         }
