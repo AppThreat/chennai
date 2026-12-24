@@ -443,6 +443,23 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
     result
 }
 
+/// Take out what the text of a file shows on a line that a data flow of the same kind ends at. The flow
+/// says more.
+pub fn leave_to_flows(facts: &mut Facts, findings: &[Finding]) {
+    let place = |f: &Finding| (f.cwe.as_deref().map(cwe_family).unwrap_or_default(), f.sink.file.clone(), f.sink.line);
+    let flows: BTreeSet<_> =
+        findings.iter().filter(|f| f.proof.kind == ProofKind::Dataflow && f.cwe.is_some()).map(place).collect();
+    let before = facts.findings.len();
+    facts.findings.retain(|f| !flows.contains(&place(f)));
+    let same = before - facts.findings.len();
+    if same > 0 {
+        facts.left_out.push(format!(
+            "{same} check(s) on the text of a file matched a line that a data flow is reported for, and only the \
+             flow is shown."
+        ));
+    }
+}
+
 /// The findings for places that the text of the files shows.
 pub fn of_text(ctx: &AgentCtx, facts: Vec<Fact>) -> Facts {
     let mut result = Facts::default();

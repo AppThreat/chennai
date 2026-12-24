@@ -7,7 +7,6 @@ use super::parts::{self, Inside, Part};
 use super::scan;
 use crate::agent::audit::{AuditOutcome, StageResult};
 use crate::agent::change::Change;
-use crate::agent::cwe::cwe_family;
 use crate::agent::finding::Severity;
 use crate::agent::fingerprint::relative_file;
 use crate::agent::proof::ProofKind;
@@ -295,25 +294,7 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
         for (mut more, from_text) in more.into_iter().zip([false, true]) {
             let mut findings = all.findings.lock().unwrap();
             if from_text {
-                // A rule of the text rules can object to a call at which a path ends. The path says more.
-                let paths: BTreeSet<(String, String, Option<u32>)> = findings
-                    .findings
-                    .iter()
-                    .filter(|f| f.proof.kind == ProofKind::Dataflow)
-                    .filter_map(|f| Some((cwe_family(f.cwe.as_deref()?), f.sink.file.clone(), f.sink.line)))
-                    .collect();
-                let before = more.findings.len();
-                more.findings.retain(|f| {
-                    let family = f.cwe.as_deref().map(cwe_family).unwrap_or_default();
-                    !paths.contains(&(family, f.sink.file.clone(), f.sink.line))
-                });
-                let same = before - more.findings.len();
-                if same > 0 {
-                    more.left_out.push(format!(
-                        "{same} check(s) on the text of a file matched a line that a data flow is reported for, and \
-                         only the flow is shown."
-                    ));
-                }
+                super::facts::leave_to_flows(&mut more, &findings.findings);
             }
             more.findings.into_iter().for_each(|f| {
                 findings.add(f);

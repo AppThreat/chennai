@@ -9,7 +9,7 @@
 //! a list of what is forbidden prove nothing.
 
 use super::files;
-use super::source::Sources;
+use super::source::{MAX_LINE, Sources};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -284,6 +284,11 @@ impl Code {
         }
         let from = on_next.map_or(end, |i| i + 1);
         from <= to && self.braces[from].0 > self.braces[at].1 && self.stays(from, to)
+    }
+
+    /// Whether only the start of the line was read.
+    fn is_cut(&self, at: usize) -> bool {
+        self.lines[at].len() >= MAX_LINE
     }
 
     fn indent(&self, at: usize) -> usize {
@@ -1268,6 +1273,9 @@ impl Search<'_, '_> {
             let Some(code) = self.code(file) else { continue };
             for line in 0..code.lines.len() {
                 let bare = &code.bare[line];
+                if code.is_cut(line) {
+                    return None;
+                }
                 if !bare.contains(&function.name) {
                     continue;
                 }
@@ -1635,6 +1643,11 @@ fn writes(code: &Code, name: &str, from: usize, to: usize) -> Vec<(usize, Write)
     let mut found = Vec::new();
     for at in from..to.min(code.lines.len()) {
         let bare = &code.bare[at];
+        // The rest of a very long line was not read.
+        if code.is_cut(at) {
+            found.push((at, Write::Other));
+            continue;
+        }
         if !bare.contains(name) {
             continue;
         }
@@ -1856,7 +1869,7 @@ fn returns(code: &Code, function: &Def) -> Option<Vec<(usize, Text)>> {
                 continue;
             }
         }
-        if YIELD.is_match(bare) {
+        if YIELD.is_match(bare) || code.is_cut(at) {
             return None;
         }
         if let Some(matched) = RETURN.find(bare) {

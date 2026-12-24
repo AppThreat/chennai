@@ -15,7 +15,7 @@ const MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// The most lines that one statement has.
 const MAX_STATEMENT: usize = 30;
 /// The most of a line that is looked at. Longer lines are generated.
-const MAX_LINE: usize = 2000;
+pub(super) const MAX_LINE: usize = 2000;
 /// The most lines between two steps in one file that are searched for a check.
 const MAX_REGION: usize = 200;
 /// How far before a call a shell may be named.

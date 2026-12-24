@@ -47,6 +47,13 @@ use std::path::Path;
 const MAX_PATHS: usize = 1000;
 /// The most places that a sentence about left-out paths names.
 const MAX_PLACES: usize = 10;
+
+/// The first places of a list, and how many more there are.
+fn first_of(places: &[String]) -> String {
+    let more = places.len().saturating_sub(MAX_PLACES);
+    let shown = places[..places.len() - more].join(", ");
+    if more > 0 { format!("{shown} and {more} more") } else { shown }
+}
 /// The tags of an atom that mark untrusted input.
 const SOURCE_TAGS: &str = "framework-input|framework-route|cli-source";
 /// The calls to look at in a library, where any caller may pass untrusted input.
@@ -419,14 +426,11 @@ fn apply(
         if places.is_empty() {
             continue;
         }
-        let shown: Vec<String> =
-            places.iter().take(MAX_PLACES).map(|(f, l)| format!("{f}:{l}")).collect();
-        let more = places.len().saturating_sub(MAX_PLACES);
-        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        let named: Vec<String> = places.iter().map(|(f, l)| format!("{f}:{l}")).collect();
         result.left_out.push(format!(
-            "The rule {rule} did not report {} call(s) that input reaches, because {reason}: {}{more}.",
+            "The rule {rule} did not report {} call(s) that input reaches, because {reason}: {}.",
             places.len(),
-            shown.join(", ")
+            first_of(&named)
         ));
     }
     if !kinds.is_empty() {

@@ -1,9 +1,8 @@
+use crate::shared::offline::{self, knows};
 use crate::shared::programs;
 use crate::shared::run::{Errors, Launch, Tool};
-use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 pub const GOLEM_REPORT_FILENAME: &str = "golem-report.json";
 pub const GOLEM_DATAFLOW_FILENAME: &str = "golem-dataflow.graphml";
@@ -29,29 +28,7 @@ pub fn golem_dataflow_path(source_dir: &Path) -> PathBuf {
     source_dir.join(GOLEM_DATAFLOW_FILENAME)
 }
 
-/// Whether the help that `bin` prints for `args` names `flag`. Each program is asked once in a run.
-pub(crate) fn knows(tool: Tool, bin: &Path, args: &[&str], flag: &str) -> bool {
-    static HELP: Mutex<BTreeMap<(PathBuf, String), String>> = Mutex::new(BTreeMap::new());
-    let key = (bin.to_path_buf(), args.join(" "));
-    let mut asked = HELP.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let help = match asked.get(&key) {
-        Some(help) => help,
-        None => {
-            let Ok(o) = Launch::new(tool, bin).args(args).output() else { return false };
-            let said = [o.stdout, o.stderr].map(|text| String::from_utf8_lossy(&text).into_owned()).concat();
-            asked.entry(key).or_insert(said)
-        }
-    };
-    help.contains(flag)
-}
-
-/// Keep Go from the network, whatever the settings of the user say. `GOPROXY=off` alone still lets it
-/// fetch a module that `GOPRIVATE` names from its repository.
-pub(crate) fn keep_go_offline(command: &mut Launch) {
-    command.env("GOPROXY", "off").env("GOTOOLCHAIN", "local").env("GONOPROXY", "none").env("GOVCS", "*:off");
-}
-
-/// What golem says about a module that it could not read, or `None` for another diagnostic.
+/// The kind of the diagnostic with which golem names a module that it could not read.
 pub(crate) const MISSING_MODULE: &str = "missing-module";
 
 /// Whether the report in `dir` was made without a module of the project, so that it is made again once
@@ -106,16 +83,16 @@ pub fn run_golem(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     // Older versions do not know these flags.
     let help = ["analyze", "--help"];
     let memory = knows(Tool::Golem, &golem_bin, &help, "-memory-safety").then_some("--memory-safety");
-    let offline = knows(Tool::Golem, &golem_bin, &help, "-offline").then_some("--offline");
+    let no_network = knows(Tool::Golem, &golem_bin, &help, "-offline").then_some("--offline");
 
     let mut command = Launch::new(Tool::Golem, &golem_bin);
-    keep_go_offline(&mut command);
+    offline::go(&mut command);
     let result = command
         .reads(source_dir)
         .writes(out_dir)
         .unfinished(&out_path)
         .unfinished(&df_path)
-        .args(["analyze"].into_iter().chain(memory).chain(offline))
+        .args(["analyze"].into_iter().chain(memory).chain(no_network))
         .args([
             "--dir",
             &source_dir.to_string_lossy(),

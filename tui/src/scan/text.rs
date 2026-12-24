@@ -1,20 +1,17 @@
 //! What the text of the project's files shows, where no analyzer looks: keys and passwords that are
 //! written into the code, and committed private keys.
 
+use super::first_of;
+use super::files::Unread;
 use super::files;
 use super::source::without_comments;
-use crate::agent::shell::confine_path;
 use crate::shared::facts::Fact;
 use regex::Regex;
 use std::path::Path;
 use std::sync::LazyLock;
 
-/// Larger files are data or generated.
-const MAX_BYTES: u64 = 1024 * 1024;
 /// Longer lines are generated.
 const MAX_LINE: usize = 1000;
-/// The most places to name in one sentence.
-const MAX_PLACES: usize = 20;
 /// The endings of files with a private key.
 const KEYS: &[&str] = &["pem", "key", "p8"];
 /// A name whose value is a key, whatever it looks like.
@@ -224,12 +221,6 @@ fn is_secret(value: &str, sure: bool) -> bool {
     }
 }
 
-fn first_of(places: &[String]) -> String {
-    let more = places.len().saturating_sub(MAX_PLACES);
-    let shown = places.iter().take(MAX_PLACES).cloned().collect::<Vec<_>>().join(", ");
-    if more > 0 { format!("{shown} and {more} more") } else { shown }
-}
-
 /// The line numbers in `text` with a key or a password, and whether the name is one of a key.
 pub fn secrets(text: &str, file: &str) -> Vec<(u32, bool)> {
     let is_property = extension(file) == "properties";
@@ -283,20 +274,18 @@ pub fn read(root: &Path, reports_dir: &Path) -> Texts {
         if !is_key && end != "properties" && !files::is_source(&file) {
             continue;
         }
-        let Ok(path) = confine_path(root, &file) else { continue };
-        let Ok(metadata) = path.metadata() else { continue };
-        if metadata.is_file() && metadata.len() > MAX_BYTES {
-            large.push(file);
-            continue;
-        }
-        if !metadata.is_file() {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(path) else {
-            unread.push(file);
-            continue;
+        let text = match files::text(root, &file) {
+            Ok(text) => text,
+            Err(Unread::Elsewhere) => continue,
+            Err(Unread::Large) => {
+                large.push(file);
+                continue;
+            }
+            Err(Unread::Closed) => {
+                unread.push(file);
+                continue;
+            }
         };
-        let text = String::from_utf8_lossy(&bytes);
         if !is_key {
             let is_long = |(_, line): &(usize, &str)| line.len() > MAX_LINE;
             long.extend(text.lines().enumerate().filter(is_long).map(|(i, _)| format!("{file}:{}", i + 1)));

@@ -6,26 +6,22 @@
 //! statements of the same function give it from one. Nothing here proves a data flow, so these
 //! findings are of low confidence.
 
+use super::first_of;
 use super::files;
 use super::source::without_comments;
 use super::text::Texts;
 use crate::agent::markdown::{clip, visible};
-use crate::agent::shell::confine_path;
 use crate::shared::facts::Fact;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
-/// Larger files are not read.
-const MAX_BYTES: u64 = 1024 * 1024;
 /// The most elements and the deepest nesting of one XML file.
 const MAX_ELEMENTS: usize = 20_000;
 const MAX_DEPTH: usize = 64;
 /// The most lines of a call whose arguments go on.
 const MAX_CALL_LINES: usize = 6;
-/// The most places to name in one sentence.
-const MAX_PLACES: usize = 10;
 
 // ---------------------------------------------------------------------------------------------
 // A small XML reader. Declarations of entities are skipped, so no entity of the file is expanded.
@@ -181,18 +177,9 @@ struct App {
     components: BTreeMap<String, bool>,
 }
 
-fn text_of(root: &Path, file: &str) -> Option<String> {
-    let path = confine_path(root, file).ok()?;
-    let metadata = path.metadata().ok()?;
-    (metadata.is_file() && metadata.len() <= MAX_BYTES)
-        .then(|| std::fs::read(path).ok())
-        .flatten()
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-}
-
 /// The XML file, or a note on why it was not read.
 fn xml(root: &Path, file: &str, notes: &mut Vec<String>) -> Option<Element> {
-    let parsed = text_of(root, file).ok_or_else(|| "it could not be read".to_string()).and_then(|t| parse(&t));
+    let parsed = files::text(root, file).map_err(|_| "it could not be read".to_string()).and_then(|t| parse(&t));
     parsed.map_err(|e| notes.push(format!("The settings in {} were not assessed: {e}.", visible(file)))).ok()
 }
 
@@ -206,7 +193,7 @@ fn target_sdk(root: &Path, manifest: &str, element: &Element) -> Option<u32> {
     let module = manifest.split_once("src/").map_or("", |(module, _)| module);
     ["build.gradle", "build.gradle.kts"]
         .iter()
-        .filter_map(|name| text_of(root, &format!("{module}{name}")))
+        .filter_map(|name| files::text(root, &format!("{module}{name}")).ok())
         .find_map(|t| TARGET.captures(&t).and_then(|c| c[1].parse().ok()))
 }
 
@@ -362,7 +349,7 @@ fn manifest(root: &Path, file: &str, app: &mut App, texts: &mut Texts) {
         }
     }
     if !links.is_empty() {
-        let shown = links.iter().take(MAX_PLACES).cloned().collect::<Vec<_>>().join(", ");
+        let shown = first_of(&links);
         texts.notes.push(format!(
             "{} part(s) of the app can be opened by a link on a web page, so what they take from the link is \
              input of an attacker: {}.",
@@ -702,7 +689,7 @@ fn code_findings(code: &[Code], app: &App, texts: &mut Texts) {
         (own_pages, "bridge(s) to scripts of a WebView were not reported, because the file loads only pages of the app in it".into()),
     ] {
         if !places.is_empty() {
-            let shown = places.iter().take(MAX_PLACES).cloned().collect::<Vec<_>>().join(", ");
+            let shown = first_of(&places);
             texts.notes.push(format!("{} {what}: {}.", places.len(), visible(&shown)));
         }
     }
@@ -725,7 +712,7 @@ pub fn read(root: &Path, reports_dir: &Path, texts: &mut Texts) {
         .iter()
         .filter(own)
         .filter(|f| f.ends_with(".kt") || f.ends_with(".java"))
-        .filter_map(|f| Some(Code { file: f.clone(), lines: lines_of(&text_of(root, f)?, f) }))
+        .filter_map(|f| Some(Code { file: f.clone(), lines: lines_of(&files::text(root, f).ok()?, f) }))
         .collect();
     code_findings(&code, &app, texts);
 }

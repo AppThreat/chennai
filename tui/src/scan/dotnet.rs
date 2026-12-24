@@ -4,14 +4,11 @@
 use super::files;
 use super::source::without_comments;
 use super::text::Texts;
-use crate::agent::shell::confine_path;
 use crate::shared::facts::Fact;
 use regex::Regex;
 use std::path::Path;
 use std::sync::LazyLock;
 
-/// Larger files are not read.
-const MAX_BYTES: u64 = 1024 * 1024;
 /// How far before a serializer the type that it gets is looked for.
 const TYPE_LINES: usize = 30;
 /// How many lines after a digest its result is looked for.
@@ -93,14 +90,9 @@ fn findings(lines: &[String], file: &str) -> Vec<Fact> {
 pub fn read(root: &Path, reports_dir: &Path, texts: &mut Texts) {
     let Some(files) = files::own_files(root, reports_dir) else { return };
     for file in files.iter().filter(|f| f.ends_with(".cs")) {
-        let Ok(path) = confine_path(root, file) else { continue };
-        if !path.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES) {
-            continue;
-        }
         // The text rules say which files were too large or could not be read.
-        let Ok(bytes) = std::fs::read(path) else { continue };
-        let lines: Vec<String> =
-            String::from_utf8_lossy(&bytes).lines().map(|l| without_comments(l, file)).collect();
+        let Ok(text) = files::text(root, file) else { continue };
+        let lines: Vec<String> = text.lines().map(|l| without_comments(l, file)).collect();
         texts.facts.extend(findings(&lines, file));
     }
 }

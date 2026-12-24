@@ -13,6 +13,8 @@ mod value;
 #[cfg(test)]
 mod tests;
 
+use super::first_of;
+use super::files::Unread;
 use super::files;
 use super::rules::{RULES, Rule};
 use super::source::Sources;
@@ -21,7 +23,6 @@ use crate::agent::change::Change;
 use crate::agent::finding::{Confidence, Finding, Location};
 use crate::agent::markdown::{clip, visible};
 use crate::agent::proof::{Analyzer, FlowPath, FlowStep, Proof, ProofKind, ProofState};
-use crate::agent::shell::confine_path;
 use html::Context;
 use regex::Regex;
 use render::{Code, Global, Project, Render, Settings, extension};
@@ -33,8 +34,6 @@ use std::sync::LazyLock;
 use syntax::{Lang, Template, Value};
 use value::{Names, Origin, Step, origin};
 
-/// Larger files are data or generated.
-const MAX_BYTES: u64 = 1024 * 1024;
 /// The most templates that are read.
 const MAX_TEMPLATES: usize = 5000;
 /// The most source files that are searched for the calls that render them.
@@ -45,8 +44,6 @@ const MAX_REACHED: usize = 100;
 const MAX_CALLS: usize = 100;
 /// Source files with longer lines are generated, and are not searched.
 const MAX_CODE_LINE: usize = 5000;
-/// The most places that a sentence names.
-const MAX_PLACES: usize = 20;
 /// The most names of a template that follow from another one.
 const MAX_ALIASES: usize = 5;
 /// The rule under which the findings are reported.
@@ -333,18 +330,6 @@ struct Read {
     large: Vec<String>,
 }
 
-fn read_text(root: &Path, file: &str) -> Result<String, bool> {
-    let path = confine_path(root, file).map_err(|_| false)?;
-    let metadata = path.metadata().map_err(|_| false)?;
-    if !metadata.is_file() {
-        return Err(false);
-    }
-    if metadata.len() > MAX_BYTES {
-        return Err(true);
-    }
-    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|_| false)
-}
-
 fn templates(root: &Path, files: &[String], result: &mut Pages) -> Read {
     let go_project = files.iter().any(|f| f.ends_with(".go"));
     let mut read = Read { pages: Vec::new(), other: Vec::new(), large: Vec::new() };
@@ -360,13 +345,13 @@ fn templates(root: &Path, files: &[String], result: &mut Pages) -> Read {
             left += 1;
             continue;
         }
-        let text = match read_text(root, file) {
+        let text = match files::text(root, file) {
             Ok(text) => text,
-            Err(true) => {
+            Err(Unread::Large) => {
                 read.large.push(file.clone());
                 continue;
             }
-            Err(false) => {
+            Err(Unread::Closed | Unread::Elsewhere) => {
                 unread.push(file.clone());
                 continue;
             }
@@ -393,12 +378,6 @@ fn templates(root: &Path, files: &[String], result: &mut Pages) -> Read {
     read
 }
 
-fn first_of(places: &[String]) -> String {
-    let more = places.len().saturating_sub(MAX_PLACES);
-    let shown = places.iter().take(MAX_PLACES).cloned().collect::<Vec<_>>().join(", ");
-    if more > 0 { format!("{shown} and {more} more") } else { shown }
-}
-
 /// Read the templates of the project and report where input reaches a value that they do not escape.
 pub fn read(root: &Path, reports_dir: &Path, change: Option<&Change>) -> Pages {
     let mut result = Pages::default();
@@ -420,7 +399,7 @@ pub fn read(root: &Path, reports_dir: &Path, change: Option<&Change>) -> Pages {
     let mut code = Vec::new();
     let sources = files.iter().filter(|f| files::is_source(f) && !f.ends_with(".blade.php"));
     for file in sources.take(MAX_CODE) {
-        if let Ok(text) = read_text(root, file)
+        if let Ok(text) = files::text(root, file)
             && text.lines().all(|l| l.len() <= MAX_CODE_LINE)
         {
             let file = Code::new(file.clone(), &text);

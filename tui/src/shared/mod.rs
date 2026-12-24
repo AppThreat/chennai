@@ -1,6 +1,7 @@
 pub mod backend;
 pub mod facts;
 pub mod flow_proof;
+pub mod offline;
 pub mod programs;
 pub mod run;
 pub mod sandbox;

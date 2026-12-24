@@ -1,5 +1,5 @@
+use crate::shared::offline::{self, knows};
 use crate::shared::programs;
-use crate::golem::runner::knows;
 use crate::shared::run::{Errors, Launch, Tool};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -16,15 +16,10 @@ pub fn find_rusi() -> Result<PathBuf, String> {
     Err("rusi CLI not found. Set RUSI_CMD or install cdxgen-plugins-bin which bundles rusi.".to_string())
 }
 
-/// Keep Cargo and rustup from the network, also for a rusi that does not know `--offline`.
-pub(crate) fn keep_cargo_offline(command: &mut Launch) {
-    command.env("CARGO_NET_OFFLINE", "true").env("RUSTUP_AUTO_INSTALL", "0");
-}
-
 /// A command for rusi that downloads nothing.
 fn offline(tool: Tool, rusi: &Path) -> Launch {
     let mut command = Launch::new(tool, rusi);
-    keep_cargo_offline(&mut command);
+    offline::cargo(&mut command);
     // Older versions do not know the flag.
     if knows(Tool::Rusi, rusi, &["--help"], "--offline") {
         command.arg("--offline");
@@ -295,7 +290,7 @@ mod tests {
     #[test]
     fn every_run_keeps_cargo_offline_so_that_no_credential_program_of_the_project_is_asked() {
         let mut command = Launch::new(Tool::Rusi, Path::new("/none/rusi"));
-        keep_cargo_offline(&mut command);
+        offline::cargo(&mut command);
         let set: Vec<_> = command.parts().0.get_envs().collect();
         assert!(set.contains(&("CARGO_NET_OFFLINE".as_ref(), Some("true".as_ref()))), "{set:?}");
     }

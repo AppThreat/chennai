@@ -1,4 +1,5 @@
 use crate::bom::store::BomStore;
+use crate::shared::offline;
 use crate::shared::programs;
 use crate::shared::run::{self, Errors, Launch, Tool};
 use crate::shared::sandbox;
@@ -288,8 +289,8 @@ pub fn generate_bom(
     }
 
     // cdxgen starts go and cargo, which download nothing.
-    crate::golem::runner::keep_go_offline(&mut cmd);
-    crate::rusi::runner::keep_cargo_offline(&mut cmd);
+    offline::go(&mut cmd);
+    offline::cargo(&mut cmd);
 
     // The project is not trusted, so its package manager is not started. The cryptography pass
     // gives the crypto role something to check.
@@ -335,8 +336,8 @@ pub fn generate_ai_bom(source_dir: &Path, output: &Path) -> Result<(), String> {
     let output = &std::path::absolute(output).map_err(|e| e.to_string())?;
     let source_dir = std::path::absolute(source_dir).map_err(|e| e.to_string())?;
     let mut cmd = Launch::new(Tool::Cdxgen, &find_cdxgen()?);
-    crate::golem::runner::keep_go_offline(&mut cmd);
-    crate::rusi::runner::keep_cargo_offline(&mut cmd);
+    offline::go(&mut cmd);
+    offline::cargo(&mut cmd);
     let status = cmd
         .reads(&source_dir)
         .writes(output.parent().unwrap_or(Path::new("/")))

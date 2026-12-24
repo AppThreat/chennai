@@ -1190,6 +1190,8 @@ fn what_only_looks_checked_is_not_proven() {
         if php(open) { eprintln!("HOLE {open}"); failed = true; }
     }
     assert!(!failed);
+    let long = format!("  x = '/a'; log('{}'); x = req.query.y;\n  res.redirect(x); // USE", "a".repeat(2000));
+    assert!(!script(&long), "the end of a long line is not read");
     let c = "void f(const char *s, size_t len, size_t n)\n{\n    char *d = small;\n    if (n) {\n    d = x_malloc(len + 1);\n    }\n    memcpy(d, s, len);\n}\n";
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.c"), c).unwrap();
