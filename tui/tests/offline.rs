@@ -47,6 +47,7 @@ impl Bench {
             .env("CHENNAI_STATE_KEY_FILE", self.path("home/state.key"))
             .env("MARKS", self.path("marks"))
             .env_remove("CHENNAI_SANDBOX")
+            .env_remove("DOTNET_CLI_TELEMETRY_OPTOUT")
             .stdin(Stdio::null());
         command
     }
@@ -69,7 +70,7 @@ fn said(output: &Output) -> String {
 const GOLEM: &str = r#"#!/bin/sh
 case "$*" in *--help*) echo "Usage of golem analyze: @FLAG@" >&2; exit 0 ;; esac
 echo "$*" >> "$MARKS/golem"
-echo "$GOPROXY $GOTOOLCHAIN $GONOPROXY $GOVCS" > "$MARKS/golem-env"
+echo "$GOPROXY $GOTOOLCHAIN $GONOPROXY $GOVCS $DOTNET_CLI_TELEMETRY_OPTOUT" > "$MARKS/golem-env"
 while [ $# -gt 0 ]; do
     [ "$1" = --out ] && echo '{"dataFlow":{"mode":"all"},"diagnostics":[{"kind":"missing-module","message":"private.chennai.invalid/store@v1.2.3 is not in the module cache"}]}' > "$2"
     shift
@@ -112,7 +113,7 @@ fn golem_and_rusi_are_told_to_stay_offline_and_what_is_missing_is_named() {
         let go = scan("go");
         assert!(go.status.success(), "{}", said(&go));
         assert_eq!(mark("golem").contains("--offline"), knows, "{}", mark("golem"));
-        assert_eq!(mark("golem-env").trim(), "off local none *:off");
+        assert_eq!(mark("golem-env").trim(), "off local none *:off 1");
         let left = bench.not_assessed("go");
         assert!(left.contains("private.chennai.invalid/store@v1.2.3") && left.contains("go mod download"), "{left}");
 
@@ -204,6 +205,8 @@ fn watch(command: &mut Command, bench: &Bench, listener: &Listener) {
         .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|home| home.join(".rustup")));
     command
+        // cdxgen then also asks the toolchains of the machine for their versions.
+        .env("CI", "true")
         .env("NO_PROXY", "")
         .env("no_proxy", "")
         .env("JAVA_TOOL_OPTIONS", java)

@@ -480,6 +480,8 @@ fn locale_without_utf8(values: &[Option<String>; 3]) -> Option<&'static str> {
 impl Launch {
     pub fn new(tool: Tool, program: &Path) -> Self {
         let mut command = Command::new(program);
+        // cdxgen asks dotnet for its version in CI, and .NET 11 sends usage data even then.
+        command.env("DOTNET_CLI_TELEMETRY_OPTOUT", "1");
         // These run on the JVM or are built from it.
         if cfg!(target_os = "linux") && matches!(tool, Tool::Engine | Tool::Atom | Tool::Kosi) {
             let locale = ["LC_ALL", "LC_CTYPE", "LANG"].map(|name| std::env::var(name).ok());
