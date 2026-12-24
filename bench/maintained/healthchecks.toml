@@ -1,2 +1,16 @@
 repository = "https://github.com/healthchecks/healthchecks"
 commit = "54c16e9243a4e43a695ca24b1d547f266aa7fe17"
+
+[[reviewed]]
+cwe = "CWE-79"
+file = "templates/front/docs_search.html"
+line = 6
+verdict = "by-design"
+reason = "The title and the snippet come from a search database that a command of the project fills from the documentation that ships with it, so they are meant to hold markup and no user writes them."
+
+[[reviewed]]
+cwe = "CWE-79"
+file = "templates/front/docs_search.html"
+line = 7
+verdict = "by-design"
+reason = "The title and the snippet come from a search database that a command of the project fills from the documentation that ships with it, so they are meant to hold markup and no user writes them."
