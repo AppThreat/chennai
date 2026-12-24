@@ -1,0 +1,89 @@
+tui/src/agent/patch/vet.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 19,349
+  s_99149a04ea4a5d::t_1a0a952bb344fa 364-366
+tui/src/session/plan.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 755-759
+  s_99149a04ea4a5d::t_9423227b921e6e 762,770
+tui/src/bom/uses.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 123
+tui/src/agent/patch/mod.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 10,526-527
+tui/src/mcp/project.rs
+  s_99149a04ea4a5d::t_41b76166d313f6 39-40
+tui/src/bom/atom_gen.rs
+  s_99149a04ea4a5d::t_1763be84ec2ba3 254
+  s_99149a04ea4a5d::t_b6053177bb89f4 20
+  s_99149a04ea4a5d::t_cbab193da3dc06 21,180,210-227,243-244,343
+tui/src/config.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 186
+tui/src/agent/shell.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 12,112,247
+tui/src/shared/sandbox/wrap.rs
+  s_99149a04ea4a5d::t_41b76166d313f6 228
+  s_99149a04ea4a5d::t_b6053177bb89f4 1-227,229-359
+  s_99149a04ea4a5d::t_a85a3dc839f010 360-459
+tui/src/shared/sandbox/profiles.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 122,136,144,156,165,177,186,193,233
+  s_99149a04ea4a5d::t_358cbd730cd7c7 1-121,123-135,137-143,145-155,157-164,166-176,178-185,187-192,194-232,234-256
+  s_99149a04ea4a5d::t_9036181184bd4a 257-311
+tui/src/main.rs
+  s_99149a04ea4a5d::t_1763be84ec2ba3 63-67,746-747,1640
+tui/src/engine.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 7,68,83
+tui/src/shared/run.rs
+  s_99149a04ea4a5d::t_1763be84ec2ba3 70
+  s_99149a04ea4a5d::t_41b76166d313f6 568-569,576,810
+  s_99149a04ea4a5d::t_b6053177bb89f4 8,14,405-431,442-445,482,487,491-492,521-526,528-535,540-541,561-567,570-575,578-584,586,594,604-611,613,615-667,672-704,718-723,740-741,749-750,804,812,1031
+  s_99149a04ea4a5d::t_979c4a03b202d0 758-759,765,773-778,783,803,805-809,811,891,975,1021-1030,1032-1033,1040-1043
+tui/src/shared/mod.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 6,9,26-27
+tui/src/shared/sandbox/safer.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 1-212
+tui/src/shared/sandbox/mod.rs
+  s_99149a04ea4a5d::t_1763be84ec2ba3 15
+  s_99149a04ea4a5d::t_efc7b0b749c8f5 1-14,16-281
+  s_99149a04ea4a5d::t_3a1f617bd49511 282-309
+tui/src/agent/reproduce.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 14,160,263
+tui/src/evidence/produce.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 4,45
+tui/src/agent/report.rs
+  s_99149a04ea4a5d::t_41b76166d313f6 354-357
+tui/src/shared/sandbox/grants.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 1-322
+  s_99149a04ea4a5d::t_f130df5aaa033d 323-397
+tui/src/dosai/runner.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 2,112
+tui/src/bom/generator.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 3
+  s_99149a04ea4a5d::t_5e7bb321620218 4,257-271,274-278,296,309-317,321-328,341
+tui/src/rusi/runner.rs
+  s_99149a04ea4a5d::t_b6053177bb89f4 122,131,162
+  s_99149a04ea4a5d::t_917df377005968 3,61-86,165
+tui/src/scan/doctor.rs
+  s_99149a04ea4a5d::t_ec27f79e722f00 10,91,100,122,193,205-220,265,282-288,340-350
+tui/src/scan/facts.rs
+  s_99149a04ea4a5d::t_8e50e5717e1663 660-661
+tui/src/scan/parts.rs
+  s_99149a04ea4a5d::t_9986d9c71b97ac 122,124
+tui/src/scan/run.rs
+  s_99149a04ea4a5d::t_bda2767b3d68bb 127,187-188,373,385,454
+tui/src/shared/sandbox/tests.rs
+  s_99149a04ea4a5d::t_c3190ff35cc519 1-329
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "785f5e1adc420e4b7d960a04d20601066f6f2ae8",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
