@@ -1,0 +1,19 @@
+bench/src/real.rs
+  s_a473f3fa4e8177::t_126bb82eb8ddc3 274-284,313-318,351,380-391
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "48a724e82ec1b82bac2fe2721816cb2d095481f2",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
