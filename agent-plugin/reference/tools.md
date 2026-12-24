@@ -19,6 +19,8 @@ The plugin starts `chennai mcp`, which needs no API key. It may open projects be
 | `get_report` | The report as Markdown, JSON, SARIF or VDR text |
 | `session` | What chennai keeps in `.chen` for a project and what a removal would remove. It removes nothing. |
 
+`session` cannot remove anything. To remove, use the command line as [safety.md](safety.md) says. A report from `get_report` names under its coverage what the sandbox refused an analyzer.
+
 Findings live in the session. Opening another project closes the first and forgets them, so call `get_report` before that.
 
 ## Which analyzer covers what
@@ -40,5 +42,18 @@ chennai threat-model init /path/to/project
 chennai report /path/to/report.json --format detailed
 chennai diff old/report.json new/report.json --fail-on new
 ```
+
+To see and remove what chennai keeps for a project, preview first:
+
+```bash
+chennai session list /path/to/project
+chennai session clear /path/to/project --dry-run
+chennai session archive /path/to/project --dry-run
+chennai session delete /path/to/project --dry-run
+```
+
+`clear` removes what the next run makes again: atoms, slices, caches and tool logs. `archive` and `delete` also remove reports and audit state, so ask before them. Decisions and notes stay unless `--with-decisions` is given.
+
+The sandbox is off unless the person turns it on with `--sandbox auto` or `--sandbox require`, `CHENNAI_SANDBOX` or their settings. `chennai doctor` says what it can enforce. After an incomplete run, the analysis is kept and a later report no longer says that it is incomplete, so run `chennai session clear` before the project is scanned again.
 
 `chennai doctor /path/to/project` says which analyzer, runtime or build file is missing for the languages of the project. When a tool is missing, `chennai setup` installs cdxgen and atom through npm. Ask before you run it.

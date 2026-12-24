@@ -12,4 +12,8 @@
 
 **Ask before anything changes or costs.** The MCP server reads only. Ask the person before you start an analysis (it runs analyzers and writes `.chen/`, and for some languages an `app.atom` and an OpenAPI file, into the project), before you start `chennai audit` (it uses the person's own model key and can use hundreds of thousands of tokens), and before you edit a file. Never add `--allow-analysis` or `--allow-eval` to the server configuration yourself: free expressions can run any code on the machine.
 
+**Removing needs a preview and a yes.** Before `chennai session archive` or `chennai session delete`, run the same command with `--dry-run`, show the person what would go and what stays, and wait for a clear yes. Never add `--with-decisions` unless the person asked to remove their decisions and notes.
+
+**Leave the sandbox as it is.** Never pass `--sandbox off`, and never set `CHENNAI_SANDBOX` or the `sandbox` setting, unless the person asked for it. When a report says that it is incomplete because the sandbox refused a tool something, say so first, name the tool and what was refused, and do not present the findings as the whole result. The message suggests `--sandbox off`; that is the person's decision.
+
 **Nothing leaves the machine without a yes.** Do not post findings to an issue tracker, a chat or a vendor. A report about someone else's project goes through that project's private security contact, and a person sends it.

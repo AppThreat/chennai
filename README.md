@@ -147,7 +147,8 @@ chennai doctor ./app
 ```
 
 Nothing of the project runs. The exit status is 1 when a language cannot be analyzed, and `--json` prints the
-result for a script.
+result for a script. Under "Sandbox" it also names the [sandbox](#sandbox---sandbox) mode, the safer-exec it
+found, what this machine can enforce and which programs would run without a sandbox.
 
 ### `analyze`
 
@@ -427,30 +428,98 @@ entrypoints, auth boundaries, confirmed/refuted findings, user corrections) unde
 - Facts are auto-pruned at session start and after each save (de-duplication,
   staleness demotion, eviction of low-priority facts when over budget).
 
-### Removing what chennai wrote (`chennai session`)
+### Cleaning up (`chennai session`)
 
-Chennai keeps atoms, caches, reports, audit state and decisions in the `.chen` folder of a project,
-and `chennai session` shows and removes them.
+chennai keeps atoms, caches, reports, audit state and decisions in the `.chen` folder of a project, and
+writes `.chen/.gitignore` so that they stay out of `git status`. `chennai session` shows and removes them.
 
 ```bash
-chennai session list                 # what there is, with size, age and owner
-chennai session show --json          # every file with its class
-chennai session clear --dry-run      # say what would go, and change nothing
-chennai session clear                # atoms, slices, caches, tool logs, leftovers of ended runs
-chennai session archive              # pack reports, state and decisions outside the project, then remove them
-chennai session delete               # everything chennai made, except decisions and notes
+chennai session list                  # what there is, with size, age and owner
+chennai session show --json           # every file with its class
+chennai session clear --dry-run       # say what would go and what stays, and change nothing
+chennai session clear                 # remove what the next run makes again
+chennai session archive               # pack reports and state outside the project, then remove them
+chennai session delete                # remove everything chennai made, except decisions and notes
 chennai session delete --with-decisions
-chennai session clear --all-projects # the caches that projects share and all leftovers
+chennai session clear --all-projects  # the caches that projects share, and all leftovers
 ```
 
-`delete` asks before it removes and needs `--yes` without a terminal. Decisions about findings and
-remembered facts stay unless `--with-decisions` is given. Files of the project, `.chennai/`,
-`.chen/agents/`, files that chennai does not know, files that git tracks, hard-linked and read-only
-files are kept, and the output says why. Archives are written to
-`~/Library/Application Support/chennai/archive` on macOS, `~/.local/share/chennai/archive` on Linux
-and `%LOCALAPPDATA%\chennai\archive` on Windows. A report taken out of an archive opens as not
-sealed, because a seal covers the folder of its file. In the interface, `:session` does the same
-with a preview and `:session confirm`. The MCP tool `session` only lists and previews.
+| Action | Removes | Keeps |
+| --- | --- | --- |
+| `clear` | atoms, slices, caches, tool logs, leftovers of ended runs | reports, audit state, decisions, notes |
+| `archive` | what `clear` removes, reports and audit state, after packing reports, state, decisions and notes into one file | decisions, notes |
+| `delete` | what `clear` removes, reports and audit state | decisions and notes, unless `--with-decisions` |
+
+Decisions are what `chennai triage` recorded in `.chen/triage.json`, and notes are the remembered facts in
+`.chen/facts-memory/`. Every action takes `--dry-run` and `--json`. `delete` shows the list and asks first,
+and needs `--yes` without a terminal or with `--json`. The exit status is 1 when a file that was to go is
+still there.
+
+No action removes the files of the project, `.chennai/`, `.chen/agents/`, `~/.config/chennai`, a file that
+chennai does not know, a file that git tracks, a hard-linked or read-only file, or a file of another user.
+A link is never followed. The output names each kept file with the reason. chennai tells its own files by
+their fixed names and by a sealed list in `.chen/session.json`, so a file that you save in `.chen` under one
+of those names counts as one of chennai's. Nothing is removed while another chennai works in the project, or
+when the project is the home folder or the root of the file system.
+
+Archives go to `~/Library/Application Support/chennai/archive` on macOS, `$XDG_DATA_HOME/chennai/archive`
+or `~/.local/share/chennai/archive` on Linux, and `%LOCALAPPDATA%\chennai\archive` on Windows. Only their
+owner can read them, because reports quote source code and the secrets found in it. A report taken out of
+an archive opens as not sealed, because a seal covers the folder of its file.
+
+`--all-projects` takes no path. It removes the copies of the engine's Java jars, the Go build cache that the
+sandbox uses, and what ended runs of any project left behind. In the interface, `:session` shows the same,
+and a removal is shown first and needs `:session confirm`. The MCP tool `session` only lists and previews.
+
+#### When a run is stopped
+
+On Ctrl-C, on TERM and on a closed terminal, chennai ends the programs it started, removes its containers
+and temp folder, and exits with status 130. `audit`, `patch` and `--ask` take the first signal as a request
+to stop in order and still write their reports; a second one ends them at once.
+
+Nothing can run after KILL (`kill -9`), so programs, temp folders and containers can stay. The next command
+that analyzes, the start of `chennai mcp`, a `chennai session` removal in that project or `chennai session
+clear --all-projects` ends and removes them.
+
+### Sandbox (`--sandbox`)
+
+The analyzers read code that you may not trust. chennai can run them, and most other programs that it
+starts, in a sandbox made with [safer-exec](https://github.com/cdxgen/safer-exec): no network, and only the
+files that the tool needs. It is off unless you ask for it.
+
+```bash
+chennai scan ./app --sandbox auto
+```
+
+| Mode | What happens |
+| --- | --- |
+| `off` | the default: programs run with your rights |
+| `auto` | programs run in the sandbox where the machine can do it, and chennai says which run without |
+| `require` | a program runs in the full sandbox or not at all, and a command that analyzes stops before it starts |
+
+`--sandbox` comes before `CHENNAI_SANDBOX`, which comes before `sandbox = "auto"` in
+`~/.config/chennai/config.toml`. A project can set the same key in its `.chennai/config.toml`, and that only
+makes the mode stricter, also than the command line.
+
+safer-exec has to be newer than 1.4.4, because `--stdin`, `--no-default-tmp` and the list of refusals are
+missing in 1.4.4 and before. With such a release the engine and programs built with GraalVM run without the
+sandbox under `auto`, and `require` refuses them. Install it with `npm install -g @cdxgen/safer-exec` once a
+newer release is published, or set `SAFER_EXEC_CMD` to a build of it. `chennai doctor` shows what is found.
+macOS and Linux are supported. On Windows there is no sandbox yet: `auto` says so and `require` refuses.
+
+A sandbox that is too tight could make an analyzer find less. When an analyzer was refused something, or
+left out what it should have written, the report is headed "Security report (incomplete run)", and its
+Coverage names the tool and what was refused:
+
+```
+The sandbox refused atom something, so what atom reports may be incomplete: reading /tmp/outside.py. `--sandbox off` runs it without.
+```
+
+Do not read such a report as a result. The exit status of `scan` does not change for it. The analysis of
+that run is kept and used again, and a later report from it no longer says that it is incomplete, so remove
+it with `chennai session clear` before you scan again, with or without the sandbox. `--allow-build` does not
+work in the sandbox, because the build may not start its programs. [docs/sandbox.md](docs/sandbox.md) lists
+what each tool may do, the differences between platforms and the limits.
 
 ### Findings and their proofs
 
@@ -807,6 +876,7 @@ to decide which findings to act on.
 | `--api-key STR`        | env var               | API key for the LLM provider                                        |
 | `--base-url STR`       | --                    | Custom API base URL for OpenAI-compatible endpoints                 |
 | `--reports-dir PATH`   | .chen/chennai-reports | Directory for markdown reports and BOM files                        |
+| `--sandbox MODE`       | off                   | Run analyzers and other programs in a sandbox (off, auto, require; [see above](#sandbox---sandbox)) |
 | `--system-prompt PATH` | --                    | Path to a custom system prompt file (overrides the built-in prompt) |
 | `--no-thinking`        | false                 | Omit thinking blocks from the LLM request                           |
 | `--effort STR`         | medium                | Reasoning effort (low, medium, high, xhigh, max; not every model accepts each) |
@@ -838,11 +908,13 @@ a security question; chennai then says so instead of reporting an empty result.
 - `CDX_AUDIT_CMD`: Path to the cdx-audit binary, which comes with cdxgen.
 - `ATOM_CMD`: Path to the atom CLI binary (e.g. `/path/to/atom/atom.sh`).
 - `RUSI_CMD`, `GOLEM_CMD`, `KOSI_CMD`, `DOSAI_CMD`, `BLINT_CMD`: Path to the binary of that analyzer. Overrides PATH lookup. `KOSI_CMD` may also name a jar.
+- `CHENNAI_SANDBOX`: `off`, `auto` or `require`. Same as `--sandbox`.
+- `SAFER_EXEC_CMD`: Path to safer-exec, when it is not the one on PATH.
 - `CHENNAI_DEBUG`: Set to any value to enable resolver diagnostics.
 - `CHENNAI_JAVA_HOME`: Java 23+ home the native engine uses for REPL queries. Otherwise it tries `JAVA_HOME`, `JDK_HOME`, `java` on PATH and the usual install folders.
 - `CHENNAI_JAVA_OPTS`: Extra JVM options for that Java process, such as `-Xmx8g`.
 - `CHENNAI_ENGINE_LIB`: Folder of engine jars (a stage's `lib`) for that Java process, instead of the copy the native engine unpacks.
-- `CHENNAI_CACHE_DIR`: Where the native engine unpacks its jars (default: the platform's cache folder, such as `~/.cache/chennai`).
+- `CHENNAI_CACHE_DIR`: Where the native engine unpacks its jars and the sandbox keeps the Go build cache (default: the platform's cache folder, such as `~/.cache/chennai`).
 
 ### Platform support
 
@@ -1131,6 +1203,7 @@ model = "deepseek-chat"
 api_key = "sk-..."
 base_url = "https://api.deepseek.com"
 effort = "high"
+sandbox = "auto"
 ```
 
 ## Developing

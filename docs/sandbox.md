@@ -1,0 +1,100 @@
+# The sandbox
+
+`--sandbox auto` or `--sandbox require` runs the programs that chennai starts inside
+[safer-exec](https://github.com/cdxgen/safer-exec). The [README](../README.md#sandbox---sandbox) says how to
+turn it on and what an incomplete report looks like. This page says what each program may do. The table in
+the code is `tui/src/shared/sandbox/profiles.rs`, and the paths come from `grants.rs` beside it.
+
+## What every wrapped program gets
+
+It has no network and no write access to places that start programs later, such as shell profiles. On macOS
+it has no access to `/tmp` unless it is granted. It may read its own installation, that of its interpreter
+and of the helpers of its profile, and what the run names. It may write what the run names and a temp
+folder of its own. Of the environment it gets `PATH`, `HOME`, `TERM`, the locale and the few variables of
+its profile, and never one whose name says that it holds a key, token or password. No program is looked up in
+a folder of `PATH` that lies in the analyzed project.
+
+## The profiles
+
+"Listed" means itself, its interpreter, its helpers and its toolchains. "Readable" means any program that it
+may read, which includes those of the system and of the project. An empty home is a new folder; toolchain
+folders below your home are granted one by one.
+
+| Profile | Reads | Writes | May start | Home | Refusals looked at |
+| --- | --- | --- | --- | --- | --- |
+| engine | the atom and source of the run, the JDK | the open atom | readable | empty | no |
+| atom | the project, its SBOM, the JDK, Maven and Gradle libraries, Python packages | the project's `.chen`, the output folder, Maven's lock folder | readable | empty | yes |
+| cdxgen | the project, the JDK, Maven and Gradle libraries, Python and NuGet packages, .NET | the project's `.chen`, the output folder, Maven's lock folder | readable | empty | yes |
+| cdx-audit | the BOMs that were gathered | the reports folder | listed | empty | yes |
+| golem | the project, the Go installation and module cache | the reports folder, a Go build cache of chennai's | readable | empty | yes |
+| rusi | the project, the rustup toolchains, Cargo's programs, registry, git checkouts and settings without credentials | the reports folder, `Cargo.lock`, Cargo's lock files | listed | empty | yes |
+| kosi | the project, the JDK, Maven and Gradle libraries | the reports folder, Maven's lock folder | listed | empty | yes |
+| dosai | the project, .NET, NuGet packages | the reports folder | listed | empty | yes |
+| blint | the binary | the output folder | listed | empty | yes |
+| git | the repository, your git settings without the credentials file | nothing | readable | yours, only what is granted | no |
+| rg | the source folder | nothing | nothing | empty | no |
+| cargo | the folder, the Rust toolchains and Cargo's caches | Cargo's lock files | listed | empty | yes |
+| rustup | the Rust toolchains | Cargo's lock files | listed | empty | no |
+| parser | one file from its input, and the Rust toolchain when it is a program of rustup | nothing | listed | empty | no |
+| tests (`patch --test-command`) | the copy of the project, the Go, Rust and Java toolchains, the Go and Cargo caches | the copy, Cargo's lock files | readable | empty | only when they fail |
+
+Each row also writes the temp folder of its own run. For tests, the Go build cache is in that folder, so
+that what the code of one project writes does not reach the analysis of another. What the tests were refused
+is printed and does not mark a report.
+
+## What is never wrapped
+
+| Program | Why |
+| --- | --- |
+| `npm`, for `chennai setup` | it installs from the registry, which needs the network and write access to where programs are installed; it runs no script of a package |
+| docker or podman | access to its socket is access to the machine, and `reproduce` isolates its containers itself |
+
+chennai itself is not wrapped either: it reads the project and, for the agent, talks to the model provider.
+It also runs safer-exec, `go env` (to find the Go folders, when a profile needs them) and, to end programs,
+the process tools of the system outside the sandbox.
+
+## Platforms
+
+| | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Sandbox | yes | yes | not yet |
+| Refused files and hosts listed | yes | no | |
+| How a missing result is noticed | the list, the program's messages, checks of the results | the program's messages, checks of the results | |
+
+On macOS the list comes from Apple's `log show`, which costs about 0.6 s for each program whose refusals are
+looked at. Linux does not list refused files, so chennai checks what the analyzers wrote: files that are
+missing from an analysis, data-flow slices that cdxgen did not write, and error messages that show a
+refusal. That is a weaker check than a list.
+
+When a machine can enforce only part of a profile, `doctor` shows the level `reduced`. `auto` runs the
+programs with what there is and says so, and `require` refuses. This is common in an ordinary container.
+TODO-LINUX: which privileges a container needs for the level `full`, and what `reduced` leaves open there.
+
+On Windows `auto` runs everything without a sandbox and says so, and `require` refuses.
+TODO-WINDOWS: what was tested on Windows.
+
+The tests that run a hostile program in place of each tool (`cargo test hostile -- --ignored`) run on macOS
+only. TODO-LINUX: the result of the same attempts on Linux.
+
+## Limits
+
+The sandbox narrows what a tool can do. It does not make a hostile project safe.
+
+- Whole package caches (Go modules, Cargo, Maven, Gradle, NuGet, Python) are readable, including code of
+  your other projects that is in them.
+- Tools marked "readable" may start any program they can read, also one that they wrote themselves.
+- A process that a tool leaves behind can outlive the run, on macOS in particular one that starts a session
+  of its own. It stays inside the sandbox.
+- atom and cdxgen can write the whole `.chen` folder of the project. Reports, decisions and notes carry a
+  seal made with a key that they cannot read, so a change to them is noticed; caches carry none.
+- golem's build cache in chennai's cache folder is shared between projects.
+- What a tool reports is still the tool's word. A tool that was taken over can write a wrong result into its
+  own output.
+- `--allow-build` does not work in the sandbox, because rusi may not start the programs of a build.
+
+## Cost
+
+Starting a program in the sandbox adds little, but on macOS asking for the refusals adds about 0.6 s each.
+Small projects take up to a few seconds longer: +55 to +122 % was measured on tiny samples. Over three noisy
+runs of a scan that takes 36 to 45 s, the median was +0.3 % and the mean +14 %.
+TODO-LINUX: the cost on Linux.

@@ -39,6 +39,7 @@ Install chennai first, with `npm install -g @appthreat/chennai` or another way f
 | `chennai-binary` | A compiled program, from its blint report |
 | `chennai-threat-model` | The project's threat model |
 | `chennai-report` | Reports, exports and comparisons |
+| `chennai-session` | Cleaning up what chennai kept, and incomplete results of the sandbox |
 | `chennai-patch` | A fix for one proven finding, only when you ask for it |
 
 Two agents without edit tools and without a shell, `finding-refuter` and `patch-reviewer`, take the second look. A hook says so at the start of a session when chennai is missing or older than the plugin. The rules that all skills follow are in [reference/safety.md](reference/safety.md), and the tools are described in [reference/tools.md](reference/tools.md).
