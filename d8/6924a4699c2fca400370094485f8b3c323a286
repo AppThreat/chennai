@@ -1,0 +1,53 @@
+tui/src/agent/patch/mod.rs
+  s_99149a04ea4a5d::t_8739a245c18549 557-562
+tui/src/bom/atom_gen.rs
+  s_99149a04ea4a5d::t_932cbcd40a5a9b 46,88-93,653-661
+tui/src/dosai/proof.rs
+  s_99149a04ea4a5d::t_f1a59585389ca7 30,136-142
+tui/src/main.rs
+  s_99149a04ea4a5d::t_c210be2ea3fd46 1076,2333,2501,2757
+tui/src/mcp/project.rs
+  s_99149a04ea4a5d::t_f66473f073b1d4 74,163
+tui/src/scan/doctor.rs
+  s_99149a04ea4a5d::t_d69e578bad3cea 129-130,141-145,331-337
+tui/src/scan/mod.rs
+  s_99149a04ea4a5d::t_5f9b02a20d2343 28,51-57,117,124-150
+tui/src/scan/run.rs
+  s_99149a04ea4a5d::t_dcb4f7e3a9a0f4 524-531
+tui/src/scan/tests.rs
+  s_99149a04ea4a5d::t_da54937c5c2a49 35,38,1004-1020
+tui/src/scan/text.rs
+  s_99149a04ea4a5d::t_4ae82d613b5840 163,239,255-258,320-327
+tui/src/shared/run.rs
+  s_99149a04ea4a5d::t_438fda337f5e2e 438-446,449-456,459,1208-1218
+tui/src/shared/sandbox/grants.rs
+  s_99149a04ea4a5d::t_6c89cd8d0ec6fb 220-229,345-355
+tui/src/shared/sandbox/profiles.rs
+  s_99149a04ea4a5d::t_680bc31edcc964 28-29,193,207,328
+tui/src/shared/sandbox/tests.rs
+  s_99149a04ea4a5d::t_d1099bf1cd676f 205-217
+tui/src/shared/sandbox/wrap.rs
+  s_99149a04ea4a5d::t_f5e379eae9ae72 139-145,169-174,472-479
+tui/tests/cleanup.rs
+  s_99149a04ea4a5d::t_91006f7bc610e5 59
+tui/tests/mcp.rs
+  s_99149a04ea4a5d::t_f3c4e64d744d51 18,45-68
+tui/tests/sandbox_linux.rs
+  s_99149a04ea4a5d::t_6997e98ce27cdd 1-470
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d86924a4699c2fca400370094485f8b3c323a286",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "unknown"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
