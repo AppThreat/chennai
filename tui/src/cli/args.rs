@@ -121,6 +121,21 @@ pub fn role_effort(value: &str) -> Result<(String, String), String> {
 #[derive(Parser, Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum CliCommand {
+    /// Open the desktop interface, chennai-gui. It is looked for next to this program and on PATH.
+    Gui {
+        /// Project path (directory, .atom file or binary). Without one the window shows the
+        /// recent projects.
+        path: Option<PathBuf>,
+        /// Source root directory.
+        #[arg(long)]
+        source: Option<String>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Directory for the reports (default: .chen/chennai-reports in the project).
+        #[arg(long)]
+        reports_dir: Option<PathBuf>,
+    },
     /// Install or reinstall the analysis tools (cdxgen, atom, atom-parsetools) via npm.
     Setup,
     /// Dump the full system prompt as markdown and exit. Optionally write to a file with `-o`.

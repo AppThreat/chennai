@@ -25,6 +25,14 @@ pub fn on_path(name: &str) -> Option<PathBuf> {
     found
 }
 
+/// The program `name` in `own`, the folder of the program that runs, or else on `PATH` outside of
+/// `project`. A program of the analyzed project is not taken from either.
+pub fn beside_or_on_path(name: &str, own: Option<&Path>, project: &Path) -> Option<PathBuf> {
+    let project = project.real_path().ok();
+    let beside = own.and_then(|dir| startable(&dir.join(name)));
+    beside.or_else(|| in_folders(&path_outside(project.as_deref())?, name, cfg!(windows)))
+}
+
 /// `PATH` without the folders that are relative or lie in the project, whose programs are not the
 /// user's. `node_modules/.bin` of a project is often on it.
 pub fn path_outside(project: Option<&Path>) -> Option<OsString> {
