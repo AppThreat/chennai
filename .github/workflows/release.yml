@@ -97,7 +97,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Compare the scan with the expected results
         run: |
-          npm install --no-save --no-fund --prefix "$RUNNER_TEMP/analyzers" @appthreat/atom@4.0.11 @appthreat/atom-parsetools@2.0.8 @cdxgen/cdxgen-plugins-bin-linux-amd64@4.7.1
+          npm install --no-save --no-fund --prefix "$RUNNER_TEMP/analyzers" @appthreat/atom@4.0.12 @appthreat/atom-parsetools@2.0.8 @cdxgen/cdxgen-plugins-bin-linux-amd64@4.7.1
           modules="$RUNNER_TEMP/analyzers/node_modules"
           export PATH="$modules/.bin:$PATH"
           for tool in golem rusi kosi dosai; do
@@ -509,7 +509,7 @@ jobs:
         env:
           CHENNAI_ENGINE: ${{ github.workspace }}/chennai-engine-win-amd64.exe
         run: |
-          npm install --no-save --no-fund --prefix "$RUNNER_TEMP/analyzers" @appthreat/atom@4.0.11 @appthreat/atom-parsetools@2.0.8 @cdxgen/cdxgen-plugins-bin-windows-amd64@4.7.1
+          npm install --no-save --no-fund --prefix "$RUNNER_TEMP/analyzers" @appthreat/atom@4.0.12 @appthreat/atom-parsetools@2.0.8 @cdxgen/cdxgen-plugins-bin-windows-amd64@4.7.1
           modules="$(cygpath -m "$RUNNER_TEMP")/analyzers/node_modules"
           bin="$(cygpath -u "$modules")/.bin"
           export PATH="$bin:$PATH"

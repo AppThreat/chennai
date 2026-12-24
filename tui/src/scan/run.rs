@@ -1,5 +1,6 @@
 //! Opening a project for a scan, and what follows once its paths are judged.
 
+use crate::agent::markdown::{clip, visible};
 use crate::shared::programs::RealPath;
 use super::files::{self, Analyzed};
 use super::parts::{self, Inside, Part};
@@ -224,6 +225,18 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
                 (Some(files), Some(all)) => {
                     all.files.extend(files.files);
                     all.endings.extend(files.endings);
+                    if part.engine.is_some()
+                        && let Some(dir) = &part.reports_dir
+                    {
+                        let atom = Path::new(dir).join(bom::atom_gen::ATOM_FILENAME);
+                        if let Some((n, file, why)) = bom::atom_gen::read_in_part(&atom) {
+                            let (file, why) = (visible(&file), clip(&visible(&why), 160));
+                            prepared.ctx.run.lock().unwrap().scan_notes.push(format!(
+                                "atom could read only a part of {n} file(s), so a weakness in the rest is not found (for {file} it says: {why})."
+                            ));
+                        }
+                        all.reasons.extend(bom::atom_gen::left_out(&atom).into_iter().map(|(file, l)| (file, l.why)));
+                    }
                 }
                 // It is not known which files this part has.
                 (None, all) => *all = None,
@@ -393,7 +406,10 @@ fn open_part(
     let own = reports_dir.join(bom::atom_gen::ATOM_FILENAME);
     let results = || match part.analyzer {
         Some(analyzer) => results_of(analyzer.name, reports_dir),
-        None => vec![own.clone()],
+        None => {
+            let left_out = bom::atom_gen::left_out_path(&own);
+            [own.clone()].into_iter().chain(left_out.is_file().then_some(left_out)).collect()
+        }
     };
     let code = code.map(|code| format!("{code} {}", part.title()));
     if !files::is_current(code.as_deref(), reports_dir, &results()) {

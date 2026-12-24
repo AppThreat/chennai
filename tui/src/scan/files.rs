@@ -3,6 +3,7 @@
 
 use super::is_test;
 use crate::agent::scope::{copied_folder, is_dependency};
+use crate::agent::markdown::{clip, visible};
 use crate::agent::seal;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -175,6 +176,8 @@ pub struct Analyzed {
     pub files: BTreeSet<String>,
     /// All files with these endings.
     pub endings: BTreeSet<&'static str>,
+    /// What the analyzer says about files it left out.
+    pub reasons: BTreeMap<String, String>,
 }
 
 /// The source files that an analysis does not have, in sentences, and whether some of them are in a
@@ -209,9 +212,13 @@ pub fn missing(root: &Path, reports_dir: &Path, analyzed: &Analyzed, others: &st
             let more = if more > 0 { format!(" and {more} more") } else { String::new() };
             let why = if covered.contains(language) {
                 own = true;
-                "the analyzer has nothing about them, for example because they could not be parsed"
+                let said = files.iter().find_map(|f| Some((f, analyzed.reasons.get(*f)?)));
+                match said {
+                    Some((file, why)) => format!("the analyzer left them out (it says for {file}: {})", clip(&visible(why), 160)),
+                    None => "the analyzer has nothing about them, for example because they could not be parsed".into(),
+                }
             } else {
-                others
+                others.to_string()
             };
             format!("{} file(s) in {language} were not analyzed, because {why}: {named}{more}.", files.len())
         })
