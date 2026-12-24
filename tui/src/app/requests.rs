@@ -160,6 +160,8 @@ impl App {
 
     /// Show an outcome and record it for the request that was pending.
     pub(crate) fn settle(&mut self, outcome: Outcome) {
+        // The view that the result takes the place of is kept as it was left.
+        self.record_place();
         let pending = self.pending.take().unwrap_or(Pending { entry_idx: None, focus: false });
         let (ok, status) = self.apply_outcome(outcome);
         // All of a message is shown in the Output panel, and its first line elsewhere.
@@ -177,6 +179,7 @@ impl App {
         if let Some(first) = status.lines().next() {
             self.status = first.into();
         }
+        self.record_place();
     }
 
     /// Show the outcome of a request in the Output panel. Returns whether it worked, and a
@@ -190,10 +193,7 @@ impl App {
                 self.flows = Some(flows);
                 self.output = None;
                 self.detail = None;
-                self.flow_state = ListState::default();
-                self.flow_detail_scroll = 0;
-                self.flow_detail_id = None;
-                self.recompute_flow_visible();
+                self.new_flows();
                 (true, status)
             }
             Outcome::Table(mut table, kind) => {
@@ -222,6 +222,7 @@ impl App {
 
     /// Put a table into the Output panel, unfiltered and unsorted.
     pub(crate) fn install_table(&mut self, table: ResultTable, kind: Option<String>) {
+        self.choose(Screen::Table);
         self.output = Some(table);
         self.failure = None;
         self.flows = None;

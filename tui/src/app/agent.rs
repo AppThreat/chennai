@@ -160,8 +160,7 @@ impl App {
                         && let Ok(fs) = serde_json::from_str::<FlowSet>(res) {
                             self.flows = Some(fs);
                             self.output = None;
-                            self.flow_state = ListState::default();
-                            self.flow_detail_scroll = 0;
+                            self.new_flows();
                         }
                     break;
                 }

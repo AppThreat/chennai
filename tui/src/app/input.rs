@@ -15,23 +15,24 @@ impl App {
                 if self.detail_focused && self.detail.is_some() {
                     return None;
                 }
-                if self.showing_findings() {
-                    return self.findings_list();
-                }
-                // When the agent view is showing, navigate the agent transcript.
-                if self.agent_active || (!self.agent_transcript.is_empty() && self.output.is_none() && self.flows.is_none()) {
-                    let len = self.agent_transcript.len().max(1);
-                    Some((&mut self.output_state, len))
-                // When a flow result is showing, Output navigation drives the master flow list.
-                } else if self.flows.is_some() {
-                    let len = self.flow_visible.len();
-                    Some((&mut self.flow_state, len))
-                // Starter questions in the empty Output panel (atom and non-atom alike).
-                } else if self.output.is_none() && !self.starter_questions.is_empty() {
-                    let len = self.starter_questions.len();
-                    Some((&mut self.output_state, len))
-                } else {
-                    Some((&mut self.output_state, self.table_visible.len()))
+                match self.screen() {
+                    Screen::Failure => None,
+                    Screen::Findings => self.findings_list(),
+                    Screen::Agent => {
+                        let len = self.agent_transcript.len().max(1);
+                        Some((&mut self.output_state, len))
+                    }
+                    // Output navigation drives the list of flows.
+                    Screen::Flows => {
+                        let len = self.flow_visible.len();
+                        Some((&mut self.flow_state, len))
+                    }
+                    // Starter questions in the empty Output panel (atom and non-atom alike).
+                    Screen::Start if !self.starter_questions.is_empty() => {
+                        let len = self.starter_questions.len();
+                        Some((&mut self.output_state, len))
+                    }
+                    Screen::Table | Screen::Start => Some((&mut self.output_state, self.table_visible.len())),
                 }
             }
             Panel::Repl => None,
@@ -43,21 +44,16 @@ impl App {
         match self.focus {
             Panel::Summary => self.run_summary_row(self.summary_state.selected, true),
             Panel::Repl => self.submit_repl(),
-            Panel::Output if self.showing_findings() => self.next_pane(),
-            Panel::Output => {
-                if self.agent_active || (!self.agent_transcript.is_empty() && self.output.is_none() && self.flows.is_none()) {
-                    // In agent view, Enter is a no-op (or could select a tool result).
-                    return;
-                }
+            Panel::Output => match self.screen() {
+                Screen::Findings => self.next_pane(),
                 // Starter questions: execute the selected question on Enter.
-                if self.output.is_none() && self.flows.is_none() && !self.starter_questions.is_empty() {
+                Screen::Start if !self.starter_questions.is_empty() => {
                     self.run_starter_question(self.output_state.selected);
-                    return;
                 }
-                if !self.detail_focused {
-                    self.open_detail_for_selected();
-                }
-            }
+                Screen::Flows => self.focus_flow_pane(FlowPane::Steps),
+                Screen::Table if !self.detail_focused => self.open_detail_for_selected(),
+                _ => {}
+            },
         }
     }
 
@@ -108,20 +104,24 @@ impl App {
             self.sort_by_column(i);
         }
 
-        // Within the detail pane, clicking a collapsible group header toggles its expansion.
+        // A click on a step chooses it, and on a group also opens or closes it.
         if let Some(area) = self.flow_detail_area
             && contains(&area, col, row)
-                && let Some((_, key)) =
-                    self.flow_detail_groups.iter().find(|(y, _)| *y == row).cloned()
-                    && !self.expanded_lines.remove(&key) {
-                        self.expanded_lines.insert(key);
-                    }
+            && let Some(&(_, at)) = self.flow_step_rows.iter().find(|(y, _)| *y == row)
+        {
+            self.flow_pane = FlowPane::Steps;
+            self.flow_row = at;
+            if matches!(self.step_rows().get(at), Some(StepRow::Group { .. })) {
+                self.toggle_step_group();
+            }
+        }
+        if self.flow_rows_area.is_some_and(|a| contains(&a, col, row)) {
+            self.flow_pane = FlowPane::List;
+        }
 
         // Starter questions in the empty Output panel (one line per question).
-        if self.output.is_none() && self.flows.is_none()
-            && !self.agent_active && self.agent_transcript.is_empty()
+        if self.screen() == Screen::Start
             && let Some(area) = self.starter_questions_area
-            && !self.showing_findings()
             && contains(&area, col, row)
         {
             let idx = row.saturating_sub(area.y) as usize;
@@ -257,16 +257,11 @@ impl App {
                 }
                 return;
             }
-        // Flow step detail pane.
+        // The steps of a flow, where the wheel moves the chosen one.
         if let Some(area) = self.flow_detail_area
             && contains(&area, col, row) {
-                if down {
-                    if self.flow_detail_scroll + self.flow_detail_visible < self.flow_detail_total {
-                        self.flow_detail_scroll += 1;
-                    }
-                } else {
-                    self.flow_detail_scroll = self.flow_detail_scroll.saturating_sub(1);
-                }
+                self.flow_pane = FlowPane::Steps;
+                self.move_flow_row(if down { 1 } else { -1 });
                 return;
             }
         // Flow master list.

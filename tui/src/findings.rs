@@ -272,7 +272,7 @@ fn places(finding: &Finding) -> Vec<Place> {
 }
 
 /// The lines of a file inside `root`, without control characters.
-fn read_code(root: &Path, file: &str) -> Result<Vec<String>, String> {
+pub(crate) fn read_code(root: &Path, file: &str) -> Result<Vec<String>, String> {
     if file.is_empty() {
         return Err("The analyzer names no file for this step.".into());
     }

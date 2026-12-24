@@ -15,7 +15,7 @@ mod summary;
 mod table;
 pub mod theme;
 
-use crate::app::{App, Panel};
+use crate::app::{App, Panel, Screen};
 use agent::render_agent_transcript;
 use flows::render_flows;
 use repl::{render_completion_popup, render_repl};
@@ -64,14 +64,7 @@ fn render_panels(frame: &mut Frame, app: &mut App, theme: &Theme) {
     // Atom-supported languages: three-panel layout (Summary, Output, REPL bottom).
     // Once a result is showing, the Summary panel collapses to a single line to give the result
     // more room; it expands again whenever it has focus (Tab or a click lands on it).
-    let summary_collapsed =
-        app.focus != Panel::Summary
-        && (app.output.is_some()
-            || app.failure.is_some()
-            || app.flows.is_some()
-            || app.agent_active
-            || !app.agent_transcript.is_empty()
-            || app.showing_findings());
+    let summary_collapsed = app.focus != Panel::Summary && app.screen() != Screen::Start;
     let summary_constraint = if summary_collapsed {
         Constraint::Length(1)
     } else {
@@ -146,22 +139,13 @@ fn row_style(selected: bool, focused: bool, theme: &Theme) -> Style {
 fn render_output(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let focused = app.focus == Panel::Output;
     app.table_header_cells.clear();
-
-    if app.failure.is_some() {
+    let screen = app.screen();
+    if screen != Screen::Start {
         app.starter_questions_area = None;
-        failure::render(frame, app, theme, area);
-        return;
-    }
-
-    // The findings are the first screen, and what shows when no other result does.
-    if app.showing_findings() {
-        app.starter_questions_area = None;
-        findings::render(frame, app, theme, area);
-        return;
     }
 
     // The findings say why there is no analysis. Without them the panel says it.
-    if app.output.is_none() && app.flows.is_none() && app.agent_transcript.is_empty()
+    if screen == Screen::Start
         && let Some(why) = app.start_problem()
     {
         app.starter_questions_area = None;
@@ -169,30 +153,34 @@ fn render_output(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
         return;
     }
 
-    // Agent transcript view takes priority when agent is or was active.
-    if app.agent_active || (!app.agent_transcript.is_empty() && app.output.is_none() && app.flows.is_none()) {
-        render_agent_transcript(frame, app, theme, area, focused);
-        return;
+    match screen {
+        Screen::Failure => failure::render(frame, app, theme, area),
+        Screen::Findings => findings::render(frame, app, theme, area),
+        Screen::Agent => render_agent_transcript(frame, app, theme, area, focused),
+        // A flow result takes over the Output panel as a view of its own.
+        Screen::Flows => render_flows(frame, app, theme, area, focused),
+        // When a node detail panel is open, split horizontally 40/60.
+        Screen::Table if app.detail.is_some() => {
+            let halves = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
+                .split(area);
+            render_output_table(frame, app, theme, halves[0]);
+            render_node_detail(frame, app, theme, halves[1]);
+        }
+        Screen::Table | Screen::Start => render_output_table(frame, app, theme, area),
     }
+}
 
-    // A flow result takes over the Output panel as a master/detail view.
-    if app.flows.is_some() {
-        render_flows(frame, app, theme, area, focused);
-        return;
+/// `text` in at most `max` characters. A path keeps its end, where the file name and the line
+/// are, and other text keeps its beginning.
+fn shorten(text: &str, max: usize) -> String {
+    let length = text.chars().count();
+    let path = text.contains(['/', '\\']) && !text.contains(char::is_whitespace);
+    if length <= max || !path {
+        return truncate(text, max);
     }
-
-    // When a node detail panel is open, split horizontally 60/40.
-    if app.detail.is_some() {
-        let halves = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
-            .split(area);
-        render_output_table(frame, app, theme, halves[0]);
-        render_node_detail(frame, app, theme, halves[1]);
-        return;
-    }
-
-    render_output_table(frame, app, theme, area);
+    std::iter::once('…').chain(text.chars().skip(length + 1 - max.max(1))).collect()
 }
 
 /// Truncate a string to `max` display chars, appending an ellipsis when shortened.
@@ -262,6 +250,13 @@ mod tests {
         assert!(text.contains(REPL_PROMPT.trim()));
         assert!(text.contains("Files"));
         assert!(text.contains("349"));
+    }
+
+    #[test]
+    fn a_path_that_is_too_long_keeps_its_file_name() {
+        assert_eq!(shorten("src/main/java/org/shop/Orders.java:12", 17), "…p/Orders.java:12");
+        assert_eq!(shorten("a/b.c", 16), "a/b.c");
+        assert_eq!(shorten("a long sentence with a/b in it", 10), "a long se…");
     }
 
     #[test]

@@ -30,9 +30,11 @@ mod command_line;
 mod completion;
 mod failure;
 mod flows;
+mod history;
 mod input;
 mod report;
 mod requests;
+mod screen;
 mod source;
 mod starters;
 mod table;
@@ -40,6 +42,9 @@ mod table;
 use requests::ask;
 
 pub use failure::Failure;
+pub use flows::{FlowPane, StepRow};
+pub use history::History;
+pub use screen::Screen;
 pub use source::SourceText;
 pub use command_line::{help_text, map_atom_to_backend_tool, parse_flow_command};
 #[cfg(test)]
@@ -257,6 +262,14 @@ pub struct App {
     pub flow_cancel: Option<Arc<AtomicBool>>,
     /// Channel that delivers the outcome from the background thread.
     pub result_rx: Option<mpsc::Receiver<Outcome>>,
+    /// Whether the arrow keys move in the list of flows or in the steps of the chosen one.
+    pub flow_pane: FlowPane,
+    /// The chosen row of the steps.
+    pub flow_row: usize,
+    /// The source file of the chosen step.
+    pub flow_code: Option<crate::findings::Code>,
+    /// Screen areas of the steps and their rows, for clicks.
+    pub flow_step_rows: Vec<(u16, usize)>,
     /// `(file, line)` groups expanded in the detail pane (consecutive same-line steps collapse by
     /// default; clicking a group header expands it).
     pub expanded_lines: HashSet<(String, i64)>,
@@ -269,12 +282,10 @@ pub struct App {
     // Hit-testing data populated during rendering.
     pub summary_rows_area: Option<Rect>,
     pub flow_rows_area: Option<Rect>,
-    /// Detail-pane area and the screen-y of each collapsible `(file, line)` group header, for
-    /// click-to-expand hit-testing.
+    /// The area of the steps of a flow, for clicks and the wheel.
     pub flow_detail_area: Option<Rect>,
     /// Screen rectangle of the agent transcript content area, for mouse scroll hit-testing.
     pub agent_transcript_area: Option<Rect>,
-    pub flow_detail_groups: Vec<(u16, (String, i64))>,
     /// Header-cell rects of the Output table, for click-to-sort hit-testing.
     pub table_header_cells: Vec<Rect>,
     pub panel_rects: Vec<(Panel, Rect)>,
@@ -286,6 +297,12 @@ pub struct App {
     // Node detail panel state.
     /// What was asked for last, for what is said about its result.
     pub asked: String,
+    /// The view of the result that was shown last. [`App::screen`] says what is shown.
+    pub chosen: Option<Screen>,
+    /// The number of the result that is shown, and of all so far.
+    pub(crate) result: u64,
+    pub(crate) results: u64,
+    pub history: History,
     /// The last thing that failed, shown in the Output panel until something else is.
     pub failure: Option<Failure>,
     pub detail: Option<NodeDetail>,
@@ -448,13 +465,20 @@ impl App {
             summary_rows_area: None,
             flow_rows_area: None,
             flow_detail_area: None,
-            flow_detail_groups: Vec::new(),
             agent_transcript_area: None,
             table_header_cells: Vec::new(),
             panel_rects: Vec::new(),
             repl_caret: None,
             last_click: None,
             asked: String::new(),
+            chosen: None,
+            result: 0,
+            results: 0,
+            history: History::default(),
+            flow_pane: FlowPane::List,
+            flow_row: 0,
+            flow_code: None,
+            flow_step_rows: Vec::new(),
             failure: None,
             detail: None,
             detail_source: None,

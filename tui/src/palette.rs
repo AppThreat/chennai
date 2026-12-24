@@ -263,6 +263,8 @@ fn action_name(action: Action) -> &'static str {
         Action::Dismiss => "Dismiss the finding",
         Action::Postpone => "Postpone the finding",
         Action::Reopen => "Take the decision back",
+        Action::HistoryBack => "Back",
+        Action::HistoryForward => "Forward",
         Action::Cancel => "Stop",
         Action::Quit => "Quit",
         _ => "Other",

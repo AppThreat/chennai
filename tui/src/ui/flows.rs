@@ -1,74 +1,111 @@
-//! Data flows: the list of them and the steps of the chosen one.
+//! Data flows: the list of them, the steps of the chosen one and the code around the chosen step.
 
-use super::{panel_block, render_scrollbar, row_style, theme::Theme, truncate};
-use crate::app::App;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use super::{code, panel_block, render_scrollbar, row_style, shorten, theme::Theme};
+use crate::app::{App, FlowPane, StepRow};
+use crate::model::FlowStep;
+use crate::views::one_line;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph};
-use ratatui::Frame;
+use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
-/// Icon + colour for a flow step kind.
-pub(super) fn step_decoration(kind: &str, theme: &Theme) -> (&'static str, Style) {
+/// From this width on, the list, the steps and the code are next to each other.
+const THREE: u16 = 150;
+/// From this width on, the list is beside the steps and the code.
+const TWO: u16 = 100;
+
+/// Icon and style for the kind of a step.
+fn step_decoration(kind: &str, theme: &Theme) -> (&'static str, Style) {
+    let bold = Style::default().add_modifier(Modifier::BOLD);
     match kind {
-        "source" => ("⊙", Style::default().fg(theme.header).add_modifier(Modifier::BOLD)),
-        "sink" => ("◎", Style::default().fg(theme.error).add_modifier(Modifier::BOLD)),
-        "sanitizer" => ("✓", Style::default().fg(theme.num).add_modifier(Modifier::BOLD)),
+        "source" => ("⊙", bold.fg(theme.header)),
+        "sink" => ("◎", bold.fg(theme.error)),
+        "sanitizer" => ("✓", bold.fg(theme.num)),
         "external" => ("⌘", Style::default().fg(theme.accent)),
         _ => ("·", Style::default().fg(theme.muted)),
     }
 }
 
-/// Render the data-flow master/detail view inside `area`: a flow list on the left, the selected
-/// flow's ordered steps on the right.
+/// Render the view of the data flows inside `area`.
 pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, focused: bool) {
-    let fs = app.flows.as_ref().expect("render_flows called without a flow set");
+    let Some(fs) = app.flows.as_ref() else { return };
     let shown = app.flow_visible.len();
     let title = format!(
         " Flows — {} ({} shown / {} total{}{}) ",
-        fs.title,
+        one_line(&fs.title),
         shown,
         fs.total,
         if app.show_subflows { "" } else { " · sub-flows hidden" },
         if app.hide_mitigated { " · mitigated hidden" } else { "" },
     );
+    let total = fs.total;
     let block = panel_block(title, focused, theme);
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    (app.flow_rows_area, app.flow_detail_area) = (None, None);
+    app.flow_step_rows.clear();
 
     if shown == 0 {
         // Distinguish "engine returned nothing" from "filters hid everything".
-        let msg = if fs.total == 0 {
+        let msg = if total == 0 {
             "No Reachable Flows found. Check if cdxgen SBOMs were included during atom generation."
         } else {
             "No flows match the current filters. Press s to show sub-flows or m to show mitigated."
         };
         let hint = Paragraph::new(Line::from(Span::styled(msg, Style::default().fg(theme.muted))));
-        frame.render_widget(hint, inner);
+        frame.render_widget(hint.wrap(Wrap { trim: true }), inner);
         return;
     }
 
-    let halves = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(42), Constraint::Percentage(58)])
-        .split(inner);
-    let master = halves[0];
-    let detail = halves[1];
-
-    render_flow_master(frame, app, theme, master, focused);
-    render_flow_detail(frame, app, theme, detail);
+    let inside = focused && app.flow_pane == FlowPane::Steps;
+    let list = focused && app.flow_pane == FlowPane::List;
+    // A border on the left sets a part apart from the one before it.
+    let beside = |frame: &mut Frame, area: Rect| {
+        let block = Block::default().borders(Borders::LEFT).border_style(Style::default().fg(theme.muted));
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        inner
+    };
+    if inner.width >= THREE {
+        let [master, steps, code] =
+            Layout::horizontal([Constraint::Fill(3), Constraint::Fill(4), Constraint::Fill(4)]).areas(inner);
+        render_master(frame, app, theme, master, list);
+        let steps = beside(frame, steps);
+        render_steps(frame, app, theme, steps, inside);
+        let code = beside(frame, code);
+        render_code(frame, app, theme, code);
+    } else if inner.width >= TWO {
+        let [master, right] =
+            Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)]).areas(inner);
+        render_master(frame, app, theme, master, list);
+        let right = beside(frame, right);
+        let [steps, code] = Layout::vertical([Constraint::Percentage(50), Constraint::Min(0)]).areas(right);
+        render_steps(frame, app, theme, steps, inside);
+        render_code(frame, app, theme, code);
+    } else {
+        // There is room for two of the three, those that the keys are about.
+        let [top, bottom] = Layout::vertical([Constraint::Percentage(40), Constraint::Min(0)]).areas(inner);
+        if app.flow_pane == FlowPane::List {
+            render_master(frame, app, theme, top, list);
+            render_steps(frame, app, theme, bottom, inside);
+        } else {
+            render_steps(frame, app, theme, top, inside);
+            render_code(frame, app, theme, bottom);
+        }
+    }
 }
 
-// (detail rendering lives in render_flow_detail below)
-
-pub(super) fn render_flow_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, focused: bool) {
+fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, focused: bool) {
     let viewport = area.height as usize;
     app.flow_state.visible = viewport;
     app.flow_rows_area = Some(area);
 
-    let fs = app.flows.as_ref().unwrap();
+    let Some(fs) = app.flows.as_ref() else { return };
     let len = app.flow_visible.len();
-    let scroll = app.flow_state.scroll;
+    let selected = app.flow_state.selected;
+    let scroll = app.flow_state.scroll.min(selected).max((selected + 1).saturating_sub(viewport.max(1)));
+    app.flow_state.scroll = scroll;
     let end = (scroll + viewport).min(len);
 
     // Split the available width between the source and sink labels (minus badges/arrow/length).
@@ -80,7 +117,6 @@ pub(super) fn render_flow_master(frame: &mut Frame, app: &mut App, theme: &Theme
         .enumerate()
         .map(|(i, &fi)| {
             let f = &fs.flows[fi];
-            let sel = scroll + i == app.flow_state.selected;
             let badge = if f.mitigated { "✓" } else { " " };
             let badge_style = if f.mitigated {
                 Style::default().fg(theme.num).add_modifier(Modifier::BOLD)
@@ -90,17 +126,15 @@ pub(super) fn render_flow_master(frame: &mut Frame, app: &mut App, theme: &Theme
             let sub = if f.sub_flow_of.is_some() { "↳" } else { " " };
             // ◆ marks flows attributable to a package (purl-tagged), i.e. "reachable".
             let purl = if f.has_purl { "◆" } else { " " };
-            let src = truncate(&f.source, half);
-            let sink = truncate(&f.sink, half);
             let line = Line::from(vec![
                 Span::styled(format!("{sub}{badge} "), badge_style),
                 Span::styled(format!("{purl} "), Style::default().fg(theme.accent)),
-                Span::styled(src, Style::default().fg(theme.header)),
+                Span::styled(shorten(&f.source, half), Style::default().fg(theme.header)),
                 Span::styled(" → ", Style::default().fg(theme.muted)),
-                Span::styled(sink, Style::default().fg(theme.error)),
+                Span::styled(shorten(&f.sink, half), Style::default().fg(theme.error)),
                 Span::styled(format!("  [{}]", f.length), Style::default().fg(theme.muted)),
             ]);
-            line.style(row_style(sel, focused, theme))
+            line.style(row_style(scroll + i == selected, focused, theme))
         })
         .collect();
 
@@ -108,17 +142,20 @@ pub(super) fn render_flow_master(frame: &mut Frame, app: &mut App, theme: &Theme
     render_scrollbar(frame, area, theme, len, scroll, viewport);
 }
 
+/// The file and line of a step in at most `room` characters, with the file name kept.
+fn place(step: &FlowStep, room: usize) -> String {
+    let line = format!(":{}", step.line);
+    format!("{}{line}", shorten(&step.file, room.saturating_sub(line.len()).max(8)))
+}
+
 /// Span list for a single flow step (optionally indented under an expanded group header).
-pub(super) fn step_spans<'a>(step: &crate::model::FlowStep, theme: &Theme, indent: bool) -> Vec<Span<'a>> {
+fn step_spans(step: &FlowStep, theme: &Theme, indent: bool, width: usize) -> Vec<Span<'static>> {
     let (icon, icon_style) = step_decoration(&step.kind, theme);
-    let lead = if indent { "    " } else { "" };
+    let lead = if indent { "    " } else { "  " };
     let mut spans = vec![
         Span::styled(format!("{lead}{icon} "), icon_style),
-        Span::styled(
-            format!("{}:{} ", truncate(&step.file, 24), step.line),
-            Style::default().fg(theme.link),
-        ),
-        Span::styled(format!("{} ", truncate(&step.method, 16)), Style::default().fg(theme.muted)),
+        Span::styled(format!("{} ", place(step, (width / 2).min(36))), Style::default().fg(theme.link)),
+        Span::styled(format!("{} ", shorten(&step.method, 16)), Style::default().fg(theme.muted)),
     ];
     if !step.symbol.is_empty() {
         spans.push(Span::styled(
@@ -126,132 +163,138 @@ pub(super) fn step_spans<'a>(step: &crate::model::FlowStep, theme: &Theme, inden
             Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
         ));
     }
-    spans.push(Span::styled(truncate(&step.code, 56), Style::default().fg(theme.code)));
+    spans.push(Span::styled(shorten(&step.code, 56), Style::default().fg(theme.code)));
     if !step.tags.is_empty() {
         spans.push(Span::styled(format!("  [{}]", step.tags.join(",")), Style::default().fg(theme.num)));
     }
     spans
 }
 
-/// Kind precedence for choosing the icon of a collapsed group (most significant kind wins).
-pub(super) fn kind_rank(kind: &str) -> u8 {
-    match kind {
-        "sink" => 0,
-        "source" => 1,
-        "sanitizer" => 2,
-        "external" => 3,
-        _ => 4,
-    }
-}
-
-pub(super) fn render_flow_detail(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
+fn render_steps(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, focused: bool) {
     app.flow_detail_area = Some(area);
-    app.flow_detail_groups.clear();
-
-    let Some(flow) = app.selected_flow().cloned() else {
-        return;
-    };
-    // Reset per-flow expansion state and scroll when the selected flow changes.
-    if app.flow_detail_id != Some(flow.id) {
-        app.expanded_lines.clear();
-        app.flow_detail_id = Some(flow.id);
-        app.flow_detail_scroll = 0;
-    }
+    let rows = app.step_rows();
+    let Some(flow) = app.selected_flow() else { return };
+    let width = area.width as usize;
 
     let tag_str = |tags: &[String]| {
         if tags.is_empty() { String::new() } else { format!("  [{}]", tags.join(", ")) }
     };
-
-    // Build ALL lines unconditionally (scroll window applied below).
-    let mut all_lines: Vec<Line> = Vec::new();
-    // Group-header positions in the all_lines index (mapped to screen Y after scroll).
-    let mut group_positions: Vec<(usize, (String, i64))> = Vec::new();
-
-    all_lines.push(Line::from(vec![
-        Span::styled("Source: ", Style::default().fg(theme.muted)),
-        Span::styled(truncate(&flow.source, 50), Style::default().fg(theme.header)),
-        Span::styled(tag_str(&flow.source_tags), Style::default().fg(theme.num)),
-    ]));
-    all_lines.push(Line::from(vec![
-        Span::styled("Sink:   ", Style::default().fg(theme.muted)),
-        Span::styled(truncate(&flow.sink, 50), Style::default().fg(theme.error)),
-        Span::styled(tag_str(&flow.sink_tags), Style::default().fg(theme.num)),
-    ]));
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("Source: ", Style::default().fg(theme.muted)),
+            Span::styled(shorten(&flow.source, 50), Style::default().fg(theme.header)),
+            Span::styled(tag_str(&flow.source_tags), Style::default().fg(theme.num)),
+        ]),
+        Line::from(vec![
+            Span::styled("Sink:   ", Style::default().fg(theme.muted)),
+            Span::styled(shorten(&flow.sink, 50), Style::default().fg(theme.error)),
+            Span::styled(tag_str(&flow.sink_tags), Style::default().fg(theme.num)),
+        ]),
+    ];
     if flow.mitigated {
-        all_lines.push(Line::from(Span::styled(
+        lines.push(Line::from(Span::styled(
             "✓ This flow has a validation/sanitisation step.",
             Style::default().fg(theme.num).add_modifier(Modifier::BOLD),
         )));
     }
-    all_lines.push(Line::from(Span::raw("")));
+    lines.push(Line::from(""));
+    let head = lines.len();
 
-    // Group consecutive steps sharing (file, line); collapse multi-step groups by default.
-    let mut groups: Vec<Vec<&crate::model::FlowStep>> = Vec::new();
-    for step in &flow.steps {
-        match groups.last_mut() {
-            Some(g) if g[0].file == step.file && g[0].line == step.line => g.push(step),
-            _ => groups.push(vec![step]),
-        }
-    }
-
-    for group in &groups {
-        if group.len() == 1 {
-            all_lines.push(Line::from(step_spans(group[0], theme, false)));
-            continue;
-        }
-
-        let key = (group[0].file.clone(), group[0].line);
-        let expanded = app.expanded_lines.contains(&key);
-        let rep = group
-            .iter()
-            .min_by_key(|s| (kind_rank(&s.kind), -(s.code.chars().count() as i64)))
-            .unwrap();
-        let (icon, icon_style) = step_decoration(&rep.kind, theme);
-        let caret = if expanded { "▾" } else { "▸" };
-
-        group_positions.push((all_lines.len(), key.clone()));
-        all_lines.push(Line::from(vec![
-            Span::styled(format!("{caret} "), Style::default().fg(theme.muted)),
-            Span::styled(icon.to_string() + " ", icon_style),
-            Span::styled(
-                format!("{}:{} ", truncate(&rep.file, 24), rep.line),
-                Style::default().fg(theme.link),
-            ),
-            Span::styled(format!("({}) ", group.len()), Style::default().fg(theme.muted)),
-            Span::styled(truncate(&rep.code, 50), Style::default().fg(theme.code)),
-        ]));
-
-        if expanded {
-            for step in group {
-                all_lines.push(Line::from(step_spans(step, theme, true)));
+    let chosen = app.flow_row.min(rows.len().saturating_sub(1));
+    for (at, row) in rows.iter().enumerate() {
+        let line = match row {
+            StepRow::Step(i, indent) => Line::from(step_spans(&flow.steps[*i], theme, *indent, width)),
+            StepRow::Group { count, chosen, open, .. } => {
+                let step = &flow.steps[*chosen];
+                let (icon, icon_style) = step_decoration(&step.kind, theme);
+                let caret = if *open { "▾" } else { "▸" };
+                Line::from(vec![
+                    Span::styled(format!("{caret} "), Style::default().fg(theme.muted)),
+                    Span::styled(format!("{icon} "), icon_style),
+                    Span::styled(format!("{} ", place(step, (width / 2).min(36))), Style::default().fg(theme.link)),
+                    Span::styled(format!("({count}) "), Style::default().fg(theme.muted)),
+                    Span::styled(shorten(&step.code, 50), Style::default().fg(theme.code)),
+                ])
             }
-        }
+        };
+        // Before the keys go into the steps, none of them is marked.
+        lines.push(if app.flow_pane == FlowPane::Steps && at == chosen {
+            line.style(row_style(true, focused, theme))
+        } else {
+            line
+        });
     }
 
-    let total    = all_lines.len();
+    let total = lines.len();
     let viewport = area.height as usize;
-    app.flow_detail_total   = total;
+    app.flow_detail_total = total;
     app.flow_detail_visible = viewport;
-
-    let scroll = if total > 0 { app.flow_detail_scroll.min(total - 1) } else { 0 };
+    // The chosen row is in sight, and the first one brings the source and sink with it.
+    let mut scroll = app.flow_detail_scroll.min(total.saturating_sub(viewport));
+    if app.flow_pane == FlowPane::Steps {
+        let at = head + chosen;
+        scroll = if chosen == 0 { 0 } else { scroll.min(at).max((at + 1).saturating_sub(viewport.max(1))) };
+    }
     app.flow_detail_scroll = scroll;
-    let end = (scroll + viewport).min(total);
-
-    // Map group-header positions to screen Y for click-to-expand hit-testing.
-    for (line_idx, key) in group_positions {
-        if line_idx >= scroll && line_idx < end {
-            app.flow_detail_groups.push((area.y + (line_idx - scroll) as u16, key));
+    for at in 0..rows.len() {
+        let line = head + at;
+        if line >= scroll && line < scroll + viewport {
+            app.flow_step_rows.push((area.y + (line - scroll) as u16, at));
         }
     }
 
-    let visible: Vec<Line> = all_lines.into_iter().skip(scroll).take(viewport).collect();
+    let visible: Vec<Line> = lines.into_iter().skip(scroll).take(viewport).collect();
     frame.render_widget(Paragraph::new(visible), area);
     render_scrollbar(frame, area, theme, total, scroll, viewport);
 }
 
-// ---------------------------------------------------------------------------
-// Agent transcript view
-// ---------------------------------------------------------------------------
+/// The file of the chosen step around its line.
+fn render_code(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
+    let Some((file, line)) = app.chosen_step().map(|s| (s.file.clone(), s.line)) else { return };
+    let title = Line::from(format!(
+        " {}:{line} ",
+        shorten(&one_line(&file), (area.width as usize).saturating_sub(10))
+    ));
+    let block = Block::default()
+        .borders(Borders::TOP)
+        .border_style(Style::default().fg(theme.muted))
+        .title(title)
+        .title_style(Style::default().fg(theme.header));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let muted = Style::default().fg(theme.muted);
+    let Some(source) = app.flow_code.as_ref().filter(|c| c.file == file) else { return };
+    let lines = match &source.lines {
+        Ok(lines) => lines,
+        Err(why) => {
+            frame.render_widget(Paragraph::new(why.as_str()).style(muted).wrap(Wrap { trim: true }), inner);
+            return;
+        }
+    };
+    let marks = app.highlights.of(&file, lines);
+    let viewport = inner.height as usize;
+    let step = usize::try_from(line).unwrap_or(0).saturating_sub(1);
+    let top = step.saturating_sub(viewport / 2).min(lines.len().saturating_sub(viewport));
+    let shown = &lines[top..(top + viewport).min(lines.len())];
+    let indent = |l: &String| l.len() - l.trim_start().len();
+    let shared = shown.iter().filter(|l| !l.trim().is_empty()).map(indent).min().unwrap_or(0);
+    let digits = (top + shown.len()).to_string().len();
+    let text: Vec<Line> = shown
+        .iter()
+        .zip(marks.iter().skip(top))
+        .enumerate()
+        .map(|(i, (text, marks))| {
+            let here = top + i == step && line > 0;
+            let mark = if here { '>' } else { ' ' };
+            let mut spans = vec![Span::styled(format!("{mark}{:digits$} ", top + i + 1), muted)];
+            spans.extend(code::spans(text, marks, shared, theme));
+            let line = Line::from(spans);
+            if here { line.style(theme.chosen_line()) } else { line }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(text), inner);
+    render_scrollbar(frame, area, theme, lines.len(), top, viewport);
+}
 
 #[cfg(test)]
 mod tests {
@@ -375,5 +418,28 @@ mod tests {
         app.toggle_mitigated();
         // Hiding mitigated removes the (mitigated) main flow, leaving the sub-flow.
         assert_eq!(app.flow_visible.len(), 1);
+    }
+
+    #[test]
+    fn enter_goes_to_the_steps_and_shows_the_code_of_the_chosen_one() {
+        use crate::app::FlowPane;
+        use crate::ui::testing::{SIZES, drawn, lines_of};
+        use crate::ui::theme::Theme;
+        let dir = tempfile::tempdir().unwrap();
+        let code: String = (1..=40).map(|i| format!("    value{i} = read({i})\n")).collect();
+        std::fs::write(dir.path().join("views.py"), code).unwrap();
+        for (width, height) in SIZES {
+            let mut app = flow_app();
+            app.source_root = Some(dir.path().to_string_lossy().into_owned());
+            app.follow_flow();
+            app.focus_flow_pane(FlowPane::Steps);
+            let theme = Theme::dark();
+            let lines = lines_of(&drawn(&mut app, &theme, width, height));
+            let all = lines.join("\n");
+            assert!(all.contains(">10 value10 = read(10)"), "{width}x{height}:\n{all}");
+            assert!(all.contains("views.py:10"));
+            // Every row of the steps can be clicked.
+            assert_eq!(app.flow_step_rows.len(), app.step_rows().len(), "{width}x{height}");
+        }
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::FlowPane;
 use crate::app::AgentEntry;
 use crate::agent::triage::Decisions;
 use crate::findings::tests::{finding, screen};
@@ -60,6 +61,10 @@ fn app_in(context: Context) -> App {
                 app.detail = Some(NodeDetail::default());
                 app.detail_focused = context == Context::InsideDetail;
             }
+        }
+        Context::Flows | Context::FlowSteps => {
+            app.flows = Some(FlowSet::default());
+            app.flow_pane = if context == Context::Flows { FlowPane::List } else { FlowPane::Steps };
         }
         Context::Agent => app.agent_transcript.push(AgentEntry::Text("answer".into())),
         Context::Failure => app.failure = Some(crate::app::Failure { what: String::new(), message: "no".into(), scroll: 0 }),

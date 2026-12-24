@@ -1,7 +1,7 @@
 //! What each key does. One table is behind the key handler, the key overview and the actions of
 //! the palette, so that they cannot say different things.
 
-use crate::app::{App, Panel};
+use crate::app::{App, FlowPane, Panel, Screen};
 use crate::findings::Pane;
 use crate::palette::Palette;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -19,6 +19,10 @@ pub enum Context {
     InsideFinding,
     /// Over the message of something that failed.
     Failure,
+    /// The list of data flows.
+    Flows,
+    /// The steps of the chosen flow.
+    FlowSteps,
     /// While the reason for dismissing a finding is typed.
     Reason,
     Panels,
@@ -36,13 +40,15 @@ pub enum Context {
 
 impl Context {
     /// In the order of the key overview.
-    pub const ALL: [Context; 16] = [
+    pub const ALL: [Context; 18] = [
         Context::Anywhere,
         Context::Panels,
         Context::Findings,
         Context::InsideFinding,
         Context::Reason,
         Context::Failure,
+        Context::Flows,
+        Context::FlowSteps,
         Context::Table,
         Context::Filter,
         Context::Detail,
@@ -61,6 +67,8 @@ impl Context {
             Context::Panels => "In the panels, outside the REPL",
             Context::Findings => "Findings",
             Context::InsideFinding => "Findings, below the list",
+            Context::Flows => "Data flows",
+            Context::FlowSteps => "Data flows, in the steps of a flow",
             Context::Failure => "Over the message of something that failed",
             Context::Reason => "While the reason for dismissing a finding is typed",
             Context::Table => "Tables",
@@ -87,6 +95,8 @@ pub enum Action {
     Cancel,
     NextPanel,
     PreviousPanel,
+    HistoryBack,
+    HistoryForward,
     Up,
     Down,
     PageUp,
@@ -189,8 +199,12 @@ pub struct Binding {
 impl Binding {
     /// The keys as the overview shows them. Capital letters that do the same are left out.
     pub fn shown(&self) -> String {
-        if self.action == Action::Sort {
-            return "1 to 9".into();
+        match self.action {
+            Action::Sort => return "1 to 9".into(),
+            // The keys with Alt work also where text is typed.
+            Action::HistoryBack => return "[ Alt+←".into(),
+            Action::HistoryForward => return "] Alt+→".into(),
+            _ => {}
         }
         let same = |key: &Key| match key {
             Key(KeyCode::Null, _) | Key(KeyCode::Char('@'), true) => true,
@@ -253,6 +267,19 @@ pub const BINDINGS: &[Binding] = &[
     bind(Context::Failure, &[PAGE_UP, on('b')], Action::PageUp, "Scroll up by a page"),
     bind(Context::Failure, &[PAGE_DOWN, on(' ')], Action::PageDown, "Scroll down by a page"),
     bind(Context::Failure, &[ESC], Action::Leave, "Close the message"),
+    // The views that were shown
+    offer(Context::Panels, &[on('[')], Action::HistoryBack, "Go back to the view before, as it was left"),
+    offer(Context::Panels, &[on(']')], Action::HistoryForward, "Go forward again"),
+    // Data flows
+    bind(Context::Flows, &[ENTER, RIGHT, on('l')], Action::Into, "Go into the steps of the flow"),
+    bind(Context::FlowSteps, &[UP, on('k')], Action::Up, "Choose the step before"),
+    bind(Context::FlowSteps, &[DOWN, on('j')], Action::Down, "Choose the next step"),
+    bind(Context::FlowSteps, &[PAGE_UP, on('b')], Action::PageUp, "Move up by a page"),
+    bind(Context::FlowSteps, &[PAGE_DOWN, on(' ')], Action::PageDown, "Move down by a page"),
+    bind(Context::FlowSteps, &[HOME, on('g')], Action::Top, "Go to the first step"),
+    bind(Context::FlowSteps, &[END, on('G')], Action::Bottom, "Go to the last step"),
+    bind(Context::FlowSteps, &[ENTER], Action::Enter, "Open or close the steps of one line"),
+    bind(Context::FlowSteps, &[LEFT, on('h'), ESC], Action::Back, "Go back to the list of flows"),
     // Tables
     bind(Context::Table, &[on('/')], Action::Filter, "Filter the rows by a text"),
     bind(
@@ -341,36 +368,38 @@ pub fn contexts(app: &App) -> Vec<Context> {
         return now;
     }
     if app.focus == Panel::Output {
-        if app.failure.is_some() {
-            now.push(Context::Failure);
-        } else if app.showing_findings() {
-            if app.findings.asking.is_some() {
-                now.push(Context::Reason);
-                return now;
+        match app.screen() {
+            Screen::Failure => now.push(Context::Failure),
+            Screen::Findings => {
+                if app.findings.asking.is_some() {
+                    now.push(Context::Reason);
+                    return now;
+                }
+                if app.findings.pane != Pane::List {
+                    now.push(Context::InsideFinding);
+                }
+                now.push(Context::Findings);
             }
-            if app.findings.pane != Pane::List {
-                now.push(Context::InsideFinding);
-            }
-            now.push(Context::Findings);
-        } else if app.agent_active
-            || (!app.agent_transcript.is_empty() && app.output.is_none() && app.flows.is_none())
-        {
-            now.push(Context::Agent);
-        } else {
-            if app.output.is_some() {
+            Screen::Agent => now.push(Context::Agent),
+            Screen::Flows => now.push(match app.flow_pane {
+                FlowPane::List => Context::Flows,
+                FlowPane::Steps => Context::FlowSteps,
+            }),
+            Screen::Table => {
                 if app.table_filter_edit {
                     now.push(Context::Filter);
                     return now;
                 }
                 now.push(Context::Table);
-            }
-            if app.detail.is_some() {
-                if app.detail_focused {
-                    now.push(Context::InsideDetail);
-                    return now;
+                if app.detail.is_some() {
+                    if app.detail_focused {
+                        now.push(Context::InsideDetail);
+                        return now;
+                    }
+                    now.push(Context::Detail);
                 }
-                now.push(Context::Detail);
             }
+            Screen::Start => {}
         }
     }
     now.push(Context::Panels);
@@ -379,6 +408,17 @@ pub fn contexts(app: &App) -> Vec<Context> {
 
 /// What a key means now.
 fn find(app: &App, key: &KeyEvent) -> Option<(Context, Action)> {
+    // Alt with an arrow goes through the views wherever the keys go, except over an overlay.
+    if key.modifiers.contains(KeyModifiers::ALT) && app.help.is_none() && app.palette.is_none() {
+        let through = match key.code {
+            KeyCode::Left => Some(Action::HistoryBack),
+            KeyCode::Right => Some(Action::HistoryForward),
+            _ => None,
+        };
+        if let Some(action) = through {
+            return Some((Context::Anywhere, action));
+        }
+    }
     contexts(app).into_iter().find_map(|context| {
         let mut known = BINDINGS.iter().filter(|b| b.context == context);
         known.find(|b| b.keys.iter().any(|k| k.is(key))).map(|b| (context, b.action))
@@ -387,8 +427,11 @@ fn find(app: &App, key: &KeyEvent) -> Option<(Context, Action)> {
 
 pub fn handle_key(app: &mut App, key: KeyEvent, reports_dir: &Path) {
     app.touched = true;
+    app.record_place();
     if let Some((context, action)) = find(app, &key) {
         apply(app, context, action, key.code, reports_dir);
+        app.follow_flow();
+        app.record_place();
         return;
     }
     // What is no command is text where text can be typed.
@@ -429,6 +472,18 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
             app.failure = None;
             app.show_findings();
         }
+        (_, Action::HistoryBack) => app.go_through_history(true),
+        (_, Action::HistoryForward) => app.go_through_history(false),
+
+        (Context::Flows, Action::Into) => app.focus_flow_pane(FlowPane::Steps),
+        (Context::FlowSteps, Action::Back) => app.focus_flow_pane(FlowPane::List),
+        (Context::FlowSteps, Action::Enter) => app.toggle_step_group(),
+        (Context::FlowSteps, Action::Up) => app.move_flow_row(-1),
+        (Context::FlowSteps, Action::Down) => app.move_flow_row(1),
+        (Context::FlowSteps, Action::PageUp) => app.move_flow_row(-(PAGE as isize)),
+        (Context::FlowSteps, Action::PageDown) => app.move_flow_row(PAGE as isize),
+        (Context::FlowSteps, Action::Top) => app.move_flow_row(isize::MIN),
+        (Context::FlowSteps, Action::Bottom) => app.move_flow_row(isize::MAX),
         (Context::Failure, Action::Up) => app.scroll_failure(-1),
         (Context::Failure, Action::Down) => app.scroll_failure(1),
         (Context::Failure, Action::PageUp) => app.scroll_failure(-(PAGE as isize)),
@@ -592,6 +647,7 @@ pub fn handle_mouse(app: &mut App, event: MouseEvent) {
         _ => return,
     };
     app.touched = true;
+    app.record_place();
     if app.help.is_some() || app.palette.is_some() {
         // An overlay takes the wheel, and a click does not reach what is behind it.
         let action = match down {
@@ -609,6 +665,8 @@ pub fn handle_mouse(app: &mut App, event: MouseEvent) {
         Some(down) => app.scroll_at(event.column, event.row, down),
         None => app.on_click(event.column, event.row),
     }
+    app.follow_flow();
+    app.record_place();
 }
 
 #[cfg(test)]

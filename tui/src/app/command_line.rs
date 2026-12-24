@@ -159,6 +159,7 @@ impl App {
                     self.clear_transcript();
                     self.agent_history.clear(); // Orchestrator starts fresh.
                     self.agent_transcript.push(AgentEntry::UserQuery(t.clone()));
+                    self.choose(Screen::Agent);
                     self.agent_total_in = 0;
                     self.agent_total_out = 0;
                     self.agent_last_tool = None;
@@ -211,6 +212,7 @@ impl App {
                 self.agent_rx = None;
                 self.clear_transcript();
                 self.agent_transcript.push(AgentEntry::UserQuery(t.clone()));
+                    self.choose(Screen::Agent);
                 self.agent_total_in = 0;
                 self.agent_total_out = 0;
                 self.agent_last_tool = None;
@@ -416,6 +418,7 @@ impl App {
             self.agent_rx = None;
             self.clear_transcript();
             self.agent_transcript.push(AgentEntry::UserQuery(t.clone()));
+                    self.choose(Screen::Agent);
             self.agent_total_in = 0;
             self.agent_total_out = 0;
             self.agent_last_tool = None;

@@ -1,6 +1,6 @@
 //! A result as a table.
 
-use super::{header_row, panel_block, render_scrollbar, row_style, theme::Theme};
+use super::{shorten, header_row, panel_block, render_scrollbar, row_style, theme::Theme};
 use crate::app::{App, Panel};
 use crate::model::Cell as ModelCell;
 use crate::views::one_line;
@@ -198,8 +198,13 @@ pub(super) fn render_output_table(frame: &mut Frame, app: &mut App, theme: &Them
             let sel = scroll + i == app.output_state.selected;
             let cs: Vec<Cell> = table.rows[row_idx]
                 .iter()
-                .map(|cell: &ModelCell| {
-                    Cell::from(Span::styled(cell.v.clone(), style_for_kind(&cell.k, theme)))
+                .enumerate()
+                .map(|(column, cell): (usize, &ModelCell)| {
+                    // A path that does not fit keeps the file name.
+                    let room = col_rects.get(column).map_or(usize::MAX, |r| r.width as usize);
+                    let is_path = cell.k == "path" || matches!(table.columns.get(column).map(String::as_str), Some("File" | "Path"));
+                    let text = if is_path { shorten(&cell.v, room) } else { cell.v.clone() };
+                    Cell::from(Span::styled(text, style_for_kind(&cell.k, theme)))
                 })
                 .collect();
             Row::new(cs).style(row_style(sel, focused, theme))
