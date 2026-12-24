@@ -143,11 +143,15 @@ const NAME_SERVERS: Harmless = harmless(
 const PNPM_READ: Harmless = harmless("file-read", At::Ending("/pnpm"), "no package manager is used on the project");
 const PNPM_START: Harmless = harmless("process-exec", At::Ending("/pnpm"), "no package manager is used on the project");
 
+/// The developer tools of macOS keep where they found the compiler in the temp folder of the user, which
+/// `TMPDIR` does not move, and find it again when they cannot.
+const XCRUN_CACHE: Harmless = harmless("file-", At::Holding("/T/xcrun_db"), "the compiler is found again");
+
 /// blint's libraries open a listening socket when they are loaded.
 const LISTENING: Harmless = harmless("network-bind", At::Path("*"), "there is no network to reach it from");
 
-const COMMON: &[Harmless] = &[TERMINAL, TEXT_ENCODING];
-const JAVA: &[Harmless] = &[TERMINAL, TEXT_ENCODING, JAVA_COUNTERS, MAVEN_SETTINGS];
+const COMMON: &[Harmless] = &[TERMINAL, TEXT_ENCODING, XCRUN_CACHE];
+const JAVA: &[Harmless] = &[TERMINAL, TEXT_ENCODING, JAVA_COUNTERS, MAVEN_SETTINGS, XCRUN_CACHE];
 
 pub const ALL: &[Profile] = &[
     Profile {
@@ -187,7 +191,16 @@ pub const ALL: &[Profile] = &[
         starts_atom: true,
         graal: true,
         check: true,
-        harmless: &[TERMINAL, TEXT_ENCODING, JAVA_COUNTERS, MAVEN_SETTINGS, NAME_SERVERS, PNPM_READ, PNPM_START],
+        harmless: &[
+            TERMINAL,
+            TEXT_ENCODING,
+            JAVA_COUNTERS,
+            MAVEN_SETTINGS,
+            XCRUN_CACHE,
+            NAME_SERVERS,
+            PNPM_READ,
+            PNPM_START,
+        ],
         ..NONE
     },
     Profile {

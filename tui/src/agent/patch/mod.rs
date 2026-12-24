@@ -3,7 +3,7 @@
 //! One agent writes the fixes, code checks them, and a second agent that knows nothing of the
 //! first tries to reject them. The result is patch files. Nothing in the checkout is changed.
 
-mod vet;
+pub(crate) mod vet;
 mod workspace;
 
 use crate::shared::programs::RealPath;
@@ -498,7 +498,7 @@ fn parse_review(
 
 /// Run the user's test command in a copy of `directory`, so that what the tests write is not
 /// taken for a part of a patch. `Err` holds the end of the output.
-fn run_tests(
+pub(crate) fn run_tests(
     work: &Path,
     directory: &str,
     command: &str,

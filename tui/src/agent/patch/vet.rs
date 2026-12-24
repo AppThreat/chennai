@@ -325,7 +325,7 @@ fn removed_functions(before: &str, after: &str) -> Vec<String> {
 
 /// Let the language's own parser read the text. `None` when there is none for it here. Nothing of
 /// the project is run.
-fn parses(file: &str, text: &str) -> Option<Result<(), String>> {
+pub(crate) fn parses(file: &str, text: &str) -> Option<Result<(), String>> {
     let python: &[&str] = &["-I", "-c", "import ast,sys; ast.parse(sys.stdin.buffer.read())"];
     let (program, args): (&str, &[&str]) = match file.rsplit_once('.')?.1 {
         // On Windows `python3` is often a placeholder that only names the Microsoft Store.

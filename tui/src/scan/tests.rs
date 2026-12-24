@@ -27,6 +27,17 @@ fn ends(source: &str, sink: &str, call: &str, argument: Option<(i64, Option<&str
     }
 }
 
+#[test]
+fn a_project_without_build_files_is_read_in_the_language_of_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    for (file, language) in [("A.java", "java"), ("a.py", "py"), ("a.c", "cpp")] {
+        std::fs::write(dir.path().join(file), "").unwrap();
+        assert_eq!(super::atom_language(dir.path()), language, "{file}");
+        std::fs::remove_file(dir.path().join(file)).unwrap();
+    }
+    assert_eq!(super::atom_language(dir.path()), "all");
+}
+
 fn analyzer(name: &str) -> Analyzer {
     Analyzer { name: name.into(), version: None, roots: Vec::new() }
 }

@@ -444,6 +444,19 @@ mod tests {
     }
 
     #[test]
+    fn the_compiler_cache_of_the_developer_tools_costs_nothing() {
+        let denials = vec![
+            serde_json::json!({"operation": "file-write-create", "path": "/private/var/folders/a/b/T/xcrun_db-1a2b"}),
+            serde_json::json!({"operation": "file-read-data", "path": "/private/var/folders/a/b/T/xcrun_db"}),
+        ];
+        let report = Report { complete: true, denials };
+        for tool in [Tool::Atom, Tool::Cdxgen, Tool::Golem, Tool::Tests] {
+            let harmless = crate::shared::sandbox::profile(tool).harmless;
+            assert!(relevant(&report, harmless, &BTreeSet::new()).is_empty(), "{tool:?}");
+        }
+    }
+
+    #[test]
     fn a_refusal_that_is_known_to_cost_nothing_is_left_out() {
         let denials = vec![
             serde_json::json!({"operation": "file-write-data", "path": "/dev/tty"}),

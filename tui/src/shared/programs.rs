@@ -23,7 +23,7 @@ pub fn startable(path: &Path) -> Option<PathBuf> {
     startable_on(path, cfg!(windows))
 }
 
-fn in_folders(path: &OsStr, name: &str, windows: bool) -> Option<PathBuf> {
+pub(crate) fn in_folders(path: &OsStr, name: &str, windows: bool) -> Option<PathBuf> {
     std::env::split_paths(path)
         .filter(|dir| dir.is_absolute())
         .find_map(|dir| startable_on(&dir.join(name), windows))

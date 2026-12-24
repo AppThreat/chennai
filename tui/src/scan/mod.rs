@@ -11,7 +11,7 @@ mod facts;
 pub use facts::MEMORY_REPORT;
 mod files;
 pub mod own;
-mod parts;
+pub(crate) mod parts;
 pub mod rules;
 pub mod run;
 pub mod source;
@@ -36,6 +36,15 @@ pub use rules::{Input, input};
 use serde_json::{Value, json};
 use source::Sources;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// The language that atom is asked for: the one that the build files name, else that of most files.
+/// atom cannot tell a language by itself.
+pub fn atom_language(source: &Path) -> &'static str {
+    crate::bom::atom_gen::detect_language(source)
+        .or_else(|| files::languages(source, &source.join(".chen/chennai-reports")).first().map(|l| l.1))
+        .unwrap_or("all")
+}
 
 /// The most paths to ask an atom for, per kind of call.
 const MAX_PATHS: usize = 1000;
