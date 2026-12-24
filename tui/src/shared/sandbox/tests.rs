@@ -74,6 +74,11 @@ fn refusals_are_named_with_their_tool() {
     assert!(sentences(&[]).is_empty());
 }
 
+/// The path of a program that is looked for on `PATH`, which Windows finds by its ending.
+fn named(path: &str) -> String {
+    format!("{path}{}", std::env::consts::EXE_SUFFIX)
+}
+
 /// A machine with a home, a project and programs in a folder of its own.
 struct Machine {
     root: tempfile::TempDir,
@@ -103,7 +108,7 @@ impl Machine {
     }
 
     fn at(&self, path: &str) -> PathBuf {
-        grants::resolved(self.root.path()).join(path)
+        path.split('/').filter(|p| !p.is_empty()).fold(grants::resolved(self.root.path()), |all, part| all.join(part))
     }
 
     fn program(&self, path: &str, text: &str) -> PathBuf {
@@ -158,7 +163,7 @@ fn no_credential_passes_into_the_sandbox_and_the_home_is_empty() {
 #[test]
 fn a_script_is_granted_its_interpreter_and_a_package_its_node_modules() {
     let machine = Machine::new();
-    let node = machine.program("tools/bin/node", "x");
+    let node = machine.program(&named("tools/bin/node"), "x");
     let program = machine.program("lib/node_modules/@a/b/index.js", "#!/usr/bin/env node\n");
     let grants = machine.grants(Tool::CdxAudit, &program, &[]).unwrap();
     assert!(grants.reads.contains(&machine.at("lib/node_modules")), "{grants:?}");
@@ -193,7 +198,7 @@ fn no_program_may_write_to_the_home_folder_or_above_it() {
 #[test]
 fn the_tests_of_a_project_cannot_write_the_go_cache_that_projects_share() {
     let machine = Machine::new();
-    machine.program("tools/bin/go", "x");
+    machine.program(&named("tools/bin/go"), "x");
     let program = machine.program("tools/bin/golem", "x");
     let shared = machine.at("cache/sandbox/go-build");
     assert!(machine.grants(Tool::Golem, &program, &[]).unwrap().writes.contains(&shared));
@@ -338,4 +343,10 @@ fn the_errors_of_a_wrapped_program_end_soon_after_it_does() {
     assert_eq!(said, "said\n");
     assert!(start.elapsed() < std::time::Duration::from_secs(10));
     assert!(child.wait().unwrap().success());
+}
+
+#[cfg(windows)]
+#[test]
+fn safer_exec_is_not_looked_for_on_windows() {
+    assert_eq!(super::safer::find(None).unwrap_err(), super::safer::NOT_ON_WINDOWS);
 }

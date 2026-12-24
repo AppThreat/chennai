@@ -7,6 +7,7 @@ use std::process::{Command, Output, Stdio};
 
 /// The variable that names safer-exec when it is not on `PATH`.
 pub const VARIABLE: &str = "SAFER_EXEC_CMD";
+pub(super) const NOT_ON_WINDOWS: &str = "chennai does not use safer-exec on Windows yet";
 const INSTALL: &str = "install it with `npm install -g @cdxgen/safer-exec` or set SAFER_EXEC_CMD";
 
 /// How much of a profile the machine can enforce.
@@ -121,6 +122,10 @@ fn locate(variable: Option<PathBuf>, on_path: Option<PathBuf>, project: Option<&
 }
 
 pub(super) fn find(project: Option<&Path>) -> Result<SaferExec, String> {
+    // Not looked for, so that nobody is told to install what would not be used.
+    if cfg!(windows) {
+        return Err(NOT_ON_WINDOWS.into());
+    }
     find_from(
         std::env::var_os(VARIABLE).filter(|v| !v.is_empty()).map(PathBuf::from),
         programs::on_path("safer-exec"),
@@ -172,7 +177,7 @@ fn last_line(output: &Output) -> String {
 /// Find out by running a program that does nothing.
 fn level(safer: &SaferExec, project: Option<&Path>) -> Level {
     if cfg!(windows) {
-        return Level::None("chennai does not use safer-exec on Windows yet".into());
+        return Level::None(NOT_ON_WINDOWS.into());
     }
     let nothing = if Path::new("/usr/bin/true").is_file() { "/usr/bin/true" } else { "/bin/true" };
     let run = |strict: bool| {
