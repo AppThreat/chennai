@@ -151,7 +151,7 @@ result for a script.
 
 ### `analyze`
 
-Makes the analysis of a project without a model: the atom or the report of its analyzer, the SBOM, what the BOM rules say about it and, with an atom, where the project uses its packages. An analysis that exists is kept.
+Makes the analysis of a project without a model: the atom or the report of its analyzer, the SBOM, what the BOM rules say about it and, with an atom, where the project uses its packages. An analysis that exists is kept. The atom is written as `app.atom` in the project directory, with `app.parse.json` beside it, so both show in `git status`; `chennai session clear` removes them.
 
 ```bash
 chennai analyze ./app
