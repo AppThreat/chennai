@@ -214,10 +214,14 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
         let all = &prepared.ctx;
         let mut analyzed = Some(Analyzed::default());
         let mut scanned = 0;
-        let texts = match prepared.path.is_dir() {
+        let mut texts = match prepared.path.is_dir() {
             true => super::text::read(&prepared.source, &prepared.reports_dir),
             false => Default::default(),
         };
+        if prepared.path.is_dir() {
+            super::android::read(&prepared.source, &prepared.reports_dir, &mut texts);
+            super::dotnet::read(&prepared.source, &prepared.reports_dir, &mut texts);
+        }
         if texts.incomplete {
             status = StageStatus::Truncated;
         }

@@ -136,10 +136,11 @@ pub fn shown_by_data_flow(cwe: &str) -> bool {
         | "open-redirect" | "info-leak" | "resource-exhaustion" | "memory-bounds"
         | "integer-overflow" => true,
         // Improper input validation and injection in general, then XML, file inclusion, format
-        // strings, uploads, reflection, XPath, mass assignment and prototype pollution.
+        // strings, uploads, reflection, XPath, mass assignment and prototype pollution, and the
+        // address of a WebView and the target of an intent in Android.
         other => matches!(
             other,
-            "CWE-20" | "CWE-74" | "CWE-91" | "CWE-98" | "CWE-99" | "CWE-134" | "CWE-434"
+            "CWE-926" | "CWE-939" | "CWE-20" | "CWE-74" | "CWE-91" | "CWE-98" | "CWE-99" | "CWE-134" | "CWE-434"
                 | "CWE-470" | "CWE-643" | "CWE-915" | "CWE-1321"
         ),
     }

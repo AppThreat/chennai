@@ -1,0 +1,14 @@
+{
+  "Sources": [
+    {"Target": "Source", "Kind": "Code", "Match": "Contains", "Pattern": "Request.Query[", "Category": "http", "Description": "Query string of a request"},
+    {"Target": "Source", "Kind": "Code", "Match": "Contains", "Pattern": "Request.Query.", "Category": "http", "Description": "Query string of a request"},
+    {"Target": "Source", "Kind": "Code", "Match": "Contains", "Pattern": "Request.Form[", "Category": "http", "Description": "Form of a request"},
+    {"Target": "Source", "Kind": "Code", "Match": "Contains", "Pattern": "Request.Headers[", "Category": "http", "Description": "Headers of a request"},
+    {"Target": "Source", "Kind": "Code", "Match": "Contains", "Pattern": "Request.Cookies[", "Category": "http", "Description": "Cookies of a request"},
+    {"Target": "Source", "Kind": "Code", "Match": "Contains", "Pattern": "Request.Body", "Category": "http", "Description": "Body of a request"}
+  ],
+  "Sinks": [
+    {"Target": "Sink", "Kind": "Code", "Match": "Regex", "Pattern": "\\.FromSql\\s*(<[^>]*>)?\\(\\s*(?![\\s$])", "Category": "sql", "Description": "Entity Framework raw SQL query"},
+    {"Target": "Sink", "Kind": "Code", "Match": "Regex", "Pattern": "\\.ExecuteSqlCommand(Async)?\\s*\\(\\s*(?![\\s$])", "Category": "sql", "Description": "Entity Framework raw SQL statement"}
+  ]
+}

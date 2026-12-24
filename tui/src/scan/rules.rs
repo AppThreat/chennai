@@ -427,7 +427,16 @@ pub const RULES: &[Rule] = &[
                 .files(JAVA)
                 .arguments(&[1], &[]),
             sink("kosi", "deserialization"),
-            sink("dosai", "deserialization").except(&["System.Text.Json"]),
+            sink("dosai", "deserialization")
+                .except(&["System.Text.Json", "Newtonsoft.Json", "XmlSerializer.Deserialize", "DataContractSerializer.ReadObject",
+                    "DataContractJsonSerializer.ReadObject"]),
+            // These make only the types that they are told to. A type from a string, and Json.NET set to take
+            // one from the text, are reported where the code says so.
+            sink("dosai", "deserialization")
+                .calls(&["XmlSerializer.Deserialize", "DataContractSerializer.ReadObject",
+                    "DataContractJsonSerializer.ReadObject", "Newtonsoft.Json.JsonConvert.DeserializeObject",
+                    "Newtonsoft.Json.JsonSerializer.Deserialize"])
+                .need(Need::Unclear("the text does not choose the type that is created, unless the code lets it, which is reported there")),
         ],
         checks: checks!["SafeLoader"],
         settings: &["SafeConstructor", "setObjectInputFilter", "ValidatingObjectInputStream", "denyTypes(", "allowTypes("],
@@ -446,7 +455,9 @@ pub const RULES: &[Rule] = &[
                 .files(JAVA)
                 .arguments(&[1], &[]),
             sink("kosi", "xxe"),
-            sink("dosai", "xxe")],
+            sink("dosai", "xxe").need(Need::Unclear(
+                "the parsers of current .NET read no external entity unless the code allows it, which is reported there",
+            ))],
         checks: checks!["resolve_entities=False", "defusedxml", "DtdProcessing.Prohibit"],
         settings: &["disallow-doctype-decl", "external-general-entities", "ACCESS_EXTERNAL_DTD", "SUPPORT_DTD",
             "IS_SUPPORTING_EXTERNAL_ENTITIES"],
@@ -494,6 +505,30 @@ pub const RULES: &[Rule] = &[
             "startsWith(", "StartsWith(", "HasPrefix("],
         settings: &[],
         remediation: "Redirect only to paths of this site, or to hosts of a fixed list.",
+    },
+    Rule {
+        id: "webview-address",
+        cwe: "CWE-939",
+        severity: Severity::High,
+        reaches: "the address that a WebView loads",
+        origin: Origin::Remote,
+        sinks: &[sink("kosi", "webview-load").need(Need::FreeStart)],
+        checks: checks!["getHost(", ".host", "URLUtil."],
+        settings: &[],
+        remediation: "Load only https addresses of hosts from a fixed list, and compare the host of the parsed \
+                      address, not the end of its text.",
+    },
+    Rule {
+        id: "intent-redirection",
+        cwe: "CWE-926",
+        severity: Severity::High,
+        reaches: "an intent that the app starts",
+        origin: Origin::Remote,
+        sinks: &[sink("kosi", "intent-redirection")],
+        checks: checks!["getPackage(", ".getComponent(", ".component", "resolveActivity("],
+        settings: &[],
+        remediation: "Do not start an intent that another app sent. Build a new one from the values that are \
+                      allowed, or check its component and package first.",
     },
     Rule {
         id: "ldap-injection",

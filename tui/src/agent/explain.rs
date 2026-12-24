@@ -37,6 +37,13 @@ const DANGER: &[(&str, &str)] = &[
     ("CWE-98", "The value chooses which file is run as a part of the program. An uploaded file, a log or a remote address can hold code."),
     ("CWE-643", "Quotes in the value end the text that it was meant to stay in, and the rest is read as part of the XPath expression."),
     ("CWE-347", "A token that is not verified can be written by anyone, with any name and any rights in it."),
+    ("CWE-939", "Another app, or a link on a web page, can choose the page that the app shows in its own WebView, with the settings and the bridges of that view."),
+    ("CWE-926", "Another app on the device can reach a part of the app that it was not meant to, and use it with the rights of the app."),
+    ("CWE-749", "A page that is shown in the view can call into the app, or read what the app can read."),
+    ("CWE-732", "Other apps on the device get more of the files of the app than they need."),
+    ("CWE-319", "Whoever is on the network between the two sides can read what is sent, and change it."),
+    ("CWE-530", "A backup holds the data of the app, and whoever gets the backup can read it."),
+    ("CWE-340", "A value that is made from something others know can be worked out by them."),
     ("CWE-489", "The debugger of a web server runs code that a visitor types, and shows source and settings."),
     ("CWE-1204", "The same start value for two messages shows where they are equal, and with some modes reveals the key stream."),
 ];

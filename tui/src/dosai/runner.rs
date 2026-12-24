@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 pub const DOSAI_DATAFLOWS_FILENAME: &str = "dosai-dataflows.json";
 pub const DOSAI_METHODS_FILENAME: &str = "dosai-methods.json";
 pub const DOSAI_CRYPTO_FILENAME: &str = "dosai-crypto.json";
+/// Sources and sinks beside those of dosai. A call into a framework that was not restored does not bind,
+/// so dosai knows it by its code only.
+const PATTERNS: &str = include_str!("patterns.json");
 
 /// Locate the `dosai` binary. Checks, in order:
 /// 1. `DOSAI_CMD` environment variable
@@ -43,7 +46,7 @@ pub fn dosai_crypto_path(source_dir: &Path) -> PathBuf {
 /// framework), and that must not prevent the data-flow analysis from being used.
 ///
 /// Invokes:
-/// - `dosai dataflows --path <src> --pattern-packs all --o <dataflows.json>` (required)
+/// - `dosai dataflows --path <src> --pattern-packs all --patterns <file> --o <dataflows.json>` (required)
 /// - `dosai methods --path <src> --o <methods.json>` (best-effort)
 /// - `dosai crypto --path <src> --format dosai --o <crypto.json>` (best-effort)
 ///
@@ -61,9 +64,15 @@ pub fn run_dosai(source_dir: &Path, out_dir: &Path) -> Result<Vec<PathBuf>, Stri
 
     let mut outputs = Vec::new();
 
+    // The patterns are written outside of the project, which could have put a link in their place.
+    let work = crate::shared::run::temp_dir("dosai").map_err(|e| e.to_string())?;
+    let patterns = work.path().join("patterns.json");
+    std::fs::write(&patterns, PATTERNS).map_err(|e| format!("{}: {e}", patterns.display()))?;
+
     // 1. Dataflows (required).
     let status = Launch::new(Tool::Dosai, &dosai_bin)
         .reads(source_dir)
+        .reads(work.path())
         .writes(out_dir)
         .unfinished(&df_path)
         .args([
@@ -72,6 +81,8 @@ pub fn run_dosai(source_dir: &Path, out_dir: &Path) -> Result<Vec<PathBuf>, Stri
             &source_dir.to_string_lossy(),
             "--pattern-packs",
             "all",
+            "--patterns",
+            &patterns.to_string_lossy(),
             "--o",
             &df_path.to_string_lossy(),
         ])
@@ -133,6 +144,14 @@ mod tests {
         let result = find_dosai();
         if let Err(msg) = result {
             assert!(msg.contains("dosai"))
+        }
+    }
+
+    #[test]
+    fn the_patterns_are_json_with_sources_and_sinks() {
+        let patterns: serde_json::Value = serde_json::from_str(PATTERNS).unwrap();
+        for key in ["Sources", "Sinks"] {
+            assert!(patterns[key].as_array().unwrap().iter().all(|p| p["Category"].is_string()), "{key}");
         }
     }
 
