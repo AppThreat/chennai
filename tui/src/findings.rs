@@ -495,14 +495,15 @@ impl App {
         }
     }
 
-    /// Start the scan once an analysis is open, and take its result when it is there. The event
-    /// loop calls this for every frame.
-    pub fn poll_findings(&mut self, source_root: Option<&str>, reports_dir: &Path) {
+    /// Start the scan once an analysis is open, and take its result when it is there. Returns
+    /// whether the scan was started or ended.
+    pub fn poll_findings(&mut self, source_root: Option<&str>, reports_dir: &Path) -> bool {
         if self.agent_active {
             // Its answer is to be seen when it is done.
             self.findings.before_agent = false;
         }
-        if self.findings.progress == Progress::Waiting {
+        let waiting = self.findings.progress == Progress::Waiting;
+        if waiting {
             if self.engine.is_some() || self.backend.is_some() {
                 self.start_scan(source_root, reports_dir);
             } else {
@@ -519,10 +520,12 @@ impl App {
                 }
                 Err("the scan stopped unexpectedly".into())
             }
-            _ => return,
+            // A scan that was started just now, or one that had no analysis to start with.
+            _ => return waiting,
         };
         self.findings.result = None;
         self.finish_scan(result);
+        true
     }
 
     /// Why there is no analysis although all tasks of the start are done.
@@ -560,7 +563,10 @@ impl App {
         let reports_dir = reports_dir.to_path_buf();
         let (tx, rx) = mpsc::channel();
         self.findings.result = Some(rx);
+        let waker = self.waker.clone();
         thread::spawn(move || {
+            let _wake = waker.on_drop();
+            let tx = tx;
             let evidence = Evidence::load(root.as_deref().map(Path::new), Some(&reports_dir), &[]);
             let record = RunRecord { evidence: Some(Arc::new(evidence)), ..Default::default() };
             let ctx = AgentCtx::without_model(engine, backend, root, reports_dir, record);

@@ -485,25 +485,6 @@ fn php_parser(path: &std::ffi::OsStr, project: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Prompt the user on stderr for a yes/no answer and return the boolean.
-///
-/// The prompt is printed on stderr, then a single line is read from stdin.
-/// An empty response, `y`, `Y`, `yes`, or `Yes` are all treated as affirmative;
-/// everything else is `false`.
-pub fn prompt_yes_no(prompt: &str) -> bool {
-    eprint!("{} [Y/n] ", prompt);
-    // Flush stderr so the prompt appears before we block on stdin.
-    let _ = std::io::stderr().flush();
-    let mut input = String::new();
-    match std::io::stdin().read_line(&mut input) {
-        Ok(_) => {
-            let trimmed = input.trim().to_lowercase();
-            trimmed.is_empty() || trimmed == "y" || trimmed == "yes"
-        }
-        Err(_) => false,
-    }
-}
-
 // ===========================================================================
 // Tests
 // ===========================================================================

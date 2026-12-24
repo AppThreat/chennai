@@ -12,9 +12,16 @@ rust-version = "1.101"
 description = "Interactive terminal UI for exploring AppThreat atom files"
 license = "MIT"
 
+# The library is what the command line and the desktop interface in ../gui share.
+[lib]
+name = "chennai"
+path = "src/lib.rs"
+
 [[bin]]
 name = "chennai"
 path = "src/main.rs"
+# The library has the same name, and its documentation is the one to keep.
+doc = false
 
 [dependencies]
 ratatui = "0.30"

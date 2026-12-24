@@ -1,6 +1,8 @@
 //! Central TUI state: three focusable panels — Summary, REPL, Output.
 //! Agent state is managed via `agent_enabled` and `agent_active` flags; the agent loop runs on a
 //! background thread and communicates back via an `mpsc` channel.
+//!
+//! [`crate::driver::Driver`] takes what comes back over the channels.
 
 use crate::agent::provider::AgentEvent;
 use crate::bom::BomStore;
@@ -10,8 +12,9 @@ use crate::findings::Findings;
 use crate::model::{Flow, FlowSet, NodeDetail, ResultTable, StarterQuestion, Summary};
 use crate::repl::Repl;
 use crate::shared::backend::{BACKEND_NAMES, Backend};
-use crate::ui::palette::Palette;
+use crate::palette::Palette;
 use crate::views::{self, Shown, View};
+use crate::wake::Waker;
 
 use serde_json::Value;
 
@@ -349,7 +352,7 @@ pub struct App {
     /// Hit-test rect for the starter questions list during render.
     pub starter_questions_area: Option<Rect>,
     /// Set when template starter questions are ready and the agent is enabled, asking
-    /// main.rs to spawn a one-shot LLM call that refines them into context-aware ones.
+    /// the driver to spawn a one-shot LLM call that refines them into context-aware ones.
     pub starter_refine_pending: bool,
     /// True once an LLM refinement has been requested, so it only fires once per session.
     pub starter_refined: bool,
@@ -363,7 +366,7 @@ pub struct App {
     // Background startup tasks (cdxgen, atom, rusi) and initialisation phase.
     pub bg_progress: Arc<Mutex<Vec<BgTaskInfo>>>,
     pub init_phase: InitPhase,
-    /// Atom path to use once deferred init completes (set by main.rs before run_app).
+    /// Atom path to use once deferred init completes (set at the start).
     pub deferred_atom_path: Option<String>,
     /// Engine command path for deferred init.
     pub deferred_engine_cmd: Option<String>,
@@ -385,10 +388,11 @@ pub struct App {
     pub help: Option<usize>,
     /// Whether a key was pressed or the mouse was used.
     pub touched: bool,
+    /// Called by the background threads when they have something for [`crate::driver::Driver::tick`].
+    pub waker: Waker,
 }
 
 impl App {
-    #[allow(dead_code)]
     pub fn new(engine: Option<Arc<Mutex<Engine>>>, atom_path: String, summary: Summary, source_root: Option<String>) -> Self {
         App {
             engine,
@@ -485,6 +489,7 @@ impl App {
             palette: None,
             help: None,
             touched: false,
+            waker: Waker::default(),
         }
     }
 
@@ -607,9 +612,8 @@ impl App {
     /// 5. Recognised structured queries → `query` command.
     /// 6. Everything else → `eval` (arbitrary chen DSL).
     ///
-    /// NOTE: For the agent to start, [`App::start_agent`] must be called after recording the REPL
-    /// entry. The agent thread spawning is done by `main.rs` after the `AgentCtx` is constructed.
-    /// This method records the intent; the caller (the event loop) must check `agent_pending_start`.
+    /// A question for the agent is only recorded here; [`crate::driver::Driver::tick`] starts
+    /// the run.
     pub fn execute(&mut self, text: &str) {
         let t = text.trim().to_string();
         if t.is_empty() {
@@ -748,8 +752,8 @@ impl App {
                             self.agent_slash_effort = None;
                         }
                     }
-                // Signal to main that we want to start the agent.
-                // The actual thread is spawned in the event loop when it sees this flag.
+                // Signal that the agent is to start. The driver spawns the thread when it
+                // sees this flag.
                 self.agent_active = true;
                 self.agent_rx = None;
                 self.agent_transcript.clear();
@@ -1153,7 +1157,11 @@ impl App {
         let (tx, rx) = mpsc::channel();
         self.flow_cancel = Some(cancel.clone());
         self.result_rx = Some(rx);
+        let waker = self.waker.clone();
         thread::spawn(move || {
+            // Also after a request that was given up: it may have held the engine.
+            let _wake = waker.on_drop();
+            let tx = tx;
             let outcome = job(Some(&engine), &cancel);
             if !cancel.load(AtomicOrdering::Relaxed) {
                 let _ = tx.send(outcome);
@@ -1161,16 +1169,17 @@ impl App {
         });
     }
 
-    /// Take the result of the background thread when it is there.
-    pub fn poll_result(&mut self) {
+    /// Take the result of the background thread when it is there. Returns whether it was.
+    pub fn poll_result(&mut self) -> bool {
         let outcome = match self.result_rx.as_ref().map(mpsc::Receiver::try_recv) {
             Some(Ok(outcome)) => outcome,
             Some(Err(mpsc::TryRecvError::Disconnected)) => Outcome::Error("the request was not answered".into()),
-            _ => return,
+            _ => return false,
         };
         self.result_rx = None;
         self.flow_cancel = None;
         self.settle(outcome);
+        true
     }
 
     /// Show an outcome and record it for the request that was pending.
@@ -1960,7 +1969,7 @@ impl App {
 
         self.starter_questions = questions;
 
-        // Ask main.rs to refine these into context-aware questions via a one-shot LLM
+        // Ask the driver to refine these into context-aware questions via a one-shot LLM
         // call (best-effort, time-boxed). Templates above show instantly meanwhile.
         if self.agent_enabled && !self.starter_refined {
             self.starter_refine_pending = true;
@@ -2106,12 +2115,14 @@ impl App {
         }
     }
 
-    /// Drain all available agent events from the channel and update the transcript.
-    pub fn drain_agent_events(&mut self) {
+    /// Drain all available agent events from the channel and update the transcript. Returns
+    /// whether there was any, or the run turned out to have ended.
+    pub fn drain_agent_events(&mut self) -> bool {
         let rx = match self.agent_rx.take() {
             Some(rx) => rx,
-            None => return,
+            None => return false,
         };
+        let mut changed = false;
         loop {
             let event = match rx.try_recv() {
                 Ok(e) => e,
@@ -2119,13 +2130,14 @@ impl App {
                     self.agent_rx = Some(rx);
                     // Sync accumulated thinking to transcript for real-time display.
                     self.sync_thinking_to_transcript();
-                    return;
+                    return changed;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.agent_active = false;
-                    return;
+                    return true;
                 }
             };
+            changed = true;
             self.apply_agent_event(event);
         }
     }

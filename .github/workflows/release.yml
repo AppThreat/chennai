@@ -523,7 +523,7 @@ jobs:
             export "${tool^^}_CMD=$modules/@cdxgen/cdxgen-plugins-bin-windows-amd64/plugins/$tool/$tool-windows-amd64.exe"
           done
           cd tui
-          cargo test --bin chennai -- --ignored --test-threads 2 the_c_sample the_go_sample the_node_sample the_php_sample the_python_sample the_rust_sample atom_lists_the_uses
+          cargo test --lib -- --ignored --test-threads 2 the_c_sample the_go_sample the_node_sample the_php_sample the_python_sample the_rust_sample atom_lists_the_uses
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:

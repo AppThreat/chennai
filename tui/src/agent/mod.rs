@@ -23,16 +23,16 @@ pub mod tools;
 pub mod finding;
 pub mod memory;
 pub mod audit;
-pub(crate) mod budget;
+pub mod budget;
 pub mod coverage;
 pub mod diff;
 pub mod explain;
 pub mod export;
 pub mod group;
 pub mod redact;
-pub(crate) mod markdown;
+pub mod markdown;
 pub mod rate;
-pub(crate) mod record;
+pub mod record;
 pub mod reproduce;
 pub mod review;
 pub mod threat_model;
@@ -41,7 +41,7 @@ pub mod orchestrator;
 pub mod transcript;
 pub mod roles;
 pub(crate) mod seal;
-pub(crate) mod change;
+pub mod change;
 pub(crate) mod scope;
 pub mod patch;
 pub use debug_log::DebugLogger;
@@ -420,6 +420,34 @@ impl ToolEnv<'_> {
 }
 
 impl AgentCtx {
+    /// A run of the model with the settings of `config`: no analysis, prompt or reports folder yet,
+    /// and nothing recorded. What a caller has of those it sets on top.
+    pub fn new(provider: Arc<dyn LlmProvider + Send + Sync>, config: &Config) -> Self {
+        AgentCtx {
+            provider,
+            engine: None,
+            backend: None,
+            source_root: None,
+            reports_dir: None,
+            system_prompt: String::new(),
+            max_tokens: 8192,
+            no_thinking: config.no_thinking,
+            effort: config.effort.clone(),
+            allowed_tools: None,
+            orchestrate: config.orchestrate,
+            cancel: Default::default(),
+            debug_logger: None,
+            findings: Default::default(),
+            token_ledger: Default::default(),
+            process_note: Default::default(),
+            run_profile: Arc::new(Mutex::new(RunProfile::new())),
+            run: Default::default(),
+            max_subagents: config.max_subagents,
+            turn_budget: config.turn_budget,
+            token_budget: config.token_budget,
+        }
+    }
+
     /// The context of a run that asks no model.
     pub fn without_model(
         engine: Option<Arc<Mutex<Engine>>>,

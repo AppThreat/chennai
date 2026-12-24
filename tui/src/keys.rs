@@ -3,7 +3,7 @@
 
 use crate::app::{App, Panel};
 use crate::findings::Pane;
-use crate::ui::palette::Palette;
+use crate::palette::Palette;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::path::Path;
 
