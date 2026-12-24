@@ -9,6 +9,34 @@ from different cases or models cannot be compared. To add one, run `chennai-benc
 | 2026-12-23 | `021638c` | GLM-5.3-Flash, effort low | audit | 3 pairs, 1 repetition | 30.0% | 100.0% (3 of 3) |
 | 2026-12-23 | the commit that adds `chennai scan` | none | scan | all 21, 1 repetition | 100.0% | 90.0% (9 of 10) |
 
+## 2026-12-24: ten maintained projects without a model
+
+`chennai-bench real --labels maintained` with atom 4.0.12, chen 4.0.15 and golem of cdxgen-plugins-bin 4.7.1. AI
+agents compared every finding with the code; `maintained/` has the verdicts and the reasons. "Before" is the number
+of findings with the rules of the previous entry.
+
+| Project | Before | Findings | Real | Intended | Wrong |
+|---|--:|--:|--:|--:|--:|
+| flask-admin | 53 | 5 | 0 | 0 | 5 |
+| healthchecks | 37 | 0 | 0 | 0 | 0 |
+| hiredis | 92 | 20 | 0 | 1 | 19 |
+| kanboard | 5 | 2 | 0 | 1 | 1 |
+| kutt | 14 | 2 | 0 | 2 | 0 |
+| linkding | 10 | 7 | 0 | 1 | 6 |
+| miniflux | 9 | 7 | 0 | 5 | 2 |
+| miniserve | 0 | 0 | 0 | 0 | 0 |
+| spring-petclinic | 2 | 0 | 0 | 0 | 0 |
+| uptime-kuma | 5 | 5 | 0 | 5 | 0 |
+| All | 227 | 48 | 0 | 15 | 33 |
+
+None of the findings is a weakness that should be repaired, so in code like this a finding is a place to look at and
+no more. The rules were changed after looking at these projects, so the second number is too good for code
+that nobody has looked at. The wrong findings that are left are mostly lengths and pointers in C that are checked
+in the line above or in the caller, and names of files that the program makes itself.
+
+The labels of the entry below were measured again with these rules: the same 298 of 559 were found, with
+227 findings without a label.
+
 ## 2026-12-24: twelve real projects without a model
 
 `chennai-bench real` with the labels in `real/`, atom 4.0.12, chen 4.0.15 and the current golem, kosi, rusi

@@ -32,6 +32,8 @@ pub enum Need {
     Document,
     /// The text is an HTTP header that names the target of a redirect.
     LocationHeader,
+    /// The values are not passed to the statement beside a text with numbered placeholders.
+    Statement,
     /// The option that is set is the address of a request.
     Curl,
     /// The analyzer cannot tell the value that is dangerous from one that is not.
@@ -161,6 +163,7 @@ macro_rules! checks {
 const JS: &[&str] = &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte"];
 const JAVA: &[&str] = &["java"];
 const PYTHON: &[&str] = &["py"];
+const NOT_PYTHON: &[&str] = &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "php", "rb", "java", "scala"];
 const PHP: &[&str] = &["php"];
 
 const SQL_NAMES: &[&str] = &["sql", "query", "statement", "operation"];
@@ -252,7 +255,8 @@ pub const RULES: &[Rule] = &[
                     "remove", "put", "add", "get", "contains", "containsKey"])
                 .arguments(&[1], SQL_NAMES),
             sink("rusi", "sql-query"),
-            sink("golem", "data").calls(&["database/sql", "jmoiron/sqlx", "jackc/pgx", "gorm.io/gorm"]),
+            sink("golem", "data").calls(&["database/sql", "jmoiron/sqlx", "jackc/pgx", "gorm.io/gorm"])
+                .need(Need::Statement),
             sink("kosi", "sql-query"),
             sink("dosai", "sql"),
         ],
@@ -455,13 +459,26 @@ pub const RULES: &[Rule] = &[
         reaches: "the target of a redirect",
         origin: Origin::Remote,
         sinks: &[
+            // In Python the values for a route follow its name.
+            sink("atom", "framework-output")
+                .calls(&["redirect", "HttpResponseRedirect", "RedirectResponse"])
+                .files(PYTHON)
+                .arguments(&[1], &["location", "url", "redirect_to"])
+                .need(Need::FreeStart),
             sink("atom", "framework-output")
                 .calls(&["redirect", "redirect_to", "sendRedirect", "HttpResponseRedirect", "RedirectResponse"])
+                .files(NOT_PYTHON)
                 .arguments(&[1, 2], &["location", "url", "redirect_to"])
                 .need(Need::FreeStart),
-            // Without a tag in Python.
+            // Not every such call has a tag.
             sink("atom", ANY_TAG)
                 .calls(&["redirect", "HttpResponseRedirect", "RedirectResponse"])
+                .files(PYTHON)
+                .arguments(&[1], &["location", "url", "redirect_to"])
+                .need(Need::FreeStart),
+            sink("atom", ANY_TAG)
+                .calls(&["redirect", "HttpResponseRedirect", "RedirectResponse"])
+                .files(NOT_PYTHON)
                 .arguments(&[1, 2], &["location", "url", "redirect_to"])
                 .need(Need::FreeStart),
             named(&["sendRedirect"]).files(JAVA).arguments(&[1], &[]).need(Need::FreeStart),

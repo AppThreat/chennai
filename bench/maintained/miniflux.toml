@@ -1,0 +1,51 @@
+repository = "https://github.com/miniflux/v2"
+commit = "95c80627c8223e526bdfac4b00aea5a86f2342d4"
+
+[[reviewed]]
+cwe = "CWE-918"
+file = "internal/http/client/client.go"
+line = 175
+verdict = "by-design"
+reason = "The user sets the address of an integration, and private networks are blocked unless the operator allows them."
+
+[[reviewed]]
+cwe = "CWE-918"
+file = "internal/http/client/client.go"
+line = 193
+verdict = "by-design"
+reason = "The user sets the address of an integration, and private networks are blocked unless the operator allows them."
+
+[[reviewed]]
+cwe = "CWE-601"
+file = "internal/http/response/html.go"
+line = 137
+verdict = "wrong"
+reason = "The address is a fixed path followed by a page name from the settings of the user."
+
+[[reviewed]]
+cwe = "CWE-295"
+file = "internal/reader/fetcher/request_builder.go"
+line = 274
+verdict = "by-design"
+reason = "The user can allow certificates that are not valid for one feed."
+
+[[reviewed]]
+cwe = "CWE-918"
+file = "internal/reader/fetcher/request_builder.go"
+line = 304
+verdict = "by-design"
+reason = "A feed reader fetches the addresses that its users give it."
+
+[[reviewed]]
+cwe = "CWE-918"
+file = "internal/reader/fetcher/request_builder.go"
+line = 339
+verdict = "by-design"
+reason = "A feed reader fetches the addresses that its users give it."
+
+[[reviewed]]
+cwe = "CWE-89"
+file = "internal/storage/entry_query_builder.go"
+line = 372
+verdict = "wrong"
+reason = "The column of the order is compared with a list and quoted, the direction is one of two words, and all other values are bound."

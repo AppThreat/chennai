@@ -452,6 +452,9 @@ fn judge(
     if is_test(&last.file) {
         return no("the call is in a test");
     }
+    if is_example(&last.file) {
+        return no("the call is in an example");
+    }
     if sources.is_generated(&last.file) {
         return no("the call is in a generated file");
     }
@@ -472,7 +475,16 @@ fn judge(
         }
         _ => {}
     }
+    if rule.id == "nosql-injection" && !sources.has_document_database(&last.file) {
+        return no("the package names no document database, so the query is one of another kind");
+    }
+    if rule.id == "ssrf" && runs_in_browser(&last.file) && !path.steps.iter().any(|s| names_a_request(&s.code)) {
+        return no("the code runs in a browser, so the server sends no request");
+    }
     let text = sources.around(path);
+    if let Some(call) = text.leaves_object() {
+        return no(&format!("the value only goes into the whole object, and `{call}` does not name it"));
+    }
     if let Some(reason) = text.unmet(need, ends.argument.as_ref(), &ends.call) {
         return no(&reason);
     }
@@ -494,12 +506,33 @@ fn is_elsewhere(root: Option<&str>, file: &str) -> bool {
     file.starts_with('/') || has_drive || is_dependency(root, file)
 }
 
+/// Whether a script is in a folder that a server hands out.
+fn runs_in_browser(file: &str) -> bool {
+    let is_script = [".js", ".ts", ".jsx", ".tsx", ".mjs", ".vue", ".svelte"].iter().any(|e| file.ends_with(e));
+    // Frameworks run the files of these folders on the server.
+    let on_server = file.split('/').any(|d| matches!(d, "api" | "server"));
+    is_script && !on_server && file.split('/').rev().skip(1).any(|d| matches!(d, "frontend" | "static" | "public"))
+}
+
+/// Whether code takes something from the request that a server got.
+fn names_a_request(code: &str) -> bool {
+    code.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| matches!(w, "req" | "request" | "ctx" | "searchParams"))
+}
+
+/// Whether a file is in a folder of examples beside the code. In Java the folder can be part of a package.
+fn is_example(file: &str) -> bool {
+    let folders = file.rsplit_once('/').map_or("", |(folders, _)| folders).split('/');
+    folders.take_while(|d| !matches!(*d, "src" | "java" | "kotlin")).any(|d| d == "examples")
+}
+
 /// Whether a file holds tests, going by the names that test runners look for.
 fn is_test(file: &str) -> bool {
     let mut parts: Vec<&str> = file.split('/').collect();
     let name = parts.pop().unwrap_or("");
     let stem = name.split('.').next().unwrap_or("");
     parts.iter().any(|d| matches!(*d, "test" | "tests" | "__tests__" | "spec" | "testdata" | "fixtures" | "__fixtures__"))
+        // `test.js` can also hold the settings for tests.
+        || matches!(name, "test.c" | "test.cc" | "test.cpp" | "tests.c" | "tests.cpp" | "tests.py" | "tests.rs")
         || stem.starts_with("test_")
         || stem.ends_with("_test")
         || name.contains(".test.")

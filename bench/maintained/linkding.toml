@@ -1,0 +1,51 @@
+repository = "https://github.com/sissbruecker/linkding"
+commit = "33a9c58f57225a81d820ebd47bae653264fcbc59"
+
+[[reviewed]]
+cwe = "CWE-22"
+file = "bookmarks/services/assets.py"
+line = 156
+verdict = "wrong"
+reason = "The name of the file is made by the program, from the date and a name with only letters, digits, '-', '_' and '.', and is read back from the database."
+
+[[reviewed]]
+cwe = "CWE-22"
+file = "bookmarks/services/assets.py"
+line = 195
+verdict = "wrong"
+reason = "The name of the file is made by the program, from the date and a name with only letters, digits, '-', '_' and '.', and is read back from the database."
+
+[[reviewed]]
+cwe = "CWE-22"
+file = "bookmarks/services/assets.py"
+line = 204
+verdict = "wrong"
+reason = "The name of the file is made by the program, from the date and a name with only letters, digits, '-', '_' and '.', and is read back from the database."
+
+[[reviewed]]
+cwe = "CWE-22"
+file = "bookmarks/services/assets.py"
+line = 242
+verdict = "wrong"
+reason = "The name of the file is made by the program, from the date and a name with only letters, digits, '-', '_' and '.', and is read back from the database."
+
+[[reviewed]]
+cwe = "CWE-22"
+file = "bookmarks/services/assets.py"
+line = 243
+verdict = "wrong"
+reason = "The name of the file is made by the program, from the date and a name with only letters, digits, '-', '_' and '.', and is read back from the database."
+
+[[reviewed]]
+cwe = "CWE-798"
+file = "bookmarks/settings/base.py"
+line = 25
+verdict = "by-design"
+reason = "A default for development. The settings for production replace it with a key from a file or a random one."
+
+[[reviewed]]
+cwe = "CWE-601"
+file = "bookmarks/utils.py"
+line = 155
+verdict = "wrong"
+reason = "Every caller passes the name of a route through reverse()."

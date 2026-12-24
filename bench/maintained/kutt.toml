@@ -1,0 +1,16 @@
+repository = "https://github.com/thedevs-network/kutt"
+commit = "d29825d2eed1db60df30443a092d3dcf3c551901"
+
+[[reviewed]]
+cwe = "CWE-601"
+file = "server/handlers/links.handler.js"
+line = 519
+verdict = "by-design"
+reason = "A URL shortener sends the visitor to the address that was saved for the link."
+
+[[reviewed]]
+cwe = "CWE-601"
+file = "server/handlers/links.handler.js"
+line = 544
+verdict = "by-design"
+reason = "A URL shortener sends the visitor to the address that was saved for the link."

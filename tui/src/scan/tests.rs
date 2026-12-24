@@ -57,6 +57,7 @@ fn code_for(need: Need) -> (&'static str, Option<&'static str>) {
         Need::Document => ("call({ $where: 'a' + value })", Some("call(x => x == value)")),
         Need::LocationHeader => ("call('Location: ' + value)", Some("call('Location: /a.php?b=' + value)")),
         Need::Curl => ("call(c, CURLOPT_URL, value)", Some("call(c, CURLOPT_TIMEOUT, value)")),
+        Need::Statement => ("call(value)", Some("call(q, args...); q = '$%d'")),
         Need::FreeStart => ("call(value)", Some("call('https://example.com/a/' + value)")),
     }
 }
@@ -814,4 +815,178 @@ fn a_bom_and_a_missing_directory_are_refused() {
     };
     assert!(run(bom).contains("is a BOM"));
     assert!(run(dir.path().join("nothing")).contains("nothing"));
+}
+
+/// The answer to a path of Python through these steps, whose last one is the call.
+fn python(text: &str, steps: &[(u32, &str)], sink: &str, call: &str, argument: i64) -> Scan {
+    let steps: Vec<_> = steps.iter().map(|(line, code)| step("a.py", *line, code)).collect();
+    let ends = ends("framework-input", sink, call, Some((argument, None)));
+    let path = FlowPath { id: None, steps };
+    judge_file("a.py", "atom", text, vec![Candidate { path, input: Input::Remote, ends, builds_text: false }])
+}
+
+#[test]
+fn an_address_of_the_program_itself_is_no_open_redirect() {
+    let redirect = |lines: &str, steps: &[(u32, &str)], at| python(lines, steps, "framework-output", "redirect", at);
+    let says = |scan: Scan, why: &str| {
+        assert!(scan.findings.is_empty(), "{why}");
+        assert!(scan.left_out[0].contains(why), "{:?}", scan.left_out);
+    };
+    let text = "code = request.args\nreturn redirect(code)\n";
+    assert_eq!(redirect(text, &[(1, "request.args"), (1, "code"), (2, "redirect(code)")], 1).findings.len(), 1);
+
+    let text = "code = request.args\nreturn redirect('shop-item', code)\n";
+    says(redirect(text, &[(1, "request.args"), (1, "code"), (2, "redirect('shop-item', code)")], 2), "another argument");
+
+    let text = "code = request.args\nurl = reverse('item', args=[code])\nreturn redirect(url)\n";
+    let steps = [(1, "request.args"), (1, "code"), (2, "reverse('item', args=[code])"), (2, "url"), (3, "redirect(url)")];
+    says(redirect(text, &steps, 1), "name of a route");
+
+    let text = "q = request.args\nurl = reverse('items')\nurl += q\nreturn redirect(url)\n";
+    says(redirect(text, &[(1, "request.args"), (1, "q"), (3, "url"), (4, "redirect(url)")], 1), "name of a route");
+
+    // `//host/` stays when a slash is cut off, and that is done before any route is matched.
+    let text = "return redirect(request.path[:-1])\n";
+    assert_eq!(redirect(text, &[(1, "request.path"), (1, "redirect(request.path[:-1])")], 1).findings.len(), 1);
+    let text = "base = request.path\nreturn redirect(base)\n";
+    says(redirect(text, &[(1, "request.path"), (1, "base"), (2, "redirect(base)")], 1), "path of the request");
+
+    let text = "q = request.args\nurl = reverse('items')\nurl += '?a'\nurl = q\nreturn redirect(url)\n";
+    let steps = [(1, "request.args"), (1, "q"), (4, "url"), (5, "redirect(url)")];
+    assert_eq!(redirect(text, &steps, 1).findings.len(), 1, "the name gets another value later");
+
+    let text = "q = request.args\nurl = base + '?' + q\nreturn redirect(url)\n";
+    says(redirect(text, &[(1, "request.args"), (1, "q"), (2, "base + '?' + q"), (3, "redirect(url)")], 1), "fixed text");
+    let text = "base = request.args\nurl = base + '?' + q\nreturn redirect(url)\n";
+    let steps = [(1, "request.args"), (1, "base"), (2, "base + '?' + q"), (3, "redirect(url)")];
+    assert_eq!(redirect(text, &steps, 1).findings.len(), 1, "the value comes before the query");
+
+    // A list has a method with the name of the function of Django.
+    let text = "names = request.args\nnames.reverse()\nreturn redirect(names)\n";
+    let steps = [(1, "request.args"), (1, "names"), (2, "names.reverse()"), (3, "redirect(names)")];
+    assert_eq!(redirect(text, &steps, 1).findings.len(), 1);
+
+    let text = "url = request.args\nif _allow_redirect(url):\n    return redirect(url)\n";
+    says(redirect(text, &[(1, "request.args"), (1, "url"), (3, "redirect(url)")], 1), "_allow_redirect");
+}
+
+#[test]
+fn a_value_that_only_goes_into_the_whole_object_does_not_come_out_of_a_method() {
+    let run = |call: &str, middle: &str| {
+        let text = format!("form = request.args\nself.check(form)\nreturn redirect({call})\n");
+        let last = format!("redirect({call})");
+        let steps = [(1, "request.args"), (1, "form"), (2, "self"), (3, middle), (3, call), (3, last.as_str())];
+        python(&text, &steps, "framework-output", "redirect", 1).findings.len()
+    };
+    assert_eq!(run("self.get_url('.index')", "self"), 0);
+    assert_eq!(run("self.get_url(form)", "self"), 1);
+    assert_eq!(run("self.get_url('.index')", "self.target"), 1);
+    assert_eq!(run("self.target.strip('/')", "self"), 1, "a field is read");
+    assert_eq!(run("self.get_target()", "self"), 1, "the method can return a field");
+}
+
+#[test]
+fn a_query_object_needs_a_document_database() {
+    let run = |file: &str, manifest: Option<&str>| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("server")).unwrap();
+        let call = "users.find({ id: req.query.id })";
+        std::fs::write(dir.path().join(file), format!("{call}\n")).unwrap();
+        if let Some(text) = manifest {
+            std::fs::write(dir.path().join("package.json"), text).unwrap();
+        }
+        let steps = vec![step(file, 1, "req.query.id"), step(file, 1, call)];
+        let ends = ends("framework-input", super::own::ANY_TAG, "find", Some((1, None)));
+        let candidate = Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: false };
+        let scan = apply(vec![candidate], &analyzer("atom"), dir.path().to_str(), &RuleSet::built_in(), None);
+        assert_eq!(scan.findings.len() + scan.left_out.len(), 1, "{:?}", scan.left_out);
+        scan.findings.len()
+    };
+    assert_eq!(run("server/a.js", None), 1);
+    assert_eq!(run("server/a.js", Some(r#"{"dependencies": {"mongoose": "9"}}"#)), 1);
+    assert_eq!(run("server/a.js", Some(r#"{"dependencies": {"knex": "3"}}"#)), 0);
+    assert_eq!(run("server/a.js", Some(r#"{"workspaces": ["server", "db"]}"#)), 1);
+}
+
+#[test]
+fn folders_of_examples_are_named_and_not_reported() {
+    for (file, example) in [
+        ("examples/auth/main.py", true),
+        ("docs/examples/a.js", true),
+        ("examples.py", false),
+        ("src/main/java/org/acme/examples/Shop.java", false),
+        ("src/example/a.py", false),
+    ] {
+        assert_eq!(super::is_example(file), example, "{file}");
+    }
+    assert!(super::is_test("test.c") && super::is_test("app/tests.py") && !super::is_test("latest.c"));
+    assert!(super::runs_in_browser("app/static/js/a.js") && !super::runs_in_browser("app/static.js"));
+    assert!(super::runs_in_browser("frontend/a.ts") && !super::runs_in_browser("frontend/pages/api/a.ts"));
+    assert!(super::names_a_request("req.query.url") && !super::names_a_request("requests"));
+    assert!(!super::runs_in_browser("public/upload.php"));
+}
+
+#[test]
+fn a_condition_and_a_check_are_found_in_the_same_function() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| std::fs::write(dir.path().join(file), text).unwrap();
+    write("a.js", "if (outer) {\n  function f() {\n    agent = off;\n    if (o.insecure) {\n      x = {\n        a: off,\n      };\n    }\n  }\n}\n");
+    write("b.py", "if __name__ == '__main__':\n    get(url, verify=False)\n");
+    let mut sources = Sources::new(dir.path().to_str());
+    assert_eq!(sources.condition("a.js", 6).as_deref(), Some("(o.insecure)"));
+    assert_eq!(sources.condition("a.js", 3), None, "the condition is outside of the function");
+    assert_eq!(sources.condition("b.py", 2), None, "nobody chooses this");
+}
+
+#[test]
+fn a_check_for_null_counts_where_it_keeps_null_from_the_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |body: &str| {
+        let text = format!("int before(char *p) {{\n    if (p == NULL) return 1;\n    return 0;\n}}\n{body}\n");
+        std::fs::write(dir.path().join("a.c"), &text).unwrap();
+        let line = text.lines().position(|l| l.contains("USE")).unwrap() as u32 + 1;
+        Sources::new(dir.path().to_str()).is_checked("a.c", Some(line), "p: may be NULL")
+    };
+    for checked in [
+        "int f(T *p) {\n    if (p == NULL) return 1;\n    USE(p->a);\n}",
+        "int f(T *p) {\n    if (!p) {\n        log();\n        goto out;\n    }\n    USE(p->a);\n}",
+        "int f(T *p) {\n    if (p) {\n        USE(p->a);\n    }\n}",
+        "int f(T *p) {\n    while ((p = next(p)) != NULL) {\n        USE(p->a);\n    }\n}",
+        "int f(T *p) {\n    assert(p != NULL);\n    USE(p->a);\n}",
+        "int f(T *p) {\n    return p && USE(p->a);\n}",
+        "int f(T *p, T *q) {\n    q = grow();\n    if (!q) return 1;\n    p = q;\n    USE(p->a);\n}",
+    ] {
+        assert!(check(checked), "{checked}");
+    }
+    for unchecked in [
+        "int f(T *p) {\n    USE(p->a);\n}",
+        "int f(T *p) {\n    if (!p->ready) return 1;\n    USE(p->a);\n}",
+        "int f(T *p) {\n    if (s->p == NULL) return 1;\n    USE(p->a);\n}",
+        "int f(T *p) {\n    if (p) {\n        p->a = 1;\n    }\n    USE(p->b);\n}",
+        "int f(T *p) {\n    if (!p)\n        log();\n    USE(p->b);\n}",
+        "int f(T *p) {\n    if (!p) return 1;\n    p = next(p);\n    USE(p->b);\n}",
+        "int f(T *p) {\n    if (p == NULL)\n        p = malloc(9);\n    USE(p->a);\n}",
+        "int f(T *p) {\n    free(p);\n    USE(p->b);\n}",
+        "class A {\n    int f(T *p) {\n        if (!p) return 1;\n    }\n    int g(T *p) {\n        USE(p->b);\n    }\n};",
+        "} while (USE(p->b));",
+    ] {
+        assert!(!check(unchecked), "{unchecked}");
+    }
+    assert!(!Sources::new(dir.path().to_str()).is_checked("missing.c", Some(3), "p: may be NULL"));
+}
+
+#[test]
+fn a_statement_with_numbered_placeholders_can_still_hold_input() {
+    let run = |text: &str| {
+        let line = text.lines().count() as u32;
+        let last = text.lines().last().unwrap().trim();
+        let steps = vec![step("a.go", 1, "net/http.(*Request)"), step("a.go", line, last)];
+        let ends = ends("untrusted-input", "data", "database/sql.DB.Query", None);
+        let candidate = Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: true };
+        judge_file("a.go", "golem", text, vec![candidate])
+    };
+    let safe = run("func f(r *http.Request) {\n\tq := fmt.Sprintf(\"a = $%d\", n)\n\trows, err := db.Query(q, args...)");
+    assert!(safe.findings.is_empty() && safe.left_out[0].contains("numbers"), "{:?}", safe.left_out);
+    let text = "func f(r *http.Request) {\n\tq := fmt.Sprintf(\"a = $%d ORDER BY %s\", n, r.FormValue(\"by\"))\n\trows, err := db.Query(q, args...)";
+    assert_eq!(run(text).findings.len(), 1);
 }

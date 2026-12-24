@@ -255,12 +255,16 @@ impl<'a> Collector<'a> {
         let is_own = analyzer.name == OWN;
         let reason = if is_test(&file) {
             Some("the place is in a test")
+        } else if super::is_example(&file) {
+            Some("the place is in an example")
         } else if self.sources.is_generated(&file) {
             Some("the place is in a generated file")
         } else if !is_binary && super::is_elsewhere(self.root, &file) {
             Some("the place is in a dependency")
         } else if let Some(reason) = crypto.then(|| self.harmless(&fact, &file)).flatten() {
             Some(reason)
+        } else if fact.unsure && fact.cwe.as_deref() == Some("CWE-476") && self.sources.is_checked(&file, fact.line, &fact.title) {
+            Some("the code compares the pointer with NULL before that")
         } else if !is_own && matches!(severity(&fact.severity), Severity::Low | Severity::Info) {
             Some("its severity is low")
         } else {
@@ -270,6 +274,12 @@ impl<'a> Collector<'a> {
             self.left_out.entry((fact.rule, reason)).or_default().insert(place(fact.line));
             return;
         }
+        let choice = fact.line.filter(|_| fact.cwe.as_deref() == Some("CWE-295"));
+        let choice = choice.and_then(|line| self.sources.condition(&file, line));
+        let (severity, title) = match &choice {
+            Some(condition) => (Severity::Medium, format!("{}, under a condition: {condition}", fact.title.trim_end_matches('.'))),
+            None => (severity(&fact.severity), fact.title.clone()),
+        };
         let at = Location { file: file.clone(), line: fact.line, tag: None };
         let mut proof = Proof::without_witness(
             ProofKind::Evidence,
@@ -282,10 +292,10 @@ impl<'a> Collector<'a> {
         let mut finding = Finding {
             id: String::new(),
             fingerprint: String::new(),
-            title: clip(&visible(&fact.title), 200),
-            severity: severity(&fact.severity),
+            title: clip(&visible(&title), 200),
+            severity,
             cwe: fact.cwe.filter(|c| c.starts_with("CWE-")),
-            confidence: if fact.unsure { Confidence::Low } else { Confidence::Plausible },
+            confidence: if fact.unsure || choice.is_some() { Confidence::Low } else { Confidence::Plausible },
             asserted: false,
             source: at.clone(),
             sink: at,
