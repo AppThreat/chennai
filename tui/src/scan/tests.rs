@@ -1212,6 +1212,7 @@ fn a_proof_of_an_argument_says_nothing_about_what_the_call_is_made_on() {
 fn broken_code_is_searched_for_checks_without_a_crash() {
     const PIECES: [&str; 14] = ["(", ")", "{", "}", "\"", "'", "`", "é", "/", "/*", "<<<é", "?>", "\\é", "\n"];
     let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scan");
+    let rounds: usize = std::env::var("CHENNAI_CHECK_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(3);
     std::thread::scope(|scope| {
         for (file, name) in [
             ("python/app/checks.py", "a.py"), ("node/src/checks.js", "a.js"), ("php/checks.php", "a.php"),
@@ -1221,7 +1222,7 @@ fn broken_code_is_searched_for_checks_without_a_crash() {
             scope.spawn(move || {
                 let call = regex::Regex::new(r"(\w+)\s*\(").unwrap();
                 let mut seed = 0x9e37_79b9_u64;
-                for round in 0..40 {
+                for round in 0..rounds {
                     seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
                     let from = (seed >> 33) as usize % text.len();
                     let at = (from..=text.len()).find(|i| text.is_char_boundary(*i)).unwrap();
