@@ -1,0 +1,99 @@
+tui/src/scan/doctor.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 15,154,180-189
+tui/src/agent/submit.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 365,649
+tui/src/agent/shell.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 11-12,92-93,119,194-196,219-222,254
+  s_99149a04ea4a5d::t_93010bda7ecfff 70-71
+tui/src/scan/own.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 363
+tui/src/engine.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 7,10,26-27,64-75,79,85-86,88,115,123-126,130
+tui/src/golem/runner.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 2,48,53-56
+  s_99149a04ea4a5d::t_fbaf5feabca491 57-58
+tui/src/bom/generator.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 3,257-258,296-299
+tui/src/agent/memory.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 185-186
+  s_99149a04ea4a5d::t_5c3b31fedd3219 13
+tui/src/agent/patch/workspace.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 12-13,235-236
+  s_99149a04ea4a5d::t_03824bface8bb4 299
+tui/src/rusi/runner.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 2,34,38,94-100,133-134
+  s_99149a04ea4a5d::t_b6c4f9c4be31e8 135
+tui/src/scan/run.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 495
+tui/Cargo.toml
+  s_99149a04ea4a5d::t_eec54c0bf17cf3 36-39
+tui/src/agent/patch/tests.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 343
+  s_99149a04ea4a5d::t_6509a070a757bf 161
+tui/src/shared/mod.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 5
+tui/src/shared/run.rs
+  s_99149a04ea4a5d::t_c1c1b6998f1831 1040
+  s_99149a04ea4a5d::t_0ddca18f9c18b7 629-631,681
+  s_99149a04ea4a5d::t_cdc185c71a50f9 166
+  s_99149a04ea4a5d::t_6fd8cb14cc34b9 1-165,167-231,237-396,399-410,412-476,478,484-507,513,518-520,522-523,525-541,543-557,560-574,576-610,613-619,622-623,628,634-680,682-730,732-882,885,887-1010,1014,1017-1039,1041-1163,1166-1167,1172,1175-1185,1189,1195,1199,1203-1205,1212,1217,1221-1239
+  s_99149a04ea4a5d::t_9c63071b275ea7 232-236,397-398,411,477,479-483,508-512,514-517,521,524,542,558-559,575,611-612,620-621,624-627,632-633,731,883-884,886,1011-1013,1015-1016,1164-1165,1168-1171,1173-1174,1186-1188,1190-1194,1196-1198,1200-1202,1206-1211,1213-1216,1218-1220
+tui/src/agent/reproduce.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 14,27,64-65,114,156,163,178,253-259,266-267,283,451
+  s_99149a04ea4a5d::t_89b87f622a945c 761,806
+tui/src/bom/uses.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 11-12,118,122-123,127
+tui/src/dosai/runner.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 2,65-69,96,99,106-110
+  s_99149a04ea4a5d::t_83d453a3498ebc 111
+tui/src/kosi/runner.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 2,4,18,20,28,45-48,79,81,84
+tui/src/agent/patch/mod.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 9-10,21,123,516-517,522,526,545
+tui/src/bom/atom_gen.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 20,25,170,225,232-236,238,248,260,271,300,307,371,390,677,681
+tui/src/findings/tests.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 352
+tui/src/blint/runner.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 2,56-59,83-86
+tui/src/evidence/produce.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 4,6,27,33,35-37,60
+tui/src/agent/patch/vet.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 18-19,344
+  s_99149a04ea4a5d::t_e281e8a9fe19eb 352
+tui/src/scan/facts.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 585,588-591,655,658-663
+  s_99149a04ea4a5d::t_080cfdd9de26e5 18
+tui/tests/cleanup.rs
+  s_99149a04ea4a5d::t_6d73ce7ed7593a 1-3,5-115,117,120-128,130-142,144
+  s_99149a04ea4a5d::t_cd2633d3045d5e 4,116,118-119,129,143
+tui/src/mcp/project.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 173
+  s_99149a04ea4a5d::t_eec54c0bf17cf3 36
+tui/src/scan/parts.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 18,122-123
+tui/src/main.rs
+  s_99149a04ea4a5d::t_93010bda7ecfff 2774,2828,2886,2914,2936,2972,2995-2996,3002,3053
+  s_99149a04ea4a5d::t_5c3b31fedd3219 668,671,673,709,1556-1572,1648,1683,1728,1756,1781,2589,2690,2900,2941,3015,3047,3143
+  s_99149a04ea4a5d::t_70ba5ed7387a40 741-742,2037-2038,2420-2421,2661,3173
+tui/src/agent/seal.rs
+  s_99149a04ea4a5d::t_70ba5ed7387a40 118
+tui/Cargo.lock
+  s_99149a04ea4a5d::t_47cc3495d018da 316
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "72489060607f152e38121339b4abae04bb175ba2",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
