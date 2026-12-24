@@ -18,4 +18,4 @@ Read [../../reference/safety.md](../../reference/safety.md) first and follow its
 
 The person turns it on with `--sandbox auto` or `--sandbox require`. `chennai doctor` says which safer-exec it found, what the machine can enforce and what runs without it. It needs safer-exec newer than 1.4.4, named by `SAFER_EXEC_CMD` when it is not on PATH. Windows has no sandbox yet.
 
-A report that says it is incomplete because the sandbox refused a tool may be missing findings. Say that, with the tool and the refusal from the report's coverage. Then offer the choices: keep the result as incomplete, or, if the person asks for it, scan without the sandbox. Before any new scan, `chennai session clear` removes the kept analysis, because it would be used again and the new report would not say that it is incomplete.
+A report that says it is incomplete because the sandbox refused a tool may be missing findings. Say that, with the tool and the refusal from the report's coverage. Then offer the choices: keep the result as incomplete, or, if the person asks for it, scan without the sandbox. The next scan analyzes the project again.

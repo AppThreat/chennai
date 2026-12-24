@@ -147,6 +147,24 @@ const PNPM_START: Harmless = harmless("process-exec", At::Ending("/pnpm"), "no p
 /// `TMPDIR` does not move, and find it again when they cannot.
 const XCRUN_CACHE: Harmless = harmless("file-", At::Holding("/T/xcrun_db"), "the compiler is found again");
 
+/// The developer tools of macOS ask these services about windows, disks and files, not about the build.
+const XCODE: [Harmless; 4] = {
+    const WHY: &str = "the compiler and the linker do not need it";
+    [
+        harmless("mach-lookup", At::Path("com.apple.CoreServices.coreservicesd"), WHY),
+        harmless("mach-lookup", At::Path("com.apple.DiskArbitration.diskarbitrationd"), WHY),
+        harmless("mach-lookup", At::Path("com.apple.distributed_notifications@Uv3"), WHY),
+        harmless("mach-lookup", At::Path("com.apple.metadata.mds"), WHY),
+    ]
+};
+/// Cargo looks whether it could add packages, and reads those that are there.
+const CARGO_REGISTRY: Harmless =
+    harmless("file-write", At::Ending("/.cargo/registry"), "there is no network to fetch packages from");
+
+/// Cargo notes there when it last used a package.
+const CARGO_JOURNAL: Harmless =
+    harmless("file-write", At::Ending("/.cargo/.global-cache-journal"), "it only serves the cleaning of the cache");
+
 /// blint's libraries open a listening socket when they are loaded.
 const LISTENING: Harmless = harmless("network-bind", At::Path("*"), "there is no network to reach it from");
 
@@ -230,6 +248,17 @@ pub const ALL: &[Profile] = &[
         needs: &[Needs::Rust],
         check: true,
         harmless: COMMON,
+        ..NONE
+    },
+    Profile {
+        name: "rusi --allow-build",
+        tool: Some(Tool::RusiBuild),
+        helpers: &["cargo", "rustc", "rustup"],
+        needs: &[Needs::Rust],
+        // The compiler starts a linker, and build scripts are programs that it has just made.
+        starts: Starts::Readable,
+        check: true,
+        harmless: &[TERMINAL, TEXT_ENCODING, XCRUN_CACHE, XCODE[0], XCODE[1], XCODE[2], XCODE[3], CARGO_REGISTRY, CARGO_JOURNAL],
         ..NONE
     },
     Profile {

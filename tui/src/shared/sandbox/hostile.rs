@@ -30,6 +30,7 @@ const TOOLS: &[(Tool, &str, Option<&str>)] = &[
     (Tool::CdxAudit, "cdx-audit", Some("CDX_AUDIT_CMD")),
     (Tool::Golem, "golem", Some("GOLEM_CMD")),
     (Tool::Rusi, "rusi", Some("RUSI_CMD")),
+    (Tool::RusiBuild, "rusi-build", Some("RUSI_CMD")),
     (Tool::Kosi, "kosi", Some("KOSI_CMD")),
     (Tool::Dosai, "dosai", Some("DOSAI_CMD")),
     (Tool::Blint, "blint", Some("BLINT_CMD")),
@@ -68,6 +69,9 @@ fn start(tool: Tool, root: &Path) {
         }
         Tool::Rusi | Tool::Rustup => {
             let _ = crate::rusi::runner::run_rusi(&project, &reports);
+        }
+        Tool::RusiBuild => {
+            let _ = crate::rusi::runner::run_memory_safety(&project, &reports, true);
         }
         Tool::Kosi => {
             let _ = crate::kosi::runner::run_kosi(&project, &reports);

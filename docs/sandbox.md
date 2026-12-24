@@ -28,6 +28,7 @@ folders below your home are granted one by one.
 | cdx-audit | the BOMs that were gathered | the reports folder | listed | empty | yes |
 | golem | the project, the Go installation and module cache | the reports folder, a Go build cache of chennai's | readable | empty | yes |
 | rusi | the project, the rustup toolchains, Cargo's programs, registry, git checkouts and settings without credentials | the reports folder, `Cargo.lock`, Cargo's lock files | listed | empty | yes |
+| rusi with `--allow-build` | the same as rusi | the same as rusi, and `target` | readable | empty | yes |
 | kosi | the project, the JDK, Maven and Gradle libraries | the reports folder, Maven's lock folder | listed | empty | yes |
 | dosai | the project, .NET, NuGet packages | the reports folder | listed | empty | yes |
 | blint | the binary | the output folder | listed | empty | yes |
@@ -90,7 +91,8 @@ The sandbox narrows what a tool can do. It does not make a hostile project safe.
 - golem's build cache in chennai's cache folder is shared between projects.
 - What a tool reports is still the tool's word. A tool that was taken over can write a wrong result into its
   own output.
-- `--allow-build` does not work in the sandbox, because rusi may not start the programs of a build.
+- With `--allow-build` the build scripts of a Rust project may write into its `target` folder and nowhere else in it.
+  One that writes or generates code elsewhere, or that fetches something, makes the report incomplete.
 
 ## Cost
 

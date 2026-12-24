@@ -8,7 +8,7 @@ use std::ffi::OsString;
 #[test]
 fn every_tool_has_one_profile() {
     use Tool::*;
-    let tools = [Engine, Atom, Cdxgen, CdxAudit, Golem, Rusi, Kosi, Dosai, Blint, Git, Ripgrep, Cargo, Rustup, Npm, Container, Parser, Tests];
+    let tools = [Engine, Atom, Cdxgen, CdxAudit, Golem, Rusi, RusiBuild, Kosi, Dosai, Blint, Git, Ripgrep, Cargo, Rustup, Npm, Container, Parser, Tests];
     for tool in tools {
         assert_eq!(ALL.iter().filter(|p| p.tool == Some(tool)).count(), 1, "{tool:?}");
     }

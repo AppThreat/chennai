@@ -515,10 +515,8 @@ Coverage names the tool and what was refused:
 The sandbox refused atom something, so what atom reports may be incomplete: reading /tmp/outside.py. `--sandbox off` runs it without.
 ```
 
-Do not read such a report as a result. The exit status of `scan` does not change for it. The analysis of
-that run is kept and used again, and a later report from it no longer says that it is incomplete, so remove
-it with `chennai session clear` before you scan again, with or without the sandbox. `--allow-build` does not
-work in the sandbox, because the build may not start its programs. [docs/sandbox.md](docs/sandbox.md) lists
+Do not read such a report as a result. The exit status of `scan` does not change for it. The next scan
+analyzes the project again. [docs/sandbox.md](docs/sandbox.md) lists
 what each tool may do, the differences between platforms and the limits.
 
 ### Findings and their proofs

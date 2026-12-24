@@ -605,7 +605,7 @@ enum SessionCommand {
     Clear {
         #[command(flatten)]
         options: RemovalOptions,
-        /// Remove the copies of the engine's Java jars and the leftovers of all runs instead.
+        /// Remove the caches that all projects share and the leftovers of all runs instead.
         #[arg(long, conflicts_with = "path")]
         all_projects: bool,
     },

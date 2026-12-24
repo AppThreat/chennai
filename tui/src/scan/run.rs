@@ -418,6 +418,13 @@ fn open_part(
         }
     };
     let code = code.map(|code| format!("{code} {}", part.title()));
+    // What was made while the sandbox refused something is not kept for the next scan, which would not
+    // say that it is incomplete.
+    let remember = || {
+        if crate::shared::sandbox::refusals().is_empty() {
+            files::remember(code.as_deref(), reports_dir, &results());
+        }
+    };
     if !files::is_current(code.as_deref(), reports_dir, &results()) {
         // What an earlier run left must not pass for the result of this one.
         let old = part.analyzer.map_or(own.clone(), |a| reports_dir.join(a.report));
@@ -436,11 +443,11 @@ fn open_part(
             }
             None => bom::generate_atom(source, &own, part.language).map(drop)?,
         }
-        files::remember(code.as_deref(), reports_dir, &results());
+        remember();
     }
     if part.analyzer.is_some_and(|a| a.name == "rusi") {
         notes.extend(unsafe_rust(part, &directory, prepared.allow_build));
-        files::remember(code.as_deref(), reports_dir, &results());
+        remember();
     }
     match part.analyzer {
         Some(analyzer) => {

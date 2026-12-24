@@ -1,6 +1,5 @@
 use crate::shared::programs;
 use crate::shared::run::{Launch, Tool};
-use crate::shared::sandbox;
 use std::path::{Path, PathBuf};
 
 pub const RUSI_REPORT_FILENAME: &str = "rusi-report.json";
@@ -58,29 +57,31 @@ fn names_a_credential_program(project: &Path) -> bool {
     })
 }
 
-/// A lock file that was made so that a sandbox can grant it, which is removed again when Cargo
-/// wrote nothing into it.
+/// The lock file that Cargo writes for a crate that has none, which is not left in the project.
 struct LockFile(Option<PathBuf>);
 
 impl Drop for LockFile {
     fn drop(&mut self) {
         if let Some(lock) = &self.0
-            && lock.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0)
+            && lock.symlink_metadata().is_ok_and(|m| m.is_file())
         {
             let _ = std::fs::remove_file(lock);
         }
     }
 }
 
-/// Cargo writes the lock file of a crate that has none. safer-exec can only grant a file that is
-/// there, so it is made first. A link is not followed.
+/// Let Cargo write the lock file of a crate. safer-exec can only grant a file that is there, so it is
+/// made first. A link is not followed.
 fn writes_lock_file(command: &mut Launch, project: &Path) -> LockFile {
     let lock = project.join("Cargo.lock");
-    if sandbox::mode() == sandbox::Mode::Off || lock.is_symlink() {
+    if lock.is_symlink() {
         return LockFile(None);
     }
     let made = std::fs::File::create_new(&lock).is_ok();
     command.writes(&lock);
+    if made {
+        command.unfinished(&lock);
+    }
     LockFile(made.then_some(lock))
 }
 
@@ -111,6 +112,26 @@ pub fn forget_memory_safety(dir: &Path) {
     }
 }
 
+/// The `target` folder of a crate, into which rusi lets the compiler write. One that was not there before
+/// is removed again.
+struct BuildFolder(Option<PathBuf>);
+
+impl BuildFolder {
+    fn of(project: &Path) -> BuildFolder {
+        let target = project.join("target");
+        // It has to be there to be opened to a program in a sandbox.
+        BuildFolder(std::fs::create_dir(&target).is_ok().then_some(target))
+    }
+}
+
+impl Drop for BuildFolder {
+    fn drop(&mut self) {
+        if let Some(target) = &self.0 {
+            let _ = std::fs::remove_dir_all(target);
+        }
+    }
+}
+
 /// Look at the unsafe code of a crate. With `build` the compiler does it, which runs the build scripts and
 /// macros of the project and of its dependencies.
 pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Result<(), String> {
@@ -118,14 +139,13 @@ pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Resu
     if out.symlink_metadata().is_ok() {
         std::fs::remove_file(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     }
-    let mut command = Launch::new(Tool::Rusi, &find_rusi()?);
+    let mut command = Launch::new(if build { Tool::RusiBuild } else { Tool::Rusi }, &find_rusi()?);
     command.reads(source_dir).writes(out_dir);
     command.unfinished(&out);
+    let _target = build.then(|| BuildFolder::of(source_dir));
     if build {
-        // The compiler writes its build into the project.
-        command.writes(source_dir);
-    }
-    if !build {
+        command.writes(source_dir.join("target"));
+    } else {
         without_project_programs(&mut command, source_dir);
     }
     let _lock = writes_lock_file(&mut command, source_dir);

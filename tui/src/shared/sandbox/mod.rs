@@ -259,6 +259,10 @@ const SHOWN: usize = 5;
 
 /// What was refused, one sentence for each tool, for the coverage of a report.
 pub fn sentences(refusals: &[Refusal]) -> Vec<String> {
+    let without = match state(|s| s.user < s.mode) {
+        true => "The project's settings ask for the sandbox.",
+        false => "`--sandbox off` runs it without.",
+    };
     let mut by_tool: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for refusal in refusals {
         by_tool.entry(refusal.tool).or_default().push(&refusal.what);
@@ -271,7 +275,7 @@ pub fn sentences(refusals: &[Refusal]) -> Vec<String> {
             let shown = refused[..refused.len().min(SHOWN)].join("; ");
             format!(
                 "The sandbox refused {tool} something, so what {tool} reports may be incomplete: {shown}{more}. \
-                 `--sandbox off` runs it without."
+                 {without}"
             )
         })
         .collect()

@@ -66,7 +66,9 @@ pub fn stopping() -> bool {
 
 /// Name the project that this run is about, for the record of its temp folder.
 pub fn about(project: &Path) {
-    let project = std::path::absolute(project).unwrap_or_else(|_| project.to_path_buf());
+    // Without links, as the session command names a project.
+    let real = || crate::shared::programs::RealPath::real_path(project).or_else(|_| std::path::absolute(project));
+    let project = real().unwrap_or_else(|_| project.to_path_buf());
     sandbox::about(&project);
     let changed = held(&PROJECT).replace(project.clone()).as_ref() != Some(&project);
     if changed && let Some(folder) = held(&FOLDER).as_ref() {
@@ -375,6 +377,8 @@ pub enum Tool {
     CdxAudit,
     Golem,
     Rusi,
+    /// rusi with the compiler, which runs the build scripts and macros of the project.
+    RusiBuild,
     Kosi,
     Dosai,
     Blint,
