@@ -1,0 +1,31 @@
+tui/src/cli/args.rs
+  s_a473f3fa4e8177::t_7cd7c31c80ee7f 124-138
+tui/src/cli/commands.rs
+  s_a473f3fa4e8177::t_408427056620dc 24-25
+tui/src/cli/gui.rs
+  s_a473f3fa4e8177::t_9c5f41598fec72 1-78
+tui/src/cli/mod.rs
+  s_a473f3fa4e8177::t_437f9836387d6a 6
+tui/src/main.rs
+  s_a473f3fa4e8177::t_228fc313ba9397 19-22
+tui/src/shared/programs.rs
+  s_a473f3fa4e8177::t_2c65687bc4c1f3 28-35
+tui/tests/gui_command.rs
+  s_a473f3fa4e8177::t_174b1eab5124dd 1-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6cf56b6975c7055bb4d53b337b981e3bb80adae9",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
