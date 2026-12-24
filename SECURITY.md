@@ -25,6 +25,9 @@ chennai does not run the build scripts, tests or package managers of a project u
 client run any code in the engine. Do not use these on a project that you do not trust, except
 `--reproduce`, which keeps its test in the container.
 
+chennai tells Go, Cargo and the analyzers to download nothing while they look at a project. That keeps an ordinary
+project from causing requests. It does not hold back a tool that a project has taken over; the sandbox does.
+
 ## A hostile project without the sandbox
 
 This is the default. The analyzers parse the project's files with your rights. A project that exploits a

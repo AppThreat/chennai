@@ -135,7 +135,7 @@ Install or update the required analysis tools (cdxgen, atom, atom-parsetools) vi
 chennai setup
 ```
 
-This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.12 @appthreat/atom-parsetools`.
+This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.13 @appthreat/atom-parsetools`.
 
 ### `doctor`
 
@@ -172,12 +172,22 @@ the project is not used; name an `.atom` file to scan one that you trust. Each r
 paths from input to one kind of dangerous call, such as a shell command, an SQL statement or the path of a
 file. `chennai scan --list-rules` prints the rules with their CWE and the analyzers that support them.
 
+Nothing is downloaded while a project is analyzed, with or without the sandbox. Go modules and crates that are
+not on the machine are named in the report under what was not assessed. Run `go mod download` or `cargo fetch`
+where the network is allowed, and the next scan includes them.
+
 A finding says that a path exists, not that the project can be attacked: it carries the path as its proof and
 the state `not reviewed`. Paths that end at the same call are one finding with its other sources listed. The
 rules leave a path out when they cannot tell, for example when the value is checked on the way, is bound to a
 statement, or comes from the person who runs the program. The report names those calls and the reason under what
 was not assessed, so that you can look at them. Calls in tests and in a folder named `examples` outside the
 source folders are treated the same way.
+
+For Python, JavaScript, TypeScript, Java, PHP and Go, a path is also left out when chennai can follow every value
+of the call back, through other functions of the project and through all callers, to something harmless: a fixed
+text, a number, an entry of a fixed table, the address of a route, or a condition that lets only such values pass.
+The report names the check with its file and line. A check that only writes to a log, one of another value and a list of what is
+forbidden do not count, and a path stays a finding when anything on the way is not understood.
 
 A second set of rules needs no path: a password hashed with a fast algorithm, an outdated cipher, a certificate
 check that is switched off, an old version of TLS, a key that is too short, a token that is not verified, a secret
@@ -189,9 +199,22 @@ protects nothing, so such places are named under what was not assessed. A missin
 [`chennai audit`](#deterministic-audits-chennai-audit) or a person. A certificate check that is switched off only
 under a condition, such as a setting of the user, has low confidence and names the condition.
 
+Templates of pages are read as well: Jinja, Django, Twig, EJS, Handlebars, Pug, Thymeleaf, JSP, ERB, Blade, Razor
+and the templates of Go. Where one writes a value without escaping it, and the code that renders the page takes that
+value from a request or from stored data, the scan reports cross-site scripting. No analyzer has shown such a path, so the
+finding is never called proven, and one about stored data has low confidence. Values that could not be connected
+with the code are listed under what was not assessed. For Haml,
+FreeMarker and Velocity the report only names the lines that may write a value unescaped, and Vue components are not read this way.
+
+For Android, the scan reads the manifests and the files that they name: parts of the app that others can start,
+backups, traffic without encryption and folders that a file provider shares. In Kotlin and Java it reports values of an
+intent that choose the address of a WebView or start another part of the app. For .NET, chennai tells dosai about
+sources and dangerous calls that dosai does not list, also when the packages of the project are not restored.
+
 For Rust only the syntax of unsafe code is read, because more needs a build. `--allow-build` lets rusi use the
 compiler, which finds more. That needs a nightly toolchain and runs the build scripts and macros of the project
-and of its dependencies, so use it only for code that you would build yourself.
+and of its dependencies, so use it only for code that you would build yourself. Cargo is told to stay offline
+then too, but only the sandbox keeps those scripts from the network.
 
 #### Rules of your own
 
@@ -501,10 +524,10 @@ chennai scan ./app --sandbox auto
 `~/.config/chennai/config.toml`. A project can set the same key in its `.chennai/config.toml`, and that only
 makes the mode stricter, also than the command line.
 
-safer-exec has to be newer than 1.4.4, because `--stdin`, `--no-default-tmp` and the list of refusals are
-missing in 1.4.4 and before. With such a release the engine and programs built with GraalVM run without the
-sandbox under `auto`, and `require` refuses them. Install it with `npm install -g @cdxgen/safer-exec` once a
-newer release is published, or set `SAFER_EXEC_CMD` to a build of it. `chennai doctor` shows what is found.
+safer-exec has to be 1.4.5 or later, because `--stdin`, `--no-default-tmp` and the list of refusals are
+missing before. With an older release the engine and programs built with GraalVM run without the sandbox under
+`auto`, and `require` refuses them. Install it with `npm install -g @cdxgen/safer-exec`, or set
+`SAFER_EXEC_CMD` to a build of it. `chennai doctor` shows what is found.
 macOS and Linux are supported. On Windows there is no sandbox yet: `auto` says so and `require` refuses.
 
 A sandbox that is too tight could make an analyzer find less. When an analyzer was refused something, or
@@ -1209,7 +1232,7 @@ sandbox = "auto"
 ### Prerequisites
 
 - Rust toolchain (edition 2024)
-- Scala 3.10.1 and sbt 2.1.4 (for atom mode engine development; chen 4.0.15 is fetched from GitHub Packages, so set GITHUB_TOKEN)
+- Scala 3.10.1 and sbt 2.1.4 (for atom mode engine development; chen 4.0.16 is fetched from GitHub Packages, so set GITHUB_TOKEN)
 - GraalVM Community Edition 25 for native-image builds (optional for development)
 - Rusi binary (for Rust mode development, optional)
 

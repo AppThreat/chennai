@@ -767,7 +767,8 @@ mod tests {
 
     #[test]
     fn each_language_says_which_values_are_not_escaped() {
-        let cases: [(Lang, &str, &[(u32, &str)]); 10] = [
+        type Case = (Lang, &'static str, &'static [(u32, &'static str)]);
+        let cases: [Case; 10] = [
             (Lang::Jinja, "{{ a }}\n{{ b|safe }}\n{# {{ c|safe }} #}\n{% autoescape off %}\n{{ d }}\n{% endautoescape %}\n{{ e }}\n{% raw %}{{ f|safe }}{% endraw %}", &[(2, "b"), (5, "d")]),
             (Lang::Ejs, "<%= a %>\n<%- b %>\n<%- include('x') %>\n<%# <%- c %>", &[(2, "b")]),
             (Lang::Erb, "<%= a %>\n<%== b %>\n<%- c -%>", &[(2, "b")]),
