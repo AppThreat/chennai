@@ -7,6 +7,7 @@
 mod project;
 mod tools;
 
+use crate::shared::programs::RealPath;
 use project::Project;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -35,7 +36,7 @@ pub struct Options {
 
 /// Make the analysis that a session opens, and say what there is now.
 pub fn analyze(path: &Path, engine: Option<String>) -> Result<String, String> {
-    let path = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
+    let path = path.real_path().map_err(|e| format!("{}: {e}", path.display()))?;
     let directory = if path.is_file() { path.parent().unwrap_or(&path) } else { &path };
     let allowed = vec![directory.to_path_buf()];
     let options = Options { allowed, analysis: true, eval: false, engine };

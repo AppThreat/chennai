@@ -27,8 +27,9 @@ pub use loader::DosaiReports;
 #[allow(unused_imports)]
 pub use runner::{dosai_dataflows_path, dosai_methods_path, run_dosai};
 
-use crate::agent::proof::{Claim, FlowPath, Proof};
+use crate::agent::proof::{Claim, Proof};
 use crate::shared::backend::Backend;
+use crate::shared::facts::{self, Fact};
 use crate::shared::{make_tool, pattern_match};
 use serde_json::{json, Value};
 
@@ -377,10 +378,18 @@ impl Backend for DosaiCtx {
     fn prove(&self, claim: Claim<'_>, reference: Option<&str>) -> Proof {
         proof::prove(&self.dataflows.report, claim, reference)
     }
-    fn paths(&self) -> Option<(Vec<FlowPath>, bool)> {
-        crate::shared::flow_proof::all_paths(proof::flows(&self.dataflows.report))
+    fn flows(&self) -> Option<crate::shared::flow_proof::Flows> {
+        proof::flows(&self.dataflows.report)
+    }
+    fn facts(&self) -> Vec<Fact> {
+        let methods = self.methods.iter().flat_map(|m| facts::of_dosai_methods(&m.report));
+        methods.chain(self.crypto.iter().flat_map(|c| facts::of_dosai_crypto(&c.report))).collect()
     }
 
+    fn view(&self, view: crate::views::View) -> crate::views::Shown {
+        let (methods, crypto) = (self.methods.as_ref(), self.crypto.as_ref());
+        crate::views::dosai(&self.dataflows.report, methods.map(|r| &r.report), crypto.map(|r| &r.report), view)
+    }
     fn clone_box(&self) -> Box<dyn Backend> { Box::new(self.clone()) }
 }
 

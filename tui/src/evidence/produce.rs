@@ -1,5 +1,6 @@
 //! Running the rules of `cdx-audit` on saved BOMs. The tool reads the files and makes no requests.
 
+use crate::shared::programs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -10,18 +11,6 @@ pub const AI_BOM: &str = "sbom-ai.cdx.json";
 pub const PQC_FILE: &str = "chennai.cdx-audit-pqc.json";
 const TIME_LIMIT: Duration = Duration::from_secs(120);
 
-/// `CDX_AUDIT_CMD`, or `cdx-audit` on the path.
-fn command() -> Option<PathBuf> {
-    if let Some(given) = std::env::var_os("CDX_AUDIT_CMD").filter(|c| !c.is_empty()) {
-        return Some(PathBuf::from(given));
-    }
-    let names: &[&str] = if cfg!(windows) { &["cdx-audit.cmd", "cdx-audit.exe"] } else { &["cdx-audit"] };
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|dir| dir.is_absolute())
-        .flat_map(|dir| names.iter().map(move |n| dir.join(n)))
-        .find(|p| p.is_file())
-}
-
 /// Audit `boms` and write the results to `reports`. Results of an earlier run are replaced, so that
 /// none outlives the BOM it is about. The error says why there are no results.
 pub fn run_rules(boms: &[PathBuf], reports: &Path) -> Result<(), String> {
@@ -31,7 +20,9 @@ pub fn run_rules(boms: &[PathBuf], reports: &Path) -> Result<(), String> {
     if boms.is_empty() {
         return Err("there is no BOM to audit".into());
     }
-    let command = command().ok_or("cdx-audit was not found; it comes with cdxgen")?;
+    let command = programs::given("CDX_AUDIT_CMD")
+        .or_else(|| programs::on_path("cdx-audit"))
+        .ok_or("cdx-audit was not found; it comes with cdxgen")?;
     let gather = tempfile::tempdir().map_err(|e| e.to_string())?;
     for (index, bom) in boms.iter().enumerate() {
         std::fs::copy(bom, gather.path().join(format!("{index}.cdx.json"))).map_err(|e| e.to_string())?;
@@ -62,8 +53,7 @@ pub fn run_rules(boms: &[PathBuf], reports: &Path) -> Result<(), String> {
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    programs::end(&mut child);
                     return Err("cdx-audit did not finish in time".into());
                 }
             }

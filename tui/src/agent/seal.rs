@@ -5,6 +5,7 @@
 //! nothing was found. Each file chennai writes there therefore has a seal beside it, made with a
 //! key that stays in the user's home directory, and a file without a valid seal is not read.
 
+use crate::shared::programs::RealPath;
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,11 @@ pub fn write(path: &Path, content: &str) -> Result<(), String> {
         Some(seal) => std::fs::write(seal_path(path), seal).map_err(fail),
         None => Ok(()),
     }
+}
+
+/// Write the seal of a file that already has `content`. Without a key there is none.
+pub fn write_seal(path: &Path, content: &str) -> std::io::Result<()> {
+    seal(path, content).map_or(Ok(()), |seal| super::report::write_file(&seal_path(path), &seal))
 }
 
 /// The content of `path`, when chennai wrote it there for this user.
@@ -63,7 +69,7 @@ fn seal_path(path: &Path) -> PathBuf {
 
 /// The seal covers the place as well, so that a sealed file cannot be moved to another project.
 fn seal(path: &Path, content: &str) -> Option<String> {
-    let place = path.parent()?.canonicalize().ok()?.join(path.file_name()?);
+    let place = path.parent()?.real_path().ok()?.join(path.file_name()?);
     let key = key()?;
     let mut inner = Sha256::new();
     inner.update(key);

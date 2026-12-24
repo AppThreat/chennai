@@ -1,3 +1,4 @@
+use crate::shared::programs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -8,14 +9,7 @@ pub const GOLEM_DATAFLOW_FILENAME: &str = "golem-dataflow.graphml";
 /// 1. `GOLEM_CMD` environment variable
 /// 2. `golem` on PATH
 pub fn find_golem() -> Result<PathBuf, String> {
-    if let Ok(path) = std::env::var("GOLEM_CMD") {
-        let pb = PathBuf::from(&path);
-        if pb.is_file() {
-            return Ok(pb);
-        }
-    }
-
-    if let Some(path) = which("golem") {
+    if let Some(path) = programs::given("GOLEM_CMD").or_else(|| programs::on_path("golem")) {
         return Ok(path);
     }
 
@@ -69,7 +63,7 @@ pub fn run_golem(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
             &df_path.to_string_lossy(),
         ])
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::inherit())
+        .stderr(crate::shared::messages())
         .status()
         .map_err(|e| format!("failed to execute golem: {e}"))?;
 
@@ -82,17 +76,6 @@ pub fn run_golem(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     } else {
         Err(format!("golem completed but output file {} was not created", out_path.display()))
     }
-}
-
-fn which(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var("PATH").ok()?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 #[cfg(test)]

@@ -1,4 +1,8 @@
-use crate::agent::proof::{Claim, FlowPath, Proof, ProofKind, ProofState};
+use super::facts::Fact;
+use super::flow_proof::{Flows, all_paths};
+use crate::agent::finding::Location;
+use crate::agent::proof::{Analyzer, Claim, FlowPath, Proof, ProofKind, ProofState};
+use crate::views::{Shown, View};
 use serde_json::Value;
 
 /// Shared anti-hallucination block injected into every agent system prompt
@@ -135,10 +139,33 @@ pub trait Backend: Send + Sync {
             None,
         )
     }
-    /// Every data-flow path of the report, and whether the analyzer left nothing out. `None` when
-    /// the report has no data flow.
-    fn paths(&self) -> Option<(Vec<FlowPath>, bool)> {
+    /// The data-flow section of the report. `None` when it has none.
+    fn flows(&self) -> Option<Flows> {
         None
+    }
+    /// One of the views every analysis has, built from the report. The data flows are asked for
+    /// with [`Backend::flows`].
+    fn view(&self, view: View) -> Shown {
+        Shown::Nothing(view.title(), format!("{} reports have no such view.", self.backend_name()))
+    }
+    /// What the analyzer objects to at one place, without a path.
+    fn facts(&self) -> Vec<Fact> {
+        Vec::new()
+    }
+    /// Every data-flow path of the report, and whether the analyzer left nothing out.
+    fn paths(&self) -> Option<(Vec<FlowPath>, bool)> {
+        all_paths(self.flows())
+    }
+    /// The analyzer, its version and where it started.
+    fn analyzer(&self) -> Analyzer {
+        // A claim about no place proves nothing, and the answer still says who gave it.
+        let nowhere = Location { file: String::new(), line: None, tag: None };
+        let claim = Claim { source: &nowhere, sink: &nowhere };
+        self.prove(claim, None).analyzer.unwrap_or_else(|| Analyzer {
+            name: self.backend_name().into(),
+            version: None,
+            roots: Vec::new(),
+        })
     }
     /// Clone this backend into a new boxed trait object.
     fn clone_box(&self) -> Box<dyn Backend>;

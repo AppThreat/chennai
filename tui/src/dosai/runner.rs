@@ -1,3 +1,4 @@
+use crate::shared::programs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -9,14 +10,7 @@ pub const DOSAI_CRYPTO_FILENAME: &str = "dosai-crypto.json";
 /// 1. `DOSAI_CMD` environment variable
 /// 2. `dosai` on PATH
 pub fn find_dosai() -> Result<PathBuf, String> {
-    if let Ok(path) = std::env::var("DOSAI_CMD") {
-        let pb = PathBuf::from(&path);
-        if pb.is_file() {
-            return Ok(pb);
-        }
-    }
-
-    if let Some(path) = which("dosai") {
+    if let Some(path) = programs::given("DOSAI_CMD").or_else(|| programs::on_path("dosai")) {
         return Ok(path);
     }
 
@@ -79,7 +73,7 @@ pub fn run_dosai(source_dir: &Path, out_dir: &Path) -> Result<Vec<PathBuf>, Stri
             &df_path.to_string_lossy(),
         ])
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::inherit())
+        .stderr(crate::shared::messages())
         .status()
         .map_err(|e| format!("failed to execute dosai dataflows: {e}"))?;
 
@@ -122,17 +116,6 @@ fn run_optional(bin: &Path, args: &[&str], out_path: &Path, label: &str, outputs
             eprintln!("dosai {label} could not be executed ({e}); continuing with dataflows only.");
         }
     }
-}
-
-fn which(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var("PATH").ok()?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 #[cfg(test)]

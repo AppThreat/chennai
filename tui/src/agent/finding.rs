@@ -13,6 +13,7 @@
 use super::cwe::cwe_family;
 use super::fingerprint::{fingerprint, relative_file};
 use super::record::{Rating, Reproduction, ReproductionState, Review, Scope, StageStatus, Verdict};
+use super::triage::Triage;
 use super::proof::{FlowPath, Proof, ProofKind, ProofState};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -65,6 +66,9 @@ pub struct Finding {
     pub asserted: bool,
     pub source: Location,
     pub sink: Location,
+    /// Further places from which input reaches the same sink.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_sources: Vec<Location>,
     /// Further places with the same fingerprint, such as a statement that is repeated.
     #[serde(default)]
     pub other_sinks: Vec<OtherSink>,
@@ -89,6 +93,12 @@ pub struct Finding {
     /// Only findings of the project itself are asserted.
     #[serde(default)]
     pub scope: Scope,
+    /// What a person decided about it. Set in every run from the stored decisions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triage: Option<Triage>,
+    /// Names the code of the finding, so that a decision about it ends when the code changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_digest: Option<String>,
 }
 
 /// Another place of a merged finding, with the state of its own proof.
@@ -158,6 +168,21 @@ impl Finding {
         self.cap_confidence();
     }
 
+    pub fn set_triage(&mut self, triage: Option<Triage>) {
+        self.triage = triage;
+        self.cap_confidence();
+    }
+
+    /// Whether only the decision of a person keeps the finding out of the reports.
+    pub fn set_aside(&self) -> bool {
+        self.triage.as_ref().is_some_and(Triage::hides) && self.stands()
+    }
+
+    /// Whether the finding would be asserted if nobody had decided about it.
+    fn stands(&self) -> bool {
+        self.scope == Scope::Project && !self.refuted() && asserted(self.proof.state, &self.confidence)
+    }
+
     fn cap_confidence(&mut self) {
         match self.proof.state {
             ProofState::Proven => {}
@@ -171,8 +196,7 @@ impl Finding {
         if self.refuted() {
             self.confidence = Confidence::Low;
         }
-        self.asserted =
-            self.scope == Scope::Project && !self.refuted() && asserted(self.proof.state, &self.confidence);
+        self.asserted = self.stands() && !self.set_aside();
     }
 
     /// Read a persisted finding. One written by chennai 1.x was never checked against its claim,
@@ -195,6 +219,8 @@ impl Finding {
             // Which findings a change touches is decided in every run.
             finding.scope = Scope::Project;
         }
+        // So are the decisions that count.
+        finding.triage = None;
         if finding.fingerprint.is_empty() {
             finding.settle(source_root);
         } else {
@@ -219,8 +245,13 @@ impl Finding {
         self.fingerprint == other.fingerprint
             || (self.sink.line.is_some()
                 && family(self) == family(other)
-                && (&self.source.file, self.source.line) == (&other.source.file, other.source.line)
+                && self.sources().any(|own| other.sources().any(|theirs| own == theirs))
                 && (&self.sink.file, self.sink.line) == (&other.sink.file, other.sink.line))
+    }
+
+    /// The places that the value comes from.
+    fn sources(&self) -> impl Iterator<Item = (&str, Option<u32>)> {
+        std::iter::once(&self.source).chain(&self.other_sources).map(|s| (s.file.as_str(), s.line))
     }
 
     /// The places where the finding says the weakness takes effect.
@@ -285,6 +316,13 @@ impl Finding {
 
     /// Take over what `other`, a record of the same finding, knows about further sinks.
     fn absorb(&mut self, other: Finding) {
+        if (&self.sink.file, self.sink.line) == (&other.sink.file, other.sink.line) {
+            self.other_sources.extend(other.other_sources.iter().cloned().chain([other.source.clone()]));
+            self.other_sources.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+            self.other_sources.dedup_by(|a, b| (&a.file, a.line) == (&b.file, b.line));
+            let own = (&self.source.file, self.source.line);
+            self.other_sources.retain(|l| (&l.file, l.line) != own);
+        }
         if self.fingerprint != other.fingerprint {
             return;
         }
@@ -370,6 +408,7 @@ impl FindingSet {
     /// Empty when all are asserted.
     pub fn hidden_summary(&self) -> String {
         let refuted = self.findings.iter().filter(|f| f.refuted()).count();
+        let set_aside = self.findings.iter().filter(|f| f.set_aside()).count();
         let states = [
             (ProofState::Refuted, "refuted"),
             (ProofState::Mismatch, "mismatch"),
@@ -379,11 +418,12 @@ impl FindingSet {
         (refuted > 0)
             .then(|| format!("{refuted} refuted by review"))
             .into_iter()
+            .chain((set_aside > 0).then(|| format!("{set_aside} set aside by a person")))
             .chain(states.iter().filter_map(|(state, name)| {
                 let count = self
                     .findings
                     .iter()
-                    .filter(|f| !f.asserted && !f.refuted() && f.proof.state == *state)
+                    .filter(|f| !f.asserted && !f.refuted() && !f.set_aside() && f.proof.state == *state)
                     .count();
                 (count > 0).then(|| format!("{count} {name}"))
             }))
@@ -852,6 +892,7 @@ mod tests {
             asserted: false,
             source: Location { file: "src/input.rs".into(), line: Some(1), tag: Some("cli".into()) },
             sink: Location { file: sink_file.into(), line: Some(sink_line), tag: None },
+            other_sources: Vec::new(),
             other_sinks: vec![],
             proof: proof(state),
             sanitizers_checked: vec!["escapeHtml".into()],
@@ -862,6 +903,8 @@ mod tests {
             rating: None,
             group: None,
             scope: Default::default(),
+            triage: None,
+            code_digest: None,
         };
         f.settle(None);
         f
@@ -894,6 +937,23 @@ mod tests {
             let f = finding(Severity::High, claimed, "CWE-89", "a.py", 3, state);
             assert_eq!((f.confidence, f.asserted), (kept, shown), "{state:?}");
         }
+    }
+
+    #[test]
+    fn another_source_of_a_known_finding_is_the_same_finding() {
+        let mut set = FindingSet::new();
+        let mut known = finding(Severity::High, Confidence::Plausible, "CWE-89", "a.py", 3, ProofState::Proven);
+        let mut again = known.clone();
+        known.other_sources = vec![Location { line: Some(77), ..known.source.clone() }];
+        again.source.line = Some(77);
+        again.fingerprint = "another".into();
+        set.add(known);
+        set.add(again.clone());
+        assert_eq!(set.findings.len(), 1);
+        again.source.line = Some(78);
+        again.fingerprint = "third".into();
+        set.add(again);
+        assert_eq!(set.findings.len(), 2);
     }
 
     #[test]

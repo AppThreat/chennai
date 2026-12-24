@@ -11,14 +11,16 @@ use crate::evidence::TransitionItem;
 use super::audit::{AuditOutcome, DEFAULT_PIPELINE, StageResult};
 use super::coverage::{self, Coverage, CoveredStage};
 use super::export::{self, RootComponent};
-use super::finding::{Finding, FindingSet, Location, RunProfile, Severity};
+use super::finding::{Finding, FindingSet, RunProfile, Severity};
 use super::markdown;
-use super::proof::{Analyzer, Claim, ProofState};
+use super::proof::{Analyzer, ProofState};
 use super::record::{ChangeInfo, Group, Scope, ThreatModelInfo, Verdict};
 use super::redact::redact_value;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::Write;
+use super::seal;
+use super::triage::TriageState;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -146,6 +148,10 @@ pub fn hidden_lines(selection: &Selection<'_>, view: &View) -> Vec<String> {
         ));
     }
     if !selection.not_asserted.is_empty() {
+        let set_aside = [TriageState::Dismissed, TriageState::Postponed, TriageState::Baseline].map(|state| {
+            let is = |f: &&&Finding| f.set_aside() && f.triage.as_ref().is_some_and(|t| t.state == state);
+            (state.words(), selection.not_asserted.iter().filter(is).count())
+        });
         let reasons = [
             ("outside the change", None),
             ("in dependencies", None),
@@ -159,12 +165,17 @@ pub fn hidden_lines(selection: &Selection<'_>, view: &View) -> Vec<String> {
         let by_review = |f: &Finding| {
             f.review.as_ref().is_some_and(|r| r.verdict == Verdict::Refuted)
         };
-        let counts: Vec<String> = reasons
+        let counts: Vec<String> = set_aside
+            .iter()
+            .filter(|(_, count)| *count > 0)
+            .map(|(name, count)| format!("{count} {name}"))
+            .chain(reasons
             .iter()
             .filter_map(|(name, state)| {
                 let count = selection
                     .not_asserted
                     .iter()
+                    .filter(|f| !f.set_aside())
                     .filter(|f| match (f.scope, *name) {
                         (Scope::OutsideChange, name) => name == "outside the change",
                         (Scope::Dependency, name) => name == "in dependencies",
@@ -173,7 +184,7 @@ pub fn hidden_lines(selection: &Selection<'_>, view: &View) -> Vec<String> {
                     })
                     .count();
                 (count > 0).then(|| format!("{count} {name}"))
-            })
+            }))
             .collect();
         lines.push(format!(
             "{} finding(s) not asserted and hidden ({}).",
@@ -324,7 +335,7 @@ pub fn render(
                         .collect(),
                 },
                 // The audit of a saved BOM has no code to run the other stages on.
-                default_stages: if outcome.is_some() && !(evidence.is_some() && ctx.source_root.is_none()) {
+                default_stages: if outcome.is_some() && mode == "audit" && !(evidence.is_some() && ctx.source_root.is_none()) {
                     if run.change.is_some() { super::audit::CHANGE_PIPELINE } else { DEFAULT_PIPELINE }
                 } else {
                     &[]
@@ -334,6 +345,7 @@ pub fn render(
                 findings: &findings.findings,
                 threat_model: run.threat_model.as_ref(),
             });
+            coverage.not_assessed.extend(run.scan_notes.iter().cloned());
             coverage.not_assessed.extend(evidence.map(|e| e.gaps()).unwrap_or_default());
             if let Some(change) = &run.change {
                 coverage.not_assessed.push(format!(
@@ -394,11 +406,7 @@ fn loaded_analyzers(ctx: &AgentCtx) -> Vec<Analyzer> {
     let plain = |name: &str| Analyzer { name: name.into(), version: None, roots: Vec::new() };
     let mut loaded: Vec<Analyzer> = ctx.engine.iter().map(|_| plain("atom")).collect();
     if let Some(backend) = &ctx.backend {
-        // A claim about no place proves nothing, and the answer still says who gave it.
-        let nowhere = Location { file: String::new(), line: None, tag: None };
-        let claim = Claim { source: &nowhere, sink: &nowhere };
-        let answered = backend.prove(claim, None).analyzer;
-        loaded.push(answered.unwrap_or_else(|| plain(backend.backend_name())));
+        loaded.push(backend.analyzer());
     }
     if loaded.is_empty()
         && let Some(evidence) = &ctx.run.lock().unwrap().evidence
@@ -587,7 +595,13 @@ pub fn write_files(
         Err(e) => messages.push(format!("Only report.json was written: {e}")),
     }
     for (name, content) in &files {
-        if let Err(e) = write_file(&dir.join(name), content) {
+        let path = dir.join(name);
+        // Decisions about findings are taken from a report only when chennai wrote it.
+        let written = write_file(&path, content).and_then(|()| match name.as_str() {
+            "report.json" => seal::write_seal(&path, content),
+            _ => Ok(()),
+        });
+        if let Err(e) = written {
             messages.push(format!("{name} was not written: {e}"));
         }
     }
@@ -650,7 +664,7 @@ pub fn rerender(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::agent::finding::Confidence;
     use crate::agent::record::StageStatus;
@@ -707,6 +721,7 @@ mod tests {
                 asserted: false,
                 source: location.clone(),
                 sink: location,
+                other_sources: Vec::new(),
                 other_sinks: vec![OtherSink { file, line: None, tag: None, state }],
                 proof,
                 sanitizers_checked: vec![],
@@ -717,6 +732,8 @@ mod tests {
                 rating: None,
                 group: None,
                 scope: Default::default(),
+                triage: None,
+                code_digest: None,
             };
             finding.settle(None);
             findings.add(finding);
@@ -760,7 +777,7 @@ mod tests {
         jsonschema::validator_for(&serde_json::from_str(text).unwrap()).unwrap()
     }
 
-    fn assert_valid(document: &Value) {
+    pub fn assert_valid(document: &Value) {
         let errors: Vec<String> = schema()
             .iter_errors(document)
             .map(|e| format!("{}: {e}", e.instance_path()))
@@ -976,7 +993,7 @@ mod tests {
         names.sort();
         assert_eq!(
             names,
-            ["report.detailed.md", "report.json", "report.md", "report.sarif", "report.vdr.json"]
+            ["report.detailed.md", "report.json", "report.json.seal", "report.md", "report.sarif", "report.vdr.json"]
         );
 
         let (again, notes) =

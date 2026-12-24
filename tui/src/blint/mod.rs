@@ -23,6 +23,7 @@ pub use runner::find_blint;
 
 use crate::agent::proof::{Claim, Proof};
 use crate::shared::backend::Backend;
+use crate::shared::facts::{self, Fact};
 use crate::shared::make_tool;
 use serde_json::{json, Value};
 
@@ -135,6 +136,12 @@ impl Backend for BlintCtx {
     }
     fn prove(&self, claim: Claim<'_>, reference: Option<&str>) -> Proof {
         proof::prove(&self.reports, claim, reference)
+    }
+    fn view(&self, view: crate::views::View) -> crate::views::Shown {
+        crate::views::blint(self, view)
+    }
+    fn facts(&self) -> Vec<Fact> {
+        self.reports.findings.as_ref().map(|r| facts::of_blint(&r.report)).unwrap_or_default()
     }
     fn clone_box(&self) -> Box<dyn Backend> { Box::new(self.clone()) }
 }

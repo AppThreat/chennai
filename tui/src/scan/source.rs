@@ -1,0 +1,554 @@
+//! The source text around a path, for what an analyzer does not say about it.
+
+use super::rules::{Input, Need, TO_NUMBER};
+use crate::agent::proof::{FlowPath, FlowStep};
+use crate::agent::shell::confine_path;
+use regex::Regex;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::LazyLock;
+
+/// Larger files are not read.
+const MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// The most lines that one statement has.
+const MAX_STATEMENT: usize = 30;
+/// The most of a line that is looked at. Longer lines are generated.
+const MAX_LINE: usize = 2000;
+/// The most lines between two steps in one file that are searched for a check.
+const MAX_REGION: usize = 200;
+/// How far before a call a shell may be named.
+const MAX_BEFORE: usize = 25;
+
+/// The files of the project, read once.
+pub struct Sources<'a> {
+    root: Option<&'a str>,
+    files: HashMap<String, Rc<Vec<String>>>,
+    /// The digests of whole files.
+    digests: HashMap<String, String>,
+}
+
+/// What the code says along one path.
+pub struct Around {
+    /// The code of the steps, without the first.
+    steps: Vec<String>,
+    /// The places of `steps`.
+    step_places: Vec<String>,
+    /// The lines that the steps are on.
+    step_lines: Vec<String>,
+    /// The statement of the call at the end of the path.
+    statement: String,
+    /// The lines of the same block before that statement.
+    before: String,
+    /// The lines between the ends of the path, with their places.
+    between: Vec<(String, String)>,
+    /// The names that the value has on its way.
+    names: BTreeSet<String>,
+    /// The fixed texts that the statement uses by name.
+    constants: String,
+    /// The lines after the statement, when it only makes a value that has no effect yet.
+    after: Vec<(String, String)>,
+}
+
+/// The most lines after a statement that are searched for a check of what it made.
+const MAX_AFTER: usize = 10;
+
+impl<'a> Sources<'a> {
+    pub fn new(root: Option<&'a str>) -> Self {
+        Sources { root, files: HashMap::new(), digests: HashMap::new() }
+    }
+
+    /// The statement on one line of a file, as one text. Empty when the file cannot be read.
+    pub fn statement_at(&mut self, file: &str, line: u32) -> String {
+        let lines = self.lines(file);
+        let (start, end) = statement(&lines, line as usize);
+        lines[start..end].join("\n")
+    }
+
+    /// The statement on one line without its comments, which say nothing about what the code does.
+    pub fn code_at(&mut self, file: &str, line: u32) -> String {
+        without_comments(&self.statement_at(file, line), file)
+    }
+
+    /// Text that changes whenever the statement on one line does. Where the statement may go on after
+    /// what [`Sources::statement_at`] reads, it stands for the whole file.
+    pub fn exact_statement(&mut self, file: &str, line: u32) -> String {
+        let lines = self.lines(file);
+        let (start, end) = statement(&lines, line as usize);
+        let is_cut = end - start >= MAX_STATEMENT || lines[start..end].iter().any(|l| l.chars().count() >= MAX_LINE);
+        if start < end && !is_cut {
+            return lines[start..end].join("\n");
+        }
+        if let Some(digest) = self.digests.get(file) {
+            return digest.clone();
+        }
+        let read = || std::fs::read(confine_path(Path::new(self.root?), file).ok()?).ok();
+        let hex = |bytes: Vec<u8>| Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        let digest: String = read().map(hex).unwrap_or_default();
+        self.digests.insert(file.to_string(), digest.clone());
+        digest
+    }
+
+    /// Whether a tool wrote the file, going by its name and the usual words at its start.
+    pub fn is_generated(&mut self, file: &str) -> bool {
+        const NAMES: [&str; 7] =
+            [".min.js", ".pb.go", "_pb2.py", "_pb2_grpc.py", ".g.cs", ".Designer.cs", ".generated.cs"];
+        if NAMES.iter().any(|n| file.ends_with(n)) {
+            return true;
+        }
+        let lines = self.lines(file);
+        lines.iter().take(10).any(|l| l.contains("@generated") || l.contains("DO NOT EDIT"))
+    }
+
+    /// The lines of a file inside the source root. None when it cannot be read.
+    fn lines(&mut self, file: &str) -> Rc<Vec<String>> {
+        if let Some(lines) = self.files.get(file) {
+            return lines.clone();
+        }
+        let read = || {
+            let path = confine_path(Path::new(self.root?), file).ok()?;
+            let metadata = path.metadata().ok()?;
+            if !metadata.is_file() || metadata.len() > MAX_BYTES {
+                return None;
+            }
+            let text = std::fs::read(path).ok()?;
+            let cut = |line: &str| line.chars().take(MAX_LINE).collect();
+            Some(String::from_utf8_lossy(&text).lines().map(cut).collect())
+        };
+        let lines: Rc<Vec<String>> = Rc::new(read().unwrap_or_default());
+        self.files.insert(file.to_string(), lines.clone());
+        lines
+    }
+
+    pub fn around(&mut self, path: &FlowPath) -> Around {
+        let last = path.steps.last().cloned().unwrap_or_default();
+        let lines = self.lines(&last.file);
+        let at = last.line.unwrap_or(0) as usize;
+        let (start, end) = statement(&lines, at);
+        let joined = |range: std::ops::Range<usize>| lines.get(range).unwrap_or(&[]).join("\n");
+
+        let mut between = Vec::new();
+        let files: BTreeSet<&str> = path.steps.iter().map(|s| s.file.as_str()).collect();
+        for file in files {
+            let numbers = || path.steps.iter().filter(|s| s.file == file).filter_map(|s| s.line);
+            let (Some(from), Some(to)) = (numbers().min(), numbers().max()) else { continue };
+            let to = if file == last.file { (to as usize).max(end) } else { to as usize };
+            let text = self.lines(file);
+            for n in (from as usize..=to).take(MAX_REGION) {
+                if let Some(line) = n.checked_sub(1).and_then(|i| text.get(i)) {
+                    between.push((format!("{file}:{n}"), line.clone()));
+                }
+            }
+        }
+        let line_of = |sources: &mut Self, s: &FlowStep| {
+            let i = (s.line? as usize).checked_sub(1)?;
+            sources.lines(&s.file).get(i).cloned()
+        };
+        let step_lines: Vec<String> = path.steps.iter().filter_map(|s| line_of(self, s)).collect();
+        let mut names: BTreeSet<String> = path.steps.iter().filter_map(|s| name(&s.code)).collect();
+        names.extend(step_lines.iter().filter_map(|l| assigned(l)));
+        let after = (end..lines.len().min(end + MAX_AFTER))
+            .map(|i| (format!("{}:{}", last.file, i + 1), lines[i].clone()))
+            .collect();
+        let own = if start < end { joined(start..end) } else { last.code.clone() };
+        Around {
+            constants: constants(&lines, &own),
+            steps: path.steps.iter().skip(1).map(|s| s.code.clone()).collect(),
+            step_places: path
+                .steps
+                .iter()
+                .skip(1)
+                .map(|s| format!("{}:{}", s.file, s.line.unwrap_or(0)))
+                .collect(),
+            step_lines,
+            statement: own,
+            before: joined(block_start(&lines, start)..start),
+            between,
+            names,
+            after,
+        }
+    }
+}
+
+impl Sources<'_> {
+    /// Whether a source that an atom has as input of a framework is one. In Python the tags also cover
+    /// the parameters and fields of code that only looks like a handler.
+    pub fn confirm(&mut self, first: &FlowStep, tags: &str) -> Input {
+        static COMMAND: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^\s*@[\w.]*\b(command|group|callback|option|argument)\b").unwrap());
+        static REQUEST: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?i)\b(\w*request|req|session|websocket|event|message|environ)\b").unwrap());
+        static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\w+(\.\w+)+$").unwrap());
+        if !first.file.ends_with(".py") {
+            return Input::Remote;
+        }
+        let lines = self.lines(&first.file);
+        let Some(at) = first.line.and_then(|n| (n as usize).checked_sub(1)).filter(|i| *i < lines.len()) else {
+            return Input::Remote;
+        };
+        let line = lines[at].trim_start();
+        let method = first.method.rsplit([':', '.']).find(|m| !m.is_empty()).unwrap_or("");
+        // A step for a parameter has the function as its code.
+        let is_parameter = first.code.starts_with(&format!("{method}(")) && !method.is_empty()
+            || line.starts_with("def ")
+            || line.starts_with("async def ");
+        if !is_parameter {
+            let odd = FIELD.is_match(first.code.trim()) && !REQUEST.is_match(&first.code);
+            return if odd { Input::Field } else { Input::Remote };
+        }
+        let (_, end) = statement(&lines, at + 1);
+        let signature = lines[at..end.max(at + 1)].join(" ");
+        if tags.contains("cli-source") || signature.contains("argparse.") {
+            return Input::Local;
+        }
+        let decorators = lines[..at].iter().rev().take(MAX_BEFORE).take_while(|l| !l.trim().is_empty());
+        let mut decorated = false;
+        for above in decorators {
+            if COMMAND.is_match(above) {
+                return Input::Local;
+            }
+            decorated |= above.trim_start().starts_with('@');
+        }
+        if decorated || REQUEST.is_match(&signature) { Input::Remote } else { Input::Parameter }
+    }
+}
+
+/// The texts that `lines` give to names in `statement`, such as `const SHELL = "/bin/sh"`.
+fn constants(lines: &[String], statement: &str) -> String {
+    static TEXT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"^\s*(?:[\w<>\[\]?.]+\s+){0,4}\$?([A-Za-z_]\w*)(?:\s*:\s*[\w&' ]+)?\s*:?=\s*[rfbu@$]{0,2}("""|\x27\x27\x27|["'`])"#).unwrap()
+    });
+    const MAX_TEXT: usize = 200;
+    let words: BTreeSet<&str> = statement.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
+    let mut found = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let Some(text) = TEXT.captures(line).filter(|c| words.contains(&c[1])) else { continue };
+        found.push(line.as_str());
+        let quote = &text[2];
+        // Text over several lines ends at the same quote.
+        if (quote.len() == 3 || quote == "`") && !line[text[0].len()..].contains(quote) {
+            let rest = lines[i + 1..].iter().take(MAX_TEXT);
+            for line in rest {
+                found.push(line);
+                if line.contains(quote) {
+                    break;
+                }
+            }
+        }
+    }
+    found.join("\n")
+}
+
+/// The arguments of the call `name` in `statement`.
+fn arguments<'t>(statement: &'t str, name: &str) -> Vec<&'t str> {
+    let last = name.rsplit(['.', ':', '/', '#', ' ']).next().unwrap_or(name);
+    let open = format!("{last}(");
+    let Some(at) = statement.find(&open).filter(|_| !last.is_empty()) else { return Vec::new() };
+    let text = &statement[at + open.len()..];
+    let (mut found, mut from, mut deep, mut quote, mut escaped) = (Vec::new(), 0, 0, None, false);
+    for (i, c) in text.char_indices() {
+        match quote {
+            Some(_) if escaped => escaped = false,
+            Some(_) if c == '\\' => escaped = true,
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None => match c {
+                '"' | '\'' | '`' => quote = Some(c),
+                '(' | '[' | '{' => deep += 1,
+                ')' | ']' | '}' if deep == 0 => {
+                    found.push(text[from..i].trim());
+                    return found;
+                }
+                ')' | ']' | '}' => deep -= 1,
+                ',' if deep == 0 => {
+                    found.push(text[from..i].trim());
+                    from = i + 1;
+                }
+                _ => {}
+            },
+        }
+    }
+    found.push(text[from..].trim());
+    found
+}
+
+/// Whether `code`, a call that starts with its name, is one conversion and nothing else.
+fn is_whole_call(code: &str) -> bool {
+    let end = code.rfind(')').unwrap_or(0);
+    let mut deep = 0;
+    for (i, c) in code.char_indices() {
+        match c {
+            '(' => deep += 1,
+            ')' => deep -= 1,
+            _ => continue,
+        }
+        if deep == 0 {
+            return i == end && code[end + 1..].trim_matches([';', ',', ' ']).is_empty();
+        }
+    }
+    false
+}
+
+/// The lines, counted from 0, of the statement that line `at`, counted from 1, belongs to.
+fn statement(lines: &[String], at: usize) -> (usize, usize) {
+    let Some(mut start) = at.checked_sub(1).filter(|i| *i < lines.len()) else { return (0, 0) };
+    let continues = |i: usize| lines.get(i).is_some_and(|l| l.trim_start().starts_with('.'));
+    while start > 0 && continues(start) && at - start < MAX_STATEMENT {
+        start -= 1;
+    }
+    let mut end = start;
+    let mut open = 0i32;
+    while end < lines.len() && end - start < MAX_STATEMENT {
+        open += depth(&lines[end]);
+        end += 1;
+        if end >= at && open <= 0 && !continues(end) {
+            break;
+        }
+    }
+    (start, end)
+}
+
+/// The code of `text` from `file` without comments.
+pub fn without_comments(text: &str, file: &str) -> String {
+    let extension = file.rsplit('.').next().unwrap_or("");
+    let hash = matches!(extension, "py" | "pyi" | "rb" | "php" | "sh");
+    let slash = !matches!(extension, "py" | "pyi" | "rb" | "sh");
+    let chars: Vec<char> = text.chars().collect();
+    let next = |i: usize| chars.get(i).copied().unwrap_or('\n');
+    let (mut out, mut i) = (String::with_capacity(text.len()), 0);
+    // The quote of the text that `i` is in, and how many of them end it.
+    let mut quote: Option<(char, usize)> = None;
+    while i < chars.len() {
+        let c = chars[i];
+        let run = |q: char| (i..i + 3).take_while(|j| next(*j) == q).count();
+        let mut width = 1;
+        match quote {
+            _ if c == '\\' => width = 2,
+            Some((q, n)) if c == q && run(q) >= n => {
+                quote = None;
+                width = n;
+            }
+            // Text in single quotes ends with its line, so this one was no text.
+            Some((q, 1)) if c == '\n' && q != '`' => quote = None,
+            Some(_) => {}
+            None if matches!(c, '"' | '\'' | '`') => {
+                width = if c != '`' && run(c) == 3 { 3 } else { 1 };
+                quote = Some((c, width));
+            }
+            None if hash && c == '#' && next(i + 1) != '[' || slash && c == '/' && next(i + 1) == '/' => {
+                while next(i) != '\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            None if slash && c == '/' && next(i + 1) == '*' => {
+                i += 2;
+                while i < chars.len() && !(chars[i] == '*' && next(i + 1) == '/') {
+                    i += 1;
+                }
+                i += 2;
+                out.push(' ');
+                continue;
+            }
+            None => {}
+        }
+        out.extend(chars[i..chars.len().min(i + width)].iter());
+        i += width;
+    }
+    out
+}
+
+/// The brackets that a line opens, less those it closes. Text in quotes does not count.
+fn depth(line: &str) -> i32 {
+    let (mut open, mut quote, mut escaped) = (0, None, false);
+    for c in line.chars() {
+        match quote {
+            Some(_) if escaped => escaped = false,
+            Some(_) if c == '\\' => escaped = true,
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None => match c {
+                '"' | '\'' | '`' => quote = Some(c),
+                '(' | '[' => open += 1,
+                ')' | ']' => open -= 1,
+                _ => {}
+            },
+        }
+    }
+    open
+}
+
+/// The first line before `start` that is in the same block or deeper.
+fn block_start(lines: &[String], start: usize) -> usize {
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let Some(own) = lines.get(start).map(|l| indent(l)) else { return start };
+    let mut first = start;
+    while first > 0 && start - first < MAX_BEFORE {
+        let line = &lines[first - 1];
+        if !line.trim().is_empty() && indent(line) < own {
+            break;
+        }
+        first -= 1;
+    }
+    first
+}
+
+/// The name that a line gives a value: `path` in `const path = join(a, b)`.
+fn assigned(line: &str) -> Option<String> {
+    static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?:(?:[\w<>\[\]?.]+)\s+){0,3}\$?([A-Za-z_]\w*)(?:\s*,\s*\w+)*(?:\s*:\s*[\w<>?.&]+)?\s*:?=(?:[^=>]|$)").unwrap()
+    });
+    ASSIGNED.captures(line).map(|c| c[1].to_string())
+}
+
+/// The value of `x = value`, or all of `code` when it gives no name a value.
+fn value(code: &str) -> &str {
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w$ ]+? :?= ").unwrap());
+    let code = code.trim();
+    NAMED.find(code).map_or(code, |m| &code[m.end()..])
+}
+
+/// The name in a step that is nothing but a name, or that gives a name a value.
+fn name(code: &str) -> Option<String> {
+    let code = code.split_once(" = ").map_or(code, |(name, _)| name);
+    let code = code.rsplit(' ').next().unwrap_or(code).trim_start_matches('$');
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z_]\w*$").unwrap());
+    static COMMON: &[&str] = &["request", "req", "res", "response", "args", "this", "self", "ctx", "context", "return"];
+    let code = code.trim();
+    (NAME.is_match(code) && !COMMON.contains(&code) && !code.starts_with("tmp")).then(|| code.to_string())
+}
+
+fn matches(pattern: &'static LazyLock<Regex>, texts: &[&String]) -> bool {
+    texts.iter().any(|t| pattern.is_match(t))
+}
+
+static SHELL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)["'](/[\w/]*/)?((ba|z|da|k|a)?sh|cmd(\.exe)?|powershell(\.exe)?|pwsh)["' ]"#).unwrap()
+});
+/// A statement that starts a program and names it.
+static PROGRAM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(Command::new|exec\.Command|exec\.CommandContext\([^,"']+,\s*|Process\.Start|ProcessStartInfo|ProcessBuilder|\.exec)\(?["']"#).unwrap()
+});
+static HTML: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)</?(html|head|body|div|span|p|h[1-6]|a|b|i|script|style|img|table|tr|td|th|ul|ol|li|title|pre|form|input|button|br|strong|em|svg|iframe|section|label|option|select|textarea)\b",
+    )
+    .unwrap()
+});
+static UNESCAPED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\|\s*safe\b|autoescape\s+false|autoescape\s*=\s*False|Markup\(").unwrap());
+/// Text that starts with a host and a `/`, or with one `/`, and goes on with a value.
+static FIXED_START: LazyLock<Regex> = LazyLock::new(|| {
+    let start = r"https?://[\w.-]+(:\d+)?/|/\w";
+    Regex::new(&format!(r#"(^|[^+\s])\s*[fbru$@]{{0,2}}["'`]({start})[^"'`]*(["'`]\s*[+%.]|[{{%])"#)).unwrap()
+});
+
+impl Around {
+    /// Why the path does not have what the rule needs.
+    pub fn unmet(&self, need: Need, argument: Option<&(i64, Option<String>)>, call: &str) -> Option<String> {
+        let code: Vec<&String> = self.steps.iter().chain([&self.statement]).collect();
+        let written: Vec<&String> = code.iter().copied().chain(&self.step_lines).collect();
+        let reason = match need {
+            Need::Nothing => return None,
+            Need::Unclear(why) => why,
+            Need::Shell => {
+                let last = call.rsplit(['.', ':']).next().unwrap_or(call);
+                // `Runtime.exec` splits its text into a program and arguments.
+                // The context of Go comes before the program, and what `start` belongs to is no program.
+                let first = if last == "CommandContext" { 1 } else { 0 };
+                let program = matches!(last, "new" | "exec")
+                    || (last != "start" && argument.is_some_and(|a| a.0 == first));
+                let named = PROGRAM.is_match(&self.statement);
+                let shell = |text: &str| SHELL.is_match(text);
+                if program
+                    || shell(&self.statement)
+                    || (!named && (shell(&self.before) || shell(&self.constants)))
+                {
+                    return None;
+                }
+                if named {
+                    "the value is an argument of a program that is started without a shell"
+                } else {
+                    "no shell is named near the call, so the value is probably an argument of another program"
+                }
+            }
+            Need::Html if matches(&HTML, &written) => return None,
+            Need::Html => "no markup is written on the path, so the answer may be data",
+            Need::Unescaped if matches(&UNESCAPED, &written) || UNESCAPED.is_match(&self.constants) => {
+                return None;
+            }
+            Need::Unescaped if written.iter().any(|t| t.contains("{{")) || self.constants.contains("{{") => {
+                "the template escapes the value"
+            }
+            Need::Unescaped => "the template was not found, so it is not known whether it escapes the value",
+            Need::FreeStart if !self.has_fixed_start(call) => return None,
+            Need::FreeStart => "fixed text comes before the value, so it does not choose the host",
+        };
+        Some(reason.to_string())
+    }
+
+    /// Whether fixed text comes before the value in the argument that has it, or where it is made.
+    fn has_fixed_start(&self, call: &str) -> bool {
+        let last = format!("{}(", call.rsplit(['.', ':', '/', '#', ' ']).next().unwrap_or(call));
+        // The code of the call itself has its other arguments too.
+        if self.steps.iter().any(|s| !s.contains(&last) && FIXED_START.is_match(s)) {
+            return true;
+        }
+        let arguments = arguments(&self.statement, call);
+        if arguments.is_empty() {
+            return FIXED_START.is_match(&self.statement);
+        }
+        let has_value = |text: &&&str| {
+            text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| self.names.contains(w))
+        };
+        // The first argument is the address when no name tells which one has the value.
+        let with_value = arguments.iter().find(has_value).or(arguments.first());
+        with_value.is_some_and(|a| FIXED_START.is_match(a))
+    }
+
+    /// The first check or conversion on the path, and its place.
+    pub fn check(&self, checks: &[&str], call: &str) -> Option<(String, String)> {
+        // The result of the conversion goes on: `int(x)` or `n = int(x)`.
+        let on_lines = self.between.iter().filter(|(_, l)| assigned(l).is_some_and(|n| self.names.contains(&n)));
+        for code in self.steps.iter().chain(on_lines.map(|(_, line)| line)) {
+            let converts = |n: &&&str| value(code).strip_prefix(**n).is_some_and(|v| v.starts_with('(') && is_whole_call(v));
+            if let Some(number) = TO_NUMBER.iter().find(converts) {
+                return Some((number.to_string(), "it makes a number".into()));
+            }
+        }
+        // A step that is the call of a check: the value goes through it.
+        for (code, place) in self.steps.iter().zip(&self.step_places) {
+            let Some((callee, _)) = value(code).split_once('(') else { continue };
+            let callee = format!("{callee}(");
+            if let Some(check) = checks.iter().find(|c| callee.ends_with(**c) && holds(&callee, c)) {
+                return Some((check.trim_matches(['.', '(']).to_string(), place.clone()));
+            }
+        }
+        // A `File` that is made from a path is often checked before it is opened.
+        let made = assigned(self.statement.lines().next().unwrap_or(""));
+        let made = made.filter(|_| call.ends_with("File") || call.ends_with("<init>"));
+        let uses = |line: &str| {
+            let words = |w: &str| Some(w) == made.as_deref();
+            line.split(|c: char| !c.is_alphanumeric() && c != '_').any(words)
+        };
+        let after = self.after.iter().filter(|(_, line)| uses(line));
+        let own = |line: &str| {
+            line.split(|c: char| !c.is_alphanumeric() && c != '_').any(|word| self.names.contains(word))
+        };
+        for (place, line) in self.between.iter().filter(|(_, line)| own(line)).chain(after) {
+            if let Some(check) = checks.iter().find(|c| holds(line, c)) {
+                return Some((check.trim_matches(['.', '(']).to_string(), place.clone()));
+            }
+        }
+        None
+    }
+}
+
+/// Whether `line` has the call `check`, and not only one whose name ends the same.
+fn holds(line: &str, check: &str) -> bool {
+    line.match_indices(check).any(|(at, _)| {
+        !check.starts_with(|c: char| c.is_alphanumeric())
+            || !line[..at].ends_with(|c: char| c.is_alphanumeric())
+    })
+}

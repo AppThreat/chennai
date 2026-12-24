@@ -7,6 +7,19 @@ from different cases or models cannot be compared. To add one, run `chennai-benc
 | Date | Commit | Model | Mode | Cases | Precision | Recall |
 |------|--------|-------|------|-------|-----------|--------|
 | 2026-12-23 | `021638c` | GLM-5.3-Flash, effort low | audit | 3 pairs, 1 repetition | 30.0% | 100.0% (3 of 3) |
+| 2026-12-23 | the commit that adds `chennai scan` | none | scan | all 21, 1 repetition | 100.0% | 90.0% (9 of 10) |
+
+## 2026-12-23: the rules without a model
+
+All 21 cases ran in about 30 seconds. The results were the same with two sets of analyzers: atom 4.0.5 with the
+golem, rusi, kosi and dosai of cdxgen-plugins-bin 4.4.0, and newer unreleased builds of atom, golem and rusi.
+Nothing was reported in the repaired copies or in `clean-rust`.
+
+The case that is not found is a buffer overflow in C, `overflow-c`: `atom memory-safety` does not follow the
+length that the input gives to the copy. The rules were written with this corpus and the samples in `tui/tests/scan`
+in view, so the precision here says that nothing broke, not what to expect on other code.
+
+CI compares every pull request with [`scan-expected.toml`](scan-expected.toml).
 
 ## 2026-12-23: three pairs on an inexpensive model
 

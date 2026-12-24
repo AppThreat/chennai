@@ -1,3 +1,4 @@
+use crate::shared::programs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -6,14 +7,7 @@ pub const RUSI_CALLGRAPH_FILENAME: &str = "callgraph.graphml";
 pub const RUSI_DATAFLOW_FILENAME: &str = "dataflow.graphml";
 
 pub fn find_rusi() -> Result<PathBuf, String> {
-    if let Ok(path) = std::env::var("RUSI_CMD") {
-        let pb = PathBuf::from(&path);
-        if pb.is_file() {
-            return Ok(pb);
-        }
-    }
-
-    if let Some(path) = which("rusi") {
+    if let Some(path) = programs::given("RUSI_CMD").or_else(|| programs::on_path("rusi")) {
         return Ok(path);
     }
 
@@ -68,7 +62,7 @@ pub fn run_rusi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
             "graphml",
         ])
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::inherit())
+        .stderr(crate::shared::messages())
         .status()
         .map_err(|e| format!("failed to execute rusi: {e}"))?;
 
@@ -83,13 +77,3 @@ pub fn run_rusi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn which(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var("PATH").ok()?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
-}

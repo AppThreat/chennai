@@ -1,0 +1,82 @@
+name: chennai scan
+description: Find weaknesses in the changed code of a pull request with fixed rules, without a model or a key, and show them in code scanning.
+author: AppThreat
+branding:
+  icon: search
+  color: blue
+
+inputs:
+  path:
+    description: The project to scan, relative to the workspace.
+    default: '.'
+  changed-only:
+    description: In a pull request, look only at what it changes. Needs a checkout with fetch-depth 0.
+    default: 'true'
+  fail-on:
+    description: Fail the job on findings that are at least this severe (critical, high, medium or low). Empty never fails for findings.
+    default: ''
+  min-severity:
+    description: Leave less severe findings out of the summary and of code scanning.
+    default: ''
+  baseline:
+    description: A file written with "chennai triage baseline --output". In a pull request it is read from the target branch.
+    default: ''
+  rules:
+    description: A file with rules of your own. In a pull request it is read from the target branch.
+    default: ''
+  upload:
+    description: Send the findings to code scanning. Needs the permission security-events write. Skipped in pull requests from forks, which do not get it.
+    default: 'true'
+  version:
+    description: The version of the npm package @appthreat/chennai to install.
+    default: '2'
+  executable:
+    description: Use this chennai and the analyzers on PATH, and install nothing.
+    default: ''
+
+outputs:
+  sarif:
+    description: The SARIF file with the findings.
+    value: ${{ steps.scan.outputs.sarif }}
+  report:
+    description: The chennai.audit.v2 document with all details.
+    value: ${{ steps.scan.outputs.report }}
+  findings:
+    description: The number of findings that are not set aside.
+    value: ${{ steps.scan.outputs.findings }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install chennai and its analyzers
+      if: inputs.executable == ''
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/ci/scan-action.sh" install
+      env:
+        CHENNAI_VERSION: ${{ inputs.version }}
+    - name: Scan
+      id: scan
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/ci/scan-action.sh" scan
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        SCAN_BASE: ${{ github.event.pull_request.base.sha }}
+        SCAN_CHANGED_ONLY: ${{ inputs.changed-only }}
+        SCAN_FAIL_ON: ${{ inputs.fail-on }}
+        SCAN_MIN_SEVERITY: ${{ inputs.min-severity }}
+        SCAN_BASELINE: ${{ inputs.baseline }}
+        SCAN_RULES: ${{ inputs.rules }}
+        SCAN_EXECUTABLE: ${{ inputs.executable }}
+    # An empty result of a failed scan would close the alerts that are open.
+    - name: Send the findings to code scanning
+      if: inputs.upload == 'true' && (steps.scan.outputs.status == '0' || steps.scan.outputs.status == '1') && github.event.pull_request.head.repo.fork != true
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif }}
+        category: chennai
+    - name: Say whether the job passes
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/ci/scan-action.sh" result
+      env:
+        SCAN_STATUS: ${{ steps.scan.outputs.status }}
+        SCAN_FAIL_ON: ${{ inputs.fail-on }}

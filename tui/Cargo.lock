@@ -300,6 +300,7 @@ dependencies = [
  "clap",
  "crossterm",
  "ctrlc",
+ "dunce",
  "getrandom 0.4.4",
  "jsonschema",
  "ratatui",
@@ -323,6 +324,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link 0.2.1",
 ]

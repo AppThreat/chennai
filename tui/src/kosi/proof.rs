@@ -1,7 +1,7 @@
 //! Checking a claim against the data-flow slices of a kosi report.
 
 use crate::agent::proof::{Analyzer, Claim, FlowStep, Proof};
-use crate::shared::flow_proof::{Flows, bounded_roots, list, prove_flow, slice_steps, text};
+use crate::shared::flow_proof::{Ends, Flows, bounded_roots, list, prove_flow, slice_steps, text};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -79,7 +79,14 @@ pub fn flows(report: &Value) -> Option<Flows> {
         for (step, name) in [(0, "sourceName"), (steps.len() - 1, "sinkName")] {
             steps[step].code = text(&slice[name]).to_string();
         }
-        flows.add(id, steps);
+        let ends = Ends {
+            source: text(&slice["sourceCategory"]).to_string(),
+            sink: text(&slice["sinkCategory"]).to_string(),
+            call: text(&slice["sinkName"]).to_string(),
+            argument: slice["sinkArgumentIndex"].as_i64().map(|n| (n, None)),
+            goes_on: false,
+        };
+        flows.add(id, steps, ends);
     }
     Some(flows)
 }

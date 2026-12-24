@@ -157,6 +157,13 @@ pub struct RunRecord {
     pub groups: Vec<Group>,
     /// Set when only a change is audited.
     pub change: Option<std::sync::Arc<super::change::Change>>,
+    /// The fingerprints of findings with a path through that change, which may not be the path that
+    /// the finding shows.
+    pub changed_paths: std::collections::BTreeSet<String>,
     /// What BOM tools recorded, once it was read.
     pub evidence: Option<std::sync::Arc<crate::evidence::Evidence>>,
+    /// What the rules of the scan did not report and could not look at, in sentences.
+    pub scan_notes: Vec<String>,
+    /// Findings that were known before, from a file that the user named.
+    pub baseline: Option<std::sync::Arc<super::triage::Decisions>>,
 }

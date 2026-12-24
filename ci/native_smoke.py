@@ -208,6 +208,7 @@ def native_requests(session, name, work):
     presets = ("dataflows", "reachables", "cryptos")
     for preset in presets:
         send(f"flows-{preset}", "flows", {"preset": preset})
+    send("flows-sinks", "flows", {"preset": "sinks", "sinkTags": "sql"})
     send("flows-scoped", "flows",
          {"preset": "dataflows", "sourceTags": "framework-input", "sinkTags": ["sql"],
           "passesThrough": "a", "doesNotPassThrough": "zzzz", "limit": 2, "take": 5})

@@ -120,6 +120,11 @@ bash scripts/setup.sh --force
 
 Because the binaries land on `PATH`, chennai resolves them automatically (the `RUSI_CMD` / `GOLEM_CMD` / `KOSI_CMD` / `DOSAI_CMD` / `BLINT_CMD` env vars override the lookup). `blint` disassembly comes with its `extended` extra and APK/IPA depth needs the Android SDK -- the container image bundles both.
 
+## A first finding
+
+[From the installation to a first finding](docs/first-finding.md) shows the whole route without a model or a key:
+scan a project, understand a finding, decide about it, and do the same in pull requests with the GitHub Action.
+
 ## Subcommands
 
 ### `setup`
@@ -139,6 +144,156 @@ Makes the analysis of a project without a model: the atom or the report of its a
 ```bash
 chennai analyze ./app
 ```
+
+### `scan`
+
+Finds weaknesses with a fixed set of rules. It needs no model, no key and no network, and the same code gives
+the same report.
+
+```bash
+chennai scan ./app
+```
+
+The project is analyzed first, and that analysis is used again until a file changes. An analysis that came with
+the project is not used; name an `.atom` file to scan one that you trust. Each rule then looks at the
+paths from input to one kind of dangerous call, such as a shell command, an SQL statement or the path of a
+file. `chennai scan --list-rules` prints the rules with their CWE and the analyzers that support them.
+
+A finding says that a path exists, not that the project can be attacked: it carries the path as its proof and
+the state `not reviewed`. Paths that end at the same call are one finding with its other sources listed. The
+rules leave a path out when they cannot tell, for example when the value is checked on the way, is bound to a
+statement, or comes from the person who runs the program. The report names those calls and the reason under what
+was not assessed, so that you can look at them.
+
+A second set of rules needs no path: a password hashed with a fast algorithm, an outdated cipher, a certificate
+check that is switched off, a token that is not verified, a secret from a predictable generator, and a debug
+server. The records of the analyzers are used too: the cryptography findings of dosai, golem, rusi and kosi, the
+memory errors that atom finds in C, and what blint says about a binary. A digest of a file or a random delay
+protects nothing, so such places are named under what was not assessed. A missing permission check needs
+[`chennai audit`](#deterministic-audits-chennai-audit) or a person.
+
+#### Rules of your own
+
+A TOML file adds rules, names sources and validators that only your project has, and switches built-in rules off:
+
+```toml
+disable = ["debug-server"]
+
+# A path from input to a call.
+[[rule]]
+id = "audit-log-forging"
+cwe = "CWE-117"
+severity = "medium"
+reaches = "the audit log"
+sink = [{ calls = ["write_audit"], arguments = [1] }]
+checks = ["one_line"]
+remediation = "Take line breaks out of the value."
+
+# A call that is a weakness wherever it stands. The patterns are regular expressions on its code.
+[[call]]
+id = "old-client"
+cwe = "CWE-477"
+severity = "low"
+title = "The old client is used"
+calls = ["LegacyClient"]
+code = ['LegacyClient\(']
+
+# A call that returns input.
+[[source]]
+calls = ["read_queue"]
+
+# A call that makes a value safe, for these rules or for all of them.
+[[validator]]
+calls = ["clean_path"]
+rules = ["path-traversal"]
+```
+
+`chennai scan . --rules team.toml` uses the file, and so does `chennai audit`. Rules in
+`~/.config/chennai/rules.toml` are always used. A project can hide its weaknesses behind such a file, so
+`.chennai/rules.toml` in the project is used only when `--rules` names it, and the report says which files were
+in use. A sink with `calls` alone and the `[[call]]` and `[[source]]` entries work for the languages of atom, and
+the report says when they were not used; for another analyzer, a sink names it and one of its categories, such as
+`{ analyzer = "golem", tag = "command" }`.
+
+Mark the lines that have to be found in a directory of samples with a comment `scan: audit-log-forging`, and
+check that the rules find those lines and no others:
+
+```bash
+chennai test-rules ./samples --rules team.toml
+```
+
+In a build, look only at what changed and fail on serious findings:
+
+```bash
+chennai scan . --since origin/main --fail-on high --export sarif
+```
+
+The threat model of the project can leave findings out. When you scan a change of somebody else, name the one that
+counts with `--threat-model FILE`; an empty file stands for none.
+
+A scan covers the main language of the project. The report names source files in other languages and files that
+the analyzer could not read, and says that it is incomplete when code of the main language is missing.
+
+The exit status is 0 when the scan ran, 1 when `--fail-on` applies and 2 when nothing could be assessed. The
+report files are the same as those of an audit, so [exports](#reports-and-exports) work the same way, and
+`--json` prints the `chennai.audit.v2` document.
+
+### `explain`
+
+Tells a finding of the last scan or audit in words, from templates and without a model: where input enters, each
+place it passes, why the last call is dangerous, the usual fix for that weakness in the language of the file, and
+what is left for you to check.
+
+```bash
+chennai explain F-38e2
+```
+
+### `surface`
+
+Lists the functions that input enters, the dangerous calls that each of them reaches, and the functions that most
+of the paths go through, where one check covers many paths. It shows all paths to calls that a rule is about, also
+those that `scan` does not report, so it is an overview and not a list of weaknesses.
+
+```bash
+chennai surface ./app
+```
+
+`--json` prints all of it. When a project has no input that the analyzer knows, as a library, the parameters of its
+functions count as input.
+
+### `triage`
+
+Decide about the findings of the last scan or audit. Without a command it lists them with their ids.
+
+```bash
+chennai triage
+chennai triage dismiss F-38e2 --reason "the name comes from our own table"
+chennai triage postpone F-5579 --until 2027-03-31
+chennai triage accept F-6fb3
+```
+
+Reports leave out findings that are dismissed or postponed and say how many there are. `--fail-on` does not
+count them, and the refuter of an audit does not spend tokens on them. An accepted finding stays, with the
+decision beside it. `clear` takes a decision back.
+
+A decision is about the code that you looked at. It ends, and the finding is back, when a statement on the path
+changes or input arrives from another place. A change elsewhere, such as in a check that is not on the path,
+does not end it. Decisions are kept in `.chen/triage.json` with a seal made from a key in your home directory,
+so a project cannot dismiss its own findings, and the file does not work for another user.
+
+To start with a project that has many findings, record them as known and look only at new ones:
+
+```bash
+chennai triage baseline
+```
+
+`chennai triage baseline --output baseline.json` writes them to a file for other machines, which `scan` and
+`audit` read with `--baseline baseline.json`. Whoever can edit that file can hide findings, so in CI take it from
+the target branch and not from the pull request.
+
+The SARIF export contains the findings that are set aside, each with its reason under `suppressions`. GitHub's
+documentation of code scanning does not list that property, so the [GitHub Action](docs/first-finding.md#in-a-pull-request) removes
+them before it uploads the file.
 
 ### `mcp`
 
@@ -356,6 +511,9 @@ recon → sink-hunter → taint-prover → auth-boundary → supply-chain → re
 chennai audit ./app --json --objective "Audit for command injection and path traversal"
 ```
 
+The rules of [`chennai scan`](#scan) run first and cost no tokens. The roles get their findings and the paths that
+the rules left out, and look for what fixed rules cannot see. The refuter reviews those findings like any other.
+
 The audit works on every supported target. For Rust, Go, Kotlin and .NET it runs the analyzer of that
 language first, and it fails when the analyzer does, because no finding could be proven without one.
 A binary, APK or IPA needs a blint report next to it or in the reports directory. All other
@@ -558,7 +716,7 @@ status 1 when no patch is verified or reviewed. Read every patch before you use 
 
 ### JSON output
 
-`--json` works with `chennai audit` and with `--ask`, with or without `--orchestrate`. Stdout
+`--json` works with `chennai audit`, `chennai scan` and with `--ask`, with or without `--orchestrate`. Stdout
 carries one `chennai.audit.v2` document and all progress goes to stderr. The document is described
 by [`docs/schema/chennai.audit.v2.schema.json`](docs/schema/chennai.audit.v2.schema.json).
 
@@ -566,7 +724,7 @@ by [`docs/schema/chennai.audit.v2.schema.json`](docs/schema/chennai.audit.v2.sch
 chennai ./app --ask "Audit for SQL injection" --json > result.json
 ```
 
-Its main keys are `mode` (`audit`, `orchestrate` or `single`), `analyzers`, `findings` (a flat
+Its main keys are `mode` (`audit`, `scan`, `orchestrate` or `single`), `analyzers`, `findings` (a flat
 list, each with `asserted`, `fingerprint` and a `proof` carrying `state`, `reason` and the
 `witness` path, and where they ran a `review`, `reproduction` and `rating`), `groups` (findings with
 one cause), `coverage`, `evidence` and `post_quantum` (see [above](#evidence-from-boms)), `totals` (with a count per proof state), `stages` and `profile`. Read `asserted`
@@ -657,7 +815,7 @@ Two processes communicate over NDJSON on stdin/stdout.
 
 A native image cannot run the Scala compiler, so the native engine carries its own jars. The first free-form REPL query, completion or data-flow expression unpacks them into the cache, starts them on a Java 23+ runtime it finds on the machine, and hands the open atom to that process, which answers every request from then on. Without a Java runtime those commands report what is missing and the rest of the engine keeps working.
 
-**TUI (chennai):** The TUI is a Rust application using ratatui and crossterm. It spawns the engine as a child process, opens the atom file, and presents a three-panel interface: a summary panel with row counts, a REPL panel for input, and an output panel for results. The TUI auto-detects the engine binary location -- by default it looks for chennai-engine in the same directory, then checks the standard development build paths.
+**TUI (chennai):** The TUI is a Rust application using ratatui and crossterm. It spawns the engine as a child process, opens the atom file, and presents the findings of its rules first, with a summary panel, a REPL panel for input, and an output panel for results. The TUI auto-detects the engine binary location -- by default it looks for chennai-engine in the same directory, then checks the standard development build paths.
 
 ### Rust mode (rusi)
 
@@ -667,13 +825,52 @@ The agent has access to six rusi tools: `rusi_summary`, `rusi_query`, `rusi_call
 
 ## User interface
 
-The TUI has three panels navigated with Tab and Shift+Tab.
+The first screen shows findings. When the analysis of a project is open, the rules of `chennai scan` are applied to it in the background, without a model and without a key, and their findings appear in the output panel. Everything else can be used in the meantime. A query to an atom that is entered while the rules use the engine runs as soon as they are done.
+
+`?` shows all keys, and Ctrl+P opens a palette in which you can search all views, commands and tools by what they do, so you do not have to know their names.
+
+The TUI has an output panel, a REPL below it and, for an atom, a summary panel above it. Tab and Shift+Tab go from one to the next.
+
+### Findings
+
+The list is grouped by the dangerous call. Each call has its file, line and code, and below it the rules that apply with their severity, CWE and title and with the number of places that input comes from. Next to each other below the list, or beside it when the terminal has 150 columns or more, are the path of the chosen finding and the code around the chosen step.
+
+Enter or the right arrow goes from the list into the path and then into the code, and Esc or the left arrow goes back. `n` and `p` go through the steps without leaving the list. Code is read from the project folder only, and only from files up to 2 MiB.
+
+Most findings say that a path was found. Others are about a single call or a record of the analyzer, and have one place and no path. Nobody has reviewed them. The last entry of the list says what was left out, for example paths with a check that the rules cannot judge or files that the analyzer could not read, and the title says when the scan is not complete. When there are no findings, the screen says what was looked at. blint does not follow values through a binary, so for binaries the findings are the weaknesses that blint reports, and when there are none the first screen shows its other records.
+
+You can decide about the chosen finding, as [`chennai triage`](#triage) does, and the list changes at once:
+
+- `e` tells the finding in words, with the usual fix, as [`chennai explain`](#explain) does. `e` or Esc goes back.
+- `a` accepts it. It is real and stays in the list.
+- `x` dismisses it. The reason is asked for, because others have to be able to follow the decision.
+- `z` postpones it for 30 days.
+- `u` takes the decision back.
+
+Findings that are dismissed, postponed or in a baseline are at the end of the list, under a line of their own. The decisions are the same ones that the commands use, so the next `chennai scan` applies them. Your rules in `~/.config/chennai/rules.toml` are used here too.
+
+`f` brings the findings back from any other view.
+
+### Views
+
+Every analysis has the same views, whether it is an atom or the report of rusi, golem, kosi, dosai or blint. `v` goes through them and `V` goes back. Each can also be opened from the palette or with a word in the REPL:
+
+| Word         | View                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------ |
+| `findings`   | What the rules found                                                                       |
+| `summary`    | What was analyzed, with counts. For an atom this is the summary panel                      |
+| `dataflows`  | The paths from inputs to dangerous calls                                                   |
+| `callgraph`  | Which function calls which, and where                                                      |
+| `endpoints`  | Routes with their method, path and handler. For a binary, the functions that it exports    |
+| `packages`   | The packages that the code uses, how often, and where first                                |
+| `cryptos`    | Algorithms and cryptographic libraries. For an atom, the data flows that have to do with them |
+| `signals`    | What the analyzer itself marks as risky. For an atom, its tags                             |
+
+When a report cannot have a view, such as data flows of a binary, the view says why.
 
 ### Summary panel
 
-In atom mode, displays the atom summary: language, version, and row counts for files, methods, calls, literals, namespaces, annotations, config files, and dependencies. Pressing Enter on a row runs a query for that type and displays results in the output panel.
-
-In Rust mode, the summary panel shows placeholder data since there is no engine. The AI agent is the primary interface for exploring the rusi analysis report.
+For an atom, this shows its language, version, and row counts for files, methods, calls, literals, namespaces, annotations, config files, and dependencies. Pressing Enter on a row runs a query for that type and displays the results in the output panel. The other analyses have no such panel, and `summary` shows their counts.
 
 ### REPL panel
 
@@ -682,7 +879,8 @@ A command-line input at the bottom of the screen. Enter queries here to run them
 - Command labels: `files`, `methods`, `calls`, `external methods`, `internal methods`, `namespaces`, `annotations`, `imports`, `literals`, `config files`
 - DSL expressions: any chen DSL expression such as `atom.method.name(".*Handler")` (atom mode only)
 - Tag queries: `atom.tag.name("crypto.*")` (atom mode only)
-- Flow presets: `dataflows`, `reachables`, `cryptos` (atom mode only)
+- Views: `findings`, `summary`, `callgraph`, `endpoints`, `packages`, `signals` (see [Views](#views))
+- Flow presets: `dataflows`, `reachables`, `cryptos`. Arguments such as `take=200` are for an atom only
 - Custom flow DSL: expressions containing `reachableByFlows` or `.df(` (atom mode only)
 - DSL prefix with `=`: forces raw eval mode (atom mode only)
 - BOM commands: `bom` or `bom <query>` for dependency display
@@ -691,11 +889,11 @@ A command-line input at the bottom of the screen. Enter queries here to run them
 
 Tab completions are available with Ctrl+Space, including tool names and argument keys for `:tool` commands. Command history is accessible with Up and Down arrows.
 
-In Rust mode, the agent is the recommended interaction method. The rusi tools (`rusi_summary`, `rusi_query`, `rusi_callgraph`, `rusi_flows`, `rusi_detail`, `rusi_crypto`, `rusi_endpoints`) are available to the agent for structured analysis, and can also be run directly from the REPL with `:rusi_*` (see [Running tools directly](#running-tools-directly-tool)).
+The tools of the other analyzers, such as `rusi_summary`, `rusi_query` and `rusi_flows`, can be run from the REPL as `:rusi_summary` and so on, or be chosen in the palette (see [Running tools directly](#running-tools-directly-tool)). Their answer is shown in the output panel.
 
 ### Output panel
 
-Displays query results. The output panel has several display modes:
+Shows the findings until there is another result. The other results have these display modes:
 
 **Table view**: Query results are shown as a scrollable, sortable table. Columns are sorted by pressing 1 through 9. Filter rows with /. Press Enter to open a detail pane for a row. The detail pane shows node properties, a child table (arguments, parameters, locals), and source code side by side.
 
@@ -705,19 +903,31 @@ Displays query results. The output panel has several display modes:
 
 ### Keybindings
 
-| Key                          | Action                              |
-| ---------------------------- | ----------------------------------- |
-| q                            | Quit                                |
-| Tab / Shift+Tab              | Cycle panels forward/backward       |
-| Up/Down (or j/k)             | Navigate lists, scroll output       |
-| PageUp/PageDown (or b/Space) | Page through lists                  |
-| Enter                        | Open detail or execute command      |
-| /                            | Filter table in output panel        |
-| 1-9                          | Sort table by column                |
-| s                            | Toggle sub-flows in flow view       |
-| m                            | Toggle mitigated flows in flow view |
-| d / r                        | Run dataflows or reachables preset  |
-| Ctrl+S                       | Save report to markdown file        |
+These are the most important keys. `?` lists all of them, also those that only apply in one place. In the REPL, `?` is a question mark when there is text before it.
+
+| Key                          | Action                                                      |
+| ---------------------------- | ----------------------------------------------------------- |
+| ?                            | Show all keys and the commands for the REPL                 |
+| Ctrl+P                       | Search all views, commands and tools                        |
+| f                            | Show the findings                                           |
+| v / V                        | Go to the next or the previous view                         |
+| n / p                        | Next or previous step of the path of a finding              |
+| e                            | Tell the finding in words                                   |
+| a / x / z                    | Accept, dismiss or postpone the finding                     |
+| u                            | Take the decision about the finding back                    |
+| Tab / Shift+Tab              | Cycle panels forward/backward                               |
+| Up/Down (or j/k)             | Navigate lists, scroll output                               |
+| PageUp/PageDown (or b/Space) | Page through lists                                          |
+| Enter                        | Open a row, or run the command in the REPL                  |
+| Esc                          | Go back or stop what is running, and quit when nothing is   |
+| c                            | Stop a query or the agent                                   |
+| /                            | Filter table in output panel                                |
+| 1-9                          | Sort table by column                                        |
+| s                            | Toggle sub-flows in flow view                               |
+| m                            | Toggle mitigated flows in flow view                         |
+| d / r                        | Run dataflows or reachables preset                          |
+| Ctrl+S                       | Save report to markdown file                                |
+| q                            | Quit                                                        |
 
 ## DSL queries and traversals (atom mode)
 
@@ -854,7 +1064,7 @@ The **backend** tools (`blint_*`, `rusi_*`, `golem_*`, `kosi_*`, `dosai_*`) inst
 
 ### Offline operation
 
-The agent is optional. When no API key is set, chennai operates as a fully offline code analysis tool with all query, data-flow, and algorithm features available through the REPL (atom mode) or through the agent-based interface (Rust mode). The slash commands and free-text agent features only activate when a provider is configured.
+The agent is optional. When no API key is set, chennai operates as a fully offline code analysis tool with the findings, all views, and all query, data-flow, and algorithm features available through the keyboard, the palette and the REPL. The slash commands and free-text agent features only activate when a provider is configured.
 
 ## Configuration
 
@@ -953,7 +1163,7 @@ These rules mean the agent operates within a strict trust boundary. It is author
 
 ### Offline-first, agent-optional
 
-The agent is a feature of chennai, not the product. Every analysis capability -- queries, data-flows, algorithms, graph traversals -- works offline with no API key, no network, and no LLM. In atom mode, the TUI is a fully functional static analysis environment by itself. In Rust mode, the rusi report is loaded and available for agent-driven analysis. The agent layer adds natural-language orchestration on top, but it is strictly additive.
+The agent is a feature of chennai, not the product. Every analysis capability -- queries, data-flows, algorithms, graph traversals -- works offline with no API key, no network, and no LLM. In atom mode, the TUI is a fully functional static analysis environment by itself. For the other analyzers, the findings and the same views are built from their reports. The agent layer adds natural-language orchestration on top, but it is strictly additive.
 
 This means you can:
 

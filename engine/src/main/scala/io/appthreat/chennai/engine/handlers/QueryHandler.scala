@@ -96,6 +96,19 @@ object QueryHandler:
               )
           }
 
+      // The calls whose name matches `pattern`.
+      case "namedCalls" =>
+          page("Calls", List("Name", "Code", "File", "Line Count"))(
+            cpg.call.name(pattern.getOrElse(".*")).iterator
+          ) { c =>
+              List(
+                cell(c.name, Kind.Name),
+                cell(c.code, Kind.Code),
+                cell(fileOf(c), Kind.Path),
+                cell(lineStr(c.lineNumber), Kind.Num)
+              )
+          }
+
       case "namespaces" =>
           page("Namespaces", List("Namespace"))(cpg.namespace.iterator)(n =>
               List(cell(n.name, Kind.Name))

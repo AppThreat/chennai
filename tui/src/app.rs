@@ -5,10 +5,13 @@
 use crate::agent::provider::AgentEvent;
 use crate::bom::BomStore;
 use crate::commands;
-use crate::engine::Engine;
+use crate::engine::{Engine, EngineError};
+use crate::findings::Findings;
 use crate::model::{Flow, FlowSet, NodeDetail, ResultTable, StarterQuestion, Summary};
 use crate::repl::Repl;
 use crate::shared::backend::{BACKEND_NAMES, Backend};
+use crate::ui::palette::Palette;
+use crate::views::{self, Shown, View};
 
 use serde_json::Value;
 
@@ -67,17 +70,25 @@ pub enum AgentEntry {
     Done,
 }
 
-/// Outcome of a flow query run on a background thread.
-pub enum FlowOutcome {
-    Result(crate::model::FlowSet),
+/// What a request on a background thread came to.
+pub enum Outcome {
+    Flows(FlowSet),
+    /// A table, and the kind of its rows when the engine has details about them.
+    Table(ResultTable, Option<String>),
+    Detail(NodeDetail),
+    /// The answer of a tool: its name, the text, and whether it is an error.
+    Text(String, String, bool),
+    /// There is nothing to show: the title of the view, and why.
+    Nothing(String, String),
     Error(String),
 }
 
-/// Tracks a flow query running on a background thread so the REPL entry can be updated
-/// when the result arrives or the operation is cancelled.
-pub struct PendingFlow {
+/// A request that a background thread works on.
+pub struct Pending {
     /// Index of the REPL scrollback entry to update once the result arrives.
-    pub entry_idx: usize,
+    pub entry_idx: Option<usize>,
+    /// Whether the Output panel gets the focus with the result.
+    pub focus: bool,
 }
 
 /// The three stacked panels.
@@ -217,13 +228,12 @@ pub struct App {
     pub show_subflows: bool,
     /// Hide flows that contain a validation/sanitisation step (toggled with `m`).
     pub hide_mitigated: bool,
-    /// A deferred flow query awaiting execution (gives the UI a chance to paint "running…").
-    pub pending: Option<PendingFlow>,
-    /// Cancel flag for a long-running flow command (dataflows/reachables/cryptos) running
-    /// on a background thread. Flipped by the `c` key or `Esc`.
+    /// The request to the engine that has not been answered yet.
+    pub pending: Option<Pending>,
+    /// Cancel flag for a request running on a background thread. Flipped by the `c` key or `Esc`.
     pub flow_cancel: Option<Arc<AtomicBool>>,
-    /// Channel that delivers the outcome from the background flow thread.
-    pub flow_result_rx: Option<mpsc::Receiver<FlowOutcome>>,
+    /// Channel that delivers the outcome from the background thread.
+    pub result_rx: Option<mpsc::Receiver<Outcome>>,
     /// `(file, line)` groups expanded in the detail pane (consecutive same-line steps collapse by
     /// default; clicking a group header expands it).
     pub expanded_lines: HashSet<(String, i64)>,
@@ -362,6 +372,17 @@ pub struct App {
     /// Project source root directory (used by the `:memory` command and other
     /// paths that need the real project root, not the atom file path).
     pub source_root: Option<String>,
+
+    /// What the rules found, shown in the Output panel while it has no other result.
+    pub findings: Findings,
+    /// The view that `v` goes on from.
+    pub view: Option<View>,
+    /// The searchable list of everything that can be done, while it is open.
+    pub palette: Option<Palette>,
+    /// The first line shown of the key overview, while it is open.
+    pub help: Option<usize>,
+    /// Whether a key was pressed or the mouse was used.
+    pub touched: bool,
 }
 
 impl App {
@@ -387,7 +408,7 @@ impl App {
             hide_mitigated: false,
             pending: None,
             flow_cancel: None,
-            flow_result_rx: None,
+            result_rx: None,
             expanded_lines: HashSet::new(),
             flow_detail_id: None,
             should_quit: false,
@@ -456,6 +477,11 @@ impl App {
             deferred_engine_cmd: None,
             deferred_reports_dir: None,
             source_root,
+            findings: Findings::default(),
+            view: None,
+            palette: None,
+            help: None,
+            touched: false,
         }
     }
 
@@ -470,6 +496,9 @@ impl App {
                 // When the detail pane is open and focused, arrow keys scroll it instead.
                 if self.detail_focused && self.detail.is_some() {
                     return None;
+                }
+                if self.showing_findings() {
+                    return self.findings_list();
                 }
                 // When the agent view is showing, navigate the agent transcript.
                 if self.agent_active || (!self.agent_transcript.is_empty() && self.output.is_none() && self.flows.is_none()) {
@@ -496,6 +525,7 @@ impl App {
         match self.focus {
             Panel::Summary => self.run_summary_row(self.summary_state.selected, true),
             Panel::Repl => self.submit_repl(),
+            Panel::Output if self.showing_findings() => self.next_pane(),
             Panel::Output => {
                 if self.agent_active || (!self.agent_transcript.is_empty() && self.output.is_none() && self.flows.is_none()) {
                     // In agent view, Enter is a no-op (or could select a tool result).
@@ -540,6 +570,7 @@ impl App {
         self.output = None;
         self.flows = None;
         self.detail = None;
+        self.view = None;
     }
 
     /// Run the query for a summary row, echoing the command into the REPL first.
@@ -553,8 +584,12 @@ impl App {
         if let Some(text) = repl_text {
             self.repl.set_text(&text);
             self.execute(&text);
-            if focus_output && self.output.is_some() {
-                self.focus = Panel::Output;
+            if focus_output {
+                match &mut self.pending {
+                    Some(pending) => pending.focus = true,
+                    None if self.output.is_some() => self.focus = Panel::Output,
+                    None => {}
+                }
             }
         }
     }
@@ -583,7 +618,23 @@ impl App {
         if t.eq_ignore_ascii_case("help") || t == "/help" {
             let backend_name = self.backend.as_ref().map(|b| b.backend_name());
             self.repl.record(&t, help_text(self.agent_enabled, backend_name), true);
+            self.help = Some(0);
             self.status = "commands listed".into();
+            return;
+        }
+
+        // The findings and the views that every analysis has.
+        if t.eq_ignore_ascii_case("findings") {
+            self.repl.record(&t, "findings of the rules".into(), true);
+            self.show_findings();
+            return;
+        }
+        if let Some(view) = View::by_command(&t)
+            && !matches!(view, View::Flows | View::Crypto)
+        {
+            self.repl.record(&t, "running…".into(), true);
+            let entry = self.repl.entries.len() - 1;
+            self.open_view(view, Some(entry));
             return;
         }
 
@@ -866,19 +917,25 @@ impl App {
                     return;
                 }
             };
-            let env = crate::agent::ToolEnv {
-                engine: self.engine.as_ref(),
-                backend: self.backend.as_deref(),
-                source_root: self.source_root.as_deref(),
-                reports_dir: self.deferred_reports_dir.as_deref().map(std::path::Path::new),
-                debug_logger: None,
-                findings: None,
-                process_note: None,
-                run: None,
-            };
-            let res = crate::agent::dispatch_tool(&env, "repl", name, &input);
-            self.status = if res.is_error { format!(":{name} failed") } else { format!(":{name}") };
-            self.repl.record(&t, res.content, !res.is_error);
+            self.repl.record(&t, "running…".into(), true);
+            let entry = self.repl.entries.len() - 1;
+            let (name, source_root) = (name.to_string(), self.source_root.clone());
+            let backend = self.backend.as_ref().map(|b| b.clone_box());
+            let reports_dir = self.deferred_reports_dir.clone();
+            self.request(&t, Some(entry), true, move |engine, _| {
+                let env = crate::agent::ToolEnv {
+                    engine,
+                    backend: backend.as_deref(),
+                    source_root: source_root.as_deref(),
+                    reports_dir: reports_dir.as_deref().map(std::path::Path::new),
+                    debug_logger: None,
+                    findings: None,
+                    process_note: None,
+                    run: None,
+                };
+                let res = crate::agent::dispatch_tool(&env, "repl", &name, &input);
+                Outcome::Text(name, res.content, res.is_error)
+            });
             return;
         }
 
@@ -927,57 +984,254 @@ impl App {
 
         if let Some(args) = flow_args {
             self.repl.record(&t, "running…".into(), true);
-            let entry_idx = self.repl.entries.len() - 1;
-            // Fast path (no engine): run synchronously (in-memory backend).
+            let entry = self.repl.entries.len() - 1;
             if self.engine.is_none() {
-                let (ok, status) = self.dispatch_flows(args);
-                if let Some(e) = self.repl.entries.get_mut(entry_idx) {
-                    e.status = status.clone();
-                    e.ok = ok;
-                }
-                if ok { self.focus = Panel::Output; }
-                self.status = status;
+                // The other analyzers have one view for each preset.
+                let cryptos = args.get("preset").and_then(Value::as_str) == Some("cryptos");
+                self.open_view(if cryptos { View::Crypto } else { View::Flows }, Some(entry));
                 return;
             }
-            // Engine path: spawn a background thread so the UI stays responsive and the
-            // user can cancel with `c` or `Esc`.
-            let cancel = Arc::new(AtomicBool::new(false));
-            let cancel_clone = cancel.clone();
-            let (tx, rx) = std::sync::mpsc::channel::<FlowOutcome>();
-            let engine_arc = self.engine.as_ref().unwrap().clone();
-            thread::spawn(move || {
-                let mut engine = engine_arc.lock().unwrap();
-                let result = engine.request::<crate::model::FlowSet>("flows", args);
-                if cancel_clone.load(AtomicOrdering::Relaxed) { return; }
-                let _ = tx.send(match result {
-                    Ok(fs) => FlowOutcome::Result(fs),
-                    Err(e) => FlowOutcome::Error(format!("{e}")),
-                });
+            self.request(&t, Some(entry), true, |engine, cancel| {
+                ask(engine, cancel, "flows", args).map_or_else(Outcome::Error, Outcome::Flows)
             });
-            self.pending = Some(PendingFlow { entry_idx });
-            self.flow_cancel = Some(cancel);
-            self.flow_result_rx = Some(rx);
-            self.status = format!("running {t}…");
             return;
         }
 
         // Recognised commands map to a structured `query`; anything else is forwarded verbatim to
         // the engine's REPL via `eval` (which appends `.toJson` to make it parseable).
-        let (ok, status) = match commands::parse(&t) {
+        let (cmd, args, kind) = match commands::parse(&t) {
             Some(q) => {
-                self.detail_query_kind = Some(q.kind.clone());
-                self.detail = None;
-                self.detail_focused = false;
                 let mut args = serde_json::json!({ "kind": q.kind, "limit": 5000 });
                 if let Some(p) = &q.pattern {
                     args["pattern"] = serde_json::Value::String(p.clone());
                 }
-                self.dispatch("query", args)
+                ("query", args, Some(q.kind))
             }
-            None => self.dispatch("eval", serde_json::json!({ "expr": t })),
+            None => ("eval", serde_json::json!({ "expr": t }), None),
         };
-        self.status = status.clone();
-        self.repl.record(&t, status, ok);
+        self.repl.record(&t, "running…".into(), true);
+        let entry = self.repl.entries.len() - 1;
+        self.request(&t, Some(entry), false, move |engine, cancel| {
+            ask(engine, cancel, cmd, args).map_or_else(Outcome::Error, |table| Outcome::Table(table, kind))
+        });
+    }
+
+    /// Open a view for whichever analysis is there.
+    pub fn show_view(&mut self, view: View) {
+        self.open_view(view, None);
+    }
+
+    /// Open the view after the one that is shown, or the one before it. The findings come first.
+    pub fn cycle_view(&mut self, forward: bool) {
+        let count = View::ALL.len();
+        let shown = self.view.and_then(|v| View::ALL.iter().position(|x| *x == v));
+        let next = match (shown, forward) {
+            (None, true) => Some(0),
+            (None, false) => Some(count - 1),
+            (Some(at), true) => (at + 1 < count).then_some(at + 1),
+            (Some(at), false) => at.checked_sub(1),
+        };
+        match next {
+            Some(at) => self.show_view(View::ALL[at]),
+            None => self.show_findings(),
+        }
+    }
+
+    fn open_view(&mut self, view: View, entry: Option<usize>) {
+        if self.agent_active {
+            self.finish(entry, false, "the agent is still running; press c to stop it");
+            return;
+        }
+        self.view = Some(view);
+        if self.engine.is_none() {
+            let outcome = match self.backend.as_deref().map(|b| views::of_backend(b, view, self.source_root.as_deref())) {
+                Some(shown) => shown.into(),
+                None => Outcome::Error("no analysis is open yet".into()),
+            };
+            self.pending = Some(Pending { entry_idx: entry, focus: true });
+            self.settle(outcome);
+            return;
+        }
+        let title = view.title();
+        if let Some((cmd, args)) = view.atom_query() {
+            self.request(title, entry, true, move |engine, cancel| match ask::<ResultTable>(engine, cancel, cmd, args) {
+                Ok(table) if view == View::Endpoints => views::atom_endpoints(&table).into(),
+                Ok(table) if table.rows.is_empty() => {
+                    Outcome::Nothing(title.into(), "The atom has nothing of this kind.".into())
+                }
+                Ok(mut table) => {
+                    table.title = title.into();
+                    Outcome::Table(table, None)
+                }
+                Err(why) => Outcome::Error(why),
+            });
+            return;
+        }
+        match view {
+            View::Flows | View::Crypto => {
+                let args = parse_flow_command(view.command()).unwrap_or_default();
+                self.request(title, entry, true, move |engine, cancel| {
+                    match ask::<FlowSet>(engine, cancel, "flows", args) {
+                        Ok(flows) if flows.flows.is_empty() => Outcome::Nothing(
+                            title.into(),
+                            "The atom has no such flows between the places that it has tags for. An SBOM that is \
+                             there when the atom is made adds tags for packages."
+                                .into(),
+                        ),
+                        Ok(flows) => Outcome::Flows(flows),
+                        Err(why) => Outcome::Error(why),
+                    }
+                });
+            }
+            View::Packages => {
+                let source_root = self.source_root.clone();
+                let reports_dir = self.deferred_reports_dir.clone();
+                self.request(title, entry, true, move |engine, _| {
+                    let env = crate::agent::ToolEnv {
+                        engine,
+                        backend: None,
+                        source_root: source_root.as_deref(),
+                        reports_dir: reports_dir.as_deref().map(std::path::Path::new),
+                        debug_logger: None,
+                        findings: None,
+                        process_note: None,
+                        run: None,
+                    };
+                    env.package_uses().map_or_else(Outcome::Error, |uses| views::package_uses(&uses).into())
+                });
+            }
+            // The summary of an atom has its own panel, which is as large as it can be when it
+            // has the focus.
+            _ => {
+                self.finish(entry, true, "the summary is above; Enter opens a row");
+                self.focus = Panel::Summary;
+            }
+        }
+    }
+
+    /// Record how a command ended, in the status line and in its REPL entry.
+    fn finish(&mut self, entry: Option<usize>, ok: bool, status: &str) {
+        if let Some(e) = entry.and_then(|i| self.repl.entries.get_mut(i)) {
+            e.status = status.into();
+            e.ok = ok;
+        }
+        self.status = status.into();
+    }
+
+    /// Run `job` with the engine on another thread, so that the interface can be used while the
+    /// engine works or the scan has it. A request before it that is not answered is given up.
+    /// Without an engine nothing takes long, and the job runs at once.
+    fn request(
+        &mut self,
+        what: &str,
+        entry: Option<usize>,
+        focus: bool,
+        job: impl FnOnce(Option<&Arc<Mutex<Engine>>>, &AtomicBool) -> Outcome + Send + 'static,
+    ) {
+        self.cancel_flow();
+        self.pending = Some(Pending { entry_idx: entry, focus });
+        let Some(engine) = self.engine.clone() else {
+            let outcome = job(None, &AtomicBool::new(false));
+            self.settle(outcome);
+            return;
+        };
+        self.status = match self.scan_is_running() {
+            true => format!("waiting for the rules, which use the engine: {what}"),
+            false => format!("running {what}…"),
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        self.flow_cancel = Some(cancel.clone());
+        self.result_rx = Some(rx);
+        thread::spawn(move || {
+            let outcome = job(Some(&engine), &cancel);
+            if !cancel.load(AtomicOrdering::Relaxed) {
+                let _ = tx.send(outcome);
+            }
+        });
+    }
+
+    /// Take the result of the background thread when it is there.
+    pub fn poll_result(&mut self) {
+        let outcome = match self.result_rx.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(outcome)) => outcome,
+            Some(Err(mpsc::TryRecvError::Disconnected)) => Outcome::Error("the request was not answered".into()),
+            _ => return,
+        };
+        self.result_rx = None;
+        self.flow_cancel = None;
+        self.settle(outcome);
+    }
+
+    /// Show an outcome and record it for the request that was pending.
+    fn settle(&mut self, outcome: Outcome) {
+        let pending = self.pending.take().unwrap_or(Pending { entry_idx: None, focus: false });
+        let (ok, status) = self.apply_outcome(outcome);
+        self.finish(pending.entry_idx, ok, &status);
+        if ok && pending.focus {
+            self.focus = Panel::Output;
+        }
+        // The answer of a tool belongs into its entry, and its first line is enough below.
+        if let Some(first) = status.lines().next() {
+            self.status = first.into();
+        }
+    }
+
+    /// Show the outcome of a request in the Output panel. Returns whether it worked, and a
+    /// description of what is shown.
+    fn apply_outcome(&mut self, outcome: Outcome) -> (bool, String) {
+        match outcome {
+            Outcome::Flows(mut flows) => {
+                views::clean_flows(&mut flows);
+                let status = flow_status(&flows);
+                self.flows = Some(flows);
+                self.output = None;
+                self.detail = None;
+                self.flow_state = ListState::default();
+                self.flow_detail_scroll = 0;
+                self.flow_detail_id = None;
+                self.recompute_flow_visible();
+                (true, status)
+            }
+            Outcome::Table(mut table, kind) => {
+                views::clean_table(&mut table);
+                let status = format!("{}: showing {} of {} row(s)", table.title, table.rows.len(), table.total);
+                self.install_table(table, kind);
+                (true, status)
+            }
+            Outcome::Detail(detail) => {
+                self.detail = Some(detail);
+                self.detail_focused = false;
+                self.detail_child_scroll = 0;
+                self.detail_code_scroll = 0;
+                (true, "detail loaded; Right goes into the detail pane".into())
+            }
+            Outcome::Text(_, content, true) => (false, content),
+            Outcome::Text(name, content, false) => {
+                self.view = None;
+                self.install_table(views::text_table(&format!(":{name}"), &content), None);
+                (true, content)
+            }
+            Outcome::Nothing(title, why) => {
+                self.install_table(views::explanation(&title, &why), None);
+                (true, format!("{title}: nothing to show"))
+            }
+            Outcome::Error(why) => (false, why),
+        }
+    }
+
+    /// Put a table into the Output panel, unfiltered and unsorted.
+    fn install_table(&mut self, table: ResultTable, kind: Option<String>) {
+        self.output = Some(table);
+        self.flows = None;
+        self.detail = None;
+        self.detail_focused = false;
+        self.detail_query_kind = kind;
+        self.output_state = ListState::default();
+        self.table_filter.clear();
+        self.table_filter_edit = false;
+        self.table_sort = None;
+        self.recompute_table_view();
     }
 
     /// Request compiler-driven completions for the current REPL line at the cursor, and open the
@@ -1005,7 +1259,14 @@ impl App {
             self.status = "engine not available".into();
             return;
         };
-        let mut engine = engine.lock().unwrap();
+        // Completions are for what is typed now, so they do not wait for the engine.
+        let mut engine = match engine.try_lock() {
+            Ok(engine) if !self.scan_is_running() => engine,
+            _ => {
+                self.status = "no completions while the engine is busy".into();
+                return;
+            }
+        };
         match engine.request::<crate::model::Completions>(
             "complete",
             serde_json::json!({ "line": line, "cursor": cursor }),
@@ -1026,7 +1287,7 @@ impl App {
     /// The tool definitions available in the current analysis mode — the same set the
     /// AI agent would be offered (atom-only, backend-only, or atom+backend). Drives both
     /// `:tool` dispatch validation and autocomplete.
-    fn active_tool_defs(&self) -> Vec<serde_json::Value> {
+    pub(crate) fn active_tool_defs(&self) -> Vec<serde_json::Value> {
         use crate::agent::tools;
         match (self.engine.is_some(), self.backend.as_ref()) {
             (true, Some(b)) => tools::atom_plus_backend_tool_definitions(b),
@@ -1099,31 +1360,6 @@ impl App {
         self.repl.set_text("reachables");
         self.execute("reachables");
         self.repl.clear();
-    }
-
-    /// Send a request to the engine and, on success, install the returned table as Output.
-    fn dispatch(&mut self, cmd: &str, args: serde_json::Value) -> (bool, String) {
-        let result = {
-            let Some(ref engine_arc) = self.engine else {
-                return (false, "engine not available".into());
-            };
-            let mut engine = engine_arc.lock().unwrap();
-            engine.request::<ResultTable>(cmd, args)
-        };
-        match result {
-            Ok(table) => {
-                let status = format!("{}: showing {} of {} row(s)", table.title, table.rows.len(), table.total);
-                self.output = Some(table);
-                self.flows = None;
-                self.output_state = ListState::default();
-                self.table_filter.clear();
-                self.table_filter_edit = false;
-                self.table_sort = None;
-                self.recompute_table_view();
-                (true, status)
-            }
-            Err(e) => (false, format!("{cmd} failed: {e}")),
-        }
     }
 
     /// Rebuild the table's visible-row index vector from the current filter + sort.
@@ -1199,66 +1435,6 @@ impl App {
         self.output.as_ref().map(|t| t.columns.len()).unwrap_or(0)
     }
 
-    /// Send a `flows` request and install the returned flow set as the Output master/detail view.
-    /// Falls back to the backend query when the atom engine is not available (non-atom mode).
-    fn dispatch_flows(&mut self, args: serde_json::Value) -> (bool, String) {
-        // Atom engine path.
-        if self.engine.is_some() {
-            let engine_arc = self.engine.as_ref().unwrap().clone();
-            let mut engine = engine_arc.lock().unwrap();
-            match engine.request::<FlowSet>("flows", args) {
-                Ok(fs) => {
-                    let status = flow_status(&fs);
-                    self.flows = Some(fs);
-                    self.output = None;
-                    self.flow_state = ListState::default();
-                    self.flow_detail_scroll = 0;
-                    self.recompute_flow_visible();
-                    return (true, status);
-                }
-                Err(e) => return (false, format!("flows failed: {e}")),
-            }
-        }
-
-        // Backend fallback (non-atom mode).
-        let (result, title) = {
-            let backend = match self.backend.as_ref() {
-                Some(b) => b,
-                None => return (false, "engine not available".into()),
-            };
-            let preset = args.get("preset").and_then(Value::as_str).unwrap_or("dataflows");
-            let (kind, t) = match preset {
-                "dataflows" => ("dataflow", "Data Flows"),
-                "reachables" => ("flows", "Reachable Flows"),
-                "cryptos" => ("crypto", "Crypto Usage"),
-                "callgraph" => ("callgraph", "Call Graph"),
-                _ => ("dataflow", "Results"),
-            };
-            (backend.query(kind, None, 200), t.to_string())
-        };
-        let rows: Vec<Vec<crate::model::Cell>> = result
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| vec![crate::model::Cell { v: l.to_string(), k: String::new() }])
-            .collect();
-        let total = rows.len() as i64;
-        let status = format!("{}: {} items", title, total);
-        let table = ResultTable {
-            title,
-            columns: vec![String::new()],
-            rows,
-            total,
-            offset: 0,
-        };
-        self.output = Some(table);
-        self.flows = None;
-        self.flow_state = ListState::default();
-        self.recompute_table_view();
-        (true, status)
-    }
-
-
-
     /// Recompute which flows are visible after applying the sub-flow / mitigation filters.
     fn recompute_flow_visible(&mut self) {
         self.flow_visible.clear();
@@ -1324,6 +1500,10 @@ impl App {
             self.focus = panel;
         }
 
+        if self.click_findings(col, row) {
+            return;
+        }
+
         // Within the summary data rows, select and detect double-click.
         if let Some(area) = self.summary_rows_area
             && contains(&area, col, row) {
@@ -1367,6 +1547,7 @@ impl App {
         if self.output.is_none() && self.flows.is_none()
             && !self.agent_active && self.agent_transcript.is_empty()
             && let Some(area) = self.starter_questions_area
+            && !self.showing_findings()
             && contains(&area, col, row)
         {
             let idx = row.saturating_sub(area.y) as usize;
@@ -1420,23 +1601,9 @@ impl App {
             args["line"] = serde_json::Value::Number(l.into());
         }
 
-        let Some(ref engine_arc) = self.engine else {
-            self.status = "engine not available".into();
-            return;
-        };
-        let mut engine = engine_arc.lock().unwrap();
-        match engine.request::<NodeDetail>("detail", args) {
-            Ok(d) => {
-                self.detail = Some(d);
-                self.detail_focused = false;
-                self.detail_child_scroll = 0;
-                self.detail_code_scroll = 0;
-                self.status = "detail loaded — Right/Tab to focus detail pane".into();
-            }
-            Err(e) => {
-                self.status = format!("detail failed: {e}");
-            }
-        }
+        self.request("details", None, false, |engine, cancel| {
+            ask(engine, cancel, "detail", args).map_or_else(Outcome::Error, Outcome::Detail)
+        });
     }
 
     pub fn close_detail(&mut self) {
@@ -1483,6 +1650,9 @@ impl App {
     /// Position-aware scroll: route a wheel event to whichever pane the pointer is over.
     /// Falls back to the keyboard-focused list when the pointer is not over a specific sub-pane.
     pub fn scroll_at(&mut self, col: u16, row: u16, down: bool) {
+        if self.scroll_findings(col, row, down) {
+            return;
+        }
         // Agent transcript area (takes priority when showing).
         if let Some(area) = self.agent_transcript_area
             && contains(&area, col, row) {
@@ -1866,13 +2036,8 @@ impl App {
             offset: 0,
         };
 
-        self.output = Some(table);
-        self.flows = None;
-        self.output_state = ListState::default();
-        self.table_filter.clear();
-        self.table_filter_edit = false;
-        self.table_sort = None;
-        self.recompute_table_view();
+        self.view = None;
+        self.install_table(table, None);
         self.status = format!("BOM: {} components, {} dependencies, {} services",
             store.total_components, store.total_dependencies, store.total_services);
         self.focus = Panel::Output;
@@ -1885,31 +2050,15 @@ impl App {
         }
     }
 
-    /// Apply the result of a background flow query to the app state.
-    pub fn apply_flow_outcome(&mut self, outcome: FlowOutcome) -> (bool, String) {
-        match outcome {
-            FlowOutcome::Result(fs) => {
-                let status = flow_status(&fs);
-                self.flows = Some(fs);
-                self.output = None;
-                self.flow_state = ListState::default();
-                self.flow_detail_scroll = 0;
-                self.recompute_flow_visible();
-                (true, status)
-            }
-            FlowOutcome::Error(e) => (false, e),
-        }
-    }
-
-    /// Cancel a long-running flow command (dataflows/reachables/cryptos).
+    /// Give up the request that the background thread works on.
     pub fn cancel_flow(&mut self) {
         if let Some(ref cancel) = self.flow_cancel {
             cancel.store(true, AtomicOrdering::SeqCst);
         }
-        self.flow_result_rx = None;
+        self.result_rx = None;
         self.flow_cancel = None;
         if let Some(p) = self.pending.take()
-            && let Some(e) = self.repl.entries.get_mut(p.entry_idx) {
+            && let Some(e) = p.entry_idx.and_then(|i| self.repl.entries.get_mut(i)) {
                 e.status = "cancelled".into();
         }
     }
@@ -2326,6 +2475,31 @@ impl App {
     }
 }
 
+/// Ask the engine, unless the request was given up while another one had the engine.
+fn ask<T: serde::de::DeserializeOwned>(
+    engine: Option<&Arc<Mutex<Engine>>>,
+    cancel: &AtomicBool,
+    cmd: &str,
+    args: Value,
+) -> Result<T, String> {
+    let engine = engine.ok_or(format!("{cmd} failed: engine not available"))?;
+    let mut engine = engine.lock().map_err(|_| "the engine stopped")?;
+    if cancel.load(AtomicOrdering::Relaxed) {
+        return Err("cancelled".into());
+    }
+    engine.request(cmd, args).map_err(|e: EngineError| format!("{cmd} failed: {e}"))
+}
+
+impl From<Shown> for Outcome {
+    fn from(shown: Shown) -> Self {
+        match shown {
+            Shown::Table(table) => Outcome::Table(table, None),
+            Shown::Flows(flows) => Outcome::Flows(flows),
+            Shown::Nothing(title, why) => Outcome::Nothing(title.into(), why),
+        }
+    }
+}
+
 /// Build the `help` text listing what a human can type in the REPL, plus a reference
 /// to the tools the AI agent calls on its own. `agent_enabled` toggles the AI-specific
 /// lines; `backend_name` (e.g. "rusi") names the loaded non-atom backend, if any.
@@ -2557,7 +2731,7 @@ pub fn map_atom_to_rusi_tool(tool: &str) -> String {
     map_atom_to_backend_tool(tool, "rusi")
 }
 
-fn contains(r: &Rect, col: u16, row: u16) -> bool {
+pub(crate) fn contains(r: &Rect, col: u16, row: u16) -> bool {
     col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height
 }
 

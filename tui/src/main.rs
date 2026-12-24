@@ -8,15 +8,20 @@ mod config;
 mod dosai;
 mod engine;
 mod evidence;
+mod findings;
 mod golem;
+mod keys;
 mod kosi;
 mod mcp;
 mod model;
 mod repl;
 mod rusi;
+mod scan;
 mod shared;
 mod ui;
+mod views;
 
+use crate::shared::programs::RealPath;
 use agent::report::{ExportFormat, MinSeverity, Report, ReportFormat, ReportSettings, View};
 use agent::{report::SchemaVersion, finding::FindingSet, finding::RunProfile, finding::TokenLedger, process_note::ProcessNote, AgentCtx, DebugLogger};
 use app::{App, BgStatus, BgTaskInfo, InitPhase, Panel};
@@ -31,8 +36,7 @@ use ui::theme::Theme;
 use clap::Parser;
 use crossterm::{
     event::{
-        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
-        KeyModifiers, MouseButton, MouseEventKind,
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind,
     },
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
@@ -186,6 +190,12 @@ enum CliCommand {
     /// per-stage text is not. Recommend `--effort high` (or `--effort max`) and
     /// temperature 0 where supported for maximum reproducibility.
     Audit {
+        /// Leave out the findings that this file lists, written with `chennai triage baseline`.
+        #[arg(long, value_name = "FILE")]
+        baseline: Option<PathBuf>,
+        /// Also use the scan rules of this TOML file. Can be given more than once.
+        #[arg(long, value_name = "FILE")]
+        rules: Vec<PathBuf>,
         /// Project path (directory, .atom file or binary) to analyse.
         #[arg()]
         path: Option<PathBuf>,
@@ -296,6 +306,122 @@ enum CliCommand {
         #[arg(long, requires = "reproduce", default_value_t = 120,
               value_parser = clap::value_parser!(u64).range(1..=3600))]
         reproduce_timeout: u64,
+    },
+    /// Find weaknesses with a fixed set of rules, without a model, a key or a network.
+    ///
+    /// The project is analyzed first, and that analysis is used again until a file changes. The rules then look
+    /// at the paths from input to dangerous calls. A finding says that such a path exists. Nobody
+    /// has reviewed it, and the report lists the paths that the rules left out. Exit status: 0 when the
+    /// scan ran, 1 when --fail-on applies, 2 when nothing could be assessed.
+    Scan {
+        /// Project directory, or an .atom file (default: the current directory).
+        #[arg()]
+        path: Option<PathBuf>,
+        /// Source root directory.
+        #[arg(long)]
+        source: Option<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Report only what changed since this revision, such as origin/main.
+        #[arg(long, value_name = "REVISION")]
+        since: Option<String>,
+        /// Directory for the reports (default: .chen/chennai-reports in the project).
+        #[arg(long)]
+        reports_dir: Option<PathBuf>,
+        /// Print the report as JSON instead of Markdown (schema: chennai.audit.v2).
+        #[arg(long, default_value_t = false)]
+        json: bool,
+        /// Also write these exports into the reports directory: sarif, vdr (CycloneDX) and
+        /// advisory.
+        #[arg(long, value_enum, value_delimiter = ',')]
+        export: Vec<ExportFormat>,
+        /// Leave findings below this severity out of the Markdown reports and the exports.
+        #[arg(long, value_enum)]
+        min_severity: Option<MinSeverity>,
+        /// Exit with status 1 when there is a finding of at least this severity.
+        #[arg(long, value_enum, value_name = "SEVERITY")]
+        fail_on: Option<MinSeverity>,
+        /// Leave out the findings that this file lists, written with `chennai triage baseline`.
+        #[arg(long, value_name = "FILE")]
+        baseline: Option<PathBuf>,
+        /// Use this threat model instead of the one in the project. An empty file stands for none.
+        #[arg(long, value_name = "FILE")]
+        threat_model: Option<PathBuf>,
+        /// Also use the rules of this TOML file. Can be given more than once. The file
+        /// ~/.config/chennai/rules.toml is always used.
+        #[arg(long, value_name = "FILE")]
+        rules: Vec<PathBuf>,
+        /// Print the rules and exit.
+        #[arg(long, default_value_t = false)]
+        list_rules: bool,
+    },
+    /// Show where input enters a project and which dangerous calls it reaches.
+    ///
+    /// Lists the entry points with the calls each one reaches, and the functions that most paths go
+    /// through. It uses the analysis of `chennai scan` and no model.
+    Surface {
+        /// The project, or an `.atom` file (default: the current directory).
+        path: Option<PathBuf>,
+        /// The source of an `.atom` file or a binary.
+        #[arg(long)]
+        source: Option<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Directory for the analysis (default: .chen/chennai-reports in the project).
+        #[arg(long)]
+        reports_dir: Option<PathBuf>,
+        /// Print the lists as JSON.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+        /// Also follow the sources and calls of this rule file. Can be given more than once.
+        #[arg(long, value_name = "FILE")]
+        rules: Vec<PathBuf>,
+    },
+    /// Explain a finding of the last scan or audit in words.
+    ///
+    /// Uses templates and no model. It says how the value gets to the dangerous call, why that is
+    /// dangerous, how it is usually fixed, and what is left to check.
+    Explain {
+        /// The id of the finding, or its start.
+        id: String,
+        /// The project.
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        /// The report with the finding (default: .chen/chennai-reports/report.json in the project).
+        #[arg(long, value_name = "FILE")]
+        report: Option<PathBuf>,
+    },
+    /// Decide about the findings of the last scan or audit.
+    ///
+    /// Without a command it lists the findings with the decisions about them. A decision holds
+    /// until the code of the finding changes.
+    Triage {
+        #[command(subcommand)]
+        action: Option<TriageCommand>,
+        /// The project.
+        #[arg(long, global = true, default_value = ".")]
+        path: PathBuf,
+        /// The report to decide about (default: .chen/chennai-reports/report.json in the project).
+        #[arg(long, global = true, value_name = "FILE")]
+        report: Option<PathBuf>,
+    },
+    /// Check rules of your own against samples.
+    ///
+    /// Scans a copy of a directory and compares the findings with its marks. A comment
+    /// `scan: <rule>` marks the line of a call that has to be found. With --rules, only the rules of
+    /// those files are compared.
+    #[command(name = "test-rules")]
+    TestRules {
+        /// The directory with the samples of one language.
+        samples: PathBuf,
+        /// The rule file to test. Can be given more than once.
+        #[arg(long, value_name = "FILE")]
+        rules: Vec<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
     },
     /// Write patches for one finding of a saved report, each checked on a copy of the project.
     ///
@@ -421,6 +547,45 @@ enum CliCommand {
 }
 
 #[derive(clap::Subcommand, Debug)]
+enum TriageCommand {
+    /// The finding is real. It stays in the reports.
+    Accept {
+        /// The id of the finding, or its start.
+        id: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// The finding is not a problem. Reports leave it out and give the reason.
+    Dismiss {
+        /// The id of the finding, or its start.
+        id: String,
+        #[arg(long)]
+        reason: String,
+    },
+    /// Leave the finding out until a date.
+    Postpone {
+        /// The id of the finding, or its start.
+        id: String,
+        /// The day on which it is back, such as 2027-03-31 (default: in 30 days).
+        #[arg(long)]
+        until: Option<chrono::NaiveDate>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Take a decision back.
+    Clear {
+        /// The id of the finding, or its start.
+        id: String,
+    },
+    /// Record all findings without a decision as known, so that later runs show only new ones.
+    Baseline {
+        /// Write them to a file for --baseline, instead of storing them for this user.
+        #[arg(long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
 enum ThreatModelCommand {
     /// Write a draft of .chennai/threat-model.md from what the analyzer reports, for a person to
     /// edit. Uses no model and never overwrites a file.
@@ -479,12 +644,14 @@ fn fetch_atom_tags(eng: &mut Engine) -> Option<String> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    shared::programs::keep_out_of_the_current_folder();
     let args = Args::parse();
 
     // Check for subcommands before anything else.
     if let Some(cmd) = &args.command {
         return run_subcommand(cmd);
     }
+    use_rules(&[]);
 
     eprintln!(
         r#"
@@ -512,7 +679,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     // Prefer an absolute path over a relative one like "."; fall back to the raw path if
     // canonicalization fails (e.g. the path does not exist yet).
-    let path_buf = std::fs::canonicalize(&path_buf).unwrap_or(path_buf);
+    let path_buf = path_buf.real_path().unwrap_or(path_buf);
     let path = &path_buf;
 
     let mut config = Config::load_with_base_url(args.provider.as_deref(), args.model.as_deref(), args.api_key.as_deref(), args.base_url.as_deref(), args.no_thinking, args.effort.as_deref(), args.orchestrate, args.max_subagents, args.turn_budget, args.token_budget);
@@ -813,6 +980,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
 
         // Spawn background generation tasks.
+        shared::keep_screen_clean();
         let bg_progress = Arc::new(Mutex::new(Vec::new()));
 
         // cdxgen task.
@@ -995,6 +1163,7 @@ fn run_non_atom_mode(
 
     // Slow path: spawn background tasks for cdxgen and/or analysis tool.
     let source_root_str = source_root.clone().unwrap_or_else(|| project_root(source_dir).to_string_lossy().to_string());
+    shared::keep_screen_clean();
     let bg_progress = Arc::new(Mutex::new(Vec::new()));
 
     // cdxgen task (if no BOM loaded).
@@ -1655,7 +1824,8 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
         }
 
         // Check if the agent just asked to start (execute() set agent_active but no rx yet).
-        if app.agent_active && app.agent_rx.is_none() {
+        // It waits for the engine, which the scan may have, without keeping the interface from drawing.
+        if app.agent_active && app.agent_rx.is_none() && !app.engine_is_busy() {
             // Recreate agent context if it was consumed by a previous run.
             if agent_ctx.is_none() && config.enabled
                 && let Ok(provider) = agent::create_provider(&config) {
@@ -1793,30 +1963,9 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
             }
         }
 
-        // Background flow query result (from dataflows/reachables/cryptos).
-        if let Some(ref rx) = app.flow_result_rx {
-            match rx.try_recv() {
-                Ok(outcome) => {
-                    let entry_idx = app.pending.as_ref().map(|p| p.entry_idx);
-                    let (ok, status) = app.apply_flow_outcome(outcome);
-                    if let Some(idx) = entry_idx
-                        && let Some(e) = app.repl.entries.get_mut(idx) {
-                            e.status = status.clone();
-                            e.ok = ok;
-                    }
-                    app.status = status;
-                    if ok { app.focus = Panel::Output; }
-                    app.flow_result_rx = None;
-                    app.flow_cancel = None;
-                    app.pending = None;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    app.flow_result_rx = None;
-                    app.flow_cancel = None;
-                    app.pending = None;
-                }
-            }
+        app.poll_result();
+        if app.init_phase == InitPhase::Ready {
+            app.poll_findings(source_root.as_deref(), &reports_dir);
         }
 
         if !event::poll(std::time::Duration::from_millis(50))? {
@@ -1824,227 +1973,10 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
         }
 
         match event::read()? {
-            Event::Key(key) if key.kind == KeyEventKind::Press => {
-                // Ctrl+S saves the current report regardless of panel focus.
-                if key.code == KeyCode::Char('s') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    app.save_report(&reports_dir);
-                } else {
-                    handle_key(app, key);
-                }
-            }
-            Event::Mouse(m) => handle_mouse(app, m),
+            Event::Key(key) if key.kind == KeyEventKind::Press => keys::handle_key(app, key, &reports_dir),
+            Event::Mouse(m) => keys::handle_mouse(app, m),
             _ => {}
         }
-    }
-}
-
-fn handle_key(app: &mut App, key: KeyEvent) {
-    if app.focus == Panel::Repl {
-        handle_repl_key(app, key);
-        return;
-    }
-
-    let code = key.code;
-
-    // Agent view: c = cancel, arrow keys scroll.
-    if (app.agent_active || (!app.agent_transcript.is_empty() && app.output.is_none() && app.flows.is_none()))
-        && app.focus == Panel::Output
-    {
-        match code {
-            KeyCode::Char('c') | KeyCode::Char('C') => {
-                if app.agent_active {
-                    app.cancel_agent();
-                    app.status = "agent cancelled".into();
-                }
-                return;
-            }
-            KeyCode::Char('t') | KeyCode::Char('T') => {
-                app.agent_thinking_expanded = !app.agent_thinking_expanded;
-                app.status = if app.agent_thinking_expanded { "thinking: expanded" } else { "thinking: collapsed" }.into();
-                return;
-            }
-            KeyCode::Char('e') | KeyCode::Char('E') => {
-                // Exit agent transcript view and show normal output panel.
-                app.agent_transcript.clear();
-                app.agent_scroll = 0;
-                app.status = "agent view cleared".into();
-                return;
-            }
-            KeyCode::Up | KeyCode::Char('k') => { app.agent_scroll_up(); return; }
-            KeyCode::Down | KeyCode::Char('j') => { app.agent_scroll_down(); return; }
-            KeyCode::PageUp | KeyCode::Char('b') => { app.agent_page_up(); return; }
-            KeyCode::PageDown | KeyCode::Char(' ') => { app.agent_page_down(); return; }
-            KeyCode::Home | KeyCode::Char('g') => { app.agent_scroll = 0; app.agent_auto_scroll = false; return; }
-            KeyCode::End | KeyCode::Char('G') => { app.agent_auto_scroll = true; return; }
-            KeyCode::Esc => {
-                if app.flow_cancel.is_some() {
-                    app.cancel_flow();
-                    app.status = "cancelled".into();
-                } else if app.agent_active {
-                    app.cancel_agent();
-                    app.status = "agent cancelled".into();
-                } else {
-                    // Clear agent transcript and go back to normal view.
-                    app.agent_transcript.clear();
-                    app.agent_scroll = 0;
-                }
-                return;
-            }
-            _ => {}
-        }
-    }
-
-    // Filter / sort for the focused Output table.
-    if app.focus == Panel::Output && app.output.is_some() {
-        if app.table_filter_edit {
-            match code {
-                KeyCode::Esc => app.clear_table_filter(),
-                KeyCode::Enter => app.end_table_filter(),
-                KeyCode::Backspace => app.table_filter_backspace(),
-                KeyCode::Char(c) => app.table_filter_input(c),
-                _ => {}
-            }
-            return;
-        }
-        match code {
-            KeyCode::Char('/') => { app.start_table_filter(); return; }
-            KeyCode::Char(d @ '1'..='9') => {
-                let col = d as usize - '1' as usize;
-                if col < app.table_columns() { app.sort_by_column(col); }
-                return;
-            }
-            _ => {}
-        }
-    }
-
-    if app.focus == Panel::Output && app.detail_focused {
-        match code {
-            KeyCode::Up | KeyCode::Char('k') => app.detail_scroll_up(),
-            KeyCode::Down | KeyCode::Char('j') => app.detail_scroll_down(),
-            KeyCode::Left | KeyCode::Char('h') => app.toggle_detail_focus(),
-            KeyCode::Esc => app.close_detail(),
-            KeyCode::Tab => app.focus = app.focus.next(app.non_atom),
-            KeyCode::BackTab => app.focus = app.focus.prev(app.non_atom),
-            _ => {}
-        }
-        return;
-    }
-
-    if app.focus == Panel::Output && app.detail.is_some() {
-        match code {
-            KeyCode::Esc => { app.close_detail(); return; }
-            KeyCode::Right | KeyCode::Char('l') => { app.toggle_detail_focus(); return; }
-            _ => {}
-        }
-    }
-
-    let page = 10usize;
-    match code {
-        KeyCode::Char('c') | KeyCode::Char('C') if app.flow_cancel.is_some() => {
-            app.cancel_flow();
-            app.status = "cancelled".into();
-        }
-        KeyCode::Char('q') | KeyCode::Char('Q') => app.should_quit = true,
-        KeyCode::Esc => {
-            if app.flow_cancel.is_some() {
-                app.cancel_flow();
-                app.status = "cancelled".into();
-            } else if app.agent_active {
-                app.cancel_agent();
-                app.status = "agent cancelled".into();
-            } else {
-                app.should_quit = true;
-            }
-        }
-        KeyCode::Tab => app.focus = app.focus.next(app.non_atom),
-        KeyCode::BackTab => app.focus = app.focus.prev(app.non_atom),
-
-        KeyCode::Up | KeyCode::Char('k') => {
-            if let Some((s, _)) = app.focused_list() { s.up(); }
-        }
-        KeyCode::Down | KeyCode::Char('j') => {
-            if let Some((s, len)) = app.focused_list() { s.down(len); }
-        }
-        KeyCode::PageUp | KeyCode::Char('b') => {
-            if let Some((s, _)) = app.focused_list() { s.page_up(page); }
-        }
-        KeyCode::PageDown | KeyCode::Char(' ') => {
-            if let Some((s, len)) = app.focused_list() { s.page_down(page, len); }
-        }
-        KeyCode::Home | KeyCode::Char('g') => {
-            if let Some((s, _)) = app.focused_list() { s.home(); }
-        }
-        KeyCode::End | KeyCode::Char('G') => {
-            if let Some((s, len)) = app.focused_list() { s.end(len); }
-        }
-        KeyCode::Enter => app.on_enter(),
-
-        KeyCode::Right | KeyCode::Char('l') if app.focus == Panel::Output => {
-            app.toggle_detail_focus();
-        }
-        KeyCode::Char('s') => app.toggle_subflows(),
-        KeyCode::Char('m') => app.toggle_mitigated(),
-        KeyCode::Char('d') | KeyCode::Char('D') => app.run_dataflows(),
-        KeyCode::Char('r') | KeyCode::Char('R') => app.run_reachables(),
-        _ => {}
-    }
-}
-
-fn handle_repl_key(app: &mut App, key: KeyEvent) {
-    let code = key.code;
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-
-    let is_complete_trigger = (ctrl && matches!(code, KeyCode::Char(' ') | KeyCode::Char('@')))
-        || code == KeyCode::Null;
-    if is_complete_trigger {
-        app.request_completions();
-        return;
-    }
-
-    if app.repl.is_completing() {
-        match code {
-            KeyCode::Up => app.repl.completion_up(),
-            KeyCode::Down => app.repl.completion_down(),
-            KeyCode::Tab | KeyCode::Enter => app.repl.accept_completion(),
-            KeyCode::Esc => app.repl.close_completion(),
-            _ => {
-                app.repl.close_completion();
-                handle_repl_edit(app, code);
-            }
-        }
-        return;
-    }
-
-    match code {
-        KeyCode::Esc => app.should_quit = true,
-        KeyCode::Tab => app.focus = app.focus.next(app.non_atom),
-        KeyCode::BackTab => app.focus = app.focus.prev(app.non_atom),
-        KeyCode::Enter => app.on_enter(),
-        _ => handle_repl_edit(app, code),
-    }
-}
-
-fn handle_repl_edit(app: &mut App, code: KeyCode) {
-    match code {
-        KeyCode::Char(c) => app.repl.insert(c),
-        KeyCode::Backspace => app.repl.backspace(),
-        KeyCode::Delete => app.repl.delete(),
-        KeyCode::Left => app.repl.left(),
-        KeyCode::Right => app.repl.right(),
-        KeyCode::Home => app.repl.home(),
-        KeyCode::End => app.repl.end(),
-        KeyCode::Up => app.repl.recall_prev(),
-        KeyCode::Down => app.repl.recall_next(),
-        _ => {}
-    }
-}
-
-fn handle_mouse(app: &mut App, m: crossterm::event::MouseEvent) {
-    match m.kind {
-        MouseEventKind::Down(MouseButton::Left) => app.on_click(m.column, m.row),
-        MouseEventKind::ScrollDown => app.scroll_at(m.column, m.row, true),
-        MouseEventKind::ScrollUp   => app.scroll_at(m.column, m.row, false),
-        _ => {}
     }
 }
 
@@ -2383,6 +2315,9 @@ fn gather_evidence(
     if let Some(missing) = given.iter().find(|p| !p.exists()) {
         return Err(format!("--evidence {}: no such file or directory", missing.display()).into());
     }
+    if reports_dir.ancestors().any(|p| p.ends_with(".chen")) {
+        agent::seal::refuse_links(reports_dir)?;
+    }
     std::fs::create_dir_all(reports_dir)?;
     let project = source_root.map(Path::new).filter(|p| p.is_dir());
     if let (Some(project), true) = (project, make && given.is_empty()) {
@@ -2495,6 +2430,7 @@ fn open_atom(
 /// construct AgentCtx, call audit::run_audit, emit JSON if requested, and exit.
 #[allow(clippy::too_many_arguments)]
 fn run_audit_subcommand(
+    baseline: Option<&Path>,
     path: Option<&Path>,
     source: Option<&str>,
     engine_cmd: Option<&str>,
@@ -2527,7 +2463,7 @@ fn run_audit_subcommand(
         Some(p) => p.to_path_buf(),
         None => std::env::current_dir()?,
     };
-    let path_buf = std::fs::canonicalize(&path_buf).unwrap_or(path_buf);
+    let path_buf = path_buf.real_path().unwrap_or(path_buf);
     let path = &path_buf;
     configure_reports(path, min_severity, exports);
 
@@ -2571,11 +2507,11 @@ fn run_audit_subcommand(
         given.push(path.to_path_buf());
     }
     let mut evidence = gather_evidence(source_root.as_deref(), &reports_dir, &given, change.is_none())?;
-    let atom = engine.as_ref().and_then(|e| e.lock().unwrap().atom.clone());
-    if let (Some(atom), Some(root)) = (atom, &source_root)
+    let atom = engine.as_ref().and_then(|e| e.lock().unwrap().atom.clone().map(|atom| (e, atom)));
+    if let (Some((engine, atom)), Some(root)) = (atom, &source_root)
         && evidence.leads(evidence::Kind::Package).next().is_some()
     {
-        match bom::uses::load(&atom, Path::new(root), &reports_dir) {
+        match bom::uses::load(&atom, Path::new(root), &reports_dir, |to| engine.lock().unwrap().copy_atom(to)) {
             Ok(uses) => evidence.add_uses(&uses),
             Err(e) => eprintln!("[audit] The uses of packages are not listed: {e}"),
         }
@@ -2583,6 +2519,7 @@ fn run_audit_subcommand(
     let run = agent::record::RunRecord {
         evidence: Some(Arc::new(evidence)),
         change: change.map(Arc::new),
+        baseline: baseline.map(agent::triage::Decisions::read).transpose()?.map(Arc::new),
         ..Default::default()
     };
 
@@ -2668,7 +2605,7 @@ fn write_patches(
     options: &agent::patch::Options,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let path = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
+    let path = path.real_path().map_err(|e| format!("{}: {e}", path.display()))?;
     if !path.is_dir() {
         return Err("chennai patch needs a project directory with source code".into());
     }
@@ -2757,7 +2694,7 @@ fn init_threat_model(
         Some(p) => p.to_path_buf(),
         None => std::env::current_dir()?,
     };
-    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    let path = path.real_path().unwrap_or(path);
     let source_dir = source.map_or_else(|| path.clone(), PathBuf::from);
     let root = project_root(&source_dir).to_path_buf();
     if let Some(found) = agent::threat_model::existing(&root) {
@@ -2827,6 +2764,8 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         }
         CliCommand::Audit {
+            rules,
+            baseline,
             path,
             source,
             engine,
@@ -2858,7 +2797,10 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             reproduce,
             reproduce_image,
             reproduce_timeout,
-        } => run_audit_subcommand(
+        } => {
+            use_rules(rules);
+            run_audit_subcommand(
+            baseline.as_deref(),
             path.as_deref(),
             source.as_deref(),
             engine.as_deref(),
@@ -2892,7 +2834,83 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                     timeout: std::time::Duration::from_secs(*reproduce_timeout),
                 }),
             },
-        ),
+        )
+        }
+        CliCommand::Scan {
+            path, source, engine, since, reports_dir, json, export, min_severity, fail_on, rules, list_rules, baseline,
+            threat_model,
+        } => {
+            use_rules(rules);
+            if *list_rules {
+                println!("{}", scan::list_rules());
+                return Ok(());
+            }
+            let options = scan::run::Options {
+                path: path.clone().unwrap_or_else(|| PathBuf::from(".")),
+                source: source.clone(),
+                engine: engine.clone(),
+                since: since.clone(),
+                reports_dir: reports_dir.clone(),
+                baseline: baseline.clone(),
+                threat_model: threat_model.clone(),
+            };
+            let view = View { min_severity: min_severity.map(Into::into), include_low_value: false };
+            let outcome = scan::run::run(&options, &view, export).unwrap_or_else(|e| exit_unreadable(&e));
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&outcome.document)?);
+            } else {
+                print!("{}", outcome.markdown);
+            }
+            if let Some(reason) = &outcome.failed {
+                exit_unreadable(&format!("nothing was assessed: {reason}"));
+            }
+            if let Some(minimum) = fail_on {
+                let count = outcome.at_least(&(*minimum).into());
+                if count > 0 {
+                    eprintln!("[scan] {count} path(s) found that nobody has reviewed; --fail-on applies.");
+                    std::process::exit(1);
+                }
+            }
+            Ok(())
+        }
+        CliCommand::Surface { path, source, engine, reports_dir, json, rules } => {
+            use_rules(rules);
+            let options = scan::run::Options {
+                path: path.clone().unwrap_or_else(|| PathBuf::from(".")),
+                source: source.clone(),
+                engine: engine.clone(),
+                reports_dir: reports_dir.clone(),
+                ..Default::default()
+            };
+            let surface = scan::run::surface(&options).unwrap_or_else(|e| exit_unreadable(&e));
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&surface)?);
+            } else {
+                println!("{}", surface.render());
+            }
+            Ok(())
+        }
+        CliCommand::Explain { id, path, report } => {
+            let text = run_explain(id, path, report.as_deref()).unwrap_or_else(|e| exit_unreadable(&e));
+            println!("{text}");
+            Ok(())
+        }
+        CliCommand::Triage { action, path, report } => {
+            let text = run_triage(action.as_ref(), path, report.as_deref()).unwrap_or_else(|e| exit_unreadable(&e));
+            println!("{text}");
+            Ok(())
+        }
+        CliCommand::TestRules { samples, rules, engine } => {
+            let set = scan::own::RuleSet::with(rules).unwrap_or_else(|e| exit_unreadable(&e));
+            scan::own::activate(set);
+            let (text, same) =
+                scan::own::test(samples, engine.clone()).unwrap_or_else(|e| exit_unreadable(&e));
+            println!("{text}");
+            if !same {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         CliCommand::Patch {
             finding,
             path,
@@ -2934,7 +2952,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             let dirs = if allow_dir.is_empty() { vec![PathBuf::from(".")] } else { allow_dir.clone() };
             let allowed: Result<Vec<PathBuf>, String> = dirs
                 .iter()
-                .map(|d| d.canonicalize().map_err(|e| format!("--allow-dir {}: {e}", d.display())))
+                .map(|d| d.real_path().map_err(|e| format!("--allow-dir {}: {e}", d.display())))
                 .collect();
             let options = mcp::Options {
                 allowed: allowed?,
@@ -2990,6 +3008,87 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Leave with status 2 when a report cannot be read, apart from the 1 of `--fail-on`.
+/// The project, and the last report about it with the decisions that count today.
+fn open_report(
+    path: &Path,
+    report: Option<&Path>,
+) -> Result<(PathBuf, Report, agent::triage::Decisions), String> {
+    let root = path.real_path().map_err(|e| format!("{}: {e}", path.display()))?;
+    let in_project = root.join(".chen").join("chennai-reports").join("report.json");
+    let given = report.is_some();
+    let mut report = agent::triage::own_report(report.unwrap_or(&in_project))?;
+    // A decision about another project would be saved here and never be used.
+    let about = report.path.as_deref().map(Path::new).filter(|p| given && p.is_absolute() && p.is_dir());
+    if let Some(about) = about.filter(|p| p.real_path().is_ok_and(|p| p != root)) {
+        return Err(format!("the report is about {0}; add --path {0}", about.display()));
+    }
+    let decisions = agent::triage::Decisions::load(&root)?;
+    decisions.show_in(&mut report.findings);
+    Ok((root, report, decisions))
+}
+
+fn run_explain(id: &str, path: &Path, report: Option<&Path>) -> Result<String, String> {
+    let (root, report, _) = open_report(path, report)?;
+    Ok(agent::explain::explain(agent::triage::find(&report, id)?, root.to_str()))
+}
+
+/// `chennai triage`. Returns the text for stdout.
+fn run_triage(action: Option<&TriageCommand>, path: &Path, report: Option<&Path>) -> Result<String, String> {
+    use agent::triage::{self, Decisions, POSTPONE_DAYS, Triage, TriageState};
+    let (root, report, mut decisions) = open_report(path, report)?;
+    let Some(action) = action else {
+        return Ok(agent::markdown::plain_list(&report.findings));
+    };
+    let (id, triage) = match action {
+        TriageCommand::Accept { id, reason } => {
+            (id, Some(Triage { state: TriageState::Accepted, reason: reason.clone(), until: None }))
+        }
+        TriageCommand::Dismiss { id, reason } => {
+            (id, Some(Triage { state: TriageState::Dismissed, reason: Some(reason.clone()), until: None }))
+        }
+        TriageCommand::Postpone { id, until, reason } => {
+            let today = chrono::Local::now().date_naive();
+            let until = until.or(today.checked_add_days(chrono::Days::new(POSTPONE_DAYS)));
+            if until.is_none_or(|until| until <= today) {
+                return Err("the date of --until has to be after today".into());
+            }
+            (id, Some(Triage { state: TriageState::Postponed, reason: reason.clone(), until }))
+        }
+        TriageCommand::Clear { id } => (id, None),
+        TriageCommand::Baseline { output: Some(file) } => {
+            let mut baseline = Decisions::default();
+            let count = baseline.add_baseline(&report)?;
+            baseline.write_baseline(file)?;
+            return Ok(format!("{count} finding(s) are in {}.", file.display()));
+        }
+        TriageCommand::Baseline { output: None } => {
+            let count = decisions.add_baseline(&report)?;
+            decisions.save(&root)?;
+            return Ok(format!("{count} finding(s) are known now. The next run leaves them out."));
+        }
+    };
+    let finding = triage::find(&report, id)?;
+    let done = match triage {
+        Some(triage) => {
+            let words = triage.words();
+            decisions.decide(finding, triage)?;
+            words
+        }
+        None if decisions.clear(finding) => "open again".into(),
+        None => return Err(format!("there is no decision about {}", finding.id)),
+    };
+    decisions.save(&root)?;
+    let (title, place) = (&finding.title, agent::markdown::plain_place(finding));
+    Ok(agent::markdown::visible(&format!("{} {title} ({place}): {done}. The next run uses it.", finding.id)))
+}
+
+/// Add the user's own rule file and `files` to the built-in rules.
+fn use_rules(files: &[PathBuf]) {
+    let files: Vec<PathBuf> = scan::own::user_file().into_iter().chain(files.iter().cloned()).collect();
+    let set = scan::own::RuleSet::with(&files).unwrap_or_else(|e| exit_unreadable(&e));
+    scan::own::activate(set);
+}
+
 fn exit_unreadable(error: &str) -> ! {
     eprintln!("error: {error}");
     std::process::exit(2);

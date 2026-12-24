@@ -1,5 +1,8 @@
 //! Rendering: three stacked panels (Summary, REPL, Output) plus a status bar.
 
+pub mod findings;
+pub mod help;
+pub mod palette;
 pub mod theme;
 
 use crate::app::{tool_label, AgentEntry, App, BgStatus, InitPhase, Panel};
@@ -18,6 +21,13 @@ use ratatui::Frame;
 const REPL_PROMPT: &str = "✦ ";
 
 pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme) {
+    render_panels(frame, app, theme);
+    // Drawn last, over the panels.
+    palette::render(frame, app, theme);
+    help::render(frame, app, theme);
+}
+
+fn render_panels(frame: &mut Frame, app: &mut App, theme: &Theme) {
     app.panel_rects.clear();
 
     if app.non_atom {
@@ -45,7 +55,7 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme) {
     // Once a result is showing, the Summary panel collapses to a single line to give the result
     // more room; it expands again whenever it has focus (Tab or a click lands on it).
     let summary_collapsed =
-        app.focus != Panel::Summary && (app.output.is_some() || app.flows.is_some() || app.agent_active);
+        app.focus != Panel::Summary && (app.output.is_some() || app.flows.is_some() || app.agent_active || app.showing_findings());
     let summary_constraint = if summary_collapsed {
         Constraint::Length(1)
     } else {
@@ -401,9 +411,10 @@ fn style_for_kind(kind: &str, theme: &Theme) -> Style {
 
 fn column_weight(name: &str) -> u16 {
     match name {
-        "Code" | "Full Name" | "Symbol" | "Imported Entity" => 4,
+        "Code" | "Full Name" | "Symbol" | "Imported Entity" | "Caller" | "Calls" | "Description" => 4,
+        "Package" | "Path" | "Handler" => 3,
         "File" | "Name" | "Value" => 2,
-        "Line Count" | "Methods" | "Size" | "Count" => 1,
+        "Line Count" | "Methods" | "Size" | "Count" | "Line" | "Uses" | "Method" | "Severity" => 1,
         _ => 2,
     }
 }
@@ -411,6 +422,13 @@ fn column_weight(name: &str) -> u16 {
 fn render_output(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let focused = app.focus == Panel::Output;
     app.table_header_cells.clear();
+
+    // The findings are the first screen, and what shows when no other result does.
+    if app.showing_findings() {
+        app.starter_questions_area = None;
+        findings::render(frame, app, theme, area);
+        return;
+    }
 
     // Agent transcript view takes priority when agent is or was active.
     if app.agent_active || (!app.agent_transcript.is_empty() && app.output.is_none() && app.flows.is_none()) {
@@ -1589,20 +1607,28 @@ fn render_status(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
         }
     }
 
+    if app.scan_is_running() {
+        spans.push(Span::styled("applying rules ", Style::default().fg(theme.accent)));
+    }
+
     // Main status message.
     let text = if app.status.is_empty() {
         if matches!(app.init_phase, InitPhase::Starting) {
             "Initialising...".to_string()
         } else {
-            "q quit \u{B7} Tab panel \u{B7} \u{2191}/\u{2193} move \u{B7} Enter run \u{B7} d data flows \u{B7} r reachable \u{B7} / filter \u{B7} 1-9 sort \u{B7} s/m toggles".to_string()
+            "Tab panel \u{B7} \u{2191}/\u{2193} move \u{B7} Enter open \u{B7} f findings \u{B7} v next view \u{B7} q quit".to_string()
         }
     } else {
         app.status.clone()
     };
     spans.push(Span::styled(text, Style::default().fg(theme.muted)));
 
-    let p = Paragraph::new(Line::from(spans));
-    frame.render_widget(p, area);
+    let hint = "? keys \u{B7} Ctrl+P search";
+    let width = hint.chars().count() as u16 + 1;
+    let [status, keys] = Layout::horizontal([Constraint::Min(0), Constraint::Length(width)]).areas(area);
+    frame.render_widget(Paragraph::new(Line::from(spans)), status);
+    let hint = Paragraph::new(hint).alignment(Alignment::Right).style(Style::default().fg(theme.accent));
+    frame.render_widget(hint, keys);
 }
 
 #[cfg(test)]

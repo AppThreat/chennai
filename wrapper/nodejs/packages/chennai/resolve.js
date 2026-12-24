@@ -45,7 +45,7 @@ export function resolveChennaiProvider(opts = {}) {
       preferredPkg = "@appthreat/chennai-windows-amd64";
       kind = "native";
     } else {
-      preferredPkg = "@appthreat/chennai-win32-arm64";
+      preferredPkg = "@appthreat/chennai-windows-arm64";
       kind = "jar";
     }
   } else if (platform === "darwin") {
@@ -205,8 +205,9 @@ export function locateChennaiBinary(opts = {}) {
         enginePath = join(pkgDir, "bin", engineName);
         enginePath = fs.existsSync(enginePath) ? enginePath : null;
       } else {
-        // JAR fallback: engine launcher lives under plugins/bin/
-        const jarEnginePath = join(pkgDir, "plugins", "bin", engineName);
+        // JAR fallback: engine launcher lives under plugins/bin/, on Windows as a batch file.
+        const launcher = platform === "win32" ? "chennai-engine.bat" : "chennai-engine";
+        const jarEnginePath = join(pkgDir, "plugins", "bin", launcher);
         enginePath = fs.existsSync(jarEnginePath) ? jarEnginePath : null;
       }
       return { kind: isNative ? "native" : "jar", pkg, binPath: binaryPath, enginePath, pkgDir };

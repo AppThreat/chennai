@@ -1,3 +1,4 @@
+use crate::shared::programs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -6,16 +7,10 @@ pub const KOSI_REPORT_FILENAME: &str = "kosi-report.json";
 /// Locate kosi: the `KOSI_CMD` environment variable, which may name the binary or the portable
 /// jar, or else `kosi` on `PATH`.
 pub fn find_kosi() -> Result<PathBuf, String> {
-    let from_env = std::env::var_os("KOSI_CMD").map(PathBuf::from).filter(|p| p.is_file());
-    from_env.or_else(|| on_path("kosi")).ok_or_else(|| {
+    programs::given("KOSI_CMD").or_else(|| programs::on_path("kosi")).ok_or_else(|| {
         "kosi CLI not found. Set KOSI_CMD or install cdxgen-plugins-bin, which bundles kosi."
             .to_string()
     })
-}
-
-fn on_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|dir| dir.join(name)).find(|p| p.is_file())
 }
 
 /// The command that starts kosi. A jar needs a Java runtime.
@@ -54,7 +49,7 @@ pub fn run_kosi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
         .arg("--out")
         .arg(&out_path)
         .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
+        .stderr(crate::shared::messages())
         .status()
         .map_err(|e| format!("failed to execute kosi: {e}"))?;
 

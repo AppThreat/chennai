@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-const MODES: [&str; 4] = ["audit", "audit-no-refute", "orchestrate", "single"];
+const MODES: [&str; 5] = ["scan", "audit", "audit-no-refute", "orchestrate", "single"];
 
 #[derive(Args, Debug)]
 pub struct RunArgs {
@@ -221,6 +221,11 @@ impl RunArgs {
     /// The flags of `tui/src/main.rs`. `chennai.audit.v2` is the default `--json` schema.
     fn command(&self, chennai: &Path, mode: &str, source: &Path, objective: &str) -> Command {
         let mut command = Command::new(chennai);
+        // Rules only, without a model, so none of the options below apply.
+        if mode == "scan" {
+            command.arg("scan").arg(source).arg("--json");
+            return command;
+        }
         match mode {
             // Deterministic fixed pipeline.
             "audit" => command
@@ -285,7 +290,7 @@ mod tests {
             let log = dir.path().join("log");
             let script = format!(
                 r#"#!/bin/sh
-if [ "$1" = audit ]; then project=$2; else project=$1; fi
+if [ "$1" = audit ] || [ "$1" = scan ]; then project=$2; else project=$1; fi
 {{
   echo call
   for a in "$@"; do echo "arg $a"; done
@@ -460,6 +465,14 @@ done
             assert_eq!(values(call, "arg ")[0], values(call, "project ")[0]);
             assert_eq!(values(call, "file "), ["./src/a.js"]);
         }
+    }
+
+    #[test]
+    fn a_scan_gets_no_options_for_a_model() {
+        let fake = Fake::new(&format!("echo '{OUTPUT}'"));
+        let (calls, _) = fake.run(one_case().path(), &["--mode", "scan", "--model", "m", "--api-key", "k"]);
+        let args = values(&calls[0], "arg ");
+        assert_eq!((args[0], args[2], args[3], args.len()), ("scan", "--json", "--reports-dir", 5));
     }
 
     #[test]

@@ -6,6 +6,7 @@ import io.appthreat.dataflowengineoss.language.Path
 import io.appthreat.dataflowengineoss.queryengine.EngineContext
 import io.circe.Json
 import io.shiftleft.codepropertygraph.Cpg
+import io.shiftleft.codepropertygraph.generated.EdgeTypes
 import io.shiftleft.codepropertygraph.generated.nodes.*
 import io.shiftleft.semanticcpg.language.*
 
@@ -141,7 +142,34 @@ object FlowHandler:
     }
   end buildSteps
 
-  private final case class Flow(steps: List[Step], srcTags: List[String], sinkTags: List[String]):
+  /** The argument of the last call of a path through which the value enters it: its position (0 for
+    * the receiver) and, when it is passed by name, that name. `None` when the path does not end at
+    * a call or does not come through one of its arguments.
+    *
+    * A call can hand a value from one argument to another, so that `statement.run(sql)` gives a
+    * path over `sql` and then `statement`, and a value given to a callback goes through the body of
+    * the callback first. The value entered through the first argument on the path.
+    */
+  private[engine] def sinkArgument(path: Path): Option[(Int, Option[String])] =
+      path.elements.lastOption match
+        case Some(sink: Call) =>
+            // The value can sit inside the argument, as in `run("a" + value)`. Deeper nesting than
+            // this is not real code.
+            def argumentOf(node: AstNode): Option[Expression] =
+                Iterator.iterate(Option[AstNode](node))(_.flatMap(n => Try(n.astParent).toOption))
+                    .take(64).takeWhile(_.isDefined).flatten
+                    .find(n => Try(n.astParent == sink).getOrElse(false))
+                    .collect { case e: Expression => e }
+            path.elements.init.iterator.flatMap(argumentOf).nextOption()
+                .map(e => (e.argumentIndex, e.argumentName))
+        case _ => None
+
+  private final case class Flow(
+    steps: List[Step],
+    srcTags: List[String],
+    sinkTags: List[String],
+    argument: Option[(Int, Option[String])] = None
+  ):
     val sourceLabel: String = steps.headOption.map(_.code).getOrElse("")
     val sinkLabel: String   = steps.lastOption.map(_.code).getOrElse("")
     val mitigated: Boolean  = steps.exists(_.kind == "sanitizer")
@@ -149,23 +177,28 @@ object FlowHandler:
     val hasPurl: Boolean    = steps.exists(_.tags.exists(_.startsWith("pkg:")))
     val fingerprint: String = steps.map(_.fingerprint).mkString(">")
     def flowJson(id: Int, subFlowOf: Option[Int]): Json = Json.obj(
-      "id"         -> Json.fromInt(id),
-      "source"     -> Json.fromString(sourceLabel),
-      "sink"       -> Json.fromString(sinkLabel),
-      "sourceTags" -> Json.arr(srcTags.map(Json.fromString)*),
-      "sinkTags"   -> Json.arr(sinkTags.map(Json.fromString)*),
-      "mitigated"  -> Json.fromBoolean(mitigated),
-      "hasPurl"    -> Json.fromBoolean(hasPurl),
-      "length"     -> Json.fromInt(steps.size),
-      "subFlowOf"  -> subFlowOf.map(Json.fromInt).getOrElse(Json.Null),
-      "steps"      -> Json.arr(steps.map(_.stepJson)*)
+      "id"               -> Json.fromInt(id),
+      "source"           -> Json.fromString(sourceLabel),
+      "sink"             -> Json.fromString(sinkLabel),
+      "sourceTags"       -> Json.arr(srcTags.map(Json.fromString)*),
+      "sinkTags"         -> Json.arr(sinkTags.map(Json.fromString)*),
+      "mitigated"        -> Json.fromBoolean(mitigated),
+      "hasPurl"          -> Json.fromBoolean(hasPurl),
+      "sinkArgument"     -> argument.map(a => Json.fromInt(a._1)).getOrElse(Json.Null),
+      "sinkArgumentName" -> argument.flatMap(_._2).map(Json.fromString).getOrElse(Json.Null),
+      "length"           -> Json.fromInt(steps.size),
+      "subFlowOf"        -> subFlowOf.map(Json.fromInt).getOrElse(Json.Null),
+      "steps"            -> Json.arr(steps.map(_.stepJson)*)
     )
+  end Flow
 
   /** Shape raw paths into a deduped, sub-flow-annotated `FlowSet` JSON object.
     *
     * When `purlOnly` is set (the `reachables` view), only flows with a package-url-tagged step are
     * kept — i.e. flows attributable to a known library/dependency.
     *
+    * @param subFlows
+    *   look for flows that are part of a longer one. This compares every pair of flows.
     * @param passesThrough
     *   optional substring — only keep flows whose steps include a matching method name, code
     *   snippet or file path (case-insensitive).
@@ -180,7 +213,8 @@ object FlowHandler:
     purlOnly: Boolean,
     capped: Boolean = false,
     passesThrough: Option[String] = None,
-    doesNotPassThrough: Option[String] = None
+    doesNotPassThrough: Option[String] = None,
+    subFlows: Boolean = true
   ): Json =
     // Build flows, dropping ones with too few visible steps to be interesting.
     val built = paths.map { p =>
@@ -188,7 +222,8 @@ object FlowHandler:
       Flow(
         steps,
         steps.headOption.map(_.tags).getOrElse(Nil),
-        steps.lastOption.map(_.tags).getOrElse(Nil)
+        steps.lastOption.map(_.tags).getOrElse(Nil),
+        sinkArgument(p)
       )
     }.filter(f => f.steps.sizeIs >= 2 && (!purlOnly || f.hasPurl))
 
@@ -213,12 +248,14 @@ object FlowHandler:
     // Sub-flow detection: a flow whose fingerprint is contained within a strictly longer flow's
     // fingerprint is a sub-path of it. Point it at the longest such super-flow.
     val withIds = filtered.zipWithIndex
-    val subOf: Map[Int, Int] = withIds.flatMap { case (f, i) =>
-        val supers = withIds.filter { case (g, j) =>
-            j != i && g.steps.size > f.steps.size && g.fingerprint.contains(f.fingerprint)
-        }
-        supers.sortBy(-_._1.steps.size).headOption.map { case (_, j) => i -> j }
-    }.toMap
+    val subOf: Map[Int, Int] = if !subFlows then Map.empty
+    else
+      withIds.flatMap { case (f, i) =>
+          val supers = withIds.filter { case (g, j) =>
+              j != i && g.steps.size > f.steps.size && g.fingerprint.contains(f.fingerprint)
+          }
+          supers.sortBy(-_._1.steps.size).headOption.map { case (_, j) => i -> j }
+      }.toMap
 
     val total = filtered.size
     val off   = offset.max(0)
@@ -247,6 +284,14 @@ object FlowHandler:
 
   // Default source/sink tag sets, mirrored from io.appthreat.atom Atom.DEFAULT_SOURCE_TAGS /
   // DEFAULT_SINK_TAGS so the `reachables` preset reproduces atom's reachable-slice queries.
+  /** Stands for calls that are chosen by their name alone. */
+  private val AnyTag = Seq("*")
+
+  /** What atom calls a call of a language model. */
+  private val ModelCallTag = "ai-invoke"
+  private val FieldAccess =
+      Set("<operator>.fieldAccess", "<operator>.indexAccess", "<operator>.indirectFieldAccess")
+
   private val DefaultSourceTags = Seq(
     "framework-input",
     "framework-route",
@@ -274,6 +319,12 @@ object FlowHandler:
     "concurrent",
     "serialization",
     "unsafe-deserialization",
+    "shell-exec",
+    "template-injection",
+    "path-traversal",
+    "ssrf",
+    "ldap",
+    "xxe",
     "regex",
     "cron",
     "mail",
@@ -295,6 +346,10 @@ object FlowHandler:
     "code-execution",
     "unsafe-deserialization",
     "serialization",
+    "shell-exec",
+    "template-injection",
+    "path-traversal",
+    "ssrf",
     "file-io",
     "reflection"
   )
@@ -399,6 +454,82 @@ object FlowHandler:
   ): List[Path] =
       reachableIterator(cpg, srcTags, sinkTags).take(take.max(0)).toList
 
+  /** How often each call has one of `sinkTags` and none of `sinkNames` or `coveredTags`, so that a
+    * client can say what it did not ask about.
+    */
+  private def otherCalls(
+    cpg: Cpg,
+    sinkTags: Seq[String],
+    sinkNames: Seq[String],
+    coveredTags: Set[String]
+  ): Json =
+    val names = sinkNames.toSet + "import"
+    val calls =
+        if sinkNames.isEmpty || sinkTags == AnyTag then Nil
+        else
+          cpg.tag.name(tagRegex(sinkTags)).call
+              .filterNot(c => c.name.isEmpty || c.name.startsWith("<") || names.contains(c.name))
+              .filterNot(_.tag.name.exists(coveredTags.contains))
+              .name.l
+    val counts = calls.groupBy(identity).toSeq.sortBy(_._1)
+    Json.obj(counts.map((name, all) => name -> Json.fromInt(all.size))*)
+
+  /** The fields of a model's answer, such as `reply.choices[0].message.content`. The engine does
+    * not follow a value into the fields of its fields.
+    */
+  private def answerFields(cpg: Cpg)(using EngineContext): Iterator[Call] =
+    def outermost(node: AstNode): Option[Call] =
+        node._astIn.collectFirst { case c: Call => c } match
+          case Some(c)
+              if FieldAccess.contains(c.name) && c.argument.argumentIndex(1).l == List(node) =>
+              outermost(c).orElse(Some(c))
+          case _ => None
+    val calls   = cpg.tag.name(ModelCallTag).call.l
+    val methods = calls.map(_.method.fullName).toSet
+    val answers = cpg.identifier.filter(i => methods.contains(i.method.fullName))
+        .reachableByFlows(calls.iterator).flatMap(_.elements.lastOption)
+    answers.flatMap(outermost).toList.distinct.iterator
+
+  /** The paths that end at a call with one of `sinkTags`, and with one of `sinkNames` when there
+    * are any. They start at what carries one of `srcTags`, or at the parameters of the project's
+    * public methods when `publicParameters` is set, which is how input enters a library.
+    */
+  private def computeSinks(
+    cpg: Cpg,
+    take: Int,
+    srcTags: Seq[String],
+    sinkTags: Seq[String],
+    sinkNames: Seq[String],
+    publicParameters: Boolean,
+    sourceNames: Seq[String]
+  ): List[Path] =
+    given EngineContext = EngineContexts.forGraph(cpg)
+    // An empty answer from such a graph would look like code without a path.
+    if !cpg.method.isExternal(false).hasNext then
+      throw IllegalStateException("the atom has no code in it")
+    if !cpg.all.exists(_.outE(EdgeTypes.REACHING_DEF).hasNext) then
+      throw IllegalStateException(
+        "the atom has no data dependencies (made without --with-data-deps)"
+      )
+    val srcRe  = tagRegex(srcTags)
+    val names  = sinkNames.toSet
+    val tagged = if sinkTags == AnyTag then cpg.call else cpg.tag.name(tagRegex(sinkTags)).call
+    val sinks = tagged
+        .filter(c => names.isEmpty || names.contains(c.name))
+    val paths =
+        if publicParameters then
+          sinks.reachableByFlows(cpg.method.isExternal(false).isPublic.parameter.indexGt(0))
+        else
+          sinks.reachableByFlows(
+            cpg.tag.name(srcRe).parameter,
+            cpg.tag.name(srcRe).identifier,
+            cpg.tag.name(srcRe).call,
+            cpg.call.nameExact(sourceNames*),
+            if srcTags.contains(ModelCallTag) then answerFields(cpg) else Iterator.empty[Call]
+          )
+    paths.take(take.max(0)).toList
+  end computeSinks
+
   /** Compute the `cryptos` flows (crypto-algorithm → crypto-generate), language-aware. */
   private def computeCryptos(cpg: Cpg, take: Int): List[Path] =
     given EngineContext = EngineContexts.forGraph(cpg)
@@ -418,6 +549,8 @@ object FlowHandler:
     *   - `preset: reachables` → only flows attributable to a package (purl-tagged step), titled
     *     "Reachable flows".
     *   - `preset: cryptos` → crypto flows.
+    *   - `preset: sinks` → only paths from `sourceTags`, or from public parameters with
+    *     `publicParameters`, to a call tagged with one of `sinkTags`.
     *   - `expr` → arbitrary chen dataflow DSL, evaluated via the REPL bridge.
     *   - `source` + `sink` → `(sink).reachableByFlows(source)`, via the REPL bridge.
     *   - `passesThrough` / `doesNotPassThrough` → filter result by step method/code/file substring
@@ -461,8 +594,19 @@ object FlowHandler:
     val doesNotPassThrough =
         args.get[String]("doesNotPassThrough").toOption.map(_.trim).filter(_.nonEmpty)
 
+    val sinkNames        = args.get[Seq[String]]("sinkNames").getOrElse(Nil)
+    val coveredTags      = args.get[Seq[String]]("coveredTags").getOrElse(Nil).toSet
+    val sourceNames      = args.get[Seq[String]]("sourceNames").getOrElse(Nil)
+    val publicParameters = args.get[Boolean]("publicParameters").getOrElse(false)
+
     // A preset enumeration is "capped" when it produced exactly `take` paths — there may be more.
-    def shaped(title: String, paths: List[Path], purlOnly: Boolean, fromPreset: Boolean) =
+    def shaped(
+      title: String,
+      paths: List[Path],
+      purlOnly: Boolean,
+      fromPreset: Boolean,
+      subFlows: Boolean = true
+    ) =
         toFlowSet(
           title,
           paths,
@@ -471,7 +615,8 @@ object FlowHandler:
           purlOnly,
           capped = fromPreset && take > 0 && paths.sizeIs >= take,
           passesThrough,
-          doesNotPassThrough
+          doesNotPassThrough,
+          subFlows
         )
 
     (expr, preset, source, sink) match
@@ -482,6 +627,19 @@ object FlowHandler:
       case (_, Some("cryptos"), _, _) =>
           Try(computeCryptos(cpg, take)).toEither.left.map(_.getMessage)
               .map(p => shaped("Crypto flows", p, purlOnly = false, fromPreset = true))
+      case (_, Some("sinks"), _, _) =>
+          Try(computeSinks(cpg, take, srcTags, sinkTags, sinkNames, publicParameters, sourceNames))
+              .toEither.left
+              .map(e => Option(e.getMessage).getOrElse(e.toString))
+              .map(p =>
+                  shaped("Paths to sinks", p, purlOnly = false, fromPreset = true, subFlows = false)
+                      .deepMerge(Json.obj("otherCalls" -> otherCalls(
+                        cpg,
+                        sinkTags,
+                        sinkNames,
+                        coveredTags
+                      )))
+              )
       case (_, Some("reachables"), _, _) =>
           Try(computeReachables(cpg, take, srcTags, sinkTags)).toEither.left.map(_.getMessage)
               .map(p => shaped("Reachable flows", p, purlOnly = true, fromPreset = true))
@@ -493,9 +651,10 @@ object FlowHandler:
               .map(p => shaped("Data flows", p, purlOnly = false, fromPreset = false))
       case _ =>
           Left("flows requires 'expr', 'preset', or both 'source' and 'sink'")
+    end match
   end flows
 
-  private val presets = Set("cryptos", "reachables", "dataflows")
+  private val presets = Set("cryptos", "reachables", "dataflows", "sinks")
 
   /** Whether [[flows]] evaluates these arguments through the REPL bridge (an `expr`, or a `source`
     * and a `sink`) rather than computing one of the presets itself.

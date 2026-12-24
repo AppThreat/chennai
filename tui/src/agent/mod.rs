@@ -26,15 +26,17 @@ pub mod audit;
 pub(crate) mod budget;
 pub mod coverage;
 pub mod diff;
+pub mod explain;
 pub mod export;
-mod group;
+pub mod group;
 pub mod redact;
 pub(crate) mod markdown;
-mod rate;
+pub mod rate;
 pub(crate) mod record;
 pub mod reproduce;
 pub mod review;
 pub mod threat_model;
+pub mod triage;
 pub mod orchestrator;
 pub mod transcript;
 pub mod roles;
@@ -396,10 +398,11 @@ pub struct ToolEnv<'a> {
 impl ToolEnv<'_> {
     /// The BOM evidence of the run, read from the reports directory or the project when needed.
     pub fn package_uses(&self) -> Result<Vec<crate::bom::uses::Use>, String> {
-        let atom = self.engine.and_then(|e| e.lock().unwrap().atom.clone()).ok_or("no atom is open")?;
+        let engine = self.engine.ok_or("no atom is open")?;
+        let atom = engine.lock().unwrap().atom.clone().ok_or("no atom is open")?;
         let source = self.source_root.map(std::path::Path::new).ok_or("no source root configured")?;
         let own = source.join(".chen").join("chennai-reports");
-        crate::bom::uses::load(&atom, source, self.reports_dir.unwrap_or(&own))
+        crate::bom::uses::load(&atom, source, self.reports_dir.unwrap_or(&own), |to| engine.lock().unwrap().copy_atom(to))
     }
 
     pub fn evidence(&self) -> Arc<crate::evidence::Evidence> {
@@ -417,6 +420,39 @@ impl ToolEnv<'_> {
 }
 
 impl AgentCtx {
+    /// The context of a run that asks no model.
+    pub fn without_model(
+        engine: Option<Arc<Mutex<Engine>>>,
+        backend: Option<Box<dyn Backend>>,
+        source_root: Option<String>,
+        reports_dir: std::path::PathBuf,
+        run: record::RunRecord,
+    ) -> Self {
+        AgentCtx {
+            provider: Arc::new(provider::NoModel),
+            engine,
+            backend,
+            source_root,
+            reports_dir: Some(reports_dir),
+            system_prompt: String::new(),
+            max_tokens: 0,
+            no_thinking: true,
+            effort: String::new(),
+            allowed_tools: None,
+            orchestrate: false,
+            cancel: Default::default(),
+            debug_logger: None,
+            findings: Default::default(),
+            token_ledger: Default::default(),
+            process_note: Default::default(),
+            run_profile: Arc::new(Mutex::new(RunProfile::new())),
+            run: Arc::new(Mutex::new(run)),
+            max_subagents: 0,
+            turn_budget: 0,
+            token_budget: 0,
+        }
+    }
+
     /// Borrow the provider-free subset of this context needed to run tools.
     pub fn tool_env(&self) -> ToolEnv<'_> {
         ToolEnv {

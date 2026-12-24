@@ -41,6 +41,7 @@ pub fn finding(title: &str, file: &str, line: u32, state: ProofState) -> Finding
         asserted: false,
         source: location("in.py", 1),
         sink: location(file, line),
+        other_sources: Vec::new(),
         other_sinks: vec![],
         proof,
         sanitizers_checked: vec![],
@@ -51,6 +52,8 @@ pub fn finding(title: &str, file: &str, line: u32, state: ProofState) -> Finding
         rating: None,
         group: None,
         scope: Default::default(),
+        triage: None,
+        code_digest: None,
     };
     finding.settle(None);
     finding
@@ -410,6 +413,31 @@ fn awkward() -> Report {
     binary.source.line = None;
     binary.severity = Severity::Info;
     report(vec![outside, binary], false)
+}
+
+#[test]
+fn sarif_suppresses_what_a_person_set_aside() {
+    use crate::agent::triage::{Triage, TriageState};
+    let decided = |file: &str, state| {
+        let mut f = finding("t", file, 3, ProofState::Proven);
+        f.set_triage(Some(Triage { state, reason: Some("why".into()), until: None }));
+        f
+    };
+    let all = vec![
+        decided("a.py", TriageState::Accepted),
+        decided("b.py", TriageState::Dismissed),
+        decided("c.py", TriageState::Postponed),
+    ];
+    let report = report(all, true);
+    let sarif = super::sarif::render(&report, &View::default());
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 3);
+    assert!(results[0].get("suppressions").is_none());
+    assert_eq!(results[1]["suppressions"][0]["justification"], "dismissed: why");
+    assert_eq!(results[2]["suppressions"][0]["status"], "underReview");
+    let short = crate::agent::markdown::short(&report, &View::default());
+    assert!(short.contains("**Decision:** accepted: why"), "{short}");
+    assert!(short.contains("2 finding(s) not asserted and hidden (1 dismissed, 1 postponed)"), "{short}");
 }
 
 #[test]

@@ -13,11 +13,29 @@ use crate::agent::proof::{
 /// The most roots a proof names.
 const MAX_ROOTS: usize = 10;
 
+/// What an analyzer calls the two ends of a path.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ends {
+    /// The kind of input, such as `http`.
+    pub source: String,
+    /// The kind of dangerous call, such as `sql`.
+    pub sink: String,
+    /// The full name of the dangerous call, or as much of it as the report has.
+    pub call: String,
+    /// The argument the value enters that call through, as the analyzer counts them, and its name
+    /// when it is passed by name.
+    pub argument: Option<(i64, Option<String>)>,
+    /// The path ends at a call into the project's own code, and another path goes on from there.
+    pub goes_on: bool,
+}
+
 /// The data-flow section of one report.
 #[derive(Default)]
 pub struct Flows {
     /// Every slice, from source to sink, with its report id.
     pub paths: Vec<FlowPath>,
+    /// The ends of each of `paths`, in the same order.
+    pub ends: Vec<Ends>,
     /// Sources and sinks the report lists, from its nodes and the ends of its slices.
     pub sources: Vec<FlowStep>,
     pub sinks: Vec<FlowStep>,
@@ -29,7 +47,7 @@ pub struct Flows {
 }
 
 impl Flows {
-    pub fn add(&mut self, id: &str, steps: Vec<FlowStep>) {
+    pub fn add(&mut self, id: &str, steps: Vec<FlowStep>, ends: Ends) {
         if let (Some(first), Some(last)) = (steps.first(), steps.last()) {
             self.sources.push(first.clone());
             self.sinks.push(last.clone());
@@ -38,6 +56,7 @@ impl Flows {
             id: (!id.is_empty()).then(|| id.to_string()),
             steps,
         });
+        self.ends.push(ends);
     }
 }
 
@@ -268,8 +287,8 @@ mod tests {
 
     fn two_flows() -> Flows {
         let mut flows = Flows::default();
-        flows.add("one", vec![step("a.x", 10), step("a.x", 20)]);
-        flows.add("two", vec![step("a.x", 40), step("a.x", 50)]);
+        flows.add("one", vec![step("a.x", 10), step("a.x", 20)], Ends::default());
+        flows.add("two", vec![step("a.x", 40), step("a.x", 50)], Ends::default());
         flows
     }
 

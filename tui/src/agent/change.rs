@@ -9,7 +9,7 @@ use super::record::{ChangeInfo, Scope};
 use super::proof::same_file;
 use super::redact::redact_secrets;
 use super::shell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -100,7 +100,7 @@ impl Change {
         self.info.files.is_empty()
     }
 
-    fn holds(&self, file: &str, line: Option<u32>) -> bool {
+    pub fn holds(&self, file: &str, line: Option<u32>) -> bool {
         let file = file.trim_start_matches("./");
         let within = |functions: &Vec<RangeInclusive<u32>>| {
             line.is_none_or(|line| functions.iter().any(|f| f.contains(&line)))
@@ -118,16 +118,18 @@ impl Change {
         let steps = finding.proof.witness.iter().flat_map(|w| &w.steps).map(|s| (s.file.as_str(), s.line));
         [(finding.source.file.as_str(), finding.source.line), (finding.sink.file.as_str(), finding.sink.line)]
             .into_iter()
+            .chain(finding.other_sources.iter().map(|s| (s.file.as_str(), s.line)))
             .chain(finding.other_sinks.iter().map(|s| (s.file.as_str(), s.line)))
             .chain(steps)
             .any(|(file, line)| self.holds(file, line))
     }
 
     /// Set aside the findings that the change does not touch, and return how many there are.
-    pub fn apply(&self, findings: &mut FindingSet) -> usize {
+    /// `reached` has the fingerprints of those with some path through the change.
+    pub fn apply(&self, findings: &mut FindingSet, reached: &BTreeSet<String>) -> usize {
         let mut count = 0;
         for finding in findings.findings.iter_mut().filter(|f| f.scope == Scope::Project) {
-            if !self.touches(finding) {
+            if !reached.contains(&finding.fingerprint) && !self.touches(finding) {
                 finding.set_scope(Scope::OutsideChange);
                 count += 1;
             }
@@ -237,7 +239,7 @@ mod tests {
         let (removed_check, other_function, other_file, added) =
             (at("app.py", 4), at("app.py", 7), at("same.py", 5), at("new file.py", 1));
         let mut findings = ctx.findings.lock().unwrap();
-        assert_eq!(change.apply(&mut findings), 2);
+        assert_eq!(change.apply(&mut findings, &BTreeSet::new()), 2);
         let asserted = |id: &String| findings.findings.iter().any(|f| &f.id == id && f.asserted);
         assert!(asserted(&removed_check) && asserted(&added));
         assert!(!asserted(&other_function) && !asserted(&other_file));

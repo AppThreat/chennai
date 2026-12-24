@@ -261,6 +261,26 @@ fn a_test_run_leaves_nothing_behind_and_can_be_stopped() {
     assert!(start.elapsed() < Duration::from_secs(5));
 }
 
+#[cfg(windows)]
+#[test]
+fn a_test_command_keeps_its_quotes_and_can_be_stopped() {
+    let temporary = tempfile::tempdir().unwrap();
+    // The temporary directory can have a short name such as `RUNNER~1` in its path.
+    let work = temporary.path().real_path().unwrap();
+    std::fs::create_dir(work.join("base")).unwrap();
+    std::fs::write(work.join("base").join("a file.txt"), "one two\r\n").unwrap();
+    let run = |command: &str, stop| {
+        let _ = std::fs::remove_dir_all(work.join("base-tests"));
+        let cancel = std::sync::atomic::AtomicBool::new(stop);
+        run_tests(&work, "base", command, Duration::from_secs(20), &cancel)
+    };
+    assert_eq!(run(r#"findstr /C:"one two" "a file.txt" && exit 0"#, false), Ok(()));
+    assert!(run(r#"echo "it broke" & exit 3"#, false).unwrap_err().contains(r#""it broke""#));
+    let start = std::time::Instant::now();
+    assert!(run("ping -n 15 127.0.0.1", true).unwrap_err().contains("stopped"));
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
 #[cfg(unix)]
 #[test]
 fn nothing_is_written_through_a_link_of_the_project() {

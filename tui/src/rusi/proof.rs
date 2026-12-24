@@ -1,7 +1,7 @@
 //! Checking a claim against the data-flow slices of a rusi report.
 
 use crate::agent::proof::{Analyzer, Claim, FlowStep, Proof};
-use crate::shared::flow_proof::{Flows, bounded_roots, list, prove_flow, slice_steps, text};
+use crate::shared::flow_proof::{Ends, Flows, bounded_roots, list, prove_flow, slice_steps, text};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -70,7 +70,7 @@ pub fn flows(report: &Value) -> Option<Flows> {
             text(&slice["sink_id"]),
             |id| nodes.get(id).map(|n| step(n)),
         );
-        flows.add(text(&slice["id"]), steps);
+        flows.add(text(&slice["id"]), steps, ends(slice, slice));
     }
     let calls = Calls::new(report, &nodes);
     for (index, slice) in list(&df["slices"]).iter().enumerate() {
@@ -79,6 +79,7 @@ pub fn flows(report: &Value) -> Option<Flows> {
         while let Some((callee, next)) = calls.beyond(last)
             && !seen.contains(&callee)
         {
+            flows.ends[index].goes_on = true;
             seen.push(callee);
             match next[..] {
                 [only] => steps.extend(slice_steps(
@@ -90,11 +91,23 @@ pub fn flows(report: &Value) -> Option<Flows> {
                 // Which parameter carries the value is not known, but where it ends is.
                 _ => steps.extend(nodes.get(text(&next[0]["sink_id"])).map(|n| step(n))),
             }
-            flows.add(text(&slice["id"]), steps.clone());
+            let goes_on = calls.beyond(next[0]).is_some_and(|(callee, _)| !seen.contains(&callee));
+            flows.add(text(&slice["id"]), steps.clone(), Ends { goes_on, ..ends(slice, next[0]) });
             last = next[0];
         }
     }
     Some(flows)
+}
+
+/// The ends of a path that starts with one slice and finishes with another.
+fn ends(first: &Value, last: &Value) -> Ends {
+    Ends {
+        source: text(&first["source_category"]).to_string(),
+        sink: text(&last["sink_category"]).to_string(),
+        call: text(&last["sink_name"]).to_string(),
+        argument: None,
+        goes_on: false,
+    }
 }
 
 /// What follows the call at which a slice ends. rusi reports a flow into another function of the

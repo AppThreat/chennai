@@ -69,6 +69,7 @@ pub fn report_finding(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
         asserted: false,
         source,
         sink,
+        other_sources: Vec::new(),
         other_sinks: Vec::new(),
         proof,
         sanitizers_checked,
@@ -79,6 +80,8 @@ pub fn report_finding(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
         rating: None,
         group: None,
         scope: Default::default(),
+        triage: None,
+        code_digest: None,
     };
     finding.settle(env.source_root);
     let reason = finding.proof.reason.clone();
@@ -304,32 +307,25 @@ fn sink_matches_nothing(engine: &Arc<Mutex<Engine>>, expr: &str) -> bool {
     reply.is_ok_and(|data| data["rows"].as_array().is_some_and(Vec::is_empty))
 }
 
+/// The steps of one flow of a `flows` reply.
+pub fn flow_steps(flow: &Value) -> Vec<FlowStep> {
+    let text = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().to_string();
+    let step = |v: &Value| FlowStep {
+        file: text(v, "file"),
+        line: v["line"].as_u64().filter(|n| *n > 0).map(|n| n as u32),
+        method: text(v, "method"),
+        code: text(v, "code"),
+    };
+    flow["steps"].as_array().map(|steps| steps.iter().map(step).collect()).unwrap_or_default()
+}
+
 /// The paths of a `flows` reply that started at offset 0, and whether they are all there are.
 pub(super) fn read_flows(data: &Value) -> Result<(CachedPaths, bool), String> {
     let flows = data
         .get("flows")
         .and_then(Value::as_array)
         .ok_or("the engine's reply has no flows")?;
-    let text = |v: &Value, key: &str| {
-        v.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
-    };
-    let step = |v: &Value| FlowStep {
-        file: text(v, "file"),
-        line: v.get("line").and_then(Value::as_u64).filter(|n| *n > 0).map(|n| n as u32),
-        method: text(v, "method"),
-        code: text(v, "code"),
-    };
-    let paths = flows
-        .iter()
-        .map(|flow| FlowPath {
-            id: None,
-            steps: flow
-                .get("steps")
-                .and_then(Value::as_array)
-                .map(|steps| steps.iter().map(step).collect())
-                .unwrap_or_default(),
-        })
-        .collect();
+    let paths = flows.iter().map(|flow| FlowPath { id: None, steps: flow_steps(flow) }).collect();
     let mut roots: Vec<String> = flows
         .iter()
         .filter_map(|flow| flow.get("sourceTags")?.as_array())

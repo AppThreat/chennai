@@ -4,6 +4,7 @@
 //! canonicalised and verified to not escape via `..` or symlinks. Arguments are passed as argv
 //! vectors — never as a shell string — so no shell injection is possible.
 
+use crate::shared::programs::RealPath;
 use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -54,9 +55,9 @@ pub(crate) fn find_by_tail(root: &Path, path: &str) -> Option<PathBuf> {
 
 /// Canonicalise `path` relative to `root` and verify it stays within `root`.
 pub(crate) fn confine_path(root: &Path, path_str: &str) -> Result<PathBuf, String> {
-    let root_canon = root.canonicalize().map_err(|e| format!("cannot resolve root: {e}"))?;
+    let root_canon = root.real_path().map_err(|e| format!("cannot resolve root: {e}"))?;
     let joined = root_canon.join(path_str);
-    let canon = joined.canonicalize().map_err(|e| format!("path does not exist or is inaccessible: {e}"))?;
+    let canon = joined.real_path().map_err(|e| format!("path does not exist or is inaccessible: {e}"))?;
     if canon.starts_with(&root_canon) {
         Ok(canon)
     } else {

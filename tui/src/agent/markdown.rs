@@ -186,6 +186,13 @@ fn location(l: &Location) -> String {
 
 fn locations(out: &mut String, f: &Finding, sinks: usize) {
     out.push_str(&format!("- **Source:** {}\n", location(&f.source)));
+    if !f.other_sources.is_empty() {
+        let mut others: Vec<String> = f.other_sources.iter().take(sinks).map(location).collect();
+        if f.other_sources.len() > sinks {
+            others.push(format!("and {} more", f.other_sources.len() - sinks));
+        }
+        out.push_str(&format!("- **Other sources:** {}\n", others.join(", ")));
+    }
     out.push_str(&format!("- **Sink:** {}\n", location(&f.sink)));
     if f.other_sinks.is_empty() {
         return;
@@ -273,6 +280,30 @@ pub fn reproduction_words(f: &Finding) -> &'static str {
     }
 }
 
+pub fn plain_place(f: &Finding) -> String {
+    let line = f.sink.line.map(|l| format!(":{l}")).unwrap_or_default();
+    format!("{}{line}", f.sink.file)
+}
+
+/// The findings that a person can decide about, one per line, for a terminal.
+pub fn plain_list(findings: &[Finding]) -> String {
+    let lines: Vec<String> = findings
+        .iter()
+        .filter(|f| f.asserted || f.set_aside())
+        .map(|f| {
+            let state = f.triage.as_ref().map_or_else(|| "open".to_string(), |t| t.words());
+            visible(&format!("{}  {:<8} {}  {}  [{state}]", f.id, format!("{:?}", f.severity), f.title, plain_place(f)))
+        })
+        .collect();
+    if lines.is_empty() { "The report has no findings.".into() } else { lines.join("\n") }
+}
+
+fn decision(out: &mut String, f: &Finding) {
+    if let Some(triage) = &f.triage {
+        out.push_str(&format!("- **Decision:** {}\n", inline(&triage.words())));
+    }
+}
+
 fn short_finding(out: &mut String, f: &Finding, level: usize) {
     title_and_rating(out, f, level, SHORT_TITLE);
     locations(out, f, 5);
@@ -282,6 +313,7 @@ fn short_finding(out: &mut String, f: &Finding, level: usize) {
     if let Some(witness) = &f.proof.witness {
         out.push_str(&format!("- **Witness:** {}\n", ends(witness)));
     }
+    decision(out, f);
     out.push_str(&format!("- **Review:** {}\n", review_words(f)));
     out.push_str(&format!("- **Reproduction:** {}\n", reproduction_words(f)));
     if let Some(remediation) = &f.remediation {
@@ -373,6 +405,11 @@ fn detailed_finding(out: &mut String, report: &Report, f: &Finding, level: usize
             "Look up this id in the analyzer's report of the same code:\n\n"
         });
         out.push_str(&fence(&f.proof.reference));
+    }
+
+    if let Some(triage) = &f.triage {
+        section(out, "Decision");
+        out.push_str(&format!("{}\n\n", capitalized(&inline(&triage.words()))));
     }
 
     section(out, "Review");
