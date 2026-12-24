@@ -612,9 +612,13 @@ pub fn entries(ctx: &AgentCtx, places: &BTreeSet<(String, u32)>) -> BTreeMap<(St
         let cell = |i: usize| row[i]["v"].as_str().unwrap_or_default();
         let (file, line) = cell(0).rsplit_once(':')?;
         let entry = visible(&clip(without_signature(cell(1)), 120));
-        let how = match cell(2) {
-            "0" => format!("it is in the entry point {entry}"),
-            n => format!("the entry point {entry} calls it, {n} call(s) away"),
+        // The code outside of functions, which every language names in its own way.
+        let whole_file = ["::program", ":<module>", ":<global>"].iter().find_map(|end| entry.strip_suffix(end));
+        let how = match (whole_file, cell(2)) {
+            (Some(file), "0") => format!("it runs when {file} is loaded"),
+            (Some(file), n) => format!("{file} calls it when it is loaded, {n} call(s) away"),
+            (None, "0") => format!("it is in the entry point {entry}"),
+            (None, n) => format!("the entry point {entry} calls it, {n} call(s) away"),
         };
         Some(((file.to_string(), line.parse().ok()?), how))
     })

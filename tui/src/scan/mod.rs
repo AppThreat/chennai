@@ -6,6 +6,7 @@
 //! written down with the place, so that nothing disappears without a word. A finding of the scan
 //! says that a path exists. Nobody has reviewed it.
 
+pub mod doctor;
 mod facts;
 mod files;
 pub mod own;
@@ -15,6 +16,7 @@ pub mod run;
 pub mod source;
 pub mod surface;
 mod text;
+pub use text::secrets;
 #[cfg(test)]
 mod tests;
 

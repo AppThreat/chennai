@@ -72,21 +72,32 @@ fn is_own(root: Option<&str>, file: &str) -> bool {
     !generated && !is_test(file) && !is_dependency(root, file)
 }
 
+/// The number of own source files in each language. None when there are too many files.
+fn counted(root: &Path, reports_dir: &Path) -> Option<BTreeMap<&'static str, usize>> {
+    let files = files(root, reports_dir)?;
+    let root = root.to_str();
+    let mut counts = BTreeMap::new();
+    // A script for Gradle is no Kotlin program.
+    for name in files.keys().filter(|f| !f.ends_with(".kts") && is_own(root, f)).filter_map(|f| language(f)) {
+        *counts.entry(name).or_default() += 1;
+    }
+    Some(counts)
+}
+
+/// [`counted`], and nothing for a project that is too large.
+pub fn counts(root: &Path, reports_dir: &Path) -> BTreeMap<&'static str, usize> {
+    counted(root, reports_dir).unwrap_or_default()
+}
+
 /// The languages of a project with the name that the analyzers use, by falling number of files.
 pub fn languages(root: &Path, reports_dir: &Path) -> Vec<(&'static str, &'static str)> {
     // Too many files to look at all of them, so the build files have to name the language.
-    let Some(files) = files(root, reports_dir) else {
+    let Some(counts) = counted(root, reports_dir) else {
         let id = crate::bom::detect_language(root);
         let id = id.as_deref().or(crate::bom::atom_gen::detect_language(root));
         let id = id.map(|id| if id == "ts" { "js" } else { id });
         return LANGUAGES.iter().filter(|l| Some(l.1) == id).map(|l| (l.0, l.1)).collect();
     };
-    let root = root.to_str();
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    // A script for Gradle is no Kotlin program.
-    for name in files.keys().filter(|f| !f.ends_with(".kts") && is_own(root, f)).filter_map(|f| language(f)) {
-        *counts.entry(name).or_default() += 1;
-    }
     let mut found: Vec<_> = LANGUAGES.iter().filter(|l| counts.contains_key(l.0)).map(|l| (l.0, l.1)).collect();
     found.sort_by_key(|(name, _)| std::cmp::Reverse(counts[name]));
     found

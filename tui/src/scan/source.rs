@@ -68,6 +68,14 @@ impl<'a> Sources<'a> {
         lines[start..end].join("\n")
     }
 
+    /// The lines around one line, with their numbers. None when the file cannot be read.
+    pub fn excerpt(&mut self, file: &str, line: u32, around: u32) -> Vec<(u32, String)> {
+        let lines = self.lines(file);
+        let from = line.saturating_sub(around).max(1);
+        let numbered = (from..=line.saturating_add(around)).filter_map(|n| Some((n, lines.get(n as usize - 1)?.clone())));
+        if lines.len() < line as usize { Vec::new() } else { numbered.collect() }
+    }
+
     /// The statement on one line without its comments, which say nothing about what the code does.
     pub fn code_at(&mut self, file: &str, line: u32) -> String {
         without_comments(&self.statement_at(file, line), file)

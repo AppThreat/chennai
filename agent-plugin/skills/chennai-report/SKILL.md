@@ -12,6 +12,7 @@ Read [../../reference/safety.md](../../reference/safety.md) first and follow its
 
   ```bash
   chennai report /path/to/report.json --format short
+  chennai report /path/to/report.json --format html --output /path/to/report.html
   chennai report /path/to/report.json --format sarif --output /path/to/report.sarif
   chennai report /path/to/report.json --format advisory --output /path/to/drafts/
   ```

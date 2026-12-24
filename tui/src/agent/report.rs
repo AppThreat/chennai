@@ -42,6 +42,8 @@ pub enum ExportFormat {
     Sarif,
     Vdr,
     Advisory,
+    /// One page with the findings, their code and what was not assessed.
+    Html,
 }
 
 /// What `chennai report` renders.
@@ -52,6 +54,8 @@ pub enum ReportFormat {
     Sarif,
     Vdr,
     Advisory,
+    /// One page with the findings, their code and what was not assessed.
+    Html,
 }
 
 impl From<ExportFormat> for ReportFormat {
@@ -60,6 +64,7 @@ impl From<ExportFormat> for ReportFormat {
             ExportFormat::Sarif => ReportFormat::Sarif,
             ExportFormat::Vdr => ReportFormat::Vdr,
             ExportFormat::Advisory => ReportFormat::Advisory,
+            ExportFormat::Html => ReportFormat::Html,
         }
     }
 }
@@ -542,12 +547,13 @@ fn v1_finding(f: &Finding) -> Value {
 // ---------------------------------------------------------------------------
 
 /// Render one format as file names and contents. Only the advisory form gives a number of files
-/// other than one.
+/// other than one. `source` is the directory of the project, for the code in the HTML form.
 pub fn render_files(
     report: &Report,
     format: ReportFormat,
     view: &View,
     root: Option<&RootComponent>,
+    source: Option<&str>,
 ) -> Result<Vec<(String, String)>, String> {
     let json = |value: Value| {
         serde_json::to_string_pretty(&value).map_err(|e| format!("serialize: {e}"))
@@ -565,6 +571,7 @@ pub fn render_files(
             vec![("report.vdr.json".into(), json(export::vdr::render(report, view, root, &now))?)]
         }
         ReportFormat::Advisory => export::advisory::render(report, view, root),
+        ReportFormat::Html => vec![("report.html".into(), export::html::render(report, view, source))],
     })
 }
 
@@ -592,11 +599,11 @@ pub fn write_files(
             let formats = [ReportFormat::Short, ReportFormat::Detailed]
                 .into_iter()
                 .chain(exports.iter().map(|e| ReportFormat::from(*e)));
-            let root = exports.iter().any(|e| *e != ExportFormat::Sarif).then(|| {
+            let root = exports.iter().any(|e| matches!(e, ExportFormat::Vdr | ExportFormat::Advisory)).then(|| {
                 export::root_component(&[Some(dir), source_root.map(Path::new)])
             });
             for format in formats {
-                match render_files(&report, format, view, root.as_ref().and_then(Option::as_ref)) {
+                match render_files(&report, format, view, root.as_ref().and_then(Option::as_ref), source_root) {
                     Ok(rendered) => files.extend(rendered),
                     Err(e) => messages.push(format!("{format:?} was not written: {e}")),
                 }
@@ -645,9 +652,11 @@ pub fn write_file(path: &Path, content: &str) -> std::io::Result<()> {
 }
 
 /// `chennai report`: render a `report.json` again. Returns the text for stdout and the notes for
-/// stderr.
+/// stderr. The HTML form has the code of the project in `source`, or else of the project that `input` is
+/// in when chennai wrote it for this user.
 pub fn rerender(
     input: &Path,
+    source: Option<&Path>,
     format: ReportFormat,
     output: Option<&Path>,
     view: &View,
@@ -655,10 +664,19 @@ pub fn rerender(
     let (report, _) = Report::read(input)?;
     let beside = input.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let root = export::root_component(&[Some(beside)]);
-    let files = render_files(&report, format, view, root.as_ref())?;
+    let real = input.canonicalize().map_err(|e| format!("{}: {e}", input.display()))?;
+    let mut above = real.ancestors().skip(1);
+    let named = |part: Option<&Path>, name: &str| part.and_then(Path::file_name).is_some_and(|n| n == name);
+    let in_project = named(above.next(), "chennai-reports") && named(above.next(), ".chen");
+    let own = above.next().filter(|_| in_project && !seal::is_foreign(&real));
+    let project = source.or(own).map(|p| p.to_string_lossy().into_owned());
+    let files = render_files(&report, format, view, root.as_ref(), project.as_deref())?;
     let unasserted = matches!(format, ReportFormat::Detailed)
-        || (format == ReportFormat::Short && view.include_low_value);
+        || (matches!(format, ReportFormat::Short | ReportFormat::Html) && view.include_low_value);
     let mut notes = hidden_lines(&select(&report.findings, view, unasserted), view);
+    if format == ReportFormat::Html && project.is_none() {
+        notes.push("The page has only the code of the report. Name the project with --source for more of it.".into());
+    }
     if files.is_empty() {
         notes.push("No confirmed finding, so there is no advisory draft.".into());
     }
@@ -1014,13 +1032,13 @@ pub mod tests {
         );
 
         let (again, notes) =
-            rerender(&reports.join("report.json"), ReportFormat::Short, None, &View::default())
+            rerender(&reports.join("report.json"), None, ReportFormat::Short, None, &View::default())
                 .unwrap();
         assert_eq!(again, read("report.md"));
         assert!(notes.is_empty(), "{notes:?}");
         let out = dir.path().join("out/x.sarif");
         std::fs::create_dir(dir.path().join("out")).unwrap();
-        rerender(&reports.join("report.json"), ReportFormat::Sarif, Some(&out), &View::default())
+        rerender(&reports.join("report.json"), None, ReportFormat::Sarif, Some(&out), &View::default())
             .unwrap();
         assert_eq!(std::fs::read_to_string(out).unwrap(), read("report.sarif"));
     }

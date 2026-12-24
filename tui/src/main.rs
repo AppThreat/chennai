@@ -514,6 +514,21 @@ enum CliCommand {
         #[arg(long)]
         engine: Option<String>,
     },
+    /// Say what a scan of a project needs and which of it is missing here.
+    ///
+    /// Looks at the languages of the project, the analyzers, the programs that they start and the build
+    /// files. Runs nothing of the project. The exit status is 1 when a language cannot be analyzed.
+    Doctor {
+        /// Project directory (default: the current directory).
+        #[arg()]
+        path: Option<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Print the result as JSON.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     /// Work with the project's threat model.
     #[command(name = "threat-model")]
     ThreatModel {
@@ -527,6 +542,9 @@ enum CliCommand {
         report: PathBuf,
         #[arg(long, value_enum, default_value_t = ReportFormat::Short)]
         format: ReportFormat,
+        /// The project, for the code in the html form (default: the project that the report is in).
+        #[arg(long, value_name = "DIR")]
+        source: Option<PathBuf>,
         /// A file, or a directory to write into. Without it the result goes to stdout.
         #[arg(short = 'o', long)]
         output: Option<PathBuf>,
@@ -2867,7 +2885,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 print!("{}", outcome.markdown);
             }
             if let Some(reason) = &outcome.failed {
-                exit_unreadable(&format!("nothing was assessed: {reason}"));
+                exit_unreadable(&format!("nothing was assessed: {reason}\n`chennai doctor` says what is missing for this project."));
             }
             if let Some(minimum) = fail_on {
                 let count = outcome.at_least(&(*minimum).into());
@@ -2973,12 +2991,25 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", mcp::analyze(&path, engine.clone())?);
             Ok(())
         }
-        CliCommand::Report { report, format, output, min_severity, include_low_value } => {
+        CliCommand::Doctor { path, engine, json } => {
+            let path = path.as_deref().unwrap_or(Path::new("."));
+            let report = scan::doctor::examine(path, engine.as_deref()).unwrap_or_else(|e| exit_unreadable(&e));
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&report.json())?);
+            } else {
+                print!("{}", report.text());
+            }
+            if !report.is_ready() {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
+        CliCommand::Report { report, format, source, output, min_severity, include_low_value } => {
             let view = View {
                 min_severity: min_severity.map(Into::into),
                 include_low_value: *include_low_value,
             };
-            let (text, notes) = agent::report::rerender(report, *format, output.as_deref(), &view)
+            let (text, notes) = agent::report::rerender(report, source.as_deref(), *format, output.as_deref(), &view)
                 .unwrap_or_else(|e| exit_unreadable(&e));
             print!("{text}");
             for note in notes {

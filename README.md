@@ -137,6 +137,18 @@ chennai setup
 
 This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.10 @appthreat/atom-parsetools`.
 
+### `doctor`
+
+Says which languages a project has, whether a scan can look at them here, and what to install when it cannot:
+an analyzer, a program that it starts such as `go`, `cargo`, `node` or `php`, or a build file.
+
+```bash
+chennai doctor ./app
+```
+
+Nothing of the project runs. The exit status is 1 when a language cannot be analyzed, and `--json` prints the
+result for a script.
+
 ### `analyze`
 
 Makes the analysis of a project without a model: the atom or the report of its analyzer, the SBOM, what the BOM rules say about it and, with an atom, where the project uses its packages. An analysis that exists is kept.
@@ -669,6 +681,10 @@ Each has a coverage section that says which stages ran and what was not assessed
 findings covers only that. Known secret formats are replaced with `***redacted***`, but check a report
 before you share it.
 
+`--export html` adds `report.html`, one page to read in a browser or to pass on. It starts with what to do first,
+shows each finding with its path beside the code, and ends with what was not assessed. The page loads nothing and
+has no script. It contains lines of your code, and a line with what looks like a secret is left out.
+
 `--export sarif,vdr,advisory` adds a SARIF 2.1.0 file for code scanning, a CycloneDX 1.6 vulnerability
 disclosure report, and a draft advisory for each confirmed finding. Chennai sends none of them
 anywhere. `--min-severity medium` leaves lower severities out of the Markdown reports and exports.
@@ -677,8 +693,9 @@ anywhere. `--min-severity medium` leaves lower severities out of the Markdown re
 chennai report .chen/chennai-reports/report.json --format sarif -o report.sarif
 ```
 
-`chennai report` renders a saved `report.json` again without a model, as `short`, `detailed`, `sarif`,
-`vdr` or `advisory`.
+`chennai report` renders a saved `report.json` again without a model, as `short`, `detailed`, `html`, `sarif`,
+`vdr` or `advisory`. For `html` it takes the code from the project that the report is in, or from `--source DIR`.
+Code that has changed since the scan is not shown, and the code in the report takes its place.
 
 ```bash
 chennai diff old/report.json new/report.json --fail-on new
@@ -767,7 +784,7 @@ to decide which findings to act on.
 | `--since REVISION`     | --                    | Audit only what changed since the merge base with this revision       |
 | `--include-low-value`  | false                 | Include findings that are not asserted in report.md                 |
 | `--evidence PATH`      | --                    | Saved BOMs or a dep-scan scan directory for `audit` (repeatable)     |
-| `--export LIST`        | --                    | Also write `sarif`, `vdr` or `advisory` files                       |
+| `--export LIST`        | --                    | Also write `html`, `sarif`, `vdr` or `advisory` files               |
 | `--min-severity STR`   | --                    | Leave lower severities out of the Markdown reports and exports      |
 
 The default model, Claude Opus 5.6, needs 30-day data retention. An organization with zero data

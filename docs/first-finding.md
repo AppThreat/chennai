@@ -19,6 +19,9 @@ bash scripts/setup.sh --no-blint
 
 The container image `ghcr.io/appthreat/chennai` has all of them.
 
+`chennai doctor my-project` says whether something is still missing for the languages of your project, and how to
+install it.
+
 ## Scan
 
 ```bash
@@ -51,7 +54,8 @@ lists no function, chennai does not know the framework of the project, and a `[[
 chennai explain F-5579
 ```
 
-This tells the path in words, with the usual fix. Two questions are left for you: can someone you do not trust
+This tells the path in words, with the usual fix. To read all findings in a browser, with the code beside each
+path, run `chennai scan --export html` and open `.chen/chennai-reports/report.html`. Two questions are left for you: can someone you do not trust
 reach the first place, and is the value checked somewhere that the path does not show? Then record the answer:
 
 ```bash

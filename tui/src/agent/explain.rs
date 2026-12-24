@@ -130,7 +130,7 @@ fn at(file: &str, line: Option<u32>) -> String {
 }
 
 /// Whose input a source is, from the name that the analyzer gives it.
-fn whose(tag: &str) -> &'static str {
+pub fn whose(tag: &str) -> &'static str {
     use crate::scan::Input;
     match crate::scan::input(tag) {
         Input::Remote => "It is sent by whoever calls the program, for example in a request.",
@@ -142,12 +142,13 @@ fn whose(tag: &str) -> &'static str {
 }
 
 /// The steps of the path on one line of code.
-struct Stop<'a> {
-    first: &'a FlowStep,
-    last: &'a FlowStep,
+#[derive(Clone, Copy)]
+pub struct Stop<'a> {
+    pub first: &'a FlowStep,
+    pub last: &'a FlowStep,
 }
 
-fn stops(steps: &[FlowStep]) -> Vec<Stop<'_>> {
+pub fn stops(steps: &[FlowStep]) -> Vec<Stop<'_>> {
     let mut stops: Vec<Stop> = Vec::new();
     for step in steps {
         match stops.last_mut() {
@@ -159,13 +160,38 @@ fn stops(steps: &[FlowStep]) -> Vec<Stop<'_>> {
 }
 
 /// What happens to the value at a stop between the two ends.
-fn happens(stop: &Stop<'_>, before: &Stop<'_>, code: &str) -> String {
+pub fn happens(stop: &Stop<'_>, before: &Stop<'_>, code: &str) -> String {
     let method = stop.first.method.rsplit(['.', ':']).next().unwrap_or("");
     let moved = stop.first.method != before.first.method && !method.is_empty();
     let quoted = code.contains(['"', '\'', '`']);
     let joined = quoted && [" + ", " . ", "f\"", "f'", "${", "$\"", "%s", ".format(", "format!("].iter().any(|s| code.contains(s));
     let what = if joined { "it is put into a text" } else { "it is passed on" };
     if moved { format!("in {method}, {what}") } else { what.into() }
+}
+
+/// Why the weakness is dangerous.
+pub fn danger(f: &Finding) -> &'static str {
+    let cwe = f.cwe.as_deref().unwrap_or("");
+    let family = cwe_family(cwe);
+    DANGER.iter().find(|(k, _)| *k == cwe || *k == family).map_or(impact(f.cwe.as_deref()), |d| d.1)
+}
+
+/// An example of the usual repair in the language of the file.
+pub fn repair_of(f: &Finding) -> Option<&'static str> {
+    repair(f.cwe.as_deref().unwrap_or(""), &f.sink.file)
+}
+
+/// What is left for a person to check.
+pub fn to_check(f: &Finding) -> String {
+    if f.proof.state != ProofState::Proven || f.proof.witness.as_ref().is_none_or(|w| w.steps.len() < 2) {
+        return "Check whether the code runs in production and whether the value there needs protection.".into();
+    }
+    let source = if f.confidence == Confidence::Low {
+        "whether someone you do not trust can choose the value"
+    } else {
+        "whether someone you do not trust can reach the first place"
+    };
+    format!("The path exists. Check {source}, and whether the value is checked at a place that the path does not show.")
 }
 
 pub fn explain(finding: &Finding, root: Option<&str>) -> String {
@@ -236,12 +262,10 @@ pub fn explain_with(finding: &Finding, root: Option<&str>, how: &str) -> String 
     out.push(String::new());
 
     out.push("Why it is dangerous".into());
-    let family = cwe_family(cwe);
-    let danger = DANGER.iter().find(|(k, _)| *k == cwe || *k == family).map_or(impact(f.cwe.as_deref()), |d| d.1);
-    out.push(format!("  {danger}"));
+    out.push(format!("  {}", danger(f)));
     out.push(String::new());
 
-    let repair = repair(cwe, &f.sink.file);
+    let repair = repair_of(f);
     if f.remediation.is_some() || repair.is_some() {
         out.push("How it is usually fixed".into());
         out.extend(f.remediation.iter().map(|text| format!("  {text}")));
@@ -258,17 +282,7 @@ pub fn explain_with(finding: &Finding, root: Option<&str>, how: &str) -> String 
     if let Some(triage) = &f.triage {
         out.push(format!("  Decision: {}.", triage.words()));
     } else if !f.reviewed() {
-        out.push(match (f.proof.state, steps.len() > 1) {
-            (ProofState::Proven, true) => {
-                let source = if f.confidence == Confidence::Low {
-                    "whether someone you do not trust can choose the value"
-                } else {
-                    "whether someone you do not trust can reach the first place"
-                };
-                format!("  The path exists. Check {source}, and whether the value is checked at a place that the path does not show.")
-            }
-            _ => "  Check whether the code runs in production and whether the value there needs protection.".into(),
-        });
+        out.push(format!("  {}", to_check(f)));
         out.push(format!("  Then record it: {how}"));
     }
     out.iter().map(|line| visible(line)).collect::<Vec<_>>().join("\n")
