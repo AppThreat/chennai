@@ -7,7 +7,7 @@ mod vet;
 mod workspace;
 
 use crate::shared::programs::RealPath;
-use crate::shared::run::{self, Launch, Tool};
+use crate::shared::run::{self, Errors, Launch, Tool};
 use super::budget::{Limits, weighted_tokens};
 use super::finding::{Finding, Location};
 use super::markdown::{capitalized, clip, code_span, inline, place};
@@ -523,8 +523,8 @@ fn run_tests(
         run.args(["-c", command]);
         run
     };
-    run.writes(&root).writes(std::env::temp_dir());
-    run.current_dir(&root).stdin(Stdio::null()).stdout(output).stderr(errors);
+    run.writes(&root);
+    run.current_dir(&root).stdin(Stdio::null()).stdout(output).stderr(Errors::File(errors));
     // The project's code has no use for the keys of the model provider.
     for (name, _) in std::env::vars_os() {
         let name = name.to_string_lossy().into_owned();

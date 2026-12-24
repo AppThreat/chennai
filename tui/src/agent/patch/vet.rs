@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Stdio;
-use crate::shared::run::{Launch, Tool};
+use crate::shared::run::{Errors, Launch, Tool};
 use std::sync::{Arc, LazyLock, Mutex};
 
 /// Sinks where input that arrives is dangerous by itself.
@@ -346,7 +346,7 @@ fn parsed_by(program: &str, args: &[&str], text: &str) -> Option<Result<(), Stri
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Errors::Piped)
         .spawn()
         .ok()?;
     let mut stdin = child.take_stdin()?;
@@ -361,7 +361,9 @@ fn parsed_by(program: &str, args: &[&str], text: &str) -> Option<Result<(), Stri
     }
     let error = String::from_utf8_lossy(&output.stderr);
     // A toolchain that is not installed says nothing about the file.
-    if error.contains("rustup") || error.trim().is_empty() {
+    // Neither does one that the sandbox kept from starting.
+    let kept_out = ["bad interpreter: Operation not permitted", "bad interpreter: Permission denied"];
+    if error.contains("rustup") || error.trim().is_empty() || kept_out.iter().any(|sign| error.contains(sign)) {
         return None;
     }
     let last = error.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();

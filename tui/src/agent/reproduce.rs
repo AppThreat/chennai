@@ -11,7 +11,7 @@
 //! file and print the marker in its own code. The test's files are kept for a reader to judge.
 
 use crate::shared::programs::RealPath;
-use crate::shared::run::{self, Launch, Tool};
+use crate::shared::run::{self, Errors, Launch, Tool};
 use super::budget::{weighted_tokens, Limits};
 use super::finding::Finding;
 use super::orchestrator::{run_subagent_with, Isolated};
@@ -157,7 +157,7 @@ impl Runtime {
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Errors::Null)
             .spawn()
             .ok()?;
         let mut stdout = child.take_stdout()?;
@@ -260,7 +260,7 @@ fn run_sandbox(runtime: &Runtime, sandbox: &Sandbox, cancel: &AtomicBool) -> Res
         .args(container_args(sandbox))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Errors::Piped)
         .spawn()
         .map_err(|e| format!("cannot start the container runtime: {e}"))?;
     let stdout = child.take_stdout().ok_or("no output")?;

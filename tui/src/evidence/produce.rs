@@ -1,7 +1,7 @@
 //! Running the rules of `cdx-audit` on saved BOMs. The tool reads the files and makes no requests.
 
 use crate::shared::programs;
-use crate::shared::run::{self, Launch, Tool};
+use crate::shared::run::{self, Errors, Launch, Tool};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -34,7 +34,6 @@ pub fn run_rules(boms: &[PathBuf], reports: &Path) -> Result<(), String> {
         child
             .reads(gather.path())
             .writes(reports)
-            .writes(std::env::temp_dir())
             .arg("--bom-dir")
             .arg(gather.path())
             .args(["--direct-bom-audit", "--offline", "--no-ai-provenance", "--report", "json"])
@@ -43,7 +42,7 @@ pub fn run_rules(boms: &[PathBuf], reports: &Path) -> Result<(), String> {
             .current_dir(gather.path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(Errors::Null);
         if let Some(categories) = categories {
             child.args(["--categories", categories]);
         }

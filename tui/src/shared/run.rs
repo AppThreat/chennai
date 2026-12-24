@@ -5,12 +5,13 @@
 //! chennai was killed, by the next run.
 
 use crate::agent::seal;
+use crate::shared::sandbox;
 use serde_json::{json, Value};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -66,6 +67,7 @@ pub fn stopping() -> bool {
 /// Name the project that this run is about, for the record of its temp folder.
 pub fn about(project: &Path) {
     let project = std::path::absolute(project).unwrap_or_else(|_| project.to_path_buf());
+    sandbox::about(&project);
     let changed = held(&PROJECT).replace(project.clone()).as_ref() != Some(&project);
     if changed && let Some(folder) = held(&FOLDER).as_ref() {
         let _ = write_record(&folder.path);
@@ -400,9 +402,33 @@ pub struct Launch {
     writes: Vec<PathBuf>,
     /// Files that are not whole until the program has ended.
     unfinished: Vec<PathBuf>,
-    stdin_given: bool,
-    stdout_given: bool,
-    stderr_given: bool,
+    /// The streams are kept until the start, which decides which command they are given to.
+    stdin: Option<Stdio>,
+    stdout: Option<Stdio>,
+    stderr: Option<Errors>,
+    /// Nothing is read from the result, so what a sandbox refused is not asked for.
+    unchecked: bool,
+}
+
+/// Where the errors of a program go. chennai has to know, because it takes the messages of the
+/// sandbox out of them.
+pub enum Errors {
+    Null,
+    Piped,
+    /// Those of chennai.
+    Inherit,
+    File(File),
+}
+
+impl From<Errors> for Stdio {
+    fn from(errors: Errors) -> Stdio {
+        match errors {
+            Errors::Null => Stdio::null(),
+            Errors::Piped => Stdio::piped(),
+            Errors::Inherit => io::stderr().into(),
+            Errors::File(file) => file.into(),
+        }
+    }
 }
 
 impl Launch {
@@ -413,9 +439,10 @@ impl Launch {
             reads: Vec::new(),
             writes: Vec::new(),
             unfinished: Vec::new(),
-            stdin_given: false,
-            stdout_given: false,
-            stderr_given: false,
+            stdin: None,
+            stdout: None,
+            stderr: None,
+            unchecked: false,
         }
     }
 
@@ -452,20 +479,17 @@ impl Launch {
     }
 
     pub fn stdin(&mut self, stdin: impl Into<Stdio>) -> &mut Self {
-        self.command.stdin(stdin);
-        self.stdin_given = true;
+        self.stdin = Some(stdin.into());
         self
     }
 
     pub fn stdout(&mut self, stdout: impl Into<Stdio>) -> &mut Self {
-        self.command.stdout(stdout);
-        self.stdout_given = true;
+        self.stdout = Some(stdout.into());
         self
     }
 
-    pub fn stderr(&mut self, stderr: impl Into<Stdio>) -> &mut Self {
-        self.command.stderr(stderr);
-        self.stderr_given = true;
+    pub fn stderr(&mut self, stderr: Errors) -> &mut Self {
+        self.stderr = Some(stderr);
         self
     }
 
@@ -494,18 +518,27 @@ impl Launch {
         (&self.command, self.tool, &self.reads, &self.writes)
     }
 
+    /// The program is only asked about itself, so what a sandbox refuses it costs no result.
+    pub fn unchecked(&mut self) -> &mut Self {
+        self.unchecked = true;
+        self
+    }
+
     pub fn status(&mut self) -> io::Result<ExitStatus> {
-        self.spawn()?.wait()
+        let mut running = self.spawn()?;
+        // In a sandbox the errors are read, since they can show that something was not there.
+        if running.after.is_some()
+            && let Some(mut errors) = running.errors.take()
+        {
+            let _ = io::copy(&mut errors, &mut io::sink());
+        }
+        running.wait()
     }
 
     /// Run to the end and collect what was printed, where nothing else was given for it.
     pub fn output(&mut self) -> io::Result<Output> {
-        if !self.stdout_given {
-            self.command.stdout(Stdio::piped());
-        }
-        if !self.stderr_given {
-            self.command.stderr(Stdio::piped());
-        }
+        self.stdout.get_or_insert_with(Stdio::piped);
+        self.stderr.get_or_insert(Errors::Piped);
         self.spawn()?.wait_with_output()
     }
 
@@ -525,12 +558,32 @@ impl Launch {
 
     pub fn spawn(&mut self) -> io::Result<Running> {
         hold_if_stopping();
-        self.keep_temp_files();
-        if !self.stdin_given {
-            self.command.stdin(Stdio::null());
+        let mut wrapped = sandbox::wrap(&sandbox::Plain {
+            tool: self.tool,
+            command: &self.command,
+            reads: &self.reads,
+            writes: &self.writes,
+            input: self.stdin.is_some(),
+            check: !self.unchecked,
+        })?;
+        if wrapped.is_none() {
+            self.keep_temp_files();
         }
+        let (mut sandboxed, after) = wrapped.take().map(|w| (w.command, w.after)).unzip();
+        let command = sandboxed.as_mut().unwrap_or(&mut self.command);
+        command.stdin(self.stdin.take().unwrap_or_else(Stdio::null));
+        if let Some(stdout) = self.stdout.take() {
+            command.stdout(stdout);
+        }
+        let errors = self.stderr.take().unwrap_or(Errors::Inherit);
+        // In a sandbox the errors come through chennai, which takes the sandbox's messages out.
+        let (errors, forward) = match after {
+            Some(_) => (Stdio::piped(), (!matches!(errors, Errors::Piped)).then_some(errors)),
+            None => (errors.into(), None),
+        };
+        command.stderr(errors);
         #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut self.command, 0);
+        std::os::unix::process::CommandExt::process_group(command, 0);
         let mut children = held(&CHILDREN);
         // The process can have begun to end while this thread waited.
         if stopping() {
@@ -538,7 +591,7 @@ impl Launch {
             hold_if_stopping();
             return Err(io::Error::other("chennai is ending"));
         }
-        let child = self.command.spawn()?;
+        let mut child = command.spawn()?;
         #[cfg(windows)]
         let job = sys::job(&child);
         children.push(Tracked {
@@ -548,29 +601,104 @@ impl Launch {
             job,
         });
         drop(children);
-        let note = self.note(child.id());
-        Ok(Running { child, ended: false, note })
+        let note = note(command, child.id(), &self.unfinished);
+        let mut errors: Option<Box<dyn Read + Send>> = match (child.stderr.take(), &after) {
+            (Some(pipe), Some(after)) => Some(until_ended(after.filter(pipe), child.id())),
+            (Some(pipe), None) => Some(Box::new(pipe)),
+            (None, _) => None,
+        };
+        let forwarding = forward.and_then(|to| errors.take().map(|from| forward_errors(from, to)));
+        Ok(Running { child, ended: false, note, errors, forwarding, after: after.map(Box::new) })
     }
+}
 
-    /// Write down who leads the group, for the next run in case this one is killed.
-    fn note(&self, group: u32) -> Option<PathBuf> {
-        #[cfg(unix)]
-        {
-            let (start, command) = sys::identity(group)?;
-            let args: Vec<_> = self.command.get_args().map(|a| a.to_string_lossy()).collect();
-            let note = json!({
-                "group": group, "start": start, "command": command, "args": args.join(" "),
-                "unfinished": self.unfinished,
-            });
-            let path = folder().ok()?.join(format!("group-{group}.json"));
-            seal::write(&path, &note.to_string()).ok()?;
-            Some(path)
+/// The errors of a program in a sandbox. What it left behind can be in a group of its own, which is
+/// not ended with it, and would hold the pipe open. So the reading ends a little after the program.
+#[cfg(unix)]
+pub(crate) fn until_ended(mut from: impl Read + Send + 'static, program: u32) -> Box<dyn Read + Send> {
+    let (send, pieces) = std::sync::mpsc::sync_channel::<Vec<u8>>(16);
+    std::thread::spawn(move || {
+        let mut buffer = [0; 8192];
+        while let Ok(n @ 1..) = from.read(&mut buffer) {
+            if send.send(buffer[..n].to_vec()).is_err() {
+                break;
+            }
         }
-        #[cfg(not(unix))]
-        {
-            let _ = group;
-            None
+    });
+    Box::new(UntilEnded { pieces, program, ended: None, piece: io::Cursor::default() })
+}
+
+#[cfg(not(unix))]
+pub(crate) fn until_ended(from: impl Read + Send + 'static, _: u32) -> Box<dyn Read + Send> {
+    Box::new(from)
+}
+
+#[cfg(unix)]
+struct UntilEnded {
+    pieces: std::sync::mpsc::Receiver<Vec<u8>>,
+    program: u32,
+    /// When the program was seen to have ended.
+    ended: Option<Instant>,
+    piece: io::Cursor<Vec<u8>>,
+}
+
+#[cfg(unix)]
+impl Read for UntilEnded {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        use std::sync::mpsc::RecvTimeoutError;
+        loop {
+            let n = self.piece.read(into)?;
+            if n > 0 {
+                return Ok(n);
+            }
+            if self.ended.is_none() && sys::has_exited(self.program) {
+                self.ended = Some(Instant::now());
+            }
+            let since = self.ended.map(|at| at.elapsed());
+            // What was left behind can also write without end.
+            if since.is_some_and(|s| s > Duration::from_secs(10)) {
+                return Ok(0);
+            }
+            match self.pieces.recv_timeout(Duration::from_millis(50)) {
+                Ok(piece) => self.piece = io::Cursor::new(piece),
+                Err(RecvTimeoutError::Disconnected) => return Ok(0),
+                Err(RecvTimeoutError::Timeout) if since.is_some_and(|s| s > Duration::from_millis(500)) => return Ok(0),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
         }
+    }
+}
+
+/// Pass what a program says on to where its errors were to go.
+fn forward_errors(mut from: Box<dyn Read + Send>, to: Errors) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut to: Box<dyn io::Write> = match to {
+            Errors::File(file) => Box::new(file),
+            Errors::Inherit => Box::new(io::stderr()),
+            Errors::Null | Errors::Piped => Box::new(io::sink()),
+        };
+        let _ = io::copy(&mut from, &mut to);
+    })
+}
+
+/// Write down who leads the group, for the next run in case this one is killed.
+fn note(command: &Command, group: u32, unfinished: &[PathBuf]) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        let (start, leader) = sys::identity(group)?;
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
+        let note = json!({
+            "group": group, "start": start, "command": leader, "args": args.join(" "),
+            "unfinished": unfinished,
+        });
+        let path = folder().ok()?.join(format!("group-{group}.json"));
+        seal::write(&path, &note.to_string()).ok()?;
+        Some(path)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (command, group, unfinished);
+        None
     }
 }
 
@@ -587,6 +715,12 @@ pub struct Running {
     child: Child,
     ended: bool,
     note: Option<PathBuf>,
+    /// The errors of the program, when they are piped to the caller.
+    errors: Option<Box<dyn Read + Send>>,
+    /// Passes the errors of a program in a sandbox on.
+    forwarding: Option<std::thread::JoinHandle<()>>,
+    /// What to look at when a program in a sandbox has ended.
+    after: Option<Box<sandbox::After>>,
 }
 
 impl Running {
@@ -603,8 +737,8 @@ impl Running {
         self.child.stdout.take()
     }
 
-    pub fn take_stderr(&mut self) -> Option<ChildStderr> {
-        self.child.stderr.take()
+    pub fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.errors.take()
     }
 
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
@@ -612,8 +746,8 @@ impl Running {
         if !matches!(status, Ok(None)) {
             hold_if_stopping();
         }
-        if matches!(status, Ok(Some(_))) {
-            self.done();
+        if let Ok(Some(status)) = &status {
+            self.done(status.success());
         }
         status
     }
@@ -621,14 +755,14 @@ impl Running {
     pub fn wait(&mut self) -> io::Result<ExitStatus> {
         let status = self.child.wait();
         hold_if_stopping();
-        if status.is_ok() {
-            self.done();
+        if let Ok(status) = &status {
+            self.done(status.success());
         }
         status
     }
 
     /// The program has ended by itself, and what it wrote is for the caller to judge.
-    fn done(&mut self) {
+    fn done(&mut self, success: bool) {
         self.ended = true;
         // What it left behind goes at once, while the number of the group cannot belong to another.
         #[cfg(unix)]
@@ -636,11 +770,17 @@ impl Running {
         if let Some(child) = held(&CHILDREN).iter_mut().find(|c| c.id == self.child.id()) {
             child.unfinished.clear();
         }
+        if let Some(forwarding) = self.forwarding.take() {
+            let _ = forwarding.join();
+        }
+        if let Some(after) = self.after.take() {
+            after.finish(success);
+        }
     }
 
     pub fn wait_with_output(mut self) -> io::Result<Output> {
         drop(self.child.stdin.take());
-        let errors = self.child.stderr.take().map(|mut pipe| {
+        let errors = self.errors.take().map(|mut pipe| {
             std::thread::spawn(move || {
                 let mut read = Vec::new();
                 pipe.read_to_end(&mut read).map(|_| read)
@@ -660,6 +800,16 @@ impl Running {
 
     /// End the program now, with all that it has started.
     pub fn kill(&mut self) {
+        // safer-exec is asked first, so that it ends what runs in its sandbox, which is a group of
+        // its own.
+        #[cfg(unix)]
+        if self.after.is_some() {
+            sys::ask_to_end(self.child.id());
+            let start = Instant::now();
+            while matches!(self.child.try_wait(), Ok(None)) && start.elapsed() < GRACE {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         self.end_tree();
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -738,6 +888,7 @@ pub fn end_all() {
         remove_beside(beside);
     }
     crate::session::finish_all();
+    sandbox::print_waiting();
     let Some(run) = run else { return };
     // Containers that could not be removed are tried again by the next run.
     if !containers(&run) {
@@ -821,6 +972,7 @@ mod sys {
     unsafe extern "C" {
         fn kill(process: i32, signal: i32) -> i32;
         fn waitpid(process: i32, status: *mut i32, options: i32) -> i32;
+        fn waitid(kind: i32, id: u32, info: *mut [u64; 16], options: i32) -> i32;
         fn geteuid() -> u32;
         fn getpgrp() -> i32;
         fn signal(number: i32, handler: usize) -> usize;
@@ -866,10 +1018,27 @@ mod sys {
 
     /// Signal a group. `false` when it has no process that could be signalled. The groups of the
     /// system and the one of chennai are never signalled.
+    /// Whether a child has ended, without taking its status.
+    pub fn has_exited(child: u32) -> bool {
+        const P_PID: i32 = 1;
+        const WNOHANG: i32 = 1;
+        const WEXITED: i32 = 4;
+        const WNOWAIT: i32 = if cfg!(target_os = "macos") { 0x20 } else { 0x0100_0000 };
+        let mut info = [0; 16];
+        // SAFETY: the buffer is as large as a `siginfo_t`, and all zero is one.
+        let result = unsafe { waitid(P_PID, child, &mut info, WNOHANG | WEXITED | WNOWAIT) };
+        // It fails for a child whose status was taken. The signal is zero while it runs.
+        result != 0 || info[0] != 0
+    }
+
     fn signal_group(group: u32, number: i32) -> bool {
         let Ok(group) = i32::try_from(group) else { return false };
         // SAFETY: the calls take numbers only.
         unsafe { group > 1 && group != getpgrp() && kill(-group, number) == 0 }
+    }
+
+    pub fn ask_to_end(group: u32) {
+        signal_group(group, SIGTERM);
     }
 
     pub fn kill_group(group: u32) {

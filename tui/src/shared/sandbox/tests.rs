@@ -1,0 +1,329 @@
+use super::grants::{self, Grants, Host, Request};
+use super::profiles::{ALL, Starts};
+use super::safer::{Level, SaferExec};
+use super::*;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+
+#[test]
+fn every_tool_has_one_profile() {
+    use Tool::*;
+    let tools = [Engine, Atom, Cdxgen, CdxAudit, Golem, Rusi, Kosi, Dosai, Blint, Git, Ripgrep, Cargo, Rustup, Npm, Container, Parser, Tests];
+    for tool in tools {
+        assert_eq!(ALL.iter().filter(|p| p.tool == Some(tool)).count(), 1, "{tool:?}");
+    }
+    assert_eq!(ALL.len(), tools.len());
+}
+
+#[test]
+fn only_containers_and_setup_are_never_wrapped() {
+    let never: Vec<_> = ALL.iter().filter(|p| p.never.is_some()).map(|p| p.name).collect();
+    assert_eq!(never, ["npm", "docker or podman"]);
+}
+
+#[test]
+fn the_search_tool_may_start_nothing_and_a_parser_only_itself() {
+    assert_eq!(profile(Tool::Ripgrep).starts, Starts::Nothing);
+    let parser = profile(Tool::Parser);
+    assert_eq!(parser.starts, Starts::Listed);
+    assert!(parser.input && parser.helpers.is_empty() && parser.env.is_empty());
+    assert_eq!(parser.needs, [super::profiles::Needs::Toolchain]);
+}
+
+#[test]
+fn the_command_line_comes_before_the_environment_and_that_before_the_file() {
+    assert_eq!(user_mode(None, None, None), Ok(Mode::Off));
+    assert_eq!(user_mode(None, None, Some("auto")), Ok(Mode::Auto));
+    assert_eq!(user_mode(None, Some("require"), Some("auto")), Ok(Mode::Require));
+    assert_eq!(user_mode(None, Some(""), Some("auto")), Ok(Mode::Auto));
+    assert_eq!(user_mode(Some(Mode::Off), Some("require"), Some("auto")), Ok(Mode::Off));
+    assert!(user_mode(None, Some("on"), None).unwrap_err().contains("CHENNAI_SANDBOX"));
+    assert!(user_mode(None, None, Some("yes")).unwrap_err().contains("settings file"));
+}
+
+#[test]
+fn a_project_can_make_the_mode_stricter_and_never_looser() {
+    assert_eq!(with_project(Mode::Off, Some("require")), Mode::Require);
+    assert_eq!(with_project(Mode::Require, Some("off")), Mode::Require);
+    assert_eq!(with_project(Mode::Auto, Some("off")), Mode::Auto);
+    assert_eq!(with_project(Mode::Auto, Some("nonsense")), Mode::Auto);
+    assert_eq!(with_project(Mode::Auto, None), Mode::Auto);
+}
+
+#[test]
+fn a_settings_file_that_cannot_be_read_as_one_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config.toml");
+    assert_eq!(setting(&file), Ok(None));
+    std::fs::write(&file, "provider = \"x\"\nsandbox = \"require\"\n").unwrap();
+    assert_eq!(setting(&file), Ok(Some("require".into())));
+    std::fs::write(&file, "sandbox = true\n").unwrap();
+    assert!(setting(&file).is_err());
+    std::fs::write(&file, "sandbox = \n").unwrap();
+    assert!(setting(&file).is_err());
+}
+
+#[test]
+fn refusals_are_named_with_their_tool() {
+    let refusals: Vec<Refusal> =
+        (0..7).map(|n| Refusal { tool: "atom", what: format!("reading /f{n}") }).collect();
+    let said = sentences(&refusals);
+    assert_eq!(said.len(), 1);
+    assert!(said[0].starts_with("The sandbox refused atom something"), "{said:?}");
+    assert!(said[0].contains("reading /f0") && said[0].contains("and 2 more") && said[0].contains("incomplete"));
+    assert!(sentences(&[]).is_empty());
+}
+
+/// A machine with a home, a project and programs in a folder of its own.
+struct Machine {
+    root: tempfile::TempDir,
+    host: Host,
+}
+
+impl Machine {
+    fn new() -> Machine {
+        let root = tempfile::tempdir().unwrap();
+        let real = grants::resolved(root.path());
+        for dir in ["home", "tmp", "cache", "work/home", "project", "tools/bin", "jdk/bin"] {
+            std::fs::create_dir_all(real.join(dir)).unwrap();
+        }
+        let host = Host {
+            home: Some(real.join("home")),
+            path: vec![real.join("tools/bin")],
+            vars: BTreeMap::from([
+                ("JAVA_HOME".to_string(), real.join("jdk").display().to_string()),
+                ("GITHUB_TOKEN".to_string(), "secret".to_string()),
+            ]),
+            project: Some(real.join("project")),
+            temp: real.join("tmp"),
+            cache: Some(real.join("cache")),
+            go: |_| BTreeMap::new(),
+        };
+        Machine { root, host }
+    }
+
+    fn at(&self, path: &str) -> PathBuf {
+        grants::resolved(self.root.path()).join(path)
+    }
+
+    fn program(&self, path: &str, text: &str) -> PathBuf {
+        let path = self.at(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn grants(&self, tool: Tool, program: &Path, writes: &[PathBuf]) -> Result<Grants, String> {
+        let reads = [self.at("project")];
+        let env = ["RUSTC".to_string(), "ANTHROPIC_API_KEY".to_string()];
+        let work = self.at("work");
+        let request = Request { profile: profile(tool), program, reads: &reads, writes, env: &env, work: &work };
+        grants::grants(&self.host, &request)
+    }
+}
+
+#[test]
+fn a_tool_reads_its_installation_and_the_project_and_writes_its_temp_folder() {
+    let machine = Machine::new();
+    let program = machine.program("kosi-1/bin/kosi", "x");
+    let grants = machine.grants(Tool::Kosi, &program, &[]).unwrap();
+    for read in ["kosi-1", "jdk", "project"] {
+        assert!(grants.reads.contains(&machine.at(read)), "{read} {grants:?}");
+    }
+    assert_eq!(grants.writes, [machine.at("work")].into());
+    assert!(!grants.reads.contains(&machine.at("home")));
+    let starts = grants.starts.unwrap();
+    assert!(starts.contains(&program) && !starts.contains(&machine.at("project")));
+}
+
+#[test]
+fn no_credential_passes_into_the_sandbox_and_the_home_is_empty() {
+    let machine = Machine::new();
+    let program = machine.program("tools/bin/atom", "x");
+    let grants = machine.grants(Tool::Atom, &program, &[]).unwrap();
+    assert!(grants.pass.contains("JAVA_HOME"));
+    assert!(!grants.pass.iter().chain(grants.set.keys()).any(|name| grants::is_credential(name)), "{grants:?}");
+    assert_eq!(grants.set["HOME"], machine.at("work/home").into_os_string());
+    assert_eq!(grants.set["TMPDIR"], machine.at("work").into_os_string());
+    for name in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_PROFILE", "NPM_TOKEN", "SSH_AUTH_SOCK"] {
+        assert!(grants::is_credential(name), "{name}");
+    }
+    for name in ["JAVA_HOME", "GOFLAGS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0x", "CARGO_HOME"] {
+        assert!(!grants::is_credential(name), "{name}");
+    }
+}
+
+#[test]
+fn a_script_is_granted_its_interpreter_and_a_package_its_node_modules() {
+    let machine = Machine::new();
+    let node = machine.program("tools/bin/node", "x");
+    let program = machine.program("lib/node_modules/@a/b/index.js", "#!/usr/bin/env node\n");
+    let grants = machine.grants(Tool::CdxAudit, &program, &[]).unwrap();
+    assert!(grants.reads.contains(&machine.at("lib/node_modules")), "{grants:?}");
+    assert!(grants.reads.contains(&node) && grants.reads.contains(&machine.at("tools")), "{grants:?}");
+}
+
+#[test]
+fn broad_folders_are_not_granted_for_a_program_in_them() {
+    let machine = Machine::new();
+    for broad in ["/", "/usr", "/usr/local", "/opt/homebrew"] {
+        assert!(machine.host.is_broad(Path::new(broad)), "{broad}");
+    }
+    for broad in ["home", "home/.cargo", "home/.local", "tmp"] {
+        assert!(machine.host.is_broad(&machine.at(broad)), "{broad}");
+    }
+    let program = machine.program("home/.cargo/bin/tool", "x");
+    assert!(!machine.host.installation(&program).contains(&machine.at("home/.cargo")));
+    let grants = machine.grants(Tool::Ripgrep, &program, &[]).unwrap();
+    assert!(!grants.reads.contains(&machine.at("home/.cargo")) && grants.block_fork);
+}
+
+#[test]
+fn no_program_may_write_to_the_home_folder_or_above_it() {
+    let machine = Machine::new();
+    let program = machine.program("tools/bin/golem", "x");
+    for wide in [machine.at("home"), machine.at(""), PathBuf::from("/")] {
+        assert!(machine.grants(Tool::Golem, &program, std::slice::from_ref(&wide)).is_err(), "{wide:?}");
+    }
+    assert!(machine.grants(Tool::Golem, &program, &[machine.at("project/.chen")]).is_ok());
+}
+
+#[test]
+fn rust_tools_do_not_see_the_credentials_of_cargo() {
+    let machine = Machine::new();
+    let program = machine.program("tools/bin/rusi", "x");
+    machine.program("home/.cargo/credentials.toml", "token = \"x\"");
+    machine.program("home/.cargo/registry/index", "x");
+    machine.program("home/.cargo/config.toml", "[registry]\ntoken = \"x\"\n");
+    let grants = machine.grants(Tool::Rusi, &program, &[]).unwrap();
+    assert!(grants.reads.contains(&machine.at("home/.cargo/registry")));
+    for secret in ["home/.cargo", "home/.cargo/credentials.toml", "home/.cargo/config.toml"] {
+        assert!(!grants.reads.contains(&machine.at(secret)), "{secret}");
+    }
+    machine.program("home/.cargo/config.toml", "[build]\njobs = 2\n");
+    let grants = machine.grants(Tool::Rusi, &program, &[]).unwrap();
+    assert!(grants.reads.contains(&machine.at("home/.cargo/config.toml")));
+}
+
+fn options_of(help: &str, grants: &Grants, strict: bool) -> Vec<OsString> {
+    let safer = SaferExec::of_help("/s".into(), "1.0.0", help);
+    wrap::options(&safer, grants, strict, Path::new("/w"), true, Some(Path::new("/d/denials.json")))
+}
+
+#[test]
+fn only_options_that_safer_exec_knows_are_given() {
+    let new = "--strict --stdin --no-default-tmp --denials-output-file=<f> --no-registry-settings";
+    let old = "--strict --stdin-is-not-this --allow-hidden";
+    let mut grants = Grants { hidden: true, ..Default::default() };
+    grants.writes.insert("/a b,$HOME/é".into());
+    let given = options_of(new, &grants, true);
+    for option in ["--timeout=0", "--disable-network", "--deny-persistence-writes", "--strict", "--no-default-tmp", "--stdin", "--allow-hidden", "--write-path=/a b,$HOME/é", "--denials-output-file=/d/denials.json"] {
+        assert!(given.iter().any(|o| o == option), "{option} {given:?}");
+    }
+    let given = options_of(old, &grants, false);
+    for option in ["--strict", "--no-default-tmp", "--stdin", "--no-registry-settings"] {
+        assert!(!given.iter().any(|o| o == option), "{option} {given:?}");
+    }
+}
+
+#[test]
+fn what_safer_exec_lacks_is_said_for_each_tool() {
+    let old = SaferExec::of_help("/s".into(), "safer-exec 1.4.4", "--strict");
+    assert_eq!(old.version, "1.4.4");
+    assert!(old.cannot_hold(profile(Tool::Engine)).unwrap().contains("--stdin"));
+    assert!(old.cannot_hold(profile(Tool::Atom)).unwrap().contains("GraalVM"));
+    assert!(old.cannot_hold(profile(Tool::Golem)).is_none());
+    assert!(old.notes().iter().any(|n| n.contains("does not list")));
+    let new = SaferExec::of_help("/s".into(), "1.5.0", "--strict --stdin --no-default-tmp --denials-output-file=<f>");
+    assert!(ALL.iter().all(|p| new.cannot_hold(p).is_none()) && new.missing_for_all().is_none());
+    assert_eq!(new.level, Level::Full);
+}
+
+/// A stand-in for safer-exec, which runs what follows `--` and says something of its own.
+#[cfg(unix)]
+fn fake(dir: &Path) -> PathBuf {
+    let path = dir.join("safer-exec");
+    let script = r#"#!/bin/sh
+case "$1" in
+  --version) echo 9.9.9; exit 0;;
+  --help) echo '--strict --stdin --no-default-tmp'; exit 0;;
+esac
+while [ "$1" != "--" ]; do shift; done
+shift
+echo 'safer-exec: warning: of the sandbox' >&2
+"$@"
+"#;
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn safer_exec_is_found_by_its_variable_or_on_path_and_never_in_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let outside = fake(dir.path());
+    let inside = fake(project.path());
+    let found = safer::find_from(Some(outside.clone()), None, Some(project.path())).unwrap();
+    assert_eq!((found.version.as_str(), found.stdin), ("9.9.9", true));
+    let found = safer::find_from(None, Some(outside.clone()), None).unwrap();
+    assert_eq!(found.program, outside);
+    let why = safer::find_from(Some(inside), Some(outside.clone()), Some(project.path())).unwrap_err();
+    assert!(why.contains("lies in the analyzed project"), "{why}");
+    // A variable that names no program does not fall back to PATH.
+    let why = safer::find_from(Some(dir.path().join("gone")), Some(outside), None).unwrap_err();
+    assert!(why.contains("SAFER_EXEC_CMD"), "{why}");
+    let why = safer::find_from(None, None, None).unwrap_err();
+    assert!(why.contains("was not found") && why.contains("npm install"), "{why}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_project_grants_nothing_outside_of_it() {
+    let machine = Machine::new();
+    let program = machine.program("tools/bin/atom", "x");
+    std::fs::create_dir_all(machine.at("home/.ssh")).unwrap();
+    std::os::unix::fs::symlink(machine.at("home/.ssh"), machine.at("project/.chen")).unwrap();
+    let why = machine.grants(Tool::Atom, &program, &[machine.at("project/.chen")]).unwrap_err();
+    assert!(why.contains("link out of the project"), "{why}");
+    let why = machine.grants(Tool::Atom, &program, &[machine.at("project/.chen/chennai-reports")]).unwrap_err();
+    assert!(why.contains("link out of the project"), "{why}");
+}
+
+#[test]
+fn git_reads_the_repository_around_a_folder_and_where_a_worktree_points() {
+    let machine = Machine::new();
+    let program = machine.program("tools/bin/git", "x");
+    machine.program("main/.git/HEAD", "ref: x");
+    machine.program("main/.git/worktrees/w/HEAD", "ref: x");
+    machine.program("main/.git/worktrees/w/commondir", "../..\n");
+    machine.program("project/.git", &format!("gitdir: {}\n", machine.at("main/.git/worktrees/w").display()));
+    std::fs::create_dir_all(machine.at("project/sub")).unwrap();
+    let reads = [machine.at("project/sub")];
+    let work = machine.at("work");
+    let request = Request { profile: profile(Tool::Git), program: &program, reads: &reads, writes: &[], env: &[], work: &work };
+    let grants = grants::grants(&machine.host, &request).unwrap();
+    for read in ["project", "main/.git", "main/.git/worktrees/w"] {
+        assert!(grants.reads.contains(&machine.at(read)), "{read} {grants:?}");
+    }
+    assert_eq!(grants.writes, [work].into());
+}
+
+/// safer-exec leaves what a program started in the background running, with its errors open.
+#[cfg(unix)]
+#[test]
+fn the_errors_of_a_wrapped_program_end_soon_after_it_does() {
+    let mut command = std::process::Command::new("/bin/sh");
+    command.args(["-c", "sleep 30 & echo said >&2"]).stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    let pipe = child.stderr.take().unwrap();
+    let start = std::time::Instant::now();
+    let mut said = String::new();
+    std::io::Read::read_to_string(&mut crate::shared::run::until_ended(pipe, child.id()), &mut said).unwrap();
+    assert_eq!(said, "said\n");
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    assert!(child.wait().unwrap().success());
+}

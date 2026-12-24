@@ -119,8 +119,9 @@ fn workspaces(source: &Path, reports_dir: &Path, limit: usize) -> (Vec<String>, 
 /// The manifests of the crates in the workspace of `manifest`.
 fn members(manifest: &Path) -> Vec<PathBuf> {
     let Some(cargo) = programs::on_path("cargo") else { return Vec::new() };
+    let folder = manifest.parent().unwrap_or(manifest);
     let output = Launch::new(Tool::Cargo, &cargo)
-        .reads(manifest.parent().unwrap_or(manifest))
+        .reads(folder)
         .args(["metadata", "--no-deps", "--offline", "--format-version", "1", "--manifest-path"])
         .arg(manifest)
         // Cargo reads settings from the current directory upwards, and the project must not give any.

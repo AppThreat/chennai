@@ -7,6 +7,7 @@ use super::parts::{self, Part};
 use crate::agent::markdown::{clip, visible};
 use crate::engine::Engine;
 use crate::shared::programs;
+use crate::shared::sandbox;
 use crate::{blint, bom, dosai, golem, kosi, rusi};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -87,6 +88,7 @@ pub struct Report {
     path: PathBuf,
     languages: Vec<Language>,
     tools: Vec<Tool>,
+    sandbox: sandbox::Summary,
 }
 
 pub fn examine(path: &Path, engine: Option<&str>) -> Result<Report, String> {
@@ -95,6 +97,7 @@ pub fn examine(path: &Path, engine: Option<&str>) -> Result<Report, String> {
         return Err(format!("{} is not a directory", source.display()));
     }
     let reports_dir = source.join(".chen").join("chennai-reports");
+    sandbox::about(&source);
     let tools: Vec<Tool> = std::thread::scope(|scope| {
         let engine = scope.spawn(|| engine_state(engine));
         let others: Vec<_> = TOOLS.iter().map(|known| scope.spawn(|| tool(known))).collect();
@@ -116,7 +119,7 @@ pub fn examine(path: &Path, engine: Option<&str>) -> Result<Report, String> {
             problems: problems(&part, &tools, &|program| programs::on_path(program).is_some(), &manifest),
         });
     }
-    Ok(Report { path: source, languages, tools })
+    Ok(Report { path: source, languages, tools, sandbox: sandbox::summary() })
 }
 
 fn analyzer(part: &Part) -> &'static str {
@@ -187,7 +190,7 @@ fn version(name: &str, path: &Path) -> State {
         _ => Program::Kosi,
     };
     let mut command = if name == "kosi" { kosi::runner::command(path) } else { Launch::new(tool, path) };
-    let output = command.arg("--version").current_dir(std::env::temp_dir()).stdin(std::process::Stdio::null()).output();
+    let output = command.unchecked().arg("--version").current_dir(std::env::temp_dir()).stdin(std::process::Stdio::null()).output();
     match output {
         Err(e) => State::Broken(short(&e.to_string())),
         Ok(o) if o.status.success() => State::Ready { version: number(&String::from_utf8_lossy(&o.stdout)) },
@@ -197,6 +200,22 @@ fn version(name: &str, path: &Path) -> State {
             State::Broken(short(line.unwrap_or(&o.status.to_string())))
         }
     }
+}
+
+fn sandbox_text(summary: &sandbox::Summary) -> String {
+    let version = summary.version.as_ref().map_or("safer-exec not usable".to_string(), |v| format!("safer-exec {}", visible(v)));
+    let mut out = format!("\nSandbox\n  mode {}, {version}, level {}\n", summary.mode.name(), summary.level);
+    for note in &summary.notes {
+        out.push_str(&format!("  - {}\n", visible(note)));
+    }
+    let mut reasons: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (tool, why) in &summary.without {
+        reasons.entry(why).or_default().push(tool);
+    }
+    for (why, tools) in reasons {
+        out.push_str(&format!("  without a sandbox: {} ({})\n", tools.join(", "), visible(why)));
+    }
+    out
 }
 
 fn short(message: &str) -> String {
@@ -243,6 +262,7 @@ impl Report {
             };
             out.push_str(&format!("  {:<7} {state}\n", tool.name));
         }
+        out.push_str(&sandbox_text(&self.sandbox));
         out
     }
 
@@ -259,7 +279,13 @@ impl Report {
             };
             (t.name, json!({"state": state, "version": version, "reason": reason, "path": t.path, "used_for": t.used_for}))
         }).collect();
-        json!({"schema": "chennai.doctor.v1", "path": self.path, "ready": self.is_ready(), "languages": languages, "tools": tools})
+        let without: BTreeMap<&str, &str> = self.sandbox.without.iter().map(|(t, why)| (*t, why.as_str())).collect();
+        let sandbox = json!({
+            "mode": self.sandbox.mode.name(), "safer_exec": self.sandbox.version, "level": self.sandbox.level,
+            "notes": self.sandbox.notes, "without": without,
+        });
+        json!({"schema": "chennai.doctor.v1", "path": self.path, "ready": self.is_ready(), "languages": languages,
+               "tools": tools, "sandbox": sandbox})
     }
 }
 
@@ -311,7 +337,17 @@ mod tests {
 
     #[test]
     fn a_folder_without_code_is_not_ready() {
-        let report = Report { path: "/p".into(), languages: vec![], tools: vec![] };
+        let sandbox = sandbox::Summary {
+            mode: sandbox::Mode::Auto,
+            version: None,
+            level: "none",
+            notes: vec!["safer-exec was not found".into()],
+            without: vec![("atom", "why".into()), ("git", "why".into())],
+        };
+        let report = Report { path: "/p".into(), languages: vec![], tools: vec![], sandbox };
+        assert!(report.text().contains("mode auto, safer-exec not usable, level none"));
+        assert!(report.text().contains("without a sandbox: atom, git (why)"));
+        assert_eq!(report.json()["sandbox"]["without"]["atom"], "why");
         assert!(!report.is_ready() && report.text().contains("no source file"));
         assert_eq!(report.json()["ready"], false);
     }

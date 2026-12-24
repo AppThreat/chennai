@@ -752,9 +752,14 @@ fn forget_removed(project: &Path) {
 
 /// The folder in which the engine unpacks its Java jars, as the engine chooses it.
 pub fn engine_cache() -> Option<PathBuf> {
+    Some(cache_root()?.join("jvm-engine"))
+}
+
+/// Where chennai keeps what it can make again.
+pub fn cache_root() -> Option<PathBuf> {
     let set = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
     let home = || set("HOME").or_else(|| set("USERPROFILE"));
-    let root = set("CHENNAI_CACHE_DIR").or_else(|| {
+    set("CHENNAI_CACHE_DIR").or_else(|| {
         if cfg!(windows) {
             set("LOCALAPPDATA").or_else(|| Some(home()?.join("AppData").join("Local"))).map(|p| p.join("chennai").join("cache"))
         } else if cfg!(target_os = "macos") {
@@ -762,8 +767,7 @@ pub fn engine_cache() -> Option<PathBuf> {
         } else {
             set("XDG_CACHE_HOME").or_else(|| Some(home()?.join(".cache"))).map(|p| p.join("chennai"))
         }
-    });
-    Some(root?.join("jvm-engine"))
+    })
 }
 
 /// What `clear --all-projects` removes: the copies of the engine, and the leftovers of all runs.

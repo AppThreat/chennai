@@ -1,5 +1,6 @@
 use crate::shared::programs;
 use crate::shared::run::{Launch, Tool};
+use crate::shared::sandbox;
 use std::path::{Path, PathBuf};
 
 pub const RUSI_REPORT_FILENAME: &str = "rusi-report.json";
@@ -57,6 +58,32 @@ fn names_a_credential_program(project: &Path) -> bool {
     })
 }
 
+/// A lock file that was made so that a sandbox can grant it, which is removed again when Cargo
+/// wrote nothing into it.
+struct LockFile(Option<PathBuf>);
+
+impl Drop for LockFile {
+    fn drop(&mut self) {
+        if let Some(lock) = &self.0
+            && lock.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0)
+        {
+            let _ = std::fs::remove_file(lock);
+        }
+    }
+}
+
+/// Cargo writes the lock file of a crate that has none. safer-exec can only grant a file that is
+/// there, so it is made first. A link is not followed.
+fn writes_lock_file(command: &mut Launch, project: &Path) -> LockFile {
+    let lock = project.join("Cargo.lock");
+    if sandbox::mode() == sandbox::Mode::Off || lock.is_symlink() {
+        return LockFile(None);
+    }
+    let made = std::fs::File::create_new(&lock).is_ok();
+    command.writes(&lock);
+    LockFile(made.then_some(lock))
+}
+
 /// What the compiler shows about unsafe code, and what the syntax alone shows.
 pub const COMPILED_MEMORY: &str = "rusi-memory-safety-compiled.json";
 pub const SYNTAX_MEMORY: &str = "rusi-memory-safety.json";
@@ -92,7 +119,7 @@ pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Resu
         std::fs::remove_file(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     }
     let mut command = Launch::new(Tool::Rusi, &find_rusi()?);
-    command.reads(source_dir).writes(out_dir).writes(std::env::temp_dir());
+    command.reads(source_dir).writes(out_dir);
     command.unfinished(&out);
     if build {
         // The compiler writes its build into the project.
@@ -101,6 +128,7 @@ pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Resu
     if !build {
         without_project_programs(&mut command, source_dir);
     }
+    let _lock = writes_lock_file(&mut command, source_dir);
     let result = command
         .args(["memory-safety", "--backend", if build { "compiler" } else { "stable" }, "--dir"])
         .arg(source_dir)
@@ -131,9 +159,10 @@ pub fn run_rusi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let df_path = out_dir.join(RUSI_DATAFLOW_FILENAME);
 
     let mut command = Launch::new(Tool::Rusi, &rusi_bin);
-    command.reads(source_dir).writes(out_dir).writes(std::env::temp_dir());
+    command.reads(source_dir).writes(out_dir);
     command.unfinished(&out_path).unfinished(&cg_path).unfinished(&df_path);
     without_project_programs(&mut command, source_dir);
+    let _lock = writes_lock_file(&mut command, source_dir);
     let status = command
         .args([
             "analyze",

@@ -120,7 +120,7 @@ pub fn load(
     copy_atom(&copy)?;
 
     let mut command = Launch::new(Tool::Atom, &super::find_atom()?);
-    command.reads(source).writes(work.path()).writes(std::env::temp_dir());
+    command.reads(source).writes(work.path());
     command.arg("callsites").arg("--reuse-atom").arg("-l").arg(&atom.language);
     command.arg("-o").arg(&copy).arg("-s").arg(&slice);
     if let Some(bom) = sbom(reports).or_else(|| sbom(source)) {

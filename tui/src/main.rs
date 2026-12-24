@@ -60,6 +60,11 @@ struct Args {
     path: Option<PathBuf>,
     #[arg(long)]
     engine: Option<String>,
+    /// Run the analyzers and other programs in a sandbox made with safer-exec: off (the default),
+    /// auto (where it can be had) or require (else nothing runs). Also `sandbox` in
+    /// ~/.config/chennai/config.toml and CHENNAI_SANDBOX.
+    #[arg(long, global = true, value_enum)]
+    sandbox: Option<shared::sandbox::Mode>,
     #[arg(long, default_value = "dark")]
     theme: String,
     #[arg(long)]
@@ -738,6 +743,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _at_end = shared::run::AtEnd;
     let args = Args::parse();
     shared::run::handle_signals(restore_terminal);
+    shared::sandbox::configure(args.sandbox).unwrap_or_else(|e| exit_unreadable(&e));
+    let _waiting = shared::sandbox::PrintWaiting;
 
     // Check for subcommands before anything else.
     if let Some(cmd) = &args.command {
@@ -1630,6 +1637,7 @@ fn scan_dir_for_blint(dir: &Path, debug: bool) -> Option<BlintCtx> {
 fn begin_analysis(path: &Path) {
     shared::run::about(path);
     shared::run::sweep();
+    shared::sandbox::ready().unwrap_or_else(|e| exit_unreadable(&e));
 }
 
 /// Give the terminal back, when the interface has it.

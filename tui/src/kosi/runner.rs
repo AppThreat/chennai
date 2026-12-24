@@ -44,7 +44,6 @@ pub fn run_kosi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let status = command(&kosi)
         .reads(source_dir)
         .writes(out_dir)
-        .writes(std::env::temp_dir())
         .unfinished(&out_path)
         .arg("analyze")
         .arg("--dir")

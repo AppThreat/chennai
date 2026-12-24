@@ -53,7 +53,6 @@ pub fn run_golem(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let status = Launch::new(Tool::Golem, &golem_bin)
         .reads(source_dir)
         .writes(out_dir)
-        .writes(std::env::temp_dir())
         .unfinished(&out_path)
         .unfinished(&df_path)
         .args(["analyze"].into_iter().chain(knows_memory.then_some("--memory-safety")))

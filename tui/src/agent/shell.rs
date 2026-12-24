@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use crate::shared::run::{Launch, Running, Tool};
+use crate::shared::run::{Errors, Launch, Running, Tool};
 use std::time::Duration;
 
 const MAX_OUTPUT_BYTES: usize = 32 * 1024; // 32 KiB per tool call
@@ -109,7 +109,7 @@ pub fn ripgrep(source_root: &Path, args: &serde_json::Value) -> Result<String, S
         cmd.arg(confined);
     }
 
-    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.stdout(Stdio::piped()).stderr(Errors::Null);
     let mut child = cmd.spawn().map_err(|e| format!("failed to spawn rg: {e}"))?;
 
     // Timeout via a simple polling loop.
@@ -244,7 +244,7 @@ fn run_git(source_root: &Path, args: &[&str]) -> Result<String, String> {
         .args(args.first().filter(|c| ["diff", "log", "show"].contains(*c)).map(|_| "--no-textconv"))
         .args(args.iter().skip(1))
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Errors::Piped);
 
     let mut child = cmd.spawn().map_err(|e| format!("failed to spawn git: {e}"))?;
 

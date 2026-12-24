@@ -1,5 +1,5 @@
 use crate::shared::programs;
-use crate::shared::run::{Launch, Tool};
+use crate::shared::run::{Errors, Launch, Tool};
 use std::path::{Path, PathBuf};
 
 pub const DOSAI_DATAFLOWS_FILENAME: &str = "dosai-dataflows.json";
@@ -65,7 +65,6 @@ pub fn run_dosai(source_dir: &Path, out_dir: &Path) -> Result<Vec<PathBuf>, Stri
     let status = Launch::new(Tool::Dosai, &dosai_bin)
         .reads(source_dir)
         .writes(out_dir)
-        .writes(std::env::temp_dir())
         .unfinished(&df_path)
         .args([
             "dataflows",
@@ -107,11 +106,10 @@ fn run_optional(bin: &Path, source_dir: &Path, args: &[&str], out_path: &Path, l
     match Launch::new(Tool::Dosai, bin)
         .reads(source_dir)
         .writes(out_path.parent().unwrap_or(Path::new(".")))
-        .writes(std::env::temp_dir())
         .unfinished(out_path)
         .args(args)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(Errors::Null)
         .status()
     {
         Ok(status) if status.success() && out_path.is_file() => {

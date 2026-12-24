@@ -124,7 +124,7 @@ fn each_part(
     let Prepared { path, source, reports_dir, ctx, .. } = prepared;
     let mut use_opened = |opened: Opened, dir: &Path, record: RunRecord| {
         let (engine, backend) = match opened {
-            Opened::Atom(atom) => (Some(Arc::new(Mutex::new(atom))), None),
+            Opened::Atom(atom) => (Some(Arc::new(Mutex::new(*atom))), None),
             Opened::Report(report) => (None, Some(report)),
         };
         let part = AgentCtx::without_model(engine, backend, ctx.source_root.clone(), dir.to_path_buf(), record);
@@ -184,6 +184,8 @@ pub fn surface(options: &Options) -> Result<super::surface::Surface, String> {
     });
     let mut all = all.ok_or_else(|| format!("the code was not analyzed: {}", reasons(&failed)))?;
     all.not_assessed.extend(failed.iter().map(not_analyzed));
+    let refused = crate::shared::sandbox::refusals();
+    all.not_assessed.extend(crate::shared::sandbox::sentences(&refused));
     Ok(all)
 }
 
@@ -368,7 +370,7 @@ pub fn add_findings(ctx: &AgentCtx) -> Result<bool, String> {
 }
 
 enum Opened {
-    Atom(Engine),
+    Atom(Box<Engine>),
     Report(BackendCtx),
 }
 
@@ -380,7 +382,7 @@ fn open_file(path: &Path, source: &Path, reports_dir: &Path, engine: Option<&str
             crate::blint::runner::run_blint(path, reports_dir, false)?;
             analysis::load_or_run(&language, path, reports_dir).map(Opened::Report)
         }
-        None => open_atom(path, source, engine).map(Opened::Atom),
+        None => open_atom(path, source, engine).map(|atom| Opened::Atom(Box::new(atom))),
     }
 }
 
@@ -449,7 +451,7 @@ fn open_part(
             });
             Ok((report, notes))
         }
-        None => Ok((Opened::Atom(open_atom(&own, source, engine)?), notes)),
+        None => Ok((Opened::Atom(Box::new(open_atom(&own, source, engine)?)), notes)),
     }
 }
 

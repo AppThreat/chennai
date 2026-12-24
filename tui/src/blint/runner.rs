@@ -56,7 +56,6 @@ pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<
     let status = Launch::new(Tool::Blint, &blint_bin)
         .reads(artifact_path)
         .writes(output_dir)
-        .writes(std::env::temp_dir())
         .args(&scan_args)
         // Stdout belongs to the JSON document of a run.
         .stdout(crate::shared::messages())
@@ -83,7 +82,6 @@ pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<
         let ok = Launch::new(Tool::Blint, &blint_bin)
             .reads(artifact_path)
             .writes(output_dir)
-            .writes(std::env::temp_dir())
             .args(["sbom", "-i", &artifact, "-o", &sbom_out_str, "--deep"])
             .stdout(std::process::Stdio::null())
             .stderr(crate::shared::messages())

@@ -36,6 +36,8 @@ impl Project {
             None => path.clone(),
         };
         crate::shared::run::about(&source);
+        crate::shared::sandbox::forget_refusals();
+        crate::shared::sandbox::ready()?;
         let reports_dir = source.join(".chen").join("chennai-reports");
         for dir in [&source, &reports_dir] {
             check_links(options, dir)?;

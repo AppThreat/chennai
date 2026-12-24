@@ -4,7 +4,7 @@ use crate::bom::uses::AtomFile;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use crate::shared::programs;
-use crate::shared::run::{self, Launch, Running, Tool};
+use crate::shared::run::{self, Errors, Launch, Running, Tool};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Stdio};
@@ -65,7 +65,7 @@ impl Engine {
     /// closes it, and reads in `reads`.
     pub fn spawn(command: &Path, atom: Option<&Path>, reads: &[&Path]) -> Result<Self, EngineError> {
         let mut launch = Launch::new(Tool::Engine, command);
-        launch.arg("--serve").writes(std::env::temp_dir());
+        launch.arg("--serve");
         if let Some(atom) = atom {
             launch.writes(atom);
         }
@@ -80,7 +80,7 @@ impl Engine {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Errors::Null)
             .spawn()?;
         let stdin = child.take_stdin().ok_or(EngineError::NotFound)?;
         let stdout = child.take_stdout().ok_or(EngineError::NotFound)?;

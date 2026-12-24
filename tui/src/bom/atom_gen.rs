@@ -17,12 +17,12 @@
 
 use crate::shared::programs::RealPath;
 use crate::shared::programs;
-use crate::shared::run::{self, Launch, Tool};
+use crate::shared::run::{self, Errors, Launch, Tool};
+use crate::shared::sandbox;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 /// Filename used for the generated atom file.
 pub const ATOM_FILENAME: &str = "app.atom";
@@ -177,7 +177,7 @@ pub fn auto_install_npm() -> Result<(), String> {
             "@appthreat/atom-parsetools",
         ])
         .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::inherit())
+        .stderr(Errors::Inherit)
         .status()
         .map_err(|e| format!("failed to run npm: {e}"))?;
     if status.success() {
@@ -207,6 +207,24 @@ pub fn auto_install_npm() -> Result<(), String> {
 pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> Result<PathBuf, String> {
     let atom_bin = find_atom()?;
 
+    // In a sandbox atom is not given the project itself to write to, so an atom that belongs in its
+    // root is made elsewhere and copied there.
+    let absolute = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    if sandbox::mode() != sandbox::Mode::Off
+        && output_path.parent().is_some_and(|parent| absolute(source_dir).starts_with(absolute(parent)))
+    {
+        let work = run::temp_dir("atom").map_err(|e| format!("no folder for atom: {e}"))?;
+        let staged = work.path().join(ATOM_FILENAME);
+        let made = generate_atom(source_dir, &staged, language);
+        // The report of what was left out is there also when no atom is.
+        for (from, to) in [(left_out_path(&staged), left_out_path(output_path)), (staged, output_path.to_path_buf())] {
+            if from.is_file() {
+                std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+            }
+        }
+        return made.map(|_| output_path.to_path_buf());
+    }
+
     // Ensure the parent directory exists.
     if let Some(parent) = output_path.parent() {
         std::fs::create_dir_all(parent)
@@ -222,6 +240,8 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
         .then(|| php_parser(&std::env::var_os("PATH").unwrap_or_default(), source_dir))
         .flatten();
     let cache = cache_dir(source_dir, language);
+    // safer-exec can only grant what is there.
+    let _ = std::fs::create_dir(source_dir.join(".chen"));
     // The number of files that atom dropped, and of all that it left out.
     let run = |mut command: Launch, output: &Path| -> Result<(usize, usize), String> {
         let report = left_out_path(output);
@@ -231,7 +251,7 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
             }
         }
         // atom keeps its caches below the project.
-        command.reads(source_dir).writes(source_dir.join(".chen")).writes(std::env::temp_dir());
+        command.reads(source_dir).writes(source_dir.join(".chen"));
         if let Some(parent) = output.parent() {
             command.writes(parent);
         }
@@ -320,7 +340,7 @@ fn watched(mut command: Launch) -> Result<(std::process::ExitStatus, Option<Stri
     let mut child = command
         // Stdout belongs to the JSON document of a run.
         .stdout(crate::shared::messages())
-        .stderr(Stdio::piped())
+        .stderr(Errors::Piped)
         .spawn()
         .map_err(|e| format!("atom did not start: {e}"))?;
     let mut errors = BufReader::new(child.take_stderr().ok_or("atom has no output")?);
