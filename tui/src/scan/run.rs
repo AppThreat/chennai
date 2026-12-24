@@ -492,7 +492,7 @@ fn results_of(analyzer: &str, dir: &Path) -> Vec<PathBuf> {
 fn open_atom(atom: &Path, source: &Path, engine: Option<&str>) -> Result<Engine, String> {
     let command = Engine::resolve_command(engine)
         .ok_or("the engine was not found; install chennai with its engine, or set CHENNAI_ENGINE")?;
-    let mut engine = Engine::spawn(&command).map_err(|e| e.to_string())?;
+    let mut engine = Engine::spawn(&command, Some(atom), &[source]).map_err(|e| e.to_string())?;
     let place = json!({"path": atom, "sourceRoot": source});
     engine.request::<Value>("open", place).map_err(|e| e.to_string())?;
     Ok(engine)

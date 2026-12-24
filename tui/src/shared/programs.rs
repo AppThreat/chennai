@@ -2,9 +2,6 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Child;
-#[cfg(windows)]
-use std::process::{Command, Stdio};
 
 /// What Windows can start, in the order in which it looks. npm writes three files for a program:
 /// `atom` for a Unix shell, `atom.cmd` and `atom.ps1`. Only the second one starts here.
@@ -57,20 +54,6 @@ pub fn keep_out_of_the_current_folder() {
     }
 }
 
-/// End a program with what it has started. On Windows the engine and the tools of npm run behind a
-/// batch file, and ending only that one would leave the program itself running.
-pub fn end(child: &mut Child) {
-    #[cfg(windows)]
-    let _ = Command::new("taskkill")
-        .args(["/T", "/F", "/PID", &child.id().to_string()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
 pub trait RealPath {
     /// The absolute path without links. Unlike `canonicalize`, it has no `\\?\` in front on Windows
     /// where that is not needed, because many programs do not understand it.
@@ -111,23 +94,6 @@ mod tests {
         // The tests run in the folder of the crate.
         assert!(Path::new("src/main.rs").is_file());
         assert_eq!(in_folders(OsStr::new("src"), "main.rs", false), None);
-    }
-
-    /// What a batch file starts must not outlive it.
-    #[cfg(windows)]
-    #[test]
-    fn a_program_behind_a_batch_file_is_ended_too() {
-        let dir = tempfile::tempdir().unwrap();
-        let late = dir.path().join("late");
-        let inner = dir.path().join("inner.cmd");
-        std::fs::write(&inner, format!("@ping -n 4 127.0.0.1 >nul\r\n@echo x>\"{}\"\r\n", late.display())).unwrap();
-        let outer = dir.path().join("outer.cmd");
-        std::fs::write(&outer, format!("@cmd /D /C \"{}\"\r\n", inner.display())).unwrap();
-        let mut child = Command::new(&outer).stdout(Stdio::null()).spawn().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(700));
-        end(&mut child);
-        std::thread::sleep(std::time::Duration::from_secs(4));
-        assert!(!late.exists());
     }
 
     #[test]

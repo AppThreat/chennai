@@ -362,7 +362,7 @@ pub(crate) mod tests {
              done\n",
         )
         .unwrap();
-        let mut command = std::process::Command::new("sh");
+        let mut command = crate::shared::run::Launch::new(crate::shared::run::Tool::Engine, std::path::Path::new("sh"));
         command.arg(dir.join("engine.sh")).arg(dir.join("replies"));
         Arc::new(Mutex::new(Engine::start(command).unwrap()))
     }
@@ -646,7 +646,7 @@ pub(crate) mod tests {
     fn real_engine_checks_claims_against_the_python_smoke_atom() {
         let command = std::env::var("CHENNAI_ENGINE").expect("set CHENNAI_ENGINE");
         let smoke = concat!(env!("CARGO_MANIFEST_DIR"), "/../ci/smoke/python");
-        let mut engine = Engine::spawn(std::path::Path::new(&command)).unwrap();
+        let mut engine = Engine::spawn(std::path::Path::new(&command), None, &[]).unwrap();
         engine
             .request::<Value>("open", json!({"path": format!("{smoke}/app.atom"), "sourceRoot": smoke}))
             .unwrap();

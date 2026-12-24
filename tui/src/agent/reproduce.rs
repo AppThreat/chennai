@@ -11,6 +11,7 @@
 //! file and print the marker in its own code. The test's files are kept for a reader to judge.
 
 use crate::shared::programs::RealPath;
+use crate::shared::run::{self, Launch, Tool};
 use super::budget::{weighted_tokens, Limits};
 use super::finding::Finding;
 use super::orchestrator::{run_subagent_with, Isolated};
@@ -23,7 +24,7 @@ use serde_json::{json, Value};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -60,6 +61,8 @@ struct Sandbox {
     /// Podman passes the host's proxy variables into a container unless told not to.
     podman: bool,
     name: String,
+    /// The label by which the containers of a run that was killed are found.
+    label: String,
     image: String,
     source: PathBuf,
     files: PathBuf,
@@ -108,6 +111,7 @@ fn container_args(s: &Sandbox) -> Vec<String> {
     args.push("--env=HOME=/tmp".into());
     args.push(format!("--env={MARKER_VARIABLE}={}", s.marker));
     args.push(format!("--name={}", s.name));
+    args.push(format!("--label={}", s.label));
     args.push(format!("--mount={}", bind(&s.source, "/src")));
     args.push(format!("--mount={}", bind(&s.files, "/repro")));
     if let Some((empty, target)) = &s.masked {
@@ -149,14 +153,14 @@ impl Runtime {
 
     /// The output of a command of the runtime that succeeds within `timeout`.
     fn call(&self, args: &[&str], timeout: Duration) -> Option<String> {
-        let mut child = Command::new(&self.program)
+        let mut child = Launch::new(Tool::Container, &self.program)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .ok()?;
-        let mut stdout = child.stdout.take()?;
+        let mut stdout = child.take_stdout()?;
         let reader = std::thread::spawn(move || {
             let mut out = String::new();
             let _ = stdout.read_to_string(&mut out);
@@ -171,8 +175,7 @@ impl Runtime {
                 }
                 Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(50)),
                 _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    child.kill();
                     return None;
                 }
             }
@@ -247,15 +250,21 @@ fn drain(mut stream: impl Read, marker: &[u8]) -> (bool, Vec<u8>) {
 
 /// Run one container and remove it, whatever happens.
 fn run_sandbox(runtime: &Runtime, sandbox: &Sandbox, cancel: &AtomicBool) -> Result<RunOutput, String> {
-    let mut child = Command::new(&runtime.program)
+    run::note_containers(&runtime.program).map_err(|e| format!("cannot note the container: {e}"))?;
+    let mut launch = Launch::new(Tool::Container, &runtime.program);
+    launch.reads(&sandbox.source).reads(&sandbox.files);
+    if let Some((empty, _)) = &sandbox.masked {
+        launch.reads(empty);
+    }
+    let mut child = launch
         .args(container_args(sandbox))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot start the container runtime: {e}"))?;
-    let stdout = child.stdout.take().ok_or("no output")?;
-    let stderr = child.stderr.take().ok_or("no output")?;
+    let stdout = child.take_stdout().ok_or("no output")?;
+    let stderr = child.take_stderr().ok_or("no output")?;
     let marker = sandbox.marker.clone().into_bytes();
     let marker_too = marker.clone();
     let out = std::thread::spawn(move || drain(stdout, &marker));
@@ -271,8 +280,7 @@ fn run_sandbox(runtime: &Runtime, sandbox: &Sandbox, cancel: &AtomicBool) -> Res
         cancelled = cancel.load(Ordering::Relaxed);
         if timed_out || cancelled {
             runtime.remove(&sandbox.name);
-            let _ = child.kill();
-            let _ = child.wait();
+            child.kill();
             break None;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -440,6 +448,7 @@ impl Bench<'_> {
         let mut sandbox = Sandbox {
             podman: self.runtime.podman,
             name: format!("chennai-repro-{token}"),
+            label: run::container_label().map_err(|e| format!("no folder for this run: {e}"))?,
             image: image.clone(),
             source: self.source.to_path_buf(),
             files: repro,
@@ -749,6 +758,7 @@ mod tests {
         Sandbox {
             podman: false,
             name: "chennai-repro-x".into(),
+            label: "chennai.run=chennai-run-x".into(),
             image: "debian:stable-slim".into(),
             source: "/work/project".into(),
             files: "/work/reports/reproducers/F-1/run-1/files".into(),
@@ -793,6 +803,7 @@ mod tests {
             "--env=HOME=/tmp",
             "--env=CHENNAI_MARKER=CHENNAI-abc",
             "--name=chennai-repro-x",
+            "--label=chennai.run=chennai-run-x",
             "--mount=type=bind,source=/work/project,target=/src,readonly",
             "--mount=type=bind,source=/work/reports/reproducers/F-1/run-1/files,target=/repro,readonly",
             "--workdir=/repro",

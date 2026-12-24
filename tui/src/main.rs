@@ -665,9 +665,12 @@ fn fetch_atom_tags(eng: &mut Engine) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("  "))
 }
 
+/// Set up what every command needs: programs that are ended with chennai, however it ends.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     shared::programs::keep_out_of_the_current_folder();
+    let _at_end = shared::run::AtEnd;
     let args = Args::parse();
+    shared::run::handle_signals(restore_terminal);
 
     // Check for subcommands before anything else.
     if let Some(cmd) = &args.command {
@@ -703,6 +706,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // canonicalization fails (e.g. the path does not exist yet).
     let path_buf = path_buf.real_path().unwrap_or(path_buf);
     let path = &path_buf;
+    begin_analysis(path);
 
     let mut config = Config::load_with_base_url(args.provider.as_deref(), args.model.as_deref(), args.api_key.as_deref(), args.base_url.as_deref(), args.no_thinking, args.effort.as_deref(), args.orchestrate, args.max_subagents, args.turn_budget, args.token_budget);
     config.debug = args.debug;
@@ -734,7 +738,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
 
         debug_eprintln!(config.debug, "Spawning engine: {}", command.display());
-        let mut eng = Engine::spawn(&command)?;
+        let reads: Vec<&Path> = source_root.as_deref().map(Path::new).into_iter().collect();
+        let mut eng = Engine::spawn(&command, Some(&existing_atom), &reads)?;
 
         let open_args = match &source_root {
             Some(src) => json!({ "path": atom_str, "sourceRoot": src }),
@@ -1548,6 +1553,23 @@ fn scan_dir_for_blint(dir: &Path, debug: bool) -> Option<BlintCtx> {
     None
 }
 
+/// A command that analyzes begins: name its project, and remove what runs that are over left.
+fn begin_analysis(path: &Path) {
+    shared::run::about(path);
+    shared::run::sweep();
+}
+
+/// Give the terminal back, when the interface has it.
+fn restore_terminal() {
+    if !crossterm::terminal::is_raw_mode_enabled().unwrap_or(false) {
+        return;
+    }
+    // Let a frame that is being drawn finish.
+    thread::sleep(std::time::Duration::from_millis(60));
+    let _ = disable_raw_mode();
+    let _ = execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::Show);
+}
+
 /// Build a minimal system prompt for agent-only mode (no structured analysis data).
 fn build_agent_only_prompt(
     language: &str,
@@ -1623,7 +1645,7 @@ fn run_headless_agent(
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !config.enabled {
         eprintln!("AI agent is not enabled. Set ANTHROPIC_API_KEY or OPENAI_API_KEY to enable.");
-        std::process::exit(1);
+        shared::run::exit(1);
     }
     let provider = agent::create_provider(&config).map_err(|e| format!("provider: {e}"))?;
     let memory_index = crate::agent::memory::FactStore::open(source_root.as_deref())
@@ -1658,32 +1680,10 @@ fn run_headless_agent(
         token_budget: config.token_budget,
     };
     debug_eprintln!(config.debug, "Asking: {question}");
-    stop_on_signal(&ctx.cancel);
+    shared::run::stop_softly(&ctx.cancel);
     let result = agent::run_headless(&ctx, &question, Some(&reports_dir), json.is_some())?;
 
     print_headless_result(&ctx, &config, json, path, &result)
-}
-
-/// End a headless run in order on Ctrl-C or a termination signal: the model is stopped and the
-/// reports are written for what was done. A second signal ends the process at once.
-fn stop_on_signal(cancel: &Arc<AtomicBool>) {
-    let cancel = cancel.clone();
-    let mut first: Option<std::time::Instant> = None;
-    let handler = move || {
-        if let Some(first) = first {
-            // `timeout` signals the process and then its group, which is one request to stop.
-            if first.elapsed() > std::time::Duration::from_secs(1) {
-                std::process::exit(130);
-            }
-            return;
-        }
-        first = Some(std::time::Instant::now());
-        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-        eprintln!("\nStopping. The reports are written for what was done so far; signal again to end at once.");
-    };
-    if let Err(e) = ctrlc::set_handler(handler) {
-        eprintln!("Cannot handle Ctrl-C: {e}");
-    }
 }
 
 /// Print a headless run's answer, or with `--json` the document about it.
@@ -1725,7 +1725,7 @@ fn run_headless_agent_non_atom(
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !config.enabled {
         eprintln!("AI agent is not enabled. Set ANTHROPIC_API_KEY or OPENAI_API_KEY to enable.");
-        std::process::exit(1);
+        shared::run::exit(1);
     }
     let provider = agent::create_provider(config).map_err(|e| format!("provider: {e}"))?;
     let debug_logger = if config.debug { DebugLogger::new(Some(&source_root)) } else { None };
@@ -1753,7 +1753,7 @@ fn run_headless_agent_non_atom(
         token_budget: config.token_budget,
     };
     debug_eprintln!(config.debug, "Asking: {question}");
-    stop_on_signal(&ctx.cancel);
+    shared::run::stop_softly(&ctx.cancel);
     let result = agent::run_headless(&ctx, &question, Some(&reports_dir), json.is_some())?;
     print_headless_result(&ctx, config, json, path, &result)
 }
@@ -1778,6 +1778,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
         app.agent_cancel = Some(ctx.cancel.clone());
     }
     loop {
+        shared::run::hold_if_stopping();
         terminal.draw(|frame| ui::render(frame, app, theme))?;
 
         if app.should_quit { return Ok(()); }
@@ -2033,7 +2034,8 @@ fn try_complete_startup(app: &mut App, source_root: &Option<String>, reports_dir
             Some(c) => c,
             None => { app.status = "engine binary not found".into(); app.init_phase = InitPhase::Ready; return; }
         };
-        match Engine::spawn(&command) {
+        let reads: Vec<&Path> = source_root.as_deref().map(Path::new).into_iter().chain([reports_dir]).collect();
+        match Engine::spawn(&command, Some(Path::new(&atom_path)), &reads) {
             Ok(mut eng) => {
                 let open_args = match source_root {
                     Some(src) => json!({ "path": atom_path, "sourceRoot": src }),
@@ -2415,7 +2417,8 @@ fn open_atom(
         "engine binary not found; build it with `sbt stage` in engine/, or set CHENNAI_ENGINE",
     )?;
     debug_eprintln!(debug, "Spawning engine: {}", command.display());
-    let mut eng = Engine::spawn(&command)?;
+    let reads: Vec<&Path> = source.map(Path::new).into_iter().chain(reports_dir).collect();
+    let mut eng = Engine::spawn(&command, Some(&atom_path), &reads)?;
 
     let open_args = match source {
         Some(src) => json!({ "path": atom_str, "sourceRoot": src }),
@@ -2583,7 +2586,7 @@ fn run_audit_subcommand(
     // `--turn-budget` on the audit subcommand is a per-stage override, applied to
     // every role in the pipeline (falling back to per-role defaults when unset).
     let stage_turn_budget = turn_budget.map(|t| t.min(u64::from(agent::HARD_TURN_CEILING)) as u32);
-    stop_on_signal(&ctx.cancel);
+    shared::run::stop_softly(&ctx.cancel);
     let outcome = agent::audit::run_audit_with(
         &ctx, objective, pipeline.map(|v| v.as_ref()), Some(&reports_dir), stage_turn_budget,
         skip_missing_roles, include_low_value, resume, verify,
@@ -2655,7 +2658,7 @@ fn write_patches(
         let atom = reports.join(bom::atom_gen::ATOM_FILENAME);
         bom::generate_atom(root, &atom, bom::atom_gen::detect_language(root).unwrap_or("all"))?;
         let command = command.as_deref().ok_or("no engine")?;
-        let mut engine = Engine::spawn(command).map_err(|e| e.to_string())?;
+        let mut engine = Engine::spawn(command, Some(&atom), &[root]).map_err(|e| e.to_string())?;
         let place = json!({ "path": atom.to_string_lossy(), "sourceRoot": root.to_string_lossy() });
         engine.request::<OpenInfo>("open", place).map_err(|e| e.to_string())?;
         Ok(agent::patch::with_engine(engine))
@@ -2684,7 +2687,7 @@ fn write_patches(
         turn_budget: config.turn_budget,
         token_budget,
     };
-    stop_on_signal(&ctx.cancel);
+    shared::run::stop_softly(&ctx.cancel);
     eprintln!("[patch] {}: {}", finding.id, agent::markdown::inline(&finding.title));
     let out = agent::patch::directory(&reports_dir, finding);
     let outcome = agent::patch::run(&mut ctx, finding, &path, &out, options, &analyze)?;
@@ -2768,6 +2771,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
         }
         CliCommand::DumpSystemPrompt { path, source, engine, output } => {
             let prompt = if let Some(p) = path {
+                begin_analysis(p);
                 build_dump_prompt(p, source.as_deref(), engine.as_deref())?
             } else {
                 build_template_prompt()
@@ -2821,6 +2825,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             reproduce_timeout,
         } => {
             use_rules(rules);
+            begin_analysis(path.as_deref().unwrap_or(Path::new(".")));
             run_audit_subcommand(
             baseline.as_deref(),
             path.as_deref(),
@@ -2878,6 +2883,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 allow_build: *allow_build,
             };
             let view = View { min_severity: min_severity.map(Into::into), include_low_value: false };
+            begin_analysis(&options.path);
             let outcome = scan::run::run(&options, &view, export).unwrap_or_else(|e| exit_unreadable(&e));
             if *json {
                 println!("{}", serde_json::to_string_pretty(&outcome.document)?);
@@ -2891,7 +2897,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 let count = outcome.at_least(&(*minimum).into());
                 if count > 0 {
                     eprintln!("[scan] {count} path(s) found that nobody has reviewed; --fail-on applies.");
-                    std::process::exit(1);
+                    shared::run::exit(1);
                 }
             }
             Ok(())
@@ -2905,6 +2911,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 reports_dir: reports_dir.clone(),
                 ..Default::default()
             };
+            begin_analysis(&options.path);
             let surface = scan::run::surface(&options).unwrap_or_else(|e| exit_unreadable(&e));
             if *json {
                 println!("{}", serde_json::to_string_pretty(&surface)?);
@@ -2926,11 +2933,12 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
         CliCommand::TestRules { samples, rules, engine } => {
             let set = scan::own::RuleSet::with(rules).unwrap_or_else(|e| exit_unreadable(&e));
             scan::own::activate(set);
+            begin_analysis(samples);
             let (text, same) =
                 scan::own::test(samples, engine.clone()).unwrap_or_else(|e| exit_unreadable(&e));
             println!("{text}");
             if !same {
-                std::process::exit(1);
+                shared::run::exit(1);
             }
             Ok(())
         }
@@ -2961,6 +2969,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             config.role_models = role_model.iter().cloned().collect();
             config.role_efforts = role_effort.iter().cloned().collect();
             let path = path.clone().map_or_else(std::env::current_dir, Ok)?;
+            begin_analysis(&path);
             let options = agent::patch::Options {
                 max: *max_patches as usize,
                 test: test_command.clone(),
@@ -2983,11 +2992,14 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 eval: *allow_eval,
                 engine: engine.clone(),
             };
+            // Each project that is opened names itself.
+            shared::run::sweep();
             mcp::Server::new(options).serve(io::stdin().lock(), io::stdout().lock())?;
             Ok(())
         }
         CliCommand::Analyze { path, engine } => {
             let path = path.clone().unwrap_or_else(|| PathBuf::from("."));
+            begin_analysis(&path);
             println!("{}", mcp::analyze(&path, engine.clone())?);
             Ok(())
         }
@@ -3000,7 +3012,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 print!("{}", report.text());
             }
             if !report.is_ready() {
-                std::process::exit(1);
+                shared::run::exit(1);
             }
             Ok(())
         }
@@ -3032,12 +3044,13 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if diff.newly_asserted > 0 {
                     eprintln!("[diff] {} newly asserted finding(s).", diff.newly_asserted);
-                    std::process::exit(1);
+                    shared::run::exit(1);
                 }
             }
             Ok(())
         }
         CliCommand::ThreatModel { action: ThreatModelCommand::Init { path, source, engine } } => {
+            begin_analysis(path.as_deref().unwrap_or(Path::new(".")));
             init_threat_model(path.as_deref(), source.as_deref(), engine.as_deref())
         }
     }
@@ -3127,7 +3140,7 @@ fn use_rules(files: &[PathBuf]) {
 
 fn exit_unreadable(error: &str) -> ! {
     eprintln!("error: {error}");
-    std::process::exit(2);
+    shared::run::exit(2);
 }
 
 /// Tell the report writer what the command line asked for.
@@ -3157,7 +3170,7 @@ fn build_dump_prompt(
     let command = Engine::resolve_command(engine_cmd).ok_or(
         "engine binary not found; build it with `sbt stage` in engine/, or set CHENNAI_ENGINE",
     )?;
-    let mut eng = Engine::spawn(&command)?;
+    let mut eng = Engine::spawn(&command, Some(&atom), &[&source_dir])?;
     let open_args = match source_root {
         Some(src) => json!({ "path": atom_str, "sourceRoot": src }),
         None      => json!({ "path": atom_str }),

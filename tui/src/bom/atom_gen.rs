@@ -17,11 +17,12 @@
 
 use crate::shared::programs::RealPath;
 use crate::shared::programs;
+use crate::shared::run::{self, Launch, Tool};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Filename used for the generated atom file.
 pub const ATOM_FILENAME: &str = "app.atom";
@@ -166,7 +167,7 @@ pub fn find_npm() -> Option<PathBuf> {
 /// @appthreat/atom-parsetools`.
 pub fn auto_install_npm() -> Result<(), String> {
     let npm = find_npm().ok_or_else(|| "npm not found on PATH".to_string())?;
-    let status = std::process::Command::new(&npm)
+    let status = Launch::new(Tool::Npm, &npm)
         .args([
             "install",
             "-g",
@@ -221,15 +222,20 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
         .then(|| php_parser(&std::env::var_os("PATH").unwrap_or_default(), source_dir))
         .flatten();
     // The number of files that atom dropped, and of all that it left out.
-    let run = |mut command: Command, output: &Path| -> Result<(usize, usize), String> {
+    let run = |mut command: Launch, output: &Path| -> Result<(usize, usize), String> {
         let report = left_out_path(output);
         for old in [output, &report] {
             if old.symlink_metadata().is_ok() {
                 std::fs::remove_file(old).map_err(|e| format!("{}: {e}", old.display()))?;
             }
         }
+        // atom keeps its caches below the project.
+        command.reads(source_dir).writes(source_dir.join(".chen")).writes(std::env::temp_dir());
+        if let Some(parent) = output.parent() {
+            command.writes(parent);
+        }
         if let Some(bom) = &bom {
-            command.arg("--bom-file").arg(bom);
+            command.arg("--bom-file").arg(bom).reads(bom);
         }
         if let Some(parser) = &parser {
             command.env("PHP_PARSER_BIN", parser);
@@ -239,6 +245,7 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
             command.arg("--no-build-tools");
         }
         command.args(["--with-data-deps", "--language", language, "--parse-report"]).arg(&report);
+        command.unfinished(output).unfinished(&report);
         command.arg("--output").arg(output).arg(source_dir);
         let (status, cause) = watched(command)?;
         if !status.success() {
@@ -250,7 +257,7 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
         let left = left_out(output);
         Ok((left.values().filter(|why| why.dropped).count(), left.len()))
     };
-    let first = run(Command::new(&atom_bin), output_path);
+    let first = run(Launch::new(Tool::Atom, &atom_bin), output_path);
     // The native program of atom can fail where the same version on the JVM does not. Both come with
     // the npm package.
     if first.as_ref().map_or(true, |(dropped, _)| *dropped > 0)
@@ -261,7 +268,7 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
             Err(e) => eprintln!("[atom] {e}. Trying the Java version of atom..."),
         }
         // A folder of its own, because any `*.atom` beside the output is taken for a finished one.
-        let folder = tempfile::tempdir_in(output_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))
+        let folder = run::temp_dir_beside(output_path.parent().unwrap_or(Path::new(".")))
             .map_err(|e| format!("no folder for the Java version of atom: {e}"))?;
         let other = folder.path().join(ATOM_FILENAME);
         let second = run(jvm, &other);
@@ -290,14 +297,14 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
 }
 
 /// Run a program, pass its messages on, and return the line that names what went wrong.
-fn watched(mut command: Command) -> Result<(std::process::ExitStatus, Option<String>), String> {
+fn watched(mut command: Launch) -> Result<(std::process::ExitStatus, Option<String>), String> {
     let mut child = command
         // Stdout belongs to the JSON document of a run.
         .stdout(crate::shared::messages())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("atom did not start: {e}"))?;
-    let mut errors = BufReader::new(child.stderr.take().ok_or("atom has no output")?);
+    let mut errors = BufReader::new(child.take_stderr().ok_or("atom has no output")?);
     let (mut line, mut cause) = (Vec::new(), None);
     while matches!(errors.read_until(b'\n', &mut line), Ok(n) if n > 0) {
         let text = String::from_utf8_lossy(&line);
@@ -361,7 +368,7 @@ pub fn read_in_part(output: &Path) -> Option<(usize, String, String)> {
 }
 
 /// The command for the Java version of atom that npm installs beside the native one at `atom`.
-fn jvm_atom(atom: &Path, project: &Path) -> Option<Command> {
+fn jvm_atom(atom: &Path, project: &Path) -> Option<Launch> {
     let project = project.real_path().ok()?;
     let real = atom.real_path().ok()?;
     let packages = [
@@ -380,7 +387,7 @@ fn jvm_atom(atom: &Path, project: &Path) -> Option<Command> {
     if [&lib, &java.real_path().ok()?].iter().any(|p| p.starts_with(&project)) {
         return None;
     }
-    let mut command = Command::new(java);
+    let mut command = Launch::new(Tool::Atom, &java);
     command.args(["-XX:MaxRAMPercentage=70", "-cp"]).arg(lib.join("*")).arg("io.appthreat.atom.Atom");
     Some(command)
 }
@@ -667,11 +674,11 @@ mod tests {
         assert!(jvm_atom(&native, &root).is_none(), "it would come from the project");
         if programs::on_path("java").is_some() {
             let command = jvm_atom(&native, &root.join("project")).unwrap();
-            assert!(command.get_args().any(|a| a.to_string_lossy().ends_with("atom-jar/plugins/lib/*")));
+            assert!(command.parts().0.get_args().any(|a| a.to_string_lossy().ends_with("atom-jar/plugins/lib/*")));
         }
 
         let crash = "echo 'WARNING: Error soon' >&2; echo 'Exception in thread \"main\" java.lang.StackOverflowError' >&2; echo '  at x.Error' >&2; exit 3";
-        let (status, cause) = watched(Command::new(program(root.join("crash"), crash))).unwrap();
+        let (status, cause) = watched(Launch::new(Tool::Atom, &program(root.join("crash"), crash))).unwrap();
         assert_eq!((status.code(), cause.as_deref()), (Some(3), Some("java.lang.StackOverflowError")));
     }
 

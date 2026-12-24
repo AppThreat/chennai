@@ -10,6 +10,7 @@
 use super::seal;
 use serde::{Deserialize, Serialize};
 use crate::shared::backend::backend_command;
+use crate::shared::run::{Launch, Tool};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -181,7 +182,8 @@ impl FactStore {
 
     /// Read the short git HEAD hash (first 8 chars). Returns `None` on error.
     fn read_git_head_short(base: &Path) -> Option<String> {
-        let output = std::process::Command::new("git")
+        let output = Launch::new(Tool::Git, Path::new("git"))
+            .reads(base)
             .args(["rev-parse", "--short=8", "HEAD"])
             .current_dir(base)
             .output()

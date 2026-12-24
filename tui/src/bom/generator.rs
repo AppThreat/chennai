@@ -1,5 +1,6 @@
 use crate::bom::store::BomStore;
 use crate::shared::programs;
+use crate::shared::run::{Launch, Tool};
 use std::path::{Path, PathBuf};
 
 /// Known lifecycle phases for multi-phase BOM generation.
@@ -253,7 +254,8 @@ pub fn generate_bom(
     let cdxgen = find_cdxgen()?;
 
     // Build cdxgen arguments
-    let mut cmd = std::process::Command::new(&cdxgen);
+    let mut cmd = Launch::new(Tool::Cdxgen, &cdxgen);
+    cmd.reads(source_dir).writes(output_dir).writes(std::env::temp_dir());
     cmd.arg("--output")
         .arg(output_path.to_str().unwrap_or("bom.json"));
 
@@ -291,7 +293,10 @@ pub fn generate_bom(
 pub fn generate_ai_bom(source_dir: &Path, output: &Path) -> Result<(), String> {
     let output = &std::path::absolute(output).map_err(|e| e.to_string())?;
     let source_dir = std::path::absolute(source_dir).map_err(|e| e.to_string())?;
-    let status = std::process::Command::new(find_cdxgen()?)
+    let status = Launch::new(Tool::Cdxgen, &find_cdxgen()?)
+        .reads(&source_dir)
+        .writes(output.parent().unwrap_or(Path::new("/")))
+        .writes(std::env::temp_dir())
         .current_dir(output.parent().unwrap_or(Path::new("/")))
         .args(["-t", "ai", "--no-install-deps", "--output"])
         .arg(output)

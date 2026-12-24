@@ -15,7 +15,8 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use crate::shared::run::{Launch, Tool};
 use std::sync::{Arc, LazyLock, Mutex};
 
 /// Sinks where input that arrives is dangerous by itself.
@@ -340,7 +341,7 @@ fn parses(file: &str, text: &str) -> Option<Result<(), String>> {
 
 /// What `program` says about `text`. `None` when it is not there or says nothing about it.
 fn parsed_by(program: &str, args: &[&str], text: &str) -> Option<Result<(), String>> {
-    let mut child = Command::new(program)
+    let mut child = Launch::new(Tool::Parser, Path::new(program))
         .args(args)
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
@@ -348,7 +349,7 @@ fn parsed_by(program: &str, args: &[&str], text: &str) -> Option<Result<(), Stri
         .stderr(Stdio::piped())
         .spawn()
         .ok()?;
-    let mut stdin = child.stdin.take()?;
+    let mut stdin = child.take_stdin()?;
     let text = text.to_string();
     let writer = std::thread::spawn(move || {
         let _ = std::io::Write::write_all(&mut stdin, text.as_bytes());

@@ -4,9 +4,10 @@ use crate::bom::uses::AtomFile;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use crate::shared::programs;
+use crate::shared::run::{self, Launch, Running, Tool};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{ChildStdin, ChildStdout, Stdio};
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -22,7 +23,8 @@ pub enum EngineError {
 
 /// A live connection to a spawned engine subprocess.
 pub struct Engine {
-    child: Child,
+    /// Held so that the engine ends with this.
+    _child: Running,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     next_id: i64,
@@ -59,24 +61,31 @@ impl Engine {
             .find_map(|dir| programs::startable(&dir.join("engine/target/universal/stage/bin/chennai-engine")))
     }
 
-    /// Spawn the engine in `--serve` mode.
-    pub fn spawn(command: &Path) -> Result<Self, EngineError> {
-        let mut command = Command::new(command);
-        command.arg("--serve");
-        Self::start(command)
+    /// Spawn the engine in `--serve` mode. It will be asked to open `atom`, which it writes to when it
+    /// closes it, and reads in `reads`.
+    pub fn spawn(command: &Path, atom: Option<&Path>, reads: &[&Path]) -> Result<Self, EngineError> {
+        let mut launch = Launch::new(Tool::Engine, command);
+        launch.arg("--serve").writes(std::env::temp_dir());
+        if let Some(atom) = atom {
+            launch.writes(atom);
+        }
+        for path in reads {
+            launch.reads(path);
+        }
+        Self::start(launch)
     }
 
     /// Run `command` as the engine, speaking NDJSON over its stdio.
-    pub fn start(mut command: Command) -> Result<Self, EngineError> {
+    pub fn start(mut command: Launch) -> Result<Self, EngineError> {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
-        let stdin = child.stdin.take().ok_or(EngineError::NotFound)?;
-        let stdout = child.stdout.take().ok_or(EngineError::NotFound)?;
+        let stdin = child.take_stdin().ok_or(EngineError::NotFound)?;
+        let stdout = child.take_stdout().ok_or(EngineError::NotFound)?;
         Ok(Engine {
-            child,
+            _child: child,
             stdin,
             stdout: BufReader::new(stdout),
             next_id: 0,
@@ -103,7 +112,7 @@ impl Engine {
         // moment is no way out, because the engine writes to the file when it closes it.
         if cfg!(windows) && cmd == "open" {
             self.copy = args["path"].as_str().and_then(|atom| {
-                let copy = tempfile::NamedTempFile::new().ok()?.into_temp_path();
+                let copy = run::temp_file("atom").ok()?.into_temp_path();
                 std::fs::copy(atom, &copy).ok()?;
                 Some(copy)
             });
@@ -111,11 +120,14 @@ impl Engine {
         self.next_id += 1;
         let id = self.next_id;
         let req = json!({"id": id, "cmd": cmd, "args": args});
-        writeln!(self.stdin, "{}", req)?;
-        self.stdin.flush()?;
+        if let Err(e) = writeln!(self.stdin, "{}", req).and_then(|()| self.stdin.flush()) {
+            run::hold_if_stopping();
+            return Err(e.into());
+        }
 
         let mut line = String::new();
         if self.stdout.read_line(&mut line)? == 0 {
+            run::hold_if_stopping();
             return Err(EngineError::Protocol("engine closed the connection".into()));
         }
         let resp: Value = serde_json::from_str(line.trim())
@@ -146,12 +158,6 @@ impl Engine {
                 .unwrap_or(msg);
             Err(EngineError::Remote(msg))
         }
-    }
-}
-
-impl Drop for Engine {
-    fn drop(&mut self) {
-        programs::end(&mut self.child);
     }
 }
 

@@ -115,7 +115,7 @@ fn load_key(path: &Path) -> Option<[u8; 32]> {
         std::fs::create_dir_all(path.parent()?).ok()?;
         let mut key = [0u8; 32];
         getrandom::fill(&mut key).ok()?;
-        let mut temp = tempfile::NamedTempFile::new_in(path.parent()?).ok()?;
+        let mut temp = crate::shared::run::file_in(path.parent()?).ok()?;
         temp.write_all(&key).ok()?;
         let _ = temp.persist_noclobber(path);
     }

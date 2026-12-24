@@ -33,6 +33,7 @@ impl Project {
             None if path.is_file() => path.parent().unwrap_or(Path::new("/")).to_path_buf(),
             None => path.clone(),
         };
+        crate::shared::run::about(&source);
         let reports_dir = source.join(".chen").join("chennai-reports");
         for dir in [&source, &reports_dir] {
             check_links(options, dir)?;
@@ -169,7 +170,7 @@ fn open_atom(
     };
     let command = Engine::resolve_command(options.engine.as_deref())
         .ok_or("the engine was not found; install chennai with its engine, or set CHENNAI_ENGINE")?;
-    let mut engine = Engine::spawn(&command).map_err(|e| e.to_string())?;
+    let mut engine = Engine::spawn(&command, Some(&atom), &[source]).map_err(|e| e.to_string())?;
     let args = json!({"path": atom, "sourceRoot": source});
     engine.request::<OpenInfo>("open", args).map_err(|e| e.to_string())?;
     let summary: Summary = engine.request("summary", json!({})).map_err(|e| e.to_string())?;

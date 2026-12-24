@@ -8,7 +8,8 @@ use crate::agent::seal;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use crate::shared::run::{self, Launch, Tool};
 
 const SLICE: &str = "callsites.slices.json";
 const MAX_SLICE_BYTES: u64 = 512 * 1024 * 1024;
@@ -114,15 +115,16 @@ pub fn load(
     if let Some(uses) = saved(atom, reports) {
         return Ok(uses);
     }
-    let work = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let work = run::temp_dir("uses").map_err(|e| e.to_string())?;
     let (copy, slice) = (work.path().join("copy.atom"), work.path().join(SLICE));
     copy_atom(&copy)?;
 
-    let mut command = Command::new(super::find_atom()?);
+    let mut command = Launch::new(Tool::Atom, &super::find_atom()?);
+    command.reads(source).writes(work.path()).writes(std::env::temp_dir());
     command.arg("callsites").arg("--reuse-atom").arg("-l").arg(&atom.language);
     command.arg("-o").arg(&copy).arg("-s").arg(&slice);
     if let Some(bom) = sbom(reports).or_else(|| sbom(source)) {
-        command.arg("--bom-file").arg(bom);
+        command.arg("--bom-file").arg(&bom).reads(&bom);
     }
     let output = command
         .arg(source)

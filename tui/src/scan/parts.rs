@@ -15,7 +15,7 @@ use crate::views::{Shown, View};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::shared::run::{Launch, Tool};
 
 /// The directory for the results of all parts but the first, in the reports directory.
 const DIRECTORY: &str = "parts";
@@ -119,7 +119,8 @@ fn workspaces(source: &Path, reports_dir: &Path, limit: usize) -> (Vec<String>, 
 /// The manifests of the crates in the workspace of `manifest`.
 fn members(manifest: &Path) -> Vec<PathBuf> {
     let Some(cargo) = programs::on_path("cargo") else { return Vec::new() };
-    let output = Command::new(cargo)
+    let output = Launch::new(Tool::Cargo, &cargo)
+        .reads(manifest.parent().unwrap_or(manifest))
         .args(["metadata", "--no-deps", "--offline", "--format-version", "1", "--manifest-path"])
         .arg(manifest)
         // Cargo reads settings from the current directory upwards, and the project must not give any.

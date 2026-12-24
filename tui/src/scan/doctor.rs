@@ -12,7 +12,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::shared::run::{Launch, Tool as Program};
 use std::sync::LazyLock;
 
 /// The name of an analyzer, what finds it, how it is asked for its version, and what it is for.
@@ -151,7 +151,7 @@ fn engine_state(given: Option<&str>) -> Tool {
     let path = Engine::resolve_command(given);
     let state = match &path {
         None => State::Missing,
-        Some(command) => match Engine::spawn(command) {
+        Some(command) => match Engine::spawn(command, None, &[]) {
             Ok(_) => State::Ready { version: None },
             Err(e) => State::Broken(short(&e.to_string())),
         },
@@ -177,7 +177,16 @@ fn tool((name, find, used_for): &Known) -> Tool {
 
 /// Start the tool and read its version, away from the project.
 fn version(name: &str, path: &Path) -> State {
-    let mut command = if name == "kosi" { kosi::runner::command(path) } else { Command::new(path) };
+    let tool = match name {
+        "atom" => Program::Atom,
+        "cdxgen" => Program::Cdxgen,
+        "golem" => Program::Golem,
+        "rusi" => Program::Rusi,
+        "dosai" => Program::Dosai,
+        "blint" => Program::Blint,
+        _ => Program::Kosi,
+    };
+    let mut command = if name == "kosi" { kosi::runner::command(path) } else { Launch::new(tool, path) };
     let output = command.arg("--version").current_dir(std::env::temp_dir()).stdin(std::process::Stdio::null()).output();
     match output {
         Err(e) => State::Broken(short(&e.to_string())),

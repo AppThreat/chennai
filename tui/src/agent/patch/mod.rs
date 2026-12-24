@@ -6,7 +6,8 @@
 mod vet;
 mod workspace;
 
-use crate::shared::programs::{self, RealPath};
+use crate::shared::programs::RealPath;
+use crate::shared::run::{self, Launch, Tool};
 use super::budget::{Limits, weighted_tokens};
 use super::finding::{Finding, Location};
 use super::markdown::{capitalized, clip, code_span, inline, place};
@@ -17,7 +18,7 @@ use super::{AgentCtx, ToolExecResult, redact_secrets};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -119,7 +120,7 @@ pub fn run(
     options: &Options,
     analyze: &Analyze<'_>,
 ) -> Result<Outcome, String> {
-    let temporary = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let temporary = run::temp_dir("patch").map_err(|e| e.to_string())?;
     let work = temporary.path().real_path().map_err(|e| e.to_string())?;
     let source = source.real_path().map_err(|e| e.to_string())?;
     let base = work.join("base");
@@ -512,16 +513,17 @@ fn run_tests(
     #[cfg(windows)]
     let mut run = {
         // `cmd` has rules of its own for quotes: with `/S` it takes what is between the outer ones.
-        let mut run = Command::new("cmd");
-        std::os::windows::process::CommandExt::raw_arg(&mut run, format!("/D /S /C \"{command}\""));
+        let mut run = Launch::new(Tool::Tests, Path::new("cmd"));
+        run.raw_arg(format!("/D /S /C \"{command}\""));
         run
     };
     #[cfg(not(windows))]
     let mut run = {
-        let mut run = Command::new("sh");
+        let mut run = Launch::new(Tool::Tests, Path::new("sh"));
         run.args(["-c", command]);
         run
     };
+    run.writes(&root).writes(std::env::temp_dir());
     run.current_dir(&root).stdin(Stdio::null()).stdout(output).stderr(errors);
     // The project's code has no use for the keys of the model provider.
     for (name, _) in std::env::vars_os() {
@@ -530,8 +532,6 @@ fn run_tests(
             run.env_remove(name);
         }
     }
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut run, 0);
     let mut child = run.spawn().map_err(|e| e.to_string())?;
     let start = Instant::now();
     let status = loop {
@@ -542,7 +542,7 @@ fn run_tests(
         }
     };
     // A command that has ended can leave processes behind.
-    stop_group(&mut child);
+    child.kill();
     if status.is_some_and(|s| s.success()) {
         return Ok(());
     }
@@ -555,13 +555,6 @@ fn run_tests(
     let text = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
     let last: Vec<&str> = text.lines().rev().filter(|l| !l.trim().is_empty()).take(5).collect();
     Err(redact_secrets(&last.into_iter().rev().collect::<Vec<_>>().join(" | ")))
-}
-
-/// End a test run with everything it started.
-fn stop_group(child: &mut std::process::Child) {
-    #[cfg(unix)]
-    let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", child.id())]).stderr(Stdio::null()).status();
-    programs::end(child);
 }
 
 /// Write the patch files, `patches.json` and `patches.md`. Files of an earlier run are replaced.

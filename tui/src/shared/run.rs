@@ -1,0 +1,1239 @@
+//! This run of chennai: its temp folder and the programs it starts.
+//!
+//! Everything that chennai keeps for a short time lies in one folder per process, and every program
+//! is started here, so that both can be taken away again: at the end, on a signal, and, when
+//! chennai was killed, by the next run.
+
+use crate::agent::seal;
+use serde_json::{json, Value};
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+const PREFIX: &str = "chennai-run-";
+/// The prefix of a temp folder that has to lie beside its target.
+const BESIDE: &str = ".chennai-tmp-";
+const RECORD: &str = "run.json";
+const LOCK: &str = "lock";
+const CONTAINERS: &str = "containers.json";
+const LABEL: &str = "chennai.run";
+/// How long a program has to end after it is asked to.
+const GRACE: Duration = Duration::from_secs(2);
+const RUNTIME_LIMIT: Duration = Duration::from_secs(10);
+
+struct Folder {
+    path: PathBuf,
+    /// Held until the process ends. A run whose lock can be taken is over.
+    _lock: File,
+}
+
+static FOLDER: Mutex<Option<Folder>> = Mutex::new(None);
+static PROJECT: Mutex<Option<PathBuf>> = Mutex::new(None);
+static CHILDREN: Mutex<Vec<Tracked>> = Mutex::new(Vec::new());
+static BESIDES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static CLEANING: Mutex<()> = Mutex::new(());
+/// The process is about to end, and nothing new is started.
+static STOPPING: AtomicBool = AtomicBool::new(false);
+static SOFT: Mutex<Option<Soft>> = Mutex::new(None);
+static NOTES: AtomicU64 = AtomicU64::new(0);
+
+fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keep a thread where it is once the process is ending. What it would do next, such as report that
+/// a program failed, would be about programs that chennai itself has ended.
+pub fn hold_if_stopping() {
+    while STOPPING.load(Ordering::SeqCst) {
+        std::thread::park();
+    }
+}
+
+/// Whether the process is ending.
+pub fn stopping() -> bool {
+    STOPPING.load(Ordering::SeqCst)
+}
+
+// ---------------------------------------------------------------------------
+// The folder of the run
+// ---------------------------------------------------------------------------
+
+/// Name the project that this run is about, for the record of its temp folder.
+pub fn about(project: &Path) {
+    let project = std::path::absolute(project).unwrap_or_else(|_| project.to_path_buf());
+    let changed = held(&PROJECT).replace(project.clone()).as_ref() != Some(&project);
+    if changed && let Some(folder) = held(&FOLDER).as_ref() {
+        let _ = write_record(&folder.path);
+    }
+}
+
+/// The folder of this run, made on first use.
+fn folder() -> io::Result<PathBuf> {
+    hold_if_stopping();
+    let mut folder = held(&FOLDER);
+    if let Some(folder) = folder.as_ref().filter(|f| f.path.is_dir()) {
+        return Ok(folder.path.clone());
+    }
+    let made = new_folder(&std::env::temp_dir())?;
+    let path = made.path.clone();
+    *folder = Some(made);
+    #[cfg(all(test, unix))]
+    sys::end_at_exit();
+    Ok(path)
+}
+
+fn new_folder(parent: &Path) -> io::Result<Folder> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(PREFIX);
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let path = builder.tempdir_in(parent)?.keep();
+    // The lock comes before the record, so that no other run takes a new folder for an old one.
+    let lock = File::create(path.join(LOCK))?;
+    let _ = lock.try_lock();
+    write_record(&path)?;
+    Ok(Folder { path, _lock: lock })
+}
+
+fn write_record(folder: &Path) -> io::Result<()> {
+    let record = json!({
+        "project": held(&PROJECT).clone(),
+        "start": chrono::Utc::now().to_rfc3339(),
+        "version": env!("CARGO_PKG_VERSION"),
+    });
+    seal::write(&folder.join(RECORD), &record.to_string()).map_err(io::Error::other)
+}
+
+/// A temp folder inside the folder of this run. It goes when it is dropped, and with the run.
+pub fn temp_dir(purpose: &str) -> io::Result<tempfile::TempDir> {
+    tempfile::Builder::new().prefix(&format!("{purpose}-")).tempdir_in(folder()?)
+}
+
+/// A temp file inside the folder of this run.
+pub fn temp_file(purpose: &str) -> io::Result<tempfile::NamedTempFile> {
+    tempfile::Builder::new().prefix(&format!("{purpose}-")).tempfile_in(folder()?)
+}
+
+/// A temp file in `dir`, for content that is renamed to a name there and stays.
+pub fn file_in(dir: &Path) -> io::Result<tempfile::NamedTempFile> {
+    tempfile::NamedTempFile::new_in(dir)
+}
+
+/// A temp folder in `dir`, for what has to be on the same file system as its target. It is noted in
+/// the folder of the run, so that it is removed even when it cannot be dropped.
+pub fn temp_dir_beside(dir: &Path) -> io::Result<tempfile::TempDir> {
+    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    let run = folder()?;
+    let mut builder = tempfile::Builder::new();
+    let made = builder.prefix(BESIDE).tempdir_in(dir)?;
+    let path = std::path::absolute(made.path())?;
+    let number = NOTES.fetch_add(1, Ordering::Relaxed);
+    let _ = seal::write(&run.join(format!("beside-{number}.json")), &json!({ "path": path }).to_string());
+    held(&BESIDES).push(path);
+    Ok(made)
+}
+
+/// Remove a file that a program did not finish. A link stays.
+fn remove_part(path: &Path) {
+    if path.symlink_metadata().is_ok_and(|m| m.is_file() && sys::is_mine(&m)) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn remove_beside(path: &Path) {
+    let ours = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(BESIDE));
+    if ours && own_folder(path) {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+/// A real folder, not a link, of this user.
+fn own_folder(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_dir() && sys::is_mine(&m))
+}
+
+// ---------------------------------------------------------------------------
+// What earlier runs left
+// ---------------------------------------------------------------------------
+
+/// The folder of a run that is over and did not remove it.
+#[derive(Debug)]
+#[allow(dead_code)] // Read by the commands that list what is left.
+pub struct Leftover {
+    pub path: PathBuf,
+    pub project: Option<PathBuf>,
+    pub bytes: u64,
+}
+
+/// The folders of runs that are over.
+pub fn leftovers() -> Vec<Leftover> {
+    leftovers_in(&std::env::temp_dir())
+}
+
+fn leftovers_in(temp: &Path) -> Vec<Leftover> {
+    let entries = std::fs::read_dir(temp).into_iter().flatten().flatten();
+    entries
+        .filter(|e| e.file_name().to_string_lossy().starts_with(PREFIX))
+        .filter_map(|e| {
+            let path = e.path();
+            let (_, record) = dead_run(&path)?;
+            let project = record["project"].as_str().map(PathBuf::from);
+            Some(Leftover { bytes: size(&path), project, path })
+        })
+        .collect()
+}
+
+/// The lock and the record of the run at `path`, when it is a folder that chennai made for this
+/// user and its run is over. Whoever holds the lock is the only one to remove it.
+fn dead_run(path: &Path) -> Option<(File, Value)> {
+    if !path.file_name()?.to_string_lossy().starts_with(PREFIX) || !own_folder(path) {
+        return None;
+    }
+    let record: Value = serde_json::from_str(&seal::read(&path.join(RECORD))?).ok()?;
+    let lock = path.join(LOCK);
+    if !lock.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    let lock = File::options().write(true).open(lock).ok()?;
+    lock.try_lock().ok()?;
+    Some((lock, record))
+}
+
+fn size(folder: &Path) -> u64 {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    // The metadata of an entry is that of a link itself.
+    entries
+        .filter_map(|e| e.metadata().ok().map(|m| if m.is_dir() { size(&e.path()) } else { m.len() }))
+        .sum()
+}
+
+/// Remove what a run left: its programs that still run, its containers, its temp folders.
+pub fn remove_leftover(leftover: &Leftover) -> io::Result<()> {
+    let path = &leftover.path;
+    if path.symlink_metadata().is_err() {
+        return Ok(());
+    }
+    let Some((lock, _)) = dead_run(path) else {
+        return Err(io::Error::other(format!("{} is not the folder of a run that is over", path.display())));
+    };
+    let notes: Vec<(String, Value)> = std::fs::read_dir(path)?
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let content = name.ends_with(".json").then(|| seal::read(&e.path())).flatten()?;
+            Some((name, serde_json::from_str(&content).ok()?))
+        })
+        .collect();
+    let groups = || notes.iter().filter(|(n, _)| n.starts_with("group-")).map(|(_, v)| v);
+    end_orphans(groups());
+    // A note of a group is removed when its program ends, so these were still running.
+    let parts = groups().flat_map(|note| note["unfinished"].as_array().into_iter().flatten());
+    parts.filter_map(Value::as_str).for_each(|file| remove_part(Path::new(file)));
+    for (_, note) in notes.iter().filter(|(n, _)| n == CONTAINERS) {
+        if let Some(runtime) = note["runtime"].as_str().map(Path::new).filter(|r| is_runtime(r)) {
+            remove_containers(runtime, path)?;
+        }
+    }
+    for (_, note) in notes.iter().filter(|(n, _)| n.starts_with("beside-")) {
+        if let Some(beside) = note["path"].as_str() {
+            remove_beside(Path::new(beside));
+        }
+    }
+    // The record and the lock go last, so that a removal that is stopped can be made again.
+    let last = [LOCK.to_string(), RECORD.to_string(), format!("{RECORD}.seal")];
+    for entry in std::fs::read_dir(path)?.flatten() {
+        if last.iter().any(|name| entry.file_name() == OsStr::new(name)) {
+            continue;
+        }
+        let removed = if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(entry.path())
+        } else {
+            std::fs::remove_file(entry.path())
+        };
+        removed.or_else(gone)?;
+    }
+    drop(lock);
+    std::fs::remove_dir_all(path).or_else(gone)
+}
+
+fn gone(error: io::Error) -> io::Result<()> {
+    if error.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(error) }
+}
+
+/// Remove all leftovers. What cannot be removed is kept for the next time.
+pub fn sweep() {
+    for leftover in leftovers() {
+        let _ = remove_leftover(&leftover);
+    }
+}
+
+/// End the process groups that a run noted, when their leader is still the program that was
+/// started: a number that another process has by now is never signalled.
+fn end_orphans<'a>(notes: impl Iterator<Item = &'a Value>) {
+    #[cfg(unix)]
+    {
+        let groups: Vec<u32> = notes.filter_map(orphan).collect();
+        sys::end_groups(&groups);
+    }
+    // A job ends with the process that holds it.
+    #[cfg(not(unix))]
+    let _ = notes;
+}
+
+#[cfg(unix)]
+fn orphan(note: &Value) -> Option<u32> {
+    let group = u32::try_from(note["group"].as_u64()?).ok()?;
+    let (start, command) = sys::identity(group)?;
+    let tail = note["args"].as_str().unwrap_or_default();
+    // An interpreter can have replaced itself, which keeps the arguments and the time of the start.
+    let same_program = note["command"] == command.as_str() || (!tail.is_empty() && command.ends_with(&format!(" {tail}")));
+    (note["start"] == start.as_str() && same_program).then_some(group)
+}
+
+// ---------------------------------------------------------------------------
+// Containers
+// ---------------------------------------------------------------------------
+
+/// The label of the containers of this run.
+pub fn container_label() -> io::Result<String> {
+    let folder = folder()?;
+    Ok(format!("{LABEL}={}", folder.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// Note that containers are about to be started with `runtime`, so that they are looked for.
+pub fn note_containers(runtime: &Path) -> io::Result<()> {
+    let note = json!({ "runtime": runtime }).to_string();
+    seal::write(&folder()?.join(CONTAINERS), &note).map_err(io::Error::other)
+}
+
+fn is_runtime(program: &Path) -> bool {
+    program.is_absolute() && program.file_stem().is_some_and(|n| n == "docker" || n == "podman") && program.is_file()
+}
+
+/// Remove the containers that carry the label of the run at `folder`. Images stay.
+fn remove_containers(runtime: &Path, folder: &Path) -> io::Result<()> {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    let filter = format!("label={LABEL}={name}");
+    let asked = quietly(runtime, &["ps", "--all", "--quiet", "--filter", &filter])?;
+    let ids: Vec<&str> = asked.split_whitespace().collect();
+    if !ids.is_empty() {
+        let args: Vec<&str> = ["rm", "--force"].into_iter().chain(ids).collect();
+        quietly(runtime, &args)?;
+    }
+    Ok(())
+}
+
+/// The output of a command of a container runtime, which is not waited for without end.
+fn quietly(program: &Path, args: &[&str]) -> io::Result<String> {
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = command.spawn()?;
+    let mut stdout = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut out = String::new();
+        if let Some(stdout) = stdout.as_mut() {
+            let _ = stdout.read_to_string(&mut out);
+        }
+        out
+    });
+    let start = Instant::now();
+    loop {
+        match child.try_wait()? {
+            Some(status) if status.success() => return Ok(reader.join().unwrap_or_default()),
+            Some(status) => return Err(io::Error::other(format!("{} ended with {status}", program.display()))),
+            None if start.elapsed() < RUNTIME_LIMIT => std::thread::sleep(Duration::from_millis(20)),
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::Error::other(format!("{} did not answer", program.display())));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Programs
+// ---------------------------------------------------------------------------
+
+/// What chennai starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    Engine,
+    Atom,
+    Cdxgen,
+    CdxAudit,
+    Golem,
+    Rusi,
+    Kosi,
+    Dosai,
+    Blint,
+    Git,
+    Ripgrep,
+    Cargo,
+    Rustup,
+    Npm,
+    /// Docker or podman.
+    Container,
+    /// A parser of a language, which reads one file from its input.
+    Parser,
+    /// A command of the user that runs the code of the project.
+    Tests,
+}
+
+/// A program that is about to be started, with what it needs besides its own installation.
+///
+/// Its standard input is empty unless one is given: it runs in a process group of its own, where
+/// reading from the terminal would stop it.
+pub struct Launch {
+    tool: Tool,
+    command: Command,
+    reads: Vec<PathBuf>,
+    writes: Vec<PathBuf>,
+    /// Files that are not whole until the program has ended.
+    unfinished: Vec<PathBuf>,
+    stdin_given: bool,
+    stdout_given: bool,
+    stderr_given: bool,
+}
+
+impl Launch {
+    pub fn new(tool: Tool, program: &Path) -> Self {
+        Launch {
+            tool,
+            command: Command::new(program),
+            reads: Vec::new(),
+            writes: Vec::new(),
+            unfinished: Vec::new(),
+            stdin_given: false,
+            stdout_given: false,
+            stderr_given: false,
+        }
+    }
+
+    pub fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self {
+        self.command.arg(arg);
+        self
+    }
+
+    pub fn args(&mut self, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> &mut Self {
+        self.command.args(args);
+        self
+    }
+
+    /// An argument that is not quoted, for `cmd`, which has rules of its own for quotes.
+    #[cfg(windows)]
+    pub fn raw_arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self {
+        std::os::windows::process::CommandExt::raw_arg(&mut self.command, arg);
+        self
+    }
+
+    pub fn env(&mut self, name: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> &mut Self {
+        self.command.env(name, value);
+        self
+    }
+
+    pub fn env_remove(&mut self, name: impl AsRef<OsStr>) -> &mut Self {
+        self.command.env_remove(name);
+        self
+    }
+
+    pub fn current_dir(&mut self, dir: impl AsRef<Path>) -> &mut Self {
+        self.command.current_dir(dir);
+        self
+    }
+
+    pub fn stdin(&mut self, stdin: impl Into<Stdio>) -> &mut Self {
+        self.command.stdin(stdin);
+        self.stdin_given = true;
+        self
+    }
+
+    pub fn stdout(&mut self, stdout: impl Into<Stdio>) -> &mut Self {
+        self.command.stdout(stdout);
+        self.stdout_given = true;
+        self
+    }
+
+    pub fn stderr(&mut self, stderr: impl Into<Stdio>) -> &mut Self {
+        self.command.stderr(stderr);
+        self.stderr_given = true;
+        self
+    }
+
+    /// A file or folder that the program reads.
+    pub fn reads(&mut self, path: impl AsRef<Path>) -> &mut Self {
+        self.reads.push(path.as_ref().to_path_buf());
+        self
+    }
+
+    /// A file or folder that the program writes, and so may read.
+    pub fn writes(&mut self, path: impl AsRef<Path>) -> &mut Self {
+        self.writes.push(path.as_ref().to_path_buf());
+        self
+    }
+
+    /// A file that the program writes and that a later run would read. When chennai ends before the
+    /// program has, the part that is there is removed.
+    pub fn unfinished(&mut self, path: impl AsRef<Path>) -> &mut Self {
+        self.unfinished.push(std::path::absolute(path.as_ref()).unwrap_or_else(|_| path.as_ref().to_path_buf()));
+        self
+    }
+
+    /// The program, the tool it is, and what it reads and writes.
+    #[cfg(test)]
+    pub fn parts(&self) -> (&Command, Tool, &[PathBuf], &[PathBuf]) {
+        (&self.command, self.tool, &self.reads, &self.writes)
+    }
+
+    pub fn status(&mut self) -> io::Result<ExitStatus> {
+        self.spawn()?.wait()
+    }
+
+    /// Run to the end and collect what was printed, where nothing else was given for it.
+    pub fn output(&mut self) -> io::Result<Output> {
+        if !self.stdout_given {
+            self.command.stdout(Stdio::piped());
+        }
+        if !self.stderr_given {
+            self.command.stderr(Stdio::piped());
+        }
+        self.spawn()?.wait_with_output()
+    }
+
+    /// atom and cdxgen leave temp files behind when they are ended, so theirs lie in the folder of
+    /// the run.
+    fn keep_temp_files(&mut self) {
+        if !matches!(self.tool, Tool::Atom | Tool::Cdxgen) {
+            return;
+        }
+        let Ok(dir) = folder().map(|run| run.join("tools")) else { return };
+        if std::fs::create_dir_all(&dir).is_ok() {
+            for name in ["TMPDIR", "TMP", "TEMP"] {
+                self.command.env(name, &dir);
+            }
+        }
+    }
+
+    pub fn spawn(&mut self) -> io::Result<Running> {
+        hold_if_stopping();
+        self.keep_temp_files();
+        if !self.stdin_given {
+            self.command.stdin(Stdio::null());
+        }
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut self.command, 0);
+        let mut children = held(&CHILDREN);
+        // The process can have begun to end while this thread waited.
+        if stopping() {
+            drop(children);
+            hold_if_stopping();
+            return Err(io::Error::other("chennai is ending"));
+        }
+        let child = self.command.spawn()?;
+        #[cfg(windows)]
+        let job = sys::job(&child);
+        children.push(Tracked {
+            id: child.id(),
+            unfinished: self.unfinished.clone(),
+            #[cfg(windows)]
+            job,
+        });
+        drop(children);
+        let note = self.note(child.id());
+        Ok(Running { child, ended: false, note })
+    }
+
+    /// Write down who leads the group, for the next run in case this one is killed.
+    fn note(&self, group: u32) -> Option<PathBuf> {
+        #[cfg(unix)]
+        {
+            let (start, command) = sys::identity(group)?;
+            let args: Vec<_> = self.command.get_args().map(|a| a.to_string_lossy()).collect();
+            let note = json!({
+                "group": group, "start": start, "command": command, "args": args.join(" "),
+                "unfinished": self.unfinished,
+            });
+            let path = folder().ok()?.join(format!("group-{group}.json"));
+            seal::write(&path, &note.to_string()).ok()?;
+            Some(path)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = group;
+            None
+        }
+    }
+}
+
+struct Tracked {
+    id: u32,
+    unfinished: Vec<PathBuf>,
+    #[cfg(windows)]
+    job: Option<sys::Job>,
+}
+
+/// A program that was started. Dropping it before the program has ended ends the program with all
+/// that it has started.
+pub struct Running {
+    child: Child,
+    ended: bool,
+    note: Option<PathBuf>,
+}
+
+impl Running {
+    #[cfg(test)]
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
+    pub fn take_stdin(&mut self) -> Option<ChildStdin> {
+        self.child.stdin.take()
+    }
+
+    pub fn take_stdout(&mut self) -> Option<ChildStdout> {
+        self.child.stdout.take()
+    }
+
+    pub fn take_stderr(&mut self) -> Option<ChildStderr> {
+        self.child.stderr.take()
+    }
+
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        let status = self.child.try_wait();
+        if !matches!(status, Ok(None)) {
+            hold_if_stopping();
+        }
+        if matches!(status, Ok(Some(_))) {
+            self.done();
+        }
+        status
+    }
+
+    pub fn wait(&mut self) -> io::Result<ExitStatus> {
+        let status = self.child.wait();
+        hold_if_stopping();
+        if status.is_ok() {
+            self.done();
+        }
+        status
+    }
+
+    /// The program has ended by itself, and what it wrote is for the caller to judge.
+    fn done(&mut self) {
+        self.ended = true;
+        // What it left behind goes at once, while the number of the group cannot belong to another.
+        #[cfg(unix)]
+        sys::kill_group(self.child.id());
+        if let Some(child) = held(&CHILDREN).iter_mut().find(|c| c.id == self.child.id()) {
+            child.unfinished.clear();
+        }
+    }
+
+    pub fn wait_with_output(mut self) -> io::Result<Output> {
+        drop(self.child.stdin.take());
+        let errors = self.child.stderr.take().map(|mut pipe| {
+            std::thread::spawn(move || {
+                let mut read = Vec::new();
+                pipe.read_to_end(&mut read).map(|_| read)
+            })
+        });
+        let mut stdout = Vec::new();
+        if let Some(mut pipe) = self.child.stdout.take() {
+            pipe.read_to_end(&mut stdout)?;
+        }
+        let stderr = match errors {
+            Some(reader) => reader.join().map_err(|_| io::Error::other("cannot read the output"))??,
+            None => Vec::new(),
+        };
+        let status = self.wait()?;
+        Ok(Output { status, stdout, stderr })
+    }
+
+    /// End the program now, with all that it has started.
+    pub fn kill(&mut self) {
+        self.end_tree();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.ended = true;
+    }
+
+    fn end_tree(&self) {
+        #[cfg(unix)]
+        sys::kill_group(self.child.id());
+        #[cfg(windows)]
+        {
+            let jobs = held(&CHILDREN);
+            match jobs.iter().find(|c| c.id == self.child.id()).and_then(|c| c.job.as_ref()) {
+                Some(job) => job.terminate(),
+                None => sys::taskkill(self.child.id()),
+            }
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if !self.ended {
+            self.kill();
+        }
+        held(&CHILDREN).retain(|c| c.id != self.child.id());
+        if let Some(note) = &self.note {
+            let _ = seal::remove(note);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The end of the process
+// ---------------------------------------------------------------------------
+
+/// Ends what the run started and removes its folder when it is dropped, also by a panic.
+pub struct AtEnd;
+
+impl Drop for AtEnd {
+    fn drop(&mut self) {
+        end_all();
+    }
+}
+
+/// End every program that still runs and remove the folder of this run. Nothing is started after
+/// this, so it is only for the end of the process.
+pub fn end_all() {
+    STOPPING.store(true, Ordering::SeqCst);
+    let _cleaning = held(&CLEANING);
+    let run = held(&FOLDER).as_ref().map(|f| f.path.clone());
+    let runtime = run.as_ref().and_then(|run| {
+        let note: Value = serde_json::from_str(&seal::read(&run.join(CONTAINERS))?).ok()?;
+        note["runtime"].as_str().map(PathBuf::from).filter(|r| is_runtime(r))
+    });
+    // A client that is asked to end passes that on to its container and waits for it, so the
+    // containers go first. One that was still being made shows up afterwards.
+    let containers = |run: &Path| runtime.as_ref().is_none_or(|r| remove_containers(r, run).is_ok());
+    if let Some(run) = &run {
+        containers(run);
+    }
+    {
+        let children = held(&CHILDREN);
+        #[cfg(unix)]
+        sys::end_groups(&children.iter().map(|c| c.id).collect::<Vec<_>>());
+        #[cfg(windows)]
+        for child in children.iter() {
+            match &child.job {
+                Some(job) => job.terminate(),
+                None => sys::taskkill(child.id),
+            }
+        }
+        children.iter().flat_map(|c| &c.unfinished).for_each(|file| remove_part(file));
+    }
+    for beside in held(&BESIDES).iter() {
+        remove_beside(beside);
+    }
+    let Some(run) = run else { return };
+    // Containers that could not be removed are tried again by the next run.
+    if !containers(&run) {
+        return;
+    }
+    // A thread that was still writing can bring a file back.
+    for _ in 0..5 {
+        if std::fs::remove_dir_all(&run).is_ok() || !run.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Leave the process with `code`, like `std::process::exit`, which drops nothing.
+pub fn exit(code: i32) -> ! {
+    end_all();
+    std::process::exit(code)
+}
+
+struct Soft {
+    cancel: Arc<AtomicBool>,
+    first: Option<Instant>,
+}
+
+/// Let the first signal set `cancel`, so that a run can stop in order. A second one ends the process.
+pub fn stop_softly(cancel: &Arc<AtomicBool>) {
+    *held(&SOFT) = Some(Soft { cancel: cancel.clone(), first: None });
+}
+
+/// End the programs of the run and the process on Ctrl-C, a request to terminate or a lost terminal.
+/// `restore` puts the terminal back first.
+pub fn handle_signals(restore: fn()) {
+    #[cfg(unix)]
+    let hangup_ignored = sys::is_ignored(sys::SIGHUP);
+    let handler = move || {
+        if let Some(soft) = held(&SOFT).as_mut() {
+            match soft.first {
+                None => {
+                    soft.first = Some(Instant::now());
+                    soft.cancel.store(true, Ordering::SeqCst);
+                    // The terminal can be gone, and then there is nobody to tell.
+                    let _ = io::Write::write_all(
+                        &mut io::stderr(),
+                        b"\nStopping. The reports are written for what was done so far; signal again to end at once.\n",
+                    );
+                    return;
+                }
+                // `timeout` signals the process and then its group, which is one request to stop.
+                Some(first) if first.elapsed() <= Duration::from_secs(1) => return,
+                Some(_) => {}
+            }
+        }
+        STOPPING.store(true, Ordering::SeqCst);
+        restore();
+        exit(130);
+    };
+    if let Err(e) = ctrlc::set_handler(handler) {
+        eprintln!("Cannot handle Ctrl-C: {e}");
+    }
+    // Under `nohup` a closed terminal is not to end the run.
+    #[cfg(unix)]
+    if hangup_ignored {
+        sys::ignore(sys::SIGHUP);
+    }
+}
+
+#[cfg(unix)]
+mod sys {
+    use std::os::unix::fs::MetadataExt;
+    use std::time::{Duration, Instant};
+
+    pub const SIGHUP: i32 = 1;
+    const SIGKILL: i32 = 9;
+    const SIGTERM: i32 = 15;
+    const SIG_DFL: usize = 0;
+    const SIG_IGN: usize = 1;
+    const WNOHANG: i32 = 1;
+
+    // The C library that the standard library links already.
+    unsafe extern "C" {
+        fn kill(process: i32, signal: i32) -> i32;
+        fn waitpid(process: i32, status: *mut i32, options: i32) -> i32;
+        fn geteuid() -> u32;
+        fn getpgrp() -> i32;
+        fn signal(number: i32, handler: usize) -> usize;
+        #[cfg(test)]
+        fn atexit(call: extern "C" fn()) -> i32;
+    }
+
+    /// The tests have no `main` that removes the folder of their run.
+    #[cfg(test)]
+    pub fn end_at_exit() {
+        extern "C" fn remove() {
+            if let Some(folder) = super::held(&super::FOLDER).as_ref() {
+                let _ = std::fs::remove_dir_all(&folder.path);
+            }
+        }
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        // SAFETY: `remove` takes nothing and can run at any time after `main`.
+        ONCE.call_once(|| unsafe {
+            atexit(remove);
+        });
+    }
+
+    pub fn is_mine(metadata: &std::fs::Metadata) -> bool {
+        // SAFETY: the call takes nothing and cannot fail.
+        metadata.uid() == unsafe { geteuid() }
+    }
+
+    pub fn is_ignored(number: i32) -> bool {
+        // SAFETY: both calls set a disposition that is no function, and the second puts back the first.
+        unsafe {
+            let before = signal(number, SIG_DFL);
+            signal(number, before);
+            before == SIG_IGN
+        }
+    }
+
+    pub fn ignore(number: i32) {
+        // SAFETY: ignoring a signal runs no code.
+        unsafe {
+            signal(number, SIG_IGN);
+        }
+    }
+
+    /// Signal a group. `false` when it has no process that could be signalled. The groups of the
+    /// system and the one of chennai are never signalled.
+    fn signal_group(group: u32, number: i32) -> bool {
+        let Ok(group) = i32::try_from(group) else { return false };
+        // SAFETY: the calls take numbers only.
+        unsafe { group > 1 && group != getpgrp() && kill(-group, number) == 0 }
+    }
+
+    pub fn kill_group(group: u32) {
+        signal_group(group, SIGKILL);
+    }
+
+    /// Ask the groups to end, and kill what is left of them after the grace period.
+    pub fn end_groups(groups: &[u32]) {
+        let mut left: Vec<u32> = groups.iter().copied().filter(|g| signal_group(*g, SIGTERM)).collect();
+        let wait = |left: &mut Vec<u32>, time: Duration| {
+            let start = Instant::now();
+            while !left.is_empty() && start.elapsed() < time {
+                std::thread::sleep(Duration::from_millis(10));
+                left.retain(|group| {
+                    // A child that has ended counts as a member of its group until it is waited for.
+                    // In a container chennai can be the process that waits for all of them.
+                    if let Ok(members) = i32::try_from(*group) {
+                        // SAFETY: a null status is allowed, and the call does not block.
+                        while unsafe { waitpid(-members, std::ptr::null_mut(), WNOHANG) } > 0 {}
+                    }
+                    signal_group(*group, 0)
+                });
+            }
+        };
+        wait(&mut left, super::GRACE);
+        left.iter().for_each(|group| kill_group(*group));
+        wait(&mut left, Duration::from_secs(1));
+    }
+
+    /// When the process started and its command line, or `None` when it runs no more.
+    #[cfg(target_os = "linux")]
+    pub fn identity(process: u32) -> Option<(String, String)> {
+        // Read from the kernel, because a small container has no `ps`.
+        let stat = std::fs::read_to_string(format!("/proc/{process}/stat")).ok()?;
+        let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+        if fields.first() == Some(&"Z") {
+            return None;
+        }
+        // The time in ticks since the start of the system, so the start of the system belongs to it.
+        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
+        let start = format!("{} {}", boot.trim(), fields.get(19)?);
+        let command = std::fs::read(format!("/proc/{process}/cmdline")).ok()?;
+        let command = String::from_utf8_lossy(&command).replace('\0', " ");
+        Some((start, command.trim_end().to_string()))
+    }
+
+    /// When the process started and its command line, or `None` when it runs no more.
+    #[cfg(not(target_os = "linux"))]
+    pub fn identity(process: u32) -> Option<(String, String)> {
+        // Not through `Launch`, which calls this.
+        let output = std::process::Command::new("/bin/ps")
+            .args(["-ww", "-o", "lstart=", "-o", "command=", "-p", &process.to_string()])
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        let line = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        // `Thu Dec 24 10:00:00 2026`
+        let (start, command) = line.split_at_checked(24)?;
+        Some((start.to_string(), command.trim().to_string()))
+    }
+}
+
+#[cfg(windows)]
+mod sys {
+    use std::os::windows::io::AsRawHandle;
+    use std::process::{Child, Command, Stdio};
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    /// The temp folder of Windows belongs to one user.
+    pub fn is_mine(_: &std::fs::Metadata) -> bool {
+        true
+    }
+
+    /// A job that ends its processes when it is closed, which also happens when chennai is killed.
+    pub struct Job(HANDLE);
+
+    // SAFETY: a handle of a job can be used from every thread.
+    unsafe impl Send for Job {}
+
+    impl Job {
+        pub fn terminate(&self) {
+            // SAFETY: the handle is open as long as `self` lives.
+            unsafe {
+                TerminateJobObject(self.0, 1);
+            }
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: the handle is closed once.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    /// Put the child into a job of its own, which what it starts joins.
+    pub fn job(child: &Child) -> Option<Job> {
+        // SAFETY: no attributes and no name are allowed, and the structure has the size that is given.
+        unsafe {
+            let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if handle.is_null() {
+                return None;
+            }
+            let job = Job(handle);
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let set = SetInformationJobObject(
+                handle,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            (set != 0 && AssignProcessToJobObject(handle, child.as_raw_handle() as HANDLE) != 0).then_some(job)
+        }
+    }
+
+    pub fn taskkill(process: u32) {
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &process.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of a run that is over, with `content` in a temp folder of it.
+    fn left_over(temp: &Path) -> PathBuf {
+        let folder = new_folder(temp).unwrap();
+        std::fs::create_dir(folder.path.join("patch-x")).unwrap();
+        std::fs::write(folder.path.join("patch-x").join("copy"), "12345").unwrap();
+        let path = folder.path.clone();
+        drop(folder);
+        // A program that another test starts has the lock too, until it runs.
+        let start = Instant::now();
+        while dead_run(&path).is_none() && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        path
+    }
+
+    fn paths(temp: &Path) -> Vec<PathBuf> {
+        leftovers_in(temp).into_iter().map(|l| l.path).collect()
+    }
+
+    #[test]
+    fn only_a_sealed_folder_of_a_run_that_is_over_is_left_over() {
+        let temp = tempfile::tempdir().unwrap();
+        let dead = left_over(temp.path());
+        let live = new_folder(temp.path()).unwrap();
+        let unsealed = left_over(temp.path());
+        std::fs::remove_file(unsealed.join("run.json.seal")).unwrap();
+        // A record and seal of another folder say nothing about this one.
+        let foreign = left_over(temp.path());
+        for name in [RECORD, "run.json.seal"] {
+            std::fs::copy(dead.join(name), foreign.join(name)).unwrap();
+        }
+        let other_name = temp.path().join("something-else");
+        std::fs::create_dir(&other_name).unwrap();
+
+        assert_eq!(paths(temp.path()), std::slice::from_ref(&dead));
+        let found = &leftovers_in(temp.path())[0];
+        assert!(found.bytes > 5, "{found:?}");
+        for kept in [&live.path, &unsealed, &foreign, &other_name] {
+            let leftover = Leftover { path: kept.clone(), project: None, bytes: 0 };
+            assert!(remove_leftover(&leftover).is_err(), "{}", kept.display());
+            assert!(kept.is_dir());
+        }
+        remove_leftover(found).unwrap();
+        assert!(!dead.exists());
+        drop(live);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_folder_of_a_run_is_not_followed() {
+        let (temp, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let dead = left_over(elsewhere.path());
+        let link = temp.path().join(dead.file_name().unwrap());
+        std::os::unix::fs::symlink(&dead, &link).unwrap();
+        assert!(paths(temp.path()).is_empty());
+        assert!(remove_leftover(&Leftover { path: link, project: None, bytes: 0 }).is_err());
+        assert!(dead.join("patch-x").join("copy").is_file());
+
+        // A link inside of a leftover goes, and what it names stays.
+        std::fs::write(elsewhere.path().join("kept"), "x").unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), dead.join("patch-x").join("out")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), dead.join("out")).unwrap();
+        remove_leftover(&leftovers_in(elsewhere.path())[0]).unwrap();
+        assert!(!dead.exists() && elsewhere.path().join("kept").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_of_a_run_is_for_its_user_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let folder = new_folder(temp.path()).unwrap();
+        assert_eq!(folder.path.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn a_folder_beside_a_target_goes_with_the_leftover() {
+        let (temp, target) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let dead = left_over(temp.path());
+        let beside = target.path().join(".chennai-tmp-x");
+        let other = target.path().join("kept");
+        for (number, path) in [&beside, &other].into_iter().enumerate() {
+            std::fs::create_dir(path).unwrap();
+            let note = json!({ "path": path }).to_string();
+            seal::write(&dead.join(format!("beside-{number}.json")), &note).unwrap();
+        }
+        remove_leftover(&leftovers_in(temp.path())[0]).unwrap();
+        assert!(!beside.exists() && other.is_dir());
+    }
+
+    #[test]
+    fn temp_folders_and_files_lie_in_the_folder_of_the_run() {
+        let dir = temp_dir("test").unwrap();
+        let file = temp_file("test").unwrap();
+        let run = folder().unwrap();
+        assert!(dir.path().starts_with(&run) && file.path().starts_with(&run));
+        assert!(container_label().unwrap().starts_with("chennai.run=chennai-run-"));
+        assert!(!paths(&std::env::temp_dir()).contains(&run));
+    }
+
+    #[cfg(unix)]
+    fn runs(process: &str) -> bool {
+        let state = Command::new("/bin/sh")
+            .args(["-c", &format!("kill -0 {process} 2>/dev/null")])
+            .status()
+            .unwrap();
+        state.success()
+    }
+
+    /// A shell that starts another program and waits for it.
+    #[cfg(unix)]
+    fn family(dir: &Path) -> (Running, String) {
+        let pid = dir.join("grandchild");
+        let script = format!("sleep 60 & echo $! > '{}.new'; mv '{0}.new' '{0}'; wait", pid.display());
+        let running = Launch::new(Tool::Tests, Path::new("/bin/sh")).args(["-c", &script]).spawn().unwrap();
+        let start = Instant::now();
+        while !pid.is_file() && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (running, std::fs::read_to_string(pid).unwrap().trim().to_string())
+    }
+
+    #[cfg(unix)]
+    fn gone_soon(process: &str) -> bool {
+        let start = Instant::now();
+        while runs(process) && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        !runs(process)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dropping_a_program_ends_what_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let (running, grandchild) = family(dir.path());
+        let child = running.id().to_string();
+        assert!(runs(&child) && runs(&grandchild));
+        drop(running);
+        assert!(gone_soon(&grandchild));
+        assert!(!runs(&child));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_noted_group_is_ended_only_while_its_leader_is_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let (running, grandchild) = family(dir.path());
+        let note: Value = serde_json::from_str(&seal::read(running.note.as_deref().unwrap()).unwrap()).unwrap();
+        assert_eq!(orphan(&note), Some(running.id()));
+        for (key, value) in [("start", "another time"), ("command", "another program")] {
+            let mut other = note.clone();
+            other[key] = value.into();
+            other["args"] = "other arguments".into();
+            assert_eq!(orphan(&other), None, "{key}");
+        }
+        end_orphans(std::iter::once(&note));
+        assert!(gone_soon(&grandchild));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_temp_files_of_atom_and_cdxgen_lie_in_the_folder_of_the_run() {
+        let seen = |tool| {
+            let output = Launch::new(tool, Path::new("/bin/sh")).args(["-c", "printf %s \"$TMPDIR\""]).output();
+            PathBuf::from(String::from_utf8_lossy(&output.unwrap().stdout).into_owned())
+        };
+        assert_eq!(seen(Tool::Atom), folder().unwrap().join("tools"));
+        assert!(!seen(Tool::Git).starts_with(folder().unwrap()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_is_collected_and_the_input_is_empty() {
+        let output = Launch::new(Tool::Tests, Path::new("/bin/sh"))
+            .args(["-c", "cat; echo out; echo err >&2"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!((output.stdout.as_slice(), output.stderr.as_slice()), (&b"out\n"[..], &b"err\n"[..]));
+    }
+
+    /// Runs real containers, from an image that is already present: `cargo test labelled -- --ignored`.
+    #[test]
+    #[ignore = "needs a running docker or podman and a local image"]
+    fn only_labelled_containers_of_a_dead_run_are_removed() {
+        let Some(runtime) = ["docker", "podman"].iter().find_map(|name| crate::shared::programs::on_path(name)) else {
+            eprintln!("skipped: neither docker nor podman is here");
+            return;
+        };
+        let Ok(images) = quietly(&runtime, &["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]) else {
+            eprintln!("skipped: the runtime does not answer");
+            return;
+        };
+        let Some(image) = images.lines().find(|i| i.starts_with("debian:") || i.starts_with("alpine:")) else {
+            eprintln!("skipped: no small image is present");
+            return;
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let dead = left_over(temp.path());
+        let note = json!({ "runtime": runtime }).to_string();
+        seal::write(&dead.join(CONTAINERS), &note).unwrap();
+        let label = format!("{LABEL}={}", dead.file_name().unwrap().to_string_lossy());
+        let create = |args: &[&str]| {
+            let args: Vec<&str> = ["create", "--pull=never"].iter().chain(args).chain(&[image, "true"]).copied().collect();
+            quietly(&runtime, &args).unwrap().trim().to_string()
+        };
+        let labelled = create(&["--label", &label]);
+        let other = create(&[]);
+        let there = |id: &str| quietly(&runtime, &["container", "inspect", "--format", "{{.Id}}", id]).is_ok();
+
+        remove_leftover(&leftovers_in(temp.path())[0]).unwrap();
+        let (kept, removed) = (there(&other), !there(&labelled));
+        let _ = quietly(&runtime, &["rm", "--force", &other]);
+        assert!(removed && kept && !dead.exists());
+    }
+
+    /// What a batch file starts must not outlive it.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_behind_a_batch_file_is_ended_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let late = dir.path().join("late");
+        let inner = dir.path().join("inner.cmd");
+        std::fs::write(&inner, format!("@ping -n 4 127.0.0.1 >nul\r\n@echo x>\"{}\"\r\n", late.display())).unwrap();
+        let outer = dir.path().join("outer.cmd");
+        std::fs::write(&outer, format!("@cmd /D /C \"{}\"\r\n", inner.display())).unwrap();
+        let running = Launch::new(Tool::Tests, &outer).stdout(Stdio::null()).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        drop(running);
+        std::thread::sleep(Duration::from_secs(4));
+        assert!(!late.exists());
+    }
+}
