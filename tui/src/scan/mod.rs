@@ -8,6 +8,7 @@
 
 pub mod doctor;
 mod facts;
+pub use facts::MEMORY_REPORT;
 mod files;
 pub mod own;
 mod parts;

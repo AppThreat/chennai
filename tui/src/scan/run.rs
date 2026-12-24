@@ -67,6 +67,9 @@ struct Prepared {
     threat_model: Option<ThreatModel>,
     allow_build: bool,
     ctx: AgentCtx,
+    /// Held while the scan writes into the project.
+    #[allow(dead_code)]
+    recording: crate::session::Recording,
 }
 
 fn prepare(options: &Options) -> Result<Prepared, String> {
@@ -88,6 +91,7 @@ fn prepare(options: &Options) -> Result<Prepared, String> {
     if options.reports_dir.is_none() {
         seal::refuse_links(&reports_dir)?;
     }
+    let recording = crate::session::Recording::start(&source, &reports_dir);
     std::fs::create_dir_all(&reports_dir).map_err(|e| format!("{}: {e}", reports_dir.display()))?;
     let change = options.since.as_deref().map(|rev| Change::since(&source, rev)).transpose()?;
 
@@ -106,7 +110,7 @@ fn prepare(options: &Options) -> Result<Prepared, String> {
     };
     let root = source.to_string_lossy().into_owned();
     let ctx = AgentCtx::without_model(None, None, Some(root), reports_dir.clone(), run);
-    Ok(Prepared { path, source, reports_dir, unchanged, threat_model, allow_build: options.allow_build, ctx })
+    Ok(Prepared { path, source, reports_dir, unchanged, threat_model, allow_build: options.allow_build, ctx, recording })
 }
 
 /// Analyze each part of the project where there is no current analysis, and call `use_it` with it.

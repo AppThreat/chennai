@@ -25,7 +25,7 @@ use std::sync::LazyLock;
 /// The most calls to read for the rules.
 const MAX_CALLS: usize = 20_000;
 /// The report of `atom memory-safety` in the reports directory.
-const MEMORY_REPORT: &str = "memory-safety.json";
+pub const MEMORY_REPORT: &str = "memory-safety.json";
 
 /// How many lines after a digest is made the data is looked for.
 const DIGEST_LINES: u32 = 3;

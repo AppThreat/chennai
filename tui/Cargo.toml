@@ -32,6 +32,8 @@ ctrlc = { version = "3.5.4", features = ["termination"] }
 dunce = "1"
 tempfile = "3"
 getrandom = "0.4"
+tar = "0.4"
+flate2 = "1"
 
 [dev-dependencies]
 jsonschema = { version = "0.67", default-features = false }

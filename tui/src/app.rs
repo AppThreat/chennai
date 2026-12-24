@@ -372,6 +372,8 @@ pub struct App {
     /// Project source root directory (used by the `:memory` command and other
     /// paths that need the real project root, not the atom file path).
     pub source_root: Option<String>,
+    /// The removal that `:session` showed and `:session confirm` carries out.
+    session_plan: Option<crate::session::plan::Plan>,
 
     /// What the rules found, shown in the Output panel while it has no other result.
     pub findings: Findings,
@@ -477,6 +479,7 @@ impl App {
             deferred_engine_cmd: None,
             deferred_reports_dir: None,
             source_root,
+            session_plan: None,
             findings: Findings::default(),
             view: None,
             palette: None,
@@ -610,6 +613,13 @@ impl App {
     pub fn execute(&mut self, text: &str) {
         let t = text.trim().to_string();
         if t.is_empty() {
+            return;
+        }
+
+        // A previewed removal is confirmed by the next command or not at all.
+        let previewed = self.session_plan.take();
+        if t == ":session" || t.starts_with(":session ") {
+            self.session_command(&t, previewed);
             return;
         }
 
@@ -1218,6 +1228,62 @@ impl App {
             }
             Outcome::Error(why) => (false, why),
         }
+    }
+
+    /// `:session`, which shows what chennai keeps for the project and removes it. A removal is
+    /// shown first and needs `:session confirm`.
+    fn session_command(&mut self, text: &str, previewed: Option<crate::session::plan::Plan>) {
+        let words: Vec<&str> = text.split_whitespace().skip(1).collect();
+        let (status, ok, table) = match self.session_step(&words, previewed) {
+            Ok((status, table)) => (status, true, table),
+            Err(why) => (why, false, None),
+        };
+        if let Some(table) = table {
+            self.install_table(table, None);
+        }
+        self.repl.record(text, status.clone(), ok);
+        self.status = status;
+    }
+
+    fn session_step(
+        &mut self,
+        words: &[&str],
+        previewed: Option<crate::session::plan::Plan>,
+    ) -> Result<(String, Option<ResultTable>), String> {
+        use crate::session::{self, plan, plan::Action};
+        let root = self.source_root.as_ref().map(std::path::PathBuf::from).or_else(session::current_project);
+        let project = root.ok_or("there is no project folder to look in")?;
+        let archives = session::archive::directory();
+        let action = match words {
+            [] | ["list"] => {
+                let listing = plan::list(&project, archives.as_deref())?;
+                return Ok((listing.summary(), Some(listing.table())));
+            }
+            ["clear"] => Some(Action::Clear),
+            ["archive"] => Some(Action::Archive),
+            ["delete"] => Some(Action::Delete { decisions: false }),
+            ["delete", "--with-decisions"] => Some(Action::Delete { decisions: true }),
+            ["confirm"] => None,
+            _ => return Err("use :session, :session clear, archive or delete [--with-decisions], then confirm".into()),
+        };
+        let starting = self.init_phase == InitPhase::Starting;
+        let background = self.bg_progress.lock().is_ok_and(|p| p.iter().any(|t| t.status == BgStatus::Running));
+        if starting || background || self.agent_active || self.scan_is_running() {
+            return Err("wait until the running work has ended".into());
+        }
+        let Some(action) = action else {
+            let plan = previewed.ok_or("there is nothing to confirm; preview a removal first")?;
+            let done = plan::apply(&plan, archives.as_deref())?;
+            return Ok((done.words().trim_end().to_string(), None));
+        };
+        let plan = plan::plan(&project, action)?;
+        let mut status = plan.summary();
+        let table = plan.table();
+        if !plan.remove.is_empty() || !plan.leftovers.is_empty() {
+            status.push_str("; type :session confirm to do it");
+            self.session_plan = Some(plan);
+        }
+        Ok((status, Some(table)))
     }
 
     /// Put a table into the Output panel, unfiltered and unsorted.
@@ -2544,6 +2610,7 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
     s.push_str("\nOther:\n");
     s.push_str("  bom [filter]                 Show the CycloneDX SBOM components\n");
     s.push_str("  :memory list                 List per-project facts (also: show <n>, forget <n>, save [<n>], prune)\n");
+    s.push_str("  :session                     What chennai keeps here (also: clear, archive, delete, then confirm)\n");
 
     // Run a tool directly. These are the same tools the AI agent calls — humans can
     // invoke them too via `:tool key=value …` (or `:tool {json}`). Type `:` then
@@ -2690,6 +2757,9 @@ fn looks_like_dsl_or_command(t: &str) -> bool {
     if lower == ":memory" || lower.starts_with(":memory ") {
         return true;
     }
+    if t == ":session" || t.starts_with(":session ") {
+        return true;
+    }
     // DSL prefix.
     if t.starts_with("atom.") {
         return true;
@@ -2800,6 +2870,34 @@ mod tests {
     #[allow(dead_code)] // shared fixture for future App-level tests
     fn test_app() -> App {
         App::new(None, "x.atom".into(), Summary::default(), None)
+    }
+
+    #[test]
+    fn a_session_removal_is_previewed_and_then_confirmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let reports = dir.path().join(".chen/chennai-reports");
+        std::fs::create_dir_all(&reports).unwrap();
+        let (atom, report) = (reports.join("app.atom"), reports.join("report.md"));
+        std::fs::write(&atom, "atom").unwrap();
+        std::fs::write(&report, "report").unwrap();
+        let mut app = test_app();
+        app.source_root = Some(dir.path().display().to_string());
+
+        app.execute(":session");
+        assert_eq!(app.output.as_ref().unwrap().columns[0], "class");
+        app.execute(":session confirm");
+        assert!(app.status.contains("nothing to confirm") && atom.exists(), "{}", app.status);
+
+        // Any other command drops the preview.
+        app.execute(":session clear");
+        assert!(app.status.contains(":session confirm"), "{}", app.status);
+        app.execute(":session");
+        app.execute(":session confirm");
+        assert!(atom.exists(), "{}", app.status);
+
+        app.execute(":session clear");
+        app.execute(":session confirm");
+        assert!(!atom.exists() && report.exists(), "{}", app.status);
     }
 
     #[test]

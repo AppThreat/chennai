@@ -427,6 +427,31 @@ entrypoints, auth boundaries, confirmed/refuted findings, user corrections) unde
 - Facts are auto-pruned at session start and after each save (de-duplication,
   staleness demotion, eviction of low-priority facts when over budget).
 
+### Removing what chennai wrote (`chennai session`)
+
+Chennai keeps atoms, caches, reports, audit state and decisions in the `.chen` folder of a project,
+and `chennai session` shows and removes them.
+
+```bash
+chennai session list                 # what there is, with size, age and owner
+chennai session show --json          # every file with its class
+chennai session clear --dry-run      # say what would go, and change nothing
+chennai session clear                # atoms, slices, caches, tool logs, leftovers of ended runs
+chennai session archive              # pack reports, state and decisions outside the project, then remove them
+chennai session delete               # everything chennai made, except decisions and notes
+chennai session delete --with-decisions
+chennai session clear --all-projects # the engine's jar cache and all leftovers
+```
+
+`delete` asks before it removes and needs `--yes` without a terminal. Decisions about findings and
+remembered facts stay unless `--with-decisions` is given. Files of the project, `.chennai/`,
+`.chen/agents/`, files that chennai does not know, files that git tracks, hard-linked and read-only
+files are kept, and the output says why. Archives are written to
+`~/Library/Application Support/chennai/archive` on macOS, `~/.local/share/chennai/archive` on Linux
+and `%LOCALAPPDATA%\chennai\archive` on Windows. A report taken out of an archive opens as not
+sealed, because a seal covers the folder of its file. In the interface, `:session` does the same
+with a preview and `:session confirm`. The MCP tool `session` only lists and previews.
+
 ### Findings and their proofs
 
 When the AI agent identifies a security weakness it records it with the `report_finding` tool: a

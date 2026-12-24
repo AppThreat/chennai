@@ -2,6 +2,7 @@ pub mod backend;
 pub mod facts;
 pub mod flow_proof;
 pub mod programs;
+pub mod run;
 pub mod slice_fmt;
 
 use std::process::Stdio;
