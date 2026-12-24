@@ -1,6 +1,7 @@
 //! Rendering: three stacked panels (Summary, REPL, Output) plus a status bar.
 
 mod agent;
+mod code;
 mod detail;
 pub mod findings;
 mod flows;

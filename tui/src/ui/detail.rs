@@ -1,6 +1,6 @@
 //! The details of a row, beside its table.
 
-use super::{header_row, panel_block, render_scrollbar, table::{column_weight, style_for_kind}, theme::Theme};
+use super::{code, header_row, panel_block, render_scrollbar, table::{column_weight, style_for_kind}, theme::Theme};
 use crate::app::{App, Panel};
 use crate::model::Cell as ModelCell;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -29,7 +29,7 @@ pub(super) fn render_node_detail(frame: &mut Frame, app: &mut App, theme: &Theme
     }
 
     let props_height = (detail.props.len() as u16 + 1).min(inner.height / 3);
-    let has_code = detail.code.is_some();
+    let has_code = app.detail_source.is_some();
     let constraints = if has_code {
         vec![
             Constraint::Length(props_height),
@@ -147,46 +147,82 @@ pub(super) fn render_node_detail(frame: &mut Frame, app: &mut App, theme: &Theme
     }
 
     if has_code {
-        let code_area = sections[2];
-        app.detail_code_area = Some(code_area); // for mouse hit-testing
-        if let Some(code) = &detail.code {
-            let code_lines: Vec<&str> = code.lines().collect();
-            let code_total = code_lines.len();
-            // Inner height after the TOP border title row.
-            let code_viewport = code_area.height.saturating_sub(1) as usize;
-            app.detail_code_visible = code_viewport;
-            let code_scroll = if code_total > 0 {
-                app.detail_code_scroll.min(code_total - 1)
-            } else { 0 };
-            app.detail_code_scroll = code_scroll;
-            let code_end = (code_scroll + code_viewport).min(code_total);
+        render_source(frame, app, theme, sections[2]);
+    }
+}
 
-            let rendered_lines: Vec<Line> = if code_scroll < code_end {
-                code_lines[code_scroll..code_end]
-                    .iter()
-                    .enumerate()
-                    .map(|(i, ln)| {
-                        Line::from(vec![
-                            Span::styled(
-                                format!("{:4} ", code_scroll + i + 1),
-                                Style::default().fg(theme.muted),
-                            ),
-                            Span::styled(ln.to_string(), Style::default().fg(theme.fg)),
-                        ])
-                    })
-                    .collect()
-            } else {
-                vec![]
-            };
-            let code_block = Block::default()
-                .borders(Borders::TOP)
-                .title(" Source ")
-                .border_style(Style::default().fg(theme.muted))
-                .title_style(Style::default().fg(theme.header));
-            let code_inner = code_block.inner(code_area);
-            frame.render_widget(code_block, code_area);
-            frame.render_widget(Paragraph::new(rendered_lines), code_inner);
-            render_scrollbar(frame, code_area, theme, code_total, code_scroll, code_viewport);
+/// The code under the details, with the numbers that its lines have in the file.
+fn render_source(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
+    app.detail_code_area = Some(area); // for mouse hit-testing
+    // Inner height after the TOP border title row.
+    let viewport = area.height.saturating_sub(1) as usize;
+    app.detail_code_visible = viewport;
+    let Some(source) = &app.detail_source else { return };
+    let total = source.lines.len();
+    let scroll = app.detail_code_scroll.min(total.saturating_sub(1));
+    app.detail_code_scroll = scroll;
+    let end = (scroll + viewport).min(total);
+    let digits = (source.first_line + total).to_string().len().max(4);
+    let lines: Vec<Line> = (scroll..end)
+        .map(|i| {
+            let number = source.first_line + i;
+            let chosen = source.chosen == Some(number);
+            let mark = if chosen { '>' } else { ' ' };
+            let mut spans =
+                vec![Span::styled(format!("{mark}{number:digits$} "), Style::default().fg(theme.muted))];
+            spans.extend(code::spans(&source.lines[i], &source.marks[i], 0, theme));
+            let line = Line::from(spans);
+            if chosen { line.style(theme.chosen_line()) } else { line }
+        })
+        .collect();
+    let block = Block::default()
+        .borders(Borders::TOP)
+        .title(" Source ")
+        .border_style(Style::default().fg(theme.muted))
+        .title_style(Style::default().fg(theme.header));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    frame.render_widget(Paragraph::new(lines), inner);
+    render_scrollbar(frame, area, theme, total, scroll, viewport);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::{App, Panel};
+    use crate::model::{Cell, NodeDetail, Prop, ResultTable, Summary};
+    use crate::ui::testing::{SIZES, drawn, lines_of};
+    use crate::ui::theme::Theme;
+
+    #[test]
+    fn the_source_of_a_row_is_shown_with_its_line_numbers_and_marked() {
+        let theme = Theme::dark();
+        for (width, height) in SIZES {
+            let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
+            app.output = Some(ResultTable {
+                title: "Methods".into(),
+                columns: vec!["Name".into()],
+                rows: vec![vec![Cell { v: "f".into(), k: "name".into() }]],
+                total: 1,
+                offset: 0,
+            });
+            app.recompute_table_view();
+            app.focus = Panel::Output;
+            app.detail_query_kind = Some("methods".into());
+            app.show_detail(NodeDetail {
+                props: vec![
+                    Prop { label: "File".into(), value: "B.java".into() },
+                    Prop { label: "Line".into(), value: "1207\u{2013}1208".into() },
+                ],
+                code: Some("int f() {\n  return 7; }".into()),
+                ..Default::default()
+            });
+            let screen = drawn(&mut app, &theme, width, height);
+            let lines = lines_of(&screen);
+            let row = lines.iter().position(|l| l.contains("1208   return 7")).unwrap_or_else(|| {
+                panic!("{width}x{height}:\n{}", lines.join("\n"))
+            });
+            let column = lines[row].chars().position(|c| c == 'r').unwrap() as u16;
+            assert_eq!(screen[(column, row as u16)].fg, theme.keyword);
         }
     }
 }

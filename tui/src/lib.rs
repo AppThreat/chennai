@@ -16,6 +16,7 @@ pub mod driver;
 pub mod engine;
 pub mod evidence;
 pub mod findings;
+pub mod highlight;
 mod golem;
 pub mod keys;
 mod kosi;

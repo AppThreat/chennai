@@ -192,10 +192,7 @@ impl App {
                 (true, status)
             }
             Outcome::Detail(detail) => {
-                self.detail = Some(detail);
-                self.detail_focused = false;
-                self.detail_child_scroll = 0;
-                self.detail_code_scroll = 0;
+                self.show_detail(detail);
                 (true, "detail loaded; Right goes into the detail pane".into())
             }
             Outcome::Text(_, content, true) => (false, content),

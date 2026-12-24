@@ -200,10 +200,7 @@ impl App {
             if self.detail_child_scroll + self.detail_child_visible < child_len {
                 self.detail_child_scroll += 1;
             } else {
-                let code_lines = self.detail.as_ref()
-                    .and_then(|d| d.code.as_ref())
-                    .map(|c| c.lines().count())
-                    .unwrap_or(0);
+                let code_lines = self.detail_source.as_ref().map_or(0, |s| s.lines.len());
                 if self.detail_code_scroll + self.detail_code_visible < code_lines {
                     self.detail_code_scroll += 1;
                 }
@@ -250,10 +247,7 @@ impl App {
         // Node-detail code pane.
         if let Some(area) = self.detail_code_area
             && contains(&area, col, row) {
-                let total = self.detail.as_ref()
-                    .and_then(|d| d.code.as_ref())
-                    .map(|c| c.lines().count())
-                    .unwrap_or(0);
+                let total = self.detail_source.as_ref().map_or(0, |s| s.lines.len());
                 if down {
                     if self.detail_code_scroll + self.detail_code_visible < total {
                         self.detail_code_scroll += 1;

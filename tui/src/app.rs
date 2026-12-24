@@ -32,11 +32,13 @@ mod flows;
 mod input;
 mod report;
 mod requests;
+mod source;
 mod starters;
 mod table;
 
 use requests::ask;
 
+pub use source::SourceText;
 pub use command_line::{help_text, map_atom_to_backend_tool, parse_flow_command};
 #[cfg(test)]
 pub use command_line::map_atom_to_rusi_tool;
@@ -281,6 +283,10 @@ pub struct App {
 
     // Node detail panel state.
     pub detail: Option<NodeDetail>,
+    /// The code of `detail`, ready to be shown.
+    pub detail_source: Option<SourceText>,
+    /// The marks of the source files that were shown last.
+    pub highlights: crate::highlight::Cache,
     pub detail_focused: bool,
     pub detail_child_scroll: usize,
     pub detail_code_scroll: usize,
@@ -445,6 +451,8 @@ impl App {
             repl_caret: None,
             last_click: None,
             detail: None,
+            detail_source: None,
+            highlights: Default::default(),
             detail_focused: false,
             detail_child_scroll: 0,
             detail_code_scroll: 0,
