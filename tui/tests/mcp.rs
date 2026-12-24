@@ -15,6 +15,7 @@ fn a_client_can_open_a_project_and_read_its_flows() {
         .current_dir(dir.path())
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("OPENAI_API_KEY")
+        .env_remove("CHENNAI_SANDBOX")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
