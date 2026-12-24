@@ -1,0 +1,58 @@
+tui/src/scan/source.rs
+  s_a473f3fa4e8177::t_543c770369d77a 18
+tui/src/scan/dotnet.rs
+  s_a473f3fa4e8177::t_543c770369d77a 94-95
+tui/src/shared/offline.rs
+  s_a473f3fa4e8177::t_543c770369d77a 1-34
+tui/src/scan/checks.rs
+  s_a473f3fa4e8177::t_543c770369d77a 12,289-293,1276-1278,1646-1650,1872
+tui/src/shared/mod.rs
+  s_a473f3fa4e8177::t_543c770369d77a 4
+tui/src/scan/text.rs
+  s_a473f3fa4e8177::t_d4482fcb3d0260 4-5
+  s_a473f3fa4e8177::t_543c770369d77a 277-278,280-287
+  s_a473f3fa4e8177::t_d63f8573fcd020 279
+tui/src/rusi/runner.rs
+  s_a473f3fa4e8177::t_543c770369d77a 1,22,293
+tui/src/scan/android.rs
+  s_a473f3fa4e8177::t_d4482fcb3d0260 9,196
+  s_a473f3fa4e8177::t_543c770369d77a 182,352,692,715
+tui/src/bom/generator.rs
+  s_a473f3fa4e8177::t_d4482fcb3d0260 2
+  s_a473f3fa4e8177::t_543c770369d77a 292-293,339-340
+tui/src/golem/runner.rs
+  s_a473f3fa4e8177::t_543c770369d77a 1,31,86,89,95
+tui/src/scan/files.rs
+  s_a473f3fa4e8177::t_d63f8573fcd020 123-125,131-132,134
+  s_a473f3fa4e8177::t_543c770369d77a 8,16-17,118-122,126-130,133,135-140
+  s_a473f3fa4e8177::t_08ad772923556b 141
+tui/src/scan/mod.rs
+  s_a473f3fa4e8177::t_543c770369d77a 50-56,429
+  s_a473f3fa4e8177::t_b64cece2451ce6 431,433
+tui/src/scan/tests.rs
+  s_a473f3fa4e8177::t_543c770369d77a 1193-1194
+tui/src/scan/templates/mod.rs
+  s_a473f3fa4e8177::t_d4482fcb3d0260 16-17
+  s_a473f3fa4e8177::t_d63f8573fcd020 354
+  s_a473f3fa4e8177::t_543c770369d77a 348,350,402
+tui/src/scan/facts.rs
+  s_a473f3fa4e8177::t_543c770369d77a 446-462
+tui/src/scan/run.rs
+  s_a473f3fa4e8177::t_543c770369d77a 297
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0cf042e76037aaba919542180df78947d3edd2bf",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
