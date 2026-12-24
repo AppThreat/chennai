@@ -1,0 +1,75 @@
+gui/Cargo.lock
+  s_a473f3fa4e8177::t_d4be6aff77b6bf 1-3369
+gui/Cargo.toml
+  s_a473f3fa4e8177::t_185f3c85b7979d 1-38
+gui/assets/IBMPlexMono-LICENSE.txt
+  s_a473f3fa4e8177::t_38692f1aeff228 1-93
+gui/assets/Inter-LICENSE.txt
+  s_a473f3fa4e8177::t_4480b0a157ea03 1-92
+gui/src/app.rs
+  s_a473f3fa4e8177::t_245550a5db244c 1-78
+gui/src/args.rs
+  s_a473f3fa4e8177::t_8a7eab2e2fe629 1-102
+gui/src/bridge.rs
+  s_a473f3fa4e8177::t_b07e1d89c26d36 1-53
+gui/src/lib.rs
+  s_a473f3fa4e8177::t_818166c8da89fb 1-10
+gui/src/main.rs
+  s_a473f3fa4e8177::t_3fe6a368d65a01 1-14
+gui/src/state/agent.rs
+  s_a473f3fa4e8177::t_aa7b62ed46c080 1-8
+gui/src/state/components.rs
+  s_a473f3fa4e8177::t_42a79d3d86238f 1-8
+gui/src/state/explore.rs
+  s_a473f3fa4e8177::t_98e120b33f8437 1-8
+gui/src/state/files.rs
+  s_a473f3fa4e8177::t_b7f731a34ac95d 1-20
+gui/src/state/findings.rs
+  s_a473f3fa4e8177::t_11683b7855eeb2 1-8
+gui/src/state/jobs.rs
+  s_a473f3fa4e8177::t_33595a687509da 1-39
+gui/src/state/mod.rs
+  s_a473f3fa4e8177::t_61279ff49e1d6b 1-259
+gui/src/state/overview.rs
+  s_a473f3fa4e8177::t_a2398c8451fbb8 1-9
+gui/src/state/start.rs
+  s_a473f3fa4e8177::t_46fc5de040cacf 1-24
+gui/src/views/agent.rs
+  s_a473f3fa4e8177::t_7fe85c8685d5c3 1-19
+gui/src/views/common.rs
+  s_a473f3fa4e8177::t_557539e7dfcd21 1-18
+gui/src/views/components.rs
+  s_a473f3fa4e8177::t_6b491dba0b44b6 1-19
+gui/src/views/explore.rs
+  s_a473f3fa4e8177::t_6f153a29a04f8d 1-19
+gui/src/views/files.rs
+  s_a473f3fa4e8177::t_043722c6fcfe07 1-19
+gui/src/views/findings.rs
+  s_a473f3fa4e8177::t_0e6d50823104a3 1-16
+gui/src/views/mod.rs
+  s_a473f3fa4e8177::t_4626bbb058c8a1 1-63
+gui/src/views/overview.rs
+  s_a473f3fa4e8177::t_6e5ade8d1b76ac 1-19
+gui/src/views/sidebar.rs
+  s_a473f3fa4e8177::t_4fb7f80c20a3ea 1-37
+gui/tests/frame.rs
+  s_a473f3fa4e8177::t_07b2257ab796da 1-18
+gui/tests/support/mod.rs
+  s_a473f3fa4e8177::t_12ef2dd095e271 1-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "34e378f303c59a365c10e758d013a900a2becec4",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
