@@ -143,6 +143,11 @@ impl App {
         self.agent_active
     }
 
+    /// Show the next frame of the spinner.
+    pub fn advance_spinner(&mut self) {
+        self.agent_spinner = self.agent_spinner.wrapping_add(1);
+    }
+
     /// Scan the transcript backwards for the last successful flow tool call and install its
     /// result in `self.flows`, switching the output panel to the flow master/detail view.
     pub(crate) fn install_pending_flows(&mut self) {

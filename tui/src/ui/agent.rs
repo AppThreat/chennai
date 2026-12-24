@@ -15,9 +15,7 @@ pub(super) const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼"
 
 pub(super) fn render_agent_transcript(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, focused: bool) {
     let title = if app.agent_active {
-        // Advance the spinner each frame while the agent is working.
-        app.agent_spinner = app.agent_spinner.wrapping_add(1);
-        let spin = SPINNER_FRAMES[(app.agent_spinner / 2) % SPINNER_FRAMES.len()];
+        let spin = SPINNER_FRAMES[app.agent_spinner % SPINNER_FRAMES.len()];
         format!(" Agent Transcript {spin} running… ")
     } else {
         " Agent Transcript ".to_string()
@@ -149,7 +147,7 @@ fn update_lines(app: &mut App, theme: &Theme, width: usize) {
         cache.made_for = Some(made_for);
     }
     cache.entries.truncate(app.agent_transcript.len());
-    let spinner = (app.agent_spinner / 2) % SPINNER_FRAMES.len();
+    let spinner = app.agent_spinner % SPINNER_FRAMES.len();
     for (i, entry) in app.agent_transcript.iter().enumerate() {
         let stamp = stamp_of(entry, spinner);
         if cache.entries.get(i).is_some_and(|e| e.stamp == stamp) {
@@ -365,7 +363,7 @@ pub(super) fn humanize_count(n: u32) -> String {
 pub(super) fn agent_footer_line<'a>(app: &App, theme: &Theme) -> Line<'a> {
     let mut spans: Vec<Span> = Vec::new();
     if app.agent_active {
-        let spin = SPINNER_FRAMES[(app.agent_spinner / 2) % SPINNER_FRAMES.len()];
+        let spin = SPINNER_FRAMES[app.agent_spinner % SPINNER_FRAMES.len()];
         spans.push(Span::styled(format!("{spin} working "), Style::default().fg(theme.accent)));
         if let Some(tool) = &app.agent_last_tool {
             spans.push(Span::styled(format!("· ⚙ {tool} "), Style::default().fg(theme.muted)));
