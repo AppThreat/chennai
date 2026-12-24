@@ -1,0 +1,25 @@
+tui/Cargo.toml
+  s_99149a04ea4a5d::t_1f3784350a3d98 38-39,41
+tui/src/session/archive.rs
+  s_99149a04ea4a5d::t_7267b4adb83839 145-146
+tui/src/session/plan.rs
+  s_99149a04ea4a5d::t_b2ad698ec13a2a 17,66-106,121-128,200,211,255,280,346,374,389,631,653,864,876
+tui/src/session/tests.rs
+  s_99149a04ea4a5d::t_03ac9534d0ddd8 51,121-164
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "938795044b7ce9db948e44e4d1d839b1b419e8df",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
