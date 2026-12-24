@@ -160,7 +160,7 @@ static CLASSIC_EXCHANGE: LazyLock<Regex> = LazyLock::new(|| {
 pub struct Texts {
     pub facts: Vec<Fact>,
     pub notes: Vec<String>,
-    /// No file was looked at, because there are too many.
+    /// Some files were not looked at: all of them when there are too many, or those that cannot be read.
     pub incomplete: bool,
 }
 
@@ -236,7 +236,7 @@ pub fn read(root: &Path, reports_dir: &Path) -> Texts {
         );
         return texts;
     };
-    let (mut large, mut long) = (Vec::new(), Vec::new());
+    let (mut large, mut long, mut unread) = (Vec::new(), Vec::new(), Vec::new());
     for file in files {
         let end = extension(&file).to_lowercase();
         let (is_key, is_template) = (KEYS.contains(&end.as_str()), TEMPLATES.contains(&end.as_str()));
@@ -252,7 +252,10 @@ pub fn read(root: &Path, reports_dir: &Path) -> Texts {
         if !metadata.is_file() {
             continue;
         }
-        let Ok(bytes) = std::fs::read(path) else { continue };
+        let Ok(bytes) = std::fs::read(path) else {
+            unread.push(file);
+            continue;
+        };
         let text = String::from_utf8_lossy(&bytes);
         if !is_key {
             let is_long = |(_, line): &(usize, &str)| line.len() > MAX_LINE;
@@ -313,6 +316,14 @@ pub fn read(root: &Path, reports_dir: &Path) -> Texts {
                 reference: format!("{file}:{line}"),
             }));
         }
+    }
+    if !unread.is_empty() {
+        texts.incomplete = true;
+        texts.notes.push(format!(
+            "{} source file(s) could not be read, so what they hold was not assessed: {}.",
+            unread.len(),
+            first_of(&unread)
+        ));
     }
     for (places, what) in [(&large, "file(s) are too large"), (&long, "line(s) are too long")] {
         if !places.is_empty() {

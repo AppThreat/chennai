@@ -32,6 +32,13 @@ ctrlc = { version = "3.5.4", features = ["termination"] }
 dunce = "1"
 tempfile = "3"
 getrandom = "0.4"
+tar = "0.4"
+flate2 = "1"
+
+# Job objects, which end what chennai started when it ends, and the identity of a file, which the
+# removal of a session needs. ctrlc brings the crate in already.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 jsonschema = { version = "0.67", default-features = false }

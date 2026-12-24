@@ -1,6 +1,6 @@
 use crate::shared::programs;
+use crate::shared::run::{Launch, Tool};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[allow(dead_code)]
 pub const BLINT_METADATA_SUFFIX: &str = "-metadata.json";
@@ -53,7 +53,9 @@ pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<
         scan_args.push("--disassemble");
         scan_args.push("--export-callgraph-graphml");
     }
-    let status = Command::new(&blint_bin)
+    let status = Launch::new(Tool::Blint, &blint_bin)
+        .reads(artifact_path)
+        .writes(output_dir)
         .args(&scan_args)
         // Stdout belongs to the JSON document of a run.
         .stdout(crate::shared::messages())
@@ -77,7 +79,9 @@ pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<
     let sbom_path = if deep {
         let sbom_out = output_dir.join(BLINT_SBOM_FILENAME);
         let sbom_out_str = sbom_out.to_string_lossy().to_string();
-        let ok = Command::new(&blint_bin)
+        let ok = Launch::new(Tool::Blint, &blint_bin)
+            .reads(artifact_path)
+            .writes(output_dir)
             .args(["sbom", "-i", &artifact, "-o", &sbom_out_str, "--deep"])
             .stdout(std::process::Stdio::null())
             .stderr(crate::shared::messages())

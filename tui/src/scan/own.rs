@@ -360,7 +360,7 @@ pub fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
 /// marks. Returns what to print and whether they agree. With own rules, only those are compared.
 pub fn test(dir: &Path, engine: Option<String>) -> Result<(String, bool), String> {
     let set = active();
-    let temporary = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let temporary = crate::shared::run::temp_dir("rules").map_err(|e| e.to_string())?;
     let root = temporary.path().real_path().map_err(|e| e.to_string())?.join("project");
     copy(dir, &root).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut expected = BTreeSet::new();

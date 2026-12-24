@@ -1,5 +1,7 @@
 use crate::bom::store::BomStore;
 use crate::shared::programs;
+use crate::shared::run::{self, Errors, Launch, Tool};
+use crate::shared::sandbox;
 use std::path::{Path, PathBuf};
 
 /// Known lifecycle phases for multi-phase BOM generation.
@@ -252,8 +254,28 @@ pub fn generate_bom(
     // Check if cdxgen is available
     let cdxgen = find_cdxgen()?;
 
+    // In a sandbox cdxgen is not given the project itself to write to, so what belongs in its root
+    // is made elsewhere and copied there.
+    let absolute_output = std::path::absolute(output_dir).map_err(|e| e.to_string())?;
+    if sandbox::mode() != sandbox::Mode::Off && source_dir.starts_with(&absolute_output) {
+        let work = run::temp_dir("cdxgen").map_err(|e| format!("no folder for cdxgen: {e}"))?;
+        generate_bom(source_dir, work.path(), lifecycle, language)?;
+        for entry in std::fs::read_dir(work.path()).map_err(|e| e.to_string())?.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                let to = output_dir.join(entry.file_name());
+                run::copy_over(&entry.path(), &to).map_err(|e| format!("{}: {e}", to.display()))?;
+            }
+        }
+        return Ok(output_path);
+    }
+
     // Build cdxgen arguments
-    let mut cmd = std::process::Command::new(&cdxgen);
+    let mut cmd = Launch::new(Tool::Cdxgen, &cdxgen);
+    // The atom that cdxgen starts keeps its caches below the project. safer-exec can only grant a
+    // folder that is there.
+    let chen = source_dir.join(crate::session::layout::CHEN);
+    let _ = std::fs::create_dir(&chen);
+    cmd.reads(source_dir).writes(output_dir).writes(&chen);
     cmd.arg("--output")
         .arg(output_path.to_str().unwrap_or("bom.json"));
 
@@ -271,7 +293,7 @@ pub fn generate_bom(
 
     cmd.arg(source_dir.to_str().unwrap_or("."))
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped());
+        .stderr(Errors::Piped);
 
     let status = cmd
         .status()
@@ -284,20 +306,39 @@ pub fn generate_bom(
         ));
     }
 
+    // cdxgen ends well without the data-flow slices when atom could not do its part.
+    if lifecycle == "build"
+        && language.is_some_and(|l| SLICED.contains(&l))
+        && sandbox::wraps(Tool::Cdxgen)
+        && !has_slices(output_dir)
+    {
+        sandbox::refused(Tool::Cdxgen, "it wrote no data-flow slices".into());
+    }
+
     Ok(output_path)
+}
+
+/// The languages for which cdxgen has atom write data-flow slices.
+const SLICED: &[&str] = &["java", "js", "py"];
+
+fn has_slices(folder: &Path) -> bool {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries.into_iter().any(|e| e.file_name().to_string_lossy().ends_with("usages.slices.json"))
 }
 
 /// List the AI models, services and agent files of a project. cdxgen looks for them only when asked.
 pub fn generate_ai_bom(source_dir: &Path, output: &Path) -> Result<(), String> {
     let output = &std::path::absolute(output).map_err(|e| e.to_string())?;
     let source_dir = std::path::absolute(source_dir).map_err(|e| e.to_string())?;
-    let status = std::process::Command::new(find_cdxgen()?)
+    let status = Launch::new(Tool::Cdxgen, &find_cdxgen()?)
+        .reads(&source_dir)
+        .writes(output.parent().unwrap_or(Path::new("/")))
         .current_dir(output.parent().unwrap_or(Path::new("/")))
         .args(["-t", "ai", "--no-install-deps", "--output"])
         .arg(output)
         .arg(source_dir)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(Errors::Null)
         .status()
         .map_err(|e| format!("failed to execute cdxgen: {e}"))?;
     if status.success() && output.is_file() { Ok(()) } else { Err("cdxgen wrote no AI BOM".into()) }

@@ -1,6 +1,6 @@
 use crate::shared::programs;
+use crate::shared::run::{Launch, Tool};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub const RUSI_REPORT_FILENAME: &str = "rusi-report.json";
 pub const RUSI_CALLGRAPH_FILENAME: &str = "callgraph.graphml";
@@ -31,11 +31,11 @@ pub fn rusi_dataflow_path(source_dir: &Path) -> PathBuf {
 /// Keep the settings for Cargo in a project from starting a program of the project. rusi starts Cargo in
 /// the project, where `.cargo/config.toml` can name a compiler or a wrapper for it, and
 /// `rust-toolchain.toml` a folder with another Cargo.
-fn without_project_programs(command: &mut Command, project: &Path) {
+fn without_project_programs(command: &mut Launch, project: &Path) {
     command.env("RUSTC", "rustc").env("RUSTC_WRAPPER", "").env("RUSTC_WORKSPACE_WRAPPER", "");
     if std::env::var_os("RUSTUP_TOOLCHAIN").is_none()
         && let Some(rustup) = programs::on_path("rustup")
-        && let Ok(shown) = Command::new(rustup).args(["show", "active-toolchain"]).current_dir(std::env::temp_dir()).output()
+        && let Ok(shown) = Launch::new(Tool::Rustup, &rustup).args(["show", "active-toolchain"]).current_dir(std::env::temp_dir()).output()
         && let Some(name) = String::from_utf8_lossy(&shown.stdout).split_whitespace().next()
     {
         command.env("RUSTUP_TOOLCHAIN", name);
@@ -57,9 +57,37 @@ fn names_a_credential_program(project: &Path) -> bool {
     })
 }
 
+/// The lock file that Cargo writes for a crate that has none, which is not left in the project.
+struct LockFile(Option<PathBuf>);
+
+impl Drop for LockFile {
+    fn drop(&mut self) {
+        if let Some(lock) = &self.0
+            && lock.symlink_metadata().is_ok_and(|m| m.is_file())
+        {
+            let _ = std::fs::remove_file(lock);
+        }
+    }
+}
+
+/// Let Cargo write the lock file of a crate. safer-exec can only grant a file that is there, so it is
+/// made first. A link is not followed.
+fn writes_lock_file(command: &mut Launch, project: &Path) -> LockFile {
+    let lock = project.join("Cargo.lock");
+    if lock.is_symlink() {
+        return LockFile(None);
+    }
+    let made = std::fs::File::create_new(&lock).is_ok();
+    command.writes(&lock);
+    if made {
+        command.unfinished(&lock);
+    }
+    LockFile(made.then_some(lock))
+}
+
 /// What the compiler shows about unsafe code, and what the syntax alone shows.
-const COMPILED_MEMORY: &str = "rusi-memory-safety-compiled.json";
-const SYNTAX_MEMORY: &str = "rusi-memory-safety.json";
+pub const COMPILED_MEMORY: &str = "rusi-memory-safety-compiled.json";
+pub const SYNTAX_MEMORY: &str = "rusi-memory-safety.json";
 
 /// The findings of `rusi memory-safety` in `dir`, those from the compiler first.
 pub fn memory_findings(dir: &Path) -> Vec<crate::shared::facts::Fact> {
@@ -84,6 +112,26 @@ pub fn forget_memory_safety(dir: &Path) {
     }
 }
 
+/// The `target` folder of a crate, into which rusi lets the compiler write. One that was not there before
+/// is removed again.
+struct BuildFolder(Option<PathBuf>);
+
+impl BuildFolder {
+    fn of(project: &Path) -> BuildFolder {
+        let target = project.join("target");
+        // It has to be there to be opened to a program in a sandbox.
+        BuildFolder(std::fs::create_dir(&target).is_ok().then_some(target))
+    }
+}
+
+impl Drop for BuildFolder {
+    fn drop(&mut self) {
+        if let Some(target) = &self.0 {
+            let _ = std::fs::remove_dir_all(target);
+        }
+    }
+}
+
 /// Look at the unsafe code of a crate. With `build` the compiler does it, which runs the build scripts and
 /// macros of the project and of its dependencies.
 pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Result<(), String> {
@@ -91,10 +139,16 @@ pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Resu
     if out.symlink_metadata().is_ok() {
         std::fs::remove_file(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     }
-    let mut command = Command::new(find_rusi()?);
-    if !build {
+    let mut command = Launch::new(if build { Tool::RusiBuild } else { Tool::Rusi }, &find_rusi()?);
+    command.reads(source_dir).writes(out_dir);
+    command.unfinished(&out);
+    let _target = build.then(|| BuildFolder::of(source_dir));
+    if build {
+        command.writes(source_dir.join("target"));
+    } else {
         without_project_programs(&mut command, source_dir);
     }
+    let _lock = writes_lock_file(&mut command, source_dir);
     let result = command
         .args(["memory-safety", "--backend", if build { "compiler" } else { "stable" }, "--dir"])
         .arg(source_dir)
@@ -124,8 +178,11 @@ pub fn run_rusi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let cg_path = out_dir.join(RUSI_CALLGRAPH_FILENAME);
     let df_path = out_dir.join(RUSI_DATAFLOW_FILENAME);
 
-    let mut command = Command::new(&rusi_bin);
+    let mut command = Launch::new(Tool::Rusi, &rusi_bin);
+    command.reads(source_dir).writes(out_dir);
+    command.unfinished(&out_path).unfinished(&cg_path).unfinished(&df_path);
     without_project_programs(&mut command, source_dir);
+    let _lock = writes_lock_file(&mut command, source_dir);
     let status = command
         .args([
             "analyze",

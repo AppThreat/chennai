@@ -351,6 +351,10 @@ pub fn render(
                 threat_model: run.threat_model.as_ref(),
             });
             coverage.not_assessed.extend(run.scan_notes.iter().cloned());
+            // What the sandbox kept from an analyzer can be missing from the findings.
+            let refused = crate::shared::sandbox::refusals();
+            coverage.complete &= refused.is_empty();
+            coverage.not_assessed.extend(crate::shared::sandbox::sentences(&refused));
             coverage.not_assessed.extend(evidence.map(|e| e.gaps()).unwrap_or_default());
             if let Some(change) = &run.change {
                 coverage.not_assessed.push(format!(
@@ -545,6 +549,10 @@ fn v1_finding(f: &Finding) -> Value {
 // ---------------------------------------------------------------------------
 // Files
 // ---------------------------------------------------------------------------
+
+/// The names that a report and its exports get, apart from the drafts of advisories.
+pub const FILE_NAMES: [&str; 6] =
+    ["report.json", "report.md", "report.detailed.md", "report.sarif", "report.vdr.json", "report.html"];
 
 /// Render one format as file names and contents. Only the advisory form gives a number of files
 /// other than one. `source` is the directory of the project, for the code in the HTML form.

@@ -349,7 +349,7 @@ fn the_mouse_chooses_findings_and_steps() {
 /// An engine that answers after a while, as a busy one does.
 #[cfg(unix)]
 fn slow_engine() -> crate::engine::Engine {
-    let mut command = std::process::Command::new("sh");
+    let mut command = crate::shared::run::Launch::new(crate::shared::run::Tool::Engine, std::path::Path::new("sh"));
     command.arg("-c").arg(
         r#"while read -r line; do sleep 0.3; id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/'); printf '{"id":%s,"ok":true,"data":{"title":"Calls","columns":["Name"],"rows":[[{"v":"f"}]],"total":1,"flows":[]}}\n' "$id"; done"#,
     );

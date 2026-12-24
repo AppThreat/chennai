@@ -158,7 +158,7 @@ fn a_correct_fix_is_verified_and_applies() {
 
     let project = tempfile::tempdir().unwrap();
     std::fs::write(project.path().join("app.py"), APP).unwrap();
-    let applied = Command::new("git")
+    let applied = std::process::Command::new("git")
         .current_dir(project.path())
         .args(["-c", "core.autocrlf=false", "apply"])
         .arg(tried.out.path().join("1.patch"))
@@ -340,7 +340,7 @@ def show():
         std::fs::create_dir_all(reports).unwrap();
         let atom = reports.join("app.atom");
         crate::bom::generate_atom(root, &atom, "py")?;
-        let mut engine = Engine::spawn(&command).map_err(|e| e.to_string())?;
+        let mut engine = Engine::spawn(&command, Some(&atom), &[root]).map_err(|e| e.to_string())?;
         engine.request::<Value>("open", json!({"path": atom, "sourceRoot": root})).map_err(|e| e.to_string())?;
         Ok(with_engine(engine))
     };

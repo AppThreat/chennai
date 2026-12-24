@@ -67,6 +67,9 @@ struct Prepared {
     threat_model: Option<ThreatModel>,
     allow_build: bool,
     ctx: AgentCtx,
+    /// Held while the scan writes into the project.
+    #[allow(dead_code)]
+    recording: crate::session::Recording,
 }
 
 fn prepare(options: &Options) -> Result<Prepared, String> {
@@ -88,6 +91,7 @@ fn prepare(options: &Options) -> Result<Prepared, String> {
     if options.reports_dir.is_none() {
         seal::refuse_links(&reports_dir)?;
     }
+    let recording = crate::session::Recording::start(&source, &reports_dir);
     std::fs::create_dir_all(&reports_dir).map_err(|e| format!("{}: {e}", reports_dir.display()))?;
     let change = options.since.as_deref().map(|rev| Change::since(&source, rev)).transpose()?;
 
@@ -106,7 +110,7 @@ fn prepare(options: &Options) -> Result<Prepared, String> {
     };
     let root = source.to_string_lossy().into_owned();
     let ctx = AgentCtx::without_model(None, None, Some(root), reports_dir.clone(), run);
-    Ok(Prepared { path, source, reports_dir, unchanged, threat_model, allow_build: options.allow_build, ctx })
+    Ok(Prepared { path, source, reports_dir, unchanged, threat_model, allow_build: options.allow_build, ctx, recording })
 }
 
 /// Analyze each part of the project where there is no current analysis, and call `use_it` with it.
@@ -120,7 +124,7 @@ fn each_part(
     let Prepared { path, source, reports_dir, ctx, .. } = prepared;
     let mut use_opened = |opened: Opened, dir: &Path, record: RunRecord| {
         let (engine, backend) = match opened {
-            Opened::Atom(atom) => (Some(Arc::new(Mutex::new(atom))), None),
+            Opened::Atom(atom) => (Some(Arc::new(Mutex::new(*atom))), None),
             Opened::Report(report) => (None, Some(report)),
         };
         let part = AgentCtx::without_model(engine, backend, ctx.source_root.clone(), dir.to_path_buf(), record);
@@ -180,6 +184,8 @@ pub fn surface(options: &Options) -> Result<super::surface::Surface, String> {
     });
     let mut all = all.ok_or_else(|| format!("the code was not analyzed: {}", reasons(&failed)))?;
     all.not_assessed.extend(failed.iter().map(not_analyzed));
+    let refused = crate::shared::sandbox::refusals();
+    all.not_assessed.extend(crate::shared::sandbox::sentences(&refused));
     Ok(all)
 }
 
@@ -364,7 +370,7 @@ pub fn add_findings(ctx: &AgentCtx) -> Result<bool, String> {
 }
 
 enum Opened {
-    Atom(Engine),
+    Atom(Box<Engine>),
     Report(BackendCtx),
 }
 
@@ -376,7 +382,7 @@ fn open_file(path: &Path, source: &Path, reports_dir: &Path, engine: Option<&str
             crate::blint::runner::run_blint(path, reports_dir, false)?;
             analysis::load_or_run(&language, path, reports_dir).map(Opened::Report)
         }
-        None => open_atom(path, source, engine).map(Opened::Atom),
+        None => open_atom(path, source, engine).map(|atom| Opened::Atom(Box::new(atom))),
     }
 }
 
@@ -412,6 +418,13 @@ fn open_part(
         }
     };
     let code = code.map(|code| format!("{code} {}", part.title()));
+    // What was made while the sandbox refused something is not kept for the next scan, which would not
+    // say that it is incomplete.
+    let remember = || {
+        if crate::shared::sandbox::refusals().is_empty() {
+            files::remember(code.as_deref(), reports_dir, &results());
+        }
+    };
     if !files::is_current(code.as_deref(), reports_dir, &results()) {
         // What an earlier run left must not pass for the result of this one.
         let old = part.analyzer.map_or(own.clone(), |a| reports_dir.join(a.report));
@@ -430,11 +443,11 @@ fn open_part(
             }
             None => bom::generate_atom(source, &own, part.language).map(drop)?,
         }
-        files::remember(code.as_deref(), reports_dir, &results());
+        remember();
     }
     if part.analyzer.is_some_and(|a| a.name == "rusi") {
         notes.extend(unsafe_rust(part, &directory, prepared.allow_build));
-        files::remember(code.as_deref(), reports_dir, &results());
+        remember();
     }
     match part.analyzer {
         Some(analyzer) => {
@@ -445,7 +458,7 @@ fn open_part(
             });
             Ok((report, notes))
         }
-        None => Ok((Opened::Atom(open_atom(&own, source, engine)?), notes)),
+        None => Ok((Opened::Atom(Box::new(open_atom(&own, source, engine)?)), notes)),
     }
 }
 
@@ -492,7 +505,7 @@ fn results_of(analyzer: &str, dir: &Path) -> Vec<PathBuf> {
 fn open_atom(atom: &Path, source: &Path, engine: Option<&str>) -> Result<Engine, String> {
     let command = Engine::resolve_command(engine)
         .ok_or("the engine was not found; install chennai with its engine, or set CHENNAI_ENGINE")?;
-    let mut engine = Engine::spawn(&command).map_err(|e| e.to_string())?;
+    let mut engine = Engine::spawn(&command, Some(atom), &[source]).map_err(|e| e.to_string())?;
     let place = json!({"path": atom, "sourceRoot": source});
     engine.request::<Value>("open", place).map_err(|e| e.to_string())?;
     Ok(engine)
@@ -506,6 +519,14 @@ pub fn compare_files(ctx: &AgentCtx) -> bool {
     let (sentences, own) = files::missing(Path::new(root), Path::new(reports_dir), &analyzed, others);
     ctx.run.lock().unwrap().scan_notes.extend(sentences);
     !own
+}
+
+/// [`compare_files`], as sentences that are not kept in the run.
+pub fn missing_files(ctx: &AgentCtx) -> Vec<String> {
+    let (Some(root), Some(reports_dir)) = (&ctx.source_root, &ctx.reports_dir) else { return Vec::new() };
+    let Some(analyzed) = files_of(ctx) else { return Vec::new() };
+    let others = "this analysis holds nothing of that language, and `chennai scan` analyzes each language";
+    files::missing(Path::new(root), Path::new(reports_dir), &analyzed, others).0
 }
 
 /// The files that the open analysis is about, when that is known.

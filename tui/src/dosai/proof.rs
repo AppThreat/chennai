@@ -27,6 +27,7 @@ const GAP_MARKERS: &[&str] = &[
     "timed out",
     "Suppressed ",
     "Semantic binding failed",
+    "do not bind",
 ];
 
 /// The entry points dosai found: HTTP routes by verb and path, others by method.
@@ -130,6 +131,13 @@ mod tests {
             crypto: None,
             source_root: String::new(),
         }
+    }
+
+    #[test]
+    fn a_missing_reference_pack_is_a_gap() {
+        let said = "No reference pack for 'Microsoft.AspNetCore.App' was found; calls into it do not bind.";
+        let report = json!({ "Slices": [], "Diagnostics": [said, "No 8.x reference pack is installed; using 11.0.1."] });
+        assert_eq!(super::flows(&report).unwrap().gaps, [said]);
     }
 
     #[test]

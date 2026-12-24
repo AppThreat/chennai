@@ -170,7 +170,12 @@ pub fn load_or_run_after(
         return existing;
     }
     analyzer.run(source, reports_dir)?;
-    analyzer.open_in(reports_dir, source)
+    let opened = analyzer.open_in(reports_dir, source);
+    if !crate::shared::sandbox::refusals().is_empty() {
+        // The next run would take it for a whole one.
+        let _ = std::fs::remove_file(reports_dir.join(analyzer.report));
+    }
+    opened
 }
 
 /// Whether `path` was written before `written`.

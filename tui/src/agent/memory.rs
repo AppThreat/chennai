@@ -10,6 +10,7 @@
 use super::seal;
 use serde::{Deserialize, Serialize};
 use crate::shared::backend::backend_command;
+use crate::shared::run::{Launch, Tool};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -141,15 +142,15 @@ impl FactStore {
     /// Open (or create) the fact store at `<source_root>/.chen/facts-memory/`.
     ///
     /// Returns `None` when no source root is provided or when the directory
-    /// cannot be created. On first open the `.chen/.gitignore` is seeded so
-    /// `facts-memory/` is never committed.
+    /// cannot be created. Opening it completes `.chen/.gitignore`, so that
+    /// `facts-memory/` is not committed.
     pub fn open(source_root: Option<&str>) -> Option<Self> {
         let base_path = source_root?;
         let base = Path::new(base_path);
         let dir = base.join(".chen").join("facts-memory");
         std::fs::create_dir_all(&dir).ok()?;
 
-        Self::ensure_gitignore(base);
+        crate::session::layout::ignore(base);
 
         let commit = Self::read_git_head_short(base);
 
@@ -160,28 +161,10 @@ impl FactStore {
         Some(store)
     }
 
-    /// Ensure `.chen/.gitignore` ignores `facts-memory/` (and known siblings).
-    fn ensure_gitignore(base: &Path) {
-        let gitignore_path = base.join(".chen").join(".gitignore");
-        let existing = std::fs::read_to_string(&gitignore_path).unwrap_or_default();
-        let mut lines: Vec<&str> = existing.lines().collect();
-
-        let needed = ["facts-memory/", "chennai-debug-logs/", "chennai-reports/", "agent-state/"];
-        let mut changed = false;
-        for entry in &needed {
-            if !lines.contains(entry) {
-                lines.push(entry);
-                changed = true;
-            }
-        }
-        if changed {
-            let _ = std::fs::write(&gitignore_path, lines.join("\n") + "\n");
-        }
-    }
-
     /// Read the short git HEAD hash (first 8 chars). Returns `None` on error.
     fn read_git_head_short(base: &Path) -> Option<String> {
-        let output = std::process::Command::new("git")
+        let output = Launch::new(Tool::Git, Path::new("git"))
+            .reads(base)
             .args(["rev-parse", "--short=8", "HEAD"])
             .current_dir(base)
             .output()

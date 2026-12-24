@@ -1,6 +1,6 @@
 use crate::shared::programs;
+use crate::shared::run::{Errors, Launch, Tool};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub const DOSAI_DATAFLOWS_FILENAME: &str = "dosai-dataflows.json";
 pub const DOSAI_METHODS_FILENAME: &str = "dosai-methods.json";
@@ -62,7 +62,10 @@ pub fn run_dosai(source_dir: &Path, out_dir: &Path) -> Result<Vec<PathBuf>, Stri
     let mut outputs = Vec::new();
 
     // 1. Dataflows (required).
-    let status = Command::new(&dosai_bin)
+    let status = Launch::new(Tool::Dosai, &dosai_bin)
+        .reads(source_dir)
+        .writes(out_dir)
+        .unfinished(&df_path)
         .args([
             "dataflows",
             "--path",
@@ -89,21 +92,24 @@ pub fn run_dosai(source_dir: &Path, out_dir: &Path) -> Result<Vec<PathBuf>, Stri
     outputs.push(df_path);
 
     // 2. Methods (best-effort — failure is tolerated and logged).
-    run_optional(&dosai_bin, &["methods", "--path", &source_dir.to_string_lossy(), "--o", &methods_path.to_string_lossy()], &methods_path, "methods", &mut outputs);
+    run_optional(&dosai_bin, source_dir, &["methods", "--path", &source_dir.to_string_lossy(), "--o", &methods_path.to_string_lossy()], &methods_path, "methods", &mut outputs);
 
     // 3. Crypto (best-effort).
-    run_optional(&dosai_bin, &["crypto", "--path", &source_dir.to_string_lossy(), "--format", "dosai", "--o", &crypto_path.to_string_lossy()], &crypto_path, "crypto", &mut outputs);
+    run_optional(&dosai_bin, source_dir, &["crypto", "--path", &source_dir.to_string_lossy(), "--format", "dosai", "--o", &crypto_path.to_string_lossy()], &crypto_path, "crypto", &mut outputs);
 
     Ok(outputs)
 }
 
 /// Run a best-effort dosai subcommand: if it exits non-zero or writes no file, log a
 /// warning and continue. Successful outputs are appended to `outputs`.
-fn run_optional(bin: &Path, args: &[&str], out_path: &Path, label: &str, outputs: &mut Vec<PathBuf>) {
-    match Command::new(bin)
+fn run_optional(bin: &Path, source_dir: &Path, args: &[&str], out_path: &Path, label: &str, outputs: &mut Vec<PathBuf>) {
+    match Launch::new(Tool::Dosai, bin)
+        .reads(source_dir)
+        .writes(out_path.parent().unwrap_or(Path::new(".")))
+        .unfinished(out_path)
         .args(args)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(Errors::Null)
         .status()
     {
         Ok(status) if status.success() && out_path.is_file() => {

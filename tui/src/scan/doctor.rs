@@ -7,12 +7,13 @@ use super::parts::{self, Part};
 use crate::agent::markdown::{clip, visible};
 use crate::engine::Engine;
 use crate::shared::programs;
+use crate::shared::sandbox;
 use crate::{blint, bom, dosai, golem, kosi, rusi};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::shared::run::{Launch, Tool as Program};
 use std::sync::LazyLock;
 
 /// The name of an analyzer, what finds it, how it is asked for its version, and what it is for.
@@ -87,6 +88,7 @@ pub struct Report {
     path: PathBuf,
     languages: Vec<Language>,
     tools: Vec<Tool>,
+    sandbox: sandbox::Summary,
 }
 
 pub fn examine(path: &Path, engine: Option<&str>) -> Result<Report, String> {
@@ -95,6 +97,7 @@ pub fn examine(path: &Path, engine: Option<&str>) -> Result<Report, String> {
         return Err(format!("{} is not a directory", source.display()));
     }
     let reports_dir = source.join(".chen").join("chennai-reports");
+    sandbox::about(&source);
     let tools: Vec<Tool> = std::thread::scope(|scope| {
         let engine = scope.spawn(|| engine_state(engine));
         let others: Vec<_> = TOOLS.iter().map(|known| scope.spawn(|| tool(known))).collect();
@@ -116,12 +119,14 @@ pub fn examine(path: &Path, engine: Option<&str>) -> Result<Report, String> {
             problems: problems(&part, &tools, &|program| programs::on_path(program).is_some(), &manifest),
         });
     }
-    Ok(Report { path: source, languages, tools })
+    Ok(Report { path: source, languages, tools, sandbox: sandbox::summary() })
 }
 
 fn analyzer(part: &Part) -> &'static str {
     part.analyzer.map_or("atom", |a| a.name)
 }
+
+const SANDBOX_FIX: &str = "Give this machine what the full sandbox needs (see Sandbox below), or use `--sandbox auto`";
 
 /// What keeps a language from being analyzed.
 fn problems(part: &Part, tools: &[Tool], installed: &dyn Fn(&str) -> bool, manifest: &dyn Fn(&str) -> bool) -> Vec<Problem> {
@@ -133,7 +138,11 @@ fn problems(part: &Part, tools: &[Tool], installed: &dyn Fn(&str) -> bool, manif
         match &tool.state {
             State::Ready { .. } => {}
             State::Missing => found.push(Problem { what: format!("{} is not installed", tool.name), fix: tool.fix.clone() }),
-            State::Broken(why) => found.push(Problem { what: format!("{} does not start: {why}", tool.name), fix: tool.fix.clone() }),
+            State::Broken(why) => {
+                // Installing a program again does not help when the sandbox kept it from starting.
+                let fix = if why.starts_with("--sandbox require") { SANDBOX_FIX.into() } else { tool.fix.clone() };
+                found.push(Problem { what: format!("{} does not start: {why}", tool.name), fix });
+            }
         }
     }
     let language = if part.language == "ts" { "js" } else { part.language };
@@ -151,7 +160,7 @@ fn engine_state(given: Option<&str>) -> Tool {
     let path = Engine::resolve_command(given);
     let state = match &path {
         None => State::Missing,
-        Some(command) => match Engine::spawn(command) {
+        Some(command) => match Engine::spawn(command, None, &[]) {
             Ok(_) => State::Ready { version: None },
             Err(e) => State::Broken(short(&e.to_string())),
         },
@@ -177,8 +186,17 @@ fn tool((name, find, used_for): &Known) -> Tool {
 
 /// Start the tool and read its version, away from the project.
 fn version(name: &str, path: &Path) -> State {
-    let mut command = if name == "kosi" { kosi::runner::command(path) } else { Command::new(path) };
-    let output = command.arg("--version").current_dir(std::env::temp_dir()).stdin(std::process::Stdio::null()).output();
+    let tool = match name {
+        "atom" => Program::Atom,
+        "cdxgen" => Program::Cdxgen,
+        "golem" => Program::Golem,
+        "rusi" => Program::Rusi,
+        "dosai" => Program::Dosai,
+        "blint" => Program::Blint,
+        _ => Program::Kosi,
+    };
+    let mut command = if name == "kosi" { kosi::runner::command(path) } else { Launch::new(tool, path) };
+    let output = command.unchecked().arg("--version").current_dir(std::env::temp_dir()).stdin(std::process::Stdio::null()).output();
     match output {
         Err(e) => State::Broken(short(&e.to_string())),
         Ok(o) if o.status.success() => State::Ready { version: number(&String::from_utf8_lossy(&o.stdout)) },
@@ -188,6 +206,22 @@ fn version(name: &str, path: &Path) -> State {
             State::Broken(short(line.unwrap_or(&o.status.to_string())))
         }
     }
+}
+
+fn sandbox_text(summary: &sandbox::Summary) -> String {
+    let version = summary.version.as_ref().map_or("safer-exec not usable".to_string(), |v| format!("safer-exec {}", visible(v)));
+    let mut out = format!("\nSandbox\n  mode {}, {version}, level {}\n", summary.mode.name(), summary.level);
+    for note in &summary.notes {
+        out.push_str(&format!("  - {}\n", visible(note)));
+    }
+    let mut reasons: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (tool, why) in &summary.without {
+        reasons.entry(why).or_default().push(tool);
+    }
+    for (why, tools) in reasons {
+        out.push_str(&format!("  without a sandbox: {} ({})\n", tools.join(", "), visible(why)));
+    }
+    out
 }
 
 fn short(message: &str) -> String {
@@ -234,6 +268,7 @@ impl Report {
             };
             out.push_str(&format!("  {:<7} {state}\n", tool.name));
         }
+        out.push_str(&sandbox_text(&self.sandbox));
         out
     }
 
@@ -250,7 +285,13 @@ impl Report {
             };
             (t.name, json!({"state": state, "version": version, "reason": reason, "path": t.path, "used_for": t.used_for}))
         }).collect();
-        json!({"schema": "chennai.doctor.v1", "path": self.path, "ready": self.is_ready(), "languages": languages, "tools": tools})
+        let without: BTreeMap<&str, &str> = self.sandbox.without.iter().map(|(t, why)| (*t, why.as_str())).collect();
+        let sandbox = json!({
+            "mode": self.sandbox.mode.name(), "safer_exec": self.sandbox.version, "level": self.sandbox.level,
+            "notes": self.sandbox.notes, "without": without,
+        });
+        json!({"schema": "chennai.doctor.v1", "path": self.path, "ready": self.is_ready(), "languages": languages,
+               "tools": tools, "sandbox": sandbox})
     }
 }
 
@@ -288,6 +329,13 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_that_the_sandbox_kept_from_starting_is_not_to_be_installed_again() {
+        let refused = State::Broken("--sandbox require: atom was not started, because why".into());
+        let found = problems(&part("java"), &tools(refused), &|_| true, &|_| true);
+        assert!(!found.is_empty() && found.iter().all(|p| p.fix == SANDBOX_FIX));
+    }
+
+    #[test]
     fn versions_are_read_from_what_the_tools_print() {
         let cases = [
             ("atom 4.0.12\nchen 4.0.15\n", Some("4.0.12")),
@@ -302,7 +350,17 @@ mod tests {
 
     #[test]
     fn a_folder_without_code_is_not_ready() {
-        let report = Report { path: "/p".into(), languages: vec![], tools: vec![] };
+        let sandbox = sandbox::Summary {
+            mode: sandbox::Mode::Auto,
+            version: None,
+            level: "none",
+            notes: vec!["safer-exec was not found".into()],
+            without: vec![("atom", "why".into()), ("git", "why".into())],
+        };
+        let report = Report { path: "/p".into(), languages: vec![], tools: vec![], sandbox };
+        assert!(report.text().contains("mode auto, safer-exec not usable, level none"));
+        assert!(report.text().contains("without a sandbox: atom, git (why)"));
+        assert_eq!(report.json()["sandbox"]["without"]["atom"], "why");
         assert!(!report.is_ready() && report.text().contains("no source file"));
         assert_eq!(report.json()["ready"], false);
     }

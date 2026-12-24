@@ -1,6 +1,6 @@
 use crate::shared::programs;
+use crate::shared::run::{Launch, Tool};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub const GOLEM_REPORT_FILENAME: &str = "golem-report.json";
 pub const GOLEM_DATAFLOW_FILENAME: &str = "golem-dataflow.graphml";
@@ -45,12 +45,16 @@ pub fn run_golem(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let df_path = out_dir.join(GOLEM_DATAFLOW_FILENAME);
 
     // The first versions do not know the flag.
-    let help = Command::new(&golem_bin).args(["analyze", "--help"]).output();
+    let help = Launch::new(Tool::Golem, &golem_bin).args(["analyze", "--help"]).output();
     let knows_memory = help.is_ok_and(|o| {
         [o.stdout, o.stderr].iter().any(|text| String::from_utf8_lossy(text).contains("-memory-safety"))
     });
 
-    let status = Command::new(&golem_bin)
+    let status = Launch::new(Tool::Golem, &golem_bin)
+        .reads(source_dir)
+        .writes(out_dir)
+        .unfinished(&out_path)
+        .unfinished(&df_path)
         .args(["analyze"].into_iter().chain(knows_memory.then_some("--memory-safety")))
         .args([
             "--dir",

@@ -1,6 +1,7 @@
 use crate::shared::programs;
+use crate::shared::run::{Launch, Tool};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub const KOSI_REPORT_FILENAME: &str = "kosi-report.json";
 
@@ -14,9 +15,9 @@ pub fn find_kosi() -> Result<PathBuf, String> {
 }
 
 /// The command that starts kosi. A jar needs a Java runtime.
-pub fn command(kosi: &Path) -> Command {
+pub fn command(kosi: &Path) -> Launch {
     if kosi.extension().is_none_or(|e| e != "jar") {
-        return Command::new(kosi);
+        return Launch::new(Tool::Kosi, kosi);
     }
     let java = std::env::var_os("JAVA_HOME")
         .map(|home| {
@@ -24,7 +25,7 @@ pub fn command(kosi: &Path) -> Command {
         })
         .filter(|java| java.is_file())
         .unwrap_or_else(|| "java".into());
-    let mut command = Command::new(java);
+    let mut command = Launch::new(Tool::Kosi, &java);
     command.arg("-jar").arg(kosi);
     command
 }
@@ -41,6 +42,9 @@ pub fn run_kosi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let out_path = out_dir.join(KOSI_REPORT_FILENAME);
 
     let status = command(&kosi)
+        .reads(source_dir)
+        .writes(out_dir)
+        .unfinished(&out_path)
         .arg("analyze")
         .arg("--dir")
         .arg(source_dir)
@@ -71,12 +75,12 @@ mod tests {
 
     #[test]
     fn a_jar_is_started_with_java() {
-        let args = |c: &Command| c.get_args().map(|a| a.to_owned()).collect::<Vec<_>>();
+        let args = |c: &Launch| c.parts().0.get_args().map(|a| a.to_owned()).collect::<Vec<_>>();
         let native = command(Path::new("/opt/kosi"));
-        assert_eq!(native.get_program(), "/opt/kosi");
+        assert_eq!(native.parts().0.get_program(), "/opt/kosi");
         assert!(args(&native).is_empty());
         let jar = command(Path::new("/opt/kosi-portable.jar"));
-        let java = Path::new(jar.get_program()).file_stem().unwrap();
+        let java = Path::new(jar.parts().0.get_program()).file_stem().unwrap();
         assert_eq!(java, "java");
         assert_eq!(args(&jar), ["-jar", "/opt/kosi-portable.jar"]);
     }

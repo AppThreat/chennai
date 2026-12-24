@@ -15,6 +15,7 @@ use crate::agent::proof::{Analyzer, Proof, ProofKind, ProofState};
 use crate::bom;
 use crate::evidence::{self, Kind};
 use crate::shared::facts::{self, Fact};
+use crate::shared::run::{self, Launch, Tool};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::btree_map::Entry;
@@ -25,7 +26,7 @@ use std::sync::LazyLock;
 /// The most calls to read for the rules.
 const MAX_CALLS: usize = 20_000;
 /// The report of `atom memory-safety` in the reports directory.
-const MEMORY_REPORT: &str = "memory-safety.json";
+pub const MEMORY_REPORT: &str = "memory-safety.json";
 
 /// How many lines after a digest is made the data is looked for.
 const DIGEST_LINES: u32 = 3;
@@ -581,10 +582,12 @@ fn tls_settings(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
     let (Some(root), Some(engine)) = (&ctx.source_root, &ctx.engine) else {
         return Err("the source directory is not known".into());
     };
-    let work = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let work = run::temp_dir("atom").map_err(|e| e.to_string())?;
     let copy = work.path().join("copy.atom");
     engine.lock().unwrap().copy_atom(&copy)?;
-    let status = std::process::Command::new(bom::atom_gen::find_atom()?)
+    let status = Launch::new(Tool::Atom, &bom::atom_gen::find_atom()?)
+        .reads(root)
+        .writes(work.path())
         .args(["reachables", "--reuse-atom", "--include-crypto", "--language", language, "--output"])
         .arg(&copy)
         .arg("--slice-outfile")
@@ -648,10 +651,15 @@ fn memory_safety(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
     if out.exists() {
         std::fs::remove_file(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     }
-    let work = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let work = run::temp_dir("atom").map_err(|e| e.to_string())?;
     let copy = work.path().join("copy.atom");
     engine.lock().unwrap().copy_atom(&copy)?;
-    let status = std::process::Command::new(bom::atom_gen::find_atom()?)
+    let status = Launch::new(Tool::Atom, &bom::atom_gen::find_atom()?)
+        .reads(root)
+        .writes(work.path())
+        // atom writes a file beside the report and renames it.
+        .writes(reports_dir)
+        .unfinished(&out)
         .args(["memory-safety", "--reuse-atom", "--language", "c", "--output"])
         .arg(&copy)
         .arg("--slice-outfile")

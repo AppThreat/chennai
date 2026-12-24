@@ -2,9 +2,11 @@ pub mod backend;
 pub mod facts;
 pub mod flow_proof;
 pub mod programs;
+pub mod run;
+pub mod sandbox;
 pub mod slice_fmt;
 
-use std::process::Stdio;
+use run::Errors;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Whether the interface has the screen, or is about to.
@@ -21,8 +23,8 @@ pub fn screen_in_use() -> bool {
 
 /// Where an analyzer writes its messages: to standard error, or nowhere while the interface is
 /// drawn, because they would be written across it.
-pub fn messages() -> Stdio {
-    if screen_in_use() { Stdio::null() } else { std::io::stderr().into() }
+pub fn messages() -> Errors {
+    if screen_in_use() { Errors::Null } else { Errors::Inherit }
 }
 
 pub use slice_fmt::{

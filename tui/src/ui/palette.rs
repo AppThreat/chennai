@@ -167,6 +167,7 @@ fn entries(app: &App) -> Vec<Entry> {
         entries.push(Entry::new("Bill of materials", what, Does::Run("bom".into())));
     }
     entries.push(Entry::new("Project memory", "Facts that were noted about the project", Does::Run(":memory list".into())));
+    entries.push(Entry::new("Session files", "Facts that were noted about the project", Does::Run(":session".into())));
     entries.push(Entry::new("Clear the session", "Remove the answers and the commands so far", Does::Run("/clear".into())));
     if app.agent_enabled {
         for question in &app.starter_questions {

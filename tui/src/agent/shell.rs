@@ -8,7 +8,8 @@ use crate::shared::programs::RealPath;
 use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use crate::shared::run::{Errors, Launch, Running, Tool};
 use std::time::Duration;
 
 const MAX_OUTPUT_BYTES: usize = 32 * 1024; // 32 KiB per tool call
@@ -66,8 +67,8 @@ pub(crate) fn confine_path(root: &Path, path_str: &str) -> Result<PathBuf, Strin
 }
 
 /// Read output from a child process, truncated to [`MAX_OUTPUT_BYTES`].
-fn read_output(child: &mut std::process::Child) -> Result<String, String> {
-    let mut stdout = child.stdout.take().ok_or("no stdout")?;
+fn read_output(child: &mut Running) -> Result<String, String> {
+    let mut stdout = child.take_stdout().ok_or("no stdout")?;
     let mut buf = Vec::new();
     stdout.read_to_end(&mut buf).map_err(|e| format!("read error: {e}"))?;
     let _ = child.wait();
@@ -88,7 +89,8 @@ pub fn ripgrep(source_root: &Path, args: &serde_json::Value) -> Result<String, S
     let pattern = args.get("pattern").and_then(Value::as_str).ok_or("ripgrep requires 'pattern'")?;
     let max_count = args.get("max_count").and_then(Value::as_u64).unwrap_or(50).min(500) as usize;
 
-    let mut cmd = Command::new("rg");
+    let mut cmd = Launch::new(Tool::Ripgrep, Path::new("rg"));
+    cmd.reads(source_root);
     cmd.arg("--json")
         .arg("--max-count").arg(max_count.to_string())
         .arg("--context").arg("2")
@@ -107,15 +109,14 @@ pub fn ripgrep(source_root: &Path, args: &serde_json::Value) -> Result<String, S
         cmd.arg(confined);
     }
 
-    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.stdout(Stdio::piped()).stderr(Errors::Null);
     let mut child = cmd.spawn().map_err(|e| format!("failed to spawn rg: {e}"))?;
 
     // Timeout via a simple polling loop.
     let start = std::time::Instant::now();
     loop {
         if start.elapsed() > TOOL_TIMEOUT {
-            let _ = child.kill();
-            let _ = child.wait();
+            child.kill();
             return Err("ripgrep timed out after 30s".into());
         }
         if let Ok(Some(_)) = child.try_wait() {
@@ -190,8 +191,9 @@ pub fn read_file(source_root: &Path, args: &serde_json::Value) -> Result<String,
 
 /// A git command that runs nothing the repository's own configuration names. The filters of the user
 /// stay, because without those of git-lfs its files would all look changed.
-fn git(source_root: &Path) -> Result<Command, String> {
-    let listed = Command::new("git")
+fn git(source_root: &Path) -> Result<Launch, String> {
+    let listed = Launch::new(Tool::Git, Path::new("git"))
+        .reads(source_root)
         .current_dir(source_root)
         .args(["config", "--show-scope", "--name-only", "-z", "--get-regexp", "^filter[.]"])
         .stdin(Stdio::null())
@@ -214,8 +216,10 @@ fn git(source_root: &Path) -> Result<Command, String> {
             }
         }
     }
-    let mut command = Command::new("git");
-    command.current_dir(source_root).env("GIT_NO_LAZY_FETCH", "1");
+    let mut command = Launch::new(Tool::Git, Path::new("git"));
+    command.reads(source_root).current_dir(source_root).env("GIT_NO_LAZY_FETCH", "1");
+    // Without this `status` writes the index, and leaves its lock when it is ended.
+    command.env("GIT_OPTIONAL_LOCKS", "0");
     // Through the environment, a name may hold any character.
     command.env("GIT_CONFIG_COUNT", off.len().to_string());
     for (index, (key, value)) in off.iter().enumerate() {
@@ -240,15 +244,14 @@ fn run_git(source_root: &Path, args: &[&str]) -> Result<String, String> {
         .args(args.first().filter(|c| ["diff", "log", "show"].contains(*c)).map(|_| "--no-textconv"))
         .args(args.iter().skip(1))
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Errors::Piped);
 
     let mut child = cmd.spawn().map_err(|e| format!("failed to spawn git: {e}"))?;
 
     let start = std::time::Instant::now();
     loop {
         if start.elapsed() > TOOL_TIMEOUT {
-            let _ = child.kill();
-            let _ = child.wait();
+            child.kill();
             return Err("git command timed out after 30s".into());
         }
         if let Ok(Some(_)) = child.try_wait() {

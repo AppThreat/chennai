@@ -8,9 +8,10 @@
 
 pub mod doctor;
 mod facts;
+pub use facts::MEMORY_REPORT;
 mod files;
 pub mod own;
-mod parts;
+pub(crate) mod parts;
 pub mod rules;
 pub mod run;
 pub mod source;
@@ -24,6 +25,7 @@ use crate::agent::AgentCtx;
 use crate::agent::change::Change;
 use crate::agent::finding::{Confidence, Finding, Location, Severity};
 use crate::agent::fingerprint::relative_file;
+use crate::agent::markdown::visible;
 use crate::agent::proof::{Analyzer, Claim, FlowPath, bind};
 use crate::agent::scope::is_dependency;
 use crate::agent::submit::flow_steps;
@@ -35,6 +37,7 @@ pub use rules::{Input, input};
 use serde_json::{Value, json};
 use source::Sources;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 /// The most paths to ask an atom for, per kind of call.
 const MAX_PATHS: usize = 1000;
@@ -44,6 +47,13 @@ const MAX_PLACES: usize = 10;
 const SOURCE_TAGS: &str = "framework-input|framework-route|cli-source";
 /// The calls to look at in a library, where any caller may pass untrusted input.
 const LIBRARY_TAGS: &[&str] = &["shell-exec", "sql", "code-execution"];
+
+/// The language that most of the source files of the project are in, of those that atom analyzes.
+pub fn main_language(source: &Path) -> Option<&'static str> {
+    let reports = source.join(".chen").join("chennai-reports");
+    let found = files::languages(source, &reports);
+    found.into_iter().map(|(_, id)| id).find(|id| crate::analysis::Analyzer::for_language(id).is_none())
+}
 
 /// A path of an analyzer, with what the rules look at.
 struct Candidate {
@@ -104,15 +114,38 @@ fn listed(ctx: &AgentCtx, set: &RuleSet) -> Result<Listed, String> {
                 .zip(flows.ends)
                 .map(|(path, ends)| Candidate { input: input(&ends.source), path, ends, builds_text: false })
                 .collect();
-            // rusi notes each macro it does not expand and each file no crate uses, which is normal.
-            let is_normal = |g: &String| {
-                g.contains("bodies were not analyzed") || g.contains("not reachable from any crate root")
-            };
-            let complete = flows.gaps.iter().all(is_normal);
+            let complete = flows.gaps.iter().all(|g| is_normal(g));
             Ok(Listed { analyzer: backend.analyzer(), candidates, gaps: flows.gaps, notes: Vec::new(), complete })
         }
         (None, None) => Err("there is no analysis of the code".into()),
     }
+}
+
+/// rusi notes each macro it does not expand and each file no crate uses, which is normal.
+fn is_normal(gap: &str) -> bool {
+    gap.contains("bodies were not analyzed") || gap.contains("not reachable from any crate root")
+}
+
+/// The most gaps of an analyzer that are named to someone who opens its analysis.
+const MAX_GAPS: usize = 5;
+
+/// Sentences on what the open analysis does not hold, for someone who opens it without a scan. A tool
+/// that could not read all it needed often ends well, and an empty result then looks like a good one.
+pub fn shortfalls(ctx: &AgentCtx) -> Vec<String> {
+    if ctx.engine.is_some() {
+        return run::missing_files(ctx);
+    }
+    let Some(backend) = &ctx.backend else { return Vec::new() };
+    let gaps = backend.flows().map(|f| f.gaps).unwrap_or_default();
+    let mut gaps: Vec<String> = gaps.into_iter().filter(|g| !is_normal(g)).collect();
+    let more = gaps.len().saturating_sub(MAX_GAPS);
+    gaps.truncate(MAX_GAPS);
+    let name = backend.backend_name();
+    let mut said: Vec<String> = gaps.iter().map(|g| format!("Incomplete, {name}: {}", visible(g))).collect();
+    if more > 0 {
+        said.push(format!("Incomplete, {name}: and {more} more."));
+    }
+    said
 }
 
 /// Apply the rules to the project that is open in `ctx`.

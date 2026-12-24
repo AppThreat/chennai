@@ -9,7 +9,8 @@ use crate::agent::shell::git_text;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use crate::shared::run::{Launch, Tool};
 
 const MAX_COPIED_FILES: usize = 100_000;
 const MAX_COPIED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -231,7 +232,8 @@ impl Diff {
 }
 
 fn no_index(work: &Path, old: &str, new: &str, context: &str) -> Result<String, String> {
-    let output = Command::new("git")
+    let output = Launch::new(Tool::Git, Path::new("git"))
+        .reads(work)
         .current_dir(work)
         .args(["-c", "core.quotePath=false", "-c", "core.autocrlf=false", "diff", "--no-index", "--no-color"])
         .args(["--no-ext-diff", "--no-textconv", "--text", "--src-prefix=a/", "--dst-prefix=b/"])
@@ -294,7 +296,7 @@ mod tests {
         assert!(diff.moved["src/a.py"].wrote(1) && !diff.moved["src/a.py"].wrote(3));
 
         std::fs::write(work.path().join("p.patch"), &diff.text).unwrap();
-        let applied = Command::new("git")
+        let applied = std::process::Command::new("git")
             .current_dir(work.path().join("base"))
             .args(["-c", "core.autocrlf=false", "apply", "../p.patch"])
             .output()

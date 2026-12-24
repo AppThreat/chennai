@@ -17,6 +17,7 @@ mod model;
 mod repl;
 mod rusi;
 mod scan;
+mod session;
 mod shared;
 mod ui;
 mod views;
@@ -43,7 +44,7 @@ use crossterm::{
 };
 use ratatui::backend::CrosstermBackend;
 use serde_json::json;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -59,6 +60,11 @@ struct Args {
     path: Option<PathBuf>,
     #[arg(long)]
     engine: Option<String>,
+    /// Run the analyzers and other programs in a sandbox made with safer-exec: off (the default),
+    /// auto (where it can be had) or require (else nothing runs). Also `sandbox` in
+    /// ~/.config/chennai/config.toml and CHENNAI_SANDBOX.
+    #[arg(long, global = true, value_enum)]
+    sandbox: Option<shared::sandbox::Mode>,
     #[arg(long, default_value = "dark")]
     theme: String,
     #[arg(long)]
@@ -514,6 +520,15 @@ enum CliCommand {
         #[arg(long)]
         engine: Option<String>,
     },
+    /// Show and remove what chennai has written for a project.
+    ///
+    /// Atoms, caches, reports, audit state and decisions lie in the `.chen` folder of the project.
+    /// Files of the project itself, `.chennai/` and `.chen/agents/` are never removed, and a file
+    /// that chennai does not know is kept and named.
+    Session {
+        #[command(subcommand)]
+        action: SessionCommand,
+    },
     /// Say what a scan of a project needs and which of it is missing here.
     ///
     /// Looks at the languages of the project, the analyzers, the programs that they start and the build
@@ -566,6 +581,63 @@ enum CliCommand {
         #[arg(long, value_enum)]
         fail_on: Option<FailOn>,
     },
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum SessionCommand {
+    /// What the project holds, by folder, with size, age and owner.
+    List {
+        /// The project (default: the current directory).
+        path: Option<PathBuf>,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Every file that chennai keeps for the project, with its class.
+    Show {
+        /// The project (default: the current directory).
+        path: Option<PathBuf>,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove atoms, slices, caches, tool logs and leftovers of ended runs.
+    Clear {
+        #[command(flatten)]
+        options: RemovalOptions,
+        /// Remove the caches that all projects share and the leftovers of all runs instead.
+        #[arg(long, conflicts_with = "path")]
+        all_projects: bool,
+    },
+    /// Pack reports, audit state, decisions and notes into one file outside the project, then
+    /// remove them and what `clear` removes. Decisions and notes stay.
+    Archive {
+        #[command(flatten)]
+        options: RemovalOptions,
+    },
+    /// Remove everything that chennai made for the project, except decisions and notes.
+    Delete {
+        #[command(flatten)]
+        options: RemovalOptions,
+        /// Remove decisions about findings and remembered facts as well.
+        #[arg(long)]
+        with_decisions: bool,
+    },
+}
+
+#[derive(clap::Args, Debug)]
+struct RemovalOptions {
+    /// The project (default: the current directory).
+    path: Option<PathBuf>,
+    /// Say what would be removed and kept, and change nothing.
+    #[arg(long)]
+    dry_run: bool,
+    /// Do not ask. `delete` needs this without a terminal.
+    #[arg(long)]
+    yes: bool,
+    /// Print the result as JSON.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(clap::Subcommand, Debug)]
@@ -665,9 +737,14 @@ fn fetch_atom_tags(eng: &mut Engine) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("  "))
 }
 
+/// Set up what every command needs: programs that are ended with chennai, however it ends.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     shared::programs::keep_out_of_the_current_folder();
+    let _at_end = shared::run::AtEnd;
     let args = Args::parse();
+    shared::run::handle_signals(restore_terminal);
+    shared::sandbox::configure(args.sandbox).unwrap_or_else(|e| exit_unreadable(&e));
+    let _waiting = shared::sandbox::PrintWaiting;
 
     // Check for subcommands before anything else.
     if let Some(cmd) = &args.command {
@@ -703,6 +780,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // canonicalization fails (e.g. the path does not exist yet).
     let path_buf = path_buf.real_path().unwrap_or(path_buf);
     let path = &path_buf;
+    begin_analysis(args.source.as_deref().map_or(path.as_path(), Path::new));
 
     let mut config = Config::load_with_base_url(args.provider.as_deref(), args.model.as_deref(), args.api_key.as_deref(), args.base_url.as_deref(), args.no_thinking, args.effort.as_deref(), args.orchestrate, args.max_subagents, args.turn_budget, args.token_budget);
     config.debug = args.debug;
@@ -715,6 +793,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     configure_reports(path, args.min_severity, &args.export);
 
     let source_dir = source_root.as_ref().map(PathBuf::from).unwrap_or_else(|| path.to_path_buf());
+    let written_to = args.reports_dir.clone().unwrap_or_else(|| default_reports_dir(&source_dir));
+    let _recording = session::Recording::start(&source_dir, &written_to);
     if let Some(language) = analysis::language_without_atom(path, &source_dir) {
         // Without an atom the document names the source directory.
         configure_reports(&source_dir, args.min_severity, &args.export);
@@ -734,7 +814,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
 
         debug_eprintln!(config.debug, "Spawning engine: {}", command.display());
-        let mut eng = Engine::spawn(&command)?;
+        let reads: Vec<&Path> = source_root.as_deref().map(Path::new).into_iter().collect();
+        let mut eng = Engine::spawn(&command, Some(&existing_atom), &reads)?;
 
         let open_args = match &source_root {
             Some(src) => json!({ "path": atom_str, "sourceRoot": src }),
@@ -992,7 +1073,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         let language = bom::atom_gen::detect_language(&source_dir).map(|s| s.to_string());
-        let language_for_atom = language.as_deref().unwrap_or("all").to_string();
+        let language_for_atom = bom::atom_gen::language_for(&source_dir).to_string();
         let reports_dir = args.reports_dir.unwrap_or_else(|| {
             PathBuf::from(&source_dir).join(".chen").join("chennai-reports")
         });
@@ -1054,8 +1135,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     std::thread::sleep(std::time::Duration::from_millis(500));
                 }
+                let fresh = apath.symlink_metadata().is_err();
                 match bom::generate_atom(&sdir, &apath, &lang) {
                     Ok(_) => {
+                        if fresh {
+                            note_atom(&sdir, &apath);
+                        }
                         let mut tasks = progress.lock().unwrap();
                         if let Some(t) = tasks.iter_mut().find(|t| t.name == "atom") {
                             t.status = BgStatus::Done;
@@ -1548,6 +1633,24 @@ fn scan_dir_for_blint(dir: &Path, debug: bool) -> Option<BlintCtx> {
     None
 }
 
+/// A command that analyzes begins: name its project, and remove what runs that are over left.
+fn begin_analysis(path: &Path) {
+    shared::run::about(path);
+    shared::run::sweep();
+    shared::sandbox::ready().unwrap_or_else(|e| exit_unreadable(&e));
+}
+
+/// Give the terminal back, when the interface has it.
+fn restore_terminal() {
+    if !crossterm::terminal::is_raw_mode_enabled().unwrap_or(false) {
+        return;
+    }
+    // Let a frame that is being drawn finish.
+    thread::sleep(std::time::Duration::from_millis(60));
+    let _ = disable_raw_mode();
+    let _ = execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::Show);
+}
+
 /// Build a minimal system prompt for agent-only mode (no structured analysis data).
 fn build_agent_only_prompt(
     language: &str,
@@ -1623,7 +1726,7 @@ fn run_headless_agent(
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !config.enabled {
         eprintln!("AI agent is not enabled. Set ANTHROPIC_API_KEY or OPENAI_API_KEY to enable.");
-        std::process::exit(1);
+        shared::run::exit(1);
     }
     let provider = agent::create_provider(&config).map_err(|e| format!("provider: {e}"))?;
     let memory_index = crate::agent::memory::FactStore::open(source_root.as_deref())
@@ -1658,32 +1761,10 @@ fn run_headless_agent(
         token_budget: config.token_budget,
     };
     debug_eprintln!(config.debug, "Asking: {question}");
-    stop_on_signal(&ctx.cancel);
+    shared::run::stop_softly(&ctx.cancel);
     let result = agent::run_headless(&ctx, &question, Some(&reports_dir), json.is_some())?;
 
     print_headless_result(&ctx, &config, json, path, &result)
-}
-
-/// End a headless run in order on Ctrl-C or a termination signal: the model is stopped and the
-/// reports are written for what was done. A second signal ends the process at once.
-fn stop_on_signal(cancel: &Arc<AtomicBool>) {
-    let cancel = cancel.clone();
-    let mut first: Option<std::time::Instant> = None;
-    let handler = move || {
-        if let Some(first) = first {
-            // `timeout` signals the process and then its group, which is one request to stop.
-            if first.elapsed() > std::time::Duration::from_secs(1) {
-                std::process::exit(130);
-            }
-            return;
-        }
-        first = Some(std::time::Instant::now());
-        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-        eprintln!("\nStopping. The reports are written for what was done so far; signal again to end at once.");
-    };
-    if let Err(e) = ctrlc::set_handler(handler) {
-        eprintln!("Cannot handle Ctrl-C: {e}");
-    }
 }
 
 /// Print a headless run's answer, or with `--json` the document about it.
@@ -1725,7 +1806,7 @@ fn run_headless_agent_non_atom(
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !config.enabled {
         eprintln!("AI agent is not enabled. Set ANTHROPIC_API_KEY or OPENAI_API_KEY to enable.");
-        std::process::exit(1);
+        shared::run::exit(1);
     }
     let provider = agent::create_provider(config).map_err(|e| format!("provider: {e}"))?;
     let debug_logger = if config.debug { DebugLogger::new(Some(&source_root)) } else { None };
@@ -1753,7 +1834,7 @@ fn run_headless_agent_non_atom(
         token_budget: config.token_budget,
     };
     debug_eprintln!(config.debug, "Asking: {question}");
-    stop_on_signal(&ctx.cancel);
+    shared::run::stop_softly(&ctx.cancel);
     let result = agent::run_headless(&ctx, &question, Some(&reports_dir), json.is_some())?;
     print_headless_result(&ctx, config, json, path, &result)
 }
@@ -1778,6 +1859,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
         app.agent_cancel = Some(ctx.cancel.clone());
     }
     loop {
+        shared::run::hold_if_stopping();
         terminal.draw(|frame| ui::render(frame, app, theme))?;
 
         if app.should_quit { return Ok(()); }
@@ -2033,7 +2115,8 @@ fn try_complete_startup(app: &mut App, source_root: &Option<String>, reports_dir
             Some(c) => c,
             None => { app.status = "engine binary not found".into(); app.init_phase = InitPhase::Ready; return; }
         };
-        match Engine::spawn(&command) {
+        let reads: Vec<&Path> = source_root.as_deref().map(Path::new).into_iter().chain([reports_dir]).collect();
+        match Engine::spawn(&command, Some(Path::new(&atom_path)), &reads) {
             Ok(mut eng) => {
                 let open_args = match source_root {
                     Some(src) => json!({ "path": atom_path, "sourceRoot": src }),
@@ -2107,17 +2190,13 @@ fn try_complete_non_atom_startup(app: &mut App, source_root: &Option<String>, re
     app.init_phase = InitPhase::Ready;
 }
 
-/// Resolve an atom file from the user-supplied path.  If the path is a directory that does not
-/// contain any `.atom` file, interactively offer to generate one (SBOM + atom CLI).
-///
-/// The function blocks on stderr/stdin **before** the TUI starts, so it can render a plain-text
-/// prompt.  In headless mode (`headless = true`, i.e. `--ask` was passed) it fails immediately
-/// instead.
-fn resolve_or_generate_atom(
-    path: &Path,
-    source_root: &Option<String>,
-    headless: bool,
-) -> Result<PathBuf, Box<dyn std::error::Error>> {
+/// Note an atom that chennai made in the project folder, so that `session` can remove it.
+fn note_atom(project: &Path, atom: &Path) {
+    session::made(project, &[atom.to_path_buf(), bom::atom_gen::left_out_path(atom)]);
+}
+
+/// The atom at `path`: the file itself, or one in the folder or in a folder right below it.
+fn find_atom_file(path: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
     // Fast path: the path is already an atom file.
     if path.is_file() {
         return Ok(path.to_path_buf());
@@ -2169,110 +2248,11 @@ fn resolve_or_generate_atom(
         }
     }
 
-    // No atom found.  If this is a headless run we cannot prompt — bail out.
-    if headless {
-        return Err(format!(
-            "no .atom file in {} — generate one first with: atom --with-data-deps <source_dir>",
-            path.display()
-        )
-        .into());
-    }
-
-    let source_dir = source_root
-        .as_ref()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| path.to_path_buf());
-
-    // ----- tools availability -----------------------------------------------
-    let has_atom = bom::find_atom().is_ok();
-    let has_cdxgen = bom::find_cdxgen().is_ok();
-    let has_npm = bom::find_npm().is_some();
-
-    // ----- auto-install prompt (both tools missing, but npm is available) ----
-    if !has_atom && !has_cdxgen && has_npm {
-        let msg = format!(
-            "No .atom file found in {d}\n\
-             Required tools (cdxgen, atom) are not installed.\n\
-             Install them automatically via npm?",
-            d = path.display()
-        );
-        if !bom::prompt_yes_no(&msg) {
-            eprintln!("Tip: install manually: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.12 @appthreat/atom-parsetools");
-            return Err("atom generation cancelled by user".into());
-        }
-        eprint!("Installing cdxgen, atom, and atom-parsetools... ");
-        let _ = std::io::stderr().flush();
-        bom::auto_install_npm()?;
-        eprintln!("done.");
-    } else if !has_atom || !has_cdxgen {
-        let missing = if !has_atom && !has_cdxgen {
-            "cdxgen and atom CLI"
-        } else if !has_atom {
-            "atom CLI"
-        } else {
-            "cdxgen"
-        };
-        eprintln!(
-            "Tip: {missing} not found. Install with: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.12 @appthreat/atom-parsetools"
-        );
-        return Err(format!(
-            "no .atom file in {} and {missing} is required for generation",
-            path.display()
-        )
-        .into());
-    }
-
-    // ----- generation prompt ------------------------------------------------
-    let msg = format!(
-        "No .atom file found in {d}\n\
-         Generate one for analysis?  This will:\n\
-          └ 1. Run cdxgen to produce a CycloneDX SBOM\n\
-          └ 2. Run atom --with-data-deps to build the atom file\n\
-         \nSource: {src}",
-        d = path.display(),
-        src = source_dir.display()
-    );
-    if !bom::prompt_yes_no(&msg) {
-        eprintln!("Tip: generate manually: atom --with-data-deps <source_dir>");
-        return Err("atom generation cancelled by user".into());
-    }
-
-    // ----- step 1: SBOM -----------------------------------------------------
-    // Use atom_gen's language detection since atom supports a smaller set of
-    // languages than cdxgen. cdxgen auto-detects internally regardless of the
-    // --type flag, so passing a slightly broader tag for the filename is fine.
-    let language = bom::atom_gen::detect_language(&source_dir).map(|s| s.to_string());
-    let language_for_atom = language.as_deref().unwrap_or("all");
-    let mut bom_generated = false;
-    for lifecycle in bom::LIFECYCLES {
-        eprint!("Generating SBOM ({lifecycle})... ");
-        let _ = std::io::stderr().flush();
-        match bom::generate_bom(&source_dir, &source_dir, lifecycle, language.as_deref()) {
-            Ok(_path) => {
-                eprintln!("done.");
-                bom_generated = true;
-                break;
-            }
-            Err(e) => {
-                eprintln!("failed ({e})");
-            }
-        }
-    }
-    if !bom_generated {
-        eprintln!("Warning: SBOM generation failed — proceeding with atom generation anyway.");
-    }
-
-    // ----- step 2: atom -----------------------------------------------------
-    let atom_path = bom::atom_output_path(&source_dir);
-    eprintln!("Building atom with data-dependencies...");
-    let generated_atom = bom::generate_atom(&source_dir, &atom_path, language_for_atom)?;
-    eprintln!("Atom generated: {}", generated_atom.display());
-
-    // Verify the file is valid by reading a few bytes.
-    let _metadata = std::fs::metadata(&generated_atom)
-        .map_err(|e| format!("generated atom is not readable: {e}"))?;
-
-    Ok(generated_atom)
+    Err(format!(
+        "no .atom file in {} — generate one first with: atom --with-data-deps <source_dir>",
+        path.display()
+    )
+    .into())
 }
 
 /// What an audit runs against: an atom in the engine, or the report of another analyzer.
@@ -2386,7 +2366,7 @@ fn open_atom(
     debug: bool,
     written: Option<std::time::SystemTime>,
 ) -> Result<AuditTarget, Box<dyn std::error::Error>> {
-    let found = resolve_or_generate_atom(path, &source.map(|s| s.to_string()), true);
+    let found = find_atom_file(path);
     let mut source = source;
     let root: PathBuf;
     let atom_path = match found {
@@ -2396,14 +2376,14 @@ fn open_atom(
         found => {
             root = source.map_or_else(|| project_root(path).to_path_buf(), PathBuf::from);
             let reports = reports_dir.map_or_else(|| default_reports_dir(path), Path::to_path_buf);
-            let own = reports.join(bom::atom_gen::ATOM_FILENAME);
+            let mut own = reports.join(bom::atom_gen::ATOM_FILENAME);
             if analysis::is_older(&own, written) || !own.is_file() {
                 if let Ok(atom) = found {
                     eprintln!("[audit] {} is older than the change.", atom.display());
                 }
                 eprintln!("[audit] Making an atom of the changed code...");
-                let language = bom::atom_gen::detect_language(&root).unwrap_or("all");
-                bom::generate_atom(&root, &own, language)?;
+                let language = bom::atom_gen::language_for(&root);
+                own = bom::atom_gen::unless_refused(bom::generate_atom(&root, &own, language)?)?;
             }
             source = root.to_str();
             own
@@ -2415,7 +2395,8 @@ fn open_atom(
         "engine binary not found; build it with `sbt stage` in engine/, or set CHENNAI_ENGINE",
     )?;
     debug_eprintln!(debug, "Spawning engine: {}", command.display());
-    let mut eng = Engine::spawn(&command)?;
+    let reads: Vec<&Path> = source.map(Path::new).into_iter().chain(reports_dir).collect();
+    let mut eng = Engine::spawn(&command, Some(&atom_path), &reads)?;
 
     let open_args = match source {
         Some(src) => json!({ "path": atom_str, "sourceRoot": src }),
@@ -2508,6 +2489,9 @@ fn run_audit_subcommand(
     }
     // An analysis from before the change describes other code.
     let written = change.as_ref().and_then(|c| c.written);
+    let recorded = source.map_or_else(|| path.to_path_buf(), PathBuf::from);
+    let written_to = reports_dir.map_or_else(|| default_reports_dir(&recorded), Path::to_path_buf);
+    let _recording = session::Recording::start(&recorded, &written_to);
     let AuditTarget { engine, backend, source_root, system_prompt, reports_dir } =
         if path.extension().is_some_and(|e| e == "json") && evidence::is_bom(path) {
             open_saved_bom(path, source, reports_dir)?
@@ -2583,7 +2567,7 @@ fn run_audit_subcommand(
     // `--turn-budget` on the audit subcommand is a per-stage override, applied to
     // every role in the pipeline (falling back to per-role defaults when unset).
     let stage_turn_budget = turn_budget.map(|t| t.min(u64::from(agent::HARD_TURN_CEILING)) as u32);
-    stop_on_signal(&ctx.cancel);
+    shared::run::stop_softly(&ctx.cancel);
     let outcome = agent::audit::run_audit_with(
         &ctx, objective, pipeline.map(|v| v.as_ref()), Some(&reports_dir), stage_turn_budget,
         skip_missing_roles, include_low_value, resume, verify,
@@ -2634,6 +2618,7 @@ fn write_patches(
     let reports_dir = reports_dir.map_or_else(|| default_reports_dir(&path), Path::to_path_buf);
     let report = report.map_or_else(|| reports_dir.join("report.json"), Path::to_path_buf);
     let (report, _) = Report::read(&report)?;
+    let _recording = session::Recording::start(&path, &reports_dir);
     let finding = agent::patch::find(&report.findings, id)?;
     if !config.enabled {
         return Err("AI agent is not enabled. Set ANTHROPIC_API_KEY or OPENAI_API_KEY to enable.".into());
@@ -2653,9 +2638,9 @@ fn write_patches(
             return Ok(agent::patch::Analysis { engine: None, backend });
         }
         let atom = reports.join(bom::atom_gen::ATOM_FILENAME);
-        bom::generate_atom(root, &atom, bom::atom_gen::detect_language(root).unwrap_or("all"))?;
+        bom::generate_atom(root, &atom, bom::atom_gen::language_for(root))?;
         let command = command.as_deref().ok_or("no engine")?;
-        let mut engine = Engine::spawn(command).map_err(|e| e.to_string())?;
+        let mut engine = Engine::spawn(command, Some(&atom), &[root]).map_err(|e| e.to_string())?;
         let place = json!({ "path": atom.to_string_lossy(), "sourceRoot": root.to_string_lossy() });
         engine.request::<OpenInfo>("open", place).map_err(|e| e.to_string())?;
         Ok(agent::patch::with_engine(engine))
@@ -2684,7 +2669,7 @@ fn write_patches(
         turn_budget: config.turn_budget,
         token_budget,
     };
-    stop_on_signal(&ctx.cancel);
+    shared::run::stop_softly(&ctx.cancel);
     eprintln!("[patch] {}: {}", finding.id, agent::markdown::inline(&finding.title));
     let out = agent::patch::directory(&reports_dir, finding);
     let outcome = agent::patch::run(&mut ctx, finding, &path, &out, options, &analyze)?;
@@ -2718,6 +2703,7 @@ fn init_threat_model(
     };
     let path = path.real_path().unwrap_or(path);
     let source_dir = source.map_or_else(|| path.clone(), PathBuf::from);
+    let _recording = session::Recording::start(&source_dir, &default_reports_dir(&source_dir));
     let root = project_root(&source_dir).to_path_buf();
     if let Some(found) = agent::threat_model::existing(&root) {
         return Err(format!("{} exists and is not overwritten", found.display()).into());
@@ -2768,6 +2754,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
         }
         CliCommand::DumpSystemPrompt { path, source, engine, output } => {
             let prompt = if let Some(p) = path {
+                begin_analysis(source.as_deref().map_or(p, Path::new));
                 build_dump_prompt(p, source.as_deref(), engine.as_deref())?
             } else {
                 build_template_prompt()
@@ -2821,6 +2808,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             reproduce_timeout,
         } => {
             use_rules(rules);
+            begin_analysis(source.as_deref().map(Path::new).or(path.as_deref()).unwrap_or(Path::new(".")));
             run_audit_subcommand(
             baseline.as_deref(),
             path.as_deref(),
@@ -2878,6 +2866,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 allow_build: *allow_build,
             };
             let view = View { min_severity: min_severity.map(Into::into), include_low_value: false };
+            begin_analysis(&options.path);
             let outcome = scan::run::run(&options, &view, export).unwrap_or_else(|e| exit_unreadable(&e));
             if *json {
                 println!("{}", serde_json::to_string_pretty(&outcome.document)?);
@@ -2891,7 +2880,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 let count = outcome.at_least(&(*minimum).into());
                 if count > 0 {
                     eprintln!("[scan] {count} path(s) found that nobody has reviewed; --fail-on applies.");
-                    std::process::exit(1);
+                    shared::run::exit(1);
                 }
             }
             Ok(())
@@ -2905,6 +2894,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 reports_dir: reports_dir.clone(),
                 ..Default::default()
             };
+            begin_analysis(&options.path);
             let surface = scan::run::surface(&options).unwrap_or_else(|e| exit_unreadable(&e));
             if *json {
                 println!("{}", serde_json::to_string_pretty(&surface)?);
@@ -2926,11 +2916,12 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
         CliCommand::TestRules { samples, rules, engine } => {
             let set = scan::own::RuleSet::with(rules).unwrap_or_else(|e| exit_unreadable(&e));
             scan::own::activate(set);
+            begin_analysis(samples);
             let (text, same) =
                 scan::own::test(samples, engine.clone()).unwrap_or_else(|e| exit_unreadable(&e));
             println!("{text}");
             if !same {
-                std::process::exit(1);
+                shared::run::exit(1);
             }
             Ok(())
         }
@@ -2961,6 +2952,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             config.role_models = role_model.iter().cloned().collect();
             config.role_efforts = role_effort.iter().cloned().collect();
             let path = path.clone().map_or_else(std::env::current_dir, Ok)?;
+            begin_analysis(&path);
             let options = agent::patch::Options {
                 max: *max_patches as usize,
                 test: test_command.clone(),
@@ -2983,12 +2975,19 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 eval: *allow_eval,
                 engine: engine.clone(),
             };
+            // Each project that is opened names itself.
+            shared::run::sweep();
             mcp::Server::new(options).serve(io::stdin().lock(), io::stdout().lock())?;
             Ok(())
         }
         CliCommand::Analyze { path, engine } => {
             let path = path.clone().unwrap_or_else(|| PathBuf::from("."));
+            begin_analysis(&path);
             println!("{}", mcp::analyze(&path, engine.clone())?);
+            Ok(())
+        }
+        CliCommand::Session { action } => {
+            run_session(action).unwrap_or_else(|e| exit_unreadable(&e));
             Ok(())
         }
         CliCommand::Doctor { path, engine, json } => {
@@ -3000,7 +2999,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 print!("{}", report.text());
             }
             if !report.is_ready() {
-                std::process::exit(1);
+                shared::run::exit(1);
             }
             Ok(())
         }
@@ -3032,15 +3031,84 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if diff.newly_asserted > 0 {
                     eprintln!("[diff] {} newly asserted finding(s).", diff.newly_asserted);
-                    std::process::exit(1);
+                    shared::run::exit(1);
                 }
             }
             Ok(())
         }
         CliCommand::ThreatModel { action: ThreatModelCommand::Init { path, source, engine } } => {
+            begin_analysis(source.as_deref().map(Path::new).or(path.as_deref()).unwrap_or(Path::new(".")));
             init_threat_model(path.as_deref(), source.as_deref(), engine.as_deref())
         }
     }
+}
+
+/// `chennai session`. Leaves with status 1 when something that was to be removed is still there.
+fn run_session(action: &SessionCommand) -> Result<(), String> {
+    use session::plan::{self, Action};
+    let archives = session::archive::directory();
+    let project = |path: &Option<PathBuf>| {
+        let path = path.clone().unwrap_or_else(|| PathBuf::from("."));
+        // git and safer-exec are not taken from the project.
+        shared::run::about(&path);
+        path
+    };
+    let pretty = |value: serde_json::Value| serde_json::to_string_pretty(&value).map_err(|e| e.to_string());
+    let (options, action, all) = match action {
+        SessionCommand::List { path, json } | SessionCommand::Show { path, json } => {
+            let listing = plan::list(&project(path), archives.as_deref())?;
+            let files = matches!(action, SessionCommand::Show { .. });
+            match (json, files) {
+                (true, _) => println!("{}", pretty(listing.json(files))?),
+                (false, true) => print!("{}", listing.show()),
+                (false, false) => print!("{}", listing.words()),
+            }
+            return Ok(());
+        }
+        SessionCommand::Clear { options, all_projects } => (options, Action::Clear, *all_projects),
+        SessionCommand::Archive { options } => (options, Action::Archive, false),
+        SessionCommand::Delete { options, with_decisions } => {
+            (options, Action::Delete { decisions: *with_decisions }, false)
+        }
+    };
+    let plan = match all {
+        true => plan::plan_all(plan::cache_root().as_deref(), shared::run::others_run()),
+        false => plan::plan(&project(&options.path), action)?,
+    };
+    if options.dry_run {
+        match options.json {
+            true => println!("{}", pretty(plan.json())?),
+            false => println!("{}Nothing was changed.", plan.words()),
+        }
+        return Ok(());
+    }
+    if matches!(action, Action::Delete { .. }) && !options.yes {
+        if options.json || !io::stdin().is_terminal() {
+            return Err("delete needs --yes when it cannot ask".into());
+        }
+        print!("{}Delete these files? [y/N] ", plan.words());
+        io::stdout().flush().map_err(|e| e.to_string())?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
+        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            println!("Nothing was removed.");
+            return Ok(());
+        }
+    } else if !options.json {
+        print!("{}", plan.words());
+    }
+    let done = match all {
+        true => plan::apply_all(&plan),
+        false => plan::apply(&plan, archives.as_deref())?,
+    };
+    match options.json {
+        true => println!("{}", pretty(serde_json::json!({"plan": plan.json(), "done": done.json()}))?),
+        false => print!("{}", done.words()),
+    }
+    if !done.failed.is_empty() {
+        shared::run::exit(1);
+    }
+    Ok(())
 }
 
 /// Leave with status 2 when a report cannot be read, apart from the 1 of `--fail-on`.
@@ -3127,7 +3195,7 @@ fn use_rules(files: &[PathBuf]) {
 
 fn exit_unreadable(error: &str) -> ! {
     eprintln!("error: {error}");
-    std::process::exit(2);
+    shared::run::exit(2);
 }
 
 /// Tell the report writer what the command line asked for.
@@ -3146,18 +3214,19 @@ fn build_dump_prompt(
     engine_cmd: Option<&str>,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let source_dir = source_root.map(PathBuf::from).unwrap_or_else(|| path.to_path_buf());
+    let _recording = session::Recording::start(&source_dir, &default_reports_dir(&source_dir));
     if let Some(language) = analysis::language_without_atom(path, &source_dir) {
         let backend = analysis::load_or_run(&language, &source_dir, &default_reports_dir(&source_dir))?;
         let source_root = project_root(&source_dir).to_string_lossy();
         return Ok(non_atom_prompt(&language, Some(&backend), &BomStore::new(), &source_root, None));
     }
 
-    let atom = resolve_or_generate_atom(path, &source_root.map(|s| s.to_string()), true)?;
+    let atom = find_atom_file(path)?;
     let atom_str = atom.to_string_lossy().to_string();
     let command = Engine::resolve_command(engine_cmd).ok_or(
         "engine binary not found; build it with `sbt stage` in engine/, or set CHENNAI_ENGINE",
     )?;
-    let mut eng = Engine::spawn(&command)?;
+    let mut eng = Engine::spawn(&command, Some(&atom), &[&source_dir])?;
     let open_args = match source_root {
         Some(src) => json!({ "path": atom_str, "sourceRoot": src }),
         None      => json!({ "path": atom_str }),

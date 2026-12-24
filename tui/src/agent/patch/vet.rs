@@ -15,7 +15,8 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use crate::shared::run::{Errors, Launch, Tool};
 use std::sync::{Arc, LazyLock, Mutex};
 
 /// Sinks where input that arrives is dangerous by itself.
@@ -324,7 +325,7 @@ fn removed_functions(before: &str, after: &str) -> Vec<String> {
 
 /// Let the language's own parser read the text. `None` when there is none for it here. Nothing of
 /// the project is run.
-fn parses(file: &str, text: &str) -> Option<Result<(), String>> {
+pub(crate) fn parses(file: &str, text: &str) -> Option<Result<(), String>> {
     let python: &[&str] = &["-I", "-c", "import ast,sys; ast.parse(sys.stdin.buffer.read())"];
     let (program, args): (&str, &[&str]) = match file.rsplit_once('.')?.1 {
         // On Windows `python3` is often a placeholder that only names the Microsoft Store.
@@ -340,15 +341,15 @@ fn parses(file: &str, text: &str) -> Option<Result<(), String>> {
 
 /// What `program` says about `text`. `None` when it is not there or says nothing about it.
 fn parsed_by(program: &str, args: &[&str], text: &str) -> Option<Result<(), String>> {
-    let mut child = Command::new(program)
+    let mut child = Launch::new(Tool::Parser, Path::new(program))
         .args(args)
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Errors::Piped)
         .spawn()
         .ok()?;
-    let mut stdin = child.stdin.take()?;
+    let mut stdin = child.take_stdin()?;
     let text = text.to_string();
     let writer = std::thread::spawn(move || {
         let _ = std::io::Write::write_all(&mut stdin, text.as_bytes());
@@ -360,7 +361,9 @@ fn parsed_by(program: &str, args: &[&str], text: &str) -> Option<Result<(), Stri
     }
     let error = String::from_utf8_lossy(&output.stderr);
     // A toolchain that is not installed says nothing about the file.
-    if error.contains("rustup") || error.trim().is_empty() {
+    // Neither does one that the sandbox kept from starting.
+    let kept_out = ["bad interpreter: Operation not permitted", "bad interpreter: Permission denied"];
+    if error.contains("rustup") || error.trim().is_empty() || kept_out.iter().any(|sign| error.contains(sign)) {
         return None;
     }
     let last = error.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();

@@ -1,10 +1,7 @@
 //! Finding the programs that chennai starts, and naming files so that they understand the name.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::Child;
-#[cfg(windows)]
-use std::process::{Command, Stdio};
 
 /// What Windows can start, in the order in which it looks. npm writes three files for a program:
 /// `atom` for a Unix shell, `atom.cmd` and `atom.ps1`. Only the second one starts here.
@@ -15,9 +12,33 @@ pub fn given(variable: &str) -> Option<PathBuf> {
     startable(Path::new(&std::env::var_os(variable)?))
 }
 
-/// The program `name` in a folder of `PATH`. A relative folder would lead into the project.
+/// The program `name` in a folder of `PATH` outside of the analyzed project.
 pub fn on_path(name: &str) -> Option<PathBuf> {
-    in_folders(&std::env::var_os("PATH")?, name, cfg!(windows))
+    let project = super::sandbox::project();
+    let found = in_folders(&path_outside(project.as_deref())?, name, cfg!(windows));
+    if let Some(first) = std::env::var_os("PATH").and_then(|path| in_folders(&path, name, cfg!(windows)))
+        && Some(&first) != found.as_ref()
+    {
+        let shown = crate::agent::markdown::visible(&first.display().to_string());
+        super::sandbox::tell(name, format!("[chennai] {shown} is not used, because it lies in the analyzed project."));
+    }
+    found
+}
+
+/// `PATH` without the folders that are relative or lie in the project, whose programs are not the
+/// user's. `node_modules/.bin` of a project is often on it.
+pub fn path_outside(project: Option<&Path>) -> Option<OsString> {
+    let path = std::env::var_os("PATH")?;
+    std::env::join_paths(outside(std::env::split_paths(&path), project)).ok()
+}
+
+pub(super) fn outside(folders: impl Iterator<Item = PathBuf>, project: Option<&Path>) -> Vec<PathBuf> {
+    let project = project.and_then(|p| p.real_path().ok());
+    // Whoever analyzes the whole home folder has the programs of the user in it.
+    let home = std::env::home_dir().and_then(|h| h.real_path().ok());
+    let project = project.filter(|p| !home.is_some_and(|h| h.starts_with(p)));
+    let inside = |dir: &Path| project.as_ref().is_some_and(|p| dir.real_path().is_ok_and(|d| d.starts_with(p)));
+    folders.filter(|dir| dir.is_absolute() && !inside(dir)).collect()
 }
 
 /// The file that starts the program at `path`, which on Windows can have an ending that `path`
@@ -26,7 +47,7 @@ pub fn startable(path: &Path) -> Option<PathBuf> {
     startable_on(path, cfg!(windows))
 }
 
-fn in_folders(path: &OsStr, name: &str, windows: bool) -> Option<PathBuf> {
+pub(crate) fn in_folders(path: &OsStr, name: &str, windows: bool) -> Option<PathBuf> {
     std::env::split_paths(path)
         .filter(|dir| dir.is_absolute())
         .find_map(|dir| startable_on(&dir.join(name), windows))
@@ -55,20 +76,6 @@ pub fn keep_out_of_the_current_folder() {
         // SAFETY: no other thread runs yet.
         unsafe { std::env::set_var("NoDefaultCurrentDirectoryInExePath", "1") };
     }
-}
-
-/// End a program with what it has started. On Windows the engine and the tools of npm run behind a
-/// batch file, and ending only that one would leave the program itself running.
-pub fn end(child: &mut Child) {
-    #[cfg(windows)]
-    let _ = Command::new("taskkill")
-        .args(["/T", "/F", "/PID", &child.id().to_string()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 pub trait RealPath {
@@ -113,21 +120,18 @@ mod tests {
         assert_eq!(in_folders(OsStr::new("src"), "main.rs", false), None);
     }
 
-    /// What a batch file starts must not outlive it.
-    #[cfg(windows)]
     #[test]
-    fn a_program_behind_a_batch_file_is_ended_too() {
-        let dir = tempfile::tempdir().unwrap();
-        let late = dir.path().join("late");
-        let inner = dir.path().join("inner.cmd");
-        std::fs::write(&inner, format!("@ping -n 4 127.0.0.1 >nul\r\n@echo x>\"{}\"\r\n", late.display())).unwrap();
-        let outer = dir.path().join("outer.cmd");
-        std::fs::write(&outer, format!("@cmd /D /C \"{}\"\r\n", inner.display())).unwrap();
-        let mut child = Command::new(&outer).stdout(Stdio::null()).spawn().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(700));
-        end(&mut child);
-        std::thread::sleep(std::time::Duration::from_secs(4));
-        assert!(!late.exists());
+    fn a_folder_of_path_in_the_project_is_left_out() {
+        let project = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let bin = project.path().join("node_modules/.bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let folders = || [bin.clone(), elsewhere.path().to_path_buf(), PathBuf::from("bin")].into_iter();
+        assert_eq!(outside(folders(), Some(project.path())), [elsewhere.path()]);
+        assert_eq!(outside(folders(), None).len(), 2);
+        // The programs of the user can lie in the home folder that is analyzed.
+        let home = std::env::home_dir().unwrap();
+        assert_eq!(outside([home.join("bin")].into_iter(), Some(&home)), [home.join("bin")]);
     }
 
     #[test]
