@@ -431,11 +431,28 @@ impl From<Errors> for Stdio {
     }
 }
 
+/// With the locale of `C` or `POSIX`, which containers have, Java cannot open a file whose name has
+/// letters beyond ASCII. Returns the variable to set then, from the values of `LC_ALL`, `LC_CTYPE`
+/// and `LANG`. A locale that the user chose stays.
+fn locale_without_utf8(values: &[Option<String>; 3]) -> Option<&'static str> {
+    let set = values.iter().position(|v| v.as_deref().is_some_and(|v| !v.is_empty()));
+    let plain = set.is_none_or(|at| matches!(values[at].as_deref(), Some("C" | "POSIX")));
+    plain.then_some(if set == Some(0) { "LC_ALL" } else { "LC_CTYPE" })
+}
+
 impl Launch {
     pub fn new(tool: Tool, program: &Path) -> Self {
+        let mut command = Command::new(program);
+        // These run on the JVM or are built from it.
+        if cfg!(target_os = "linux") && matches!(tool, Tool::Engine | Tool::Atom | Tool::Kosi) {
+            let locale = ["LC_ALL", "LC_CTYPE", "LANG"].map(|name| std::env::var(name).ok());
+            if let Some(name) = locale_without_utf8(&locale) {
+                command.env(name, "C.UTF-8");
+            }
+        }
         Launch {
             tool,
-            command: Command::new(program),
+            command,
             reads: Vec::new(),
             writes: Vec::new(),
             unfinished: Vec::new(),
@@ -1176,6 +1193,17 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_locale_without_utf8_is_replaced_and_a_chosen_one_stays() {
+        let of = |values: [&str; 3]| locale_without_utf8(&values.map(|v| (!v.is_empty()).then(|| v.to_string())));
+        assert_eq!(of(["", "", ""]), Some("LC_CTYPE"));
+        assert_eq!(of(["", "", "POSIX"]), Some("LC_CTYPE"));
+        assert_eq!(of(["C", "", "de_DE.UTF-8"]), Some("LC_ALL"));
+        assert_eq!(of(["", "C", "de_DE.UTF-8"]), Some("LC_CTYPE"));
+        assert_eq!(of(["", "", "de_DE.ISO-8859-1"]), None);
+        assert_eq!(of(["", "C.UTF-8", "C"]), None);
+    }
 
     /// A folder of a run that is over, with `content` in a temp folder of it.
     fn left_over(temp: &Path) -> PathBuf {
