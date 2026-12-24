@@ -123,6 +123,15 @@ found is either named in the notes of the report, or the report says nothing abo
 Findings without a label are counted and not judged, because no list of a project's weaknesses is complete.
 `real/README.md` says how the labels were made.
 
+The projects in `maintained/` are not weak on purpose. Their files say what a review found each finding to be:
+real, intended by the project, or wrong. This shows how much ordinary code is reported:
+
+```sh
+./target/release/chennai-bench real --labels maintained --projects ./projects --chennai ../tui/target/release/chennai
+```
+
+A finding that is not in the file is counted as not reviewed. Compare it with the code and add it.
+
 ### Accepted input
 
 Each result file records one run: `case`, `mode`, `rep`, `wall_secs`, and either `chennai_output` or

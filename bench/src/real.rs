@@ -5,6 +5,9 @@
 //! report as something that was not reported or not looked at, or the report says nothing about it.
 //! Findings without a label are counted and not judged, because no list of a project's weaknesses is
 //! complete.
+//!
+//! Maintained projects have no such list. For them the labels say what somebody who read the code thinks
+//! of each finding, so that a change of the rules shows how much ordinary code is reported.
 
 use crate::cwe::cwe_family;
 use serde::{Deserialize, Serialize};
@@ -49,6 +52,29 @@ pub struct Labels {
     /// Weaknesses that need knowledge of what the program is meant to do.
     #[serde(default)]
     beyond: Vec<Beyond>,
+    /// Findings of an earlier scan that were compared with the code.
+    #[serde(default)]
+    reviewed: Vec<Reviewed>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reviewed {
+    cwe: String,
+    file: String,
+    line: u32,
+    verdict: Verdict,
+    #[allow(dead_code)]
+    reason: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Verdict {
+    Real,
+    /// The code does what the finding says, and the project wants it to.
+    ByDesign,
+    Wrong,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -91,6 +117,8 @@ pub struct Score {
     /// Findings without a label.
     pub others: Vec<String>,
     pub beyond: usize,
+    /// How many findings a review has called real, intended and wrong. None without a review.
+    pub reviewed: Option<[usize; 3]>,
 }
 
 struct Place {
@@ -141,6 +169,9 @@ pub fn score(name: &str, labels: &Labels, report: &Value) -> Score {
     let findings: Vec<Vec<Place>> = report["findings"].as_array().into_iter().flatten().map(places).collect();
     let mentions = mentions(report);
     let mut score = Score { name: name.into(), beyond: labels.beyond.len(), ..Default::default() };
+    if labels.is_review() {
+        score.reviewed = Some([0; 3]);
+    }
     for label in &labels.weakness {
         let kind = if label.path { "" } else { " (without a path)" };
         let line = format!("{} {}:{} {}{kind}", label.cwe, label.file, label.line, label.title);
@@ -162,7 +193,12 @@ pub fn score(name: &str, labels: &Labels, report: &Value) -> Score {
     }
     for places in &findings {
         let known = places.iter().any(|p| labels.weakness.iter().chain(&labels.safe).any(|l| p.is(l)));
-        if let (false, Some(first)) = (known, places.first()) {
+        let judged = labels.reviewed.iter().find(|r| {
+            places.iter().any(|p| p.family == cwe_family(&r.cwe) && p.file == r.file && p.line == r.line)
+        });
+        if let (Some(judged), Some(counts)) = (judged, &mut score.reviewed) {
+            counts[judged.verdict as usize] += 1;
+        } else if let (false, Some(first)) = (known, places.first()) {
             score.others.push(format!("{} {}:{}", first.family, first.file, first.line));
         }
     }
@@ -190,6 +226,32 @@ pub fn table(scores: &[Score]) -> String {
     }
     row("All", sum);
     out
+}
+
+/// The table for projects whose findings were reviewed.
+pub fn review_table(scores: &[Score]) -> String {
+    let mut out = String::from(
+        "| Project | Findings | Real | Intended | Wrong | Not reviewed |\n|---|--:|--:|--:|--:|--:|\n",
+    );
+    let mut sum = [0; 4];
+    let mut row = |name: &str, n: [usize; 4]| {
+        let _ = writeln!(out, "| {name} | {} | {} | {} | {} | {} |", n.iter().sum::<usize>(), n[0], n[1], n[2], n[3]);
+    };
+    for s in scores {
+        let Some([real, intended, wrong]) = s.reviewed else { continue };
+        let n = [real, intended, wrong, s.others.len()];
+        sum.iter_mut().zip(n).for_each(|(all, n)| *all += n);
+        row(&s.name, n);
+    }
+    row("All", sum);
+    out
+}
+
+impl Labels {
+    /// Whether the file is about a maintained project.
+    fn is_review(&self) -> bool {
+        self.weakness.is_empty() && self.safe.is_empty()
+    }
 }
 
 fn succeeds(command: &mut Command) -> Result<(), String> {
@@ -239,8 +301,12 @@ pub fn run(args: &RealArgs) -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| format!("chennai exited with {} for {name}: {e}", output.status))?;
         scores.push(score(&name, &labels, &report));
     }
-    let mut text = table(&scores);
-    for s in &scores {
+    let (reviews, labelled): (Vec<Score>, Vec<Score>) = scores.into_iter().partition(|s| s.reviewed.is_some());
+    let mut text = if labelled.is_empty() { String::new() } else { table(&labelled) };
+    if !reviews.is_empty() {
+        text.push_str(&review_table(&reviews));
+    }
+    for s in labelled.iter().chain(&reviews) {
         let parts = [
             ("Found", &s.found),
             ("Named in the report", &s.named),
@@ -265,7 +331,7 @@ pub fn run(args: &RealArgs) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Labels, score, table};
+    use super::{Labels, review_table, score, table};
     use serde_json::json;
     use std::path::Path;
 
@@ -295,6 +361,25 @@ mod tests {
     }
 
     #[test]
+    fn a_review_says_what_the_findings_of_a_maintained_project_are_worth() {
+        let judged = |line: u32, verdict: &str| {
+            format!("[[reviewed]]\ncwe = \"CWE-89\"\nfile = \"a.js\"\nline = {line}\nverdict = \"{verdict}\"\nreason = \"r\"\n")
+        };
+        let text = format!(
+            "repository = \"https://example.com/a\"\ncommit = \"ab\"\n{}{}{}{}",
+            judged(1, "real"), judged(20, "by-design"), judged(30, "wrong"), judged(40, "wrong"),
+        );
+        let labels: Labels = toml::from_str(&text).unwrap();
+        let finding = |line: u32| json!({"cwe": "CWE-89", "sink": {"file": "a.js", "line": line}});
+        let report = json!({"findings": [finding(1), finding(20), finding(30), finding(31)]});
+        let s = score("a", &labels, &report);
+        assert_eq!((s.reviewed, s.others.len()), (Some([1, 1, 1]), 1));
+        assert!(review_table(&[s]).ends_with("| All | 4 | 1 | 1 | 1 | 1 |\n"));
+        let clean: Labels = toml::from_str("repository = \"https://example.com/a\"\ncommit = \"ab\"").unwrap();
+        assert_eq!(score("a", &clean, &json!({"findings": []})).reviewed, Some([0; 3]));
+    }
+
+    #[test]
     fn every_label_file_can_be_read() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("real");
         let mut count = 0;
@@ -309,5 +394,14 @@ mod tests {
             }
         }
         assert!(count >= 10);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("maintained");
+        let files: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
+        let labels = files.iter().filter(|f| f.extension().is_some_and(|e| e == "toml")).map(|file| {
+            toml::from_str::<Labels>(&std::fs::read_to_string(file).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
+        });
+        let labels: Vec<_> = labels.collect();
+        assert_eq!(labels.len(), 10);
+        assert!(labels.iter().all(|l| l.is_review() && l.commit.len() == 40));
+        assert!(labels.iter().flat_map(|l| &l.reviewed).all(|r| r.line > 0 && !r.reason.is_empty()));
     }
 }

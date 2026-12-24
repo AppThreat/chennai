@@ -955,7 +955,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 d = path.display()
             );
             if !bom::prompt_yes_no(&msg) {
-                eprintln!("Tip: install manually: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.10 @appthreat/atom-parsetools");
+                eprintln!("Tip: install manually: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.12 @appthreat/atom-parsetools");
                 return Err("atom generation cancelled by user".into());
             }
             eprint!("Installing cdxgen, atom, and atom-parsetools... ");
@@ -2197,7 +2197,7 @@ fn resolve_or_generate_atom(
             d = path.display()
         );
         if !bom::prompt_yes_no(&msg) {
-            eprintln!("Tip: install manually: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.10 @appthreat/atom-parsetools");
+            eprintln!("Tip: install manually: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.12 @appthreat/atom-parsetools");
             return Err("atom generation cancelled by user".into());
         }
         eprint!("Installing cdxgen, atom, and atom-parsetools... ");
@@ -2213,7 +2213,7 @@ fn resolve_or_generate_atom(
             "cdxgen"
         };
         eprintln!(
-            "Tip: {missing} not found. Install with: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.10 @appthreat/atom-parsetools"
+            "Tip: {missing} not found. Install with: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.12 @appthreat/atom-parsetools"
         );
         return Err(format!(
             "no .atom file in {} and {missing} is required for generation",

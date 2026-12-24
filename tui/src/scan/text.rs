@@ -60,7 +60,7 @@ static NOT_SET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(~[^;]*|[=!]=\s*(\w+\.)*)\b(SslProtocols|SecurityProtocolType)\.|&=").unwrap()
 });
 static NO_SECRET: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)example|placeholder|x{4}|\*{3}|dummy|sample|redacted|<|\$\{|\{\{|%\(|%s").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)example|placeholder|x{4}|\*{3}|dummy|sample|redacted|<|\$\{|\{\{|%\(|%s|^(utf-?(8|16)|ascii|latin-?1)$").unwrap());
 /// How templates write a value as it is.
 static UNESCAPED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -375,6 +375,7 @@ mod tests {
             ("a.js", "const key = 'settings_page_title_of_the_form'"),
             ("a.py", "SECRET_KEY = os.environ.get('SECRET_KEY', 'abcdef123')"),
             ("a.py", "SECRET_KEY = 'SECRET_KEY'"),
+            ("a.py", "secret = secret.encode('utf-8')"),
             ("a.js", "const labels = { password: 'Your password1 please' }"),
             ("a.js", "password: 'password'"),
             ("a.ts", "bannerCookieKey = 'banner_status1'"),

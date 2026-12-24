@@ -51,6 +51,8 @@ pub struct Around {
     constants: String,
     /// The lines after the statement, when it only makes a value that has no effect yet.
     after: Vec<(String, String)>,
+    /// Whether the file of the statement makes placeholders such as `$1`.
+    numbers_placeholders: bool,
 }
 
 /// The most lines after a statement that are searched for a check of what it made.
@@ -131,6 +133,108 @@ impl<'a> Sources<'a> {
         lines
     }
 
+    /// Whether the packages that a script belongs to can hold a document database. Without a manifest, or
+    /// with one that spreads the dependencies over workspaces, nobody knows.
+    pub fn has_document_database(&mut self, file: &str) -> bool {
+        const DATABASES: [&str; 8] = ["mongo", "nedb", "marsdb", "monk", "couch", "cosmos", "meteor", "prisma"];
+        if ![".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts"].iter().any(|e| file.ends_with(e)) {
+            return true;
+        }
+        let has = |lines: &[String], words: &[&str]| lines.iter().any(|l| words.iter().any(|w| l.to_lowercase().contains(w)));
+        let folders = file.match_indices('/').map(|(at, _)| &file[..=at]).chain([""]);
+        let manifests: Vec<_> =
+            folders.map(|folder| self.lines(&format!("{folder}package.json"))).filter(|l| !l.is_empty()).collect();
+        manifests.is_empty()
+            || manifests.iter().any(|m| has(m, &DATABASES) || has(m, &["\"workspaces\""]))
+            || !self.lines("pnpm-workspace.yaml").is_empty()
+            || self.lines(file).iter().any(|l| (l.contains("import") || l.contains("require(")) && has(std::slice::from_ref(l), &DATABASES))
+    }
+
+    /// The setting that the code on `line` depends on inside its function, as the condition that reads it.
+    pub fn condition(&mut self, file: &str, line: u32) -> Option<String> {
+        static CONDITION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[}\s]*(?:else\s+)?(?:if|elif|elsif|unless)\b(.*)").unwrap());
+        // `if __name__ == "__main__"` or a look at the scheme is no choice of anybody.
+        static SETTING: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?i)insecure|unsafe|verif|validat|ignore|allow|skip|reject|disable|self.?signed|trust|strict").unwrap());
+        static FUNCTION: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^\s*(?:async\s+)?(?:def|func|function|class|fn|impl)\b|=>\s*\{\s*$").unwrap());
+        let lines = self.lines(file);
+        let at = (line as usize).checked_sub(1).filter(|i| *i < lines.len())?;
+        let indent = |l: &str| l.len() - l.trim_start().len();
+        let mut deep = indent(&lines[at]);
+        for text in lines[..at].iter().rev().take(MAX_REGION).filter(|l| !l.trim().is_empty()) {
+            if indent(text) >= deep {
+                continue;
+            }
+            deep = indent(text);
+            if let Some(condition) = CONDITION.captures(text).filter(|c| SETTING.is_match(&c[1])) {
+                return Some(condition[1].trim().trim_end_matches(['{', ':']).trim().to_string());
+            }
+            if FUNCTION.is_match(text) {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// Whether the pointer that `title` names is compared with NULL earlier in the same function of C, in a
+    /// way that keeps NULL from getting to `line`.
+    pub fn is_checked(&mut self, file: &str, line: Option<u32>, title: &str) -> bool {
+        static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\w+").unwrap());
+        static LEAVES: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\b(?:return|goto|break|continue|throw|exit|_exit|abort)\b").unwrap());
+        let (Some(name), Some(line)) = (NAME.find(title).map(|m| m.as_str().to_string()), line) else { return false };
+        let lines = self.lines(file);
+        let end = lines.len().min(line as usize);
+        // A function ends with a bracket at the start of a line.
+        let start = lines[..end].iter().rposition(|l| l.starts_with('}')).map_or(0, |i| i + 1);
+        let own = &lines[start..end];
+        let Some(used) = own.len().checked_sub(1) else { return false };
+        let indent = |l: &str| l.len() - l.trim_start().len();
+        let is_code = |l: &&String| !l.trim().is_empty() && !l.starts_with('#') && !l.trim_end().ends_with(':');
+        // Whether a check of `name` in own[from..to] holds for the use.
+        let checked = |name: &str, from: usize, to: usize| {
+            // Not a field with that name before it, and not a field of it after it.
+            let is_null = Regex::new(&format!(
+                r"(?:^|[^\w.>])(?:{name}\s*==\s*(?:NULL|nullptr|0)\b|(?:NULL|nullptr)\s*==\s*{name}\s*(?:[)&|;?,]|$)|!\s*{name}\s*(?:[)&|;?,]|$))"
+            ));
+            let is_set = Regex::new(&format!(
+                r"(?:^|[^\w.>]){name}\s*!=\s*(?:NULL|nullptr|0)\b|\b(?:NULL|nullptr)\s*!=\s*{name}\s*(?:[)&|;?,]|$)|(?:\bif\s*\(|\bwhile\s*\(|\bassert\s*\(|&&|\|\|)\s*{name}\s*(?:\)|&&|\|\||\?)|(?:=|\(|\breturn)\s*{name}\s*(?:\?|&&|\|\|)|\)\s*!=\s*NULL"
+            ));
+            let (Ok(is_null), Ok(is_set)) = (is_null, is_set) else { return false };
+            (from..to).any(|i| {
+                let text = &own[i];
+                let (null, set) = (is_null.is_match(text), is_set.is_match(text) && text.contains(name));
+                if !null && !set {
+                    return false;
+                }
+                let deep = indent(text);
+                let after = || own[i + 1..=used].iter().filter(is_code);
+                if i == used {
+                    return true;
+                }
+                // The use is in a block that is around the check too.
+                if after().any(|l| indent(l) < deep) {
+                    return false;
+                }
+                if set {
+                    return text.contains("assert") || after().all(|l| indent(l) > deep || l.trim_start().starts_with('{'));
+                }
+                let block = after().take_while(|l| indent(l) > deep || l.trim_start().starts_with('{'));
+                std::iter::once(text).chain(block).any(|l| LEAVES.is_match(l))
+            })
+        };
+        // The value of the last assignment is the one that is used.
+        let Ok(given) = Regex::new(&format!(r"(?:^|[^\w.>]){name}\s*=[^=]")) else { return false };
+        let last = own.iter().rposition(|l| given.is_match(l)).unwrap_or(0);
+        if checked(&name, last, used + 1) {
+            return true;
+        }
+        // `argv = grown;` after a check of `grown`.
+        let alias = Regex::new(&format!(r"^\s*{name}\s*=\s*(\w+)\s*;")).ok();
+        alias.and_then(|a| Some(a.captures(&own[last])?[1].to_string())).is_some_and(|other| checked(&other, 0, last))
+    }
+
     pub fn around(&mut self, path: &FlowPath) -> Around {
         let last = path.steps.last().cloned().unwrap_or_default();
         let lines = self.lines(&last.file);
@@ -178,6 +282,7 @@ impl<'a> Sources<'a> {
             step_lines,
             statement: own,
             before: joined(block_start(&lines, start)..start),
+            numbers_placeholders: lines.iter().any(|l| l.contains("$%d") || l.replace(' ', "").contains("$\"+strconv.Itoa(")),
             between,
             names,
             after,
@@ -454,14 +559,20 @@ static UNESCAPED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\|\s*safe\b|autoescape\s+false|autoescape\s*=\s*False|Markup\(").unwrap());
 /// Text that starts with a host and a `/`, or with one `/`, and goes on with a value.
 static FIXED_START: LazyLock<Regex> = LazyLock::new(|| {
-    let start = r"https?://[\w.-]+(:\d+)?/|/\w";
+    let start = r"https?://[\w.-]+(:\d+)?/|(?:redirect:)?/\w";
     Regex::new(&format!(r#"(^|[^+\s])\s*[fbru$@]{{0,2}}["'`]({start})[^"'`]*(["'`]\s*[+%.]|[{{%])"#)).unwrap()
 });
 
 /// A condition with a function of the project that checks a value, going by its name.
 static OWN_CHECK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:if|unless|assert|while)\b.*?\b((?i:(?:is|check|validate|verify|ensure|has|in)_?(?:\w*_?)?(?:safe|valid|allowed|permitted|trusted|white_?list(?:ed)?|allow_?list(?:ed)?|url|uri|host|domain|path)))\s*\(").unwrap()
+    Regex::new(r"\b(?:if|unless|assert|while)\b.*?\b((?i:(?:is|check|validate|verify|ensure|has|in)_?(?:\w*_?)?(?:safe|valid|allowed|permitted|trusted|white_?list(?:ed)?|allow_?list(?:ed)?|url|uri|host|domain|path)|_*allow(?:ed)?_?redirect))\s*\(").unwrap()
 });
+
+/// The path of the request in Python. Express matches a route such as `*` with `//host` too, so there the
+/// path can name another host.
+static OWN_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:self\.)?request\.path$").unwrap());
+/// A part of that path, as code that removes a slash makes it, often before any route is matched.
+static CUT_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"request\.path(?:\[|\.\w*(?:strip|replace|remove))").unwrap());
 
 /// A header that names the target of a redirect.
 static LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)["']\s*(location|refresh)\b"#).unwrap());
@@ -522,12 +633,39 @@ impl Around {
             Need::Document => return self.no_document(call).map(String::from),
             Need::LocationHeader if !LOCATION.is_match(&self.statement) => "the header does not name a target",
             Need::LocationHeader if !FIXED_TARGET.is_match(&self.statement) => return None,
+            Need::Statement if !(self.numbers_placeholders && self.statement.contains("...)")) || self.is_in_text() => {
+                return None;
+            }
+            Need::Statement => "the statement gets its values separately, for placeholders that the program numbers",
             Need::Curl if !self.statement.contains("CURLOPT_URL") => "another option than the address is set",
+            Need::Curl | Need::FreeStart if self.is_own_path(&written) => {
+                "the value is the path of the request, which names a host only where a route takes any path"
+            }
+            Need::FreeStart if self.is_route(call) => "the program makes the address from the name of a route",
             Need::Curl if !self.has_fixed_start(call) => return None,
             Need::FreeStart if !self.has_fixed_start(call) => return None,
             Need::FreeStart | Need::LocationHeader | Need::Curl => "fixed text comes before the value, so it does not choose the host",
         };
         Some(reason.to_string())
+    }
+
+    /// Whether the value is the unchanged path of the request.
+    fn is_own_path(&self, written: &[&String]) -> bool {
+        let mut codes = self.steps.iter().map(String::as_str).chain(self.first_line.lines().next());
+        codes.any(|s| OWN_PATH.is_match(s)) && !written.iter().any(|t| CUT_PATH.is_match(t))
+    }
+
+    /// Whether Go code near the call puts input, or a name that holds it, into a text.
+    fn is_in_text(&self) -> bool {
+        static INPUT: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\.(?:FormValue|PostFormValue|PathValue|Query|Param|Vars|Cookie)\(|\.Header\.Get\(").unwrap());
+        static TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"Sprintf\((.*)|["`]\s*\+(.*)"#).unwrap());
+        let near = self.before.lines().chain(self.statement.lines()).chain(self.between.iter().map(|(_, l)| l.as_str()));
+        near.filter_map(|l| TEXT.captures(l)).any(|c| {
+            let added = c.get(1).or(c.get(2)).map_or("", |m| m.as_str());
+            INPUT.is_match(added)
+                || added.split([',', '+']).any(|a| self.names.contains(a.trim().trim_end_matches(')').trim()))
+        })
     }
 
     /// Why the value cannot change the structure of a query of a document database.
@@ -567,11 +705,54 @@ impl Around {
         (!sources.iter().any(has_object)).then_some("the input is a text there and cannot be an operator")
     }
 
+    /// The call that the value should come out of, where the path only shows that it went into the whole
+    /// object: analyzers that do not tell fields apart take every method for tainted from there on.
+    pub fn leaves_object(&self) -> Option<String> {
+        // `self.a.b(` reads a field, and a method without arguments probably returns one.
+        static METHOD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:self\.|this\.|\$this->)\w+\(\s*[^)\s]").unwrap());
+        let is_object = |s: &String| matches!(s.trim(), "self" | "this" | "$this");
+        let last = self.steps.iter().rposition(is_object)?;
+        let next = self.steps[last + 1..].iter().find(|s| METHOD.is_match(s))?;
+        let names: BTreeSet<String> = self.steps.iter().filter_map(|s| name(s)).collect();
+        let words = |text: &str| text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| names.contains(w));
+        // A field that is read after that can hold the value.
+        let reads = self.steps[last + 1..].iter().any(|s| {
+            let field = ["self.", "this.", "$this->"].iter().find_map(|o| s.strip_prefix(o));
+            field.is_some_and(|f| !METHOD.is_match(s) || f.split('(').next().is_some_and(|f| f.contains(['.', '>'])))
+        });
+        let (_, rest) = next.split_once('(')?;
+        (!reads && !words(rest)).then(|| next.split('(').next().unwrap_or(next).to_string())
+    }
+
+    /// Whether the framework makes the address from the name of a route, which has no host.
+    fn is_route(&self, call: &str) -> bool {
+        static ROUTE: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"^(?:return\s+)?(?:(?:reverse|reverse_lazy|url_for|route)|(?:[\w$]+(?:->|\.))*url->to)\(").unwrap()
+        });
+        let is_route = |code: &str| ROUTE.is_match(value(code));
+        if self.steps.iter().any(|s| is_route(s)) || arguments(&self.statement, call).first().is_some_and(|a| is_route(a)) {
+            return true;
+        }
+        // `url = reverse(...)` and then `url += query`, with no other value in between.
+        let lines = || self.between.iter().map(|(_, l)| l.trim());
+        self.names.iter().any(|name| {
+            let mut given = lines().filter(|l| assigned(l).as_ref() == Some(name)).peekable();
+            given.peek().is_some() && given.all(is_route) && lines().any(|l| l.starts_with(&format!("{name} +=")))
+        })
+    }
+
+    /// Whether the value comes after a `?` in a text, so that it is part of the query.
+    fn is_in_query(&self, code: &str) -> bool {
+        static QUERY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["'`]\?[\w=&%-]*["'`]\s*[+.]"#).unwrap());
+        let has = |text: &str| text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| self.names.contains(w));
+        QUERY.find(code).is_some_and(|m| has(&code[m.end()..]) && !has(&code[..m.start()]))
+    }
+
     /// Whether fixed text comes before the value in the argument that has it, or where it is made.
     fn has_fixed_start(&self, call: &str) -> bool {
         let last = format!("{}(", call.rsplit(['.', ':', '/', '#', ' ', '>']).next().unwrap_or(call));
         // The code of the call itself has its other arguments too.
-        if self.steps.iter().any(|s| !s.contains(&last) && FIXED_START.is_match(s)) {
+        if self.steps.iter().any(|s| !s.contains(&last) && (FIXED_START.is_match(s) || self.is_in_query(s))) {
             return true;
         }
         let arguments = arguments(&self.statement, call);

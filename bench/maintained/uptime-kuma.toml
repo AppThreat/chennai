@@ -1,0 +1,37 @@
+repository = "https://github.com/louislam/uptime-kuma"
+commit = "90ad84f78c9f4ae9a00b0dc38cc90496694e6b73"
+
+[[reviewed]]
+cwe = "CWE-798"
+file = "extra/prepare-v1-test-db.mjs"
+line = 29
+verdict = "by-design"
+reason = "The password of a database that is made for tests."
+
+[[reviewed]]
+cwe = "CWE-798"
+file = "extra/prepare-v2-test-db.mjs"
+line = 29
+verdict = "by-design"
+reason = "The password of a database that is made for tests."
+
+[[reviewed]]
+cwe = "CWE-327"
+file = "server/modules/axios-ntlm/lib/hash.js"
+line = 58
+verdict = "by-design"
+reason = "NTLM prescribes DES."
+
+[[reviewed]]
+cwe = "CWE-295"
+file = "server/notification-providers/indigo.js"
+line = 47
+verdict = "by-design"
+reason = "The user can allow certificates that are not valid for this notification."
+
+[[reviewed]]
+cwe = "CWE-295"
+file = "server/notification-providers/teltonika.js"
+line = 50
+verdict = "by-design"
+reason = "The user can allow certificates that are not valid for this notification."

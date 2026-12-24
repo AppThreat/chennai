@@ -1,0 +1,16 @@
+repository = "https://github.com/kanboard/kanboard"
+commit = "75eaa161718942c532fe4aab4f9b2031c7c72994"
+
+[[reviewed]]
+cwe = "CWE-916"
+file = "app/Model/UserModel.php"
+line = 92
+verdict = "wrong"
+reason = "The digest covers a password hash and ends old sessions. No password is stored this way."
+
+[[reviewed]]
+cwe = "CWE-327"
+file = "libs/swiftmailer/classes/Swift/Transport/Esmtp/Auth/NTLMAuthenticator.php"
+line = 580
+verdict = "by-design"
+reason = "NTLM prescribes DES."

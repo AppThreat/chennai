@@ -15,10 +15,14 @@ pub fn keep_screen_clean() {
     SCREEN_IN_USE.store(true, Ordering::Relaxed);
 }
 
+pub fn screen_in_use() -> bool {
+    SCREEN_IN_USE.load(Ordering::Relaxed)
+}
+
 /// Where an analyzer writes its messages: to standard error, or nowhere while the interface is
 /// drawn, because they would be written across it.
 pub fn messages() -> Stdio {
-    if SCREEN_IN_USE.load(Ordering::Relaxed) { Stdio::null() } else { std::io::stderr().into() }
+    if screen_in_use() { Stdio::null() } else { std::io::stderr().into() }
 }
 
 pub use slice_fmt::{

@@ -1,0 +1,163 @@
+repository = "https://github.com/redis/hiredis"
+commit = "19a4db2a35f566e1d3f515b11d031020e090bd2f"
+
+[[reviewed]]
+cwe = "CWE-476"
+file = "async.c"
+line = 500
+verdict = "by-design"
+reason = "An assert in the line above states that the callback exists."
+
+[[reviewed]]
+cwe = "CWE-129"
+file = "dict.c"
+line = 155
+verdict = "wrong"
+reason = "The value -1 is compared and returned a few lines above."
+
+[[reviewed]]
+cwe = "CWE-125"
+file = "dict.c"
+line = 283
+verdict = "wrong"
+reason = "The index starts at -1 and is increased before it is used."
+
+[[reviewed]]
+cwe = "CWE-787"
+file = "hiredis.c"
+line = 154
+verdict = "wrong"
+reason = "The buffer is allocated with this length plus one."
+
+[[reviewed]]
+cwe = "CWE-476"
+file = "hiredis.c"
+line = 161
+verdict = "wrong"
+reason = "The reader calls the function with its own task, which is never NULL."
+
+[[reviewed]]
+cwe = "CWE-787"
+file = "hiredis.c"
+line = 248
+verdict = "wrong"
+reason = "The buffer is allocated with this length plus one."
+
+[[reviewed]]
+cwe = "CWE-401"
+file = "net.c"
+line = 155
+verdict = "wrong"
+reason = "No memory is allocated here. The call that failed is socket()."
+
+[[reviewed]]
+cwe = "CWE-476"
+file = "read.c"
+line = 157
+verdict = "wrong"
+reason = "The variable s takes the value of ret, which the loop has compared with NULL."
+
+[[reviewed]]
+cwe = "CWE-476"
+file = "read.c"
+line = 325
+verdict = "wrong"
+reason = "The whole block runs only when p is not NULL."
+
+[[reviewed]]
+cwe = "CWE-125"
+file = "read.c"
+line = 541
+verdict = "wrong"
+reason = "A counter that starts at 0 and only grows."
+
+[[reviewed]]
+cwe = "CWE-476"
+file = "read.c"
+line = 702
+verdict = "wrong"
+reason = "The whole block runs only when p is not NULL."
+
+[[reviewed]]
+cwe = "CWE-190"
+file = "sds.c"
+line = 97
+verdict = "wrong"
+reason = "The line above returns when the sum overflows."
+
+[[reviewed]]
+cwe = "CWE-190"
+file = "sds.c"
+line = 266
+verdict = "wrong"
+reason = "The length is that of a string that already exists in memory with its header."
+
+[[reviewed]]
+cwe = "CWE-787"
+file = "sds.c"
+line = 386
+verdict = "wrong"
+reason = "sdsMakeRoomFor makes room for this length first."
+
+[[reviewed]]
+cwe = "CWE-787"
+file = "sds.c"
+line = 415
+verdict = "wrong"
+reason = "The string grows first when its capacity is smaller than this length."
+
+[[reviewed]]
+cwe = "CWE-190"
+file = "sds.c"
+line = 702
+verdict = "wrong"
+reason = "The length is that of a part of the string itself."
+
+[[reviewed]]
+cwe = "CWE-197"
+file = "sds.c"
+line = 746
+verdict = "wrong"
+reason = "The function returns above when the length is larger than SSIZE_MAX."
+
+[[reviewed]]
+cwe = "CWE-787"
+file = "sds.c"
+line = 753
+verdict = "wrong"
+reason = "The new length is limited to the length of the string above."
+
+[[reviewed]]
+cwe = "CWE-476"
+file = "async.c"
+line = 820
+verdict = "wrong"
+reason = "The call searches the string that p points to and then gives p a new value, which the next line compares with NULL."
+
+[[reviewed]]
+cwe = "CWE-476"
+file = "hiredis.c"
+line = 525
+verdict = "wrong"
+reason = "The loop runs only when there is an argument, and then the list has been allocated and checked."
+
+[[reviewed]]
+cwe = "CWE-476"
+file = "hiredis.c"
+line = 526
+verdict = "wrong"
+reason = "The loop runs only when there is an argument, and then the list has been allocated and checked."
+
+[[reviewed]]
+cwe = "CWE-476"
+file = "hiredis.c"
+line = 527
+verdict = "wrong"
+reason = "The loop runs only when there is an argument, and then the list has been allocated and checked."
+
+[[reviewed]]
+cwe = "CWE-476"
+file = "hiredis.c"
+line = 528
+verdict = "wrong"
+reason = "The loop runs only when there is an argument, and then the list has been allocated and checked."

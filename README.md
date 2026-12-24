@@ -135,7 +135,7 @@ Install or update the required analysis tools (cdxgen, atom, atom-parsetools) vi
 chennai setup
 ```
 
-This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.10 @appthreat/atom-parsetools`.
+This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.12 @appthreat/atom-parsetools`.
 
 ### `doctor`
 
@@ -175,7 +175,8 @@ A finding says that a path exists, not that the project can be attacked: it carr
 the state `not reviewed`. Paths that end at the same call are one finding with its other sources listed. The
 rules leave a path out when they cannot tell, for example when the value is checked on the way, is bound to a
 statement, or comes from the person who runs the program. The report names those calls and the reason under what
-was not assessed, so that you can look at them.
+was not assessed, so that you can look at them. Calls in tests and in a folder named `examples` outside the
+source folders are treated the same way.
 
 A second set of rules needs no path: a password hashed with a fast algorithm, an outdated cipher, a certificate
 check that is switched off, an old version of TLS, a key that is too short, a token that is not verified, a secret
@@ -184,7 +185,8 @@ cryptography findings of dosai, golem, rusi and kosi, the memory errors that ato
 Go and Kotlin, and what blint says about a binary. With an atom, such a finding also names the nearest entry point
 that calls the code. A digest of a file or a random delay
 protects nothing, so such places are named under what was not assessed. A missing permission check needs
-[`chennai audit`](#deterministic-audits-chennai-audit) or a person.
+[`chennai audit`](#deterministic-audits-chennai-audit) or a person. A certificate check that is switched off only
+under a condition, such as a setting of the user, has low confidence and names the condition.
 
 For Rust only the syntax of unsafe code is read, because more needs a build. `--allow-build` lets rusi use the
 compiler, which finds more. That needs a nightly toolchain and runs the build scripts and macros of the project
@@ -251,6 +253,9 @@ counts with `--threat-model FILE`; an empty file stands for none.
 
 A scan covers every language and every package of a repository that chennai has an analyzer for, and writes one
 report. The report names source files that no analysis has, and says that it is incomplete when code is missing.
+When atom stops with an error or leaves files out, chennai runs the Java version of atom that npm installs with it,
+which needs Java 23 or later. The report gives the reason for what is still missing, and says how many files atom
+could read only in part.
 
 The exit status is 0 when the scan ran, 1 when `--fail-on` applies and 2 when nothing could be assessed. The
 report files are the same as those of an audit, so [exports](#reports-and-exports) work the same way, and
@@ -1108,7 +1113,7 @@ effort = "high"
 ### Prerequisites
 
 - Rust toolchain (edition 2024)
-- Scala 3.10.1 and sbt 2.1.4 (for atom mode engine development; chen 4.0.13 is fetched from GitHub Packages, so set GITHUB_TOKEN)
+- Scala 3.10.1 and sbt 2.1.4 (for atom mode engine development; chen 4.0.15 is fetched from GitHub Packages, so set GITHUB_TOKEN)
 - GraalVM Community Edition 25 for native-image builds (optional for development)
 - Rusi binary (for Rust mode development, optional)
 
