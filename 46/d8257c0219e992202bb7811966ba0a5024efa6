@@ -1,0 +1,67 @@
+tui/src/agent/triage.rs
+  s_99149a04ea4a5d::t_8db337dc07376d 284
+tui/src/scan/doctor.rs
+  s_99149a04ea4a5d::t_010f8ed5c8a6b6 1-308
+tui/src/scan/facts.rs
+  s_99149a04ea4a5d::t_5cf7d888eb07ac 615-621
+tui/src/main.rs
+  s_99149a04ea4a5d::t_8db337dc07376d 545-547,3007,3012
+  s_99149a04ea4a5d::t_010f8ed5c8a6b6 517-531,2888,2994-3004
+  s_99149a04ea4a5d::t_9e70b370221fad 3005-3006
+tui/src/kosi/runner.rs
+  s_99149a04ea4a5d::t_010f8ed5c8a6b6 17
+tui/src/scan/source.rs
+  s_99149a04ea4a5d::t_8db337dc07376d 71-78
+tui/src/agent/export/html.css
+  s_99149a04ea4a5d::t_8db337dc07376d 1-32
+tui/src/scan/tests.rs
+  s_99149a04ea4a5d::t_3d4f2daf73d576 674-676,725-726
+tui/src/agent/export/mod.rs
+  s_99149a04ea4a5d::t_8db337dc07376d 4
+docs/first-finding.md
+  s_99149a04ea4a5d::t_bff662ac2746d2 22-24,57-58
+README.md
+  s_99149a04ea4a5d::t_5cf7d888eb07ac 140-151,684-687,696-698,787
+agent-plugin/skills/chennai-report/SKILL.md
+  s_99149a04ea4a5d::t_bff662ac2746d2 15
+.github/workflows/release.yml
+  s_99149a04ea4a5d::t_3d4f2daf73d576 100,512
+tui/src/agent/explain.rs
+  s_99149a04ea4a5d::t_8db337dc07376d 133,145-148,151,163,172-196,265,268,285
+tui/src/scan/mod.rs
+  s_99149a04ea4a5d::t_010f8ed5c8a6b6 9
+  s_99149a04ea4a5d::t_b7a0d1b88c9e99 19
+tui/src/mcp/tools.rs
+  s_99149a04ea4a5d::t_b7a0d1b88c9e99 487
+tui/src/scan/files.rs
+  s_99149a04ea4a5d::t_010f8ed5c8a6b6 75-91,95
+agent-plugin/reference/tools.md
+  s_99149a04ea4a5d::t_bff662ac2746d2 43
+tui/src/engine.rs
+  s_99149a04ea4a5d::t_010f8ed5c8a6b6 53-59
+  s_99149a04ea4a5d::t_5cf7d888eb07ac 37
+tui/src/agent/export/html.rs
+  s_99149a04ea4a5d::t_b7a0d1b88c9e99 193-196,198-200,202-205,274-275,277-280,285,287-291,293-295
+  s_99149a04ea4a5d::t_8db337dc07376d 1-192,197,201,206-211,214-248,250-273,276,281-284,286,292,296-433
+  s_99149a04ea4a5d::t_2686165bdc70a9 212-213,249
+tui/src/agent/export/tests.rs
+  s_99149a04ea4a5d::t_8db337dc07376d 135,255,357,490,498,513
+tui/src/agent/report.rs
+  s_99149a04ea4a5d::t_8db337dc07376d 45-46,57-58,67,550,556,574,602,606,655-656,659,667-673,675,677-679,1035,1041
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "46d8257c0219e992202bb7811966ba0a5024efa6",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
