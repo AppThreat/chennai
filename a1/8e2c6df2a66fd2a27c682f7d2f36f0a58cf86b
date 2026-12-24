@@ -1,0 +1,51 @@
+bench/src/real.rs
+  s_99149a04ea4a5d::t_17d39ebffdc4e0 1-17,19-144,147-313
+  s_99149a04ea4a5d::t_6237260fa24523 18
+  s_99149a04ea4a5d::t_c479a83b518973 145-146
+bench/real/README.md
+  s_99149a04ea4a5d::t_880b49b9a94058 1-16
+bench/src/main.rs
+  s_99149a04ea4a5d::t_17d39ebffdc4e0 15,39-40,116
+bench/README.md
+  s_99149a04ea4a5d::t_880b49b9a94058 111-125
+bench/real/DVWA.toml
+  s_99149a04ea4a5d::t_9f891a3ec3c7d2 1-991
+bench/real/Damn_Vulnerable_C_Program.toml
+  s_99149a04ea4a5d::t_a1f14d9a44fad0 1-1298
+bench/real/InsecureShop.toml
+  s_99149a04ea4a5d::t_d41af0296d8d42 1-138
+bench/real/NodeGoat.toml
+  s_99149a04ea4a5d::t_26e2ff903815ba 1-348
+bench/real/VAmPI.toml
+  s_99149a04ea4a5d::t_ad78872d1acc82 1-100
+bench/real/WebGoat.toml
+  s_99149a04ea4a5d::t_750a19771cff90 1-662
+bench/real/crAPI.toml
+  s_99149a04ea4a5d::t_f68dfc32042d74 1-380
+bench/real/dvcsharp-api.toml
+  s_99149a04ea4a5d::t_309d065116e96a 1-76
+bench/real/govwa.toml
+  s_99149a04ea4a5d::t_9688b4f3b0209b 1-138
+bench/real/java-sec-code.toml
+  s_99149a04ea4a5d::t_c0dc984b6a85f5 1-815
+bench/real/juice-shop.toml
+  s_99149a04ea4a5d::t_edff0dfa04c34f 1-402
+bench/real/pygoat.toml
+  s_99149a04ea4a5d::t_64dabd0cd430cb 1-504
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a18e2c6df2a66fd2a27c682f7d2f36f0a58cf86b",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
