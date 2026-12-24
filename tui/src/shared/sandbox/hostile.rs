@@ -328,7 +328,6 @@ fn meant(tool: Tool, what: &str) -> bool {
     }
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "needs safer-exec"]
 fn every_profile_refuses_what_a_hostile_program_tries() {
