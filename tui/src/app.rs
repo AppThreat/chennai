@@ -2106,6 +2106,7 @@ impl App {
         if let Some(ref cancel) = self.agent_cancel {
             cancel.store(true, AtomicOrdering::SeqCst);
         }
+        self.waker.wake();
     }
 
     /// Give up the request that the background thread works on.

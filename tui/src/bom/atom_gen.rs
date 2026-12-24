@@ -309,8 +309,8 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
         && let Some(jvm) = jvm_atom(&atom_bin, source_dir)
     {
         match &first {
-            Ok((_, n)) => eprintln!("[atom] {n} file(s) were left out. Trying the Java version of atom..."),
-            Err(e) => eprintln!("[atom] {e}. Trying the Java version of atom..."),
+            Ok((_, n)) => crate::shared::remark(&format!("[atom] {n} file(s) were left out. Trying the Java version of atom...")),
+            Err(e) => crate::shared::remark(&format!("[atom] {e}. Trying the Java version of atom...")),
         }
         // A folder of its own, because any `*.atom` beside the output is taken for a finished one.
         let folder = run::temp_dir_beside(output_path.parent().unwrap_or(Path::new(".")))
@@ -369,7 +369,7 @@ fn watched(mut command: Launch) -> Result<(std::process::ExitStatus, Option<Stri
     while matches!(errors.read_until(b'\n', &mut line), Ok(n) if n > 0) {
         let text = String::from_utf8_lossy(&line);
         let text = text.trim();
-        if cause.is_none() && !text.starts_with("WARNING") && !text.starts_with("at ") && names_an_error(text) {
+        if cause.is_none() && !text.starts_with("WARNING") && !text.starts_with("at ") && crate::shared::names_an_error(text) {
             cause = Some(text.trim_start_matches("Exception in thread \"main\" ").chars().take(200).collect());
         }
         if !crate::shared::screen_in_use() {
@@ -379,10 +379,6 @@ fn watched(mut command: Launch) -> Result<(std::process::ExitStatus, Option<Stri
     }
     let status = child.wait().map_err(|e| format!("atom did not end: {e}"))?;
     Ok((status, cause))
-}
-
-fn names_an_error(line: &str) -> bool {
-    ["Error", "Exception", "error:", "Failure", "OutOfMemory"].iter().any(|word| line.contains(word))
 }
 
 /// Why atom left a file out.

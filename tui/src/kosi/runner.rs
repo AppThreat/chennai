@@ -41,7 +41,7 @@ pub fn run_kosi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
         .map_err(|e| format!("failed to create output dir {}: {e}", out_dir.display()))?;
     let out_path = out_dir.join(KOSI_REPORT_FILENAME);
 
-    let status = command(&kosi)
+    let (status, complaint) = command(&kosi)
         .reads(source_dir)
         .writes(out_dir)
         .unfinished(&out_path)
@@ -54,13 +54,15 @@ pub fn run_kosi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
         .arg(&out_path)
         .stdout(Stdio::null())
         .stderr(crate::shared::messages())
-        .status()
+        .status_and_complaint()
         .map_err(|e| format!("failed to execute kosi: {e}"))?;
 
     if !status.success() {
+        // In a terminal kosi's message is above, and in an interface it is here.
+        let said = complaint.map_or_else(|| "the message it printed says more".into(), |c| format!("it said: {c}"));
         return Err(format!(
             "kosi exited with {status}. It reads the classes of the JDK that JAVA_HOME names, and \
-             cannot read a JDK newer than the ones it knows; the message it printed says more"
+             cannot read a JDK newer than the ones it knows; {said}"
         ));
     }
     if !out_path.is_file() {

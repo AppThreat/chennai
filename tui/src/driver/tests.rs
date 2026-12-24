@@ -72,9 +72,14 @@ fn the_start_ends_when_its_tasks_have_ended() {
     driver.app.init_phase = InitPhase::Starting;
     driver.tick();
     assert_eq!(driver.app.init_phase, InitPhase::Starting);
-    driver.app.bg_progress.lock().unwrap()[0].status = BgStatus::Done;
+    let (waker, woken) = waker();
+    driver.app.waker = waker;
+    driver.app.bg_progress.lock().unwrap()[0].status = BgStatus::Failed("made up".into());
+    assert!(driver.tick());
+    woken.recv_timeout(Duration::from_secs(60)).unwrap();
     assert!(driver.tick());
     assert_eq!(driver.app.init_phase, InitPhase::Ready);
+    assert_eq!(driver.app.status, "cdxgen failed: made up");
 }
 
 #[test]
@@ -158,12 +163,13 @@ fn a_question_starts_a_run_whose_events_wake_the_interface() {
     let mut driver = driver(reports.path());
     let (waker, woken) = waker();
     driver.app.waker = waker;
-    driver.agent_ctx = Some(AgentCtx::new(Arc::new(NoModel), &driver.config));
+    driver.provider = Some(Arc::new(NoModel));
     driver.app.enable_agent();
     driver.app.execute("what is in here?");
     assert!(driver.app.agent_active);
-    driver.tick();
-    assert!(driver.app.agent_rx.is_some());
+    while driver.app.agent_rx.is_none() {
+        driver.tick();
+    }
     while driver.app.agent_active {
         woken.recv_timeout(Duration::from_secs(60)).unwrap();
         driver.tick();

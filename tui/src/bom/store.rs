@@ -259,7 +259,7 @@ impl BomStore {
                 let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 if name.ends_with(".cdx.json") || name.ends_with(".cdx") || name == "bom.json" {
                     if let Err(e) = self.load_file(&path) {
-                        eprintln!("Warning: skipping BOM {}: {}", path.display(), e);
+                        crate::shared::remark(&format!("Warning: skipping BOM {}: {}", path.display(), e));
                     } else {
                         count += 1;
                     }

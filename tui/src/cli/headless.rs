@@ -51,10 +51,13 @@ fn ask_atom(
 
     let provider = provider(config)?;
     let memory_index = memory_index(source_root.as_deref());
-    let system_prompt = AgentCtx::build_system_prompt(
-        &summary.language, &summary.version, &summary.rows,
-        None, None, None, memory_index.as_deref(), tags.as_deref(),
-    );
+    let system_prompt = match &project.custom_system_prompt {
+        Some(custom) => format!("{custom}{}", chennai::startup::memory_section(source_root.as_deref())),
+        None => AgentCtx::build_system_prompt(
+            &summary.language, &summary.version, &summary.rows,
+            None, None, None, memory_index.as_deref(), tags.as_deref(),
+        ),
+    };
     let debug_logger = if config.debug { DebugLogger::new(source_root.as_deref()) } else { None };
     let ctx = AgentCtx {
         engine: Some(Arc::new(Mutex::new(engine))),

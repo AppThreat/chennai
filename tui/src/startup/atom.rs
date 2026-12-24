@@ -1,11 +1,7 @@
 //! A session on an atom: one that is there, or one that has to be made first.
 
-use super::agent::{debug_logger, first_context};
-use super::{
-    memory_index, open_atom_engine, section_of, top_components, Host, Notice, OpenAtom, Project,
-    StartError,
-};
-use crate::agent::AgentCtx;
+use super::agent::provider;
+use super::{open_atom_engine, Host, Notice, OpenAtom, Project, StartError};
 use crate::analysis::BackendCtx;
 use crate::app::{App, BgStatus, BgTaskInfo, InitPhase};
 use crate::blint::{BlintCtx, BlintReports};
@@ -26,7 +22,7 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     let config = options.config;
     let source_root = options.source;
     let atom_str = existing_atom.to_string_lossy().to_string();
-    let OpenAtom { engine, summary, tags: atom_tags } =
+    let OpenAtom { engine, summary, .. } =
         open_atom_engine(&existing_atom, source_root.as_deref(), options.engine.as_deref(), &config)?;
     let engine_arc = Arc::new(Mutex::new(engine));
 
@@ -104,35 +100,14 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     let aux_backend: Option<BackendCtx> =
         find_aux_blint_backend(&[atom_dir.as_path(), reports_dir.as_path()], config.debug).map(|c| Box::new(c) as BackendCtx);
 
-    let agent_ctx = first_context(&config).map(|ctx| {
-        let bom_summary = if bom_store.loaded { bom_store.summary() } else { String::new() };
-        let bom_components = if bom_store.loaded { top_components(&bom_store) } else { None };
-        let memory_index = memory_index(agent_source_root.as_deref());
-        let system_prompt = match &custom_system_prompt {
-            Some(sp) => format!("{sp}{}", section_of(memory_index.as_deref())),
-            None => AgentCtx::build_system_prompt(
-                &summary.language, &summary.version, &summary.rows,
-                Some(&bom_summary), bom_components.as_deref(), None,
-                memory_index.as_deref(), atom_tags.as_deref(),
-            ),
-        };
-        AgentCtx {
-            engine: Some(engine_arc.clone()),
-            backend: aux_backend.as_ref().map(|b| b.clone_box()),
-            source_root: agent_source_root.clone(),
-            reports_dir: Some(reports_dir.clone()),
-            system_prompt,
-            debug_logger: debug_logger(&config, agent_source_root.as_deref()),
-            ..ctx
-        }
-    });
+    let provider = provider(&config);
 
-    let mut app = App::new(Some(engine_arc), atom_str, summary, agent_source_root);
+    let mut app = App::new(Some(engine_arc), atom_str, summary, agent_source_root.clone());
     app.waker = options.waker;
     // Keep the aux blint backend on the app so the agent-context recreation path
     // (which reads app.backend) preserves blint_* tools across runs.
     app.backend = aux_backend;
-    if agent_ctx.is_some() {
+    if provider.is_some() {
         app.enable_agent();
     }
 
@@ -146,7 +121,7 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     }
     app.generate_starter_questions();
 
-    Ok(Driver::started(app, agent_ctx, config, source_root, reports_dir, custom_system_prompt, recording))
+    Ok(Driver::started(app, provider, config, agent_source_root, reports_dir, custom_system_prompt, recording))
 }
 
 /// Ask whether to make the atom that is not there, and start to make it.
@@ -155,6 +130,16 @@ pub(super) fn make_atom(project: Project, host: &dyn Host) -> Result<Driver, Sta
     let config = options.config;
     let source_root = options.source;
     let source_dir = source_root.as_ref().map(PathBuf::from).unwrap_or_else(|| path.clone());
+
+    // Before anything is installed or asked: atom needs source that it can parse.
+    if bom::atom_gen::language_for(&source_dir) == "all" {
+        return Err(format!(
+            "no supported source was found in {}. chennai analyzes Java, Scala, JavaScript, TypeScript, \
+             Python, PHP, Ruby, C, C++, Rust, Go, Kotlin and .NET source, and binaries, APK and IPA files",
+            source_dir.display()
+        )
+        .into());
+    }
 
     // Tools availability + auto-install prompt.
     let has_atom = bom::find_atom().is_ok();
@@ -261,19 +246,14 @@ pub(super) fn make_atom(project: Project, host: &dyn Host) -> Result<Driver, Sta
     let agent_source_root = source_root
         .or_else(|| Some(source_dir.to_string_lossy().to_string()));
 
-    let agent_ctx = first_context(&config).map(|ctx| AgentCtx {
-        source_root: agent_source_root.clone(),
-        reports_dir: Some(reports_dir.clone()),
-        debug_logger: debug_logger(&config, agent_source_root.as_deref()),
-        ..ctx
-    });
+    let provider = provider(&config);
 
-    if agent_ctx.is_some() {
+    if provider.is_some() {
         app.enable_agent();
     }
     app.generate_starter_questions();
 
-    Ok(Driver::started(app, agent_ctx, config, agent_source_root, reports_dir, custom_system_prompt, recording))
+    Ok(Driver::started(app, provider, config, agent_source_root, reports_dir, custom_system_prompt, recording))
 }
 
 /// Run `job` on a thread and show it in the status line until it has ended.

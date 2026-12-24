@@ -298,16 +298,16 @@ pub fn generate_bom(
 
     cmd.arg(source_dir.to_str().unwrap_or("."))
         .stdout(std::process::Stdio::null())
-        .stderr(Errors::Piped);
+        .stderr(Errors::Null);
 
-    let status = cmd
-        .status()
+    let (status, complaint) = cmd
+        .status_and_complaint()
         .map_err(|e| format!("failed to execute cdxgen: {e}"))?;
 
     if !status.success() {
         return Err(format!(
-            "cdxgen exited with status {}. Ensure the tool is properly installed with: npm install -g @cdxgen/cdxgen",
-            status
+            "cdxgen exited with {status}{}. Ensure the tool is properly installed with: npm install -g @cdxgen/cdxgen",
+            complaint.map(|c| format!(": {c}")).unwrap_or_default()
         ));
     }
 
