@@ -69,13 +69,23 @@ refusal. That is a weaker check than a list.
 
 When a machine can enforce only part of a profile, `doctor` shows the level `reduced`. `auto` runs the
 programs with what there is and says so, and `require` refuses. This is common in an ordinary container.
-TODO-LINUX: which privileges a container needs for the level `full`, and what `reduced` leaves open there.
+The level `full` needs user namespaces. Docker's own seccomp profile forbids them, so there a container needs
+`--security-opt seccomp=unconfined`; `--cap-add SYS_ADMIN` alone is not enough. With `reduced`, a program
+could still not read secrets, write outside its folders, use the network or signal chennai on a kernel of
+version 6.12 or later. What it leaves in the background survives the run there. On an older kernel `reduced`
+holds back less. Hosts with AppArmor, such as Ubuntu, were not tried.
+
+The tests of a patch may use the loopback interface on Linux, where the sandbox has one of its own, and not on
+macOS, where it would reach the services of the machine.
 
 On Windows `auto` runs everything without a sandbox and says so, and `require` refuses.
-TODO-WINDOWS: what was tested on Windows.
+What `chennai session` removes and keeps, and the end of a scan by Ctrl-C and by `taskkill`, were tested on
+Windows 11 for ARM64. Windows has no check of who owns a file yet.
 
-The tests that run a hostile program in place of each tool (`cargo test hostile -- --ignored`) run on macOS
-only. TODO-LINUX: the result of the same attempts on Linux.
+Tests run a hostile program in place of each tool. It tries to read secrets, to write outside its folders, to
+use the network and to reach chennai itself. `cargo test hostile -- --ignored` does this on macOS and
+`cargo test --test sandbox_linux` on Linux, both with `SAFER_EXEC_CMD` set. Every such attempt was refused on
+both; what a profile allows on purpose is in the table above.
 
 ## Limits
 
@@ -99,4 +109,5 @@ The sandbox narrows what a tool can do. It does not make a hostile project safe.
 Starting a program in the sandbox adds little, but on macOS asking for the refusals adds about 0.6 s each.
 Small projects take up to a few seconds longer: +55 to +122 % was measured on tiny samples. Over three noisy
 runs of a scan that takes 36 to 45 s, the median was +0.3 % and the mean +14 %.
-TODO-LINUX: the cost on Linux.
+On Linux a sample took 4.3 s instead of 3.5 s, and chennai's own Rust code 4.1 s instead of 3.2 s (medians of
+three runs).

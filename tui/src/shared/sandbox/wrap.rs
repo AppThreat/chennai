@@ -148,7 +148,12 @@ pub fn wrap(plain: &Plain) -> io::Result<Option<Wrapped>> {
         grants.set.insert("JAVA_TOOL_OPTIONS".into(), said.into());
         grants.pass.insert("JAVA_TOOL_OPTIONS".into());
     }
-    let options = options(safer, &grants, strict, &cwd, plain.input, denials.as_deref());
+    let mut options = options(safer, &grants, strict, &cwd, plain.input, denials.as_deref());
+    // Many tests start a server and talk to it. On Linux the loopback interface of a full sandbox is
+    // its own. On macOS it is that of the machine, with the services that the user runs.
+    if cfg!(target_os = "linux") && profile.tool == Some(Tool::Tests) && strict {
+        options.insert(0, "--allow-loopback".into());
+    }
     let mut command = safer::start(&safer.program, project.as_deref());
     command.current_dir(&cwd);
     for (name, value) in plain.command.get_envs() {
