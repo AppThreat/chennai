@@ -1,0 +1,81 @@
+.github/workflows/release.yml
+  s_a473f3fa4e8177::t_8e5deac2f73176 526
+tui/Cargo.toml
+  s_a473f3fa4e8177::t_91a28e733b9df0 15-19,23-24
+tui/src/agent/memory.rs
+  s_a473f3fa4e8177::t_a3eaed5048d523 40,491,511,656
+tui/src/agent/mod.rs
+  s_5fa97db11e8ab0::t_71aced9f64af18 26,33,35,44,423-450
+tui/src/app.rs
+  s_a473f3fa4e8177::t_4575122fa14e53 4-5,15,17,355,369,391-392,492,615-616,755-756,1160,1162-1164,1172-1173,1177,1182,1972,2118-2120,2123,2125,2133,2137,2140
+tui/src/bom/mod.rs
+  s_a473f3fa4e8177::t_968297a288a402 7
+tui/src/cli/args.rs
+  s_a473f3fa4e8177::t_6131e44e640118 1-658
+tui/src/cli/audit.rs
+  s_a473f3fa4e8177::t_c59384f8719639 1-412
+tui/src/cli/commands.rs
+  s_a473f3fa4e8177::t_21ebd904ab5ec1 1-518
+tui/src/cli/headless.rs
+  s_a473f3fa4e8177::t_9b37fc4468e1bb 1-155
+tui/src/cli/mod.rs
+  s_a473f3fa4e8177::t_4ebb83fad53c41 1-25
+tui/src/cli/terminal.rs
+  s_a473f3fa4e8177::t_35efb8f6812a7e 1-109
+tui/src/driver.rs
+  s_a473f3fa4e8177::t_04dc94bc901329 1-309
+tui/src/driver/tests.rs
+  s_a473f3fa4e8177::t_9bfefe912d93a1 1-180
+tui/src/findings.rs
+  s_a473f3fa4e8177::t_dd1637f3085ae0 498-500,505-506,523-524,528,566,568-569
+tui/src/keys.rs
+  s_a473f3fa4e8177::t_b635bebd1a776a 6
+tui/src/lib.rs
+  s_a473f3fa4e8177::t_4b9eb3922a782f 1-44
+tui/src/main.rs
+  s_a473f3fa4e8177::t_020f7f7844cbcb 1,3,5-8,10-11,16-17,21,39-48,50,52-53,55-56,59-63
+tui/src/mcp/project.rs
+  s_a473f3fa4e8177::t_a02b97d6910adc 59
+tui/src/palette.rs
+  s_a473f3fa4e8177::t_1cb1dbcc665aa6 1-273
+tui/src/startup.rs
+  s_5fa97db11e8ab0::t_5457f1d31dad14 1-251
+tui/src/startup/agent.rs
+  s_a473f3fa4e8177::t_f0751b44bed2d5 1-25
+tui/src/startup/atom.rs
+  s_a473f3fa4e8177::t_494e5528ac9945 1-390
+tui/src/startup/deferred.rs
+  s_a473f3fa4e8177::t_5f5f735e565eae 1-107
+tui/src/startup/project.rs
+  s_a473f3fa4e8177::t_fe542397174b7f 1-307
+tui/src/startup/without_atom.rs
+  s_a473f3fa4e8177::t_27d823e9bb6189 1-82
+tui/src/ui/palette.rs
+  s_a473f3fa4e8177::t_99d3b8cfec6009 1,4-5,17,19,30,34,40,43,48-49
+tui/src/wake.rs
+  s_a473f3fa4e8177::t_a472ba1e512f40 1-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1e6e095e6a56b3b8451f898184e4087e5241c69a",
+  "prompts": {},
+  "sessions": {
+    "s_5fa97db11e8ab0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "862c30a8-6628-400b-8c09-ebcb9fa6d5fb",
+        "model": "unknown"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    },
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
