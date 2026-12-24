@@ -97,3 +97,28 @@ fn the_palette_fits_a_small_terminal() {
         app.help = None;
     }
 }
+
+#[test]
+fn a_finding_is_found_by_title_or_file_and_jumped_to() {
+    let mut app = app(1);
+    let high = crate::agent::finding::Severity::High;
+    let one = crate::findings::tests::finding("A shell command", ("run.go", 3), high.clone(), &[("run.go", 3, "x")]);
+    let two = crate::findings::tests::finding("A redirect", ("web/out.go", 8), high, &[("web/out.go", 8, "y")]);
+    app.open_findings(Path::new("."), vec![one, two]);
+    for search in ["redirect", "web/out", "out.go:8"] {
+        assert_eq!(found(&app, search)[0], "out.go:8", "{search}");
+    }
+    app.findings.set_filter("shell");
+    app.output = Some(Default::default());
+    let mut palette = Palette::new(&app);
+    "redirect".chars().for_each(|c| palette.type_char(c));
+    palette.chosen().unwrap().run(&mut app, Path::new("."));
+    assert!(app.showing_findings() && app.findings.filter.is_empty());
+    assert_eq!(app.selected_finding().unwrap().title, "A redirect");
+    for (width, height) in [(80, 24), (120, 40), (200, 60)] {
+        app.palette = Some(Palette::new(&app));
+        "redirect".chars().for_each(|c| app.palette.as_mut().unwrap().type_char(c));
+        let text = screen(&mut app, width, height);
+        assert!(text.contains("out.go:8") && text.contains("A redirect"), "{text}");
+    }
+}

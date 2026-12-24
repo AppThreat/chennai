@@ -3,6 +3,7 @@
 
 use crate::app::{App, Panel};
 use crate::commands::COMMANDS;
+use crate::findings::severity_name;
 use crate::keys::{self, Action, BINDINGS, Context};
 use crate::shared::backend::backend_command;
 use crate::views::{View, one_line};
@@ -14,6 +15,8 @@ use std::path::Path;
 enum Does {
     Act(Context, Action),
     Show(View),
+    /// Go to the finding with this id.
+    Finding(String),
     /// Run a line as if it was typed in the REPL.
     Run(String),
     /// Put the beginning of a line into the REPL, because something has to be added to it.
@@ -36,6 +39,7 @@ impl Entry {
         match self.does {
             Does::Act(context, action) => keys::apply(app, context, action, KeyCode::Null, reports_dir),
             Does::Show(view) => app.show_view(view),
+            Does::Finding(id) => app.jump_to_finding(&id),
             Does::Run(line) => {
                 app.execute(&line);
                 // The result is what the user asked for, wherever the focus was.
@@ -199,6 +203,18 @@ fn entries(app: &App) -> Vec<Entry> {
         let required = tool["input_schema"]["required"].as_array().is_some_and(|r| !r.is_empty());
         let does = if required { Does::Type(format!("{line} ")) } else { Does::Run(line) };
         entries.push(Entry::new(format!("Tool: {name}"), what, does));
+    }
+    // Last, so that the list opens with what can be done.
+    for finding in &app.findings.all {
+        let file = finding.sink.file.rsplit(['/', '\\']).next().unwrap_or_default();
+        let line = finding.sink.line.map(|l| format!(":{l}")).unwrap_or_default();
+        let what = format!(
+            "{} \u{b7} {} \u{b7} {}",
+            severity_name(&finding.severity),
+            finding.title,
+            finding.sink.file
+        );
+        entries.push(Entry::new(one_line(&format!("{file}{line}")), what, Does::Finding(finding.id.clone())));
     }
     entries
 }
