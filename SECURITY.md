@@ -46,8 +46,9 @@ outside its output, the project's `.chen`, its temp folder and the few caches th
 It can still read the project and whole package caches, write wrong results, fill the disk or use the
 processor, leave a process behind, and, for the tools that may, start other programs that it can read. The
 model provider still receives what the agent reads. Under `auto` a program runs without the sandbox when the
-sandbox cannot be had, which chennai says once; use `require` when that is not acceptable. Windows has no
-sandbox yet. The [limits](docs/sandbox.md#limits) are listed in full.
+sandbox cannot be had, which chennai says once; use `require` when that is not acceptable. On
+Windows the sandbox does not hold atom, cdxgen or kosi, and does not limit which readable programs a tool in it
+starts. The [limits](docs/sandbox.md#limits) are listed in full.
 
 ## Removing files
 

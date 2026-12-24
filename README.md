@@ -531,7 +531,9 @@ safer-exec has to be 1.4.5 or later, because `--stdin`, `--no-default-tmp` and t
 missing before. With an older release the engine and programs built with GraalVM run without the sandbox under
 `auto`, and `require` refuses them. Install it with `npm install -g @cdxgen/safer-exec`, or set
 `SAFER_EXEC_CMD` to a build of it. `chennai doctor` shows what is found.
-macOS and Linux are supported. On Windows there is no sandbox yet: `auto` says so and `require` refuses.
+macOS and Linux are supported, and so is Windows 11 in a terminal of a signed-in user, except for atom, cdxgen
+and kosi: there `auto` runs them without a sandbox and says so, and `require` does not start them.
+[docs/sandbox.md](docs/sandbox.md#platforms) has the details.
 
 A sandbox that is too tight could make an analyzer find less. When an analyzer was refused something, or
 left out what it should have written, the report is headed "Security report (incomplete run)", and its

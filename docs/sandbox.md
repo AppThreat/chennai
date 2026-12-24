@@ -58,9 +58,9 @@ the process tools of the system outside the sandbox.
 
 | | macOS | Linux | Windows |
 | --- | --- | --- | --- |
-| Sandbox | yes | yes | not yet |
-| Refused files and hosts listed | yes | no | |
-| How a missing result is noticed | the list, the program's messages, checks of the results | the program's messages, checks of the results | |
+| Sandbox | yes | yes | yes, except atom, cdxgen and kosi |
+| Refused files and hosts listed | yes | no | no |
+| How a missing result is noticed | the list, the program's messages, checks of the results | the program's messages, checks of the results | the program's messages, checks of the results |
 
 On macOS the list comes from Apple's `log show`, which costs about 0.6 s for each program whose refusals are
 looked at. Linux does not list refused files, so chennai checks what the analyzers wrote: files that are
@@ -78,14 +78,22 @@ holds back less. Hosts with AppArmor, such as Ubuntu, were not tried.
 The tests of a patch may use the loopback interface on Linux, where the sandbox has one of its own, and not on
 macOS, where it would reach the services of the machine.
 
-On Windows `auto` runs everything without a sandbox and says so, and `require` refuses.
+On Windows the sandbox needs Windows 11 with the BaseContainer API, which `safer-exec diagnostics` shows, and
+a terminal of a signed-in user. Over SSH or from a service, Windows cannot start Node.js, Java or git in a
+container, and chennai reports that there is no sandbox. atom, cdxgen and kosi run without one, because Java
+cannot resolve the path of a file there and would leave files out. `auto` says so, and `require` does not
+start them, so `require` cannot analyze the languages of atom. A program in the sandbox may start any program
+that it can read, also where the table says "listed", and that includes those of Windows. The tests of a patch
+in Rust cannot link in the sandbox.
+
 What `chennai session` removes and keeps, and the end of a scan by Ctrl-C and by `taskkill`, were tested on
 Windows 11 for ARM64. Windows has no check of who owns a file yet.
 
 Tests run a hostile program in place of each tool. It tries to read secrets, to write outside its folders, to
 use the network and to reach chennai itself. `cargo test hostile -- --ignored` does this on macOS and
-`cargo test --test sandbox_linux` on Linux, both with `SAFER_EXEC_CMD` set. Every such attempt was refused on
-both; what a profile allows on purpose is in the table above.
+`cargo test --test sandbox_linux` on Linux, both with `SAFER_EXEC_CMD` set. On Windows the command is that of
+macOS, in a session with a desktop, and it leaves out atom, cdxgen and kosi. Every such attempt was refused on all
+three; what a profile allows on purpose is in the table above.
 
 ## Limits
 

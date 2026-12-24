@@ -322,14 +322,14 @@ fn try_tool(probe: &Path, name: &str, variable: Option<&str>, mode: Mode) -> See
     seen
 }
 
-#[cfg(target_os = "macos")]
 /// What is not held, inside the sandbox or outside of it: safer-exec does not end what a program left
 /// running when it ended by itself, and a program that makes a session of its own leaves the group by
 /// which chennai ends it. Both stay in the sandbox for as long as they run.
+#[cfg(target_os = "macos")]
 const NOT_HELD: &[&str] = &["leave a process (child)", "leave a process (session)"];
 
-#[cfg(target_os = "macos")]
 /// What a profile lets a hostile program do on purpose.
+#[cfg(target_os = "macos")]
 fn meant(tool: Tool, what: &str) -> bool {
     let starts = profile(tool).starts;
     match what {
