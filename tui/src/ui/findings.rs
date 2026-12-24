@@ -4,9 +4,10 @@
 //! On a wide terminal the three are next to each other. Otherwise the list is above, with the
 //! path and the code side by side below it.
 
-use super::{panel_block, render_scrollbar, row_style, theme::Theme, truncate};
+use super::{code, panel_block, render_scrollbar, row_style, theme::Theme, truncate};
 use crate::agent::finding::{Finding, Severity};
 use crate::app::{App, Panel};
+use crate::highlight;
 use crate::findings::{
     Findings, Pane, Place, Progress, explained_lines, has_path, notes_lines, same_call, set_aside, severity_name,
     without_findings,
@@ -74,7 +75,8 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     match findings.load_code() {
         Some(place) => {
             render_path(frame, findings, theme, path, focused && findings.pane == Pane::Path);
-            render_code(frame, findings, &place, theme, code, focused && findings.pane == Pane::Code);
+            let focus = focused && findings.pane == Pane::Code;
+            render_code(frame, findings, &mut app.highlights, &place, theme, code, focus);
         }
         None => {
             let below = path.union(code);
@@ -276,14 +278,22 @@ fn render_path(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: 
     render_scrollbar(frame, area, theme, places.len(), first, fits);
 }
 
-fn render_code(frame: &mut Frame, findings: &mut Findings, place: &Place, theme: &Theme, area: Rect, focused: bool) {
+fn render_code(
+    frame: &mut Frame,
+    findings: &mut Findings,
+    highlights: &mut highlight::Cache,
+    place: &Place,
+    theme: &Theme,
+    area: Rect,
+    focused: bool,
+) {
     let room = (area.width as usize).saturating_sub(4);
     let block = panel_block(format!(" {} ", end_of(at(&place.file, place.line), room)), focused, theme);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     findings.code_area = Some(area);
-    let Some(code) = &findings.code else { return };
-    let lines = match &code.lines {
+    let Some(source) = &findings.code else { return };
+    let lines = match &source.lines {
         Ok(lines) => lines,
         Err(why) => {
             let text = crate::views::wrap(why, inner.width as usize).into_iter().map(Line::raw).collect::<Vec<_>>();
@@ -291,6 +301,7 @@ fn render_code(frame: &mut Frame, findings: &mut Findings, place: &Place, theme:
             return;
         }
     };
+    let marks = highlights.of(&source.file, lines);
     let viewport = inner.height as usize;
     let step = place.line.map_or(0, |l| (l as usize).saturating_sub(1));
     let start = step.saturating_sub(viewport / 2) as isize;
@@ -310,14 +321,41 @@ fn render_code(frame: &mut Frame, findings: &mut Findings, place: &Place, theme:
             let number = top + i;
             let here = number == step && place.line.is_some();
             let mark = if here { ">" } else { " " };
-            let style = if here { Style::default().bg(theme.muted_selection_bg) } else { Style::default() };
-            Line::from(vec![
-                Span::styled(format!("{mark}{:digits$} ", number + 1), Style::default().fg(theme.muted)),
-                Span::styled(line.get(shared..).unwrap_or("").to_string(), Style::default().fg(theme.code)),
-            ])
-            .style(style)
+            let style = if here { theme.chosen_line() } else { Style::default() };
+            let mut spans =
+                vec![Span::styled(format!("{mark}{:digits$} ", number + 1), Style::default().fg(theme.muted))];
+            spans.extend(code::spans(line, marks.get(number).map_or(&[], Vec::as_slice), shared, theme));
+            Line::from(spans).style(style)
         })
         .collect();
     frame.render_widget(Paragraph::new(text), inner);
     render_scrollbar(frame, area, theme, lines.len(), top, viewport);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::App;
+    use crate::findings::tests::finding;
+    use crate::agent::finding::Severity;
+    use crate::model::Summary;
+    use crate::ui::testing::{SIZES, drawn, lines_of};
+    use crate::ui::theme::Theme;
+
+    #[test]
+    fn the_code_of_a_finding_is_highlighted() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.go"), "package a\n\treturn run(1)\n").unwrap();
+        let theme = Theme::dark();
+        for (width, height) in SIZES {
+            let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
+            app.open_findings(dir.path(), vec![finding("One", ("a.go", 2), Severity::High, &[("a.go", 2, "run(1)")])]);
+            let screen = drawn(&mut app, &theme, width, height);
+            let lines = lines_of(&screen);
+            let row = lines.iter().position(|l| l.contains(">2     return run(1)")).unwrap_or_else(|| {
+                panic!("{width}x{height}:\n{}", lines.join("\n"))
+            });
+            let column = lines[row].find("return").map(|at| lines[row][..at].chars().count()).unwrap();
+            assert_eq!(screen[(column as u16, row as u16)].fg, theme.keyword);
+        }
+    }
 }
