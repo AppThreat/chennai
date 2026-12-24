@@ -218,13 +218,21 @@ object QueryHandler:
       val at = place.lastIndexOf(':')
       place.drop(at + 1).toIntOption.filter(_ => at > 0).map(line => (place, place.take(at), line))
     }
-    val internal = cpg.method.internal.l
-    def isAt(method: Method, file: String, line: Int): Boolean =
-        (method.filename == file || method.filename.endsWith("/" + file)) &&
-            method.lineNumber.exists(_ <= line) && method.lineNumberEnd.exists(_ >= line)
+    val byFile = cpg.method.internal.l.groupBy(_.filename)
+    // The name of a file can lack its directory, which only tells when one file has that name.
+    def inFile(file: String): List[Method] =
+        byFile.getOrElse(
+          file,
+          byFile.keys.filter(_.endsWith("/" + file)).toList match
+            case List(only) => byFile(only)
+            case _          => Nil
+        )
+    val files = wanted.map(_._2).distinct.map(file => file -> inFile(file)).toMap
     wanted.flatMap { (place, file, line) =>
       // The innermost function has the latest start.
-      val start = internal.filter(isAt(_, file, line)).sortBy(-_.lineNumber.fold(0)(_.intValue))
+      val start = files(file)
+          .filter(m => m.lineNumber.exists(_ <= line) && m.lineNumberEnd.exists(_ >= line))
+          .sortBy(-_.lineNumber.fold(0)(_.intValue))
       @annotation.tailrec
       def nearest(level: List[Method], seen: Set[Method], distance: Int): Option[(Method, Int)] =
           level.sortBy(_.fullName).find(isEntry) match

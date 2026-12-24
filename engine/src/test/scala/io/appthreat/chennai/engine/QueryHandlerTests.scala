@@ -88,12 +88,17 @@ class QueryHandlerTests extends AnyWordSpec with Matchers:
                   graph.addEdge(caller, call, EdgeTypes.CONTAINS)
                   graph.addEdge(call, callee, EdgeTypes.CALL)
                 graph.addNode(unused)
+                // Files with the same name in two directories, and a function that starts later.
+                for (file, from) <- List("server.js" -> 1, "api/server.js" -> 2) do
+                  val handler = method(s"in $file", from, 9).filename(file)
+                  graph.addEdge(handler, NewTag().name("framework-route").value(""), EdgeTypes.TAGGED_BY)
               }
               .cpg
       QueryHandler.entriesOf(
         graph,
-        List("src/a.js:3", "a.js:11", "src/a.js:13", "src/a.js:35", "src/b.js:3", "src/a.js:x", "")
+        List("server.js:3", "src/a.js:3", "a.js:11", "src/a.js:13", "src/a.js:35", "src/b.js:3", "src/a.js:x", "")
       ) shouldBe List(
+        ("server.js:3", "in server.js", 0),
         ("src/a.js:3", "route", 0),
         ("a.js:11", "route", 1),
         ("src/a.js:13", "route", 2)

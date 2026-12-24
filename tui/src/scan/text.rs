@@ -53,7 +53,11 @@ static OTHER_KEY: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// Where the value comes from outside of the code.
 static OUTSIDE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)environ|getenv|process\.env|\benv\(|getproperty|config\.get|\bget_?secret|vault").unwrap()
+    Regex::new(r"(?i)\benviron\s*[.\[(]|getenv|process\.env|\benv\(|getproperty|config\.get|\bget_?secret|\bvault\w*(\.|->|::)\w+\(").unwrap()
+});
+/// Where C# takes an old version away, or compares with one.
+static NOT_SET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(~[^;]*|[=!]=\s*(\w+\.)*)\b(SslProtocols|SecurityProtocolType)\.|&=").unwrap()
 });
 static NO_SECRET: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)example|placeholder|x{4}|\*{3}|dummy|sample|redacted|<|\$\{|\{\{|%\(|%s").unwrap());
@@ -156,6 +160,8 @@ static CLASSIC_EXCHANGE: LazyLock<Regex> = LazyLock::new(|| {
 pub struct Texts {
     pub facts: Vec<Fact>,
     pub notes: Vec<String>,
+    /// No file was looked at, because there are too many.
+    pub incomplete: bool,
 }
 
 fn extension(file: &str) -> &str {
@@ -191,10 +197,13 @@ pub fn secrets(text: &str, file: &str) -> Vec<(u32, bool)> {
     let mut found = Vec::new();
     for (i, line) in text.lines().enumerate() {
         let is_key = PRIVATE_KEY.is_match(line);
-        if line.len() > MAX_LINE && !is_key || OUTSIDE.is_match(line) || is_property && line.trim_start().starts_with('#') {
+        if line.len() > MAX_LINE && !is_key || is_property && line.trim_start().starts_with('#') {
             continue;
         }
         let code = if is_property { line.to_string() } else { without_comments(line, file) };
+        if OUTSIDE.is_match(&code) {
+            continue;
+        }
         let hit = pattern.captures_iter(&code).find_map(|c| {
             let sure = c.name("key").is_some();
             is_secret(&c["value"], sure).then_some(sure)
@@ -220,18 +229,35 @@ pub fn read(root: &Path, reports_dir: &Path) -> Texts {
     let (mut templates, mut places, mut exchanges) = (0, Vec::new(), Vec::new());
     let settings: Vec<(&Setting, Regex)> =
         SETTINGS.iter().filter_map(|s| Some((s, Regex::new(s.code).ok()?))).collect();
-    for file in files::own_files(root, reports_dir) {
+    let Some(files) = files::own_files(root, reports_dir) else {
+        texts.incomplete = true;
+        texts.notes.push(
+            "The project has too many files, so none was searched for keys, passwords, settings of TLS and templates.".into(),
+        );
+        return texts;
+    };
+    let (mut large, mut long) = (Vec::new(), Vec::new());
+    for file in files {
         let end = extension(&file).to_lowercase();
         let (is_key, is_template) = (KEYS.contains(&end.as_str()), TEMPLATES.contains(&end.as_str()));
         if !is_key && !is_template && end != "properties" && !files::is_source(&file) {
             continue;
         }
         let Ok(path) = confine_path(root, &file) else { continue };
-        if !path.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES) {
+        let Ok(metadata) = path.metadata() else { continue };
+        if metadata.is_file() && metadata.len() > MAX_BYTES {
+            large.push(file);
+            continue;
+        }
+        if !metadata.is_file() {
             continue;
         }
         let Ok(bytes) = std::fs::read(path) else { continue };
         let text = String::from_utf8_lossy(&bytes);
+        if !is_key {
+            let is_long = |(_, line): &(usize, &str)| line.len() > MAX_LINE;
+            long.extend(text.lines().enumerate().filter(is_long).map(|(i, _)| format!("{file}:{}", i + 1)));
+        }
         if is_template {
             templates += 1;
             let lines = text.lines().enumerate().filter(|(_, l)| l.len() <= MAX_LINE && UNESCAPED.is_match(l));
@@ -260,7 +286,7 @@ pub fn read(root: &Path, reports_dir: &Path) -> Texts {
                 }
                 let shown = |p: &Regex| p.is_match(line) && p.is_match(&without_comments(line, &file));
                 let line = i as u32 + 1;
-                texts.facts.extend(settings.iter().filter(|(_, code)| shown(code)).map(|(s, _)| Fact {
+                texts.facts.extend(settings.iter().filter(|(s, code)| shown(code) && !(s.endings.contains(&"cs") && NOT_SET.is_match(raw))).map(|(s, _)| Fact {
                     rule: s.rule.into(),
                     cwe: Some(s.cwe.into()),
                     severity: s.severity.into(),
@@ -286,6 +312,12 @@ pub fn read(root: &Path, reports_dir: &Path) -> Texts {
                 advice: Some("Change the value, and read the new one from the environment or a secret store.".into()),
                 reference: format!("{file}:{line}"),
             }));
+        }
+    }
+    for (places, what) in [(&large, "file(s) are too large"), (&long, "line(s) are too long")] {
+        if !places.is_empty() {
+            let (n, places) = (places.len(), first_of(places));
+            texts.notes.push(format!("{n} {what} to be searched for keys, passwords and settings of TLS: {places}."));
         }
     }
     if templates > 0 {
@@ -336,6 +368,9 @@ mod tests {
         assert_eq!(found("a.java", key), Some(false));
         let key = format!("const privateKey = '-----BEGIN RSA {} KEY-----\\r\\nMIIC", "PRIVATE");
         assert_eq!(found("a.ts", &key), Some(true));
+        // A name or a comment is no sign that the value comes from elsewhere.
+        assert_eq!(found("a.java", "String vaultPassword = \"Sup3rSecret1\";"), Some(false));
+        assert_eq!(found("a.py", "password = 'Hunter2hunter'  # TODO: move to vault"), Some(false));
         for (file, line) in [
             ("a.js", "const key = 'settings_page_title_of_the_form'"),
             ("a.py", "SECRET_KEY = os.environ.get('SECRET_KEY', 'abcdef123')"),
@@ -351,9 +386,21 @@ mod tests {
             ("a.java", "@Value(\"${jwt.secret}\") String secret;"),
             ("a.properties", "app.password=${DB_PASSWORD}"),
             ("a.properties", "#jwt.secret=abcdef1"),
+            ("a.py", "db_password = vault.read('pass1word')"),
         ] {
             assert_eq!(found(file, line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn files_and_lines_that_are_too_long_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: String| std::fs::write(dir.path().join(name), text).unwrap();
+        write("big.py", "x = 1\n".repeat(200_000));
+        write("long.py", format!("a = 1\npassword = 'abc12345' {}\n", "x".repeat(super::MAX_LINE)));
+        let notes = read(dir.path(), &dir.path().join("reports")).notes.join("\n");
+        assert!(notes.contains("1 file(s) are too large") && notes.contains("big.py"), "{notes}");
+        assert!(notes.contains("1 line(s) are too long") && notes.contains("long.py:2"), "{notes}");
     }
 
     #[test]
@@ -363,7 +410,9 @@ mod tests {
             ("a.rs", "let c = Client::builder().danger_accept_invalid_certs(true).build();\n// .danger_accept_invalid_certs(true)\n"),
             ("b.rs", "let c = Client::builder().danger_accept_invalid_certs(false).build();\n"),
             ("a.js", "https.createServer({ minVersion: 'TLSv1' });\nhttps.createServer({ minVersion: 'TLSv1.2' });\n"),
-            ("a.cs", "handler.SslProtocols = SslProtocols.Tls11;\nhandler.SslProtocols = SslProtocols.Tls12;\n"),
+            ("a.cs", "handler.SslProtocols = SslProtocols.Tls11;\nhandler.SslProtocols = SslProtocols.Tls12;\n\
+                ServicePointManager.SecurityProtocol &= ~(SecurityProtocolType.Ssl3 | SecurityProtocolType.Tls);\n\
+                if (used == SslProtocols.Tls) Warn();\n"),
             ("a.py", "k = rsa.generate_private_key(public_exponent=65537, key_size=1024)\nx = X25519PrivateKey.generate()\n"),
         ] {
             std::fs::write(dir.path().join(file), text).unwrap();

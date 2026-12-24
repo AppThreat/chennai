@@ -45,8 +45,8 @@ impl Part {
 }
 
 /// The parts of the project in `source`. The language that its build files name comes first, and the
-/// others follow by their number of files.
-pub fn parts(source: &Path, reports_dir: &Path) -> Vec<Part> {
+/// others follow by their number of files. Returned with what no part has, and why.
+pub fn parts(source: &Path, reports_dir: &Path) -> (Vec<Part>, Option<(String, String)>) {
     let mut languages = files::languages(source, reports_dir);
     let named = bom::detect_language(source);
     let for_atom = bom::atom_gen::detect_language(source);
@@ -58,9 +58,16 @@ pub fn parts(source: &Path, reports_dir: &Path) -> Vec<Part> {
         languages.insert(0, main);
     }
     let mut parts: Vec<Part> = Vec::new();
+    let mut left = None;
     for (name, id) in languages {
         let language = if id == "js" && for_atom == Some("ts") { "ts" } else { id };
-        let directories = if id == "rust" { workspaces(source, reports_dir) } else { vec![String::new()] };
+        let directories = if id == "rust" {
+            let (found, rest) = workspaces(source, reports_dir, MAX_WORKSPACES);
+            left = rest;
+            found
+        } else {
+            vec![String::new()]
+        };
         for directory in directories {
             let place = match directory.as_str() {
                 "" => id.to_string(),
@@ -70,26 +77,43 @@ pub fn parts(source: &Path, reports_dir: &Path) -> Vec<Part> {
             parts.push(Part { name, language, analyzer: Analyzer::for_language(id), directory, reports_dir: own });
         }
     }
-    parts
+    (parts, left)
 }
 
 /// The directories of the Cargo workspaces of a project, relative to it. A crate that is in no
-/// workspace is one by itself.
-fn workspaces(source: &Path, reports_dir: &Path) -> Vec<String> {
-    let mut manifests = files::named(source, reports_dir, "Cargo.toml");
+/// workspace is one by itself. Returned with those that are left out, and why.
+fn workspaces(source: &Path, reports_dir: &Path, limit: usize) -> (Vec<String>, Option<(String, String)>) {
+    let Some(mut manifests) = files::named(source, reports_dir, "Cargo.toml") else {
+        let left = "Rust outside of the workspace in the top directory".to_string();
+        return (vec![String::new()], Some((left, "the project has too many files to look for others".into())));
+    };
     // A workspace lies above its members.
     manifests.sort_by_key(|m| (m.matches('/').count(), m.clone()));
     let mut known: BTreeSet<PathBuf> = BTreeSet::new();
-    let mut found = Vec::new();
+    let (mut found, mut left) = (Vec::new(), Vec::new());
     for manifest in manifests {
         let path = source.join(&manifest);
-        if known.contains(&path) || found.len() == MAX_WORKSPACES {
+        if known.contains(&path) {
+            continue;
+        }
+        let directory = manifest.strip_suffix("Cargo.toml").unwrap_or("").trim_end_matches('/').to_string();
+        if found.len() == limit {
+            left.push(directory);
             continue;
         }
         known.extend(members(&path));
-        found.push(manifest.strip_suffix("Cargo.toml").unwrap_or("").trim_end_matches('/').to_string());
+        found.push(directory);
     }
-    if found.is_empty() { vec![String::new()] } else { found }
+    if found.is_empty() {
+        found.push(String::new());
+    }
+    let count = left.len();
+    let names = left.into_iter().take(10).collect::<Vec<_>>().join(", ");
+    let rest = (count > 0).then(|| {
+        let more = if count > 10 { format!(" and {} more", count - 10) } else { String::new() };
+        (format!("Rust in {names}{more}"), format!("a scan looks at no more than {limit} Cargo workspaces"))
+    });
+    (found, rest)
 }
 
 /// The manifests of the crates in the workspace of `manifest`.
@@ -173,5 +197,23 @@ impl Backend for Inside {
     }
     fn clone_box(&self) -> Box<dyn Backend> {
         Box::new(Inside { report: self.report.clone_box(), directory: self.directory.clone() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crates_beyond_the_limit_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::create_dir_all(dir.path().join(name)).unwrap();
+            std::fs::write(dir.path().join(name).join("Cargo.toml"), "[workspace]\n").unwrap();
+        }
+        let (found, left) = workspaces(dir.path(), Path::new("/none"), 2);
+        assert_eq!(found, ["a", "b"]);
+        assert_eq!(left.unwrap().0, "Rust in c");
+        assert_eq!(workspaces(dir.path(), Path::new("/none"), 3).1, None);
     }
 }

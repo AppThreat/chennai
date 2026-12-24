@@ -102,12 +102,13 @@ pub fn examine(path: &Path, engine: Option<&str>) -> Result<Report, String> {
     });
     let counts = files::counts(&source, &reports_dir);
     let mut languages: Vec<Language> = Vec::new();
-    for part in parts::parts(&source, &reports_dir) {
+    for part in parts::parts(&source, &reports_dir).0 {
         // Rust has a part for each workspace.
         if languages.iter().any(|l| l.name == part.name) {
             continue;
         }
-        let manifest = |name: &str| !files::named(&source, &reports_dir, name).is_empty();
+        // In a project with too many files it is not known.
+        let manifest = |name: &str| files::named(&source, &reports_dir, name).is_none_or(|f| !f.is_empty());
         languages.push(Language {
             name: part.name.to_string(),
             analyzer: analyzer(&part),

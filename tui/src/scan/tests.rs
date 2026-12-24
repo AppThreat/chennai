@@ -569,7 +569,8 @@ fn a_project_has_a_part_for_each_language_and_workspace() {
     write("web/c.js", "x");
     write("third_party/zlib/a.c", "x");
     let reports = root.join("reports");
-    let parts = parts::parts(&root, &reports);
+    let (parts, left) = parts::parts(&root, &reports);
+    assert_eq!(left, None);
     let titles: Vec<String> = parts.iter().map(parts::Part::title).collect();
     // The build file names Rust, although more files are in JavaScript.
     assert_eq!(titles, ["Rust", "Rust in tools/b", "JavaScript and TypeScript"]);

@@ -16,7 +16,7 @@ use crate::agent::redact::redact_secrets;
 use crate::agent::report::{Report, View, hidden_lines, select};
 use crate::agent::triage;
 use crate::scan::source::Sources;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const STYLE: &str = include_str!("html.css");
 /// The kinds of weakness under what to do first, and the places named for each.
@@ -29,6 +29,17 @@ const MAX_CODE: usize = 240;
 /// The places in the middle of a path that are open on the page, and those that are there at all.
 const OPEN_STOPS: usize = 3;
 const MAX_STOPS: usize = 30;
+
+/// The code that the page shows, and the lines on which a finding says that there is a secret. A name
+/// that nobody knows can hold one, so the text of the line does not tell.
+struct Code<'a> {
+    sources: Sources<'a>,
+    secrets: &'a BTreeSet<(String, u32)>,
+}
+
+fn is_about_a_secret(f: &Finding) -> bool {
+    f.cwe.as_deref().is_some_and(|c| cwe_family(c) == "hardcoded-secret")
+}
 
 /// Untrusted text as text.
 fn text(raw: &str) -> String {
@@ -89,9 +100,12 @@ pub fn render(report: &Report, view: &View, root: Option<&str>) -> String {
     } else {
         first_section(&mut out, &selection.shown);
         out.push_str("<h2>Findings</h2>\n");
-        let mut sources = Sources::new(root);
+        let ends = |f: &Finding| [(f.source.file.clone(), f.source.line), (f.sink.file.clone(), f.sink.line)];
+        let about = report.findings.iter().filter(|f| is_about_a_secret(f));
+        let secrets = about.flat_map(ends).filter_map(|(file, line)| Some((file, line?))).collect();
+        let mut code = Code { sources: Sources::new(root), secrets: &secrets };
         for finding in &selection.shown {
-            finding_section(&mut out, finding, &mut sources);
+            finding_section(&mut out, finding, &mut code);
         }
     }
     for line in hidden_lines(&selection, view) {
@@ -162,7 +176,7 @@ fn first_section(out: &mut String, shown: &[&Finding]) {
     }
 }
 
-fn finding_section(out: &mut String, f: &Finding, sources: &mut Sources) {
+fn finding_section(out: &mut String, f: &Finding, code: &mut Code) {
     let class = f.cwe.as_deref().map(|c| format!("{} | ", text(c))).unwrap_or_default();
     let confidence = match f.confidence {
         Confidence::Confirmed => "confirmed",
@@ -178,12 +192,12 @@ fn finding_section(out: &mut String, f: &Finding, sources: &mut Sources) {
     ));
 
     // The lines of a file that has changed since would stand beside the wrong step.
-    let changed = f.code_digest.as_ref().is_some_and(|d| *d != triage::code_digest(f, sources));
+    let changed = f.code_digest.as_ref().is_some_and(|d| *d != triage::code_digest(f, &mut code.sources));
     if changed {
         out.push_str("<p class=\"warn\">The code has changed since the report was made, so this is the code of the report.</p>\n");
     }
-    let mut none = Sources::new(None);
-    let sources = if changed { &mut none } else { sources };
+    let mut none = Code { sources: Sources::new(None), secrets: code.secrets };
+    let sources = if changed { &mut none } else { code };
     let steps = f.proof.witness.as_ref().map(|w| w.steps.as_slice()).unwrap_or(&[]);
     let path = explain::stops(steps);
     match path.as_slice() {
@@ -261,7 +275,7 @@ fn finding_section(out: &mut String, f: &Finding, sources: &mut Sources) {
     out.push_str("</article>\n");
 }
 
-fn stop(out: &mut String, number: usize, stop: &Stop<'_>, what: &str, sources: &mut Sources) {
+fn stop(out: &mut String, number: usize, stop: &Stop<'_>, what: &str, sources: &mut Code) {
     let place = format!("{number}. {}", at(&stop.first.file, stop.first.line));
     let code = code_at(&stop.first.file, stop.first.line, &stop.last.code, sources);
     row(out, &place, what, &code);
@@ -273,8 +287,8 @@ fn row(out: &mut String, place: &str, what: &str, code: &str) {
 
 /// The lines around a place, or the code of the report when the file cannot be read. A line with what
 /// looks like a secret is left out.
-fn code_at(file: &str, line: Option<u32>, or: &str, sources: &mut Sources) -> String {
-    let mut lines = line.map(|n| sources.excerpt(file, n, AROUND)).unwrap_or_default();
+fn code_at(file: &str, line: Option<u32>, or: &str, code: &mut Code) -> String {
+    let mut lines = line.map(|n| code.sources.excerpt(file, n, AROUND)).unwrap_or_default();
     if lines.is_empty() {
         lines.push((line.unwrap_or(0), or.split_whitespace().collect::<Vec<_>>().join(" ")));
     }
@@ -290,9 +304,11 @@ fn code_at(file: &str, line: Option<u32>, or: &str, sources: &mut Sources) -> St
     }
     let secrets = crate::scan::secrets(&whole, file);
     let mut out = String::from("<pre>");
-    for (i, (n, code)) in lines.iter().enumerate() {
-        let is_secret = safe[i] != code || secrets.iter().any(|(at, _)| *at as usize == i + 1);
-        let shown = if is_secret { "(what looks like a secret is not shown)".into() } else { clip(code, MAX_CODE) };
+    for (i, (n, own)) in lines.iter().enumerate() {
+        let is_secret = safe[i] != own
+            || secrets.iter().any(|(at, _)| *at as usize == i + 1)
+            || code.secrets.contains(&(file.to_string(), *n));
+        let shown = if is_secret { "(what looks like a secret is not shown)".into() } else { clip(own, MAX_CODE) };
         let mark = if Some(*n) == line { " class=\"at\"" } else { "" };
         let number = if *n == 0 { String::new() } else { n.to_string() };
         out.push_str(&format!("<span{mark}><i>{number}</i>{}</span>", text(&shown)));
@@ -413,6 +429,20 @@ mod tests {
             "main", "meta", "ol", "p", "pre", "section", "span", "strong", "style", "summary", "title", "ul",
         ];
         assert!(tags.iter().all(|t| known.contains(t)), "{tags:?}");
+    }
+
+    #[test]
+    fn a_key_with_an_unknown_name_is_not_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.go"), "master := []byte(\"q7Zp2LmX9vBt4RsW\")\nrun(q)\n").unwrap();
+        let mut key = finding("A key", "a.go", 1, ProofState::Proven);
+        key.cwe = Some("CWE-321".into());
+        key.proof.witness = None;
+        let beside = finding("Another", "a.go", 2, ProofState::Proven);
+        for root in [dir.path().to_str(), None] {
+            let html = page(&report(vec![key.clone(), beside.clone()], true), root);
+            assert!(html.contains("run(q)") && !html.contains("q7Zp2"), "{html}");
+        }
     }
 
     #[test]

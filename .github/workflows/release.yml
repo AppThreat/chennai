@@ -103,7 +103,7 @@ jobs:
           for tool in golem rusi kosi dosai; do
             export "${tool^^}_CMD=$modules/@cdxgen/cdxgen-plugins-bin-linux-amd64/plugins/$tool/$tool-linux-amd64"
           done
-          (cd tui && cargo test scan:: -- --include-ignored)
+          (cd tui && cargo test -- --include-ignored scan:: rusi::runner)
           cd bench
           cargo run --quiet -- run --mode scan --chennai ../tui/target/release/chennai --results-dir "$RUNNER_TEMP/scan"
           cargo run --quiet -- score --results-dir "$RUNNER_TEMP/scan" --expect scan-expected.toml

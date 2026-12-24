@@ -141,12 +141,12 @@ fn each_part(
         let result = opened.and_then(|opened| use_opened(opened, reports_dir, record()));
         return result.err().map(|e| (String::new(), e)).into_iter().collect();
     }
-    let parts = parts::parts(source, reports_dir);
+    let (parts, left) = parts::parts(source, reports_dir);
     if parts.is_empty() {
         return vec![(String::new(), "no source files in a language that chennai can analyze".into())];
     }
     let code = files::code(source, reports_dir);
-    let mut failed = Vec::new();
+    let mut failed: Vec<(String, String)> = left.into_iter().collect();
     for part in parts {
         let result = open_part(&part, prepared, code.as_deref(), engine)
             .and_then(|(opened, notes)| {
@@ -211,6 +211,9 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
             true => super::text::read(&prepared.source, &prepared.reports_dir),
             false => Default::default(),
         };
+        if texts.incomplete {
+            status = StageStatus::Truncated;
+        }
         let mut entries = BTreeMap::new();
         let missed = each_part(&prepared, options.engine.as_deref(), |part| {
             if !add_findings(part)? {

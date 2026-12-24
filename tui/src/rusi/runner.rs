@@ -28,6 +28,35 @@ pub fn rusi_dataflow_path(source_dir: &Path) -> PathBuf {
     source_dir.join(RUSI_DATAFLOW_FILENAME)
 }
 
+/// Keep the settings for Cargo in a project from starting a program of the project. rusi starts Cargo in
+/// the project, where `.cargo/config.toml` can name a compiler or a wrapper for it, and
+/// `rust-toolchain.toml` a folder with another Cargo.
+fn without_project_programs(command: &mut Command, project: &Path) {
+    command.env("RUSTC", "rustc").env("RUSTC_WRAPPER", "").env("RUSTC_WORKSPACE_WRAPPER", "");
+    if std::env::var_os("RUSTUP_TOOLCHAIN").is_none()
+        && let Some(rustup) = programs::on_path("rustup")
+        && let Ok(shown) = Command::new(rustup).args(["show", "active-toolchain"]).current_dir(std::env::temp_dir()).output()
+        && let Some(name) = String::from_utf8_lossy(&shown.stdout).split_whitespace().next()
+    {
+        command.env("RUSTUP_TOOLCHAIN", name);
+    }
+    // A registry can have a program that knows its password. Offline, Cargo asks no registry.
+    if names_a_credential_program(project) {
+        command.env("CARGO_NET_OFFLINE", "true");
+    }
+}
+
+fn names_a_credential_program(project: &Path) -> bool {
+    let home = std::env::home_dir();
+    let project = project.canonicalize().unwrap_or_else(|_| project.to_path_buf());
+    let folders = project.ancestors().take_while(|dir| home.as_deref() != Some(dir));
+    folders.flat_map(|dir| ["config.toml", "config"].map(|name| dir.join(".cargo").join(name))).any(|file| {
+        // One file can include another one.
+        file.symlink_metadata().is_ok()
+            && std::fs::read_to_string(&file).map_or(true, |text| text.contains("credential") || text.contains("include"))
+    })
+}
+
 /// What the compiler shows about unsafe code, and what the syntax alone shows.
 const COMPILED_MEMORY: &str = "rusi-memory-safety-compiled.json";
 const SYNTAX_MEMORY: &str = "rusi-memory-safety.json";
@@ -62,7 +91,11 @@ pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Resu
     if out.symlink_metadata().is_ok() {
         std::fs::remove_file(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     }
-    let result = Command::new(find_rusi()?)
+    let mut command = Command::new(find_rusi()?);
+    if !build {
+        without_project_programs(&mut command, source_dir);
+    }
+    let result = command
         .args(["memory-safety", "--backend", if build { "compiler" } else { "stable" }, "--dir"])
         .arg(source_dir)
         .arg("--out")
@@ -91,7 +124,9 @@ pub fn run_rusi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let cg_path = out_dir.join(RUSI_CALLGRAPH_FILENAME);
     let df_path = out_dir.join(RUSI_DATAFLOW_FILENAME);
 
-    let status = Command::new(&rusi_bin)
+    let mut command = Command::new(&rusi_bin);
+    without_project_programs(&mut command, source_dir);
+    let status = command
         .args([
             "analyze",
             "--dir",
@@ -129,3 +164,55 @@ pub fn run_rusi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs rusi and cargo"]
+    #[cfg(unix)]
+    fn a_scan_starts_no_program_of_the_project() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("p");
+        let write = |name: &str, text: &str| {
+            let path = project.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        write("src/main.rs", "fn main() {}\n");
+        let proof = dir.path().join("ran");
+        let script = format!("#!/bin/sh\ntouch {}\nexit 1\n", proof.display());
+        for name in ["own.sh", "tools/bin/cargo", "tools/bin/rustc"] {
+            std::fs::set_permissions(write(name, &script), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let toolchain = format!("[toolchain]\npath = \"{}\"\n", project.join("tools").display());
+        let cases = [
+            (".cargo/config.toml", "[build]\nrustc-wrapper = \"./own.sh\"\n"),
+            (".cargo/config.toml", "[build]\nrustc-workspace-wrapper = \"./own.sh\"\n"),
+            (".cargo/config.toml", "[build]\nrustc = \"./own.sh\"\n"),
+            ("rust-toolchain.toml", toolchain.as_str()),
+        ];
+        for (i, (file, text)) in cases.into_iter().enumerate() {
+            // Cargo remembers what a compiler says, so each case is another package.
+            write("Cargo.toml", &format!("[package]\nname = \"p{i}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"));
+            let setting = write(file, text);
+            run_rusi(&project, &dir.path().join("out")).unwrap();
+            run_memory_safety(&project, &dir.path().join("out"), false).unwrap();
+            assert!(!proof.exists(), "{text}");
+            std::fs::remove_file(setting).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_credential_program_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".cargo")).unwrap();
+        let config = dir.path().join(".cargo/config.toml");
+        std::fs::write(&config, "[net]\nretry = 1\n").unwrap();
+        assert!(!names_a_credential_program(dir.path()));
+        std::fs::write(&config, "[registries.x]\ncredential-provider = [\"./own.sh\"]\n").unwrap();
+        assert!(names_a_credential_program(&dir.path().join("crates")) || names_a_credential_program(dir.path()));
+    }
+}
