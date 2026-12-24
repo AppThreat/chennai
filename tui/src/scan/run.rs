@@ -521,6 +521,14 @@ pub fn compare_files(ctx: &AgentCtx) -> bool {
     !own
 }
 
+/// [`compare_files`], as sentences that are not kept in the run.
+pub fn missing_files(ctx: &AgentCtx) -> Vec<String> {
+    let (Some(root), Some(reports_dir)) = (&ctx.source_root, &ctx.reports_dir) else { return Vec::new() };
+    let Some(analyzed) = files_of(ctx) else { return Vec::new() };
+    let others = "this analysis holds nothing of that language, and `chennai scan` analyzes each language";
+    files::missing(Path::new(root), Path::new(reports_dir), &analyzed, others).0
+}
+
 /// The files that the open analysis is about, when that is known.
 fn files_of(ctx: &AgentCtx) -> Option<Analyzed> {
     let mut analyzed = Analyzed::default();

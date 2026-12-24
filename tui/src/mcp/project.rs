@@ -71,6 +71,7 @@ impl Project {
         let root = (!is_bom || text("source").is_some()).then(|| source.to_string_lossy().into_owned());
         let ctx = AgentCtx::without_model(engine, backend, root, reports_dir, run);
         let project = Project { ctx, path, analysis: options.analysis, _recording: recording };
+        notes.extend(crate::scan::shortfalls(&project.ctx));
         let text = project.describe(&notes);
         Ok((project, text))
     }
@@ -159,7 +160,7 @@ fn open_atom(
     let atom = match found {
         Some(atom) => atom,
         None if options.analysis && path.is_dir() => {
-            let language = crate::scan::atom_language(source);
+            let language = crate::bom::atom_gen::language_for(source);
             let output = crate::bom::atom_output_path(source);
             let fresh = output.symlink_metadata().is_err();
             match crate::bom::generate_atom(source, &output, language) {

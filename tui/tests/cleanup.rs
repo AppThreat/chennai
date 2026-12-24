@@ -56,6 +56,7 @@ impl Bench {
             .env("MARKS", self.path("marks"))
             .env_remove("CHENNAI_ENGINE")
             .env_remove("CDXGEN_CMD")
+            .env_remove("CHENNAI_SANDBOX")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());

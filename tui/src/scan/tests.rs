@@ -32,10 +32,10 @@ fn a_project_without_build_files_is_read_in_the_language_of_its_files() {
     let dir = tempfile::tempdir().unwrap();
     for (file, language) in [("A.java", "java"), ("a.py", "py"), ("a.c", "cpp")] {
         std::fs::write(dir.path().join(file), "").unwrap();
-        assert_eq!(super::atom_language(dir.path()), language, "{file}");
+        assert_eq!(crate::bom::atom_gen::language_for(dir.path()), language, "{file}");
         std::fs::remove_file(dir.path().join(file)).unwrap();
     }
-    assert_eq!(super::atom_language(dir.path()), "all");
+    assert_eq!(crate::bom::atom_gen::language_for(dir.path()), "all");
 }
 
 fn analyzer(name: &str) -> Analyzer {
@@ -1000,4 +1000,21 @@ fn a_statement_with_numbered_placeholders_can_still_hold_input() {
     assert!(safe.findings.is_empty() && safe.left_out[0].contains("numbers"), "{:?}", safe.left_out);
     let text = "func f(r *http.Request) {\n\tq := fmt.Sprintf(\"a = $%d ORDER BY %s\", n, r.FormValue(\"by\"))\n\trows, err := db.Query(q, args...)";
     assert_eq!(run(text).findings.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_source_file_that_cannot_be_read_makes_the_run_incomplete() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.py");
+    std::fs::write(&file, "a = 1\n").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root reads it anyway.
+    if std::fs::read(&file).is_ok() {
+        return;
+    }
+    let texts = super::text::read(dir.path(), &dir.path().join("reports"));
+    assert!(texts.incomplete);
+    assert!(texts.notes.iter().any(|n| n.contains("could not be read") && n.contains("a.py")), "{:?}", texts.notes);
 }

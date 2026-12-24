@@ -203,6 +203,19 @@ fn the_tests_of_a_project_cannot_write_the_go_cache_that_projects_share() {
 }
 
 #[test]
+fn php_is_shown_its_settings_and_not_those_of_a_web_server() {
+    let dir = tempfile::tempdir().unwrap();
+    for part in ["cli", "mods-available", "fpm"] {
+        std::fs::create_dir_all(dir.path().join("php/8.2").join(part)).unwrap();
+    }
+    let found = grants::php_settings(dir.path());
+    assert!(found.contains(&dir.path().join("php/8.2/cli")));
+    assert!(found.contains(&dir.path().join("php/8.2/mods-available")));
+    assert!(!found.iter().any(|p| p.ends_with("fpm") || p.ends_with("php")));
+    assert!(profile(Tool::Atom).needs.contains(&super::profiles::Needs::Php));
+}
+
+#[test]
 fn rust_tools_do_not_see_the_credentials_of_cargo() {
     let machine = Machine::new();
     let program = machine.program("tools/bin/rusi", "x");

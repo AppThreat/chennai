@@ -43,7 +43,7 @@ pub const ATOM_FILENAME: &str = "app.atom";
 /// | `Gemfile` / `Gemfile.lock`                  | `rb`         |
 /// | `CMakeLists.txt` / `CMakeCache.txt` / `configure` / `meson.build` | `cpp` |
 ///
-/// Returns `None` when no marker is found — callers may fall back to `"all"`.
+/// Returns `None` when no marker is found.
 pub fn detect_language(source_dir: &Path) -> Option<&'static str> {
     // TypeScript markers (checked before plain JS because tsconfig.json
     // co-exists with package.json in TypeScript projects).
@@ -83,6 +83,12 @@ pub fn detect_language(source_dir: &Path) -> Option<&'static str> {
     }
 
     None
+}
+
+/// The language to give atom for `source_dir`: the one that its build files name, or else the one of
+/// most of its source files. atom refuses `all`, which stands for a project that has neither.
+pub fn language_for(source_dir: &Path) -> &'static str {
+    detect_language(source_dir).or_else(|| crate::scan::main_language(source_dir)).unwrap_or("all")
 }
 
 /// Return `true` when at least one of the `names` exists as a file in `dir`.
@@ -642,6 +648,15 @@ mod tests {
     fn test_detect_language_unknown() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(detect_language(dir.path()), None);
+    }
+
+    #[test]
+    fn a_project_without_build_files_gets_the_language_of_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("record.c"), "int main(void) { return 0; }\n").unwrap();
+        assert_eq!(language_for(dir.path()), "cpp");
+        std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+        assert_eq!(language_for(dir.path()), "js");
     }
 
     #[test]

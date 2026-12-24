@@ -25,6 +25,8 @@ pub enum Needs {
     JavaPackages,
     /// The Python packages of the user.
     PythonPackages,
+    /// The settings of PHP, which name the extensions it loads.
+    Php,
     /// The settings of git of the user, without the file of its credentials.
     GitSettings,
 }
@@ -188,7 +190,7 @@ pub const ALL: &[Profile] = &[
         name: "atom",
         tool: Some(Tool::Atom),
         helpers: &["node", "java", "astgen", "phpastgen", "rbastgen", "php", "ruby", "dotnet", "scalasem"],
-        needs: &[Needs::Jdk, Needs::JavaPackages, Needs::PythonPackages],
+        needs: &[Needs::Jdk, Needs::JavaPackages, Needs::PythonPackages, Needs::Php],
         // The parsers are chosen by the language, and some are shell scripts.
         starts: Starts::Readable,
         env: &["JAVA_HOME", "ATOM_JAVA_HOME", "ATOM_JVM_ARGS", "JAVA_OPTS", "ASTGEN_IGNORE_DIRS"],
@@ -202,7 +204,7 @@ pub const ALL: &[Profile] = &[
         name: "cdxgen",
         tool: Some(Tool::Cdxgen),
         helpers: &["node", "java", "dotnet", "atom", "astgen", "phpastgen", "rbastgen", "php", "ruby", "python3"],
-        needs: &[Needs::Jdk, Needs::JavaPackages, Needs::PythonPackages, Needs::Dotnet],
+        needs: &[Needs::Jdk, Needs::JavaPackages, Needs::PythonPackages, Needs::Dotnet, Needs::Php],
         // It chooses its programs by what it finds in the project.
         starts: Starts::Readable,
         env: &["JAVA_HOME", "ATOM_JAVA_HOME", "ATOM_CMD", "CDXGEN_PLUGINS_DIR"],
@@ -323,7 +325,7 @@ pub const ALL: &[Profile] = &[
         // The command is the user's. It gets the usual toolchains, without their caches of packages
         // except those of Go and Rust, and no network.
         helpers: &["node", "npm", "python3", "go", "cargo", "rustc", "rustup", "java", "mvn", "gradle", "ruby", "php", "dotnet", "make"],
-        needs: &[Needs::Go, Needs::Rust, Needs::Jdk],
+        needs: &[Needs::Go, Needs::Rust, Needs::Jdk, Needs::Php],
         starts: Starts::Readable,
         env: &["JAVA_HOME"],
         check: true,
