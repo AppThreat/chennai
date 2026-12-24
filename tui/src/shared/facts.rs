@@ -40,7 +40,12 @@ pub fn of_dosai_methods(report: &Value) -> Vec<Fact> {
         .map(|f| Fact {
             rule: text(&f["Kind"]),
             cwe: some(&f["Cwe"]),
-            severity: text(&f["Severity"]),
+            // An action that the code opens to anyone by name, such as a sign-in, is open on purpose.
+            severity: if text(&f["Kind"]) == "SensitiveUnauthenticatedEndpoint" && text(&f["Evidence"]).contains("[AllowAnonymous]") {
+                "low".into()
+            } else {
+                text(&f["Severity"])
+            },
             unsure: text(&f["Confidence"]).eq_ignore_ascii_case("low"),
             title: text(&f["Title"]),
             file: text(&f["FileName"]),

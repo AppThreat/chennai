@@ -564,7 +564,8 @@ static UNESCAPED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\|\s*safe\b|autoescape\s+false|autoescape\s*=\s*False|Markup\(").unwrap());
 /// Text that starts with a host and a `/`, or with one `/`, and goes on with a value.
 static FIXED_START: LazyLock<Regex> = LazyLock::new(|| {
-    let start = r"https?://[\w.-]+(:\d+)?/|(?:redirect:)?/\w";
+    // `~/` starts a path of the application in ASP.NET.
+    let start = r"https?://[\w.-]+(:\d+)?/|(?:redirect:)?/\w|~/\w";
     Regex::new(&format!(r#"(^|[^+\s])\s*[fbru$@]{{0,2}}["'`]({start})[^"'`]*(["'`]\s*[+%.]|[{{%])"#)).unwrap()
 });
 

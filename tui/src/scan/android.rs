@@ -343,7 +343,8 @@ fn manifest(root: &Path, file: &str, app: &mut App, texts: &mut Texts) {
             let (severity, title) = match any {
                 None => ("high", format!("The content provider {name} is open to every app")),
                 Some(_) if !read => ("high", format!("The content provider {name} asks for a permission that every app gets")),
-                Some(_) => ("medium", format!("The content provider {name} can be written by every app")),
+                // Whether there is anything to write is in the code of the provider.
+                Some(_) => ("low", format!("The content provider {name} asks for a permission to be read, and none to be written")),
             };
             texts.facts.push(fact("android-exported-provider", "CWE-926", severity, title, file, line, EXPORT_ADVICE));
         } else if !is_launcher(component) && !filtered && !guarded(asked) {
@@ -431,6 +432,11 @@ static FUNCTION: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .unwrap()
 });
+/// Whether a line starts a function, and not a statement that looks like the head of one.
+fn starts_function(line: &str) -> bool {
+    let first = line.trim_start().split([' ', '(']).next().unwrap_or("");
+    !matches!(first, "else" | "return" | "new" | "throw") && FUNCTION.is_match(line)
+}
 /// What another app can put into an intent.
 static INTENT_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
@@ -465,6 +471,36 @@ static UNIVERSAL_FILE_ACCESS: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// A fixed address whose host ends before the value is added.
 static FIXED_HOST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\s*"(?:https?://[^"/$]+/|file:///android_asset/)"#).unwrap());
+
+/// A page that is a part of the app.
+static PAGE_OF_APP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^\s*"(?:file:///android_asset/|https://appassets\.androidplatform\.net/)[^"$]*"\s*$"#).unwrap());
+
+/// Whether every address that a file loads is a page of the app, as a text or as a constant of the file. A
+/// file without such a call says nothing about what its views show.
+fn shows_only_own_pages(lines: &[String]) -> bool {
+    let mut loaded = 0;
+    for (i, line) in lines.iter().enumerate() {
+        // A script runs in the page that is there.
+        for call in LOADS.find_iter(line).filter(|c| !c.as_str().starts_with("evaluateJavascript")) {
+            let argument = arguments(lines, i, call.end());
+            let name = argument.trim();
+            if name.starts_with("\"javascript:") {
+                continue;
+            }
+            let constant = || {
+                let given = Regex::new(&format!(r"\b{}\b[\w\s:]*=(.*?);?\s*$", regex::escape(name))).ok()?;
+                lines.iter().find_map(|l| given.captures(l).map(|c| PAGE_OF_APP.is_match(&c[1])))
+            };
+            let is_name = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+            if !PAGE_OF_APP.is_match(name) && !(is_name && constant() == Some(true)) {
+                return false;
+            }
+            loaded += 1;
+        }
+    }
+    loaded > 0
+}
 
 /// The text without block comments, with as many lines.
 fn lines_of(text: &str, file: &str) -> Vec<String> {
@@ -588,17 +624,22 @@ struct Code {
 }
 
 fn code_findings(code: &[Code], app: &App, texts: &mut Texts) {
-    let mut all = Vec::new();
+    let (mut all, mut own_pages) = (Vec::new(), Vec::new());
     for Code { file, lines } in code {
         let has_web_view = lines.iter().any(|l| l.contains("WebView"));
-        let mut starts: Vec<usize> = (0..lines.len()).filter(|i| FUNCTION.is_match(&lines[*i])).collect();
+        let mut starts: Vec<usize> = (0..lines.len()).filter(|i| starts_function(&lines[*i])).collect();
         starts.push(lines.len());
         for pair in starts.windows(2) {
             let body = &lines[pair[0]..pair[1]];
             all.extend(hits(body, pair[0], has_web_view).into_iter().map(|hit| (file, hit)));
         }
         if lines.iter().any(|l| SCRIPT_ON.is_match(l)) {
+            let own = shows_only_own_pages(lines);
             for (i, _) in lines.iter().enumerate().filter(|(_, l)| l.contains("addJavascriptInterface(")) {
+                if own {
+                    own_pages.push(format!("{file}:{}", i + 1));
+                    continue;
+                }
                 let mut found = fact(
                     "webview-bridge",
                     "CWE-749",
@@ -654,17 +695,15 @@ fn code_findings(code: &[Code], app: &App, texts: &mut Texts) {
         found.unsure = true;
         texts.facts.push(found);
     }
-    for (places, reason) in [
-        (unreachable, "the manifest does not let another app start that part of the app"),
-        (checked, "the function checks the value first, and a rule cannot tell if that is enough"),
+    let intent = "call(s) with a value of an intent were not reported, because";
+    for (places, what) in [
+        (unreachable, format!("{intent} the manifest does not let another app start that part of the app")),
+        (checked, format!("{intent} the function checks the value first, and a rule cannot tell if that is enough")),
+        (own_pages, "bridge(s) to scripts of a WebView were not reported, because the file loads only pages of the app in it".into()),
     ] {
         if !places.is_empty() {
             let shown = places.iter().take(MAX_PLACES).cloned().collect::<Vec<_>>().join(", ");
-            texts.notes.push(format!(
-                "{} call(s) with a value of an intent were not reported, because {reason}: {}.",
-                places.len(),
-                visible(&shown)
-            ));
+            texts.notes.push(format!("{} {what}: {}.", places.len(), visible(&shown)));
         }
     }
 }
@@ -845,6 +884,19 @@ class Page : Activity() {
         let (facts, notes) = found(&[("src/main/AndroidManifest.xml", &manifest), ("src/main/java/a/Page.kt", REPAIRED)]);
         assert!(facts.is_empty(), "{facts:?}");
         assert!(notes.contains("checks the value first") && notes.contains("Page.kt:14"), "{notes}");
+    }
+
+    #[test]
+    fn a_bridge_in_a_view_of_pages_of_the_app_is_named_and_not_reported() {
+        let manifest = manifest("", "");
+        let file = "class Page {\n    fun show(web: WebView) {\n        web.settings.javaScriptEnabled = true\n        \
+                    web.addJavascriptInterface(Bridge(), \"app\")\n        web.loadUrl(START)\n        web.evaluateJavascript(script, null)\n    }\n    \
+                    private const val START = \"file:///android_asset/page.html\"\n}\n";
+        let (facts, notes) = found(&[("AndroidManifest.xml", &manifest), ("Page.kt", file)]);
+        assert!(facts.is_empty() && notes.contains("Page.kt:4"), "{facts:?} {notes}");
+        let file = file.replace("file:///android_asset/page.html", "https://example.org/");
+        let (facts, _) = found(&[("AndroidManifest.xml", &manifest), ("Page.kt", &file)]);
+        assert_eq!(facts.len(), 1, "{facts:?}");
     }
 
     #[test]
