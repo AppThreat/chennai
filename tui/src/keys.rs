@@ -406,6 +406,65 @@ pub fn contexts(app: &App) -> Vec<Context> {
     now
 }
 
+/// Where the keys go now and the three keys that are used most there, with what they do in a
+/// word, for the status line.
+pub fn hints(app: &App) -> (&'static str, Vec<(String, &'static str)>) {
+    use Action::*;
+    let context = contexts(app).into_iter().rev().find(|c| !matches!(c, Context::Panels | Context::Anywhere));
+    let context = match (context, app.focus) {
+        // The empty REPL is the REPL too.
+        (Some(Context::EmptyRepl), _) => Context::Repl,
+        (Some(context), _) => context,
+        (None, _) => Context::Panels,
+    };
+    let (place, keys): (&str, [(Context, Action, &str); 3]) = match context {
+        Context::Panels | Context::Anywhere => {
+            let place = if app.focus == Panel::Summary { "Summary" } else { "Output" };
+            let what = [(Enter, "open"), (NextPanel, "next panel"), (NextView, "next view")];
+            (place, what.map(|(a, w)| (Context::Panels, a, w)))
+        }
+        Context::Findings => (
+            "Findings",
+            [(context, Into, "path"), (context, Explain, "explain"), (context, Dismiss, "dismiss")],
+        ),
+        Context::InsideFinding => (
+            "Finding",
+            [(context, Back, "back"), (Context::Findings, NextStep, "next step"), (Context::Findings, Explain, "explain")],
+        ),
+        Context::Reason => ("Reason", [(context, Enter, "dismiss"), (context, Leave, "cancel"), (context, Erase, "delete")]),
+        Context::Failure => ("Message", [(context, Down, "scroll"), (context, Leave, "close"), (Context::Panels, NextPanel, "next panel")]),
+        Context::Flows => (
+            "Flows",
+            [(context, Into, "steps"), (Context::Panels, SubFlows, "sub-flows"), (Context::Panels, HistoryBack, "back")],
+        ),
+        Context::FlowSteps => ("Steps", [(context, Down, "next"), (context, Enter, "open line"), (context, Back, "flows")]),
+        Context::Table => ("Table", [(Context::Panels, Enter, "details"), (context, Filter, "filter"), (context, Sort, "sort")]),
+        Context::Filter => ("Filter", [(context, Enter, "keep"), (context, Leave, "remove"), (context, Erase, "delete")]),
+        Context::Detail => ("Table", [(context, Into, "details"), (context, Leave, "close"), (Context::Table, Filter, "filter")]),
+        Context::InsideDetail => ("Details", [(context, Down, "scroll"), (context, Back, "table"), (context, Leave, "close")]),
+        Context::Agent => ("Answer", [(context, Down, "scroll"), (context, Thinking, "thinking"), (context, Leave, "stop or close")]),
+        Context::Repl | Context::EmptyRepl => {
+            ("REPL", [(Context::Repl, Enter, "run"), (Context::Repl, Complete, "complete"), (Context::Repl, NextPanel, "next panel")])
+        }
+        Context::Completion => ("Completions", [(context, Enter, "take"), (context, Down, "next"), (context, Leave, "close")]),
+        Context::Palette => ("Palette", [(context, Enter, "run"), (context, Down, "next"), (context, Leave, "close")]),
+        Context::Help => ("Keys", [(context, Down, "scroll"), (context, PageDown, "page"), (context, Leave, "close")]),
+    };
+    let keys = keys
+        .into_iter()
+        .filter_map(|(context, action, what)| {
+            let binding = BINDINGS.iter().find(|b| b.context == context && b.action == action)?;
+            let key = match action {
+                Sort => binding.shown(),
+                HistoryBack => "[".into(),
+                _ => binding.keys.first()?.name(),
+            };
+            Some((key, what))
+        })
+        .collect();
+    (place, keys)
+}
+
 /// What a key means now.
 fn find(app: &App, key: &KeyEvent) -> Option<(Context, Action)> {
     // Alt with an arrow goes through the views wherever the keys go, except over an overlay.
