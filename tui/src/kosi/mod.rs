@@ -68,6 +68,9 @@ impl Backend for KosiCtx {
     fn flows(&self) -> Option<crate::shared::flow_proof::Flows> {
         proof::flows(&self.report.report)
     }
+    fn facts(&self) -> Vec<crate::shared::facts::Fact> {
+        crate::shared::facts::of_memory_contract(&self.report.report["memorySafetyFindings"])
+    }
     fn view(&self, view: crate::views::View) -> crate::views::Shown {
         crate::views::kosi(&self.report.report, view)
     }

@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 const MAX_BYTES: u64 = 1024 * 1024;
 /// Longer lines are generated.
 const MAX_LINE: usize = 1000;
-/// The most places of templates to name.
+/// The most places to name in one sentence.
 const MAX_PLACES: usize = 20;
 /// The endings of files with a private key.
 const KEYS: &[&str] = &["pem", "key", "p8"];
@@ -65,6 +65,92 @@ static UNESCAPED: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// A setting that the text of a statement shows, for calls that the analyzer of the language does not list.
+struct Setting {
+    rule: &'static str,
+    cwe: &'static str,
+    severity: &'static str,
+    title: &'static str,
+    endings: &'static [&'static str],
+    code: &'static str,
+    advice: &'static str,
+}
+
+const NO_CHECK: &str = "The certificate of the other side is not checked";
+const CHECK: &str = "Leave the check on, and add the authority of the certificate to the trusted ones.";
+const OLD_TLS: &str = "TLS is set to a version that is no longer safe";
+const USE_TLS: &str = "Allow only TLS 1.2 and 1.3.";
+
+const SETTINGS: &[Setting] = &[
+    Setting {
+        rule: "certificate-check-off", cwe: "CWE-295", severity: "high", title: NO_CHECK, advice: CHECK,
+        endings: &["rs"],
+        code: r"\bdanger_accept_invalid_(certs|hostnames)\(\s*true\s*\)|\bSslVerifyMode::NONE\b",
+    },
+    Setting {
+        rule: "certificate-check-off", cwe: "CWE-295", severity: "high", title: NO_CHECK, advice: CHECK,
+        endings: &["py"],
+        code: r"\.verify_mode\s*=\s*(ssl\.)?CERT_NONE\b|\bcert_reqs\s*=\s*['\x22]?(ssl\.)?CERT_NONE\b|\.check_hostname\s*=\s*False\b",
+    },
+    Setting {
+        rule: "certificate-check-off", cwe: "CWE-295", severity: "high", title: NO_CHECK, advice: CHECK,
+        endings: &["rb"],
+        code: r"\bVERIFY_NONE\b|\bverify:\s*false\b",
+    },
+    Setting {
+        rule: "certificate-check-off", cwe: "CWE-295", severity: "high", title: NO_CHECK, advice: CHECK,
+        endings: &["c", "cc", "cpp", "cxx"],
+        code: r"\bSSL_(CTX_)?set_verify\([^,]+,\s*SSL_VERIFY_NONE\b|\bCURLOPT_SSL_VERIFY(PEER|HOST)\s*,\s*(0L?|false)\b",
+    },
+    Setting {
+        rule: "certificate-check-off", cwe: "CWE-295", severity: "high", title: NO_CHECK, advice: CHECK,
+        endings: &["kt", "java"],
+        code: r"\bNoopHostnameVerifier\b.*[;)]|\bTrustAllStrategy\(|(?i:hostnameVerifier)\s*[({=].*(->|return)\s*true\b|\bhandler\??\.proceed\(\)",
+    },
+    Setting {
+        rule: "old-tls-version", cwe: "CWE-327", severity: "medium", title: OLD_TLS, advice: USE_TLS,
+        endings: &["js", "jsx", "mjs", "cjs", "ts", "tsx"],
+        code: r"\b(minVersion|maxVersion)['\x22]?\s*:\s*['\x22]TLSv1(\.1)?['\x22]|\bsecureProtocol['\x22]?\s*:\s*['\x22](SSLv[23]|TLSv1(_1)?)_",
+    },
+    Setting {
+        rule: "old-tls-version", cwe: "CWE-327", severity: "medium", title: OLD_TLS, advice: USE_TLS,
+        endings: &["cs", "vb"],
+        code: r"\b(SslProtocols|SecurityProtocolType)\.(Ssl2|Ssl3|Tls|Tls11)\b",
+    },
+    Setting {
+        rule: "old-tls-version", cwe: "CWE-327", severity: "medium", title: OLD_TLS, advice: USE_TLS,
+        endings: &["kt"],
+        code: r"\bSSLContext\.getInstance\(\s*\x22(SSLv[23]|TLSv1(\.1)?)\x22|\bTlsVersion\.(SSL_3_0|TLS_1_[01])\b",
+    },
+    Setting {
+        rule: "old-tls-version", cwe: "CWE-327", severity: "medium", title: OLD_TLS, advice: USE_TLS,
+        endings: &["rs"],
+        code: r"\bmin_(tls|proto|protocol)_version\(.*\b(TLS_1_[01]|Tlsv1[01]|TLS1(_1)?|SSL3)\b",
+    },
+    Setting {
+        rule: "short-key", cwe: "CWE-326", severity: "medium", title: "A key is made that is too short",
+        advice: "Use at least 3072 bits for a new key of RSA, or a key on the curve P-256 or X25519.",
+        endings: &[],
+        code: concat!(
+            r"\bkey_size\s*=\s*(512|768|1024)\b|\bmodulusLength['\x22]?\s*:\s*(512|768|1024)\b",
+            r"|\bprivate_key_bits['\x22]\s*=>\s*(512|768|1024)\b|\b(RSA|DSA)(::RSA)?\.(generate|Create|new)\(\s*(512|768|1024)\b",
+            r"|\b(RSA|DSA)CryptoServiceProvider\(\s*(512|768|1024)\b|\bRSA_generate_key(_ex)?\([^;]*\b(512|768|1024)\b",
+            r"|\bset_rsa_keygen_bits\([^,]+,\s*(512|768|1024)\b|(?i:\b(kpg|keygen|keyPairGenerator|generator|keyGen|gen|g))\.initialize\(\s*(512|768|1024)\b",
+        ),
+    },
+];
+
+/// Ways to agree on a key that a quantum computer can undo.
+static CLASSIC_EXCHANGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"\bKeyAgreement\.getInstance\(\s*\x22(?i:ECDH|DH|DiffieHellman|X25519|X448|XDH)|\bcreate(ECDH|DiffieHellman(Group)?)\(",
+        r"|\.exchange\(\s*ec\.ECDH\(|\bX(25519|448)PrivateKey\.generate\(|\becdh\.(P256|P384|P521|X25519)\(\)",
+        r"|\bEphemeralSecret::random|\bECDiffieHellman\.Create\(|\bcurve25519\.(X25519|ScalarMult|ScalarBaseMult)\(",
+        r"|\bsodium_crypto_(box|kx)\w*\(|\bcrypto_(box|kx)_\w+\(|\bECDH_compute_key\(|\bEVP_PKEY_derive\(",
+    ))
+    .unwrap()
+});
+
 /// What the files show, and sentences on what was not looked at.
 #[derive(Default)]
 pub struct Texts {
@@ -90,6 +176,12 @@ fn is_secret(value: &str, sure: bool) -> bool {
     } else {
         !value.to_lowercase().contains("your") && value.len() >= 8 && has(|c| c.is_ascii_digit()) && has(|c| c.is_ascii_alphabetic()) && !is_name
     }
+}
+
+fn first_of(places: &[String]) -> String {
+    let more = places.len().saturating_sub(MAX_PLACES);
+    let shown = places.iter().take(MAX_PLACES).cloned().collect::<Vec<_>>().join(", ");
+    if more > 0 { format!("{shown} and {more} more") } else { shown }
 }
 
 /// The line numbers in `text` with a key or a password, and whether the name is one of a key.
@@ -125,7 +217,9 @@ pub fn secrets(text: &str, file: &str) -> Vec<(u32, bool)> {
 /// Look through the files of the project.
 pub fn read(root: &Path, reports_dir: &Path) -> Texts {
     let mut texts = Texts::default();
-    let (mut templates, mut places) = (0, Vec::new());
+    let (mut templates, mut places, mut exchanges) = (0, Vec::new(), Vec::new());
+    let settings: Vec<(&Setting, Regex)> =
+        SETTINGS.iter().filter_map(|s| Some((s, Regex::new(s.code).ok()?))).collect();
     for file in files::own_files(root, reports_dir) {
         let end = extension(&file).to_lowercase();
         let (is_key, is_template) = (KEYS.contains(&end.as_str()), TEMPLATES.contains(&end.as_str()));
@@ -156,6 +250,31 @@ pub fn read(root: &Path, reports_dir: &Path) -> Texts {
                 file: file.clone(),
             }));
         } else {
+            let settings: Vec<_> =
+                settings.iter().filter(|(s, _)| s.endings.is_empty() || s.endings.contains(&end.as_str())).collect();
+            for (i, line) in text.lines().enumerate().filter(|(_, l)| l.len() <= MAX_LINE) {
+                let raw = line.trim_start();
+                // A line of a comment, or of an import, which sets nothing.
+                if raw.starts_with(['*', '#']) && end != "c" || raw.starts_with("import ") || raw.starts_with("//") {
+                    continue;
+                }
+                let shown = |p: &Regex| p.is_match(line) && p.is_match(&without_comments(line, &file));
+                let line = i as u32 + 1;
+                texts.facts.extend(settings.iter().filter(|(_, code)| shown(code)).map(|(s, _)| Fact {
+                    rule: s.rule.into(),
+                    cwe: Some(s.cwe.into()),
+                    severity: s.severity.into(),
+                    unsure: false,
+                    title: s.title.into(),
+                    file: file.clone(),
+                    line: Some(line),
+                    advice: Some(s.advice.into()),
+                    reference: format!("rule {}", s.rule),
+                }));
+                if shown(&CLASSIC_EXCHANGE) {
+                    exchanges.push(format!("{file}:{line}"));
+                }
+            }
             texts.facts.extend(secrets(&text, &file).into_iter().map(|(line, sure)| Fact {
                 rule: "hardcoded-secret".into(),
                 cwe: Some("CWE-798".into()),
@@ -172,15 +291,20 @@ pub fn read(root: &Path, reports_dir: &Path) -> Texts {
     if templates > 0 {
         let mut note = format!("{templates} template(s) of pages were not analyzed.");
         if !places.is_empty() {
-            let more = places.len().saturating_sub(MAX_PLACES);
-            places.truncate(MAX_PLACES);
-            let more = if more > 0 { format!(" and {more} more") } else { String::new() };
             note.push_str(&format!(
-                " These lines write a value without escaping it, and nobody looked at where it comes from: {}{more}.",
-                places.join(", ")
+                " These lines write a value without escaping it, and nobody looked at where it comes from: {}.",
+                first_of(&places)
             ));
         }
         texts.notes.push(note);
+    }
+    if !exchanges.is_empty() {
+        texts.notes.push(format!(
+            "{} place(s) agree on a key in a way that a quantum computer could undo later. Plan their migration by \
+             how long the data has to stay secret, which was not assessed: {}.",
+            exchanges.len(),
+            first_of(&exchanges)
+        ));
     }
     texts
 }
@@ -229,6 +353,30 @@ mod tests {
             ("a.properties", "#jwt.secret=abcdef1"),
         ] {
             assert_eq!(found(file, line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn settings_that_analyzers_do_not_list_are_read_from_the_text() {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, text) in [
+            ("a.rs", "let c = Client::builder().danger_accept_invalid_certs(true).build();\n// .danger_accept_invalid_certs(true)\n"),
+            ("b.rs", "let c = Client::builder().danger_accept_invalid_certs(false).build();\n"),
+            ("a.js", "https.createServer({ minVersion: 'TLSv1' });\nhttps.createServer({ minVersion: 'TLSv1.2' });\n"),
+            ("a.cs", "handler.SslProtocols = SslProtocols.Tls11;\nhandler.SslProtocols = SslProtocols.Tls12;\n"),
+            ("a.py", "k = rsa.generate_private_key(public_exponent=65537, key_size=1024)\nx = X25519PrivateKey.generate()\n"),
+        ] {
+            std::fs::write(dir.path().join(file), text).unwrap();
+        }
+        let texts = read(dir.path(), &dir.path().join("reports"));
+        let found: Vec<_> = texts.facts.iter().map(|f| (f.rule.as_str(), f.file.as_str(), f.line.unwrap())).collect();
+        assert_eq!(
+            found,
+            [("old-tls-version", "a.cs", 1), ("old-tls-version", "a.js", 1), ("short-key", "a.py", 1), ("certificate-check-off", "a.rs", 1)]
+        );
+        assert!(texts.notes.iter().any(|n| n.starts_with("1 place(s)") && n.ends_with("a.py:2.")), "{:?}", texts.notes);
+        for setting in super::SETTINGS {
+            regex::Regex::new(setting.code).unwrap();
         }
     }
 

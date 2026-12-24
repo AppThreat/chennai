@@ -102,6 +102,9 @@ impl Backend for GolemCtx {
         proof::flows(&self.report.report)
     }
 
+    fn facts(&self) -> Vec<crate::shared::facts::Fact> {
+        crate::shared::facts::of_golem_memory(&self.report.report)
+    }
     fn view(&self, view: crate::views::View) -> crate::views::Shown {
         crate::views::golem(&self.report.report, &self.source_root, view)
     }

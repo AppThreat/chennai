@@ -166,11 +166,17 @@ statement, or comes from the person who runs the program. The report names those
 was not assessed, so that you can look at them.
 
 A second set of rules needs no path: a password hashed with a fast algorithm, an outdated cipher, a certificate
-check that is switched off, a token that is not verified, a secret from a predictable generator, and a debug
-server. The records of the analyzers are used too: the cryptography findings of dosai, golem, rusi and kosi, the
-memory errors that atom finds in C, and what blint says about a binary. A digest of a file or a random delay
+check that is switched off, an old version of TLS, a key that is too short, a token that is not verified, a secret
+in the code or from a predictable generator, and a debug server. The records of the analyzers are used too: the
+cryptography findings of dosai, golem, rusi and kosi, the memory errors that atom finds in C, unsafe code in Rust,
+Go and Kotlin, and what blint says about a binary. With an atom, such a finding also names the nearest entry point
+that calls the code. A digest of a file or a random delay
 protects nothing, so such places are named under what was not assessed. A missing permission check needs
 [`chennai audit`](#deterministic-audits-chennai-audit) or a person.
+
+For Rust only the syntax of unsafe code is read, because more needs a build. `--allow-build` lets rusi use the
+compiler, which finds more. That needs a nightly toolchain and runs the build scripts and macros of the project
+and of its dependencies, so use it only for code that you would build yourself.
 
 #### Rules of your own
 
@@ -231,8 +237,8 @@ chennai scan . --since origin/main --fail-on high --export sarif
 The threat model of the project can leave findings out. When you scan a change of somebody else, name the one that
 counts with `--threat-model FILE`; an empty file stands for none.
 
-A scan covers the main language of the project. The report names source files in other languages and files that
-the analyzer could not read, and says that it is incomplete when code of the main language is missing.
+A scan covers every language and every package of a repository that chennai has an analyzer for, and writes one
+report. The report names source files that no analysis has, and says that it is incomplete when code is missing.
 
 The exit status is 0 when the scan ran, 1 when `--fail-on` applies and 2 when nothing could be assessed. The
 report files are the same as those of an audit, so [exports](#reports-and-exports) work the same way, and

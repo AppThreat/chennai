@@ -32,6 +32,10 @@ pub struct AnalyzerReport {
 struct AnalyzerCrypto {
     #[serde(default)]
     findings: Option<Vec<Value>>,
+    #[serde(default)]
+    operations: Value,
+    #[serde(default)]
+    protocols: Value,
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -182,7 +186,13 @@ pub fn read_analyzer(evidence: &mut Evidence, report: &AnalyzerReport, directory
     let producer = clean(&format!("{} {}", text(&report.tool, "name"), text(&report.tool, "version")), 80);
     let root = format!("{}/", text(&report.runtime, "workingDir").trim_end_matches('/'));
     evidence.looked_for(Kind::Crypto, &producer);
-    for finding in crypto.findings.iter().flatten() {
+    let inventory = serde_json::json!({"operations": crypto.operations, "protocols": crypto.protocols});
+    let from_inventory = crate::shared::facts::of_golem_crypto(&inventory).into_iter().map(|fact| {
+        serde_json::json!({"ruleId": fact.rule, "severity": fact.severity, "summary": fact.title,
+            "recommendation": fact.advice, "position": {"filename": fact.file, "line": fact.line}})
+    });
+    let findings: Vec<Value> = crypto.findings.iter().flatten().cloned().chain(from_inventory).collect();
+    for finding in &findings {
         if text(finding, "usageScope") == "test" {
             continue;
         }

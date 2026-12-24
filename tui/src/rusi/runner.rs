@@ -28,6 +28,58 @@ pub fn rusi_dataflow_path(source_dir: &Path) -> PathBuf {
     source_dir.join(RUSI_DATAFLOW_FILENAME)
 }
 
+/// What the compiler shows about unsafe code, and what the syntax alone shows.
+const COMPILED_MEMORY: &str = "rusi-memory-safety-compiled.json";
+const SYNTAX_MEMORY: &str = "rusi-memory-safety.json";
+
+/// The findings of `rusi memory-safety` in `dir`, those from the compiler first.
+pub fn memory_findings(dir: &Path) -> Vec<crate::shared::facts::Fact> {
+    let read = |name: &str| {
+        let text = std::fs::read(dir.join(name)).ok()?;
+        serde_json::from_slice::<serde_json::Value>(&text).ok()
+    };
+    let found = read(COMPILED_MEMORY).or_else(|| read(SYNTAX_MEMORY));
+    found.map(|f| crate::shared::facts::of_memory_contract(&f)).unwrap_or_default()
+}
+
+/// Whether the findings in `dir` come from the compiler, or `None` when there are none.
+pub fn memory_is_compiled(dir: &Path) -> Option<bool> {
+    let has = |name: &str| dir.join(name).is_file();
+    if has(COMPILED_MEMORY) { Some(true) } else { has(SYNTAX_MEMORY).then_some(false) }
+}
+
+/// Remove the findings about code that has changed.
+pub fn forget_memory_safety(dir: &Path) {
+    for name in [COMPILED_MEMORY, SYNTAX_MEMORY] {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+}
+
+/// Look at the unsafe code of a crate. With `build` the compiler does it, which runs the build scripts and
+/// macros of the project and of its dependencies.
+pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Result<(), String> {
+    let out = out_dir.join(if build { COMPILED_MEMORY } else { SYNTAX_MEMORY });
+    if out.symlink_metadata().is_ok() {
+        std::fs::remove_file(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    }
+    let result = Command::new(find_rusi()?)
+        .args(["memory-safety", "--backend", if build { "compiler" } else { "stable" }, "--dir"])
+        .arg(source_dir)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .map_err(|e| format!("failed to execute rusi: {e}"))?;
+    let said = String::from_utf8_lossy(&result.stderr).into_owned();
+    // It ends well and writes an empty list when the compiler could not be used.
+    if result.status.success() && !said.contains("could not") && out.is_file() {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&out);
+    let lines: Vec<&str> = said.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let error = lines.iter().find(|l| l.starts_with("error")).or(lines.first()).unwrap_or(&"no message");
+    Err(crate::agent::markdown::visible(error).chars().take(300).collect())
+}
+
 /// Run rusi against `source_dir`, writing the report and graph sidecars into `out_dir`.
 pub fn run_rusi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let rusi_bin = find_rusi()?;

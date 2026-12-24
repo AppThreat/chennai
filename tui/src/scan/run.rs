@@ -8,6 +8,7 @@ use crate::agent::audit::{AuditOutcome, StageResult};
 use crate::agent::change::Change;
 use crate::agent::finding::Severity;
 use crate::agent::fingerprint::relative_file;
+use crate::agent::proof::ProofKind;
 use crate::agent::record::{RunRecord, StageStatus};
 use crate::agent::report::{self, ExportFormat, Report, SchemaVersion, View};
 use crate::agent::threat_model::ThreatModel;
@@ -17,6 +18,7 @@ use crate::bom;
 use crate::engine::Engine;
 use crate::evidence::{self, Evidence};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -33,6 +35,8 @@ pub struct Options {
     pub baseline: Option<PathBuf>,
     /// The threat model to use instead of the one in the project. An empty file stands for none.
     pub threat_model: Option<PathBuf>,
+    /// The project may be built, which runs code of it, where an analyzer finds more that way.
+    pub allow_build: bool,
 }
 
 pub struct Outcome {
@@ -60,6 +64,7 @@ struct Prepared {
     /// Without a changed file there is nothing to look at.
     unchanged: bool,
     threat_model: Option<ThreatModel>,
+    allow_build: bool,
     ctx: AgentCtx,
 }
 
@@ -100,7 +105,7 @@ fn prepare(options: &Options) -> Result<Prepared, String> {
     };
     let root = source.to_string_lossy().into_owned();
     let ctx = AgentCtx::without_model(None, None, Some(root), reports_dir.clone(), run);
-    Ok(Prepared { path, source, reports_dir, unchanged, threat_model, ctx })
+    Ok(Prepared { path, source, reports_dir, unchanged, threat_model, allow_build: options.allow_build, ctx })
 }
 
 /// Analyze each part of the project where there is no current analysis, and call `use_it` with it.
@@ -143,8 +148,11 @@ fn each_part(
     let code = files::code(source, reports_dir);
     let mut failed = Vec::new();
     for part in parts {
-        let result = open_part(&part, source, reports_dir, code.as_deref(), engine)
-            .and_then(|opened| use_opened(opened, &part.reports_dir, record()));
+        let result = open_part(&part, prepared, code.as_deref(), engine)
+            .and_then(|(opened, notes)| {
+                ctx.run.lock().unwrap().scan_notes.extend(notes);
+                use_opened(opened, &part.reports_dir, record())
+            });
         match result {
             Ok(()) if part.analyzer.is_some() => add_evidence(&part.reports_dir, &part.directory),
             Ok(()) => {}
@@ -199,6 +207,11 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
         let all = &prepared.ctx;
         let mut analyzed = Some(Analyzed::default());
         let mut scanned = 0;
+        let texts = match prepared.path.is_dir() {
+            true => super::text::read(&prepared.source, &prepared.reports_dir),
+            false => Default::default(),
+        };
+        let mut entries = BTreeMap::new();
         let missed = each_part(&prepared, options.engine.as_deref(), |part| {
             if !add_findings(part)? {
                 status = StageStatus::Truncated;
@@ -214,6 +227,13 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
                 (_, None) => {}
             }
             let found = std::mem::take(&mut *part.findings.lock().unwrap());
+            let single = found.findings.iter().filter(|f| f.proof.kind == ProofKind::Evidence);
+            let mut places: BTreeSet<(String, u32)> =
+                single.filter_map(|f| Some((f.sink.file.clone(), f.sink.line?))).collect();
+            if part.engine.is_some() {
+                places.extend(texts.facts.iter().filter_map(|f| Some((f.file.clone(), f.line?))));
+            }
+            entries.extend(super::facts::entries(part, &places));
             let mut findings = all.findings.lock().unwrap();
             found.findings.into_iter().for_each(|f| {
                 findings.add(f);
@@ -230,17 +250,21 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
         });
         // The records of BOM tools are about the whole project, and not about a part of it.
         let mut more = vec![super::facts::of_evidence(all)];
-        if prepared.path.is_dir() {
-            let texts = super::text::read(&prepared.source, &prepared.reports_dir);
-            more.push(super::facts::of_text(all, texts.facts));
-            all.run.lock().unwrap().scan_notes.extend(texts.notes);
-        }
+        more.push(super::facts::of_text(all, texts.facts));
+        all.run.lock().unwrap().scan_notes.extend(texts.notes);
         for more in more {
             let mut findings = all.findings.lock().unwrap();
             more.findings.into_iter().for_each(|f| {
                 findings.add(f);
             });
             all.run.lock().unwrap().scan_notes.extend(more.left_out);
+        }
+        for finding in &mut all.findings.lock().unwrap().findings {
+            let place = (finding.sink.file.clone(), finding.sink.line.unwrap_or(0));
+            if finding.proof.kind == ProofKind::Evidence && let Some(how) = entries.get(&place) {
+                finding.proof.reason.push_str("; ");
+                finding.proof.reason.push_str(how);
+            }
         }
         if scanned == 0 {
             failed = Some(reasons(&missed));
@@ -342,13 +366,16 @@ fn open_file(path: &Path, source: &Path, reports_dir: &Path, engine: Option<&str
 
 /// Open an analysis of a part of the project. Only the analysis of an earlier scan of the same code
 /// counts, and not one that came with the project, which could have had its findings removed.
+///
+/// Returns it with sentences on what was not looked at.
 fn open_part(
     part: &Part,
-    source: &Path,
-    all_reports: &Path,
+    prepared: &Prepared,
     code: Option<&str>,
     engine: Option<&str>,
-) -> Result<Opened, String> {
+) -> Result<(Opened, Vec<String>), String> {
+    let Prepared { source, reports_dir: all_reports, .. } = prepared;
+    let mut notes = Vec::new();
     let reports_dir = &part.reports_dir;
     if reports_dir != all_reports {
         // A link in the reports directory of a project could lead anywhere.
@@ -376,20 +403,59 @@ fn open_part(
         let name = part.analyzer.map_or("atom", |a| a.name);
         eprintln!("[scan] Analyzing {} ({}) with {name}...", directory.display(), part.name);
         match part.analyzer {
-            Some(analyzer) => analyzer.run(&directory, reports_dir)?,
+            Some(analyzer) => {
+                analyzer.run(&directory, reports_dir)?;
+                if analyzer.name == "rusi" {
+                    crate::rusi::runner::forget_memory_safety(reports_dir);
+                }
+            }
             None => bom::generate_atom(source, &own, part.language).map(drop)?,
         }
+        files::remember(code.as_deref(), reports_dir, &results());
+    }
+    if part.analyzer.is_some_and(|a| a.name == "rusi") {
+        notes.extend(unsafe_rust(part, &directory, prepared.allow_build));
         files::remember(code.as_deref(), reports_dir, &results());
     }
     match part.analyzer {
         Some(analyzer) => {
             let report = analyzer.open_in(reports_dir, &directory)?;
-            Ok(Opened::Report(match part.directory.as_str() {
+            let report = Opened::Report(match part.directory.as_str() {
                 "" => report,
                 inside => Box::new(Inside { report, directory: inside.to_string() }),
-            }))
+            });
+            Ok((report, notes))
         }
-        None => open_atom(&own, source, engine).map(Opened::Atom),
+        None => Ok((Opened::Atom(open_atom(&own, source, engine)?), notes)),
+    }
+}
+
+/// Look at the unsafe code of a crate where the results of an earlier scan do not have it, and say what
+/// was left out.
+fn unsafe_rust(part: &Part, directory: &Path, allow_build: bool) -> Option<String> {
+    use crate::rusi::runner::{memory_is_compiled, run_memory_safety};
+    let crate_name = part.title();
+    let known = memory_is_compiled(&part.reports_dir);
+    let mut failed = None;
+    if allow_build && known != Some(true) {
+        eprintln!("[scan] Compiling {} to look at its unsafe code...", directory.display());
+        failed = run_memory_safety(directory, &part.reports_dir, true).err();
+    }
+    if memory_is_compiled(&part.reports_dir).is_none()
+        && let Err(e) = run_memory_safety(directory, &part.reports_dir, false)
+    {
+        return Some(format!("The unsafe code of {crate_name} was not looked at: {e}"));
+    }
+    match (failed, memory_is_compiled(&part.reports_dir)) {
+        (Some(e), _) => Some(format!(
+            "Of the unsafe code of {crate_name} only the syntax was looked at, because it could not be compiled: {e}"
+        )),
+        (None, Some(true)) => None,
+        _ => Some(
+            "Of unsafe Rust code only the syntax was looked at. With `--allow-build` the compiler shows more, which \
+             runs the build scripts and macros of the project."
+                .to_string(),
+        ),
     }
 }
 

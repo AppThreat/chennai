@@ -44,9 +44,15 @@ pub fn run_golem(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
 
     let df_path = out_dir.join(GOLEM_DATAFLOW_FILENAME);
 
+    // The first versions do not know the flag.
+    let help = Command::new(&golem_bin).args(["analyze", "--help"]).output();
+    let knows_memory = help.is_ok_and(|o| {
+        [o.stdout, o.stderr].iter().any(|text| String::from_utf8_lossy(text).contains("-memory-safety"))
+    });
+
     let status = Command::new(&golem_bin)
+        .args(["analyze"].into_iter().chain(knows_memory.then_some("--memory-safety")))
         .args([
-            "analyze",
             "--dir",
             &source_dir.to_string_lossy(),
             "--dataflow",

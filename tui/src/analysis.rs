@@ -34,6 +34,7 @@ const RUSI: Analyzer = Analyzer {
             source_root,
             callgraph_path: None,
             dataflow_path: None,
+            memory: rusi::runner::memory_findings(dir),
         }))
     },
 };

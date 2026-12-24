@@ -176,7 +176,9 @@ fn protects(statement: &str) -> bool {
 fn crypto_cwe(text: &str) -> &'static str {
     let text = text.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
-    if has(&["skip-verify", "verify-replaced", "custom-verify", "certificate verif", "trust-all", "hostname"]) {
+    if has(&["short-key", "weak-key", "key-size", "bit modulus"]) {
+        "CWE-326"
+    } else if has(&["skip-verify", "verify-replaced", "custom-verify", "certificate verif", "trust-all", "hostname"]) {
         "CWE-295"
     } else if has(&["literal", "hardcoded", "hard-coded", "embedded key"]) {
         "CWE-321"
@@ -379,6 +381,13 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
                 result.left_out.push(format!("The rules about single calls were not applied: {e}"));
             }
         }
+        match tls_settings(ctx) {
+            Ok(facts) => {
+                let analyzer = Analyzer { name: "atom".into(), version: None, roots: Vec::new() };
+                facts.into_iter().for_each(|f| all.add(f, &analyzer, false));
+            }
+            Err(e) => result.left_out.push(format!("The settings of TLS were not looked at: {e}")),
+        }
         if is_c(ctx) {
             match memory_safety(ctx) {
                 Ok(facts) => {
@@ -532,10 +541,88 @@ pub fn calls_that_match(
     (facts, excused)
 }
 
-fn is_c(ctx: &AgentCtx) -> bool {
+fn atom_language(ctx: &AgentCtx) -> Option<String> {
     let engine = ctx.engine.as_ref().map(|e| e.lock().unwrap());
-    let language = engine.and_then(|e| e.atom.as_ref().map(|a| a.language.to_uppercase()));
-    matches!(language.as_deref(), Some("C" | "NEWC" | "CPP" | "C++"))
+    engine.and_then(|e| e.atom.as_ref().map(|a| a.language.to_uppercase()))
+}
+
+/// Take off the name of the analyzed directory, which atom puts before the files in its reports.
+fn without_root(facts: &mut [Fact], root: &str) {
+    let directory = Path::new(root).file_name().map(|n| format!("{}/", n.to_string_lossy())).unwrap_or_default();
+    for fact in facts {
+        if let Some(inner) = fact.file.strip_prefix(&directory).filter(|f| Path::new(root).join(f).is_file()) {
+            fact.file = inner.to_string();
+        }
+    }
+}
+
+/// The languages in which atom records the settings of TLS, with their names for `-l`.
+const TLS_LANGUAGES: &[(&str, &str)] = &[
+    ("JAVASRC", "java"), ("JAVA", "java"), ("PYTHONSRC", "python"), ("PYTHON", "python"), ("PHP", "php"),
+    ("RUBYSRC", "ruby"), ("RUBY", "ruby"), ("C", "c"), ("NEWC", "c"), ("CPP", "cpp"), ("C++", "cpp"),
+];
+
+/// Ask atom for the settings of TLS. Versions before 4.0.12 write no such file.
+fn tls_settings(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
+    let language = atom_language(ctx).unwrap_or_default();
+    let Some((_, language)) = TLS_LANGUAGES.iter().find(|(name, _)| *name == language) else {
+        return Ok(Vec::new());
+    };
+    let (Some(root), Some(engine)) = (&ctx.source_root, &ctx.engine) else {
+        return Err("the source directory is not known".into());
+    };
+    let work = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let copy = work.path().join("copy.atom");
+    engine.lock().unwrap().copy_atom(&copy)?;
+    let status = std::process::Command::new(bom::atom_gen::find_atom()?)
+        .args(["reachables", "--reuse-atom", "--include-crypto", "--language", language, "--output"])
+        .arg(&copy)
+        .arg("--slice-outfile")
+        .arg(work.path().join("slices.json"))
+        .arg(root)
+        .current_dir(work.path())
+        .stdout(std::io::stderr())
+        .status()
+        .map_err(|e| format!("atom did not start: {e}"))?;
+    let text = std::fs::read_to_string(work.path().join("slices.crypto.json"))
+        .map_err(|_| format!("this version of atom does not record them ({status}); 4.0.12 is the first that does"))?;
+    let report: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let mut found = facts::of_tls_records(&report);
+    without_root(&mut found, root);
+    Ok(found)
+}
+
+/// `a.B.c` of `a.B.c:void(int)`. Names of JavaScript have `::program` in them.
+fn without_signature(name: &str) -> &str {
+    match name.rsplit_once(':') {
+        Some((function, signature)) if signature.contains(['(', '<']) => function,
+        _ => name,
+    }
+}
+
+/// Say for findings about one place in the languages of atom whether an entry point calls that code.
+/// `places` are more places to ask about. Returns the sentence for each place.
+pub fn entries(ctx: &AgentCtx, places: &BTreeSet<(String, u32)>) -> BTreeMap<(String, u32), String> {
+    let (Some(engine), false) = (&ctx.engine, places.is_empty()) else { return BTreeMap::new() };
+    let asked: Vec<_> = places.iter().filter(|(f, _)| !f.contains('\n')).map(|(f, l)| format!("{f}:{l}")).collect();
+    let ask = json!({"kind": "entries", "pattern": asked.join("\n"), "limit": asked.len()});
+    let Ok(reply) = engine.lock().unwrap().request::<Value>("query", ask) else { return BTreeMap::new() };
+    let rows = reply["rows"].as_array().into_iter().flatten();
+    rows.filter_map(|row| {
+        let cell = |i: usize| row[i]["v"].as_str().unwrap_or_default();
+        let (file, line) = cell(0).rsplit_once(':')?;
+        let entry = visible(&clip(without_signature(cell(1)), 120));
+        let how = match cell(2) {
+            "0" => format!("it is in the entry point {entry}"),
+            n => format!("the entry point {entry} calls it, {n} call(s) away"),
+        };
+        Some(((file.to_string(), line.parse().ok()?), how))
+    })
+    .collect()
+}
+
+fn is_c(ctx: &AgentCtx) -> bool {
+    matches!(atom_language(ctx).as_deref(), Some("C" | "NEWC" | "CPP" | "C++"))
 }
 
 /// Run `atom memory-safety` on the open atom, which stays as it is.
@@ -562,12 +649,6 @@ fn memory_safety(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
     let text = std::fs::read_to_string(&out).map_err(|_| format!("atom memory-safety gave no report ({status})"))?;
     let report: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut found = facts::of_memory_safety(&report);
-    // atom names files with the name of the analyzed directory before them.
-    let directory = Path::new(root).file_name().map(|n| format!("{}/", n.to_string_lossy())).unwrap_or_default();
-    for fact in &mut found {
-        if let Some(inner) = fact.file.strip_prefix(&directory).filter(|f| Path::new(root).join(f).is_file()) {
-            fact.file = inner.to_string();
-        }
-    }
+    without_root(&mut found, root);
     Ok(found)
 }

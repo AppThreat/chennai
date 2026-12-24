@@ -352,6 +352,10 @@ enum CliCommand {
         /// ~/.config/chennai/rules.toml is always used.
         #[arg(long, value_name = "FILE")]
         rules: Vec<PathBuf>,
+        /// Let analyzers build the project where they find more that way. This runs its build scripts and
+        /// macros, so use it only for code that you would build yourself. Now used for unsafe Rust code.
+        #[arg(long, default_value_t = false)]
+        allow_build: bool,
         /// Print the rules and exit.
         #[arg(long, default_value_t = false)]
         list_rules: bool,
@@ -2838,7 +2842,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
         }
         CliCommand::Scan {
             path, source, engine, since, reports_dir, json, export, min_severity, fail_on, rules, list_rules, baseline,
-            threat_model,
+            threat_model, allow_build,
         } => {
             use_rules(rules);
             if *list_rules {
@@ -2853,6 +2857,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
                 reports_dir: reports_dir.clone(),
                 baseline: baseline.clone(),
                 threat_model: threat_model.clone(),
+                allow_build: *allow_build,
             };
             let view = View { min_severity: min_severity.map(Into::into), include_low_value: false };
             let outcome = scan::run::run(&options, &view, export).unwrap_or_else(|e| exit_unreadable(&e));
