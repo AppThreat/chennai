@@ -1,0 +1,35 @@
+README.md
+  s_99149a04ea4a5d::t_b0ae3955132ebc 150-151,431,433-434,437-442,444,447-522,879,911-912,917,1206
+SECURITY.md
+  s_99149a04ea4a5d::t_8b63acab3b488e 1-59
+agent-plugin/README.md
+  s_99149a04ea4a5d::t_ab22edeeb12ee6 42
+agent-plugin/evals/select-chennai-session/graders/skill.md
+  s_99149a04ea4a5d::t_068d00691bad57 1-5
+agent-plugin/evals/select-chennai-session/prompt.md
+  s_99149a04ea4a5d::t_4d3004d5eb4e44 1-8
+agent-plugin/reference/safety.md
+  s_99149a04ea4a5d::t_bcc3106272a603 15-18
+agent-plugin/reference/tools.md
+  s_99149a04ea4a5d::t_d8271e378e85d7 22-23,46-58
+agent-plugin/skills/chennai-session/SKILL.md
+  s_99149a04ea4a5d::t_d2eb6cc2753a7e 1-21
+docs/sandbox.md
+  s_99149a04ea4a5d::t_4d01e9a59cf077 1-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1c3132793622b811d1cc161ac398282f62e4156d",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
