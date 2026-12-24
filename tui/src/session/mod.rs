@@ -112,10 +112,25 @@ fn open_lock(chen: &Path) -> std::io::Result<File> {
     std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)
 }
 
+/// Whether `file` is still the lock of the folder. A removal takes the lock away with the rest, and
+/// who waited for it then holds a file that nobody else sees.
+fn is_lock_of(file: &File, chen: &Path) -> bool {
+    let path = chen.join(LOCK);
+    let Ok(metadata) = path.symlink_metadata() else { return false };
+    let named = plan::Ident::at(&path, &metadata);
+    plan::Ident::of_open(file).is_ok_and(|held| (held.device, held.node) == (named.device, named.node))
+}
+
 fn share(chen: &Path) -> Option<u64> {
-    let file = open_lock(chen).ok()?;
-    // Waits while a removal is under way.
-    file.lock_shared().ok()?;
+    let file = loop {
+        let _ = std::fs::create_dir(chen);
+        let file = open_lock(chen).ok()?;
+        // Waits while a removal is under way.
+        file.lock_shared().ok()?;
+        if is_lock_of(&file, chen) {
+            break file;
+        }
+    };
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     HELD.lock().unwrap_or_else(|e| e.into_inner()).push((id, chen.to_path_buf(), file));
     Some(id)
@@ -148,6 +163,9 @@ impl Exclusive {
                 return Err("another chennai is working in this project; end it first".into());
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !is_lock_of(&file, &chen) {
+            return Err("another chennai has just removed the files of this project".into());
         }
         lock.file = Some(file);
         Ok(lock)
@@ -219,8 +237,7 @@ impl Recording {
             _ => (project, reports.to_path_buf()),
         };
         let Ok(folder) = folder.real_path() else { return Recording { id } };
-        let around = folder.ancestors().find(|a| a.file_name().is_some_and(|n| n == CHEN));
-        let project = around.and_then(Path::parent).map_or_else(|| folder.clone(), Path::to_path_buf);
+        let project = layout::project_around(&folder);
         let chen = project.join(CHEN);
         if chen.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
             return Recording { id };

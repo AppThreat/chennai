@@ -263,7 +263,7 @@ pub fn generate_bom(
         for entry in std::fs::read_dir(work.path()).map_err(|e| e.to_string())?.flatten() {
             if entry.file_type().is_ok_and(|kind| kind.is_file()) {
                 let to = output_dir.join(entry.file_name());
-                std::fs::copy(entry.path(), &to).map_err(|e| format!("{}: {e}", to.display()))?;
+                run::copy_over(&entry.path(), &to).map_err(|e| format!("{}: {e}", to.display()))?;
             }
         }
         return Ok(output_path);

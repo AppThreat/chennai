@@ -780,7 +780,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // canonicalization fails (e.g. the path does not exist yet).
     let path_buf = path_buf.real_path().unwrap_or(path_buf);
     let path = &path_buf;
-    begin_analysis(path);
+    begin_analysis(args.source.as_deref().map_or(path.as_path(), Path::new));
 
     let mut config = Config::load_with_base_url(args.provider.as_deref(), args.model.as_deref(), args.api_key.as_deref(), args.base_url.as_deref(), args.no_thinking, args.effort.as_deref(), args.orchestrate, args.max_subagents, args.turn_budget, args.token_budget);
     config.debug = args.debug;
@@ -2195,17 +2195,8 @@ fn note_atom(project: &Path, atom: &Path) {
     session::made(project, &[atom.to_path_buf(), bom::atom_gen::left_out_path(atom)]);
 }
 
-/// Resolve an atom file from the user-supplied path.  If the path is a directory that does not
-/// contain any `.atom` file, interactively offer to generate one (SBOM + atom CLI).
-///
-/// The function blocks on stderr/stdin **before** the TUI starts, so it can render a plain-text
-/// prompt.  In headless mode (`headless = true`, i.e. `--ask` was passed) it fails immediately
-/// instead.
-fn resolve_or_generate_atom(
-    path: &Path,
-    source_root: &Option<String>,
-    headless: bool,
-) -> Result<PathBuf, Box<dyn std::error::Error>> {
+/// The atom at `path`: the file itself, or one in the folder or in a folder right below it.
+fn find_atom_file(path: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
     // Fast path: the path is already an atom file.
     if path.is_file() {
         return Ok(path.to_path_buf());
@@ -2257,118 +2248,11 @@ fn resolve_or_generate_atom(
         }
     }
 
-    // No atom found.  If this is a headless run we cannot prompt — bail out.
-    if headless {
-        return Err(format!(
-            "no .atom file in {} — generate one first with: atom --with-data-deps <source_dir>",
-            path.display()
-        )
-        .into());
-    }
-
-    let source_dir = source_root
-        .as_ref()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| path.to_path_buf());
-
-    // ----- tools availability -----------------------------------------------
-    let has_atom = bom::find_atom().is_ok();
-    let has_cdxgen = bom::find_cdxgen().is_ok();
-    let has_npm = bom::find_npm().is_some();
-
-    // ----- auto-install prompt (both tools missing, but npm is available) ----
-    if !has_atom && !has_cdxgen && has_npm {
-        let msg = format!(
-            "No .atom file found in {d}\n\
-             Required tools (cdxgen, atom) are not installed.\n\
-             Install them automatically via npm?",
-            d = path.display()
-        );
-        if !bom::prompt_yes_no(&msg) {
-            eprintln!("Tip: install manually: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.12 @appthreat/atom-parsetools");
-            return Err("atom generation cancelled by user".into());
-        }
-        eprint!("Installing cdxgen, atom, and atom-parsetools... ");
-        let _ = std::io::stderr().flush();
-        bom::auto_install_npm()?;
-        eprintln!("done.");
-    } else if !has_atom || !has_cdxgen {
-        let missing = if !has_atom && !has_cdxgen {
-            "cdxgen and atom CLI"
-        } else if !has_atom {
-            "atom CLI"
-        } else {
-            "cdxgen"
-        };
-        eprintln!(
-            "Tip: {missing} not found. Install with: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.12 @appthreat/atom-parsetools"
-        );
-        return Err(format!(
-            "no .atom file in {} and {missing} is required for generation",
-            path.display()
-        )
-        .into());
-    }
-
-    // ----- generation prompt ------------------------------------------------
-    let msg = format!(
-        "No .atom file found in {d}\n\
-         Generate one for analysis?  This will:\n\
-          └ 1. Run cdxgen to produce a CycloneDX SBOM\n\
-          └ 2. Run atom --with-data-deps to build the atom file\n\
-         \nSource: {src}",
-        d = path.display(),
-        src = source_dir.display()
-    );
-    if !bom::prompt_yes_no(&msg) {
-        eprintln!("Tip: generate manually: atom --with-data-deps <source_dir>");
-        return Err("atom generation cancelled by user".into());
-    }
-
-    // ----- step 1: SBOM -----------------------------------------------------
-    // Use atom_gen's language detection since atom supports a smaller set of
-    // languages than cdxgen. cdxgen auto-detects internally regardless of the
-    // --type flag, so passing a slightly broader tag for the filename is fine.
-    let language = bom::atom_gen::detect_language(&source_dir).map(|s| s.to_string());
-    let language_for_atom = bom::atom_gen::language_for(&source_dir);
-    let mut bom_generated = false;
-    for lifecycle in bom::LIFECYCLES {
-        eprint!("Generating SBOM ({lifecycle})... ");
-        let _ = std::io::stderr().flush();
-        let fresh = source_dir.join(bom::generator::bom_filename(language.as_deref(), lifecycle)).symlink_metadata().is_err();
-        match bom::generate_bom(&source_dir, &source_dir, lifecycle, language.as_deref()) {
-            Ok(path) => {
-                eprintln!("done.");
-                if fresh {
-                    session::made(&source_dir, &[path]);
-                }
-                bom_generated = true;
-                break;
-            }
-            Err(e) => {
-                eprintln!("failed ({e})");
-            }
-        }
-    }
-    if !bom_generated {
-        eprintln!("Warning: SBOM generation failed — proceeding with atom generation anyway.");
-    }
-
-    // ----- step 2: atom -----------------------------------------------------
-    let atom_path = bom::atom_output_path(&source_dir);
-    eprintln!("Building atom with data-dependencies...");
-    let fresh = atom_path.symlink_metadata().is_err();
-    let generated_atom = bom::generate_atom(&source_dir, &atom_path, language_for_atom)?;
-    if fresh {
-        note_atom(&source_dir, &atom_path);
-    }
-    eprintln!("Atom generated: {}", generated_atom.display());
-
-    // Verify the file is valid by reading a few bytes.
-    let _metadata = std::fs::metadata(&generated_atom)
-        .map_err(|e| format!("generated atom is not readable: {e}"))?;
-
-    Ok(generated_atom)
+    Err(format!(
+        "no .atom file in {} — generate one first with: atom --with-data-deps <source_dir>",
+        path.display()
+    )
+    .into())
 }
 
 /// What an audit runs against: an atom in the engine, or the report of another analyzer.
@@ -2482,7 +2366,7 @@ fn open_atom(
     debug: bool,
     written: Option<std::time::SystemTime>,
 ) -> Result<AuditTarget, Box<dyn std::error::Error>> {
-    let found = resolve_or_generate_atom(path, &source.map(|s| s.to_string()), true);
+    let found = find_atom_file(path);
     let mut source = source;
     let root: PathBuf;
     let atom_path = match found {
@@ -2492,14 +2376,14 @@ fn open_atom(
         found => {
             root = source.map_or_else(|| project_root(path).to_path_buf(), PathBuf::from);
             let reports = reports_dir.map_or_else(|| default_reports_dir(path), Path::to_path_buf);
-            let own = reports.join(bom::atom_gen::ATOM_FILENAME);
+            let mut own = reports.join(bom::atom_gen::ATOM_FILENAME);
             if analysis::is_older(&own, written) || !own.is_file() {
                 if let Ok(atom) = found {
                     eprintln!("[audit] {} is older than the change.", atom.display());
                 }
                 eprintln!("[audit] Making an atom of the changed code...");
                 let language = bom::atom_gen::language_for(&root);
-                bom::generate_atom(&root, &own, language)?;
+                own = bom::atom_gen::unless_refused(bom::generate_atom(&root, &own, language)?)?;
             }
             source = root.to_str();
             own
@@ -2870,7 +2754,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
         }
         CliCommand::DumpSystemPrompt { path, source, engine, output } => {
             let prompt = if let Some(p) = path {
-                begin_analysis(p);
+                begin_analysis(source.as_deref().map_or(p, Path::new));
                 build_dump_prompt(p, source.as_deref(), engine.as_deref())?
             } else {
                 build_template_prompt()
@@ -2924,7 +2808,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             reproduce_timeout,
         } => {
             use_rules(rules);
-            begin_analysis(path.as_deref().unwrap_or(Path::new(".")));
+            begin_analysis(source.as_deref().map(Path::new).or(path.as_deref()).unwrap_or(Path::new(".")));
             run_audit_subcommand(
             baseline.as_deref(),
             path.as_deref(),
@@ -3153,7 +3037,7 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         }
         CliCommand::ThreatModel { action: ThreatModelCommand::Init { path, source, engine } } => {
-            begin_analysis(path.as_deref().unwrap_or(Path::new(".")));
+            begin_analysis(source.as_deref().map(Path::new).or(path.as_deref()).unwrap_or(Path::new(".")));
             init_threat_model(path.as_deref(), source.as_deref(), engine.as_deref())
         }
     }
@@ -3163,7 +3047,12 @@ fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
 fn run_session(action: &SessionCommand) -> Result<(), String> {
     use session::plan::{self, Action};
     let archives = session::archive::directory();
-    let project = |path: &Option<PathBuf>| path.clone().unwrap_or_else(|| PathBuf::from("."));
+    let project = |path: &Option<PathBuf>| {
+        let path = path.clone().unwrap_or_else(|| PathBuf::from("."));
+        // git and safer-exec are not taken from the project.
+        shared::run::about(&path);
+        path
+    };
     let pretty = |value: serde_json::Value| serde_json::to_string_pretty(&value).map_err(|e| e.to_string());
     let (options, action, all) = match action {
         SessionCommand::List { path, json } | SessionCommand::Show { path, json } => {
@@ -3183,7 +3072,7 @@ fn run_session(action: &SessionCommand) -> Result<(), String> {
         }
     };
     let plan = match all {
-        true => plan::plan_all(plan::cache_root().as_deref()),
+        true => plan::plan_all(plan::cache_root().as_deref(), shared::run::others_run()),
         false => plan::plan(&project(&options.path), action)?,
     };
     if options.dry_run {
@@ -3217,8 +3106,7 @@ fn run_session(action: &SessionCommand) -> Result<(), String> {
         false => print!("{}", done.words()),
     }
     if !done.failed.is_empty() {
-        session::finish_all();
-        std::process::exit(1);
+        shared::run::exit(1);
     }
     Ok(())
 }
@@ -3333,7 +3221,7 @@ fn build_dump_prompt(
         return Ok(non_atom_prompt(&language, Some(&backend), &BomStore::new(), &source_root, None));
     }
 
-    let atom = resolve_or_generate_atom(path, &source_root.map(|s| s.to_string()), true)?;
+    let atom = find_atom_file(path)?;
     let atom_str = atom.to_string_lossy().to_string();
     let command = Engine::resolve_command(engine_cmd).ok_or(
         "engine binary not found; build it with `sbt stage` in engine/, or set CHENNAI_ENGINE",

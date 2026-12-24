@@ -143,3 +143,51 @@ fn the_next_run_removes_what_a_killed_scan_left() {
     bench.scan("empty").status().unwrap();
     none_left(&bench, &processes);
 }
+
+#[test]
+fn caches_stay_while_another_chennai_runs() {
+    let bench = Bench::new();
+    let cache = bench.path("home/cache/jvm-engine/1/lib");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("a.jar"), "").unwrap();
+    let clear = || {
+        let mut command = bench.scan("empty");
+        command.env("CHENNAI_CACHE_DIR", bench.path("home/cache"));
+        let arguments = ["session", "clear", "--all-projects"];
+        let mut session = Command::new(command.get_program());
+        session.args(arguments).envs(command.get_envs().filter_map(|(k, v)| Some((k, v?)))).stdout(Stdio::null());
+        assert!(session.status().unwrap().success());
+    };
+    let (mut chennai, _) = bench.started();
+    clear();
+    assert!(cache.join("a.jar").is_file());
+    signal("TERM", &chennai);
+    chennai.wait().unwrap();
+    clear();
+    assert!(!bench.path("home/cache/jvm-engine").exists());
+}
+
+#[test]
+fn a_session_command_does_not_start_the_git_of_the_project() {
+    use std::os::unix::fs::PermissionsExt;
+    let bench = Bench::new();
+    let bin = bench.path("project/node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(bench.path("project/.git")).unwrap();
+    std::fs::create_dir_all(bench.path("project/.chen/chennai-reports")).unwrap();
+    std::fs::write(bench.path("project/.chen/chennai-reports/report.json"), "{}").unwrap();
+    std::fs::write(bin.join("git"), format!("#!/bin/sh\ntouch {}\n", bench.path("marks/ran").display())).unwrap();
+    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_chennai"))
+        .args(["session", "list"])
+        .arg(bench.path("project"))
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("HOME", bench.path("home"))
+        .env("TMPDIR", bench.path("tmp"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(!bench.path("marks/ran").exists());
+}

@@ -197,6 +197,23 @@ pub fn auto_install_npm() -> Result<(), String> {
 // Atom generation
 // ---------------------------------------------------------------------------
 
+/// Where to open the atom that was just made at `atom`. When the sandbox refused something meanwhile,
+/// the atom moves to the temp folder of this run, so that no later run takes it for a whole one.
+pub fn unless_refused(atom: PathBuf) -> Result<PathBuf, String> {
+    if sandbox::refusals().is_empty() {
+        return Ok(atom);
+    }
+    let folder = run::temp_dir("atom").map_err(|e| format!("no folder for the atom: {e}"))?.keep();
+    let moved = folder.join(ATOM_FILENAME);
+    for (from, to) in [(left_out_path(&atom), left_out_path(&moved)), (atom, moved.clone())] {
+        if from.is_file() {
+            std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+            std::fs::remove_file(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+        }
+    }
+    Ok(moved)
+}
+
 /// Generate an atom file for the given source directory using the atom CLI.
 ///
 /// The atom is generated with `--with-data-deps` to include data-flow information.
@@ -224,8 +241,8 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
         let made = generate_atom(source_dir, &staged, language);
         // The report of what was left out is there also when no atom is.
         for (from, to) in [(left_out_path(&staged), left_out_path(output_path)), (staged, output_path.to_path_buf())] {
-            if from.is_file() {
-                std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+            if from.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                run::copy_over(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
             }
         }
         return made.map(|_| output_path.to_path_buf());

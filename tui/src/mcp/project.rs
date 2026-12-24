@@ -72,8 +72,14 @@ impl Project {
         let ctx = AgentCtx::without_model(engine, backend, root, reports_dir, run);
         let project = Project { ctx, path, analysis: options.analysis, _recording: recording };
         notes.extend(crate::scan::shortfalls(&project.ctx));
+        notes.extend(crate::shared::sandbox::sentences(&crate::shared::sandbox::refusals()));
         let text = project.describe(&notes);
         Ok((project, text))
+    }
+
+    /// The folder of the source, or else what was opened.
+    pub(super) fn source(&self) -> PathBuf {
+        self.ctx.source_root.as_ref().map_or_else(|| self.path.clone(), PathBuf::from)
     }
 
     fn describe(&self, notes: &[String]) -> String {
@@ -168,7 +174,7 @@ fn open_atom(
                     if fresh {
                         crate::session::made(source, &[atom.clone(), crate::bom::atom_gen::left_out_path(&atom)]);
                     }
-                    atom
+                    crate::bom::atom_gen::unless_refused(atom)?
                 }
                 Err(e) => {
                     notes.push(format!("Not analyzed: {e}"));

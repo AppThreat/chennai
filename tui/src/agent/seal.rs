@@ -21,11 +21,8 @@ pub const KEY_FILE_VAR: &str = "CHENNAI_STATE_KEY_FILE";
 pub fn write(path: &Path, content: &str) -> Result<(), String> {
     refuse_links(path)?;
     let fail = |e: std::io::Error| format!("write {}: {e}", path.display());
-    std::fs::write(path, content).map_err(fail)?;
-    match seal(path, content) {
-        Some(seal) => std::fs::write(seal_path(path), seal).map_err(fail),
-        None => Ok(()),
-    }
+    super::report::write_file(path, content).map_err(fail)?;
+    write_seal(path, content).map_err(fail)
 }
 
 /// Write the seal of a file that already has `content`. Without a key there is none.
@@ -35,9 +32,22 @@ pub fn write_seal(path: &Path, content: &str) -> std::io::Result<()> {
 
 /// The content of `path`, when chennai wrote it there for this user.
 pub fn read(path: &Path) -> Option<String> {
-    let content = std::fs::read_to_string(path).ok()?;
-    let stored = std::fs::read_to_string(seal_path(path)).ok()?;
+    let content = read_plain(path).ok()?;
+    let stored = read_plain(&seal_path(path)).ok()?;
     (seal(path, &content)? == stored.trim()).then_some(content)
+}
+
+/// The most that is read of a file in an analyzed project.
+const MAX_FILE: u64 = 256 * 1024 * 1024;
+
+/// The text of a file that the project could have put there. A link is not followed, and a pipe or a
+/// device, which may never end, is not opened.
+pub fn read_plain(path: &Path) -> std::io::Result<String> {
+    let metadata = path.symlink_metadata()?;
+    if !metadata.is_file() || metadata.len() > MAX_FILE {
+        return Err(std::io::Error::other("it is not a plain file, or too large"));
+    }
+    std::fs::read_to_string(path)
 }
 
 /// Whether `path` exists and [`read`] refuses it.
@@ -168,6 +178,21 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_planted_file_is_neither_written_through_nor_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::create_dir(at(".chen")).unwrap();
+        std::fs::write(at("a.py"), "code").unwrap();
+        std::fs::hard_link(at("a.py"), at(".chen/state.json")).unwrap();
+        std::fs::hard_link(at("a.py"), at(".chen/state.json.seal")).unwrap();
+        write(&at(".chen/state.json"), "{}").unwrap();
+        assert_eq!(std::fs::read_to_string(at("a.py")).unwrap(), "code");
+        std::os::unix::fs::symlink("/dev/zero", at(".chen/endless.json")).unwrap();
+        assert_eq!(read(&at(".chen/endless.json")), None);
     }
 
     #[cfg(unix)]

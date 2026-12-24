@@ -166,7 +166,8 @@ fn verify(path: &Path, listed: &BTreeMap<String, String>) -> io::Result<()> {
         let mut reader = Hashing { inner: &mut entry, hash: Sha256::new(), read: 0 };
         io::copy(&mut reader, &mut io::sink())?;
         let hash = hex(&reader.hash.finalize());
-        let name = name.to_string_lossy().replace('\\', "/");
+        let name = name.to_string_lossy();
+        let name = if cfg!(windows) { name.replace('\\', "/") } else { name.into_owned() };
         if name == MANIFEST {
             manifest = true;
         } else if listed.get(&name) == Some(&hash) {

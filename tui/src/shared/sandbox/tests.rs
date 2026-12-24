@@ -330,6 +330,7 @@ fn git_reads_the_repository_around_a_folder_and_where_a_worktree_points() {
     machine.program("main/.git/HEAD", "ref: x");
     machine.program("main/.git/worktrees/w/HEAD", "ref: x");
     machine.program("main/.git/worktrees/w/commondir", "../..\n");
+    machine.program("main/.git/worktrees/w/gitdir", &format!("{}\n", machine.at("project/.git").display()));
     machine.program("project/.git", &format!("gitdir: {}\n", machine.at("main/.git/worktrees/w").display()));
     std::fs::create_dir_all(machine.at("project/sub")).unwrap();
     let reads = [machine.at("project/sub")];
@@ -340,6 +341,27 @@ fn git_reads_the_repository_around_a_folder_and_where_a_worktree_points() {
         assert!(grants.reads.contains(&machine.at(read)), "{read} {grants:?}");
     }
     assert_eq!(grants.writes, [work].into());
+}
+
+#[test]
+fn a_project_cannot_make_git_read_another_repository() {
+    let machine = Machine::new();
+    let program = machine.program("tools/bin/git", "x");
+    machine.program("other/.git/HEAD", "ref: x");
+    machine.program("project/fake/HEAD", "ref: x");
+    machine.program("project/fake/commondir", "../../other/.git\n");
+    let reads = [machine.at("project")];
+    let work = machine.at("work");
+    let granted = |dot: &str| {
+        machine.program("project/.git", dot);
+        let request = Request { profile: profile(Tool::Git), program: &program, reads: &reads, writes: &[], env: &[], work: &work };
+        grants::grants(&machine.host, &request).unwrap().reads.contains(&machine.at("other/.git"))
+    };
+    assert!(!granted("gitdir: ../other/.git\n"));
+    assert!(!granted("gitdir: fake\n"));
+    // A submodule is named by the repository that it belongs to.
+    machine.program("other/.git/config", "[core]\n\tworktree = ../../project\n");
+    assert!(granted("gitdir: ../other/.git\n"));
 }
 
 /// safer-exec leaves what a program started in the background running, with its errors open.

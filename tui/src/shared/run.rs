@@ -70,7 +70,7 @@ pub fn stopping() -> bool {
 pub fn about(project: &Path) {
     // Without links, as the session command names a project.
     let real = || crate::shared::programs::RealPath::real_path(project).or_else(|_| std::path::absolute(project));
-    let project = real().unwrap_or_else(|_| project.to_path_buf());
+    let project = crate::session::layout::project_around(&real().unwrap_or_else(|_| project.to_path_buf()));
     sandbox::about(&project);
     let changed = held(&PROJECT).replace(project.clone()).as_ref() != Some(&project);
     if changed && let Some(folder) = held(&FOLDER).as_ref() {
@@ -144,6 +144,15 @@ pub fn temp_dir_beside(dir: &Path) -> io::Result<tempfile::TempDir> {
     Ok(made)
 }
 
+/// Copy `from` to `to` by way of a temp file beside it, so that a link at `to`, which the project can
+/// have put there, is replaced and not followed.
+pub fn copy_over(from: &Path, to: &Path) -> io::Result<()> {
+    let folder = temp_dir_beside(to.parent().unwrap_or(Path::new(".")))?;
+    let copy = folder.path().join("copy");
+    std::fs::copy(from, &copy)?;
+    std::fs::rename(copy, to)
+}
+
 /// Remove with `remove`, and try again for a moment where that fails. Windows keeps the files of a
 /// program that was just ended locked for a short while.
 fn patiently(mut remove: impl FnMut() -> io::Result<()>) -> io::Result<()> {
@@ -208,6 +217,20 @@ fn leftovers_in(temp: &Path) -> Vec<Leftover> {
             Some(Leftover { bytes: size(&path), project, path })
         })
         .collect()
+}
+
+/// Whether another chennai of this user has programs running.
+pub fn others_run() -> bool {
+    let own = held(&FOLDER).as_ref().map(|f| f.path.clone());
+    let entries = std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten();
+    entries.map(|e| e.path()).any(|path| {
+        let named = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(PREFIX));
+        let lock = path.join(LOCK);
+        let plain = named && own_folder(&path) && lock.symlink_metadata().is_ok_and(|m| m.is_file());
+        // The system can name the folder in another way than this run does.
+        let ours = own.as_ref().is_some_and(|own| own.file_name() == path.file_name());
+        plain && !ours && File::options().write(true).open(lock).is_ok_and(|l| matches!(l.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+    })
 }
 
 /// The lock and the record of the run at `path`, when it is a folder that chennai made for this
@@ -1327,6 +1350,21 @@ mod tests {
         remove_leftover(found).unwrap();
         assert!(!dead.exists());
         drop(live);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_replaces_a_link_at_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(at("made"), "new").unwrap();
+        std::fs::write(at("victim"), "kept").unwrap();
+        std::fs::create_dir(at("project")).unwrap();
+        std::os::unix::fs::symlink(at("victim"), at("project/app.atom")).unwrap();
+        copy_over(&at("made"), &at("project/app.atom")).unwrap();
+        assert_eq!(std::fs::read_to_string(at("victim")).unwrap(), "kept");
+        assert_eq!(std::fs::read_to_string(at("project/app.atom")).unwrap(), "new");
+        assert_eq!(std::fs::read_dir(at("project")).unwrap().count(), 1);
     }
 
     #[cfg(unix)]

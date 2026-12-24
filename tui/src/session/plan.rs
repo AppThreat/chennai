@@ -847,8 +847,8 @@ fn is_hex(text: &str) -> bool {
 }
 
 /// What `clear --all-projects` removes: the caches that all projects share, and the leftovers of all
-/// runs. `cache` is the folder of the shared caches.
-pub fn plan_all(cache: Option<&Path>) -> Plan {
+/// runs. `cache` is the folder of the shared caches, which stay while another chennai `runs`.
+pub fn plan_all(cache: Option<&Path>, runs: bool) -> Plan {
     let mut plan = Plan {
         action: Action::Clear,
         project: PathBuf::new(),
@@ -861,6 +861,10 @@ pub fn plan_all(cache: Option<&Path>) -> Plan {
         whole: false,
     };
     let Some(cache) = cache else { return plan };
+    if runs {
+        plan.notes.push(format!("{} is left, because another chennai is running.", cache.display()));
+        return plan;
+    }
     let Ok(metadata) = cache.symlink_metadata() else { return plan };
     let ident = Ident::at(cache, &metadata);
     if !metadata.is_dir() || !ident.mine {

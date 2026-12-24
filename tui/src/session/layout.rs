@@ -11,7 +11,7 @@ use crate::golem::runner as golem;
 use crate::kosi::runner as kosi;
 use crate::rusi::runner as rusi;
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The folder of chennai in a project.
 pub const CHEN: &str = ".chen";
@@ -245,6 +245,14 @@ pub fn is_own_ignore(text: &str) -> bool {
     text.lines().map(str::trim).all(|l| l.is_empty() || l == IGNORE_HEADER || IGNORED.contains(&l) || EARLIER.contains(&l))
 }
 
+/// The project that `path` stands for. An atom or a binary stands for the folder that it is in, and
+/// what lies in `.chen` for the project around that.
+pub fn project_around(path: &Path) -> PathBuf {
+    let folder = path.parent().filter(|_| path.is_file()).unwrap_or(path);
+    let around = folder.ancestors().find(|a| a.file_name().is_some_and(|n| n == CHEN));
+    around.and_then(Path::parent).unwrap_or(folder).to_path_buf()
+}
+
 /// Make `.chen/.gitignore` of the project complete, keeping the lines that are there. Nothing is
 /// written through a link.
 pub fn ignore(project: &Path) {
@@ -252,7 +260,7 @@ pub fn ignore(project: &Path) {
     if seal::refuse_links(&file).is_err() || std::fs::create_dir_all(project.join(CHEN)).is_err() {
         return;
     }
-    let existing = match std::fs::read_to_string(&file) {
+    let existing = match seal::read_plain(&file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         // A file that cannot be read may hold lines of a person.
@@ -284,6 +292,19 @@ mod tests {
 
     fn class(path: &str) -> Class {
         classify(&path.split('/').collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_path_stands_for_the_project_around_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let reports = dir.path().join(CHEN).join("chennai-reports");
+        std::fs::create_dir_all(&reports).unwrap();
+        for file in [reports.join("app.atom"), dir.path().join("app.atom")] {
+            std::fs::write(&file, "").unwrap();
+            assert_eq!(project_around(&file), dir.path());
+        }
+        assert_eq!(project_around(&reports), dir.path());
+        assert_eq!(project_around(dir.path()), dir.path());
     }
 
     #[test]

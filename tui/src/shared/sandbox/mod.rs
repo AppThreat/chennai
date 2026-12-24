@@ -219,7 +219,7 @@ pub(crate) fn tell(key: &str, line: String) {
         Some(line)
     });
     if let Some(line) = line {
-        eprintln!("{line}");
+        print(&line);
     }
 }
 
@@ -235,8 +235,13 @@ impl Drop for PrintWaiting {
 /// Print what waited for the screen.
 pub fn print_waiting() {
     for line in state(|s| std::mem::take(&mut s.waiting)) {
-        eprintln!("{line}");
+        print(&line);
     }
+}
+
+/// `eprintln!` would panic when the terminal is gone.
+fn print(line: &str) {
+    let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{line}\n").as_bytes());
 }
 
 pub(crate) fn refused(tool: Tool, what: String) {

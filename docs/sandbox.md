@@ -93,6 +93,8 @@ The sandbox narrows what a tool can do. It does not make a hostile project safe.
 
 - Whole package caches (Go modules, Cargo, Maven, Gradle, NuGet, Python) are readable, including code of
   your other projects that is in them.
+- git follows a `.git` file that names a repository elsewhere only when that repository names the project as
+  its worktree or submodule. With `git init --separate-git-dir` the history cannot be read.
 - Tools marked "readable" may start any program they can read, also one that they wrote themselves.
 - A process that a tool leaves behind can outlive the run, on macOS in particular one that starts a session
   of its own. It stays inside the sandbox.

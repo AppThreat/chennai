@@ -207,14 +207,30 @@ fn repository(host: &Host, folder: &Path) -> Vec<PathBuf> {
     let named = |file: &Path, prefix: &str, base: &Path| {
         let text = std::fs::read_to_string(file).ok()?;
         let dir = resolved(&base.join(text.trim().strip_prefix(prefix)?.trim()));
-        // Only a folder of git is taken, whatever the file of the project names.
         (dir.join("HEAD").is_file() && !host.is_broad(&dir)).then_some(dir)
     };
     if let Some(dir) = named(&dot, "gitdir:", top) {
-        found.extend(named(&dir.join("commondir"), "", &dir));
-        found.push(dir);
+        // What lies in the project was written by the project, and has no say about other folders.
+        let common = named(&dir.join("commondir"), "", &dir);
+        if dir.starts_with(top) {
+            found.extend(common.filter(|c| c.starts_with(top)));
+        } else if belongs_to(&dir, top) {
+            found.extend(common);
+            found.push(dir);
+        }
     }
     found
+}
+
+/// Whether the folder of git at `dir` names `top` as its worktree or submodule. A project could name
+/// any repository of the user in its `.git`.
+fn belongs_to(dir: &Path, top: &Path) -> bool {
+    let worktree = std::fs::read_to_string(dir.join("gitdir")).is_ok_and(|t| resolved(&dir.join(t.trim())) == top.join(".git"));
+    worktree || std::fs::read_to_string(dir.join("config")).is_ok_and(|config| {
+        config.lines().filter_map(|l| l.trim().strip_prefix("worktree")?.trim_start().strip_prefix('=')).any(|value| {
+            resolved(&dir.join(value.trim().trim_matches('"'))) == top
+        })
+    })
 }
 
 /// The settings of PHP below `etc`. Without them PHP on Debian and Fedora loads no extension, and its

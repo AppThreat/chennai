@@ -143,16 +143,28 @@ impl Server {
     }
 }
 
+/// Names the open project again when it is dropped.
+struct About(PathBuf);
+
+impl Drop for About {
+    fn drop(&mut self) {
+        crate::shared::run::about(&self.0);
+    }
+}
+
 /// What chennai keeps for a project and what a removal would remove. Nothing is removed here:
 /// this calls no more than the listing and the planning.
 fn session(options: &Options, open: Option<&Project>, input: &Value) -> Result<String, String> {
     use crate::session::{archive, plan, plan::Action};
     let path = match (input["path"].as_str(), open) {
         (Some(path), _) => PathBuf::from(path),
-        (None, Some(open)) => open.ctx.source_root.as_ref().map_or_else(|| open.path.clone(), PathBuf::from),
+        (None, Some(open)) => open.source(),
         (None, None) => return Err("give a path, or call open_project first".into()),
     };
     let project = project::allowed(options, &plan::project_of(&path)?)?;
+    // git and safer-exec are taken from neither project.
+    crate::shared::run::about(&project);
+    let _again = open.map(|open| About(open.source()));
     let action = match input["action"].as_str().unwrap_or_default() {
         action @ ("list" | "show") => {
             let listing = plan::list(&project, archive::directory().as_deref())?;

@@ -52,7 +52,7 @@ sandbox yet. The [limits](docs/sandbox.md#limits) are listed in full.
 chennai and its analyzers give inside `.chen` and by a sealed list of the other files that a run made. A
 file that appears in the reports folder inside `.chen` while a run works there counts as the run's. Files
 that chennai does not know, that git tracks, that are hard-linked or read-only, or that belong to another
-user are kept and named. Links are never followed. A forged list is not used. Decisions and notes are
+user are kept and named. A link in `.chen` is neither followed nor removed. A forged list is not used. Decisions and notes are
 removed only with `--with-decisions`, and only those with a valid seal.
 
 Archives of `chennai session archive` can hold source code and secrets found in it. Only their owner can

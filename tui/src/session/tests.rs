@@ -2,6 +2,7 @@
 
 use super::plan::{self, Action, Plan};
 use super::*;
+use crate::shared::programs::RealPath;
 use sha2::{Digest, Sha256};
 
 /// Every file, folder and link below `roots`, with the content of each file and the target of
@@ -434,7 +435,8 @@ fn the_shared_caches_are_cleared_and_other_files_in_them_stay() {
         put(&cache.join("abc123/lib/notes.txt"), "mine"),
         put(&cache.join("my folder/a.jar"), "x"),
     ];
-    let done = plan::apply_all(&plan::plan_all(Some(&root)));
+    assert!(plan::plan_all(Some(&root), true).remove.is_empty());
+    let done = plan::apply_all(&plan::plan_all(Some(&root), false));
     assert!(done.failed.is_empty(), "{:?}", done.failed);
     assert!(gone(&own) && there(&foreign));
 }
@@ -452,7 +454,7 @@ fn an_atom_in_the_reports_folder_stands_for_its_project() {
 #[test]
 fn what_an_open_project_got_so_far_is_known_as_chennais() {
     let root = tempfile::tempdir().unwrap();
-    let project = root.path().canonicalize().unwrap();
+    let project = root.path().real_path().unwrap();
     let reports = project.join("out");
     std::fs::create_dir_all(project.join(".chen")).unwrap();
     let recording = Recording::start(&project, &reports);
