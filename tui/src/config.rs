@@ -184,10 +184,15 @@ impl Config {
 
     /// Path to the per-user config file.
     pub(crate) fn config_path() -> PathBuf {
+        Self::config_dir().join("config.toml")
+    }
+
+    /// chennai's own folder of the user's settings, which is never inside a project.
+    pub fn config_dir() -> PathBuf {
         let home = std::env::var("HOME")
             .or_else(|_| std::env::var("USERPROFILE"))
             .unwrap_or_else(|_| ".".into());
-        PathBuf::from(home).join(".config").join("chennai").join("config.toml")
+        PathBuf::from(home).join(".config").join("chennai")
     }
 
     /// Read the provider-specific API key from the expected environment variables.

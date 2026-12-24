@@ -107,6 +107,7 @@ impl Findings {
         let words: Vec<String> = self.filter.to_lowercase().split_whitespace().map(String::from).collect();
         let listed = |aside: bool| {
             let all = self.all.iter().enumerate().filter(|(_, f)| set_aside(f) == aside);
+            let all = all.filter(|(_, f)| self.severities.is_empty() || self.severities.contains(&f.severity));
             let fits = all.filter(|(_, f)| {
                 words.is_empty() || {
                     let text = words_of(f);
@@ -176,6 +177,20 @@ impl Findings {
         self.filter = filter.to_string();
         self.list_top = 0;
         self.rebuild();
+        self.sync();
+    }
+
+    /// List only the findings of `severities`, or all of them without any.
+    pub fn set_severities(&mut self, severities: Vec<Severity>) {
+        self.severities = severities;
+        self.list_top = 0;
+        self.rebuild();
+        self.sync();
+    }
+
+    /// Choose the finding with this id, when it is listed.
+    pub fn pick(&mut self, id: &str) {
+        self.choose(id);
         self.sync();
     }
 
@@ -254,6 +269,7 @@ impl App {
         self.show_findings();
         self.findings.filtering = false;
         self.findings.pane = super::Pane::List;
+        self.findings.severities.clear();
         self.findings.set_filter("");
         self.findings.choose(id);
         self.findings.sync();

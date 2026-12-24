@@ -35,6 +35,14 @@ impl Entry {
         Entry { name: name.into(), what: one_line(what.as_ref()), does }
     }
 
+    /// The id of the finding that the entry goes to.
+    pub fn finding(&self) -> Option<&str> {
+        match &self.does {
+            Does::Finding(id) => Some(id),
+            _ => None,
+        }
+    }
+
     pub fn run(self, app: &mut App, reports_dir: &Path) {
         match self.does {
             Does::Act(context, action) => keys::apply(app, context, action, KeyCode::Null, reports_dir),
@@ -71,6 +79,19 @@ impl Palette {
         let mut palette = Palette { entries: entries(app), search: String::new(), found: Vec::new(), selected: 0 };
         palette.filter();
         palette
+    }
+
+    /// Search for `text`, as if it had been typed.
+    pub fn set_search(&mut self, text: &str) {
+        if self.search != text {
+            self.search = text.to_string();
+            self.filter();
+        }
+    }
+
+    /// Choose the entry at `at` of [`Palette::shown`].
+    pub fn choose(&mut self, at: usize) {
+        self.selected = at.min(self.found.len().saturating_sub(1));
     }
 
     pub fn type_char(&mut self, c: char) {

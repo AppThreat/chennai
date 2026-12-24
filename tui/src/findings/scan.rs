@@ -161,7 +161,7 @@ impl App {
         });
     }
 
-    pub(crate) fn finish_scan(&mut self, result: Result<Outcome, String>) {
+    pub fn finish_scan(&mut self, result: Result<Outcome, String>) {
         let idle = self.output.is_none()
             && self.flows.is_none()
             && self.pending.is_none()

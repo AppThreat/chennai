@@ -108,8 +108,14 @@ impl App {
             self.status = "there is no place to open".into();
             return;
         };
-        let root = self.findings.root.as_deref().filter(|root| root.join(&place.file).is_file());
-        let Some(file) = root.and_then(|root| confine_path(root, &place.file).ok()) else {
+        let root = self.findings.root.clone();
+        self.open_file_in_editor(root.as_deref(), &place.file, place.line);
+    }
+
+    /// The same for any file inside `root`.
+    pub fn open_file_in_editor(&mut self, root: Option<&Path>, file: &str, line: Option<u32>) {
+        let root = root.filter(|root| root.join(file).is_file());
+        let Some(file) = root.and_then(|root| confine_path(root, file).ok()) else {
             self.status = "the file is not in the project folder, so it is not opened".into();
             return;
         };
@@ -117,7 +123,7 @@ impl App {
             self.status = "set VISUAL or EDITOR to open files".into();
             return;
         };
-        match command(&editor, &file, place.line, find) {
+        match command(&editor, &file, line, find) {
             Ok(command) => self.editor_request = Some(command),
             Err(why) => self.status = one_line(&why),
         }

@@ -12,6 +12,7 @@ pub mod doctor;
 mod dotnet;
 mod facts;
 pub use facts::MEMORY_REPORT;
+pub use files::own_files;
 mod files;
 pub mod own;
 pub(crate) mod parts;
