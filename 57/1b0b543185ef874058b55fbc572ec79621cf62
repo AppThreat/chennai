@@ -1,0 +1,72 @@
+bench/BASELINE.md
+  s_99149a04ea4a5d::t_880b49b9a94058 12-40
+tui/src/scan/own.rs
+  s_99149a04ea4a5d::t_74cdeb772b13cc 279
+  s_99149a04ea4a5d::t_b261d1972922ed 237,253
+tui/src/scan/run.rs
+  s_99149a04ea4a5d::t_74cdeb772b13cc 232-238,243
+engine/src/test/scala/io/appthreat/chennai/engine/JvmEngineTests.scala
+  s_99149a04ea4a5d::t_c225b5198dc711 3,10-11,13,15-21
+tui/tests/scan/java-web/pom.xml
+  s_99149a04ea4a5d::t_6381f0d0dbe356 1-6
+tui/src/scan/source.rs
+  s_99149a04ea4a5d::t_1b5977295c6261 38-39,153-155,169,458-469,471-476,514-518,520,525-533,535-539,545-551,554-560
+  s_99149a04ea4a5d::t_12636dc823df2c 540-544
+  s_99149a04ea4a5d::t_74cdeb772b13cc 251,453-457,564,614-615
+  s_99149a04ea4a5d::t_07e1669b29e0f7 552-553
+  s_99149a04ea4a5d::t_c94824d594867a 534
+  s_99149a04ea4a5d::t_ebc94e0bf06e3f 561,616
+engine/src/test/scala/io/appthreat/chennai/engine/FlowHandlerTests.scala
+  s_99149a04ea4a5d::t_880b49b9a94058 108-132
+tui/tests/scan/php/remote.php
+  s_99149a04ea4a5d::t_c94824d594867a 1-29
+tui/tests/scan/python/app/remote.py
+  s_99149a04ea4a5d::t_c94824d594867a 1-22
+tui/src/scan/mod.rs
+  s_99149a04ea4a5d::t_1b5977295c6261 176-182,208-210,280-286,290,425,480-481
+  s_99149a04ea4a5d::t_b261d1972922ed 287-289,435-436
+  s_99149a04ea4a5d::t_74cdeb772b13cc 17
+  s_99149a04ea4a5d::t_039c94fa057e0f 482
+tui/src/scan/facts.rs
+  s_99149a04ea4a5d::t_8da4a23630774c 124,127-128,130
+  s_99149a04ea4a5d::t_74cdeb772b13cc 30-32,48-49,63,65,82,93-94,100,103,114,131,134-139,141-144,153,170,225-231,418-427,510-512
+  s_99149a04ea4a5d::t_0ea65417961f19 140
+tui/src/scan/tests.rs
+  s_99149a04ea4a5d::t_8275ce523c9ba6 36-40,42-45,72,76-77,96
+  s_99149a04ea4a5d::t_6381f0d0dbe356 721
+  s_99149a04ea4a5d::t_74cdeb772b13cc 57-59
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/FlowHandler.scala
+  s_99149a04ea4a5d::t_ff530a874b86aa 188,228-229,469,480-488,490-493,495-505,544,547
+  s_99149a04ea4a5d::t_1b5977295c6261 171-172,489,494
+tui/src/scan/text.rs
+  s_99149a04ea4a5d::t_12636dc823df2c 27,34,45,48,83,221-224
+  s_99149a04ea4a5d::t_30f048ebfb5a61 89
+  s_99149a04ea4a5d::t_74cdeb772b13cc 1-26,28,30-33,35-42,54-58,60-82,84-88,90,92-100,103-109,118-200,205-210,215,217-220,225-251
+  s_99149a04ea4a5d::t_8da4a23630774c 29,43-44,46-47,49-53,59,91,101-102,110-117,201-204,211-214,216
+tui/src/scan/rules.rs
+  s_99149a04ea4a5d::t_24bf33bfdc556c 250-252
+  s_99149a04ea4a5d::t_74cdeb772b13cc 85,231,345,429
+  s_99149a04ea4a5d::t_1b5977295c6261 31-36,55-57,61-64,86-90,120,124-128,140-142,161-165,189,203,219-225,260,271-285,291,323,335-344,346-354,362,374-378,383,409,421-424,438-444,446-448,467-471,478,495,506,517,553
+tui/src/scan/files.rs
+  s_99149a04ea4a5d::t_74cdeb772b13cc 95-96,99-109
+tui/tests/scan/node/src/remote.js
+  s_99149a04ea4a5d::t_c94824d594867a 1-38
+tui/tests/scan/java-web/src/main/java/shop/Remote.java
+  s_99149a04ea4a5d::t_2d9cdd9dec03c5 1-53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "571b0b543185ef874058b55fbc572ec79621cf62",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
