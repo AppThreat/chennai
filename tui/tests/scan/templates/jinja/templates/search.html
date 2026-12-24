@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block body %}
+<p>{{ query|safe }}</p> {# scan: cross-site-scripting #}
+<p>{{ query }}</p>
+<p>{{ safe_query|safe }}</p>
+<p>{{ query|tojson|safe }}</p>
+{% autoescape false %}
+<p>{{ query }}</p> {# scan: cross-site-scripting #}
+{% endautoescape %}
+<script>let n = {{ query }};</script> {# scan: cross-site-scripting #}
+<script>let t = "{{ query }}";</script>
+{% include "part.html" %}
+{% endblock %}

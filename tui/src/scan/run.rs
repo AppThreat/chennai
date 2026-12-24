@@ -274,6 +274,19 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
         let mut more = vec![super::facts::of_evidence(all)];
         more.push(super::facts::of_text(all, texts.facts));
         all.run.lock().unwrap().scan_notes.extend(texts.notes);
+        if prepared.path.is_dir() {
+            let change = all.run.lock().unwrap().change.clone();
+            let pages = super::templates::read(&prepared.source, &prepared.reports_dir, change.as_deref());
+            if pages.incomplete {
+                status = StageStatus::Truncated;
+            }
+            pages.findings.into_iter().for_each(|f| {
+                all.findings.lock().unwrap().add(f);
+            });
+            let mut run = all.run.lock().unwrap();
+            run.scan_notes.extend(pages.notes);
+            run.changed_paths.extend(pages.changed_paths);
+        }
         for more in more {
             let mut findings = all.findings.lock().unwrap();
             more.findings.into_iter().for_each(|f| {

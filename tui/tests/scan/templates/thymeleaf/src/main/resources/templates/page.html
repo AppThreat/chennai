@@ -1,0 +1,9 @@
+<html xmlns:th="http://www.thymeleaf.org">
+<p th:utext="${name}">x</p> <!-- scan: cross-site-scripting -->
+<p th:text="${name}">x</p>
+<p th:utext="${clean}">x</p>
+<p th:utext="${count}">x</p>
+<p th:utext="${intro}">x</p>
+<p>[(${name})]</p> <!-- scan: cross-site-scripting -->
+<p>[[${name}]]</p>
+</html>

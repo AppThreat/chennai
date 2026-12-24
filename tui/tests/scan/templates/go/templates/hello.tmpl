@@ -1,0 +1,5 @@
+<h1>{{ .Name }}</h1> {{/* scan: cross-site-scripting */}}
+<h2>{{ html .Name }}</h2>
+<h3>{{ .Name | html }}</h3>
+<p>{{ .Motto }}</p>
+{{ range .Items }}<li>{{ . }}</li>{{ end }} {{/* scan: cross-site-scripting */}}
