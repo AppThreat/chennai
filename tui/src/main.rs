@@ -3183,7 +3183,7 @@ fn run_session(action: &SessionCommand) -> Result<(), String> {
         }
     };
     let plan = match all {
-        true => plan::plan_all(plan::engine_cache().as_deref()),
+        true => plan::plan_all(plan::cache_root().as_deref()),
         false => plan::plan(&project(&options.path), action)?,
     };
     if options.dry_run {

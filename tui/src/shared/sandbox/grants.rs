@@ -2,6 +2,7 @@
 
 use super::profiles::{Home, Needs, Profile, Starts};
 use crate::shared::programs::{self, RealPath};
+use crate::shared::run::Tool;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::Read;
@@ -291,8 +292,10 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
                     grants.set.insert(name.into(), value(name).into());
                 }
                 // Its own build cache: a program in the sandbox must not fill the one that builds
-                // of the user read.
-                let cache = host.cache.as_ref().map_or_else(|| request.work.to_path_buf(), |c| c.join("sandbox"));
+                // of the user read. The tests are code of the project, so what they write there must
+                // not reach the analysis of another one.
+                let shared = host.cache.as_ref().filter(|_| profile.tool != Some(Tool::Tests));
+                let cache = shared.map_or_else(|| request.work.to_path_buf(), |c| c.join("sandbox"));
                 let cache = cache.join("go-build");
                 grants.set.insert("GOCACHE".into(), cache.clone().into_os_string());
                 grants.writes.insert(cache);

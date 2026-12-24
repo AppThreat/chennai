@@ -373,16 +373,26 @@ fn another_chennai_in_the_project_stops_a_removal() {
 }
 
 #[test]
-fn the_cache_of_the_engine_is_cleared_and_other_files_in_it_stay() {
+fn the_shared_caches_are_cleared_and_other_files_in_them_stay() {
     let root = tempfile::tempdir().unwrap();
-    let cache = root.path().canonicalize().unwrap().join("jvm-engine");
-    let own = [put(&cache.join("abc123/.complete"), ""), put(&cache.join("abc123/lib/a.jar"), "jar")];
+    let root = root.path().canonicalize().unwrap();
+    let (cache, go) = (root.join("jvm-engine"), root.join("sandbox/go-build"));
+    let id = "0a".repeat(32);
+    let own = [
+        put(&cache.join("abc123/.complete"), ""),
+        put(&cache.join("abc123/lib/a.jar"), "jar"),
+        put(&go.join("README"), "go"),
+        put(&go.join("0a").join(format!("{id}-d")), "built"),
+    ];
     let foreign = [
+        put(&root.join("other/a.jar"), "x"),
+        put(&go.join("0a/notes-d"), "mine"),
+        put(&go.join("mine/a").join(format!("{id}-d")), "x"),
         put(&cache.join("notes.txt"), "mine"),
         put(&cache.join("abc123/lib/notes.txt"), "mine"),
         put(&cache.join("my folder/a.jar"), "x"),
     ];
-    let done = plan::apply_all(&plan::plan_all(Some(&cache)));
+    let done = plan::apply_all(&plan::plan_all(Some(&root)));
     assert!(done.failed.is_empty(), "{:?}", done.failed);
     assert!(gone(&own) && there(&foreign));
 }

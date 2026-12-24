@@ -70,7 +70,7 @@ impl At {
 /// A refusal that a tool meets on a run and that costs no result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Harmless {
-    /// The start of the operation, such as `file-write`.
+    /// The start of the operation, such as `file-write`, or `file-` for reading and writing.
     pub operation: &'static str,
     pub at: At,
     pub why: &'static str,
@@ -129,7 +129,7 @@ const TERMINAL: Harmless = harmless("file-write", At::Path("/dev/tty"), "there i
 const TEXT_ENCODING: Harmless = harmless("file-read", At::Ending("/.CFUserTextEncoding"), "the default encoding serves");
 /// A Java runtime keeps its counters for `jps` in a folder that `TMPDIR` does not move.
 const JAVA_COUNTERS: Harmless =
-    harmless("file-write", At::Holding("/hsperfdata_"), "only tools that watch a Java process read it");
+    harmless("file-", At::Holding("/hsperfdata_"), "only tools that watch a Java process read it");
 /// Where Maven keeps the password of a repository. It is shown only when it names none.
 const MAVEN_SETTINGS: Harmless =
     harmless("file-read", At::Ending("/.m2/settings.xml"), "it holds passwords, and the usual repository is read");

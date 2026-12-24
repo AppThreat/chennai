@@ -440,7 +440,7 @@ chennai session clear                # atoms, slices, caches, tool logs, leftove
 chennai session archive              # pack reports, state and decisions outside the project, then remove them
 chennai session delete               # everything chennai made, except decisions and notes
 chennai session delete --with-decisions
-chennai session clear --all-projects # the engine's jar cache and all leftovers
+chennai session clear --all-projects # the caches that projects share and all leftovers
 ```
 
 `delete` asks before it removes and needs `--yes` without a terminal. Decisions about findings and

@@ -747,13 +747,8 @@ fn forget_removed(project: &Path) {
 }
 
 // ---------------------------------------------------------------------------
-// The engine cache and all leftovers
+// The shared caches and all leftovers
 // ---------------------------------------------------------------------------
-
-/// The folder in which the engine unpacks its Java jars, as the engine chooses it.
-pub fn engine_cache() -> Option<PathBuf> {
-    Some(cache_root()?.join("jvm-engine"))
-}
 
 /// Where chennai keeps what it can make again.
 pub fn cache_root() -> Option<PathBuf> {
@@ -770,7 +765,40 @@ pub fn cache_root() -> Option<PathBuf> {
     })
 }
 
-/// What `clear --all-projects` removes: the copies of the engine, and the leftovers of all runs.
+/// Whether a folder of the caches of chennai is one that chennai or its tools make: the copies of the
+/// engine in `jvm-engine/<id>/lib`, and what Go builds in the sandbox in `sandbox/go-build/<two digits>`.
+fn is_cache_folder(parts: &[&str]) -> bool {
+    match parts {
+        ["jvm-engine"] | ["sandbox"] | ["sandbox", "go-build"] => true,
+        ["jvm-engine", id] | ["jvm-engine", id, "lib"] => is_engine_id(id),
+        ["sandbox", "go-build", two] => two.len() == 2 && is_hex(two),
+        _ => false,
+    }
+}
+
+/// Whether a file below those folders has the name of one that chennai or its tools write there.
+fn is_cache_file(parts: &[&str]) -> bool {
+    match parts {
+        ["jvm-engine", id, ".complete"] => is_engine_id(id),
+        ["jvm-engine", id, "lib", jar] => is_engine_id(id) && jar.ends_with(".jar"),
+        ["sandbox", "go-build", name] => ["README", "trim.txt", "testexpire.txt"].contains(name),
+        ["sandbox", "go-build", _, name] => {
+            name.strip_suffix("-a").or(name.strip_suffix("-d")).is_some_and(|id| id.len() == 64 && is_hex(id))
+        }
+        _ => false,
+    }
+}
+
+fn is_engine_id(id: &str) -> bool {
+    id.split('-').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+fn is_hex(text: &str) -> bool {
+    text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// What `clear --all-projects` removes: the caches that all projects share, and the leftovers of all
+/// runs. `cache` is the folder of the shared caches.
 pub fn plan_all(cache: Option<&Path>) -> Plan {
     let mut plan = Plan {
         action: Action::Clear,
@@ -798,24 +826,17 @@ pub fn plan_all(cache: Option<&Path>) -> Plan {
             parts.push(entry.file_name().to_string_lossy().into_owned());
             let Ok(metadata) = path.symlink_metadata() else { continue };
             let ident = Ident::of(&metadata);
-            // `<id>/.complete` and `<id>/lib/<name>.jar`, as the engine unpacks them.
-            let id = parts[0].split('-').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric()));
+            let names: Vec<&str> = parts.iter().map(String::as_str).collect();
             if metadata.is_dir() {
-                if id && (parts.len() == 1 || parts[1..] == ["lib"]) {
+                if is_cache_folder(&names) {
                     plan.folders.push((cache.to_path_buf(), path.clone()));
                     pending.push((path, parts));
                 } else {
-                    plan.notes.push(format!("{} was not made by the engine, so it is left.", path.display()));
+                    plan.notes.push(format!("{} was not made by chennai, so it is left.", path.display()));
                 }
                 continue;
             }
-            let own = metadata.is_file()
-                && id
-                && match parts.as_slice() {
-                    [_, marker] => marker == ".complete",
-                    [_, lib, jar] => lib == "lib" && jar.ends_with(".jar"),
-                    _ => false,
-                };
+            let own = metadata.is_file() && is_cache_file(&names);
             let found = Found {
                 shown: path.display().to_string(),
                 path,
@@ -828,7 +849,7 @@ pub fn plan_all(cache: Option<&Path>) -> Plan {
             };
             match reason(Action::Clear, &found).filter(|_| own) {
                 None if own => plan.remove.push(found),
-                why => plan.keep.push((found, why.unwrap_or_else(|| "was not made by the engine".into()))),
+                why => plan.keep.push((found, why.unwrap_or_else(|| "was not made by chennai".into()))),
             }
         }
     }

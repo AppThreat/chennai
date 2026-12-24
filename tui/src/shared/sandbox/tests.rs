@@ -191,6 +191,18 @@ fn no_program_may_write_to_the_home_folder_or_above_it() {
 }
 
 #[test]
+fn the_tests_of_a_project_cannot_write_the_go_cache_that_projects_share() {
+    let machine = Machine::new();
+    machine.program("tools/bin/go", "x");
+    let program = machine.program("tools/bin/golem", "x");
+    let shared = machine.at("cache/sandbox/go-build");
+    assert!(machine.grants(Tool::Golem, &program, &[]).unwrap().writes.contains(&shared));
+    let tests = machine.grants(Tool::Tests, &program, &[]).unwrap();
+    assert!(!tests.writes.contains(&shared) && !tests.reads.contains(&shared));
+    assert_eq!(tests.set["GOCACHE"], machine.at("work/go-build").into_os_string());
+}
+
+#[test]
 fn rust_tools_do_not_see_the_credentials_of_cargo() {
     let machine = Machine::new();
     let program = machine.program("tools/bin/rusi", "x");
