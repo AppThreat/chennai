@@ -91,14 +91,18 @@ fn one_test_command_is_run_for_the_toolchain_test() {
     let work = folder.path().real_path().unwrap();
     write(&work.join("copy"), case, broken);
     let cancel = AtomicBool::new(false);
+    // Python is installed as `python` on Windows.
+    let command = match cfg!(windows) {
+        true => case.command.replace("python3 ", "python "),
+        false => case.command.to_string(),
+    };
     let result =
-        crate::agent::patch::run_tests(&work, "copy", case.command, Duration::from_secs(300), &cancel);
+        crate::agent::patch::run_tests(&work, "copy", &command, Duration::from_secs(300), &cancel);
     println!("RESULT {}", result.map_or_else(|e| format!("failed: {e}"), |()| "passed".into()));
     drop(folder);
     run::end_all();
 }
 
-#[cfg(unix)]
 #[test]
 #[ignore = "needs safer-exec and the toolchains"]
 fn the_tests_of_a_project_give_the_same_result_in_the_sandbox() {
@@ -124,7 +128,10 @@ fn the_tests_of_a_project_give_the_same_result_in_the_sandbox() {
                 let result = said.lines().find_map(|l| l.split_once("RESULT ").map(|r| r.1.to_string()));
                 let result = result.unwrap_or_else(|| format!("no result: {}", String::from_utf8_lossy(&output.stderr)));
                 eprintln!("{} broken={broken} {mode} {:.1}s: {result:.600}", case.name, start.elapsed().as_secs_f32());
-                if (result == "passed") == broken {
+                // The compiler of Rust cannot find the linker of Visual Studio in a Windows container,
+                // so these tests fail there whatever the code does.
+                let linker = cfg!(windows) && case.name == "rust" && mode == "require";
+                if linker && !result.contains("link.exe") || !linker && (result == "passed") == broken {
                     wrong.push(format!("{} broken={broken} {mode}: {result}", case.name));
                 }
             }

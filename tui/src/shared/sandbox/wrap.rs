@@ -54,11 +54,6 @@ pub fn wrap(plain: &Plain) -> io::Result<Option<Wrapped>> {
         return Ok(None);
     }
     let profile = super::profile(plain.tool);
-    // There is no sandbox for any tool, which is said once.
-    if cfg!(windows) && mode == Mode::Auto {
-        say("windows", &format!("programs run without a sandbox: {}", safer::NOT_ON_WINDOWS));
-        return Ok(None);
-    }
     if let Some(why) = profile.never {
         if plain.tool == Tool::Npm {
             say("npm", &format!("npm runs without a sandbox: {why}"));
@@ -95,6 +90,9 @@ pub fn wrap(plain: &Plain) -> io::Result<Option<Wrapped>> {
     let work = run::temp_dir(&format!("sandbox-{}", profile.name.replace(' ', "-")))?;
     for folder in ["home", "bundle", "dotnet"] {
         std::fs::create_dir(work.path().join(folder))?;
+    }
+    if cfg!(windows) {
+        std::fs::create_dir_all(work.path().join("home").join("AppData").join("Roaming"))?;
     }
     // Beside the folder that the program writes, so that it cannot write its own report.
     let report = run::temp_dir("denials")?;
@@ -163,7 +161,11 @@ pub fn wrap(plain: &Plain) -> io::Result<Option<Wrapped>> {
         };
     }
     command.args(options).arg("--").arg(&program);
-    command.args(arguments(profile, plain, work.path())?);
+    let mut arguments = arguments(profile, plain, work.path())?;
+    if cfg!(windows) && profile.tool == Some(Tool::Tests) {
+        arguments = for_cmd(arguments);
+    }
+    command.args(arguments);
     let reads = grants.reads;
     let after = After {
         profile,
@@ -216,6 +218,19 @@ fn arguments(profile: &Profile, plain: &Plain, work: &Path) -> io::Result<Vec<Os
         });
     }
     Ok(arguments)
+}
+
+/// The tests are given to cmd as one raw line, `/D /S /C "command"`. safer-exec writes the line of cmd
+/// itself, from the switches and the command apart, and puts the quotes around the command.
+fn for_cmd(arguments: Vec<OsString>) -> Vec<OsString> {
+    let line = match arguments.as_slice() {
+        [line] => line.to_str().and_then(|l| l.strip_prefix("/D /S /C \"")?.strip_suffix('"')),
+        _ => None,
+    };
+    match line {
+        Some(command) => ["/D", "/S", "/C", command].map(OsString::from).to_vec(),
+        None => arguments,
+    }
 }
 
 /// The options of safer-exec for these grants.
@@ -426,6 +441,11 @@ fn sort_out(line: &mut Vec<u8>, heard: &mut Heard) {
         return;
     }
     if let Some(rest) = text.strip_prefix("safer-exec: ") {
+        // On Windows the program was not started, or not held, so its result is missing something.
+        let unheld = ["windows sandbox (", "strict mode:", "not enforced on Windows"];
+        if unheld.iter().any(|sign| rest.contains(sign)) && heard.failed.len() < MAX_REFUSALS {
+            heard.failed.insert(crate::agent::markdown::visible(&text).chars().take(200).collect());
+        }
         if !rest.starts_with("warning: ") {
             heard.own.push(text.clone());
         }
@@ -433,8 +453,25 @@ fn sort_out(line: &mut Vec<u8>, heard: &mut Heard) {
         return;
     }
     let clipped = || crate::agent::markdown::visible(&text).chars().take(200).collect::<String>();
-    let failed = ["astgen failed", "Cannot find module", "Failed to create the main Isolate", "CSunMiscSignal"];
-    let denied = ["Operation not permitted", "operation not permitted", "Permission denied", "permission denied", "EPERM", "EACCES"];
+    let failed = [
+        "astgen failed",
+        "Cannot find module",
+        "Failed to create the main Isolate",
+        "CSunMiscSignal",
+        "STATUS_DLL_INIT_FAILED",
+    ];
+    // Windows, Java and .NET word their refusals in their own ways.
+    let denied = [
+        "Operation not permitted",
+        "operation not permitted",
+        "Permission denied",
+        "permission denied",
+        "EPERM",
+        "EACCES",
+        "Access is denied",
+        "Access to the path",
+        "AccessDeniedException",
+    ];
     if failed.iter().any(|sign| text.contains(sign)) && heard.failed.len() < MAX_REFUSALS {
         heard.failed.insert(clipped());
     } else if denied.iter().any(|sign| text.contains(sign)) && heard.refused.len() < MAX_REFUSALS {
@@ -464,6 +501,14 @@ mod tests {
         assert_eq!(heard.own, ["safer-exec: binary not found"]);
         assert_eq!(heard.failed, ["astgen failed for a.js".to_string()].into());
         assert_eq!(heard.refused, ["open /x: operation not permitted".to_string()].into());
+    }
+
+    #[test]
+    fn the_line_of_cmd_is_taken_apart_for_safer_exec() {
+        let given = vec![OsString::from(r#"/D /S /C "node "a b.js"""#)];
+        assert_eq!(for_cmd(given), ["/D", "/S", "/C", r#"node "a b.js""#].map(OsString::from));
+        let other = vec![OsString::from("-c"), OsString::from("make")];
+        assert_eq!(for_cmd(other.clone()), other);
     }
 
     #[test]
