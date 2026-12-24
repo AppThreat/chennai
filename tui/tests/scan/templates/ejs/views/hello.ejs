@@ -1,0 +1,6 @@
+<%- include('head') %>
+<h1><%- name %></h1> <%# scan: cross-site-scripting %>
+<h1><%= name %></h1>
+<%- clean %>
+<%- banner %>
+<p><%- from %></p> <%# scan: cross-site-scripting %>

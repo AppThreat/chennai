@@ -1,0 +1,10 @@
+<h1>{{ name|safe }}</h1> {# scan: cross-site-scripting #}
+<h2>{{ name }}</h2>
+{{ fixed|safe }}
+{% autoescape off %}
+{{ note }} {# scan: cross-site-scripting #}
+{{ note|escape }}
+{% endautoescape %}
+{{ link|safe }}
+<p>{{ request.GET.q|safe }}</p> {# scan: cross-site-scripting #}
+{% csrf_token %}{{ csrf_input|safe }}

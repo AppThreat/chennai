@@ -18,6 +18,7 @@ pub mod rules;
 pub mod run;
 pub mod source;
 pub mod surface;
+mod templates;
 mod text;
 pub use text::secrets;
 #[cfg(test)]

@@ -1,0 +1,6 @@
+<p>{{{bio}}}</p> {{!-- scan: cross-site-scripting --}}
+<p>{{bio}}</p>
+<p>{{{motto}}}</p>
+{{#each posts}}
+  <li>{{{title}}}</li> {{!-- scan: cross-site-scripting --}}
+{{/each}}

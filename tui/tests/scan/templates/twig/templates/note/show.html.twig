@@ -1,0 +1,4 @@
+<p>{{ text|raw }}</p> {# scan: cross-site-scripting #}
+<p>{{ text }}</p>
+<p>{{ text|e|raw }}</p>
+<p>{{ hint|raw }}</p>

@@ -1,0 +1,3 @@
+{% set term = query|trim %}
+<p>{{ term|safe }}</p> {# scan: cross-site-scripting #}
+<p>{{ unknown|safe }}</p>

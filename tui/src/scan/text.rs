@@ -1,5 +1,5 @@
 //! What the text of the project's files shows, where no analyzer looks: keys and passwords that are
-//! written into the code, committed private keys, and templates.
+//! written into the code, and committed private keys.
 
 use super::files;
 use super::source::without_comments;
@@ -17,12 +17,6 @@ const MAX_LINE: usize = 1000;
 const MAX_PLACES: usize = 20;
 /// The endings of files with a private key.
 const KEYS: &[&str] = &["pem", "key", "p8"];
-/// The endings of templates that are not a language of an analyzer.
-const TEMPLATES: &[&str] = &[
-    "html", "htm", "ejs", "pug", "jade", "hbs", "handlebars", "mustache", "twig", "jinja", "jinja2", "j2",
-    "erb", "haml", "jsp", "jspx", "ftl", "vm", "cshtml", "razor", "tmpl", "gohtml",
-];
-
 /// A name whose value is a key, whatever it looks like.
 const KEY: &str = r"(?:secret_?key|jwt_?(?:secret|key|passw(?:or)?d)|pepper|(?:signing|sign|encryption|crypto|hmac|aes|session)_?(?:key|secret)|cookie_?secret|(?:client|token|app|refresh|access)_?secret|private_?key|secret)";
 /// A name whose value can also be a label or a word.
@@ -61,14 +55,6 @@ static NOT_SET: LazyLock<Regex> = LazyLock::new(|| {
 });
 static NO_SECRET: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)example|placeholder|x{4}|\*{3}|dummy|sample|redacted|<|\$\{|\{\{|%\(|%s|^(utf-?(8|16)|ascii|latin-?1)$").unwrap());
-/// How templates write a value as it is.
-static UNESCAPED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"\|\s*(?:safe|raw)\b|\{\{\{|<%-\s*[^\s i]|<%==|th:utext|\{!!|Html\.Raw\(|v-html=|autoescape\s+(?:false|off)|\.html_safe|<%=?\s*(?:raw\b|request\.)|\?no_esc",
-    )
-    .unwrap()
-});
-
 /// A setting that the text of a statement shows, for calls that the analyzer of the language does not list.
 struct Setting {
     rule: &'static str,
@@ -280,21 +266,21 @@ pub fn secrets(text: &str, file: &str) -> Vec<(u32, bool)> {
 /// Look through the files of the project.
 pub fn read(root: &Path, reports_dir: &Path) -> Texts {
     let mut texts = Texts::default();
-    let (mut templates, mut places, mut exchanges) = (0, Vec::new(), Vec::new());
+    let mut exchanges = Vec::new();
     let settings: Vec<(&Setting, Regex)> =
         SETTINGS.iter().filter_map(|s| Some((s, Regex::new(s.code).ok()?))).collect();
     let Some(files) = files::own_files(root, reports_dir) else {
         texts.incomplete = true;
         texts.notes.push(
-            "The project has too many files, so none was searched for keys, passwords, settings of TLS and templates.".into(),
+            "The project has too many files, so none was searched for keys, passwords and settings of TLS.".into(),
         );
         return texts;
     };
     let (mut large, mut long, mut unread) = (Vec::new(), Vec::new(), Vec::new());
     for file in files {
         let end = extension(&file).to_lowercase();
-        let (is_key, is_template) = (KEYS.contains(&end.as_str()), TEMPLATES.contains(&end.as_str()));
-        if !is_key && !is_template && end != "properties" && !files::is_source(&file) {
+        let is_key = KEYS.contains(&end.as_str());
+        if !is_key && end != "properties" && !files::is_source(&file) {
             continue;
         }
         let Ok(path) = confine_path(root, &file) else { continue };
@@ -315,11 +301,7 @@ pub fn read(root: &Path, reports_dir: &Path) -> Texts {
             let is_long = |(_, line): &(usize, &str)| line.len() > MAX_LINE;
             long.extend(text.lines().enumerate().filter(is_long).map(|(i, _)| format!("{file}:{}", i + 1)));
         }
-        if is_template {
-            templates += 1;
-            let lines = text.lines().enumerate().filter(|(_, l)| l.len() <= MAX_LINE && UNESCAPED.is_match(l));
-            places.extend(lines.map(|(i, _)| format!("{file}:{}", i + 1)));
-        } else if is_key {
+        if is_key {
             let begins = text.lines().position(|l| l.starts_with("-----BEGIN") && l.contains("PRIVATE KEY"));
             texts.facts.extend(begins.map(|i| Fact {
                 rule: "private-key-in-project".into(),
@@ -384,16 +366,6 @@ pub fn read(root: &Path, reports_dir: &Path) -> Texts {
             let (n, places) = (places.len(), first_of(places));
             texts.notes.push(format!("{n} {what} to be searched for keys, passwords and settings of TLS: {places}."));
         }
-    }
-    if templates > 0 {
-        let mut note = format!("{templates} template(s) of pages were not analyzed.");
-        if !places.is_empty() {
-            note.push_str(&format!(
-                " These lines write a value without escaping it, and nobody looked at where it comes from: {}.",
-                first_of(&places)
-            ));
-        }
-        texts.notes.push(note);
     }
     if !exchanges.is_empty() {
         texts.notes.push(format!(
@@ -496,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn private_keys_and_templates_are_read() {
+    fn private_keys_are_read() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         // In two parts, so that nobody takes this file for one with a key.
@@ -505,10 +477,8 @@ mod tests {
         std::fs::write(root.join("server.key"), &key).unwrap();
         std::fs::write(root.join("tests/server.key"), &key).unwrap();
         std::fs::write(root.join("public.pem"), "-----BEGIN PUBLIC KEY-----\n").unwrap();
-        std::fs::write(root.join("a.html"), "<p>{{ a }}</p>\n<p>{{ b | safe }}</p>\n<%- include('x') %>\n").unwrap();
         let texts = read(root, &root.join("reports"));
         assert_eq!(texts.facts.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["server.key"]);
-        assert_eq!(texts.notes.len(), 1);
-        assert!(texts.notes[0].starts_with("1 template(s)") && texts.notes[0].ends_with(": a.html:2."), "{:?}", texts.notes);
+        assert_eq!(texts.notes, Vec::<String>::new());
     }
 }

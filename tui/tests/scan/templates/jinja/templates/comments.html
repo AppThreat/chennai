@@ -1,0 +1,3 @@
+{% for comment in comments %}
+<li>{{ comment.text|safe }}</li> {# stored: cross-site-scripting #}
+{% endfor %}
