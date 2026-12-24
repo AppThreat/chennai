@@ -1,0 +1,35 @@
+tui/src/scan/rules.rs
+  s_a473f3fa4e8177::t_6f55685877be5f 37-38,263
+tui/src/scan/run.rs
+  s_a473f3fa4e8177::t_26cc67f8947e6d 10,282,284-304
+tui/src/scan/source.rs
+  s_a473f3fa4e8177::t_4c71bfeaafedc2 549-553,645-646
+tui/src/scan/tests.rs
+  s_a473f3fa4e8177::t_0f38e35323977e 71
+tui/tests/scan/dotnet/DataController.cs
+  s_a473f3fa4e8177::t_8abf6931c84b51 1-117
+tui/tests/scan/kotlin/src/main/AndroidManifest.xml
+  s_a473f3fa4e8177::t_0c85d9a94b9b3c 1-22
+tui/tests/scan/kotlin/src/main/kotlin/shop/CheckedActivity.kt
+  s_a473f3fa4e8177::t_e0f853a8844fbf 1-30
+tui/tests/scan/kotlin/src/main/kotlin/shop/PageActivity.kt
+  s_a473f3fa4e8177::t_b021babe4020fe 1-34
+tui/tests/scan/kotlin/src/main/res/xml/paths.xml
+  s_a473f3fa4e8177::t_7040dd91723a51 1-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "69beb1528944b8f18788f1bb4a8ec66d8508aa12",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
