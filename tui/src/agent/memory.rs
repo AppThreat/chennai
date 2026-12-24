@@ -95,10 +95,6 @@ pub struct PruneReport {
 }
 
 impl PruneReport {
-    #[allow(dead_code)]
-    pub fn is_empty(&self) -> bool {
-        self.demoted == 0 && self.evicted == 0
-    }
 }
 
 // ---------------------------------------------------------------------------

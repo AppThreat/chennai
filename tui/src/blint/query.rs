@@ -77,15 +77,6 @@ fn collect_strings(metadata: &Value) -> Vec<(String, String)> {
     }
     out
 }
-/// Extract the binary type string from flat metadata, trying multiple keys.
-#[allow(dead_code)]
-fn binary_type(metadata: &Value) -> String {
-    let bt = field_str(metadata, "binary_type");
-    if bt != "?" { return bt.to_string(); }
-    let et = field_str(metadata, "exe_type");
-    if et != "?" { return et.to_string(); }
-    if metadata["callgraph"].is_object() { "binary".to_string() } else { "?".to_string() }
-}
 
 /// Extract the architecture string from flat metadata.
 fn architecture(metadata: &Value) -> String {

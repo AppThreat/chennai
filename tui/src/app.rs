@@ -2032,29 +2032,6 @@ impl App {
         self.agent_cancel = Some(Arc::new(AtomicBool::new(false)));
     }
 
-    /// Called after `execute()` sets up the agent state. Resets transcript channels.
-    /// The actual thread spawning happens in `main.rs` event loop.
-    #[allow(dead_code)]
-    pub fn start_agent(&mut self) {
-        if self.agent_active { return; }
-        let (_tx, rx) = mpsc::channel::<AgentEvent>();
-        self.agent_rx = Some(rx);
-        self.agent_active = true;
-        self.agent_transcript.clear();
-        self.agent_total_in = 0;
-        self.agent_total_out = 0;
-        self.agent_last_tool = None;
-        self.agent_scroll = 0;
-        self.agent_auto_scroll = true;
-        self.agent_current_text = String::new();
-        self.agent_current_thinking = String::new();
-        self.agent_pending_tool = None;
-
-        if let Some(ref cancel) = self.agent_cancel {
-            cancel.store(false, AtomicOrdering::SeqCst);
-        }
-    }
-
     /// Build a ResultTable from the BOM store's components and show it in the output panel.
     /// Optionally filter by a search query.
     pub fn show_bom_table(&mut self, filter: Option<&str>) {
@@ -2227,16 +2204,6 @@ impl App {
                 if let Some(entry) = self.repl.entries.last_mut() {
                     entry.status = "agent done".into();
                     entry.ok = true;
-                }
-            }
-            AgentEvent::FlowResult(data) => {
-                // Attempt to deserialize the flow result and install it in the output panel.
-                // This lets the TUI show the flow master/detail view alongside agent findings.
-                if let Ok(fs) = serde_json::from_value::<FlowSet>(data.clone()) {
-                    self.flows = Some(fs);
-                    self.output = None;
-                    self.flow_state = ListState::default();
-                    self.flow_detail_scroll = 0;
                 }
             }
             AgentEvent::Profile(line) => {
@@ -2796,7 +2763,7 @@ pub fn map_atom_to_backend_tool(tool: &str, backend: &str) -> String {
 }
 
 /// Legacy wrapper for backward compatibility.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn map_atom_to_rusi_tool(tool: &str) -> String {
     map_atom_to_backend_tool(tool, "rusi")
 }

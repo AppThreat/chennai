@@ -52,16 +52,6 @@ pub fn rusi_report_path(source_dir: &Path) -> PathBuf {
     source_dir.join(RUSI_REPORT_FILENAME)
 }
 
-#[allow(dead_code)]
-pub fn rusi_callgraph_path(source_dir: &Path) -> PathBuf {
-    source_dir.join(RUSI_CALLGRAPH_FILENAME)
-}
-
-#[allow(dead_code)]
-pub fn rusi_dataflow_path(source_dir: &Path) -> PathBuf {
-    source_dir.join(RUSI_DATAFLOW_FILENAME)
-}
-
 /// Keep the settings for Cargo in a project from starting a program of the project. rusi starts Cargo in
 /// the project, where `.cargo/config.toml` can name a compiler or a wrapper for it, and
 /// `rust-toolchain.toml` a folder with another Cargo. A program that knows the password of a registry is

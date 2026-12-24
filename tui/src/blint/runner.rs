@@ -12,8 +12,6 @@ pub const BLINT_REVIEWS_SUFFIX: &str = "-reviews.json";
 pub const BLINT_FUZZABLES_SUFFIX: &str = "-fuzzables.json";
 #[allow(dead_code)]
 pub const BLINT_SBOM_FILENAME: &str = "sbom.cdx.json";
-#[allow(dead_code)]
-pub const BLINT_CALLGRAPH_FILENAME: &str = "callgraph.graphml";
 
 /// Locate the `blint` binary. Checks, in order:
 /// 1. `BLINT_CMD` environment variable

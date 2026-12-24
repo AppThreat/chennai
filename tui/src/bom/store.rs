@@ -30,6 +30,7 @@ pub enum SortOrder {
 
 #[allow(dead_code)]
 impl SortOrder {
+    #[cfg(test)]
     pub fn toggle(self) -> Self {
         match self {
             SortOrder::Ascending => SortOrder::Descending,
@@ -151,15 +152,6 @@ impl ServiceRow {
             .as_ref()
             .map(|eps| eps.join(", "))
             .unwrap_or_else(|| "-".to_string())
-    }
-
-    #[allow(dead_code)]
-    pub fn authenticated_display(&self) -> &str {
-        match self.service.authenticated {
-            Some(true) => "yes",
-            Some(false) => "no",
-            None => "-",
-        }
     }
 
     pub fn description_display(&self) -> &str {
@@ -475,7 +467,7 @@ impl BomStore {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn cycle_sort(&mut self) {
         self.sort_field = match self.sort_field {
             SortField::Type => SortField::Name,
@@ -490,50 +482,18 @@ impl BomStore {
         self.sort_filtered();
     }
 
-    #[allow(dead_code)]
-    pub fn set_sort(&mut self, field: SortField) {
-        if self.sort_field == field {
-            self.sort_order = self.sort_order.toggle();
-        } else {
-            self.sort_field = field;
-            self.sort_order = SortOrder::Ascending;
-        }
-        self.sort_filtered();
-    }
-
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn filtered_component(&self, idx: usize) -> Option<&ComponentRow> {
         self.filtered_component_indices
             .get(idx)
             .and_then(|&i| self.components.get(i))
     }
 
-    #[allow(dead_code)]
-    pub fn filtered_service(&self, idx: usize) -> Option<&ServiceRow> {
-        self.filtered_service_indices
-            .get(idx)
-            .and_then(|&i| self.services.get(i))
-    }
-
     pub fn filtered_components_count(&self) -> usize {
         self.filtered_component_indices.len()
     }
 
-    #[allow(dead_code)]
-    pub fn filtered_services_count(&self) -> usize {
-        self.filtered_service_indices.len()
-    }
-
-    #[allow(dead_code)]
-    pub fn formula_count(&self) -> usize {
-        self.bom_files
-            .iter()
-            .flat_map(|bf| bf.bom.formulation.as_ref())
-            .map(|f| f.len())
-            .sum()
-    }
-
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn component_type_counts(&self) -> Vec<(String, usize)> {
         let mut counts: HashMap<String, usize> = HashMap::new();
         for row in &self.components {
@@ -551,7 +511,7 @@ impl BomStore {
         self.rebuild_filtered_indices();
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn resolve_ref(&self, ref_field: &str) -> String {
         for row in &self.components {
             if row.component.bom_ref.as_deref() == Some(ref_field) {
@@ -570,7 +530,7 @@ impl BomStore {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn dependency_roots(&self) -> Vec<String> {
         let mut roots = Vec::new();
         let dep_children: std::collections::HashSet<String> = self
@@ -593,7 +553,7 @@ impl BomStore {
         roots
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn dependency_children(&self, ref_field: &str) -> Vec<String> {
         for bf in &self.bom_files {
             if let Some(ref deps) = bf.bom.dependencies {
@@ -607,25 +567,12 @@ impl BomStore {
         Vec::new()
     }
 
-    #[allow(dead_code)]
-    pub fn all_dependencies(&self) -> Vec<&Dependency> {
-        self.bom_files
-            .iter()
-            .flat_map(|bf| bf.bom.dependencies.as_deref().unwrap_or_default())
-            .collect()
-    }
-
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn get_component_by_ref(&self, ref_field: &str) -> Option<(usize, &ComponentRow)> {
         self.components
             .iter()
             .enumerate()
             .find(|(_, row)| row.component.bom_ref.as_deref() == Some(ref_field))
-    }
-
-    #[allow(dead_code)]
-    pub fn file_count(&self) -> usize {
-        self.bom_files.len()
     }
 
     pub fn summary(&self) -> String {
@@ -655,7 +602,7 @@ impl BomStore {
         parts.join(" · ")
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn dependency_tree(&self, ref_field: &str) -> Vec<(String, u32)> {
         let mut result = Vec::new();
         let mut stack = vec![(ref_field.to_string(), 0u32)];

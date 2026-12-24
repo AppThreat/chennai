@@ -18,8 +18,6 @@ pub mod query;
 pub mod runner;
 
 pub use loader::BlintReports;
-#[allow(unused_imports)]
-pub use runner::find_blint;
 
 use crate::agent::proof::{Claim, Proof};
 use crate::shared::backend::Backend;
@@ -82,47 +80,6 @@ impl BlintCtx {
                 "Unknown query kind '{kind}'. Valid kinds: capabilities, findings, symbols, strings, components, behaviours, security_properties, callgraph, disassembly"
             ),
         }
-    }
-
-    /// Query binary capabilities.
-    pub fn capabilities(&self, pattern: Option<&str>, limit: usize) -> String {
-        query::query_capabilities(
-            &self.reports.reviews.as_ref().map(|r| &r.report).cloned(),
-            pattern,
-            limit,
-        )
-    }
-
-    /// Query security findings.
-    pub fn findings(&self, pattern: Option<&str>, limit: usize) -> String {
-        query::query_findings(
-            &self.reports.findings.as_ref().map(|r| &r.report).cloned(),
-            pattern,
-            limit,
-        )
-    }
-
-    /// Query symbols.
-    pub fn symbols(&self, pattern: Option<&str>, limit: usize) -> String {
-        query::query_symbols(&self.reports.metadata.report, pattern, limit)
-    }
-
-    /// Query SBOM components.
-    pub fn components(&self, pattern: Option<&str>, limit: usize) -> String {
-        query::query_components(
-            &self.reports.sbom.as_ref().map(|r| r.report.clone()),
-            pattern,
-            limit,
-        )
-    }
-
-    /// Query binary behaviours (Dalvik, iOS privacy).
-    pub fn behaviours(&self, pattern: Option<&str>, limit: usize) -> String {
-        query::query_behaviours(
-            &self.reports.sbom.as_ref().map(|r| r.report.clone()),
-            pattern,
-            limit,
-        )
     }
 }
 

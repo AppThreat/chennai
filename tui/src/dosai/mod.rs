@@ -24,8 +24,7 @@ pub mod query;
 pub mod runner;
 
 pub use loader::DosaiReports;
-#[allow(unused_imports)]
-pub use runner::{dosai_dataflows_path, dosai_methods_path, run_dosai};
+pub use runner::run_dosai;
 
 use crate::agent::proof::{Claim, Proof};
 use crate::shared::backend::Backend;
@@ -89,19 +88,6 @@ impl DosaiCtx {
         let mc = query::query_method_calls(&methods_val.cloned(), pattern, limit);
         let cg = self.query_callgraph_edges(pattern, limit);
         format!("{mc}\n\n{cg}")
-    }
-
-    /// Query data-flow slices.
-    #[allow(dead_code)]
-    pub fn dataflow(&self, pattern: Option<&str>, limit: usize) -> String {
-        query::query_slices(&self.dataflows.report, pattern, limit)
-    }
-
-    /// Get detailed information about a method.
-    #[allow(dead_code)]
-    pub fn detail(&self, name: &str) -> String {
-        let methods_val = self.methods.as_ref().map(|m| &m.report);
-        query::detail_method(&methods_val.cloned(), name)
     }
 
     /// List dependencies, preferring the dataflows `PackageReachability` (which records

@@ -55,9 +55,6 @@ pub enum AgentEvent {
     History(Vec<Message>),
     /// The agent loop has finished.
     Done,
-    /// A flow result from the engine that the UI should display in the flow master/detail view.
-    #[allow(dead_code)]
-    FlowResult(Value),
     /// A live profile update from the orchestrator showing per-segment cost and timing.
     /// Emitted after each sub-agent completes so the TUI can display a progress line.
     Profile(String),
@@ -112,49 +109,6 @@ impl Message {
 
     pub fn tool_result(tool_call_id: &str, content: &str, is_error: bool) -> Self {
         Message { role: "tool_result".into(), content: vec![ContentBlock::Text(content.into())], tool_call_id: Some(tool_call_id.into()), is_error }
-    }
-
-    /// Serialize to the provider-agnostic JSON format used internally.
-    #[allow(dead_code)]
-    pub fn to_json(&self) -> Value {
-        let mut map = serde_json::Map::new();
-        map.insert("role".into(), Value::String(self.role.clone()));
-        if let Some(id) = &self.tool_call_id {
-            map.insert("tool_call_id".into(), Value::String(id.clone()));
-        }
-        if self.is_error {
-            map.insert("is_error".into(), Value::Bool(true));
-        }
-        if self.role == "tool_result" {
-            // Tool results are always text content.
-            let text = self.content.iter().filter_map(|b| match b {
-                ContentBlock::Text(t) => Some(t.as_str()),
-                _ => None,
-            }).collect::<Vec<_>>().join("\n");
-            map.insert("content".into(), Value::String(text));
-        } else {
-            let blocks: Vec<Value> = self.content.iter().map(content_block_to_json).collect();
-            map.insert("content".into(), Value::Array(blocks));
-        }
-        Value::Object(map)
-    }
-}
-
-#[allow(dead_code)]
-fn content_block_to_json(block: &ContentBlock) -> Value {
-    match block {
-        ContentBlock::Text(t) => serde_json::json!({ "type": "text", "text": t }),
-        ContentBlock::Thinking { text, signature } => serde_json::json!({
-            "type": "thinking", "thinking": text, "signature": signature,
-        }),
-        ContentBlock::RedactedThinking { data } =>
-            serde_json::json!({ "type": "redacted_thinking", "data": data }),
-        ContentBlock::ToolUse { id, name, input } => serde_json::json!({
-            "type": "tool_use",
-            "id": id,
-            "name": name,
-            "input": input,
-        }),
     }
 }
 

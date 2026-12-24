@@ -21,19 +21,19 @@ pub fn find_dosai() -> Result<PathBuf, String> {
 }
 
 /// Path to the dosai dataflows JSON report inside `source_dir`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn dosai_dataflows_path(source_dir: &Path) -> PathBuf {
     source_dir.join(DOSAI_DATAFLOWS_FILENAME)
 }
 
 /// Path to the dosai methods JSON report inside `source_dir`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn dosai_methods_path(source_dir: &Path) -> PathBuf {
     source_dir.join(DOSAI_METHODS_FILENAME)
 }
 
 /// Path to the dosai crypto JSON report inside `source_dir`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn dosai_crypto_path(source_dir: &Path) -> PathBuf {
     source_dir.join(DOSAI_CRYPTO_FILENAME)
 }

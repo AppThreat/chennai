@@ -90,38 +90,6 @@ pub fn non_atom_tool_definitions() -> Vec<Value> {
     ]
 }
 
-/// Return the full set of rusi tool definitions (shell tools + rusi-specific tools).
-#[allow(dead_code)]
-pub fn rusi_tool_definitions() -> Vec<Value> {
-    let mut tools = non_atom_tool_definitions();
-    tools.append(&mut crate::rusi::rusi_tool_definitions());
-    tools
-}
-
-/// Return the full set of golem tool definitions (shell tools + golem-specific tools).
-#[allow(dead_code)]
-pub fn golem_tool_definitions() -> Vec<Value> {
-    let mut tools = non_atom_tool_definitions();
-    tools.append(&mut crate::golem::golem_tool_definitions());
-    tools
-}
-
-/// Return the full set of dosai tool definitions (shell tools + dosai-specific tools).
-#[allow(dead_code)]
-pub fn dosai_tool_definitions() -> Vec<Value> {
-    let mut tools = non_atom_tool_definitions();
-    tools.append(&mut crate::dosai::dosai_tool_definitions());
-    tools
-}
-
-/// Return the full set of blint tool definitions (shell tools + blint-specific tools).
-#[allow(dead_code)]
-pub fn blint_tool_definitions() -> Vec<Value> {
-    let mut tools = non_atom_tool_definitions();
-    tools.append(&mut crate::blint::blint_tool_definitions());
-    tools
-}
-
 /// The tools that only read, for a stage that must not change anything. Left out are the tools that
 /// record (`report_finding`, `process_note`, `project_memory`) and those that run an expression of
 /// the model's in the engine (`atom_dsl_eval`, `atom_flows`, `atom_algorithms`).

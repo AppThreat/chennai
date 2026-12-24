@@ -87,7 +87,7 @@ pub struct Config {
 
 impl Config {
     /// Load from the default config path, then apply env-var and CLI overrides.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn load(cli_provider: Option<&str>, cli_model: Option<&str>, cli_api_key: Option<&str>) -> Self {
         Self::load_with_base_url(cli_provider, cli_model, cli_api_key, None, false, None, false, None, None, None)
     }

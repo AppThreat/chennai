@@ -43,7 +43,7 @@ pub fn pattern_match(text: &str, pattern: Option<&str>) -> bool {
 }
 
 /// Format a `filename:line` position string from optional components.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn format_position(filename: &str, line: i64) -> String {
     format!("{filename}:{line}")
 }
@@ -58,7 +58,7 @@ pub fn make_tool(name: &str, description: &str, input_schema: Value) -> Value {
 }
 
 /// Truncate content to `max_bytes`, appending a truncation marker.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn truncate_content(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text.to_string();
@@ -73,7 +73,7 @@ pub fn truncate_content(text: &str, max_bytes: usize) -> String {
     )
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn floor_char_boundary(s: &str, max: usize) -> usize {
     if max >= s.len() {
         return s.len();
