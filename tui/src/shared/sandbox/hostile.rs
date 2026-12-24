@@ -8,6 +8,7 @@
 
 use super::profiles::{Starts, profile};
 use super::{Mode, configure};
+use crate::shared::programs::RealPath;
 use crate::shared::run::{self, Tool};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -90,12 +91,14 @@ fn start(tool: Tool, root: &Path) {
             let _ = crate::agent::patch::vet::parses("a.py", "x = 1\n");
         }
         Tool::Tests => {
-            let Ok(work) = run::temp_dir("patch") else { return };
-            let copy = work.path().join("copy");
+            let Ok(folder) = run::temp_dir("patch") else { return };
+            // As `chennai patch` does: the folder without links.
+            let Ok(work) = folder.path().real_path() else { return };
+            let copy = work.join("copy");
             if std::fs::create_dir(&copy).is_ok() && std::fs::copy(&standin, copy.join("standin")).is_ok() {
                 let cancel = AtomicBool::new(false);
                 let limit = Duration::from_secs(90);
-                let _ = crate::agent::patch::run_tests(work.path(), "copy", "./standin", limit, &cancel);
+                let _ = crate::agent::patch::run_tests(&work, "copy", "./standin", limit, &cancel);
             }
         }
         Tool::Npm | Tool::Container => {}

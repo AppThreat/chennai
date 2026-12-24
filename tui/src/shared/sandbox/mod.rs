@@ -10,6 +10,8 @@ mod profiles;
 mod safer;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, unix))]
+mod toolchains;
 mod wrap;
 
 pub use profiles::profile;
