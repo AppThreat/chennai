@@ -329,7 +329,15 @@ jobs:
   # ──────────────────────────────────────────────────────────────
   build-darwin-arm64:
     if: github.repository_owner == 'appthreat' && github.event.inputs.container_only != 'true' && github.event_name != 'merge_group'
-    runs-on: macos-15
+    # GitHub-hosted Apple silicon runners are scarce, and a job that waits too long for one is
+    # cancelled, so this runs on appthreat-mac, the self-hosted runner registered for this
+    # repository. A pull request from a fork stays on a GitHub-hosted runner, because its code must
+    # not run on a machine that is kept between jobs.
+    runs-on: >-
+      ${{ (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && fromJSON('["self-hosted", "appthreat-mac"]')
+      || 'macos-15' }}
     permissions:
       contents: write
       packages: write
@@ -375,6 +383,10 @@ jobs:
           ./chennai-darwin-arm64 --help
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # other repositories' jobs use the same Homebrew, so leave its installed versions alone
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_UPGRADE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
       - name: Upload to GHCR
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u ${GITHUB_ACTOR} --password-stdin
@@ -910,7 +922,8 @@ jobs:
   # ──────────────────────────────────────────────────────────────
   npm-release-tests:
     name: Post-publish smoke test
-    runs-on: ${{ matrix.os }}
+    # macOS runs on the self-hosted runner that build-darwin-arm64 uses; the check keeps its name
+    runs-on: ${{ matrix.os == 'macos-15' && fromJSON('["self-hosted", "appthreat-mac"]') || matrix.os }}
     needs: npm-publish
     if: startsWith(github.ref, 'refs/tags/')
     strategy:
