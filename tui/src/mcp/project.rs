@@ -159,7 +159,7 @@ fn open_atom(
     let atom = match found {
         Some(atom) => atom,
         None if options.analysis && path.is_dir() => {
-            let language = crate::bom::atom_gen::detect_language(source).unwrap_or("all");
+            let language = crate::bom::atom_gen::language_for(source);
             let output = crate::bom::atom_output_path(source);
             let fresh = output.symlink_metadata().is_err();
             match crate::bom::generate_atom(source, &output, language) {

@@ -1073,7 +1073,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         let language = bom::atom_gen::detect_language(&source_dir).map(|s| s.to_string());
-        let language_for_atom = language.as_deref().unwrap_or("all").to_string();
+        let language_for_atom = bom::atom_gen::language_for(&source_dir).to_string();
         let reports_dir = args.reports_dir.unwrap_or_else(|| {
             PathBuf::from(&source_dir).join(".chen").join("chennai-reports")
         });
@@ -2330,7 +2330,7 @@ fn resolve_or_generate_atom(
     // languages than cdxgen. cdxgen auto-detects internally regardless of the
     // --type flag, so passing a slightly broader tag for the filename is fine.
     let language = bom::atom_gen::detect_language(&source_dir).map(|s| s.to_string());
-    let language_for_atom = language.as_deref().unwrap_or("all");
+    let language_for_atom = bom::atom_gen::language_for(&source_dir);
     let mut bom_generated = false;
     for lifecycle in bom::LIFECYCLES {
         eprint!("Generating SBOM ({lifecycle})... ");
@@ -2498,7 +2498,7 @@ fn open_atom(
                     eprintln!("[audit] {} is older than the change.", atom.display());
                 }
                 eprintln!("[audit] Making an atom of the changed code...");
-                let language = bom::atom_gen::detect_language(&root).unwrap_or("all");
+                let language = bom::atom_gen::language_for(&root);
                 bom::generate_atom(&root, &own, language)?;
             }
             source = root.to_str();
@@ -2754,7 +2754,7 @@ fn write_patches(
             return Ok(agent::patch::Analysis { engine: None, backend });
         }
         let atom = reports.join(bom::atom_gen::ATOM_FILENAME);
-        bom::generate_atom(root, &atom, bom::atom_gen::detect_language(root).unwrap_or("all"))?;
+        bom::generate_atom(root, &atom, bom::atom_gen::language_for(root))?;
         let command = command.as_deref().ok_or("no engine")?;
         let mut engine = Engine::spawn(command, Some(&atom), &[root]).map_err(|e| e.to_string())?;
         let place = json!({ "path": atom.to_string_lossy(), "sourceRoot": root.to_string_lossy() });

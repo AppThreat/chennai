@@ -46,6 +46,13 @@ const SOURCE_TAGS: &str = "framework-input|framework-route|cli-source";
 /// The calls to look at in a library, where any caller may pass untrusted input.
 const LIBRARY_TAGS: &[&str] = &["shell-exec", "sql", "code-execution"];
 
+/// The language that most of the source files of the project are in, of those that atom analyzes.
+pub fn main_language(source: &std::path::Path) -> Option<&'static str> {
+    let reports = source.join(".chen").join("chennai-reports");
+    let found = files::languages(source, &reports);
+    found.into_iter().map(|(_, id)| id).find(|id| crate::analysis::Analyzer::for_language(id).is_none())
+}
+
 /// A path of an analyzer, with what the rules look at.
 struct Candidate {
     path: FlowPath,
