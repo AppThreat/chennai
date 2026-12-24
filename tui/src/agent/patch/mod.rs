@@ -7,6 +7,7 @@ mod vet;
 mod workspace;
 
 use crate::shared::programs::RealPath;
+use crate::shared::sandbox;
 use crate::shared::run::{self, Errors, Launch, Tool};
 use super::budget::{Limits, weighted_tokens};
 use super::finding::{Finding, Location};
@@ -554,7 +555,12 @@ fn run_tests(
     }
     let text = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
     let last: Vec<&str> = text.lines().rev().filter(|l| !l.trim().is_empty()).take(5).collect();
-    Err(redact_secrets(&last.into_iter().rev().collect::<Vec<_>>().join(" | ")))
+    let mut said = redact_secrets(&last.into_iter().rev().collect::<Vec<_>>().join(" | "));
+    // Not every failure of the sandbox names itself.
+    if sandbox::wraps(Tool::Tests) {
+        said.push_str(" (the tests ran in the sandbox; `--sandbox off` runs them without)");
+    }
+    Err(said)
 }
 
 /// Write the patch files, `patches.json` and `patches.md`. Files of an earlier run are replaced.

@@ -136,6 +136,13 @@ pub fn wrap(plain: &Plain) -> io::Result<Option<Wrapped>> {
         // safer-exec drops it unless it is named, because it loads code. This one is chennai's.
         grants.pass.insert("NODE_OPTIONS".into());
     }
+    // The tests of a project may use Java, which makes temp files in `/tmp` whatever `TMPDIR` says.
+    // What the user set stays, and comes after, so that it decides.
+    if profile.tool == Some(Tool::Tests) {
+        let said = java_temp_options(work.path(), host.vars.get("JAVA_TOOL_OPTIONS"));
+        grants.set.insert("JAVA_TOOL_OPTIONS".into(), said.into());
+        grants.pass.insert("JAVA_TOOL_OPTIONS".into());
+    }
     let options = options(safer, &grants, strict, &cwd, plain.input, denials.as_deref());
     let mut command = safer::start(&safer.program, project.as_deref());
     command.current_dir(&cwd);
@@ -157,6 +164,12 @@ pub fn wrap(plain: &Plain) -> io::Result<Option<Wrapped>> {
         _folders: (work, report),
     };
     Ok(Some(Wrapped { command, after }))
+}
+
+/// `JAVA_TOOL_OPTIONS` with `work` as the temp folder, before what `given` holds.
+fn java_temp_options(work: &Path, given: Option<&String>) -> String {
+    let property = format!("\"-Djava.io.tmpdir={}\"", work.display());
+    given.map_or(property.clone(), |given| format!("{property} {given}"))
 }
 
 /// The absolute path of the program, which is looked up in `PATH` when it is only a name.
@@ -441,6 +454,14 @@ mod tests {
         assert_eq!(heard.own, ["safer-exec: binary not found"]);
         assert_eq!(heard.failed, ["astgen failed for a.js".to_string()].into());
         assert_eq!(heard.refused, ["open /x: operation not permitted".to_string()].into());
+    }
+
+    #[test]
+    fn the_tests_get_a_temp_folder_for_java_before_the_options_of_the_user() {
+        let work = Path::new("/w k");
+        assert_eq!(java_temp_options(work, None), "\"-Djava.io.tmpdir=/w k\"");
+        let both = java_temp_options(work, Some(&"-Xmx1g".to_string()));
+        assert_eq!(both, "\"-Djava.io.tmpdir=/w k\" -Xmx1g");
     }
 
     #[test]
