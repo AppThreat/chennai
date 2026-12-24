@@ -174,7 +174,8 @@ file. `chennai scan --list-rules` prints the rules with their CWE and the analyz
 
 Nothing is downloaded while a project is analyzed, with or without the sandbox. Go modules and crates that are
 not on the machine are named in the report under what was not assessed. Run `go mod download` or `cargo fetch`
-where the network is allowed, and the next scan includes them.
+where the network is allowed, and the next scan includes them. atom does not start Maven, Gradle or sbt, because
+these also run code that the project names.
 
 A finding says that a path exists, not that the project can be attacked: it carries the path as its proof and
 the state `not reviewed`. Paths that end at the same call are one finding with its other sources listed. The

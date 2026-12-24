@@ -284,10 +284,8 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
         if let Some(parser) = &parser {
             command.env("PHP_PARSER_BIN", parser);
         }
-        if language == "scala" {
-            // atom would start sbt, which runs code of the project.
-            command.arg("--no-build-tools");
-        }
+        // atom would start sbt or Maven, which run code that the project names and use the network.
+        command.arg("--no-build-tools");
         if let Some(cache) = &cache {
             command.arg("--cache-dir").arg(cache);
         }

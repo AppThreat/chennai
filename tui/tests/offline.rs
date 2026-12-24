@@ -1,6 +1,6 @@
 //! A scan and an analysis download nothing and name what they could not read.
 //!
-//! The first test uses programs that stand in the place of golem and rusi. The second one is ignored
+//! Two tests use programs that stand in the place of golem, rusi and atom. The third one is ignored
 //! and starts the real analyzers on projects that name a package which does not exist. It needs atom,
 //! atom-parsetools, golem, rusi, kosi, dosai and cdxgen (from PATH or their `_CMD` variables), Go,
 //! Cargo and the engine in `CHENNAI_ENGINE`. Every proxy and registry it names is a listener of the
@@ -129,6 +129,19 @@ fn golem_and_rusi_are_told_to_stay_offline_and_what_is_missing_is_named() {
         assert!(left.contains("chennai-private-store") && left.contains("cargo fetch"), "{left}");
         assert!(!left.contains("without --offline"), "{left}");
     }
+}
+
+#[test]
+fn atom_is_told_to_start_no_build_tool() {
+    let bench = Bench::new();
+    let atom = stand_in(&bench, "atom", "#!/bin/sh\necho \"$*\" >> \"$MARKS/atom\"\nexit 1\n", "");
+    bench.write("java/pom.xml", "<project/>\n");
+    bench.write("java/A.java", "class A {}\n");
+    let mut command = bench.command(env!("CARGO_BIN_EXE_chennai"));
+    let output = command.arg("scan").arg(bench.path("java")).env("ATOM_CMD", &atom).output().unwrap();
+    let started = std::fs::read_to_string(bench.path("marks/atom")).unwrap_or_else(|_| panic!("{}", said(&output)));
+    let made: Vec<_> = started.lines().filter(|l| l.contains("--with-data-deps")).collect();
+    assert!(!made.is_empty() && made.iter().all(|l| l.contains("--no-build-tools")), "{started}");
 }
 
 /// Notes the first line of everything that connects.
@@ -322,14 +335,24 @@ fn no_analyzer_tries_to_connect() {
         }
     }
 
+    // Build tools run code that the project names, and Maven ignores the proxy that is set here.
+    for name in ["mvn", "gradle", "sbt"] {
+        stand_in(&bench, &format!("tools/{name}"), "#!/bin/sh\necho \"$0 $*\" >> \"$MARKS/build-tools\"\n", "");
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(bench.path("tools")).chain(std::env::split_paths(&path))).unwrap();
+
     let chennai = |args: &[&str], project: &str| {
         let mut command = bench.command(env!("CARGO_BIN_EXE_chennai"));
         watch(&mut command, &bench, &listener);
+        command.env("PATH", &path);
         command.args(args).arg(bench.path(project)).current_dir(bench.path("home"));
         let (output, reached) = run(command, &bench);
         let hits = listener.take();
         assert!(hits.is_empty(), "{args:?} {project} connected: {hits:#?}\n{}", said(&output));
         assert!(reached.is_empty(), "{args:?} {project} tried to connect:\n{}", reached.join("\n"));
+        let tools = std::fs::read_to_string(bench.path("marks/build-tools")).unwrap_or_default();
+        assert!(tools.is_empty(), "{args:?} {project} started a build tool: {tools}");
         output
     };
     for project in ["go", "js", "py", "java", "php", "ruby", "kotlin", "dotnet"] {
