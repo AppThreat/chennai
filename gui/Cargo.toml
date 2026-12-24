@@ -1,0 +1,38 @@
+# A crate of its own, so that the chennai binary never depends on Rune and keeps building for musl
+# and for servers without a display.
+[workspace]
+
+[package]
+name = "chennai-gui"
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.101"
+description = "Desktop interface of chennai"
+license = "MIT"
+publish = false
+
+[dependencies]
+chennai = { path = "../tui" }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Rune is not released. Both lines name one revision. The features leave out media, the web, PDF,
+# updates and the tooling flags.
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = [
+    "accessibility", "cpu-boot", "css-grid", "dbus", "desktop-shell", "full-runtime",
+    "headless", "icons", "macos-standard-menus", "metal-backend", "metal-wgsl-compiler", "partial-damage",
+    "png", "retained-paint", "text-edit", "text-full", "text-selection", "uber-shaders", "virtual-list",
+    "wayland-csd-frame", "wayland-csd-title", "wgsl-compiler", "x11",
+] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["code-editor", "markdown", "menu", "shell-layout", "syntax", "table"] }
+
+[dev-dependencies]
+# The accessibility dump is JSON, which the app itself does not need.
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["devtools"] }
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

@@ -1,0 +1,102 @@
+//! What `chennai-gui` takes. The options are those of `chennai` that make sense with a window.
+
+use chennai::agent::report::{ExportFormat, MinSeverity};
+use chennai::config::Config;
+use chennai::shared::sandbox::Mode;
+use chennai::startup::Options;
+use chennai::wake::Waker;
+use clap::Parser;
+use std::path::PathBuf;
+
+#[derive(Parser, Debug, Clone, Default)]
+#[command(name = "chennai-gui", version, about = "Desktop interface of chennai")]
+pub struct Args {
+    /// Project folder, .atom file or binary to open. Without one the window starts with the recent
+    /// projects.
+    pub path: Option<PathBuf>,
+    /// The engine program to use instead of the one that is found.
+    #[arg(long)]
+    pub engine: Option<String>,
+    /// The folder with the source code of an atom or a binary.
+    #[arg(long)]
+    pub source: Option<String>,
+    /// Where reports are written (default: .chen/chennai-reports in the project).
+    #[arg(long)]
+    pub reports_dir: Option<PathBuf>,
+    /// Run the analyzers in a sandbox: off, auto or require.
+    #[arg(long, value_enum)]
+    pub sandbox: Option<Mode>,
+    /// light, dark or system.
+    #[arg(long)]
+    pub theme: Option<String>,
+    #[arg(long)]
+    pub provider: Option<String>,
+    #[arg(long)]
+    pub model: Option<String>,
+    #[arg(long)]
+    pub api_key: Option<String>,
+    /// Base URL of the model's API.
+    #[arg(long)]
+    pub base_url: Option<String>,
+    #[arg(long)]
+    pub no_thinking: bool,
+    /// low, medium, high, xhigh or max.
+    #[arg(long)]
+    pub effort: Option<String>,
+    /// A file with a system prompt that replaces the built-in one.
+    #[arg(long)]
+    pub system_prompt: Option<PathBuf>,
+    #[arg(long)]
+    pub debug: bool,
+    #[arg(long)]
+    pub orchestrate: bool,
+    #[arg(long)]
+    pub max_subagents: Option<usize>,
+    #[arg(long)]
+    pub turn_budget: Option<u64>,
+    #[arg(long)]
+    pub token_budget: Option<u64>,
+    /// Leave findings below this severity out of reports and exports.
+    #[arg(long, value_enum)]
+    pub min_severity: Option<MinSeverity>,
+    /// Also write these exports into the reports folder.
+    #[arg(long, value_enum, value_delimiter = ',')]
+    pub export: Vec<ExportFormat>,
+}
+
+impl Args {
+    /// The settings of the model, from the options, the environment and the user's config file.
+    pub fn config(&self) -> Config {
+        let mut config = Config::load_with_base_url(
+            self.provider.as_deref(),
+            self.model.as_deref(),
+            self.api_key.as_deref(),
+            self.base_url.as_deref(),
+            self.no_thinking,
+            self.effort.as_deref(),
+            self.orchestrate,
+            self.max_subagents,
+            self.turn_budget,
+            self.token_budget,
+        );
+        config.debug = self.debug;
+        config
+    }
+
+    /// How to open `path`. Every start reads the settings again.
+    pub fn options(&self, path: PathBuf, waker: Waker) -> Options {
+        // `--source` and `--reports-dir` belong to the project that was named on the command line.
+        let named = self.path.as_ref() == Some(&path);
+        Options {
+            path: Some(path),
+            source: self.source.clone().filter(|_| named),
+            engine: self.engine.clone(),
+            reports_dir: self.reports_dir.clone().filter(|_| named),
+            system_prompt: self.system_prompt.clone(),
+            min_severity: self.min_severity,
+            export: self.export.clone(),
+            waker,
+            ..Options::new(self.config())
+        }
+    }
+}
