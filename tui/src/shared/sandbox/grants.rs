@@ -60,19 +60,6 @@ pub fn is_credential(name: &str) -> bool {
         || name.ends_with("_AUTH")
 }
 
-/// `PATH` without the folders that are relative or lie in the project.
-pub fn path_outside(project: Option<&Path>) -> Option<OsString> {
-    let path = std::env::var_os("PATH")?;
-    std::env::join_paths(folders(std::env::split_paths(&path), project)).ok()
-}
-
-fn folders(all: impl Iterator<Item = PathBuf>, project: Option<&Path>) -> Vec<PathBuf> {
-    let project = project.and_then(|p| p.real_path().ok());
-    all.filter(|dir| dir.is_absolute())
-        .filter(|dir| project.as_ref().is_none_or(|p| !resolved(dir).starts_with(p)))
-        .collect()
-}
-
 impl Host {
     pub fn here(project: Option<PathBuf>) -> Host {
         let vars: BTreeMap<String, String> = std::env::vars_os()
@@ -81,7 +68,7 @@ impl Host {
         let path = std::env::var_os("PATH").unwrap_or_default();
         Host {
             home: std::env::home_dir().map(|h| resolved(&h)),
-            path: folders(std::env::split_paths(&path), project.as_deref()),
+            path: programs::outside(std::env::split_paths(&path), project.as_deref()),
             vars,
             project: project.map(|p| resolved(&p)),
             temp: resolved(&std::env::temp_dir()),

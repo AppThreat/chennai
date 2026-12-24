@@ -569,6 +569,13 @@ impl Launch {
         if wrapped.is_none() {
             self.keep_temp_files();
         }
+        // What a program starts by name comes from outside of the project too, except in its tests.
+        if self.tool != Tool::Tests
+            && !self.command.get_envs().any(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+            && let Some(path) = crate::shared::programs::path_outside(sandbox::project().as_deref())
+        {
+            self.command.env("PATH", path);
+        }
         let (mut sandboxed, after) = wrapped.take().map(|w| (w.command, w.after)).unzip();
         let command = sandboxed.as_mut().unwrap_or(&mut self.command);
         command.stdin(self.stdin.take().unwrap_or_else(Stdio::null));

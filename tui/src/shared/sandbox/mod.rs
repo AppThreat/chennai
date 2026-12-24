@@ -165,7 +165,7 @@ pub fn mode() -> Mode {
     state(|s| s.mode)
 }
 
-fn project() -> Option<PathBuf> {
+pub(super) fn project() -> Option<PathBuf> {
     state(|s| s.project.clone())
 }
 
@@ -203,11 +203,15 @@ pub fn ready() -> Result<(), String> {
 
 /// Print `text` once for `key`, now or when the interface has given the screen back.
 pub(crate) fn say(key: &str, text: &str) {
+    tell(key, format!("[sandbox] {text}"));
+}
+
+/// Print `line` once for `key`, in the same way.
+pub(crate) fn tell(key: &str, line: String) {
     let line = state(|s| {
         if !s.said.insert(key.to_string()) {
             return None;
         }
-        let line = format!("[sandbox] {text}");
         if crate::shared::screen_in_use() {
             s.waiting.push(line);
             return None;

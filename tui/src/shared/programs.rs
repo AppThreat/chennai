@@ -1,6 +1,6 @@
 //! Finding the programs that chennai starts, and naming files so that they understand the name.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 /// What Windows can start, in the order in which it looks. npm writes three files for a program:
@@ -12,9 +12,33 @@ pub fn given(variable: &str) -> Option<PathBuf> {
     startable(Path::new(&std::env::var_os(variable)?))
 }
 
-/// The program `name` in a folder of `PATH`. A relative folder would lead into the project.
+/// The program `name` in a folder of `PATH` outside of the analyzed project.
 pub fn on_path(name: &str) -> Option<PathBuf> {
-    in_folders(&std::env::var_os("PATH")?, name, cfg!(windows))
+    let project = super::sandbox::project();
+    let found = in_folders(&path_outside(project.as_deref())?, name, cfg!(windows));
+    if let Some(first) = std::env::var_os("PATH").and_then(|path| in_folders(&path, name, cfg!(windows)))
+        && Some(&first) != found.as_ref()
+    {
+        let shown = crate::agent::markdown::visible(&first.display().to_string());
+        super::sandbox::tell(name, format!("[chennai] {shown} is not used, because it lies in the analyzed project."));
+    }
+    found
+}
+
+/// `PATH` without the folders that are relative or lie in the project, whose programs are not the
+/// user's. `node_modules/.bin` of a project is often on it.
+pub fn path_outside(project: Option<&Path>) -> Option<OsString> {
+    let path = std::env::var_os("PATH")?;
+    std::env::join_paths(outside(std::env::split_paths(&path), project)).ok()
+}
+
+pub(super) fn outside(folders: impl Iterator<Item = PathBuf>, project: Option<&Path>) -> Vec<PathBuf> {
+    let project = project.and_then(|p| p.real_path().ok());
+    // Whoever analyzes the whole home folder has the programs of the user in it.
+    let home = std::env::home_dir().and_then(|h| h.real_path().ok());
+    let project = project.filter(|p| !home.is_some_and(|h| h.starts_with(p)));
+    let inside = |dir: &Path| project.as_ref().is_some_and(|p| dir.real_path().is_ok_and(|d| d.starts_with(p)));
+    folders.filter(|dir| dir.is_absolute() && !inside(dir)).collect()
 }
 
 /// The file that starts the program at `path`, which on Windows can have an ending that `path`
@@ -94,6 +118,20 @@ mod tests {
         // The tests run in the folder of the crate.
         assert!(Path::new("src/main.rs").is_file());
         assert_eq!(in_folders(OsStr::new("src"), "main.rs", false), None);
+    }
+
+    #[test]
+    fn a_folder_of_path_in_the_project_is_left_out() {
+        let project = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let bin = project.path().join("node_modules/.bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let folders = || [bin.clone(), elsewhere.path().to_path_buf(), PathBuf::from("bin")].into_iter();
+        assert_eq!(outside(folders(), Some(project.path())), [elsewhere.path()]);
+        assert_eq!(outside(folders(), None).len(), 2);
+        // The programs of the user can lie in the home folder that is analyzed.
+        let home = std::env::home_dir().unwrap();
+        assert_eq!(outside([home.join("bin")].into_iter(), Some(&home)), [home.join("bin")]);
     }
 
     #[test]

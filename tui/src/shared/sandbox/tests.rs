@@ -294,20 +294,6 @@ fn safer_exec_is_found_by_its_variable_or_on_path_and_never_in_the_project() {
 
 #[cfg(unix)]
 #[test]
-fn a_safer_exec_of_the_project_on_path_does_not_hide_that_of_the_user() {
-    let dir = tempfile::tempdir().unwrap();
-    let project = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(project.path().join("node_modules/.bin")).unwrap();
-    let outside = fake(dir.path());
-    fake(&project.path().join("node_modules/.bin"));
-    let path = std::env::join_paths([project.path().join("node_modules/.bin"), dir.path().to_path_buf()]).unwrap();
-    assert_eq!(safer::on_path_outside(&path, Some(project.path())), Some(outside));
-    let only_its_own = std::env::join_paths([project.path().join("node_modules/.bin")]).unwrap();
-    assert_eq!(safer::on_path_outside(&only_its_own, Some(project.path())), None);
-}
-
-#[cfg(unix)]
-#[test]
 fn a_link_in_the_project_grants_nothing_outside_of_it() {
     let machine = Machine::new();
     let program = machine.program("tools/bin/atom", "x");

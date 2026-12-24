@@ -123,19 +123,9 @@ fn locate(variable: Option<PathBuf>, on_path: Option<PathBuf>, project: Option<&
 pub(super) fn find(project: Option<&Path>) -> Result<SaferExec, String> {
     find_from(
         std::env::var_os(VARIABLE).filter(|v| !v.is_empty()).map(PathBuf::from),
-        std::env::var_os("PATH").and_then(|path| on_path_outside(&path, project)),
+        programs::on_path("safer-exec"),
         project,
     )
-}
-
-/// safer-exec of the first folder of `path` that does not lie in the project. One that the project
-/// brings, as in `node_modules/.bin`, would otherwise hide the one of the user.
-pub(super) fn on_path_outside(path: &std::ffi::OsStr, project: Option<&Path>) -> Option<PathBuf> {
-    let project = project.and_then(|p| p.real_path().ok());
-    let outside = std::env::split_paths(path)
-        .filter(|dir| project.as_ref().is_none_or(|p| !super::grants::resolved(dir).starts_with(p)));
-    let outside = std::env::join_paths(outside).ok()?;
-    programs::in_folders(&outside, "safer-exec", cfg!(windows))
 }
 
 pub(super) fn find_from(
@@ -167,7 +157,7 @@ pub(super) fn start(program: &Path, project: Option<&Path>) -> Command {
             command.env_remove(&name);
         }
     }
-    if let Some(path) = super::grants::path_outside(project) {
+    if let Some(path) = programs::path_outside(project) {
         command.env("PATH", path);
     }
     command
