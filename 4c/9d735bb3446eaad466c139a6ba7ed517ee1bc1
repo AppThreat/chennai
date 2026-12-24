@@ -1,0 +1,23 @@
+tui/tests/offline.rs
+  s_a473f3fa4e8177::t_6233f02a95bf67 3,134-146,338-344,348,354-355
+tui/src/bom/atom_gen.rs
+  s_a473f3fa4e8177::t_850d853d3b60bd 287-288
+README.md
+  s_a473f3fa4e8177::t_6233f02a95bf67 177-178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4c9d735bb3446eaad466c139a6ba7ed517ee1bc1",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
