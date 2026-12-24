@@ -4,9 +4,9 @@ use super::{header_row, panel_block, render_scrollbar, row_style, theme::Theme};
 use crate::app::{App, Panel};
 use crate::model::Cell as ModelCell;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table};
 use ratatui::Frame;
 
 pub(super) fn style_for_kind(kind: &str, theme: &Theme) -> Style {
@@ -95,13 +95,12 @@ pub(super) fn render_output_table(frame: &mut Frame, app: &mut App, theme: &Them
                 .constraints([Constraint::Fill(1), Constraint::Length(q_area_height)])
                 .split(inner);
 
-            let repl_bg = Color::Rgb(0x2b, 0x3a, 0x42);
-            let repl_border = Color::Rgb(0x5a, 0x7c, 0x90);
             let q_area = chunks[1];
             let outer_block = Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(repl_border))
-                .style(Style::default().bg(repl_bg));
+                .border_type(if focused { BorderType::Thick } else { BorderType::Plain })
+                .border_style(Style::default().fg(theme.input_border))
+                .style(Style::default().bg(theme.input_bg));
             let q_inner = outer_block.inner(q_area);
             frame.render_widget(outer_block, q_area);
 
@@ -121,7 +120,10 @@ pub(super) fn render_output_table(frame: &mut Frame, app: &mut App, theme: &Them
                 let is_sel = i == selected;
                 let text_color = if is_sel { theme.accent } else { theme.fg };
                 let marker = if is_sel { "❯ " } else { "  " };
-                let style = Style::default().fg(text_color);
+                let mut style = Style::default().fg(text_color);
+                if is_sel {
+                    style = style.add_modifier(Modifier::BOLD);
+                }
                 let line = Line::from(vec![
                     Span::styled(marker, style.add_modifier(Modifier::BOLD)),
                     Span::styled(q.label.as_str(), style),

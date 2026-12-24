@@ -25,7 +25,7 @@ use theme::Theme;
 
 use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
-use ratatui::widgets::{Block, Borders, Cell, Row, Scrollbar, ScrollbarOrientation, ScrollbarState};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Row, Scrollbar, ScrollbarOrientation, ScrollbarState};
 use ratatui::Frame;
 
 pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme) {
@@ -98,15 +98,16 @@ fn render_panels(frame: &mut Frame, app: &mut App, theme: &Theme) {
 
 fn panel_block<'a>(title: String, focused: bool, theme: &Theme) -> Block<'a> {
     let border = if focused { theme.accent } else { theme.muted };
+    let (kind, weight) = match focused {
+        true => (BorderType::Thick, Modifier::BOLD),
+        false => (BorderType::Plain, Modifier::empty()),
+    };
     Block::default()
         .borders(Borders::ALL)
+        .border_type(kind)
         .title(title)
         .border_style(Style::default().fg(border))
-        .title_style(
-            Style::default()
-                .fg(if focused { theme.accent } else { theme.header })
-                .add_modifier(Modifier::BOLD),
-        )
+        .title_style(Style::default().fg(if focused { theme.accent } else { theme.header }).add_modifier(weight))
 }
 
 /// Render a vertical scrollbar on the right edge of `area` when content overflows.
@@ -131,12 +132,7 @@ fn header_row<'a>(cols: &[&str], theme: &Theme) -> Row<'a> {
 }
 
 fn row_style(selected: bool, focused: bool, theme: &Theme) -> Style {
-    if selected {
-        let bg = if focused { theme.selection_bg } else { theme.muted_selection_bg };
-        Style::default().bg(bg).fg(theme.fg)
-    } else {
-        Style::default().fg(theme.fg)
-    }
+    theme.row(selected, focused)
 }
 
 fn render_output(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
@@ -190,29 +186,39 @@ fn truncate(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod testing {
     use super::*;
-    use ratatui::backend::TestBackend;
     use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::buffer::Buffer;
+
+    /// The sizes that screens are checked at.
+    pub const SIZES: [(u16, u16); 3] = [(80, 24), (120, 40), (200, 60)];
+
+    pub fn drawn(app: &mut App, theme: &Theme, width: u16, height: u16) -> Buffer {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| render(f, app, theme)).unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    pub fn text_of(buffer: &Buffer) -> String {
+        buffer.content().iter().map(|c| c.symbol()).collect()
+    }
+
+    /// The screen, one line for each row.
+    pub fn lines_of(buffer: &Buffer) -> Vec<String> {
+        buffer.content().chunks(buffer.area.width as usize).map(|row| row.iter().map(|c| c.symbol()).collect()).collect()
+    }
 
     pub fn rendered_text(app: &mut App) -> String {
-        let theme = Theme::dark();
-        let backend = TestBackend::new(100, 40);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| render(f, app, &theme)).unwrap();
-        terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|c| c.symbol())
-            .collect()
+        text_of(&drawn(app, &Theme::dark(), 100, 40))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::testing::rendered_text;
+    use super::testing::{SIZES, drawn, lines_of, rendered_text};
     use super::repl::REPL_PROMPT;
+    use ratatui::style::Color;
     use crate::model::{Summary, SummaryRow};
 
     #[test]
@@ -233,5 +239,38 @@ mod tests {
         assert!(text.contains(REPL_PROMPT.trim()));
         assert!(text.contains("Files"));
         assert!(text.contains("349"));
+    }
+
+    #[test]
+    fn without_colors_nothing_is_drawn_in_color_and_the_focus_and_the_choice_still_show() {
+        let theme = Theme::no_color();
+        for (width, height) in SIZES {
+            let summary = Summary {
+                language: "JSSRC".into(),
+                version: "1".into(),
+                rows: vec![SummaryRow { label: "Files".into(), count: 8 }, SummaryRow { label: "Methods".into(), count: 3 }],
+            };
+            let mut app = App::new(None, "x.atom".into(), summary, None);
+            app.repl.record("atom.file", "done".into(), true);
+            let screen = drawn(&mut app, &theme, width, height);
+            for cell in screen.content() {
+                assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset), "{:?}", cell.symbol());
+            }
+            // The thick border is the one of the focused panel, and the chosen row is reversed.
+            let lines = lines_of(&screen);
+            assert!(lines[0].starts_with('┏'), "{width}x{height}: {}", lines[0]);
+            let row = lines.iter().position(|l| l.contains("Files")).unwrap();
+            let cell = &screen[(2u16, row as u16)];
+            assert!(cell.modifier.contains(Modifier::REVERSED | Modifier::BOLD));
+        }
+    }
+
+    #[test]
+    fn a_light_theme_draws_the_input_in_its_own_colors() {
+        let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
+        let theme = Theme::light();
+        let screen = drawn(&mut app, &theme, 80, 24);
+        assert!(screen.content().iter().any(|c| c.bg == theme.input_bg));
+        assert!(screen.content().iter().all(|c| c.bg != Theme::dark().input_bg));
     }
 }

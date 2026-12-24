@@ -3,9 +3,9 @@
 use super::theme::Theme;
 use crate::app::{App, Panel};
 use ratatui::layout::{Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 pub(super) const REPL_PROMPT: &str = "✦ ";
@@ -18,21 +18,19 @@ pub(super) fn render_repl(frame: &mut Frame, app: &mut App, theme: &Theme, area:
         " REPL (Enter to run, ↑/↓ history) "
     };
 
-    let border_color = Color::Rgb(0x5a, 0x7c, 0x90);
-    let bg_color = Color::Rgb(0x2b, 0x3a, 0x42);
-
     // Fill the area with the subtle background, then overlay a left-border block.
     let bg = Paragraph::new(Line::from(vec![]))
-        .style(Style::default().bg(bg_color));
+        .style(Style::default().bg(theme.input_bg));
     frame.render_widget(bg, area);
 
     let border_block = Block::default()
         .borders(Borders::LEFT)
-        .border_style(Style::default().fg(border_color))
+        .border_type(if focused { BorderType::Thick } else { BorderType::Plain })
+        .border_style(Style::default().fg(theme.input_border))
         .title(title)
         .title_style(
             Style::default()
-                .fg(Color::Rgb(0xf8, 0xfa, 0xfb))
+                .fg(theme.input_fg)
                 .add_modifier(Modifier::BOLD),
         );
     frame.render_widget(border_block, area);
@@ -109,14 +107,13 @@ pub(super) fn render_repl(frame: &mut Frame, app: &mut App, theme: &Theme, area:
     // Scrollback: show the most recent `hist_h` executed commands.
     let entries = &app.repl.entries;
     let start = entries.len().saturating_sub(hist_h);
-    let accent_color = Color::Rgb(0xff, 0x75, 0x3d);
     let lines: Vec<Line> = entries[start..]
         .iter()
         .map(|e| {
             let status_color = if e.ok { theme.num } else { theme.error };
             Line::from(vec![
                 Span::styled(REPL_PROMPT, Style::default().fg(theme.muted)),
-                Span::styled(e.input.clone(), Style::default().fg(accent_color)),
+                Span::styled(e.input.clone(), Style::default().fg(theme.input_accent)),
                 Span::raw("  "),
                 Span::styled(e.status.clone(), Style::default().fg(status_color)),
             ])
@@ -131,16 +128,15 @@ pub(super) fn render_repl(frame: &mut Frame, app: &mut App, theme: &Theme, area:
     // Input lines (wrapped). When wrapping overflows the panel, show the
     // tail rows containing the caret so typing stays visible.
     let visible_start = input_rows.len().saturating_sub(input_h);
-    let text_color = Color::Rgb(0xf8, 0xfa, 0xfb);
     for (i, row) in input_rows[visible_start..].iter().enumerate() {
         let row_index = visible_start + i;
         let line = if row_index == 0 {
             Line::from(vec![
-                Span::styled(REPL_PROMPT, Style::default().fg(accent_color).add_modifier(Modifier::BOLD)),
-                Span::styled(row.clone(), Style::default().fg(text_color)),
+                Span::styled(REPL_PROMPT, Style::default().fg(theme.input_accent).add_modifier(Modifier::BOLD)),
+                Span::styled(row.clone(), Style::default().fg(theme.input_fg)),
             ])
         } else {
-            Line::from(Span::styled(row.clone(), Style::default().fg(text_color)))
+            Line::from(Span::styled(row.clone(), Style::default().fg(theme.input_fg)))
         };
         frame.render_widget(
             Paragraph::new(line),
@@ -198,7 +194,7 @@ pub(super) fn render_completion_popup(frame: &mut Frame, app: &App, theme: &Them
         .map(|(i, item)| {
             let sel = scroll + i == comp.selected;
             let style = if sel {
-                Style::default().bg(theme.selection_bg).fg(theme.fg).add_modifier(Modifier::BOLD)
+                theme.row(true, true)
             } else {
                 Style::default().fg(theme.code)
             };
