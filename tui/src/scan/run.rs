@@ -2,6 +2,7 @@
 
 use crate::shared::programs::RealPath;
 use super::files::{self, Analyzed};
+use super::parts::{self, Inside, Part};
 use super::scan;
 use crate::agent::audit::{AuditOutcome, StageResult};
 use crate::agent::change::Change;
@@ -11,7 +12,7 @@ use crate::agent::record::{RunRecord, StageStatus};
 use crate::agent::report::{self, ExportFormat, Report, SchemaVersion, View};
 use crate::agent::threat_model::ThreatModel;
 use crate::agent::{AgentCtx, group, rate, review, seal, triage};
-use crate::analysis::{self, Analyzer, BackendCtx};
+use crate::analysis::{self, BackendCtx};
 use crate::bom;
 use crate::engine::Engine;
 use crate::evidence::{self, Evidence};
@@ -51,19 +52,17 @@ impl Outcome {
     }
 }
 
-/// A project with its analysis open.
+/// A project that is ready to be analyzed.
 struct Prepared {
     path: PathBuf,
+    source: PathBuf,
     reports_dir: PathBuf,
-    /// Without a changed file there is nothing to look at, and nothing was analyzed.
+    /// Without a changed file there is nothing to look at.
     unchanged: bool,
-    /// Why there is no analysis.
-    failed: Option<String>,
     threat_model: Option<ThreatModel>,
     ctx: AgentCtx,
 }
 
-/// Analyze the project when there is no current analysis, and open it.
 fn prepare(options: &Options) -> Result<Prepared, String> {
     let real = |p: &Path| p.real_path().map_err(|e| format!("{}: {e}", p.display()));
     let path = real(&options.path)?;
@@ -87,56 +86,181 @@ fn prepare(options: &Options) -> Result<Prepared, String> {
     let change = options.since.as_deref().map(|rev| Change::since(&source, rev)).transpose()?;
 
     let unchanged = change.as_ref().is_some_and(Change::is_empty);
-    let (mut engine, mut backend, mut failed) = (None, None, None);
-    if !unchanged {
-        match open(&path, &source, &reports_dir, options.engine.as_deref()) {
-            Ok(Opened::Atom(atom)) => engine = Some(Arc::new(Mutex::new(atom))),
-            Ok(Opened::Report(report)) => backend = Some(report),
-            Err(e) => failed = Some(e),
-        }
-    }
     let baseline = options.baseline.as_deref().map(triage::Decisions::read).transpose()?;
     let threat_model = match &options.threat_model {
         Some(file) => ThreatModel::read(file)?,
         None => ThreatModel::load(&source),
     };
     let run = RunRecord {
-        evidence: Some(Arc::new(Evidence::load(Some(&source), Some(&reports_dir), &[]))),
+        evidence: Some(Arc::new(Evidence::of_boms(Some(&source), Some(&reports_dir), &[]))),
         threat_model: threat_model.as_ref().map(ThreatModel::info),
         change: change.map(Arc::new),
         baseline: baseline.map(Arc::new),
         ..Default::default()
     };
     let root = source.to_string_lossy().into_owned();
-    let ctx = AgentCtx::without_model(engine, backend, Some(root), reports_dir.clone(), run);
-    Ok(Prepared { path, reports_dir, unchanged, failed, threat_model, ctx })
+    let ctx = AgentCtx::without_model(None, None, Some(root), reports_dir.clone(), run);
+    Ok(Prepared { path, source, reports_dir, unchanged, threat_model, ctx })
+}
+
+/// Analyze each part of the project where there is no current analysis, and call `use_it` with it.
+/// The analysis of a part is closed before the next one is opened. Returns the parts that could not be
+/// analyzed or used, with the reason.
+fn each_part(
+    prepared: &Prepared,
+    engine: Option<&str>,
+    mut use_it: impl FnMut(&AgentCtx) -> Result<(), String>,
+) -> Vec<(String, String)> {
+    let Prepared { path, source, reports_dir, ctx, .. } = prepared;
+    let mut use_opened = |opened: Opened, dir: &Path, record: RunRecord| {
+        let (engine, backend) = match opened {
+            Opened::Atom(atom) => (Some(Arc::new(Mutex::new(atom))), None),
+            Opened::Report(report) => (None, Some(report)),
+        };
+        let part = AgentCtx::without_model(engine, backend, ctx.source_root.clone(), dir.to_path_buf(), record);
+        let result = use_it(&part);
+        let scanned = report::loaded(&part);
+        ctx.run.lock().unwrap().scanned.extend(scanned);
+        result
+    };
+    let change = ctx.run.lock().unwrap().change.clone();
+    let record = || RunRecord { change: change.clone(), ..Default::default() };
+    let add_evidence = |reports_dir: &Path, directory: &str| {
+        let mut run = ctx.run.lock().unwrap();
+        let mut evidence = run.evidence.as_deref().cloned().unwrap_or_default();
+        evidence.add_analyzers(reports_dir, directory);
+        run.evidence = Some(Arc::new(evidence));
+    };
+    if path.is_file() {
+        let opened = open_file(path, source, reports_dir, engine);
+        let result = opened.and_then(|opened| use_opened(opened, reports_dir, record()));
+        return result.err().map(|e| (String::new(), e)).into_iter().collect();
+    }
+    let parts = parts::parts(source, reports_dir);
+    if parts.is_empty() {
+        return vec![(String::new(), "no source files in a language that chennai can analyze".into())];
+    }
+    let code = files::code(source, reports_dir);
+    let mut failed = Vec::new();
+    for part in parts {
+        let result = open_part(&part, source, reports_dir, code.as_deref(), engine)
+            .and_then(|opened| use_opened(opened, &part.reports_dir, record()));
+        match result {
+            Ok(()) if part.analyzer.is_some() => add_evidence(&part.reports_dir, &part.directory),
+            Ok(()) => {}
+            Err(e) => failed.push((part.title(), e)),
+        }
+    }
+    failed
 }
 
 /// What `chennai surface` shows.
 pub fn surface(options: &Options) -> Result<super::surface::Surface, String> {
     let prepared = prepare(options)?;
-    match prepared.failed {
-        Some(reason) => Err(format!("the code was not analyzed: {reason}")),
-        None => super::surface::surface(&prepared.ctx),
+    if prepared.unchanged {
+        return Err("nothing changed since that revision".into());
     }
+    let mut all: Option<super::surface::Surface> = None;
+    let failed = each_part(&prepared, options.engine.as_deref(), |ctx| {
+        let part = super::surface::surface(ctx)?;
+        match &mut all {
+            Some(all) => all.join(part),
+            None => all = Some(part),
+        }
+        Ok(())
+    });
+    let mut all = all.ok_or_else(|| format!("the code was not analyzed: {}", reasons(&failed)))?;
+    all.not_assessed.extend(failed.iter().map(not_analyzed));
+    Ok(all)
+}
+
+fn not_analyzed((part, reason): &(String, String)) -> String {
+    match part.as_str() {
+        "" => format!("The code was not analyzed: {reason}"),
+        part => format!("The code in {part} was not analyzed: {reason}"),
+    }
+}
+
+/// Why nothing was analyzed.
+fn reasons(failed: &[(String, String)]) -> String {
+    let named = |(part, reason): &(String, String)| match (part.as_str(), failed.len()) {
+        ("", _) | (_, 1) => reason.clone(),
+        (part, _) => format!("{part}: {reason}"),
+    };
+    failed.iter().map(named).collect::<Vec<_>>().join("; ")
 }
 
 /// Analyze the project, apply the rules and write the reports.
 pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<Outcome, String> {
-    let Prepared { path, reports_dir, unchanged, mut failed, threat_model, ctx } = prepare(options)?;
+    let prepared = prepare(options)?;
     let mut status = StageStatus::Completed;
-    if failed.is_none() && !unchanged {
-        match add_findings(&ctx) {
-            Ok(true) if compare_files(&ctx) => {}
-            Ok(complete) => {
-                if !complete {
-                    compare_files(&ctx);
-                }
+    let mut failed = None;
+    if !prepared.unchanged {
+        let all = &prepared.ctx;
+        let mut analyzed = Some(Analyzed::default());
+        let mut scanned = 0;
+        let missed = each_part(&prepared, options.engine.as_deref(), |part| {
+            if !add_findings(part)? {
                 status = StageStatus::Truncated;
             }
-            Err(e) => failed = Some(e),
+            scanned += 1;
+            match (files_of(part), &mut analyzed) {
+                (Some(files), Some(all)) => {
+                    all.files.extend(files.files);
+                    all.endings.extend(files.endings);
+                }
+                // It is not known which files this part has.
+                (None, all) => *all = None,
+                (_, None) => {}
+            }
+            let found = std::mem::take(&mut *part.findings.lock().unwrap());
+            let mut findings = all.findings.lock().unwrap();
+            found.findings.into_iter().for_each(|f| {
+                findings.add(f);
+            });
+            let part = std::mem::take(&mut *part.run.lock().unwrap());
+            let mut run = all.run.lock().unwrap();
+            for note in part.scan_notes {
+                if !run.scan_notes.contains(&note) {
+                    run.scan_notes.push(note);
+                }
+            }
+            run.changed_paths.extend(part.changed_paths);
+            Ok(())
+        });
+        // The records of BOM tools are about the whole project, and not about a part of it.
+        let more = super::facts::of_evidence(all);
+        {
+            let mut findings = all.findings.lock().unwrap();
+            more.findings.into_iter().for_each(|f| {
+                findings.add(f);
+            });
+        }
+        all.run.lock().unwrap().scan_notes.extend(more.left_out);
+        if scanned == 0 {
+            failed = Some(reasons(&missed));
+        } else {
+            let mut notes: Vec<String> = missed.iter().map(not_analyzed).collect();
+            if !notes.is_empty() {
+                status = StageStatus::Truncated;
+            }
+            if let Some(analyzed) = analyzed {
+                let others = "the analysis of that language failed";
+                let (sentences, own) = files::missing(&prepared.source, &prepared.reports_dir, &analyzed, others);
+                notes.extend(sentences);
+                if own {
+                    status = StageStatus::Truncated;
+                }
+            }
+            if prepared.path.is_dir() {
+                notes.extend(parts::copies(&prepared.source, &prepared.reports_dir).into_iter().map(|(folder, n)| {
+                    format!("{n} source file(s) in {folder} count as a copy of another project, because of the name of the folder.")
+                }));
+            }
+            all.run.lock().unwrap().scan_notes.extend(notes);
         }
     }
+    let Prepared { path, reports_dir, threat_model, ctx, .. } = prepared;
     if let Some(reason) = &failed {
         status = StageStatus::Failed;
         ctx.run.lock().unwrap().scan_notes.push(format!("The code was not analyzed: {reason}"));
@@ -199,50 +323,67 @@ enum Opened {
     Report(BackendCtx),
 }
 
-/// Open an analysis of the project. A file given by name is used as it is. For a directory only the
-/// analysis of an earlier scan of the same code counts, and not one that came with the project,
-/// which could have had its findings removed.
-fn open(path: &Path, source: &Path, reports_dir: &Path, engine: Option<&str>) -> Result<Opened, String> {
-    if path.is_file() {
-        return match analysis::language_without_atom(path, source) {
-            Some(language) => {
-                eprintln!("[scan] Analyzing {} with blint...", path.display());
-                crate::blint::runner::run_blint(path, reports_dir, false)?;
-                analysis::load_or_run(&language, path, reports_dir).map(Opened::Report)
-            }
-            None => open_atom(path, source, engine).map(Opened::Atom),
-        };
+/// Open an atom or a binary that is given by name. It is used as it is.
+fn open_file(path: &Path, source: &Path, reports_dir: &Path, engine: Option<&str>) -> Result<Opened, String> {
+    match analysis::language_without_atom(path, source) {
+        Some(language) => {
+            eprintln!("[scan] Analyzing {} with blint...", path.display());
+            crate::blint::runner::run_blint(path, reports_dir, false)?;
+            analysis::load_or_run(&language, path, reports_dir).map(Opened::Report)
+        }
+        None => open_atom(path, source, engine).map(Opened::Atom),
     }
-    let named = bom::detect_language(source);
-    let for_atom = bom::atom_gen::detect_language(source);
-    let main = if named.is_none() || for_atom.is_none() { files::main_language(source, reports_dir) } else { None };
-    let analyzer = named.as_deref().or(main).and_then(Analyzer::for_language);
+}
+
+/// Open an analysis of a part of the project. Only the analysis of an earlier scan of the same code
+/// counts, and not one that came with the project, which could have had its findings removed.
+fn open_part(
+    part: &Part,
+    source: &Path,
+    all_reports: &Path,
+    code: Option<&str>,
+    engine: Option<&str>,
+) -> Result<Opened, String> {
+    let reports_dir = &part.reports_dir;
+    if reports_dir != all_reports {
+        // A link in the reports directory of a project could lead anywhere.
+        for dir in [reports_dir.parent().unwrap_or(reports_dir), reports_dir] {
+            if dir.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+                return Err(format!("{} is a link", dir.display()));
+            }
+        }
+        std::fs::create_dir_all(reports_dir).map_err(|e| format!("{}: {e}", reports_dir.display()))?;
+    }
+    let directory = part.directory.split('/').filter(|d| !d.is_empty()).fold(source.to_path_buf(), |p, d| p.join(d));
     let own = reports_dir.join(bom::atom_gen::ATOM_FILENAME);
-    let results = || match analyzer {
+    let results = || match part.analyzer {
         Some(analyzer) => results_of(analyzer.name, reports_dir),
         None => vec![own.clone()],
     };
-    let code = files::code(source, reports_dir);
-    let current = files::is_current(code.as_deref(), reports_dir, &results());
-    if !current {
+    let code = code.map(|code| format!("{code} {}", part.title()));
+    if !files::is_current(code.as_deref(), reports_dir, &results()) {
         // What an earlier run left must not pass for the result of this one.
-        let old = analyzer.map_or(own.clone(), |a| reports_dir.join(a.report));
+        let old = part.analyzer.map_or(own.clone(), |a| reports_dir.join(a.report));
         // A dangling link is no file yet, and the analyzer would write through it.
         if old.symlink_metadata().is_ok() {
             std::fs::remove_file(&old).map_err(|e| format!("{}: {e}", old.display()))?;
         }
-        eprintln!("[scan] Analyzing {} with {}...", source.display(), analyzer.map_or("atom", |a| a.name));
-        match analyzer {
-            Some(analyzer) => analyzer.run(source, reports_dir)?,
-            None => {
-                let language = for_atom.or(main).ok_or("no source files in a language that chennai can analyze")?;
-                bom::generate_atom(source, &own, language).map(drop)?;
-            }
+        let name = part.analyzer.map_or("atom", |a| a.name);
+        eprintln!("[scan] Analyzing {} ({}) with {name}...", directory.display(), part.name);
+        match part.analyzer {
+            Some(analyzer) => analyzer.run(&directory, reports_dir)?,
+            None => bom::generate_atom(source, &own, part.language).map(drop)?,
         }
         files::remember(code.as_deref(), reports_dir, &results());
     }
-    match analyzer {
-        Some(analyzer) => analyzer.open_in(reports_dir, source).map(Opened::Report),
+    match part.analyzer {
+        Some(analyzer) => {
+            let report = analyzer.open_in(reports_dir, &directory)?;
+            Ok(Opened::Report(match part.directory.as_str() {
+                "" => report,
+                inside => Box::new(Inside { report, directory: inside.to_string() }),
+            }))
+        }
         None => open_atom(&own, source, engine).map(Opened::Atom),
     }
 }
@@ -270,23 +411,30 @@ fn open_atom(atom: &Path, source: &Path, engine: Option<&str>) -> Result<Engine,
 /// Say which source files the analysis does not have. Returns whether it has all in its language.
 pub fn compare_files(ctx: &AgentCtx) -> bool {
     let (Some(root), Some(reports_dir)) = (&ctx.source_root, &ctx.reports_dir) else { return true };
-    let root = Path::new(root);
-    let analyzed = if let Some(engine) = &ctx.engine {
-        let ask = json!({"kind": "files", "limit": 1_000_000});
-        let Ok(reply) = engine.lock().unwrap().request::<Value>("query", ask) else { return true };
-        let rows = reply["rows"].as_array().into_iter().flatten();
-        let names = rows.filter_map(|row| row[0]["v"].as_str());
-        Analyzed::Files(names.map(|n| relative_file(ctx.source_root.as_deref(), n)).collect())
-    } else {
-        match ctx.backend.as_ref().map(|b| b.backend_name()) {
-            Some("rusi") => Analyzed::Endings(&["rs"]),
-            Some("golem") => Analyzed::Endings(&["go"]),
-            Some("kosi") => Analyzed::Endings(&["kt", "kts"]),
-            Some("dosai") => Analyzed::Endings(&["cs", "vb"]),
-            _ => return true,
-        }
-    };
-    let (sentences, own) = files::missing(root, Path::new(reports_dir), &analyzed);
+    let Some(analyzed) = files_of(ctx) else { return true };
+    let others = "this analysis covers one language, and `chennai scan` covers all";
+    let (sentences, own) = files::missing(Path::new(root), Path::new(reports_dir), &analyzed, others);
     ctx.run.lock().unwrap().scan_notes.extend(sentences);
     !own
+}
+
+/// The files that the open analysis is about, when that is known.
+fn files_of(ctx: &AgentCtx) -> Option<Analyzed> {
+    let mut analyzed = Analyzed::default();
+    if let Some(engine) = &ctx.engine {
+        let ask = json!({"kind": "files", "limit": 1_000_000});
+        let reply = engine.lock().unwrap().request::<Value>("query", ask).ok()?;
+        let rows = reply["rows"].as_array().into_iter().flatten();
+        let names = rows.filter_map(|row| row[0]["v"].as_str());
+        analyzed.files = names.map(|n| relative_file(ctx.source_root.as_deref(), n)).collect();
+    } else {
+        analyzed.endings.extend(match ctx.backend.as_ref()?.backend_name() {
+            "rusi" => &["rs"][..],
+            "golem" => &["go"],
+            "kosi" => &["kt", "kts"],
+            "dosai" => &["cs", "vb"],
+            _ => return None,
+        });
+    }
+    Some(analyzed)
 }

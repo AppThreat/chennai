@@ -125,6 +125,15 @@ impl Evidence {
     /// Read what is in `reports` and in the files and directories of `extra`. The BOMs of the
     /// project itself are used only when neither has one.
     pub fn load(project: Option<&Path>, reports: Option<&Path>, extra: &[std::path::PathBuf]) -> Self {
+        let mut evidence = Self::of_boms(project, reports, extra);
+        if let Some(reports) = reports {
+            evidence.add_analyzers(reports, "");
+        }
+        evidence
+    }
+
+    /// The same without what analyzers of code object to.
+    pub fn of_boms(project: Option<&Path>, reports: Option<&Path>, extra: &[std::path::PathBuf]) -> Self {
         let mut evidence = Evidence::default();
         for path in reports.into_iter().chain(extra.iter().map(|p| p.as_path())) {
             evidence.read(path, false);
@@ -135,23 +144,24 @@ impl Evidence {
             evidence.read(project, true);
         }
         evidence.finish();
-        // An analyzer is not a BOM tool, so its report does not stop the search above.
-        if let Some(reports) = reports {
-            for name in results::ANALYZER_REPORTS {
-                evidence.read_analyzer(&reports.join(name));
-            }
-            evidence.finish();
-        }
         evidence
     }
 
-    /// The cryptography that golem, rusi or kosi object to.
-    fn read_analyzer(&mut self, path: &Path) {
+    /// Add the cryptography that golem, rusi or kosi object to. `directory` is the one they analyzed,
+    /// relative to the project.
+    pub fn add_analyzers(&mut self, reports: &Path, directory: &str) {
+        for name in results::ANALYZER_REPORTS {
+            self.read_analyzer(&reports.join(name), directory);
+        }
+        self.finish();
+    }
+
+    fn read_analyzer(&mut self, path: &Path, directory: &str) {
         let readable = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE_BYTES);
         if let Some(bytes) = readable.then(|| std::fs::read(path).ok()).flatten()
             && let Ok(report) = serde_json::from_slice::<results::AnalyzerReport>(&bytes)
         {
-            results::read_analyzer(self, &report);
+            results::read_analyzer(self, &report, directory);
         }
     }
 

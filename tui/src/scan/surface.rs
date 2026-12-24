@@ -29,7 +29,7 @@ pub struct Surface {
     /// What the analyzer says about HTTP endpoints, as its own text.
     #[serde(skip_serializing_if = "Option::is_none")]
     endpoints: Option<String>,
-    not_assessed: Vec<String>,
+    pub not_assessed: Vec<String>,
 }
 
 /// A function that input enters.
@@ -134,19 +134,14 @@ pub fn surface(ctx: &AgentCtx) -> Result<Surface, String> {
     for entry in &mut entries {
         entry.reaches.sort();
     }
-    entries.sort_by(|a, b| {
-        (b.reaches.len(), &a.file, a.line).cmp(&(a.reaches.len(), &b.file, b.line))
-    });
+    sort_entries(&mut entries);
     // A function with paths from one place only is that place, or a step after it.
     let mut hubs: Vec<Hub> = through
         .into_iter()
         .filter(|((_, function), (starts, _))| !function.is_empty() && starts.len() > 1)
         .map(|((file, function), (starts, ends))| Hub { function, file, entries: starts.len(), calls: ends.len() })
         .collect();
-    hubs.sort_by(|a, b| {
-        (b.entries * b.calls, &a.file, &a.function).cmp(&(a.entries * a.calls, &b.file, &b.function))
-    });
-    hubs.truncate(MAX_HUBS);
+    sort_hubs(&mut hubs);
     if parameters > 0 {
         notes.push(format!("{parameters} path(s) that start at a parameter, whose callers are not known, are not counted."));
     }
@@ -164,6 +159,17 @@ pub fn surface(ctx: &AgentCtx) -> Result<Surface, String> {
         endpoints: ctx.backend.as_ref().map(|b| b.query("endpoints", None, 200)).filter(|text| text.contains('\n')),
         not_assessed: notes,
     })
+}
+
+fn sort_entries(entries: &mut [Entry]) {
+    entries.sort_by(|a, b| (b.reaches.len(), &a.file, a.line).cmp(&(a.reaches.len(), &b.file, b.line)));
+}
+
+fn sort_hubs(hubs: &mut Vec<Hub>) {
+    hubs.sort_by(|a, b| {
+        (b.entries * b.calls, &a.file, &a.function).cmp(&(a.entries * a.calls, &b.file, &b.function))
+    });
+    hubs.truncate(MAX_HUBS);
 }
 
 /// The places where an atom has input and that no path goes through.
@@ -187,6 +193,27 @@ fn quiet(ctx: &AgentCtx, seen: &BTreeSet<Place>) -> Vec<String> {
 }
 
 impl Surface {
+    /// Add what the analysis of another part of the project shows.
+    pub fn join(&mut self, other: Surface) {
+        if !self.analyzer.split(", ").any(|name| name == other.analyzer) {
+            self.analyzer = format!("{}, {}", self.analyzer, other.analyzer);
+        }
+        self.entries.extend(other.entries);
+        sort_entries(&mut self.entries);
+        self.hubs.extend(other.hubs);
+        sort_hubs(&mut self.hubs);
+        self.quiet.extend(other.quiet);
+        self.endpoints = match (self.endpoints.take(), other.endpoints) {
+            (Some(own), Some(others)) => Some(format!("{own}\n{others}")),
+            (own, others) => own.or(others),
+        };
+        for note in other.not_assessed {
+            if !self.not_assessed.contains(&note) {
+                self.not_assessed.push(note);
+            }
+        }
+    }
+
     pub fn render(&self) -> String {
         let at = |file: &str, line: Option<u32>| line.map_or(file.to_string(), |l| format!("{file}:{l}"));
         let mut out = vec![format!("Input enters {} function(s) and reaches dangerous calls from there.", self.entries.len())];

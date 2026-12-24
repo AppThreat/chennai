@@ -523,15 +523,46 @@ fn files_that_were_not_analyzed_are_named() {
         std::fs::write(root.join(file), "x").unwrap();
     }
     let reports = root.join("reports");
-    let named = files::Analyzed::Files(BTreeSet::from(["a.py".to_string()]));
-    let (sentences, own) = files::missing(root, &reports, &named);
+    let named = files::Analyzed { files: BTreeSet::from(["a.py".to_string()]), ..Default::default() };
+    let others = "it failed";
+    let (sentences, own) = files::missing(root, &reports, &named, others);
     assert!(own);
     assert_eq!(sentences.len(), 2, "{sentences:?}");
-    assert!(sentences[0].contains("Go") && sentences[0].ends_with("only: web/main.go."), "{sentences:?}");
+    assert!(sentences[0].contains("Go") && sentences[0].ends_with("it failed: web/main.go."), "{sentences:?}");
     assert!(sentences[1].starts_with("1 file(s) in Python") && sentences[1].ends_with(": bad.py."), "{sentences:?}");
-    let (sentences, own) = files::missing(root, &reports, &files::Analyzed::Endings(&["py"]));
+    let named = files::Analyzed { endings: BTreeSet::from(["py"]), ..Default::default() };
+    let (sentences, own) = files::missing(root, &reports, &named, others);
     assert_eq!((sentences.len(), own), (1, false));
-    assert_eq!(files::main_language(root, &reports), Some("py"));
+    assert!(sentences[0].contains(others), "{sentences:?}");
+    assert_eq!(files::languages(root, &reports), [("Python", "py"), ("Go", "go")]);
+}
+
+#[test]
+fn a_project_has_a_part_for_each_language_and_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().real_path().unwrap().join("project");
+    let write = |file: &str, text: &str| {
+        std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        std::fs::write(root.join(file), text).unwrap();
+    };
+    let package = |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
+    write("Cargo.toml", "[workspace]\nmembers = [\"a\"]\nresolver = \"3\"\n");
+    for (at, name) in [("a", "a"), ("tools/b", "b"), ("tests/c", "c")] {
+        write(&format!("{at}/Cargo.toml"), &(package(name) + if name == "b" { "[workspace]\n" } else { "" }));
+        write(&format!("{at}/src/main.rs"), "fn main() {}\n");
+    }
+    write("web/a.js", "x");
+    write("web/b.js", "x");
+    write("web/c.js", "x");
+    write("third_party/zlib/a.c", "x");
+    let reports = root.join("reports");
+    let parts = parts::parts(&root, &reports);
+    let titles: Vec<String> = parts.iter().map(parts::Part::title).collect();
+    // The build file names Rust, although more files are in JavaScript.
+    assert_eq!(titles, ["Rust", "Rust in tools/b", "JavaScript and TypeScript"]);
+    assert_eq!(parts[0].reports_dir, reports);
+    assert_eq!(parts[1].reports_dir, reports.join("parts").join("rust-tools-b"));
+    assert_eq!(parts::copies(&root, &reports), [("third_party".to_string(), 1)]);
 }
 
 #[test]
@@ -680,6 +711,39 @@ samples! {
     the_kotlin_sample: "kotlin", "needs kosi";
     the_rust_sample: "rust", "needs rusi";
     the_dotnet_sample: "dotnet", "needs dosai";
+}
+
+#[test]
+#[ignore = "needs atom, the engine, golem and rusi"]
+fn a_project_in_three_languages_is_one_report() {
+    let samples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/scan");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().real_path().unwrap().join("project");
+    for (sample, at) in [("go", "api"), ("node", "web"), ("rust", "tools/cli")] {
+        copy(&samples.join(sample), &root.join(at)).unwrap();
+    }
+    let mut expected = BTreeSet::new();
+    marks(&root, &root, &mut expected);
+    // A crate that cannot be read is named, and the rest is analyzed.
+    std::fs::create_dir_all(root.join("broken/src")).unwrap();
+    std::fs::write(root.join("broken/Cargo.toml"), "[package").unwrap();
+    std::fs::write(root.join("broken/src/main.rs"), "fn main() {}\n").unwrap();
+
+    let options = run::Options { path: root, ..Default::default() };
+    let view = crate::agent::report::View { min_severity: None, include_low_value: false };
+    let outcome = run::run(&options, &view, &[]).unwrap();
+    assert_eq!(outcome.failed, None);
+    crate::agent::report::tests::assert_valid(&outcome.document);
+    let mut found = BTreeSet::new();
+    for f in outcome.document["findings"].as_array().unwrap() {
+        let finding: Finding = serde_json::from_value(f.clone()).unwrap();
+        found.insert((rule_of(&finding), finding.sink.file.clone(), finding.sink.line.unwrap()));
+    }
+    let coverage = &outcome.document["coverage"];
+    assert_eq!(found, expected, "{}", coverage["not_assessed"]);
+    assert_eq!(coverage["complete"], false);
+    assert_eq!(coverage["languages"].as_array().unwrap().len(), 3, "{}", coverage["languages"]);
+    assert!(coverage["not_assessed"].to_string().contains("The code in Rust in broken was not analyzed"));
 }
 
 #[test]

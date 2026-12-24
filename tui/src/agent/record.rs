@@ -164,6 +164,8 @@ pub struct RunRecord {
     pub evidence: Option<std::sync::Arc<crate::evidence::Evidence>>,
     /// What the rules of the scan did not report and could not look at, in sentences.
     pub scan_notes: Vec<String>,
+    /// The analyzers of the parts of the project that a scan has looked at, with their language.
+    pub scanned: Vec<(super::proof::Analyzer, Option<String>)>,
     /// Findings that were known before, from a file that the user named.
     pub baseline: Option<std::sync::Arc<super::triage::Decisions>>,
 }

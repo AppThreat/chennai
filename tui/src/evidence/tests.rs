@@ -260,3 +260,17 @@ fn misuse_that_an_analyzer_found_is_a_lead_once() {
         assert!(lead.places[0].line.is_some() && lead.rule.is_some(), "{name}");
     }
 }
+
+#[test]
+fn a_report_about_a_directory_names_files_of_the_project() {
+    let reports = TempDir::new().unwrap();
+    fs::write(reports.path().join("rusi-report.json"), include_str!("../rusi/fixtures/report-4.6.0.json")).unwrap();
+    let files = |directory: &str| {
+        let mut evidence = Evidence::default();
+        evidence.add_analyzers(reports.path(), directory);
+        evidence.records.iter().flat_map(|r| &r.places).map(|p| p.file.clone()).collect::<Vec<_>>()
+    };
+    let (own, inside) = (files(""), files("tools/cli"));
+    assert!(!own.is_empty());
+    assert_eq!(inside, own.iter().map(|f| format!("tools/cli/{f}")).collect::<Vec<_>>());
+}

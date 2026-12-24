@@ -408,6 +408,13 @@ fn loaded_analyzers(ctx: &AgentCtx) -> Vec<Analyzer> {
     if let Some(backend) = &ctx.backend {
         loaded.push(backend.analyzer());
     }
+    for (analyzer, _) in &ctx.run.lock().unwrap().scanned {
+        // Two parts in one language differ in where they start.
+        match loaded.iter_mut().find(|l| (&l.name, &l.version) == (&analyzer.name, &analyzer.version)) {
+            Some(known) => known.roots.extend(analyzer.roots.iter().filter(|r| !known.roots.contains(r)).cloned().collect::<Vec<_>>()),
+            None => loaded.push(analyzer.clone()),
+        }
+    }
     if loaded.is_empty()
         && let Some(evidence) = &ctx.run.lock().unwrap().evidence
     {
@@ -434,7 +441,17 @@ fn languages(ctx: &AgentCtx) -> Vec<String> {
     {
         languages.push(language.to_string());
     }
+    for language in ctx.run.lock().unwrap().scanned.iter().filter_map(|(_, language)| language.as_ref()) {
+        if !languages.contains(language) {
+            languages.push(language.clone());
+        }
+    }
     languages
+}
+
+/// The analyzer that is open in `ctx` and the language it is about.
+pub fn loaded(ctx: &AgentCtx) -> Option<(Analyzer, Option<String>)> {
+    loaded_analyzers(ctx).into_iter().next().map(|analyzer| (analyzer, languages(ctx).into_iter().next()))
 }
 
 /// The sub-agents of a run without a fixed pipeline. The segments of the coordinator and the

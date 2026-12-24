@@ -379,6 +379,17 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
         }
         all.add_all(backend.facts(), &backend.analyzer());
     }
+    all.finish(&mut result);
+    let more = of_evidence(ctx);
+    result.findings.extend(more.findings);
+    result.left_out.extend(more.left_out);
+    result
+}
+
+/// What BOM tools and the analyzers object to in the cryptography, the services and the use of AI.
+pub fn of_evidence(ctx: &AgentCtx) -> Facts {
+    let mut result = Facts::default();
+    let mut all = Collector::new(ctx.source_root.as_deref());
     let evidence = ctx.run.lock().unwrap().evidence.clone();
     for record in evidence.iter().flat_map(|e| &e.records) {
         let placed = record.places.first().filter(|p| p.line.is_some());

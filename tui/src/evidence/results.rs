@@ -7,6 +7,7 @@ use crate::agent::proof::same_file;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// Rules outside the `cbom-pqc` category that also describe the transition.
 const TRANSITION_RULES: [&str; 7] =
@@ -176,7 +177,7 @@ pub fn read_depscan(evidence: &mut Evidence, report: &Value, from_project: bool)
     true
 }
 
-pub fn read_analyzer(evidence: &mut Evidence, report: &AnalyzerReport) {
+pub fn read_analyzer(evidence: &mut Evidence, report: &AnalyzerReport, directory: &str) {
     let Some(crypto) = &report.crypto else { return };
     let producer = clean(&format!("{} {}", text(&report.tool, "name"), text(&report.tool, "version")), 80);
     let root = format!("{}/", text(&report.runtime, "workingDir").trim_end_matches('/'));
@@ -194,8 +195,13 @@ pub fn read_analyzer(evidence: &mut Evidence, report: &AnalyzerReport) {
             position => position,
         };
         let file = text(position, "filename");
+        let own = file.strip_prefix(&root).unwrap_or(file);
         let place = Location {
-            file: file.strip_prefix(&root).unwrap_or(file).to_string(),
+            file: match directory {
+                "" => own.to_string(),
+                _ if file.is_empty() || Path::new(own).is_absolute() => own.to_string(),
+                directory => format!("{directory}/{own}"),
+            },
             line: position["line"].as_u64().map(|n| n as u32),
             tag: None,
         };
