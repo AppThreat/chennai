@@ -126,6 +126,8 @@ fn analyzer(part: &Part) -> &'static str {
     part.analyzer.map_or("atom", |a| a.name)
 }
 
+const SANDBOX_FIX: &str = "Give this machine what the full sandbox needs (see Sandbox below), or use `--sandbox auto`";
+
 /// What keeps a language from being analyzed.
 fn problems(part: &Part, tools: &[Tool], installed: &dyn Fn(&str) -> bool, manifest: &dyn Fn(&str) -> bool) -> Vec<Problem> {
     let analyzer = analyzer(part);
@@ -136,7 +138,11 @@ fn problems(part: &Part, tools: &[Tool], installed: &dyn Fn(&str) -> bool, manif
         match &tool.state {
             State::Ready { .. } => {}
             State::Missing => found.push(Problem { what: format!("{} is not installed", tool.name), fix: tool.fix.clone() }),
-            State::Broken(why) => found.push(Problem { what: format!("{} does not start: {why}", tool.name), fix: tool.fix.clone() }),
+            State::Broken(why) => {
+                // Installing a program again does not help when the sandbox kept it from starting.
+                let fix = if why.starts_with("--sandbox require") { SANDBOX_FIX.into() } else { tool.fix.clone() };
+                found.push(Problem { what: format!("{} does not start: {why}", tool.name), fix });
+            }
         }
     }
     let language = if part.language == "ts" { "js" } else { part.language };
@@ -320,6 +326,13 @@ mod tests {
         let broken = what("ts", &tools(State::Broken("why".into())), false, true);
         assert_eq!(broken.len(), 4, "{broken:?}");
         assert_eq!(broken[0], "engine does not start: why");
+    }
+
+    #[test]
+    fn a_tool_that_the_sandbox_kept_from_starting_is_not_to_be_installed_again() {
+        let refused = State::Broken("--sandbox require: atom was not started, because why".into());
+        let found = problems(&part("java"), &tools(refused), &|_| true, &|_| true);
+        assert!(!found.is_empty() && found.iter().all(|p| p.fix == SANDBOX_FIX));
     }
 
     #[test]
