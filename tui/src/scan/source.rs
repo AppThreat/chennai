@@ -545,12 +545,12 @@ fn matches(pattern: &'static LazyLock<Regex>, texts: &[&String]) -> bool {
 static SHELL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)["'](/[\w/]*/)?((ba|z|da|k|a)?sh|cmd(\.exe)?|powershell(\.exe)?|pwsh)["' ]"#).unwrap()
 });
-/// A statement that starts a program and names it.
 /// A call of Entity Framework whose text is fixed, has numbered placeholders and gets the values beside it.
 static BOUND: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"\b(FromSqlRaw|FromSql|SqlQueryRaw|ExecuteSqlRaw(Async)?|ExecuteSqlCommand(Async)?)\s*(<[^>]*>)?\(\s*@?"[^"]*\{\d+\}[^"]*"\s*,"#)
         .unwrap()
 });
+/// A statement that starts a program and names it.
 static PROGRAM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(Command::new|exec\.Command|exec\.CommandContext\([^,"']+,\s*|Process\.Start|ProcessStartInfo|ProcessBuilder|\.exec)\(?["']"#).unwrap()
 });
