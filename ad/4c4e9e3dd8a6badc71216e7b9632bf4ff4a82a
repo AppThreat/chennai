@@ -1,0 +1,77 @@
+README.md
+  s_99149a04ea4a5d::t_0377ce6f1cf0ff 138,1116
+  s_99149a04ea4a5d::t_c42af34797581e 178-179,188-189,256
+  s_99149a04ea4a5d::t_e2e7ca2cff53c1 257-258
+tui/src/scan/source.rs
+  s_99149a04ea4a5d::t_a88ece46ad9a33 136-137,139,143-150,153,156-158,170,180-181,184-185,192-225,228-230,233-235,571-575,636-638,641-642,652-668,711-712,715,721,736-740
+  s_99149a04ea4a5d::t_dcb14267850457 568
+  s_99149a04ea4a5d::t_1ba483bba18b66 285,716-717
+  s_99149a04ea4a5d::t_3962f1152a5d51 54-55,138,140-142,151-152,154-155,159-169,171-179,182-183,186-191,226-227,231-232,236-237,562,576,639,643-644,669,708-710,713-714,718-720,722-735,741-750,755
+  s_99149a04ea4a5d::t_188f9c5087bc91 670
+tui/src/scan/tests.rs
+  s_99149a04ea4a5d::t_2f3e735596254b 928-933,935-937
+  s_99149a04ea4a5d::t_df7bbb6b0a18d1 901-903
+  s_99149a04ea4a5d::t_1ba483bba18b66 60,819-847,851-853,858-883,886-900,904-907,909-923,926
+  s_99149a04ea4a5d::t_34e7a95bc46f9b 848-850,854-857,884-885,908,924-925,927,934,938-992
+bench/README.md
+  s_99149a04ea4a5d::t_c42af34797581e 126-134
+tui/tests/scan/node/package.json
+  s_99149a04ea4a5d::t_c68087f4e28c64 1
+tui/src/scan/mod.rs
+  s_99149a04ea4a5d::t_dcb14267850457 534-535
+  s_99149a04ea4a5d::t_a88ece46ad9a33 481,512-519
+  s_99149a04ea4a5d::t_3962f1152a5d51 455-457,478-480,482-483,485-487,509-511,520-526
+  s_99149a04ea4a5d::t_6f3f6337711001 527
+bench/maintained/hiredis.toml
+  s_99149a04ea4a5d::t_8addc3a843f984 4-6,11,15,18,22,25,29,32-33,36,39,43,46,50,53-54,57,60-61,64,67,71,74-75,78,81,85,88,92,95,99,102,106,109,113,116,120,123,127,129-135,137-138,141,144-145,148,151-152,155,158-159,162
+  s_99149a04ea4a5d::t_e8ff36b3f7b9d2 1-3,7-10,12-14,16-17,19-21,23-24,26-28,30-31,34-35,37-38,40-42,44-45,47-49,51-52,55-56,58-59,62-63,65-66,68-70,72-73,76-77,79-80,82-84,86-87,89-91,93-94,96-98,100-101,103-105,107-108,110-112,114-115,117-119,121-122,124-126,128,136,139-140,142-143,146-147,149-150,153-154,156-157,160-161,163
+tui/src/scan/rules.rs
+  s_99149a04ea4a5d::t_3962f1152a5d51 35-36,166,258-259,476-478,481
+  s_99149a04ea4a5d::t_df7bbb6b0a18d1 462-467,470,473,475
+  s_99149a04ea4a5d::t_0cf6feb83cff47 474
+tui/src/scan/facts.rs
+  s_99149a04ea4a5d::t_3962f1152a5d51 258-259,266-267,277-282,295-296,298
+bench/BASELINE.md
+  s_99149a04ea4a5d::t_8addc3a843f984 12-39
+tui/src/scan/text.rs
+  s_99149a04ea4a5d::t_1ba483bba18b66 63
+  s_99149a04ea4a5d::t_2f3e735596254b 378
+bench/maintained/README.md
+  s_99149a04ea4a5d::t_6e56e33a930037 1-12
+bench/maintained/flask-admin.toml
+  s_99149a04ea4a5d::t_a8e0648a94698b 1-37
+bench/maintained/healthchecks.toml
+  s_99149a04ea4a5d::t_0547eabf05fca6 1-2
+bench/maintained/kanboard.toml
+  s_99149a04ea4a5d::t_5b377520c15be8 1-16
+bench/maintained/kutt.toml
+  s_99149a04ea4a5d::t_19e498421d339a 1-16
+bench/maintained/linkding.toml
+  s_99149a04ea4a5d::t_9048ac9ca9fe78 1-51
+bench/maintained/miniflux.toml
+  s_99149a04ea4a5d::t_001306edbeba76 1-51
+bench/maintained/miniserve.toml
+  s_99149a04ea4a5d::t_7d5c10c2c52459 1-2
+bench/maintained/spring-petclinic.toml
+  s_99149a04ea4a5d::t_74894e389f5204 1-2
+bench/maintained/uptime-kuma.toml
+  s_99149a04ea4a5d::t_0e029cb5a70d15 1-37
+bench/src/real.rs
+  s_99149a04ea4a5d::t_88439ff441cf4d 8-10,55-77,120-121,172-174,196-201,231-256,304-309,334,363-381,397-405
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ad4c4e9e3dd8a6badc71216e7b9632bf4ff4a82a",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
