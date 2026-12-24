@@ -1,0 +1,25 @@
+tui/src/bom/atom_gen.rs
+  s_99149a04ea4a5d::t_a5caa67445d10a 46,88-93,653-661
+tui/src/main.rs
+  s_99149a04ea4a5d::t_ed2183cf2c4c58 1076,2333,2501,2757
+tui/src/mcp/project.rs
+  s_99149a04ea4a5d::t_96af24d3023d04 162
+tui/src/scan/mod.rs
+  s_99149a04ea4a5d::t_3ed74c0fda232d 49-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e2da80f7240d11e21516fd5484c46d9d86785d01",
+  "prompts": {},
+  "sessions": {
+    "s_99149a04ea4a5d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bfd92bf7-6870-4f5d-9af3-4a95fa8b58c7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
