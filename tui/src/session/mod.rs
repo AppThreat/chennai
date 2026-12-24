@@ -259,6 +259,12 @@ fn finish(which: impl Fn(&Working) -> bool) {
     }
 }
 
+/// Add what this process has written so far in `project` to the list, while it still works there.
+pub fn note_so_far(project: &Path) {
+    let all = WORKING.lock().unwrap_or_else(|e| e.into_inner());
+    all.iter().filter(|w| w.project == project).for_each(|w| note(w, true));
+}
+
 /// The project that this process works in.
 pub fn current_project() -> Option<PathBuf> {
     WORKING.lock().unwrap_or_else(|e| e.into_inner()).first().map(|w| w.project.clone())

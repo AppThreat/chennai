@@ -1,7 +1,7 @@
 //! What `chennai session` shows, what an action would remove and keep, and the removal itself.
 //!
-//! Making a plan changes nothing. Applying it checks each path again right before it is removed:
-//! it lies in `.chen` or in a listed reports folder, no folder on the way is a link, another file
+//! Making a plan changes no file but the list of what this process has written. Applying it checks
+//! each path again right before it is removed: it lies in `.chen` or in a listed reports folder, no folder on the way is a link, another file
 //! system or another owner's, and the file is still the one that was planned. When in doubt a file
 //! is kept, with the reason.
 
@@ -198,6 +198,7 @@ fn survey(project: &Path) -> Survey {
         survey.notes.push(format!("There is no {CHEN} folder."));
         return survey;
     };
+    super::note_so_far(&project);
     survey.record = Record::read(&project);
     if survey.record.is_none() {
         survey.notes.push(format!(

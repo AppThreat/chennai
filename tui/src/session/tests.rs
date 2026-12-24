@@ -408,6 +408,19 @@ fn an_atom_in_the_reports_folder_stands_for_its_project() {
 }
 
 #[test]
+fn what_an_open_project_got_so_far_is_known_as_chennais() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().canonicalize().unwrap();
+    let reports = project.join("out");
+    std::fs::create_dir_all(project.join(".chen")).unwrap();
+    let recording = Recording::start(&project, &reports);
+    let report = put(&reports.join("report.json"), "{}");
+    let plan = plan::plan(&project, Action::Delete { decisions: false }).unwrap();
+    assert!(plan.remove.iter().any(|f| f.path == report), "{:?}", plan.keep);
+    drop(recording);
+}
+
+#[test]
 fn a_role_that_a_person_writes_during_a_run_is_never_listed() {
     let root = tempfile::tempdir().unwrap();
     let project = root.path().canonicalize().unwrap();
