@@ -132,7 +132,7 @@ fn full() -> Report {
 }
 
 fn render(report: &Report, format: ReportFormat, view: &View) -> String {
-    let files = render_files(report, format, view, None).unwrap();
+    let files = render_files(report, format, view, None, None).unwrap();
     assert_eq!(files.len(), 1);
     files[0].1.clone()
 }
@@ -252,7 +252,7 @@ fn an_incomplete_run_says_so_first_and_never_reads_as_clean() {
 const HOSTILE: &str = "x\n# Heading\n[link](https://evil.example) ![i](http://e/p.png) \
 <img src=x onerror=alert(1)> `code` ``` www.evil.example @maintainer #12 \u{202e}gpj.exe \u{1b}[31m";
 
-fn hostile() -> Report {
+pub fn hostile() -> Report {
     let mut f = finding(HOSTILE, "dir/`a`](x)<b>.py", 3, ProofState::Proven);
     f.cwe = Some(HOSTILE.into());
     f.remediation = Some(HOSTILE.into());
@@ -354,7 +354,7 @@ fn hostile_text_stays_text() {
     let mut documents =
         vec![render(&report, ReportFormat::Short, &view), render(&report, ReportFormat::Detailed, &view)];
     documents.extend(
-        render_files(&report, ReportFormat::Advisory, &view, None).unwrap().into_iter().map(|f| f.1),
+        render_files(&report, ReportFormat::Advisory, &view, None, None).unwrap().into_iter().map(|f| f.1),
     );
     assert_eq!(documents.len(), 3);
     for document in documents {
@@ -487,7 +487,7 @@ fn the_vdr_is_valid_and_affects_a_component_it_holds() {
     };
     for report in [full(), hostile(), awkward(), report(vec![], true)] {
         for root in [Some(&root), None] {
-            let files = render_files(&report, ReportFormat::Vdr, &View::default(), root).unwrap();
+            let files = render_files(&report, ReportFormat::Vdr, &View::default(), root, None).unwrap();
             let vdr = assert_valid("bom-1.6.schema.json", &files[0].1);
             let component = &vdr["metadata"]["component"]["bom-ref"];
             for vulnerability in vdr["vulnerabilities"].as_array().unwrap() {
@@ -495,7 +495,7 @@ fn the_vdr_is_valid_and_affects_a_component_it_holds() {
             }
         }
     }
-    let files = render_files(&full(), ReportFormat::Vdr, &View::default(), Some(&root)).unwrap();
+    let files = render_files(&full(), ReportFormat::Vdr, &View::default(), Some(&root), None).unwrap();
     let vdr: Value = serde_json::from_str(&files[0].1).unwrap();
     let vulnerabilities = vdr["vulnerabilities"].as_array().unwrap();
     assert_eq!(vulnerabilities.len(), 3);
@@ -510,7 +510,7 @@ fn the_vdr_is_valid_and_affects_a_component_it_holds() {
 #[test]
 fn advisories_are_drafts_of_confirmed_findings_only() {
     let report = full();
-    let files = render_files(&report, ReportFormat::Advisory, &View::default(), None).unwrap();
+    let files = render_files(&report, ReportFormat::Advisory, &View::default(), None, None).unwrap();
     // Not the rejected one, and not the one that was never proven.
     let names: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
     assert_eq!(names.len(), 2, "{names:?}");

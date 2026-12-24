@@ -1,0 +1,76 @@
+# What dvcsharp-api documents about its own weaknesses. See README.md for how labels are made.
+repository = "https://github.com/appsecco/dvcsharp-api"
+commit = "76c1de3c9d8d9c2e8ec0b50abe3b198a4330d7fc"
+
+[[weakness]]
+cwe = "CWE-89"
+file = "Controllers/ProductsController.cs"
+line = 73
+title = "SQL injection through search keyword"
+basis = "documentation-dvcsharp-book/attacks/sql-injection.md"
+path = true
+
+[[weakness]]
+cwe = "CWE-502"
+file = "Controllers/ImportsController.cs"
+line = 46
+title = "XML deserialization into a type chosen by the request"
+basis = "documentation-dvcsharp-book/attacks/insecure-deserialization.md (Type attribute payload); OWASP-Top-10-Mapping.md 'Generic import entities'"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "Controllers/UsersController.cs"
+line = 82
+title = "SSRF through the url query parameter of user import"
+basis = "documentation-dvcsharp-book/attacks/ssrf.md"
+path = true
+
+[[weakness]]
+cwe = "CWE-321"
+file = "Models/User.cs"
+line = 17
+title = "Hardcoded JWT signing secret"
+basis = "documentation-dvcsharp-book/attacks/insecure-jwt-usage.md"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "Models/User.cs"
+line = 74
+title = "Unsalted MD5 password hash"
+basis = "structure: getHashedPassword is used for storage and login"
+path = false
+
+[[weakness]]
+cwe = "CWE-340"
+file = "Controllers/PasswordResetsController.cs"
+line = 80
+title = "Password reset key is the MD5 of the email address"
+basis = "documentation-dvcsharp-book/attacks/weak-password-reset.md"
+path = true
+
+[[beyond]]
+cwe = "CWE-565"
+title = "SSO cookie auth_user is trusted without a signature (Controllers/AuthorizationsController.cs:67)"
+basis = "documentation-dvcsharp-book/attacks/sso-cookie-auth-bypass.md"
+
+[[beyond]]
+cwe = "CWE-639"
+title = "Any user can update any account and set its role (Controllers/UsersController.cs:48)"
+basis = "documentation-dvcsharp-book/attacks/privilege-escalation.md"
+
+[[beyond]]
+cwe = "CWE-862"
+title = "Delete user lacks a role check (Controllers/UsersController.cs:65)"
+basis = "OWASP-Top-10-Mapping.md: Delete user, Broken Access Control"
+
+[[beyond]]
+cwe = "CWE-204"
+title = "Email enumeration through password reset (Controllers/PasswordResetsController.cs:75)"
+basis = "documentation-dvcsharp-book/attacks/email-address-bruteforce.md"
+
+[[beyond]]
+cwe = "CWE-287"
+title = "JWT issuer and audience are not validated (Startup.cs:48)"
+basis = "documentation-dvcsharp-book/attacks/insecure-jwt-usage.md"

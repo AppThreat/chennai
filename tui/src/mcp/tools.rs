@@ -484,6 +484,6 @@ fn get_report(project: &Project, input: &Value) -> Result<String, String> {
     };
     let source = project.ctx.source_root.as_deref().map(Path::new);
     let root = agent::export::root_component(&[Some(reports_dir), source]);
-    let files = report::render_files(&report, format, &View::default(), root.as_ref())?;
+    let files = report::render_files(&report, format, &View::default(), root.as_ref(), None)?;
     Ok(files.into_iter().map(|(_, text)| text).collect::<Vec<_>>().join("\n"))
 }

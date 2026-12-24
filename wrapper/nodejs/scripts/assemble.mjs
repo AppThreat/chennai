@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { mismatch, programTarget } from "./target.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -153,6 +154,11 @@ for (const pkg of selectedPkgs) {
   fs.writeFileSync(path.join(pkgDir, "README.md"), readmeContent, "utf8");
 
   if (srcTuiArg) {
+    const wrong = mismatch(pkg, programTarget(srcTuiArg));
+    if (wrong) {
+      console.error(`Error: ${srcTuiArg} cannot go into ${pkg.name}: ${wrong}`);
+      process.exit(1);
+    }
     const binDir = path.join(pkgDir, "bin");
     if (!fs.existsSync(binDir)) {
       fs.mkdirSync(binDir, { recursive: true });

@@ -34,7 +34,7 @@ pub struct Engine {
 
 impl Engine {
     /// Resolve the engine command from an explicit override, the `CHENNAI_ENGINE` env var, or a
-    /// set of conventional staged locations relative to the current directory.
+    /// build of the engine beside this program.
     pub fn resolve_command(explicit: Option<&str>) -> Option<PathBuf> {
         if let Some(p) = explicit {
             let pb = PathBuf::from(p);
@@ -50,13 +50,13 @@ impl Engine {
         {
             return Some(sibling);
         }
-        let candidates = [
-            "engine/target/universal/stage/bin/chennai-engine",
-            "../engine/target/universal/stage/bin/chennai-engine",
-        ];
-        candidates
-            .iter()
-            .find_map(|c| programs::startable(Path::new(c)))
+        // A build in the repository. Not from the current directory, which is often the project that is
+        // analyzed and must not bring an engine of its own.
+        let exe = std::env::current_exe().ok()?;
+        exe.ancestors()
+            .skip(1)
+            .take(5)
+            .find_map(|dir| programs::startable(&dir.join("engine/target/universal/stage/bin/chennai-engine")))
     }
 
     /// Spawn the engine in `--serve` mode.

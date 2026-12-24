@@ -14,7 +14,7 @@ pub fn find_kosi() -> Result<PathBuf, String> {
 }
 
 /// The command that starts kosi. A jar needs a Java runtime.
-fn command(kosi: &Path) -> Command {
+pub fn command(kosi: &Path) -> Command {
     if kosi.extension().is_none_or(|e| e != "jar") {
         return Command::new(kosi);
     }

@@ -6,8 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/check_chennai.py"],
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/check_chennai.mjs"],
             "timeout": 10
           }
         ]

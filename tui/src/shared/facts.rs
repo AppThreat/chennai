@@ -1,6 +1,8 @@
 //! What an analyzer objects to at one place, without a path that leads there.
 
+use regex::Regex;
 use serde_json::Value;
+use std::sync::LazyLock;
 
 /// One record of an analyzer's report.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -89,6 +91,150 @@ pub fn of_blint(report: &Value) -> Vec<Fact> {
         .collect()
 }
 
+/// The settings of TLS that atom writes beside its slices.
+pub fn of_tls_records(report: &Value) -> Vec<Fact> {
+    let records = report["records"].as_array().into_iter().flatten();
+    let known = |r: &&Value| text(&r["type"]) == "tls-setting";
+    records.filter(known).flat_map(of_tls_record).collect()
+}
+
+fn of_tls_record(record: &Value) -> Vec<Fact> {
+    let setting = text(&record["setting"]);
+    // Only what the code fixes. The value of a parameter is not known.
+    let is_fixed = |v: &&Value| matches!(text(&v["kind"]).as_str(), "literal" | "constant");
+    let values: Vec<String> =
+        record["values"].as_array().into_iter().flatten().filter(is_fixed).map(|v| text(&v["value"])).collect();
+    let weak = match setting.as_str() {
+        "protocol" | "protocols" | "min-version" | "max-version" => {
+            values.iter().find(|v| is_old_tls(v)).map(|v| ("old-tls-version", format!("TLS is set to a version that is no longer safe ({v})")))
+        }
+        "cipher-suites" | "cipher-suites-tls13" => {
+            values.iter().find_map(|v| weak_suite(v)).map(|v| ("weak-tls-cipher", format!("TLS is allowed to use a broken cipher ({v})")))
+        }
+        _ => None,
+    };
+    weak.map(|(rule, title)| tls_fact(rule, title, text(&record["file"]), line(&record["line"]))).into_iter().collect()
+}
+
+pub fn tls_fact(rule: &str, title: String, file: String, line: Option<u32>) -> Fact {
+    Fact {
+        rule: rule.into(),
+        cwe: Some("CWE-327".into()),
+        severity: "medium".into(),
+        unsure: false,
+        title,
+        file,
+        line,
+        advice: Some("Allow only TLS 1.2 and 1.3, with the cipher suites that the library has as its default.".into()),
+        reference: format!("rule {rule}"),
+    }
+}
+
+/// Whether a value names SSL or a version of TLS before 1.2. Names that stand for all versions, such as
+/// `SSLv23_method` or `PROTOCOL_TLS`, do not count.
+pub fn is_old_tls(value: &str) -> bool {
+    static OLD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(^|[^a-z0-9]|_)(ssl_?v?[23](_version|_method|_client|_server)?|tls_?v?1([._]?[01])?(_version|_(client_|server_)?method|_client|_server)?)$").unwrap()
+    });
+    // For curl this is "1.0 or later".
+    OLD.is_match(value.trim()) && !value.contains("CURL_SSLVERSION_TLSv1") || value.contains("CURL_SSLVERSION_TLSv1_0") || value.contains("CURL_SSLVERSION_TLSv1_1")
+}
+
+/// The first broken cipher suite in a list for OpenSSL or a name of the standard.
+pub fn weak_suite(value: &str) -> Option<String> {
+    static WEAK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(^|[-_+])(RC4|ARCFOUR|DES|3DES|DES40|RC2|NULL|eNULL|aNULL|EXPORT|EXPORT40|EXP|anon|ADH|AECDH|MD5)([-_+]|$)").unwrap()
+    });
+    let names = value.split([':', ',', ' ', ';']).map(str::trim);
+    names.filter(|n| !n.starts_with(['!', '-'])).find(|n| WEAK.is_match(n)).map(String::from)
+}
+
+/// Keys that are too short and broken cipher suites in the inventory of golem.
+pub fn of_golem_crypto(crypto: &Value) -> Vec<Fact> {
+    let place = |record: &Value| {
+        let start = &record["range"]["start"];
+        (text(&start["filename"]), line(&start["line"]))
+    };
+    let list = |key: &str| crypto[key].as_array().into_iter().flatten().filter(|r| text(&r["usageScope"]) != "test");
+    let short = |r: &&Value| {
+        let size: Option<u32> = r["properties"]["keySize"].as_str().and_then(|s| s.parse().ok());
+        text(&r["operationType"]) == "key-generation" && size.is_some_and(|s| s < MIN_RSA_BITS)
+    };
+    let keys = list("operations").filter(short).map(|r| {
+        let (file, line) = place(r);
+        short_key(&text(&r["algorithm"]), file, line)
+    });
+    let suites = list("protocols").filter_map(|r| {
+        let suite = weak_suite(r["properties"]["cipherSuites"].as_str()?)?;
+        let (file, line) = place(r);
+        Some(tls_fact("weak-tls-cipher", format!("TLS is allowed to use a broken cipher ({suite})"), file, line))
+    });
+    keys.chain(suites).collect()
+}
+
+/// Shorter keys of RSA, DSA and Diffie-Hellman can be broken.
+pub const MIN_RSA_BITS: u32 = 2048;
+
+pub fn short_key(name: &str, file: String, line: Option<u32>) -> Fact {
+    Fact {
+        rule: "short-key".into(),
+        cwe: Some("CWE-326".into()),
+        severity: "medium".into(),
+        unsure: false,
+        title: format!("A key is made that is too short ({name})"),
+        file,
+        line,
+        advice: Some("Use at least 3072 bits for a new key of RSA, or a key on the curve P-256 or X25519.".into()),
+        reference: "rule short-key".into(),
+    }
+}
+
+/// The findings in the shape that golem, rusi and kosi share for code that opts out of memory safety.
+pub fn of_memory_contract(findings: &Value) -> Vec<Fact> {
+    let findings = findings.as_array().into_iter().flatten();
+    findings
+        .map(|f| Fact {
+            rule: text(&f["ruleId"]),
+            cwe: f["cwe"].as_u64().map(|n| format!("CWE-{n}")),
+            severity: text(&f["severity"]),
+            unsure: text(&f["confidence"]) == "low",
+            title: text(&f["message"]),
+            file: text(&f["file"]),
+            line: line(&f["line"]),
+            advice: Some("Check the bounds and the lifetime of the memory before the unchecked access, or use the safe API.".into()),
+            reference: text(&f["fingerprint"]),
+        })
+        .collect()
+}
+
+/// The memory findings of a golem report. It names a file from the directory of its module, and here the
+/// name starts at the directory that was analyzed.
+pub fn of_golem_memory(report: &Value) -> Vec<Fact> {
+    let items = |key: &str| report[key].as_array().into_iter().flatten();
+    let root = std::path::Path::new(report["options"]["directory"].as_str().unwrap_or(""));
+    let mut found = of_memory_contract(&report["memorySafetyFindings"]);
+    for (fact, finding) in found.iter_mut().zip(items("memorySafetyFindings")) {
+        let function = finding["function"].as_str().unwrap_or("");
+        let inside = |module: &Value| {
+            let name = module["path"].as_str().unwrap_or("");
+            let rest = function.trim_start_matches(['(', '*']).strip_prefix(name);
+            rest.is_some_and(|r| r.starts_with(['.', '/']))
+        };
+        let place = |module: &Value| {
+            let file = std::path::Path::new(module["dir"].as_str()?).join(&fact.file);
+            let known = items("files").any(|f| f["path"].as_str().is_some_and(|p| file == std::path::Path::new(p)));
+            let own = file.strip_prefix(root).ok()?;
+            known.then(|| own.to_string_lossy().replace('\\', "/"))
+        };
+        let modules = || items("modules");
+        let named = modules().filter(|m| inside(m)).find_map(place).or_else(|| modules().find_map(place));
+        if let Some(file) = named {
+            fact.file = file;
+        }
+    }
+    found
+}
+
 /// The findings of `atom memory-safety`.
 pub fn of_memory_safety(report: &Value) -> Vec<Fact> {
     let findings = report.as_array().into_iter().flatten();
@@ -133,6 +279,70 @@ mod tests {
         let fact = &of_dosai_crypto(&crypto)[0];
         assert_eq!((fact.file.as_str(), fact.line), ("src/A.cs", Some(4)));
         assert!(of_dosai_methods(&json!({})).is_empty() && of_dosai_crypto(&json!(null)).is_empty());
+    }
+
+    #[test]
+    fn old_versions_and_broken_ciphers_of_tls_are_told_apart() {
+        for old in ["SSLv3", "TLSv1", "TLSv1.1", "ssl.PROTOCOL_TLSv1", "ssl.TLSVersion.TLSv1_1", "TLS1_VERSION",
+            "SSL3_VERSION", "TLSv1_1_client_method", "CURL_SSLVERSION_TLSv1_0", "STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT",
+            "OpenSSL::SSL::TLS1_1_VERSION", ":TLSv1"]
+        {
+            assert!(is_old_tls(old), "{old}");
+        }
+        for new in ["TLS", "TLSv1.2", "TLSv1.3", "ssl.PROTOCOL_TLS_CLIENT", "SSLv23_method", "ssl.PROTOCOL_SSLv23",
+            "TLS1_2_VERSION", "CURL_SSLVERSION_TLSv1", "CURL_SSLVERSION_TLSv1_2", "TLS_method", "ssl.TLSVersion.TLSv1_2"]
+        {
+            assert!(!is_old_tls(new), "{new}");
+        }
+        assert_eq!(weak_suite("HIGH:!aNULL:!MD5:!RC4"), None);
+        assert_eq!(weak_suite("TLS_AES_128_GCM_SHA256"), None);
+        assert_eq!(weak_suite("ECDHE-RSA-AES128-SHA:DES-CBC3-SHA").as_deref(), Some("DES-CBC3-SHA"));
+        assert_eq!(weak_suite("TLS_RSA_WITH_RC4_128_SHA").as_deref(), Some("TLS_RSA_WITH_RC4_128_SHA"));
+        let record = |setting: &str, value: &str, kind: &str| {
+            let r = json!({"type": "tls-setting", "file": "a.py", "line": 3, "setting": setting,
+                "values": [{"value": value, "kind": kind}]});
+            of_tls_records(&json!({"version": 1, "records": [r, {"type": "other"}]})).len()
+        };
+        assert_eq!(record("min-version", "TLS1_VERSION", "constant"), 1);
+        assert_eq!(record("min-version", "TLS1_VERSION", "unknown"), 0);
+        assert_eq!(record("options", "SSL_OP_NO_TLSv1", "constant"), 0);
+        assert_eq!(record("cipher-suites", "RC4-SHA", "literal"), 1);
+    }
+
+    #[test]
+    fn golem_gives_the_sizes_of_keys() {
+        let key = |size: &str, scope: &str| json!({"operationType": "key-generation", "algorithm": "RSA",
+            "usageScope": scope, "properties": {"keySize": size}, "range": {"start": {"filename": "/a.go", "line": 4}}});
+        let report = json!({"operations": [key("1024", "runtime"), key("1024", "test"), key("3072", "runtime")],
+            "protocols": [{"properties": {"cipherSuites": "TLS_RSA_WITH_RC4_128_SHA"},
+                "range": {"start": {"filename": "/a.go", "line": 9}}}, {"properties": {}}]});
+        let found: Vec<_> = of_golem_crypto(&report).into_iter().map(|f| (f.rule, f.line)).collect();
+        assert_eq!(found, [("short-key".to_string(), Some(4)), ("weak-tls-cipher".to_string(), Some(9))]);
+        assert!(of_golem_crypto(&json!(null)).is_empty());
+    }
+
+    #[test]
+    fn three_analyzers_share_one_shape_for_memory() {
+        let found = of_memory_contract(&json!([{"ruleId": "RUSI-MS-SEND-001", "cwe": 362, "severity": "high",
+            "confidence": "low", "message": "m", "file": "src/a.rs", "line": 11, "fingerprint": "ab"}]));
+        assert_eq!((found[0].cwe.as_deref(), found[0].line, found[0].unsure), (Some("CWE-362"), Some(11), true));
+        assert!(of_memory_contract(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn a_go_file_is_named_from_the_analyzed_directory() {
+        let module = |path: &str, dir: &str| json!({"path": path, "dir": dir});
+        let report = json!({
+            "options": {"directory": "/w"},
+            "modules": [module("example.com/a", "/w/a"), module("example.com/b", "/w/b")],
+            "files": [{"path": "/w/a/m.go"}, {"path": "/w/b/m.go"}],
+            "memorySafetyFindings": [
+                {"file": "m.go", "line": 3, "function": "example.com/b.peek"},
+                {"file": "gone.go", "line": 3, "function": "example.com/b.peek"},
+            ],
+        });
+        let files: Vec<String> = of_golem_memory(&report).into_iter().map(|f| f.file).collect();
+        assert_eq!(files, ["b/m.go", "gone.go"]);
     }
 
     #[test]

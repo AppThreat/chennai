@@ -137,6 +137,18 @@ chennai setup
 
 This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.10 @appthreat/atom-parsetools`.
 
+### `doctor`
+
+Says which languages a project has, whether a scan can look at them here, and what to install when it cannot:
+an analyzer, a program that it starts such as `go`, `cargo`, `node` or `php`, or a build file.
+
+```bash
+chennai doctor ./app
+```
+
+Nothing of the project runs. The exit status is 1 when a language cannot be analyzed, and `--json` prints the
+result for a script.
+
 ### `analyze`
 
 Makes the analysis of a project without a model: the atom or the report of its analyzer, the SBOM, what the BOM rules say about it and, with an atom, where the project uses its packages. An analysis that exists is kept.
@@ -166,11 +178,17 @@ statement, or comes from the person who runs the program. The report names those
 was not assessed, so that you can look at them.
 
 A second set of rules needs no path: a password hashed with a fast algorithm, an outdated cipher, a certificate
-check that is switched off, a token that is not verified, a secret from a predictable generator, and a debug
-server. The records of the analyzers are used too: the cryptography findings of dosai, golem, rusi and kosi, the
-memory errors that atom finds in C, and what blint says about a binary. A digest of a file or a random delay
+check that is switched off, an old version of TLS, a key that is too short, a token that is not verified, a secret
+in the code or from a predictable generator, and a debug server. The records of the analyzers are used too: the
+cryptography findings of dosai, golem, rusi and kosi, the memory errors that atom finds in C, unsafe code in Rust,
+Go and Kotlin, and what blint says about a binary. With an atom, such a finding also names the nearest entry point
+that calls the code. A digest of a file or a random delay
 protects nothing, so such places are named under what was not assessed. A missing permission check needs
 [`chennai audit`](#deterministic-audits-chennai-audit) or a person.
+
+For Rust only the syntax of unsafe code is read, because more needs a build. `--allow-build` lets rusi use the
+compiler, which finds more. That needs a nightly toolchain and runs the build scripts and macros of the project
+and of its dependencies, so use it only for code that you would build yourself.
 
 #### Rules of your own
 
@@ -231,8 +249,8 @@ chennai scan . --since origin/main --fail-on high --export sarif
 The threat model of the project can leave findings out. When you scan a change of somebody else, name the one that
 counts with `--threat-model FILE`; an empty file stands for none.
 
-A scan covers the main language of the project. The report names source files in other languages and files that
-the analyzer could not read, and says that it is incomplete when code of the main language is missing.
+A scan covers every language and every package of a repository that chennai has an analyzer for, and writes one
+report. The report names source files that no analysis has, and says that it is incomplete when code is missing.
 
 The exit status is 0 when the scan ran, 1 when `--fail-on` applies and 2 when nothing could be assessed. The
 report files are the same as those of an audit, so [exports](#reports-and-exports) work the same way, and
@@ -663,6 +681,10 @@ Each has a coverage section that says which stages ran and what was not assessed
 findings covers only that. Known secret formats are replaced with `***redacted***`, but check a report
 before you share it.
 
+`--export html` adds `report.html`, one page to read in a browser or to pass on. It starts with what to do first,
+shows each finding with its path beside the code, and ends with what was not assessed. The page loads nothing and
+has no script. It contains lines of your code, and a line with what looks like a secret is left out.
+
 `--export sarif,vdr,advisory` adds a SARIF 2.1.0 file for code scanning, a CycloneDX 1.6 vulnerability
 disclosure report, and a draft advisory for each confirmed finding. Chennai sends none of them
 anywhere. `--min-severity medium` leaves lower severities out of the Markdown reports and exports.
@@ -671,8 +693,9 @@ anywhere. `--min-severity medium` leaves lower severities out of the Markdown re
 chennai report .chen/chennai-reports/report.json --format sarif -o report.sarif
 ```
 
-`chennai report` renders a saved `report.json` again without a model, as `short`, `detailed`, `sarif`,
-`vdr` or `advisory`.
+`chennai report` renders a saved `report.json` again without a model, as `short`, `detailed`, `html`, `sarif`,
+`vdr` or `advisory`. For `html` it takes the code from the project that the report is in, or from `--source DIR`.
+Code that has changed since the scan is not shown, and the code in the report takes its place.
 
 ```bash
 chennai diff old/report.json new/report.json --fail-on new
@@ -761,7 +784,7 @@ to decide which findings to act on.
 | `--since REVISION`     | --                    | Audit only what changed since the merge base with this revision       |
 | `--include-low-value`  | false                 | Include findings that are not asserted in report.md                 |
 | `--evidence PATH`      | --                    | Saved BOMs or a dep-scan scan directory for `audit` (repeatable)     |
-| `--export LIST`        | --                    | Also write `sarif`, `vdr` or `advisory` files                       |
+| `--export LIST`        | --                    | Also write `html`, `sarif`, `vdr` or `advisory` files               |
 | `--min-severity STR`   | --                    | Leave lower severities out of the Markdown reports and exports      |
 
 The default model, Claude Opus 5.6, needs 30-day data retention. An organization with zero data

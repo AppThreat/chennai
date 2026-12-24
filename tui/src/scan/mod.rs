@@ -6,13 +6,17 @@
 //! written down with the place, so that nothing disappears without a word. A finding of the scan
 //! says that a path exists. Nobody has reviewed it.
 
+pub mod doctor;
 mod facts;
 mod files;
 pub mod own;
+mod parts;
 pub mod rules;
 pub mod run;
 pub mod source;
 pub mod surface;
+mod text;
+pub use text::secrets;
 #[cfg(test)]
 mod tests;
 
@@ -171,6 +175,13 @@ fn atom_paths(engine: &mut Engine, set: &RuleSet) -> Result<AtomPaths, String> {
     let library = !SOURCE_TAGS.split('|').any(|t| present.contains(t));
     let (mut found, mut gaps, mut notes) = (Vec::new(), Vec::new(), Vec::new());
     let (mut skipped, mut others) = (Vec::new(), BTreeMap::new());
+    // Calls that are asked about without their tag.
+    let by_name: BTreeSet<&str> = tags
+        .iter()
+        .filter(|t| t.0 == own::ANY_TAG)
+        .flat_map(|t| &t.1)
+        .map(|n| n.rsplit('.').next().unwrap_or(n))
+        .collect();
     for (tag, names) in &tags {
         let tag = *tag;
         let named = tag == own::ANY_TAG;
@@ -196,6 +207,9 @@ fn atom_paths(engine: &mut Engine, set: &RuleSet) -> Result<AtomPaths, String> {
             });
             let reply: Value = engine.request("flows", args).map_err(|e| e.to_string())?;
             for (name, count) in reply["otherCalls"].as_object().into_iter().flatten() {
+                if by_name.contains(&name.as_str()) {
+                    continue;
+                }
                 others.insert(format!("{tag} {name}"), count.as_u64().unwrap_or(0) as usize);
             }
             if reply["capped"] == true {
@@ -264,6 +278,17 @@ fn candidate(flow: &Value, tag: &str, library: bool) -> Candidate {
         // Any `exec` of Java is that of its runtime.
         name if name == "exec" && last["file"].as_str().is_some_and(|f| f.ends_with(".java")) => {
             "Runtime.exec".to_string()
+        }
+        // The rules know calls without a tag by their class or receiver too.
+        name if tag == own::ANY_TAG && name.starts_with("<operator>") => {
+            last["code"].as_str().and_then(|c| c.split_once(':')).map_or(name, |(text, _)| format!("{text}:"))
+        }
+        name if tag == own::ANY_TAG => {
+            let class = flow["sinkName"].as_str().unwrap_or("").split(':').next().unwrap_or("");
+            let code = last["code"].as_str().unwrap_or("").split('(').next().unwrap_or("");
+            let mut names: Vec<&str> = [code, class].into_iter().filter(|n| n.ends_with(&name)).collect();
+            names.dedup();
+            if names.is_empty() { name } else { names.join(" ") }
         }
         name => name,
     });
@@ -399,7 +424,7 @@ fn judge(
     let mut chosen = None;
     let mut other_argument = None;
     for rule in set.rules.iter().copied() {
-        for sink in rule.sinks.iter().filter(|s| s.is(analyzer, &ends.sink, &ends.call)) {
+        for sink in rule.sinks.iter().filter(|s| s.is(analyzer, &ends.sink, &ends.call) && s.is_in(&last.file)) {
             covered = true;
             if !sink.takes(ends.argument.as_ref()) {
                 other_argument.get_or_insert(rule);
@@ -409,7 +434,8 @@ fn judge(
         }
     }
     if !covered {
-        return Answer::NoRule(format!("{} {}", ends.sink, ends.call));
+        let call = ends.call.split(' ').next().unwrap_or(&ends.call);
+        return Answer::NoRule(format!("{} {call}", ends.sink));
     }
     if *input == Input::Other {
         return Answer::NoRule(format!("{} {} from {}", ends.sink, ends.call, ends.source));
@@ -452,6 +478,9 @@ fn judge(
     }
     if let Some((check, at)) = text.check(&set.validators(rule.id), &ends.call) {
         return no(&format!("`{check}` is used on the value first ({at}), and a rule file declares it as a validator"));
+    }
+    if let Some((setting, at)) = text.setting(rule.settings) {
+        return no(&format!("`{setting}` is set before the call ({at}) and a rule cannot tell if that is enough"));
     }
     if let Some((check, at)) = text.check(rule.checks, &ends.call) {
         return Answer::LeftOut(rule, format!("`{check}` is used on the value first ({at}) and a rule cannot tell if that is enough"));

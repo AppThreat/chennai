@@ -40,4 +40,4 @@ chennai report /path/to/report.json --format detailed
 chennai diff old/report.json new/report.json --fail-on new
 ```
 
-When a tool is missing, `chennai setup` installs cdxgen and atom through npm. Ask before you run it.
+`chennai doctor /path/to/project` says which analyzer, runtime or build file is missing for the languages of the project. When a tool is missing, `chennai setup` installs cdxgen and atom through npm. Ask before you run it.

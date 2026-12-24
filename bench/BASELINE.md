@@ -9,6 +9,35 @@ from different cases or models cannot be compared. To add one, run `chennai-benc
 | 2026-12-23 | `021638c` | GLM-5.3-Flash, effort low | audit | 3 pairs, 1 repetition | 30.0% | 100.0% (3 of 3) |
 | 2026-12-23 | the commit that adds `chennai scan` | none | scan | all 21, 1 repetition | 100.0% | 90.0% (9 of 10) |
 
+## 2026-12-24: twelve real projects without a model
+
+`chennai-bench real` with the labels in `real/`, atom 4.0.12, chen 4.0.15 and the current golem, kosi, rusi
+and dosai. "Found before" is the same measurement without the rules for calls that atom has no tag for,
+for document databases, for XML parsers of Java, for keys in the code, and for TLS and unsafe code.
+
+| Project | Labels | Found before | Found | Named | Not mentioned | Repaired code reported | Without a label |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| crAPI | 37 | 14 | 21 | 2 | 14 | 0 | 13 |
+| Damn_Vulnerable_C_Program | 156 | 97 | 97 | 0 | 59 | 1 | 93 |
+| dvcsharp-api | 6 | 1 | 2 | 0 | 4 | 0 | 4 |
+| DVWA | 103 | 25 | 47 | 6 | 50 | 2 | 24 |
+| govwa | 9 | 1 | 1 | 1 | 7 | 0 | 0 |
+| InsecureShop | 10 | 1 | 2 | 0 | 8 | 0 | 0 |
+| java-sec-code | 66 | 13 | 39 | 1 | 26 | 5 | 9 |
+| juice-shop | 30 | 7 | 15 | 3 | 12 | 0 | 27 |
+| NodeGoat | 33 | 4 | 10 | 0 | 23 | 0 | 4 |
+| pygoat | 49 | 11 | 37 | 3 | 9 | 0 | 33 |
+| VAmPI | 2 | 0 | 1 | 0 | 1 | 0 | 1 |
+| WebGoat | 58 | 13 | 26 | 9 | 23 | 1 | 21 |
+| All | 559 | 187 | 298 | 25 | 236 | 9 | 229 |
+
+These rules were written after looking at what the first measurement missed, so the second number says how
+well the known gaps were closed and not how many weaknesses chennai finds in another project. The labels
+that are left are mostly templates of pages, which no analyzer reads, input that passes through a session or
+a database, and the Android and C# calls that kosi and dosai do not list. The repaired code that is
+reported is guarded in another function: a socket hook, a map of fixed targets, and a check of four
+octets.
+
 ## 2026-12-23: the rules without a model
 
 All 21 cases ran in about 30 seconds. The results were the same with two sets of analyzers: atom 4.0.5 with the

@@ -2,7 +2,7 @@ package io.appthreat.chennai.engine.handlers
 
 import io.circe.Json
 import io.shiftleft.codepropertygraph.Cpg
-import io.shiftleft.codepropertygraph.generated.nodes.StoredNode
+import io.shiftleft.codepropertygraph.generated.nodes.{Method, StoredNode}
 import io.shiftleft.semanticcpg.Overlays
 import io.shiftleft.semanticcpg.language.*
 
@@ -109,6 +109,14 @@ object QueryHandler:
               )
           }
 
+      // The entry point from which each place is called. `pattern` has one `file:line` on a line.
+      case "entries" =>
+          page("Entry points", List("Place", "Entry point", "Calls between"))(
+            entriesOf(cpg, pattern.getOrElse("").split('\n').toList.filter(_.nonEmpty)).iterator
+          ) { case (place, entry, distance) =>
+              List(cell(place, Kind.Path), cell(entry, Kind.Name), cell(distance.toString, Kind.Num))
+          }
+
       case "namespaces" =>
           page("Namespaces", List("Namespace"))(cpg.namespace.iterator)(n =>
               List(cell(n.name, Kind.Name))
@@ -189,4 +197,59 @@ object QueryHandler:
           throw new IllegalArgumentException(s"unknown query kind: $other")
     end match
   end query
+
+  /** How many methods to look at for one place. */
+  private val MaxCallers = 2000
+
+  /** Code outside of functions runs when the file is loaded. */
+  private val TopLevel = Set("<module>", "<global>", ":program", "main")
+
+  private def isEntry(method: Method): Boolean =
+      TopLevel.contains(method.name) ||
+          (method.start.tag.name ++ method.parameter.tag.name).exists(t =>
+              t == "framework-input" || t == "framework-route"
+          )
+
+  /** The nearest entry point that calls the code at a place, with the number of calls between them.
+    * Places that no entry point is known for are left out.
+    */
+  private[engine] def entriesOf(cpg: Cpg, places: List[String]): List[(String, String, Int)] =
+    val wanted = places.flatMap { place =>
+      val at = place.lastIndexOf(':')
+      place.drop(at + 1).toIntOption.filter(_ => at > 0).map(line => (place, place.take(at), line))
+    }
+    val byFile = cpg.method.internal.l.groupBy(_.filename)
+    // The name of a file can lack its directory, which only tells when one file has that name.
+    def inFile(file: String): List[Method] =
+        byFile.getOrElse(
+          file,
+          byFile.keys.filter(_.endsWith("/" + file)).toList match
+            case List(only) => byFile(only)
+            case _          => Nil
+        )
+    val files = wanted.map(_._2).distinct.map(file => file -> inFile(file)).toMap
+    wanted.flatMap { (place, file, line) =>
+      // The innermost function has the latest start.
+      val start = files(file)
+          .filter(m => m.lineNumber.exists(_ <= line) && m.lineNumberEnd.exists(_ >= line))
+          .sortBy(-_.lineNumber.fold(0)(_.intValue))
+      @annotation.tailrec
+      def nearest(level: List[Method], seen: Set[Method], distance: Int): Option[(Method, Int)] =
+          level.sortBy(_.fullName).find(isEntry) match
+            case Some(entry)                                      => Some(entry -> distance)
+            case None if level.isEmpty || seen.size >= MaxCallers => None
+            case None =>
+                val callers = level.flatMap(m => m.start.caller(using NoResolve).l ++ definedIn(m)).distinct
+                nearest(callers.filterNot(seen), seen ++ callers, distance + 1)
+      val own = start.headOption.toList
+      nearest(own, own.toSet, 0).map((entry, distance) => (place, entry.fullName, distance))
+    }
+  end entriesOf
+
+  /** The function that registers a callback without a name. */
+  private def definedIn(method: Method): List[Method] =
+      if !method.name.contains("lambda") && !method.name.contains("anonymous") then Nil
+      else
+        Iterator.iterate(Try(method.astParent).toOption)(_.flatMap(n => Try(n.astParent).toOption))
+            .take(64).takeWhile(_.isDefined).flatten.collectFirst { case m: Method => m }.toList
 end QueryHandler

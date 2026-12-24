@@ -222,6 +222,10 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
             command.env("PHP_PARSER_BIN", parser);
         }
     }
+    if language == "scala" {
+        // atom would start sbt, which runs code of the project.
+        command.arg("--no-build-tools");
+    }
     let status = command
         .arg("--with-data-deps")
         .arg("--language")

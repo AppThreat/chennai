@@ -1,0 +1,504 @@
+# What pygoat documents about its own weaknesses. See README.md for how labels are made.
+repository = "https://github.com/adeyosemanputra/pygoat"
+commit = "2aa4cc14f251e4a780e94e200aed6b36a5b15c21"
+
+[[weakness]]
+cwe = "CWE-89"
+file = "dockerized_labs/sql_injection_lab/app.py"
+line = 57
+title = "SQL injection in login form"
+basis = "comment sql_injection_lab/app.py:49; introduction/templates/Lab/SQL/sql.html"
+path = true
+
+[[weakness]]
+cwe = "CWE-78"
+file = "dockerized_labs/command_injection_lab/app.py"
+line = 29
+title = "OS command injection through domain"
+basis = "comment at app.py:28; introduction/templates/Lab/CMD/cmd.html"
+path = true
+
+[[weakness]]
+cwe = "CWE-95"
+file = "dockerized_labs/command_injection_lab/app.py"
+line = 49
+title = "eval of form input"
+basis = "comment at app.py:47; Solutions/solution.md Command Injection Lab 2"
+path = true
+
+[[weakness]]
+cwe = "CWE-22"
+file = "dockerized_labs/ssrf_lab/app.py"
+line = 22
+title = "Path traversal when reading a blog file"
+basis = "comment at app.py:20; introduction/templates/Lab/ssrf/ssrf.html"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "dockerized_labs/ssrf_lab/app.py"
+line = 37
+title = "SSRF: request to a user-supplied URL"
+basis = "app.py:31 'Lab 2: URL SSRF'"
+path = true
+
+[[weakness]]
+cwe = "CWE-611"
+file = "dockerized_labs/xxe_lab/app.py"
+line = 61
+title = "XML parsed with external general entities enabled"
+basis = "comment at app.py:56"
+path = true
+
+[[weakness]]
+cwe = "CWE-502"
+file = "dockerized_labs/insec_des_lab/main.py"
+line = 40
+title = "pickle.loads of form data"
+basis = "comment at main.py:39"
+path = true
+
+[[weakness]]
+cwe = "CWE-502"
+file = "dockerized_labs/software_integrity_lab/app.py"
+line = 44
+title = "pickle.loads of a cookie"
+basis = "comment at app.py:46"
+path = true
+
+[[weakness]]
+cwe = "CWE-502"
+file = "dockerized_labs/a9_uckv_lab/app.py"
+line = 62
+title = "yaml.load with the full Loader on an uploaded file"
+basis = "comment at app.py:61; Solutions/solution.md A9"
+path = true
+
+[[weakness]]
+cwe = "CWE-95"
+file = "dockerized_labs/a9_uckv_lab/app.py"
+line = 94
+title = "ImageMath.eval of a user expression"
+basis = "comment at app.py:93"
+path = true
+
+[[weakness]]
+cwe = "CWE-1336"
+file = "dockerized_labs/template_injection_lab/app.py"
+line = 111
+title = "User content written into a Jinja template file and rendered (the 'patched' comment at line 98 does not hold)"
+basis = "template_injection_lab/README.md Vulnerability Description"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "dockerized_labs/xss_lab/templates/lab1.html"
+line = 30
+title = "Reflected XSS through |safe"
+basis = "template comment line 29; introduction/templates/Lab/XSS/xss.html"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "dockerized_labs/xss_lab/templates/lab1.html"
+line = 55
+title = "Second unescaped reflection of query inside the code sample"
+basis = "structure: |safe is evaluated inside <pre>"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "dockerized_labs/xss_lab/templates/lab2.html"
+line = 24
+title = "XSS past a script-tag filter through |safe"
+basis = "template comment line 23; xss_lab/README.md"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "dockerized_labs/xss_lab/templates/lab3.html"
+line = 28
+title = "Input placed inside a script element"
+basis = "template comment line 25; xss_lab/README.md"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "dockerized_labs/software_integrity_lab/templates/lab2.html"
+line = 43
+title = "Username placed inside a script string"
+basis = "comment at line 42 'Intentionally vulnerable to XSS'"
+path = true
+
+[[weakness]]
+cwe = "CWE-916"
+file = "dockerized_labs/crypto_failure_lab/app.py"
+line = 38
+title = "Unsalted MD5 password hash"
+basis = "app.py:9 and crypto_failure_lab/README.md"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "dockerized_labs/crypto_failure_lab/app.py"
+line = 25
+title = "Unsalted SHA-1 password hash"
+basis = "app.py:16 and crypto_failure_lab/README.md"
+path = false
+
+[[weakness]]
+cwe = "CWE-916"
+file = "dockerized_labs/auth_failure_lab/app.py"
+line = 213
+title = "Unsalted SHA-256 password hash"
+basis = "structure: app.py:46 'SHA256 hashed passwords'"
+path = false
+
+[[weakness]]
+cwe = "CWE-330"
+file = "dockerized_labs/auth_failure_lab/app.py"
+line = 99
+title = "Three digit OTP from random"
+basis = "comment at app.py:98"
+path = false
+
+[[weakness]]
+cwe = "CWE-340"
+file = "dockerized_labs/broken_auth_lab/app.py"
+line = 103
+title = "Reset token is MD5 of email and time"
+basis = "comment at app.py:102"
+path = true
+
+[[weakness]]
+cwe = "CWE-340"
+file = "dockerized_labs/broken_auth_lab/app.py"
+line = 58
+title = "Session token is base64 of username and time"
+basis = "comment at app.py:57"
+path = true
+
+[[weakness]]
+cwe = "CWE-338"
+file = "dockerized_labs/insecure_design_lab/app.py"
+line = 34
+title = "Ticket codes from random.choices"
+basis = "structure: insecure design lab ticket generator"
+path = false
+
+[[weakness]]
+cwe = "CWE-338"
+file = "dockerized_labs/sensitive_data_exposure/dataexposure/views.py"
+line = 50
+title = "API key from random.choices"
+basis = "comment at views.py:48"
+path = false
+
+[[weakness]]
+cwe = "CWE-321"
+file = "dockerized_labs/sec_misconfig/app.py"
+line = 98
+title = "Weak hardcoded JWT signing key"
+basis = "comment at app.py:97"
+path = false
+
+[[weakness]]
+cwe = "CWE-321"
+file = "dockerized_labs/sec_misconfig/app.py"
+line = 115
+title = "Weak hardcoded JWT key used for verification"
+basis = "comment at app.py:97"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/sec_misconfig/app.py"
+line = 14
+title = "Hardcoded secret served by the lab"
+basis = "app.py:10 'Sensitive data'"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/sec_misconfig/app.py"
+line = 55
+title = "Hardcoded secret key in the error handler"
+basis = "comment at app.py:53"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/sec_misconfig/app.py"
+line = 59
+title = "Hardcoded AWS secret key"
+basis = "comment at app.py:53"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "pygoat/settings.py"
+line = 23
+title = "Hardcoded Django SECRET_KEY"
+basis = "comment at settings.py:22"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/sensitive_data_exposure/sensitive_data_lab/settings.py"
+line = 8
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/sde/app.py"
+line = 6
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/sde/app.py"
+line = 9
+title = "Hardcoded database password"
+basis = "comment at app.py:5"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/sde/app.py"
+line = 11
+title = "Hardcoded API key"
+basis = "comment at app.py:5"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/sql_injection_lab/app.py"
+line = 7
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/command_injection_lab/app.py"
+line = 6
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/ssrf_lab/app.py"
+line = 6
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/xxe_lab/app.py"
+line = 8
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/software_integrity_lab/app.py"
+line = 9
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/insecure_design_lab/app.py"
+line = 8
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/insufficient_logging_lab/app.py"
+line = 7
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/auth_failure_lab/app.py"
+line = 12
+title = "Hardcoded application secret key"
+basis = "comment on the line: intentionally weak"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/broken_auth_lab/app.py"
+line = 16
+title = "Hardcoded application secret key"
+basis = "comment on the line"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/crypto_failure_lab/app.py"
+line = 7
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/dependency_attack_lab/app.py"
+line = 7
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/package_injection_lab/app.py"
+line = 7
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "dockerized_labs/open_source_library_attack_lab/app.py"
+line = 5
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "challenge/labs/business_logic_lab/app.py"
+line = 5
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "challenge/labs/security_headers_lab/app.py"
+line = 15
+title = "Hardcoded application secret key"
+basis = "structure: literal secret in the lab application"
+path = false
+
+[[safe]]
+cwe = "CWE-916"
+file = "dockerized_labs/auth_failure_lab/app.py"
+line = 82
+basis = "Argon2 hashing, comment at app.py:44"
+
+[[safe]]
+cwe = "CWE-22"
+file = "challenge/views.py"
+line = 254
+basis = "_resolve_build_path (views.py:236) restricts the build directory"
+
+[[safe]]
+cwe = "CWE-639"
+file = "challenge/labs/bopla_lab/app.py"
+line = 133
+basis = "/safe endpoint returns a role-filtered view"
+
+[[safe]]
+cwe = "CWE-837"
+file = "challenge/labs/business_logic_lab/app.py"
+line = 113
+basis = "secure_mode branch applies a coupon once"
+
+[[beyond]]
+cwe = "CWE-565"
+title = "Admin decided by an unsigned cookie (dockerized_labs/broken_access_lab/main.py:35)"
+basis = "broken_access_lab lab; introduction/templates/Lab/BrokenAccess/ba.html"
+
+[[beyond]]
+cwe = "CWE-565"
+title = "Unsigned base64 cookie carries the username (crypto_failure_lab/app.py:66)"
+basis = "crypto_failure_lab lab 3"
+
+[[beyond]]
+cwe = "CWE-565"
+title = "Unsigned session cookie (auth_failure_lab/app.py:188)"
+basis = "comment at app.py:216"
+
+[[beyond]]
+cwe = "CWE-307"
+title = "No rate limit on OTP and login"
+basis = "auth_failure_lab comments; introduction/templates/Lab/BrokenAuth/bau.html"
+
+[[beyond]]
+cwe = "CWE-204"
+title = "Username enumeration (auth_failure_lab/app.py:139)"
+basis = "comment on that code"
+
+[[beyond]]
+cwe = "CWE-256"
+title = "Plain text passwords (broken_auth_lab/app.py:84, insecure_design_lab/app.py:76)"
+basis = "comments on those lines"
+
+[[beyond]]
+cwe = "CWE-521"
+title = "Weak and default passwords"
+basis = "broken_auth_lab comments; auth_failure_lab default admin"
+
+[[beyond]]
+cwe = "CWE-489"
+title = "Debug mode on in labs and settings; error pages dump secrets (sde/app.py:42)"
+basis = "sde and sec_misconfig labs"
+
+[[beyond]]
+cwe = "CWE-290"
+title = "Internal page trusts X-Forwarded-For (ssrf_lab/app.py:48)"
+basis = "ssrf_lab lab 2"
+
+[[beyond]]
+cwe = "CWE-290"
+title = "Secrets gated on spoofable headers (sec_misconfig/app.py:30, 40)"
+basis = "sec_misconfig lab 1"
+
+[[beyond]]
+cwe = "CWE-841"
+title = "Ticket sale design flaw (insecure_design_lab/app.py:124)"
+basis = "comment at app.py:125"
+
+[[beyond]]
+cwe = "CWE-778"
+title = "Insufficient logging of logins, password and role changes"
+basis = "insufficient_logging_lab comments"
+
+[[beyond]]
+cwe = "CWE-200"
+title = "Sensitive data of all users returned without authentication (dataexposure/views.py:128)"
+basis = "comments at views.py:127"
+
+[[beyond]]
+cwe = "CWE-639"
+title = "Project details of any id (challenge/labs/bopla_lab/app.py:110)"
+basis = "bopla_lab README"
+
+[[beyond]]
+cwe = "CWE-837"
+title = "Coupon can be applied repeatedly"
+basis = "business_logic_lab README"
+
+[[beyond]]
+cwe = "CWE-1021"
+title = "Clickjacking through missing frame protections"
+basis = "security_headers_lab README"
+
+[[beyond]]
+cwe = "CWE-1395"
+title = "Vulnerable, typosquatted and malicious dependencies (simulated)"
+basis = "a9_uckv_lab, dependency_attack_lab, package_injection_lab, open_source_library_attack_lab"

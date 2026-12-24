@@ -1,6 +1,7 @@
 //! The report in the forms other tools read. All of them are local files; nothing is sent.
 
 pub mod advisory;
+pub mod html;
 pub mod sarif;
 pub mod vdr;
 

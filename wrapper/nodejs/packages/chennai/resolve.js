@@ -160,12 +160,15 @@ function candidatePackageDirs(pkgName, searchOpts = {}) {
   return [...new Set(dirs)];
 }
 
+// The interface in chennai-jar is the one for Linux on x64, so it is of no use elsewhere.
+function packagesFor(preferredPkg, { platform = process.platform, arch = process.arch }) {
+  const jar = "@appthreat/chennai-jar";
+  return platform === "linux" && arch === "x64" && preferredPkg !== jar ? [preferredPkg, jar] : [preferredPkg];
+}
+
 export function describeChennaiSearch(opts = {}) {
   const { preferredPkg, platform, arch, libc } = resolveChennaiProvider(opts);
-  const packagesToTry = [preferredPkg];
-  if (preferredPkg !== "@appthreat/chennai-jar") {
-    packagesToTry.push("@appthreat/chennai-jar");
-  }
+  const packagesToTry = packagesFor(preferredPkg, opts);
   const attempts = [];
   for (const pkg of packagesToTry) {
     const isNative = NATIVE_PACKAGES.has(pkg);
@@ -188,10 +191,7 @@ export function locateChennaiBinary(opts = {}) {
     console.error(`[chennai] platform=${platform} preferred=${preferredPkg}`);
   }
 
-  const packagesToTry = [preferredPkg];
-  if (preferredPkg !== "@appthreat/chennai-jar") {
-    packagesToTry.push("@appthreat/chennai-jar");
-  }
+  const packagesToTry = packagesFor(preferredPkg, opts);
 
   const tryPackage = (pkg, pkgDir) => {
     const isNative = NATIVE_PACKAGES.has(pkg);

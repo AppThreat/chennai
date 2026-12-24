@@ -12,6 +12,7 @@ mod cwe;
 mod expect;
 mod matching;
 mod output;
+mod real;
 mod report;
 mod results;
 mod run;
@@ -35,6 +36,8 @@ struct Cli {
 enum Command {
     /// Run chennai against each corpus case and collect raw results.
     Run(run::RunArgs),
+    /// Scan real projects at fixed commits and compare the findings with what the projects document.
+    Real(real::RealArgs),
     /// Score collected results and write rollup.json and rollup.md.
     Score {
         /// Directory containing raw result JSON files.
@@ -110,6 +113,7 @@ fn price(text: &str) -> Result<f64, String> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     match Cli::parse().command {
         Command::Run(args) => run::run(&args),
+        Command::Real(args) => real::run(&args),
         Command::Score {
             results_dir,
             output_dir,

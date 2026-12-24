@@ -1,0 +1,402 @@
+# What juice-shop documents about its own weaknesses. See README.md for how labels are made.
+repository = "https://github.com/juice-shop/juice-shop"
+commit = "2ce4a9b3f6eabb27affe2cdb80cee71958142ac2"
+
+[[weakness]]
+cwe = "CWE-89"
+file = "routes/login.ts"
+line = 34
+title = "SQL injection in login email"
+basis = "vuln-line comment; data/static/challenges.yml loginAdminChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-89"
+file = "routes/search.ts"
+line = 23
+title = "SQL injection in product search"
+basis = "vuln-line comment; data/static/challenges.yml unionSqlInjectionChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-943"
+file = "routes/trackOrder.ts"
+line = 18
+title = "NoSQL $where injection through the order id"
+basis = "data/static/challenges.yml noSqlOrdersChallenge and reflectedXssChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-943"
+file = "routes/showProductReviews.ts"
+line = 36
+title = "NoSQL $where injection through the product id"
+basis = "data/static/challenges.yml noSqlCommandChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-943"
+file = "routes/updateProductReviews.ts"
+line = 17
+title = "NoSQL operator injection through id in a multi update"
+basis = "vuln-line on line 18; data/static/challenges.yml noSqlReviewsChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-94"
+file = "routes/b2bOrder.ts"
+line = 23
+title = "Code injection through orderLinesData in notevil safeEval"
+basis = "data/static/challenges.yml rceChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-94"
+file = "routes/userProfile.ts"
+line = 65
+title = "eval of code taken from the username"
+basis = "data/static/challenges.yml usernameXssChallenge and sstiChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-1336"
+file = "routes/userProfile.ts"
+line = 90
+title = "Template injection: username concatenated into pug template"
+basis = "data/static/challenges.yml sstiChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "routes/userProfile.ts"
+line = 101
+title = "Stored XSS through the username on the profile page"
+basis = "data/static/challenges.yml usernameXssChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-79"
+file = "routes/videoHandler.ts"
+line = 72
+title = "Subtitle file inserted into a script element"
+basis = "data/static/challenges.yml videoXssChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-22"
+file = "routes/dataErasure.ts"
+line = 107
+title = "Local file read through the layout field passed to res.render"
+basis = "data/static/challenges.yml lfrChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-22"
+file = "routes/fileUpload.ts"
+line = 34
+title = "Zip slip when extracting uploaded archives"
+basis = "data/static/challenges.yml fileWriteChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-918"
+file = "routes/profileImageUrlUpload.ts"
+line = 24
+title = "SSRF through the profile image URL"
+basis = "data/static/challenges.yml ssrfChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-601"
+file = "routes/redirect.ts"
+line = 18
+title = "Open redirect past a substring allow list"
+basis = "vuln-line at lib/insecurity.ts:136; data/static/challenges.yml redirectChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-611"
+file = "lib/xml.ts"
+line = 38
+title = "XML parsed with external entities and DTD loading"
+basis = "data/static/challenges.yml xxeFileDisclosureChallenge"
+path = true
+
+[[weakness]]
+cwe = "CWE-502"
+file = "routes/fileUpload.ts"
+line = 114
+title = "YAML bomb through js-yaml load of an upload"
+basis = "data/static/challenges.yml yamlBombChallenge (Insecure Deserialization)"
+path = true
+
+[[weakness]]
+cwe = "CWE-916"
+file = "lib/insecurity.ts"
+line = 41
+title = "MD5 used for password hashes"
+basis = "data/static/challenges.yml weakPasswordChallenge; used in models/user.ts"
+path = false
+
+[[weakness]]
+cwe = "CWE-321"
+file = "lib/insecurity.ts"
+line = 21
+title = "Hardcoded JWT RSA private key"
+basis = "data/static/challenges.yml code structure; data/static/challenges.yml jwtForgedChallenge"
+path = false
+
+[[weakness]]
+cwe = "CWE-321"
+file = "lib/insecurity.ts"
+line = 42
+title = "Hardcoded HMAC key"
+basis = "code structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "server.ts"
+line = 319
+title = "Hardcoded cookie signing secret"
+basis = "code structure"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "routes/checkKeys.ts"
+line = 10
+title = "Hardcoded wallet mnemonic"
+basis = "data/static/challenges.yml nftUnlockChallenge"
+path = false
+
+[[weakness]]
+cwe = "CWE-321"
+file = "ctf.key"
+line = 1
+title = "CTF flag key committed to the project"
+basis = "read by lib/utils.ts:76"
+path = false
+
+[[weakness]]
+cwe = "CWE-321"
+file = "encryptionkeys/premium.key"
+line = 1
+title = "Encryption key exposed in a served directory"
+basis = "data/static/challenges.yml premiumPaywallChallenge"
+path = false
+
+[[weakness]]
+cwe = "CWE-327"
+file = "lib/insecurity.ts"
+line = 99
+title = "Coupons protected only by z85 encoding"
+basis = "data/static/challenges.yml forgedCouponChallenge"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "routes/continueCode.ts"
+line = 13
+title = "Hardcoded hashids salt makes continue codes forgeable"
+basis = "data/static/challenges.yml continueCodeChallenge"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "routes/continueCode.ts"
+line = 25
+title = "Hardcoded hashids salt makes continue codes forgeable"
+basis = "data/static/challenges.yml continueCodeChallenge"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "routes/continueCode.ts"
+line = 38
+title = "Hardcoded hashids salt makes continue codes forgeable"
+basis = "data/static/challenges.yml continueCodeChallenge"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "routes/restoreProgress.ts"
+line = 18
+title = "Hardcoded hashids salt makes continue codes forgeable"
+basis = "data/static/challenges.yml continueCodeChallenge"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "routes/restoreProgress.ts"
+line = 42
+title = "Hardcoded hashids salt makes continue codes forgeable"
+basis = "data/static/challenges.yml continueCodeChallenge"
+path = false
+
+[[weakness]]
+cwe = "CWE-798"
+file = "routes/restoreProgress.ts"
+line = 62
+title = "Hardcoded hashids salt makes continue codes forgeable"
+basis = "data/static/challenges.yml continueCodeChallenge"
+path = false
+
+[[safe]]
+cwe = "CWE-943"
+file = "routes/trackOrder.ts"
+line = 15
+basis = "branch used when the challenge is off strips all but word characters"
+
+[[safe]]
+cwe = "CWE-943"
+file = "routes/showProductReviews.ts"
+line = 31
+basis = "Number() conversion on the branch used when the challenge is off"
+
+[[safe]]
+cwe = "CWE-943"
+file = "routes/chat.ts"
+line = 149
+basis = "id converted with Number before the $where query at line 150"
+
+[[safe]]
+cwe = "CWE-79"
+file = "models/user.ts"
+line = 51
+basis = "sanitizeSecure branch next to the vulnerable one for the username"
+
+[[safe]]
+cwe = "CWE-79"
+file = "models/user.ts"
+line = 65
+basis = "sanitizeSecure branch next to the vulnerable one for the email"
+
+[[safe]]
+cwe = "CWE-79"
+file = "models/feedback.ts"
+line = 49
+basis = "sanitizeSecure branch next to sanitizeHtml for comments"
+
+[[safe]]
+cwe = "CWE-79"
+file = "models/product.ts"
+line = 59
+basis = "sanitizeSecure branch next to the unsanitised description"
+
+[[safe]]
+cwe = "CWE-79"
+file = "routes/saveLoginIp.ts"
+line = 25
+basis = "sanitizeSecure branch next to the raw true-client-ip header"
+
+[[safe]]
+cwe = "CWE-1336"
+file = "routes/userProfile.ts"
+line = 76
+basis = "username bound as a pug variable instead of being concatenated"
+
+[[beyond]]
+cwe = "CWE-79"
+title = "DOM XSS in the search result component"
+basis = "frontend code: frontend/src/app/search-result/search-result.component.ts:146; data/static/challenges.yml localXssChallenge"
+
+[[beyond]]
+cwe = "CWE-79"
+title = "XSS through product descriptions and track order, rendered in the Angular client"
+basis = "data/static/challenges.yml restfulXssChallenge, reflectedXssChallenge"
+
+[[beyond]]
+cwe = "CWE-79"
+title = "Persisted XSS through legacy sanitisers and the true-client-ip header, rendered in the client"
+basis = "data/static/challenges.yml persistedXssFeedbackChallenge, httpHeaderXssChallenge; lib/insecurity.ts:59"
+
+[[beyond]]
+cwe = "CWE-347"
+title = "Unsigned and forged JWTs accepted (express-jwt 0.1.3)"
+basis = "data/static/challenges.yml jwtUnsignedChallenge, jwtForgedChallenge"
+
+[[beyond]]
+cwe = "CWE-1104"
+title = "Vulnerable and typosquatted dependencies"
+basis = "data/static/challenges.yml knownVulnerableComponentChallenge, typosquattingNpmChallenge"
+
+[[beyond]]
+cwe = "CWE-158"
+title = "Null byte bypasses the file type check in the file server"
+basis = "data/static/challenges.yml nullByteChallenge; routes/fileServer.ts:32"
+
+[[beyond]]
+cwe = "CWE-548"
+title = "Directory listings for ftp, logs and keys"
+basis = "data/static/challenges.yml directoryListingChallenge, accessLogDisclosureChallenge"
+
+[[beyond]]
+cwe = "CWE-639"
+title = "Access to other users' baskets, reviews and feedback"
+basis = "data/static/challenges.yml basketAccessChallenge, forgedFeedbackChallenge, forgedReviewChallenge"
+
+[[beyond]]
+cwe = "CWE-915"
+title = "Admin registration through mass assignment"
+basis = "data/static/challenges.yml registerAdminChallenge"
+
+[[beyond]]
+cwe = "CWE-620"
+title = "Password change without the current password over GET"
+basis = "data/static/challenges.yml changePasswordBenderChallenge; routes/changePassword.ts"
+
+[[beyond]]
+cwe = "CWE-640"
+title = "Guessable security questions for password reset"
+basis = "data/static/challenges.yml resetPassword challenges"
+
+[[beyond]]
+cwe = "CWE-307"
+title = "Rate limit bypass"
+basis = "data/static/challenges.yml resetPasswordMortyChallenge; server.ts"
+
+[[beyond]]
+cwe = "CWE-352"
+title = "CSRF on the profile form"
+basis = "data/static/challenges.yml csrfChallenge"
+
+[[beyond]]
+cwe = "CWE-693"
+title = "CSP built from a user controlled profile image link"
+basis = "data/static/challenges.yml usernameXssChallenge; routes/userProfile.ts"
+
+[[beyond]]
+cwe = "CWE-804"
+title = "CAPTCHA can be bypassed"
+basis = "data/static/challenges.yml captchaBypassChallenge"
+
+[[beyond]]
+cwe = "CWE-362"
+title = "Race condition in review likes"
+basis = "data/static/challenges.yml timingAttackChallenge"
+
+[[beyond]]
+cwe = "CWE-20"
+title = "Negative order quantities"
+basis = "data/static/challenges.yml negativeOrderChallenge"
+
+[[beyond]]
+cwe = "CWE-1427"
+title = "Chatbot prompt injection"
+basis = "data/static/challenges.yml chatbot challenges; routes/chat.ts"
+
+[[beyond]]
+cwe = "CWE-798"
+title = "Client side hardcoded credentials and leaked API keys"
+basis = "data/static/challenges.yml exposed credentials challenges"
+
+[[beyond]]
+cwe = "CWE-841"
+title = "Flawed web3 contracts, for example reentrancy"
+basis = "data/static/challenges.yml web3 challenges; data/static/contracts"
+
+[[beyond]]
+cwe = "CWE-521"
+title = "Weak seeded passwords"
+basis = "data/static/challenges.yml loginSupportChallenge and similar; data/static/users.yml"

@@ -1,0 +1,32 @@
+:root { color-scheme: light dark; --bg: #fbfbfa; --card: #fff; --ink: #1d2126; --soft: #5b636d; --line: #dfe2e6; --mark: #fff1c9; --code: #f4f5f6; --link: #0b5cad;
+  --critical: #8c1230; --high: #b3390f; --medium: #7d5a00; --low: #3c5a78; --info: #5b636d; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #14171a; --card: #1c2024; --ink: #e6e8ea; --soft: #a3abb4; --line: #343a41; --mark: #4b3d10; --code: #15181b; --link: #7ab8f5;
+    --critical: #ff8fa6; --high: #ff9d73; --medium: #e8c25a; --low: #9cc0e4; --info: #a3abb4; }
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; padding: 2rem 1rem 4rem; max-width: 76rem; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
+h2 { font-size: 1.25rem; margin: 2.5rem 0 .75rem; }
+h3 { font-size: 1.05rem; margin: 0; }
+h4 { font-size: .9rem; margin: 1.25rem 0 .25rem; }
+p { margin: .25rem 0; max-width: 48rem; }
+a { color: var(--link); }
+.soft { color: var(--soft); }
+.warn { border-left: 4px solid var(--high); background: var(--card); padding: .75rem 1rem; margin: 1rem 0; }
+.first li { margin-bottom: .75rem; }
+article { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 1rem; margin: 1rem 0; }
+article:target { outline: 2px solid var(--link); }
+.level { font-size: .8rem; font-weight: 600; text-transform: uppercase; border: 1px solid currentColor; border-radius: 4px; padding: 0 .4rem; margin-right: .5rem; }
+.critical { color: var(--critical); } .high { color: var(--high); } .medium { color: var(--medium); } .low { color: var(--low); } .info { color: var(--info); }
+.stop { display: grid; grid-template-columns: minmax(12rem, 1fr) 2.4fr; gap: .25rem 1rem; border-top: 1px solid var(--line); padding: .6rem 0; }
+.stop > div { min-width: 0; }
+.place, pre, code { font-family: ui-monospace, monospace; font-size: .85rem; }
+.place { overflow-wrap: anywhere; }
+pre { margin: 0; padding: .5rem 0; background: var(--code); border-radius: 4px; overflow-x: auto; tab-size: 4; }
+pre span { display: block; width: max-content; min-width: 100%; padding: 0 .75rem; }
+pre .at { background: var(--mark); }
+pre i { display: inline-block; width: 3.5rem; font-style: normal; color: var(--soft); user-select: none; }
+summary { cursor: pointer; color: var(--link); padding: .4rem 0; }
+@media (max-width: 46rem) { .stop { grid-template-columns: 1fr; } }
+@media print { body { max-width: none; } article { break-inside: avoid; } }

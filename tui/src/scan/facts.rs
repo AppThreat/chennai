@@ -27,6 +27,9 @@ const MAX_CALLS: usize = 20_000;
 /// The report of `atom memory-safety` in the reports directory.
 const MEMORY_REPORT: &str = "memory-safety.json";
 
+/// How many lines after a digest is made the data is looked for.
+const DIGEST_LINES: u32 = 3;
+
 /// The name under which the rules of this file report.
 const OWN: &str = "chennai";
 
@@ -42,6 +45,8 @@ pub struct CallRule {
     pub code: &'static [&'static str],
     /// Patterns of which none may match it.
     pub unless: &'static [&'static str],
+    /// The name of the file can also say what the value is for.
+    pub file_name: bool,
     pub remediation: &'static str,
 }
 
@@ -55,8 +60,9 @@ pub const CALL_RULES: &[CallRule] = &[
             "md5", "sha1", "sha224", "sha256", "sha384", "sha512", "createHash", "update", "digest", "hash",
             "md5Hex", "sha1Hex", "sha256Hex", "sha512Hex",
         ],
-        code: &[r"(?i)(^|[^a-z0-9])(md5|sha[-_]?(1|224|256|384|512))", r"(?i)(passw|passphrase|\bpwd\b)"],
+        code: &[r"(?i)(^|[^a-z0-9])(md5|sha[-_]?(1|224|256|384|512))", r"(?i)(passw|passphrase|\bpwd\b|\bpass(_\w+)?\b)"],
         unless: &[r"(?i)bcrypt|scrypt|argon|pbkdf|hmac|pwned"],
+        file_name: false,
         remediation: "Hash passwords with Argon2id, scrypt or bcrypt and a salt for each of them.",
     },
     CallRule {
@@ -73,6 +79,7 @@ pub const CALL_RULES: &[CallRule] = &[
         )],
         // "ECB" in the name of a transformation of RSA has no meaning.
         unless: &[r#""RSA/"#],
+        file_name: false,
         remediation: "Use an authenticated mode such as AES-GCM with a new nonce for each message.",
     },
     CallRule {
@@ -83,15 +90,17 @@ pub const CALL_RULES: &[CallRule] = &[
         calls: &[
             "get", "post", "put", "patch", "delete", "head", "options", "request", "stream", "Session", "Client",
             "AsyncClient", "_create_unverified_context", "Agent", "connect", "createConnection", "curl_setopt",
-            "setHostnameVerifier", "setSSLHostnameVerifier", "setDefaultHostnameVerifier", "<init>",
+            "setHostnameVerifier", "setSSLHostnameVerifier", "setDefaultHostnameVerifier", "loadTrustMaterial",
+            "hostnameVerifier", "<init>",
             "<operator>.new",
         ],
         code: &[concat!(
             r"\bverify\s*=\s*False\b|_create_unverified_context\(|\brejectUnauthorized\s*:\s*false\b",
             r"|CURLOPT_SSL_VERIFY(PEER|HOST)\s*,\s*(0|false)\b",
-            r"|HostnameVerifier\([^;]*(ALLOW_ALL|Noop|->\s*true)"
+            r"|(?i:HostnameVerifier)\([^;]*(ALLOW_ALL|Noop|->\s*true)|loadTrustMaterial\([^;]*(TrustAll|->\s*true)"
         )],
         unless: &[],
+        file_name: false,
         remediation: "Keep the check on, and add the certificate of a private authority to the trusted ones.",
     },
     CallRule {
@@ -102,6 +111,7 @@ pub const CALL_RULES: &[CallRule] = &[
         calls: &["decode"],
         code: &[r#"(?i)jwt"#, r#"\bverify_signature['"]?\s*:\s*False|\bverify\s*=\s*False"#],
         unless: &[],
+        file_name: false,
         remediation: "Verify the signature with the key of the issuer and a fixed list of algorithms.",
     },
     CallRule {
@@ -111,14 +121,26 @@ pub const CALL_RULES: &[CallRule] = &[
         title: "A secret is made from predictable random numbers",
         calls: &[
             "random", "randint", "choice", "choices", "randrange", "getrandbits", "sample", "rand", "mt_rand",
-            "uniqid",
+            "uniqid", "nextInt", "nextBytes", "nextLong", "randomAlphanumeric", "randomAlphabetic", "randomNumeric",
         ],
         code: &[
-            r"\brandom\.|Math\.random\(|\b(mt_)?rand\(|\buniqid\(",
-            r#"(?i)(token|secret|passw(or)?d|session_?id|otp|csrf|api_?key)\w*['"\])]*\s*(:\s*\w+\s*)?=[^=]"#,
+            r"\brandom\.|Math\.random\(|\b(mt_)?rand\(|\buniqid\(|\bnew Random\(|\bRandomStringUtils\.",
+            r#"(?i)(token|secret|passw(or)?d|session_?id|otp|csrf|api_?key|pin_?code)\w*['"\])]*\s*(:\s*\w+\s*)?=[^=]"#,
         ],
-        unless: &[r"\bsecrets\.|SystemRandom|crypto\.|(?i)(max|num|count|next|n)_?tokens?|tokens?_?(count|index)"],
+        unless: &[r"\bsecrets\.|SystemRandom|SecureRandom|crypto\.|(?i)(max|num|count|next|n)_?tokens?|tokens?_?(count|index)"],
+        file_name: true,
         remediation: "Use the random numbers for cryptography: secrets, crypto.randomBytes or random_bytes.",
+    },
+    CallRule {
+        id: "template-escaping-off",
+        cwe: "CWE-79",
+        severity: Severity::Medium,
+        title: "The templates of the pages do not escape values",
+        calls: &["setDefaults", "configure", "Environment", "Swig", "Jinja2Templates", "Twig_Environment", "<operator>.new"],
+        code: &[r#"(?i)\bautoescape['"]?\s*(:|=>?)\s*false\b"#],
+        unless: &[],
+        file_name: false,
+        remediation: "Leave the escaping on, and mark single values that hold trusted markup.",
     },
     CallRule {
         id: "debug-server",
@@ -128,6 +150,7 @@ pub const CALL_RULES: &[CallRule] = &[
         calls: &["run"],
         code: &[r"\.run\([^#]*\bdebug\s*=\s*True\b"],
         unless: &[],
+        file_name: false,
         remediation: "Take the debug mode from a setting that is off by default.",
     },
 ];
@@ -144,7 +167,7 @@ pub struct Facts {
 /// The words of a statement by which a digest protects something.
 fn protects(statement: &str) -> bool {
     static WORDS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)passw|passphrase|\bpwd\b|secret|token|hmac|signature|\bsign|credential|private_?key").unwrap()
+        Regex::new(r"(?i)passw|passphrase|\bpwd\b|\bpass\b|secret|token|hmac|signature|\bsign|credential|private_?key").unwrap()
     });
     WORDS.is_match(statement)
 }
@@ -153,7 +176,9 @@ fn protects(statement: &str) -> bool {
 fn crypto_cwe(text: &str) -> &'static str {
     let text = text.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
-    if has(&["skip-verify", "verify-replaced", "custom-verify", "certificate verif", "trust-all", "hostname"]) {
+    if has(&["short-key", "weak-key", "key-size", "bit modulus"]) {
+        "CWE-326"
+    } else if has(&["skip-verify", "verify-replaced", "custom-verify", "certificate verif", "trust-all", "hostname"]) {
         "CWE-295"
     } else if has(&["literal", "hardcoded", "hard-coded", "embedded key"]) {
         "CWE-321"
@@ -199,7 +224,13 @@ impl<'a> Collector<'a> {
     fn harmless(&mut self, fact: &Fact, file: &str) -> Option<&'static str> {
         static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["'`]([A-Za-z0-9+/=_-]{16,})["'`]"#).unwrap());
         let words = format!("{} {}", fact.rule, fact.title).to_lowercase();
-        let statement = fact.line.map(|l| self.sources.code_at(file, l)).unwrap_or_default();
+        let mut statement = fact.line.map(|l| self.sources.code_at(file, l)).unwrap_or_default();
+        // An object for a digest gets the data in one of the next statements.
+        if is_digest(&words) && !statement.trim_end().ends_with('{') {
+            for line in fact.line.into_iter().flat_map(|l| l + 1..=l + DIGEST_LINES) {
+                statement.push_str(&self.sources.code_at(file, line));
+            }
+        }
         if words.contains("password") {
             None
         } else if (is_digest(&words) || words.contains("random")) && !protects(&statement) {
@@ -350,6 +381,13 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
                 result.left_out.push(format!("The rules about single calls were not applied: {e}"));
             }
         }
+        match tls_settings(ctx) {
+            Ok(facts) => {
+                let analyzer = Analyzer { name: "atom".into(), version: None, roots: Vec::new() };
+                facts.into_iter().for_each(|f| all.add(f, &analyzer, false));
+            }
+            Err(e) => result.left_out.push(format!("The settings of TLS were not looked at: {e}")),
+        }
         if is_c(ctx) {
             match memory_safety(ctx) {
                 Ok(facts) => {
@@ -379,6 +417,27 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
         }
         all.add_all(backend.facts(), &backend.analyzer());
     }
+    all.finish(&mut result);
+    let more = of_evidence(ctx);
+    result.findings.extend(more.findings);
+    result.left_out.extend(more.left_out);
+    result
+}
+
+/// The findings for places that the text of the files shows.
+pub fn of_text(ctx: &AgentCtx, facts: Vec<Fact>) -> Facts {
+    let mut result = Facts::default();
+    let mut all = Collector::new(ctx.source_root.as_deref());
+    let analyzer = Analyzer { name: OWN.into(), version: None, roots: Vec::new() };
+    facts.into_iter().for_each(|f| all.add(f, &analyzer, false));
+    all.finish(&mut result);
+    result
+}
+
+/// What BOM tools and the analyzers object to in the cryptography, the services and the use of AI.
+pub fn of_evidence(ctx: &AgentCtx) -> Facts {
+    let mut result = Facts::default();
+    let mut all = Collector::new(ctx.source_root.as_deref());
     let evidence = ctx.run.lock().unwrap().evidence.clone();
     for record in evidence.iter().flat_map(|e| &e.records) {
         let placed = record.places.first().filter(|p| p.line.is_some());
@@ -457,7 +516,9 @@ pub fn calls_that_match(
                 statement if statement.trim().is_empty() => call.code.clone(),
                 statement => statement,
             });
-            if !code.iter().all(|p| p.is_match(text)) {
+            let stem = file.rsplit('/').next().unwrap_or("").split('.').next().unwrap_or("");
+            let named = |p: &Regex| rule.file_name && p.is_match(&format!("{stem} = value"));
+            if !code.iter().all(|p| p.is_match(text) || named(p)) {
                 continue;
             }
             if unless.iter().any(|p| p.is_match(text)) {
@@ -480,10 +541,92 @@ pub fn calls_that_match(
     (facts, excused)
 }
 
-fn is_c(ctx: &AgentCtx) -> bool {
+fn atom_language(ctx: &AgentCtx) -> Option<String> {
     let engine = ctx.engine.as_ref().map(|e| e.lock().unwrap());
-    let language = engine.and_then(|e| e.atom.as_ref().map(|a| a.language.to_uppercase()));
-    matches!(language.as_deref(), Some("C" | "NEWC" | "CPP" | "C++"))
+    engine.and_then(|e| e.atom.as_ref().map(|a| a.language.to_uppercase()))
+}
+
+/// Take off the name of the analyzed directory, which atom puts before the files in its reports.
+fn without_root(facts: &mut [Fact], root: &str) {
+    let directory = Path::new(root).file_name().map(|n| format!("{}/", n.to_string_lossy())).unwrap_or_default();
+    for fact in facts {
+        if let Some(inner) = fact.file.strip_prefix(&directory).filter(|f| Path::new(root).join(f).is_file()) {
+            fact.file = inner.to_string();
+        }
+    }
+}
+
+/// The languages in which atom records the settings of TLS, with their names for `-l`.
+const TLS_LANGUAGES: &[(&str, &str)] = &[
+    ("JAVASRC", "java"), ("JAVA", "java"), ("PYTHONSRC", "python"), ("PYTHON", "python"), ("PHP", "php"),
+    ("RUBYSRC", "ruby"), ("RUBY", "ruby"), ("C", "c"), ("NEWC", "c"), ("CPP", "cpp"), ("C++", "cpp"),
+];
+
+/// Ask atom for the settings of TLS. Versions before 4.0.12 write no such file.
+fn tls_settings(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
+    let language = atom_language(ctx).unwrap_or_default();
+    let Some((_, language)) = TLS_LANGUAGES.iter().find(|(name, _)| *name == language) else {
+        return Ok(Vec::new());
+    };
+    let (Some(root), Some(engine)) = (&ctx.source_root, &ctx.engine) else {
+        return Err("the source directory is not known".into());
+    };
+    let work = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let copy = work.path().join("copy.atom");
+    engine.lock().unwrap().copy_atom(&copy)?;
+    let status = std::process::Command::new(bom::atom_gen::find_atom()?)
+        .args(["reachables", "--reuse-atom", "--include-crypto", "--language", language, "--output"])
+        .arg(&copy)
+        .arg("--slice-outfile")
+        .arg(work.path().join("slices.json"))
+        .arg(root)
+        .current_dir(work.path())
+        .stdout(std::io::stderr())
+        .status()
+        .map_err(|e| format!("atom did not start: {e}"))?;
+    let text = std::fs::read_to_string(work.path().join("slices.crypto.json"))
+        .map_err(|_| format!("this version of atom does not record them ({status}); 4.0.12 is the first that does"))?;
+    let report: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let mut found = facts::of_tls_records(&report);
+    without_root(&mut found, root);
+    Ok(found)
+}
+
+/// `a.B.c` of `a.B.c:void(int)`. Names of JavaScript have `::program` in them.
+fn without_signature(name: &str) -> &str {
+    match name.rsplit_once(':') {
+        Some((function, signature)) if signature.contains(['(', '<']) => function,
+        _ => name,
+    }
+}
+
+/// Say for findings about one place in the languages of atom whether an entry point calls that code.
+/// `places` are more places to ask about. Returns the sentence for each place.
+pub fn entries(ctx: &AgentCtx, places: &BTreeSet<(String, u32)>) -> BTreeMap<(String, u32), String> {
+    let (Some(engine), false) = (&ctx.engine, places.is_empty()) else { return BTreeMap::new() };
+    let asked: Vec<_> = places.iter().filter(|(f, _)| !f.contains('\n')).map(|(f, l)| format!("{f}:{l}")).collect();
+    let ask = json!({"kind": "entries", "pattern": asked.join("\n"), "limit": asked.len()});
+    let Ok(reply) = engine.lock().unwrap().request::<Value>("query", ask) else { return BTreeMap::new() };
+    let rows = reply["rows"].as_array().into_iter().flatten();
+    rows.filter_map(|row| {
+        let cell = |i: usize| row[i]["v"].as_str().unwrap_or_default();
+        let (file, line) = cell(0).rsplit_once(':')?;
+        let entry = visible(&clip(without_signature(cell(1)), 120));
+        // The code outside of functions, which every language names in its own way.
+        let whole_file = ["::program", ":<module>", ":<global>"].iter().find_map(|end| entry.strip_suffix(end));
+        let how = match (whole_file, cell(2)) {
+            (Some(file), "0") => format!("it runs when {file} is loaded"),
+            (Some(file), n) => format!("{file} calls it when it is loaded, {n} call(s) away"),
+            (None, "0") => format!("it is in the entry point {entry}"),
+            (None, n) => format!("the entry point {entry} calls it, {n} call(s) away"),
+        };
+        Some(((file.to_string(), line.parse().ok()?), how))
+    })
+    .collect()
+}
+
+fn is_c(ctx: &AgentCtx) -> bool {
+    matches!(atom_language(ctx).as_deref(), Some("C" | "NEWC" | "CPP" | "C++"))
 }
 
 /// Run `atom memory-safety` on the open atom, which stays as it is.
@@ -510,12 +653,6 @@ fn memory_safety(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
     let text = std::fs::read_to_string(&out).map_err(|_| format!("atom memory-safety gave no report ({status})"))?;
     let report: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut found = facts::of_memory_safety(&report);
-    // atom names files with the name of the analyzed directory before them.
-    let directory = Path::new(root).file_name().map(|n| format!("{}/", n.to_string_lossy())).unwrap_or_default();
-    for fact in &mut found {
-        if let Some(inner) = fact.file.strip_prefix(&directory).filter(|f| Path::new(root).join(f).is_file()) {
-            fact.file = inner.to_string();
-        }
-    }
+    without_root(&mut found, root);
     Ok(found)
 }

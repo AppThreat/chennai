@@ -97,13 +97,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Compare the scan with the expected results
         run: |
-          npm install --no-save --no-fund --prefix "$RUNNER_TEMP/analyzers" @appthreat/atom@4.0.10 @appthreat/atom-parsetools@2.0.1 @cdxgen/cdxgen-plugins-bin-linux-amd64@4.4.0
+          npm install --no-save --no-fund --prefix "$RUNNER_TEMP/analyzers" @appthreat/atom@4.0.11 @appthreat/atom-parsetools@2.0.8 @cdxgen/cdxgen-plugins-bin-linux-amd64@4.7.1
           modules="$RUNNER_TEMP/analyzers/node_modules"
           export PATH="$modules/.bin:$PATH"
           for tool in golem rusi kosi dosai; do
             export "${tool^^}_CMD=$modules/@cdxgen/cdxgen-plugins-bin-linux-amd64/plugins/$tool/$tool-linux-amd64"
           done
-          (cd tui && cargo test scan:: -- --include-ignored)
+          (cd tui && cargo test -- --include-ignored scan:: rusi::runner)
           cd bench
           cargo run --quiet -- run --mode scan --chennai ../tui/target/release/chennai --results-dir "$RUNNER_TEMP/scan"
           cargo run --quiet -- score --results-dir "$RUNNER_TEMP/scan" --expect scan-expected.toml
@@ -289,6 +289,9 @@ jobs:
           cp tui/target/x86_64-unknown-linux-musl/release/chennai chennai-musl-amd64
           sha512sum chennai-musl-amd64 > chennai-musl-amd64.sha512
           ./chennai-musl-amd64 --help
+          rustup target add aarch64-unknown-linux-musl
+          (cd tui && cargo zigbuild --release --target aarch64-unknown-linux-musl)
+          cp tui/target/aarch64-unknown-linux-musl/release/chennai chennai-musl-arm64
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Upload to GHCR
@@ -306,6 +309,7 @@ jobs:
           name: chennai-linux-amd64-musl
           path: |
             chennai-musl-amd64
+            chennai-musl-arm64
             chennai-engine-musl-amd64
 
       - name: Create release archive
@@ -381,6 +385,9 @@ jobs:
           cp tui/target/release/chennai chennai-darwin-arm64
           sha512sum chennai-darwin-arm64 > chennai-darwin-arm64.sha512
           ./chennai-darwin-arm64 --help
+          rustup target add x86_64-apple-darwin
+          (cd tui && cargo build --release --target x86_64-apple-darwin)
+          cp tui/target/x86_64-apple-darwin/release/chennai chennai-darwin-amd64
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # other repositories' jobs use the same Homebrew, so leave its installed versions alone
@@ -402,6 +409,7 @@ jobs:
           name: chennai-darwin-arm64
           path: |
             chennai-darwin-arm64
+            chennai-darwin-amd64
             chennai-engine-darwin-arm64
 
       - name: Create release archive
@@ -501,7 +509,7 @@ jobs:
         env:
           CHENNAI_ENGINE: ${{ github.workspace }}/chennai-engine-win-amd64.exe
         run: |
-          npm install --no-save --no-fund --prefix "$RUNNER_TEMP/analyzers" @appthreat/atom@4.0.10 @appthreat/atom-parsetools@2.0.1 @cdxgen/cdxgen-plugins-bin-windows-amd64@4.4.0
+          npm install --no-save --no-fund --prefix "$RUNNER_TEMP/analyzers" @appthreat/atom@4.0.11 @appthreat/atom-parsetools@2.0.8 @cdxgen/cdxgen-plugins-bin-windows-amd64@4.7.1
           modules="$(cygpath -m "$RUNNER_TEMP")/analyzers/node_modules"
           bin="$(cygpath -u "$modules")/.bin"
           export PATH="$bin:$PATH"
@@ -626,12 +634,12 @@ jobs:
 
           echo "=== Assemble chennai-darwin-amd64 (JAR fallback) ==="
           node scripts/assemble.mjs @appthreat/chennai-darwin-amd64 \
-            downloaded-binaries/chennai-darwin-arm64/chennai-darwin-arm64 \
+            downloaded-binaries/chennai-darwin-arm64/chennai-darwin-amd64 \
             ../../engine/target/universal/stage
 
           echo "=== Assemble chennai-linux-arm64-musl (JAR fallback) ==="
           node scripts/assemble.mjs @appthreat/chennai-linux-arm64-musl \
-            downloaded-binaries/chennai-linux-arm64/chennai-arm64 \
+            downloaded-binaries/chennai-linux-amd64-musl/chennai-musl-arm64 \
             ../../engine/target/universal/stage
 
           echo "=== Assemble chennai-windows-arm64 (JAR fallback) ==="

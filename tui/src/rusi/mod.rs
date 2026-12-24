@@ -23,6 +23,8 @@ pub struct RusiCtx {
     /// Optional path to the data flow GraphML export.
     #[allow(dead_code)]
     pub dataflow_path: Option<String>,
+    /// What `rusi memory-safety` found.
+    pub memory: Vec<crate::shared::facts::Fact>,
 }
 
 impl RusiCtx {
@@ -82,6 +84,9 @@ impl Backend for RusiCtx {
     }
     fn flows(&self) -> Option<crate::shared::flow_proof::Flows> {
         proof::flows(&self.report.report)
+    }
+    fn facts(&self) -> Vec<crate::shared::facts::Fact> {
+        self.memory.clone()
     }
     fn view(&self, view: crate::views::View) -> crate::views::Shown {
         crate::views::rusi(&self.report.report, view)
@@ -441,7 +446,7 @@ mod tests {
             report,
             source_root: "/tmp/test".to_string(),
             callgraph_path: None,
-            dataflow_path: None,
+            dataflow_path: None, memory: Vec::new(),
         }
     }
 
@@ -595,7 +600,7 @@ mod tests {
             report,
             source_root: "/tmp".to_string(),
             callgraph_path: None,
-            dataflow_path: None,
+            dataflow_path: None, memory: Vec::new(),
         };
 
         // Summary contains package info

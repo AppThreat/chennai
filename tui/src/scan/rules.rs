@@ -28,6 +28,12 @@ pub enum Need {
     Unescaped,
     /// No fixed text comes before the value, so it can choose the host.
     FreeStart,
+    /// The call is one of a document database, and the value can change the structure of the query.
+    Document,
+    /// The text is an HTTP header that names the target of a redirect.
+    LocationHeader,
+    /// The option that is set is the address of a request.
+    Curl,
     /// The analyzer cannot tell the value that is dangerous from one that is not.
     Unclear(&'static str),
 }
@@ -46,9 +52,16 @@ pub struct Sink {
     /// The names of the dangerous arguments, for languages that pass them by name.
     pub names: &'static [&'static str],
     pub need: Need,
+    /// The endings of the files that the calls are looked for in, all when empty. It keeps apart
+    /// what has one name in two languages.
+    pub files: &'static [&'static str],
 }
 
 impl Sink {
+    const fn files(mut self, files: &'static [&'static str]) -> Self {
+        self.files = files;
+        self
+    }
     const fn calls(mut self, calls: &'static [&'static str]) -> Self {
         self.calls = calls;
         self
@@ -69,8 +82,12 @@ impl Sink {
 
     /// Whether `call`, the full name of a call, is one of `names`.
     fn names(names: &[&str], call: &str) -> bool {
-        let last = call.rsplit(['.', ':', '/', '#', ' ']).next().unwrap_or(call);
-        names.iter().any(|n| if n.contains(['.', '/']) { call.contains(n) } else { *n == last })
+        let last = call.rsplit(['.', ':', '/', '#', ' ', '>']).next().unwrap_or(call);
+        names.iter().any(|n| if n.starts_with('"') { *n == call } else if n.contains(['.', '/']) { call.contains(n) } else { *n == last })
+    }
+
+    pub fn is_in(&self, file: &str) -> bool {
+        self.files.is_empty() || self.files.iter().any(|end| file.rsplit('.').next() == Some(end))
     }
 
     pub fn is(&self, analyzer: &str, category: &str, call: &str) -> bool {
@@ -100,7 +117,13 @@ const fn sink(analyzer: &'static str, category: &'static str) -> Sink {
         arguments: &[],
         names: &[],
         need: Need::Nothing,
+        files: &[],
     }
+}
+
+/// A call that atom has no tag for.
+const fn named(calls: &'static [&'static str]) -> Sink {
+    sink("atom", ANY_TAG).calls(calls)
 }
 
 pub struct Rule {
@@ -114,6 +137,9 @@ pub struct Rule {
     /// Calls that check or neutralize the value. A path with one of them is left out, because a
     /// rule cannot tell whether the check is enough.
     pub checks: &'static [&'static str],
+    /// Words of settings between the ends of a path that make the call safe or show that somebody
+    /// thought about it.
+    pub settings: &'static [&'static str],
     pub remediation: &'static str,
 }
 
@@ -131,6 +157,11 @@ macro_rules! checks {
           "preg_match(", $($name),*]
     };
 }
+
+const JS: &[&str] = &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte"];
+const JAVA: &[&str] = &["java"];
+const PYTHON: &[&str] = &["py"];
+const PHP: &[&str] = &["php"];
 
 const SQL_NAMES: &[&str] = &["sql", "query", "statement", "operation"];
 const PATH_NAMES: &[&str] = &["path", "file", "filename", "name", "path_or_file", "src", "dst"];
@@ -155,6 +186,7 @@ pub const RULES: &[Rule] = &[
             sink("dosai", "command").need(Need::Shell),
         ],
         checks: checks!["quote(", "escapeshellarg(", "escapeshellcmd(", "shellescape(", "shell_escape("],
+        settings: &[],
         remediation: "Start the program directly with a list of arguments instead of a shell command \
                       line, and check the value against the values that are allowed.",
     },
@@ -168,6 +200,7 @@ pub const RULES: &[Rule] = &[
             .calls(&["include", "include_once", "require", "require_once"])
             .arguments(&[1], &[])],
         checks: checks!["basename(", "in_array("],
+        settings: &[],
         remediation: "Choose the file from a fixed list instead of building its name from input.",
     },
     Rule {
@@ -183,11 +216,19 @@ pub const RULES: &[Rule] = &[
                     "class_eval", "module_eval"])
                 .except(&["Runtime.exec"])
                 .arguments(&[1], &["source", "code"]),
+            named(&["parseExpression", "GroovyShell.evaluate", "GroovyShell.parse", "GroovyShell.run",
+                "ExpressRunner.execute", "ScriptEngine.eval", "Ognl.getValue", "Ognl.parseExpression",
+                "MVEL.eval", "MVEL.executeExpression", "JexlEngine.createExpression"])
+                .files(JAVA)
+                .arguments(&[1], &[]),
+            named(&["safeEval", "ImageMath.eval", "vm.runInContext", "vm.runInNewContext"])
+                .arguments(&[1], &["expression"]),
             sink("kosi", "code-execution").calls(&["eval", "run"]),
             sink("kosi", "js-injection"),
             sink("dosai", "code-injection"),
         ],
         checks: checks![],
+        settings: &["SimpleEvaluationContext", "setForbidInvokeSecurityRiskMethods", "SecureASTCustomizer"],
         remediation: "Do not run text that comes from input. Read data with a parser, and map names to \
                       functions with a fixed table.",
     },
@@ -206,7 +247,9 @@ pub const RULES: &[Rule] = &[
                 .arguments(&[1, 2], SQL_NAMES),
             sink("atom", "sql")
                 .except(&["setString", "setObject", "setInt", "setLong", "setBytes", "getConnection",
-                    "getString", "close"])
+                    "getString", "close",
+                    // Lists and maps of Java have methods with these names.
+                    "remove", "put", "add", "get", "contains", "containsKey"])
                 .arguments(&[1], SQL_NAMES),
             sink("rusi", "sql-query"),
             sink("golem", "data").calls(&["database/sql", "jmoiron/sqlx", "jackc/pgx", "gorm.io/gorm"]),
@@ -214,6 +257,7 @@ pub const RULES: &[Rule] = &[
             sink("dosai", "sql"),
         ],
         checks: checks!["escape_string(", "escapeSql(", "quote_ident(", "escapeId("],
+        settings: &[],
         remediation: "Pass the value as a bound parameter of a prepared statement. Choose names of \
                       tables and columns from a fixed list.",
     },
@@ -224,11 +268,27 @@ pub const RULES: &[Rule] = &[
         reaches: "a database query",
         origin: Origin::Remote,
         sinks: &[
+            named(&["find", "findOne", "findOneAndUpdate", "findOneAndDelete", "findOneAndReplace", "update",
+                "updateOne", "updateMany", "replaceOne", "deleteOne", "deleteMany", "remove", "count",
+                "countDocuments", "aggregate", "distinct"])
+                .files(&["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "php"])
+                .arguments(&[1], &[])
+                .need(Need::Document),
+            named(&["find", "find_one", "find_one_and_update", "find_one_and_delete", "find_one_and_replace",
+                "update_one", "update_many", "replace_one", "delete_one", "delete_many", "count_documents",
+                "aggregate", "distinct"])
+                .files(PYTHON)
+                .arguments(&[1], &["filter", "pipeline"])
+                .need(Need::Document),
+            named(&["BasicQuery", "BasicDBObject.parse", "Document.parse", "BsonDocument.parse"])
+                .files(JAVA)
+                .arguments(&[1], &[]),
             sink("golem", "data").calls(&["mongo-driver"]),
             sink("kosi", "nosql-query"),
             sink("dosai", "nosql"),
         ],
         checks: checks![],
+        settings: &[],
         remediation: "Build the query from typed values, and refuse input that is an object or an \
                       operator where a plain value is expected.",
     },
@@ -260,6 +320,7 @@ pub const RULES: &[Rule] = &[
             "is_relative_to(", "relative_to(", "commonpath(", "commonprefix(", "IsLocal(",
             "GetFileName(", "basename(", "filepath.Base(", "path.Base(", "filepath.Rel(",
             "secure_filename(", "safe_join(", "SecureJoin(", "OpenInRoot(", "realpath(", "file_name("],
+        settings: &[],
         remediation: "Resolve the path and check that it is still inside the directory that is meant, \
                       or look the file up by an identifier.",
     },
@@ -271,6 +332,26 @@ pub const RULES: &[Rule] = &[
         origin: Origin::Remote,
         sinks: &[
             sink("atom", "ssrf").arguments(&[1], URL_NAMES).need(Need::FreeStart),
+            named(&["fetch", "axios", "axios.get", "axios.post", "axios.put", "axios.patch", "axios.delete",
+                "axios.head", "axios.request", "request", "request.get", "request.post", "request.put", "got",
+                "superagent.get", "superagent.post", "needle", "needle.get", "needle.post", "undici.request",
+                "ky", "ky.get", "ky.post"])
+                .files(JS)
+                .arguments(&[1], &[])
+                .need(Need::FreeStart),
+            named(&["RestTemplate.getForObject", "RestTemplate.getForEntity", "RestTemplate.postForObject",
+                "RestTemplate.postForEntity", "RestTemplate.exchange", "RestTemplate.execute",
+                "Jsoup.connect", "HttpGet", "HttpPost", "HttpPut", "HttpHead", "HttpDelete", "HttpUtil.get",
+                "HttpUtil.post", "Builder.url", "ImageIO.read"])
+                .files(JAVA)
+                .arguments(&[1], &[])
+                .need(Need::FreeStart),
+            named(&["requests.request", "httpx.request", "session.request"])
+                .files(PYTHON)
+                .arguments(&[2], URL_NAMES)
+                .need(Need::FreeStart),
+            named(&["curl_init"]).files(PHP).arguments(&[1], &[]).need(Need::FreeStart),
+            named(&["curl_setopt"]).files(PHP).arguments(&[3], &[]).need(Need::Curl),
             sink("rusi", "network-request").need(Need::FreeStart),
             sink("rusi", "network-connect").need(Need::FreeStart),
             sink("golem", "external-service").need(Need::FreeStart),
@@ -278,6 +359,7 @@ pub const RULES: &[Rule] = &[
             sink("dosai", "network").need(Need::FreeStart),
         ],
         checks: checks![],
+        settings: &[],
         remediation: "Choose the host from a fixed list, and refuse addresses of the internal network \
                       after the name is resolved.",
     },
@@ -289,10 +371,16 @@ pub const RULES: &[Rule] = &[
         origin: Origin::Any,
         sinks: &[
             sink("atom", "template-injection").arguments(&[1], &["source", "template_string", "template"]),
+            named(&["Velocity.evaluate", "VelocityEngine.evaluate"]).files(JAVA).arguments(&[4], &[]),
+            named(&["pug.compile", "pug.render", "jade.compile", "jade.render", "ejs.render", "ejs.compile",
+                "Handlebars.compile", "nunjucks.renderString", "swig.render", "swig.compile", "doT.template"])
+                .files(JS)
+                .arguments(&[1], &[]),
             sink("kosi", "template-injection"),
             sink("dosai", "template"),
         ],
         checks: checks![],
+        settings: &[],
         remediation: "Keep the template fixed and pass the value to it as a variable.",
     },
     Rule {
@@ -318,6 +406,7 @@ pub const RULES: &[Rule] = &[
         ],
         checks: checks!["escape(", "escapeHtml(", "htmlspecialchars(", "htmlentities(", "EscapeString(",
             "HtmlEncode(", "encodeForHTML(", "sanitize(", "bleach.clean(", "escapeHtml4(", "encode_text("],
+        settings: &[],
         remediation: "Let the template engine escape the value, or escape it for the place in the page \
                       where it is written.",
     },
@@ -329,10 +418,15 @@ pub const RULES: &[Rule] = &[
         origin: Origin::Remote,
         sinks: &[
             sink("atom", "unsafe-deserialization").except(&["safe_load", "safe_load_all"]),
+            named(&["XStream.fromXML", "Yaml.load", "Yaml.loadAll", "Yaml.loadAs", "ObjectInputStream.readObject",
+                "XMLDecoder.readObject", "HessianInput.readObject", "JSON.parseObject"])
+                .files(JAVA)
+                .arguments(&[1], &[]),
             sink("kosi", "deserialization"),
             sink("dosai", "deserialization").except(&["System.Text.Json"]),
         ],
         checks: checks!["SafeLoader"],
+        settings: &["SafeConstructor", "setObjectInputFilter", "ValidatingObjectInputStream", "denyTypes(", "allowTypes("],
         remediation: "Use a data format without object types, such as JSON, or a safe loader.",
     },
     Rule {
@@ -341,9 +435,17 @@ pub const RULES: &[Rule] = &[
         severity: Severity::High,
         reaches: "an XML parser that may read external entities",
         origin: Origin::Remote,
-        sinks: &[sink("atom", "xxe").arguments(&[1], &["source", "text", "xml"]), sink("kosi", "xxe"),
+        sinks: &[sink("atom", "xxe").arguments(&[1], &["source", "text", "xml"]),
+            named(&["DocumentBuilder.parse", "SAXParser.parse", "XMLReader.parse", "SAXReader.read",
+                "SAXBuilder.build", "Digester.parse", "DocumentHelper.parseText",
+                "XMLInputFactory.createXMLStreamReader", "XMLInputFactory.createXMLEventReader"])
+                .files(JAVA)
+                .arguments(&[1], &[]),
+            sink("kosi", "xxe"),
             sink("dosai", "xxe")],
-        checks: checks!["resolve_entities=False", "defusedxml", "DtdProcessing.Prohibit", "disallow-doctype-decl"],
+        checks: checks!["resolve_entities=False", "defusedxml", "DtdProcessing.Prohibit"],
+        settings: &["disallow-doctype-decl", "external-general-entities", "ACCESS_EXTERNAL_DTD", "SUPPORT_DTD",
+            "IS_SUPPORTING_EXTERNAL_ENTITIES"],
         remediation: "Switch document type definitions and external entities off in the parser.",
     },
     Rule {
@@ -362,12 +464,18 @@ pub const RULES: &[Rule] = &[
                 .calls(&["redirect", "HttpResponseRedirect", "RedirectResponse"])
                 .arguments(&[1, 2], &["location", "url", "redirect_to"])
                 .need(Need::FreeStart),
+            named(&["sendRedirect"]).files(JAVA).arguments(&[1], &[]).need(Need::FreeStart),
+            // The names of views in Spring.
+            named(&["\"redirect:"]).files(JAVA).need(Need::FreeStart),
+            named(&["setHeader", "addHeader"]).files(JAVA).arguments(&[2], &[]).need(Need::LocationHeader),
+            named(&["header"]).files(PHP).arguments(&[1], &[]).need(Need::LocationHeader),
             sink("golem", "redirect").need(Need::FreeStart),
             sink("kosi", "open-redirect").need(Need::FreeStart),
             sink("dosai", "redirect").except(&["LocalRedirect"]).need(Need::FreeStart),
         ],
         checks: checks!["IsLocalUrl(", "url_has_allowed_host_and_scheme(", "is_safe_url(", "startswith(",
             "startsWith(", "StartsWith(", "HasPrefix("],
+        settings: &[],
         remediation: "Redirect only to paths of this site, or to hosts of a fixed list.",
     },
     Rule {
@@ -384,6 +492,7 @@ pub const RULES: &[Rule] = &[
             sink("dosai", "ldap"),
         ],
         checks: checks!["escape_filter_chars(", "ldap_escape(", "filter_format(", "encodeForLDAP("],
+        settings: &[],
         remediation: "Escape the value for LDAP filters before it is put into one.",
     },
     Rule {
@@ -394,6 +503,7 @@ pub const RULES: &[Rule] = &[
         origin: Origin::Remote,
         sinks: &[sink("dosai", "xpath")],
         checks: checks![],
+        settings: &[],
         remediation: "Pass the value as a variable of the expression.",
     },
     Rule {
@@ -404,6 +514,7 @@ pub const RULES: &[Rule] = &[
         origin: Origin::Remote,
         sinks: &[sink("kosi", "jndi-injection")],
         checks: checks![],
+        settings: &[],
         remediation: "Look up only names of a fixed list.",
     },
 ];
@@ -439,11 +550,7 @@ pub fn atom_tags(rules: &[&'static Rule]) -> Vec<(&'static str, Vec<&'static str
         }
         let mut names = Vec::new();
         if sinks().filter(|s| s.category == tag).all(|s| !s.calls.is_empty()) {
-            // The graph has constructors under one name.
-            names.push("<init>");
-            // The engine compares the last part of a name.
-            let last = |name: &'static str| name.rsplit(['.', '/']).next().unwrap_or(name);
-            names.extend(sinks().filter(|s| s.category == tag).flat_map(|s| s.calls).map(|n| last(n)));
+            names.extend(sinks().filter(|s| s.category == tag).flat_map(|s| s.calls));
             names.sort_unstable();
             names.dedup();
         }

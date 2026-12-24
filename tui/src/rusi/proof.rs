@@ -207,7 +207,7 @@ mod tests {
             report: LoadedReport { report, report_path: String::new() },
             source_root: String::new(),
             callgraph_path: None,
-            dataflow_path: None,
+            dataflow_path: None, memory: Vec::new(),
         }
     }
 

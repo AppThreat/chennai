@@ -18,7 +18,7 @@ pub fn backends() -> Vec<Box<dyn Backend>> {
             report: loaded(include_str!("../rusi/fixtures/calls-4.7.0.json")),
             source_root: "/src/rs".into(),
             callgraph_path: None,
-            dataflow_path: None,
+            dataflow_path: None, memory: Vec::new(),
         }),
         Box::new(golem()),
         Box::new(crate::kosi::KosiCtx { report: loaded(include_str!("../kosi/fixtures/report-4.7.0.json")) }),

@@ -1,7 +1,8 @@
 package io.appthreat.chennai.engine
 
 import io.appthreat.chennai.engine.handlers.QueryHandler
-import io.shiftleft.codepropertygraph.generated.nodes.NewConfigFile
+import io.shiftleft.codepropertygraph.generated.EdgeTypes
+import io.shiftleft.codepropertygraph.generated.nodes.{NewCall, NewConfigFile, NewMethod, NewTag}
 import io.shiftleft.semanticcpg.testing.MockCpg
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
@@ -68,6 +69,40 @@ class QueryHandlerTests extends AnyWordSpec with Matchers:
           QueryHandler.query(withConfigs, "configFiles", pattern, 0, 1).hcursor.get[Int]("total")
       total(Some(".*cdx\\.json")).toOption shouldBe Some(1)
       total(None).toOption shouldBe Some(2)
+
+    "name the nearest entry point that calls the code at a place" in:
+      def method(name: String, from: Int, to: Int) =
+          NewMethod().name(name).fullName(name).filename("src/a.js").isExternal(false)
+              .lineNumber(Integer.valueOf(from)).lineNumberEnd(Integer.valueOf(to))
+      val graph =
+          MockCpg()
+              .withMetaData("JAVASCRIPT", List("base"))
+              .withCustom { (graph, _) =>
+                val (route, helper, inner, unused) =
+                    (method("route", 1, 5), method("helper", 10, 20), method("inner", 12, 14), method("unused", 30, 40))
+                val tag = NewTag().name("framework-route").value("")
+                graph.addEdge(route, tag, EdgeTypes.TAGGED_BY)
+                for (caller, callee) <- List(route -> helper, helper -> inner, inner -> helper) do
+                  val call = NewCall().name(callee.name).methodFullName(callee.name)
+                  graph.addEdge(caller, call, EdgeTypes.AST)
+                  graph.addEdge(caller, call, EdgeTypes.CONTAINS)
+                  graph.addEdge(call, callee, EdgeTypes.CALL)
+                graph.addNode(unused)
+                // Files with the same name in two directories, and a function that starts later.
+                for (file, from) <- List("server.js" -> 1, "api/server.js" -> 2) do
+                  val handler = method(s"in $file", from, 9).filename(file)
+                  graph.addEdge(handler, NewTag().name("framework-route").value(""), EdgeTypes.TAGGED_BY)
+              }
+              .cpg
+      QueryHandler.entriesOf(
+        graph,
+        List("server.js:3", "src/a.js:3", "a.js:11", "src/a.js:13", "src/a.js:35", "src/b.js:3", "src/a.js:x", "")
+      ) shouldBe List(
+        ("server.js:3", "in server.js", 0),
+        ("src/a.js:3", "route", 0),
+        ("a.js:11", "route", 1),
+        ("src/a.js:13", "route", 2)
+      )
 
     "reject unknown kinds" in:
       an[IllegalArgumentException] should be thrownBy QueryHandler.query(cpg, "bogus", None, 0, 10)

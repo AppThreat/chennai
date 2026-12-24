@@ -1,0 +1,100 @@
+# What VAmPI documents about its own weaknesses. See README.md for how labels are made.
+repository = "https://github.com/erev0s/VAmPI"
+commit = "9d79f9dc3cdab2ed27028d52586bf2368cff3aa6"
+
+[[weakness]]
+cwe = "CWE-89"
+file = "models/user_model.py"
+line = 73
+title = "SQL injection through username in get_user"
+basis = "README.md List of Vulnerabilities: SQLi; comment at models/user_model.py:71"
+path = true
+
+[[weakness]]
+cwe = "CWE-321"
+file = "config.py"
+line = 13
+title = "Weak hardcoded JWT signing key 'random'"
+basis = "README.md List of Vulnerabilities: JWT authentication bypass via weak signing key"
+path = false
+
+[[safe]]
+cwe = "CWE-89"
+file = "models/user_model.py"
+line = 80
+basis = "else branch of vuln switch (vuln=0) uses filter_by"
+
+[[safe]]
+cwe = "CWE-639"
+file = "api_views/books.py"
+line = 63
+basis = "vuln=0 branch restricts the book to its owner"
+
+[[safe]]
+cwe = "CWE-639"
+file = "api_views/users.py"
+line = 195
+basis = "vuln=0 branch updates only the token subject's password"
+
+[[safe]]
+cwe = "CWE-1333"
+file = "api_views/users.py"
+line = 163
+basis = "vuln=0 branch uses a non-backtracking-prone regex"
+
+[[safe]]
+cwe = "CWE-915"
+file = "api_views/users.py"
+line = 68
+basis = "else branch ignores the client's admin field"
+
+[[safe]]
+cwe = "CWE-204"
+file = "api_views/users.py"
+line = 108
+basis = "vuln=0 branch gives one generic login error"
+
+[[beyond]]
+cwe = "CWE-639"
+title = "Unauthorized password change of another user (api_views/users.py:189)"
+basis = "README.md List of Vulnerabilities: Unauthorized Password Change"
+
+[[beyond]]
+cwe = "CWE-639"
+title = "Any user can read any book secret (api_views/books.py:51)"
+basis = "README.md List of Vulnerabilities: Broken Object Level Authorization"
+
+[[beyond]]
+cwe = "CWE-915"
+title = "Client can register as admin (api_views/users.py:65)"
+basis = "README.md List of Vulnerabilities: Mass Assignment"
+
+[[beyond]]
+cwe = "CWE-200"
+title = "Debug endpoint returns all users with passwords (api_views/users.py:25)"
+basis = "README.md List of Vulnerabilities: Excessive Data Exposure through debug endpoint"
+
+[[beyond]]
+cwe = "CWE-204"
+title = "User and password enumeration (api_views/users.py:103)"
+basis = "README.md List of Vulnerabilities: User and Password Enumeration"
+
+[[beyond]]
+cwe = "CWE-1333"
+title = "Catastrophic backtracking in email regex (api_views/users.py:144)"
+basis = "README.md List of Vulnerabilities: RegexDOS"
+
+[[beyond]]
+cwe = "CWE-770"
+title = "No rate limiting"
+basis = "README.md List of Vulnerabilities: Lack of Resources & Rate Limiting"
+
+[[beyond]]
+cwe = "CWE-489"
+title = "Flask debug mode on 0.0.0.0 (app.py:19)"
+basis = "app.py:16 comment 'debug on!'"
+
+[[beyond]]
+cwe = "CWE-256"
+title = "Passwords stored and compared in plain text (models/user_model.py:24)"
+basis = "structure: models/user_model.py and api_views/users.py:93"

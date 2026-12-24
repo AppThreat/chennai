@@ -281,7 +281,7 @@ pub fn apply(findings: &mut FindingSet, all: &[&Decisions], root: Option<&str>) 
 
 /// A digest over the statements of a finding's path and of its other places. Line numbers take no
 /// part, so code that only moved gives the same one.
-fn code_digest(finding: &Finding, sources: &mut Sources) -> String {
+pub fn code_digest(finding: &Finding, sources: &mut Sources) -> String {
     let steps = finding.proof.witness.iter().flat_map(|w| &w.steps);
     let steps = steps.map(|s| (s.file.as_str(), s.line, s.code.as_str()));
     let ends = [&finding.source, &finding.sink].map(|l| (l.file.as_str(), l.line, ""));
