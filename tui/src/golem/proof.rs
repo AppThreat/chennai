@@ -94,7 +94,21 @@ pub fn flows(report: &Value) -> Option<Flows> {
 /// did not load or type-check, and failures of the data-flow pass itself.
 fn gaps(report: &Value) -> Vec<String> {
     let df = &report["dataFlow"];
-    let mut gaps: Vec<String> = Vec::new();
+    // A missing module comes first: it takes the flows of each package that uses it.
+    let (missing, other): (Vec<&Value>, Vec<&Value>) = list(&report["diagnostics"])
+        .iter()
+        .filter(|d| text(&d["kind"]) != "memsafe")
+        .partition(|d| text(&d["kind"]) == crate::golem::runner::MISSING_MODULE);
+    let mut gaps: Vec<String> = missing
+        .iter()
+        .map(|d| {
+            format!(
+                "{}. Weaknesses in the packages that use it can be missed. Run `go mod download` where the network \
+                 is allowed, then scan again",
+                text(&d["message"])
+            )
+        })
+        .collect();
     if df["stats"]["truncated"].as_bool() == Some(true) {
         let reasons = list(&df["stats"]["truncationReasons"]);
         gaps.push(
@@ -105,12 +119,7 @@ fn gaps(report: &Value) -> Vec<String> {
     if skipped > 0 {
         gaps.push(format!("{skipped} large functions were skipped"));
     }
-    gaps.extend(
-        list(&report["diagnostics"])
-            .iter()
-            .filter(|d| text(&d["kind"]) != "memsafe")
-            .map(|d| text(&d["message"]).to_string()),
-    );
+    gaps.extend(other.iter().map(|d| text(&d["message"]).to_string()));
     gaps.extend(
         list(&df["diagnostics"])
             .iter()
