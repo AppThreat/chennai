@@ -183,11 +183,12 @@ statement, or comes from the person who runs the program. The report names those
 was not assessed, so that you can look at them. Calls in tests and in a folder named `examples` outside the
 source folders are treated the same way.
 
-For Python, JavaScript, TypeScript, Java, PHP and Go, a path is also left out when chennai can follow every value
-of the call back, through other functions of the project and through all callers, to something harmless: a fixed
-text, a number, an entry of a fixed table, the address of a route, or a condition that lets only such values pass.
-The report names the check with its file and line. A check that only writes to a log, one of another value and a list of what is
-forbidden do not count, and a path stays a finding when anything on the way is not understood.
+For Python, JavaScript, TypeScript, Java, PHP and Go, a path is also left out when chennai can follow every
+value of the call back, through other functions of the project and through all callers, to something harmless:
+a fixed text, a number, an entry of a fixed table, the address of a route, or a condition that lets only such
+values pass. The report names the check with its file and line. A check that only writes to a log, one of
+another value and a list of what is forbidden do not count, and a path stays a finding when anything on the
+way is not understood.
 
 A second set of rules needs no path: a password hashed with a fast algorithm, an outdated cipher, a certificate
 check that is switched off, an old version of TLS, a key that is too short, a token that is not verified, a secret
@@ -199,17 +200,19 @@ protects nothing, so such places are named under what was not assessed. A missin
 [`chennai audit`](#deterministic-audits-chennai-audit) or a person. A certificate check that is switched off only
 under a condition, such as a setting of the user, has low confidence and names the condition.
 
-Templates of pages are read as well: Jinja, Django, Twig, EJS, Handlebars, Pug, Thymeleaf, JSP, ERB, Blade, Razor
-and the templates of Go. Where one writes a value without escaping it, and the code that renders the page takes that
-value from a request or from stored data, the scan reports cross-site scripting. No analyzer has shown such a path, so the
-finding is never called proven, and one about stored data has low confidence. Values that could not be connected
-with the code are listed under what was not assessed. For Haml,
-FreeMarker and Velocity the report only names the lines that may write a value unescaped, and Vue components are not read this way.
+Templates of pages are read as well: Jinja, Django, Twig, EJS, Handlebars, Pug, Thymeleaf, JSP, ERB, Blade,
+Razor and the templates of Go. Where one writes a value without escaping it, and the code that renders the
+page takes that value from a request or from stored data, the scan reports cross-site scripting. No analyzer
+has shown such a path, so the finding is never called proven, and one about stored data has low confidence.
+Values that could not be connected with the code are listed under what was not assessed. For Haml, FreeMarker
+and Velocity the report only names the lines that may write a value unescaped, and Vue components are not read
+this way.
 
-For Android, the scan reads the manifests and the files that they name: parts of the app that others can start,
-backups, traffic without encryption and folders that a file provider shares. In Kotlin and Java it reports values of an
-intent that choose the address of a WebView or start another part of the app. For .NET, chennai tells dosai about
-sources and dangerous calls that dosai does not list, also when the packages of the project are not restored.
+For Android, the scan reads the manifests and the files that they name: parts of the app that others can
+start, backups, traffic without encryption and folders that a file provider shares. In Kotlin and Java it
+reports values of an intent that choose the address of a WebView or start another part of the app. For .NET,
+chennai tells dosai about sources and dangerous calls that dosai does not list, also when the packages of the
+project are not restored.
 
 For Rust only the syntax of unsafe code is read, because more needs a build. `--allow-build` lets rusi use the
 compiler, which finds more. That needs a nightly toolchain and runs the build scripts and macros of the project
