@@ -65,8 +65,13 @@ pub fn lacks_modules(dir: &Path) -> bool {
 
 /// Why golem failed, from what it printed, with what to do about it.
 fn failure(status: std::process::ExitStatus, said: &str) -> String {
-    let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
-    let remedy = if said.contains("GOTOOLCHAIN=local") {
+    // Of a crash, the first line says what there is to say.
+    let crash = said.lines().find(|l| l.starts_with("panic:"));
+    let said = crash.unwrap_or(said).split_whitespace().collect::<Vec<_>>().join(" ");
+    let remedy = if crash.is_some() {
+        ". golem can crash when modules are missing from the module cache: run `go mod download` where the network \
+         is allowed, then scan again"
+    } else if said.contains("GOTOOLCHAIN=local") {
         ". Install that version of Go, because chennai downloads none"
     } else if said.contains("GOPROXY=off") || said.contains("offline") || said.contains("module cache") {
         ". Run `go mod download` where the network is allowed, then scan again"
@@ -149,6 +154,15 @@ pub fn run_golem(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_crash_of_golem_is_said_in_one_line_with_what_may_help() {
+        use std::os::unix::process::ExitStatusExt;
+        let status = std::process::ExitStatus::from_raw(2 << 8);
+        let said = failure(status, "panic: runtime error: nil pointer dereference\n\ngoroutine 1 [running]:\nmain.main()\n");
+        assert!(said.contains("nil pointer") && said.contains("go mod download") && !said.contains("goroutine"), "{said}");
+    }
 
     #[test]
     fn test_find_golem_error_message() {

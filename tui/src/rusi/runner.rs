@@ -44,8 +44,11 @@ fn reason(said: &str) -> String {
     let line = line.trim_end_matches(", or run without --offline");
     let mut reason: String = crate::agent::markdown::visible(line).chars().take(300).collect();
     if said.contains("offline") {
-        let fetch = if line.contains("cargo fetch") { "In the project, run `cargo fetch`" } else { "Run `cargo fetch`" };
-        reason.push_str(&format!(". {fetch} where the network is allowed, then scan again"));
+        reason.push_str(if line.contains("cargo fetch") {
+            ". Then scan again"
+        } else {
+            ". Run `cargo fetch` where the network is allowed, then scan again"
+        });
     }
     reason
 }
