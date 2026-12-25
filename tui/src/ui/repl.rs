@@ -86,7 +86,7 @@ pub(super) fn render_repl(frame: &mut Frame, app: &mut App, theme: &Theme, area:
     // at a non-final row boundary belongs to the start of the next row.
     let (mut caret_row, mut caret_in_col) = {
         let last = spans.len() - 1;
-        (last, cursor - spans[last].0)
+        (last, cursor.saturating_sub(spans[last].0))
     };
     for (idx, &(s, e)) in spans.iter().enumerate() {
         if cursor < e {

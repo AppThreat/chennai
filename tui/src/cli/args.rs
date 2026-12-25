@@ -5,9 +5,9 @@ use chennai::shared;
 use clap::Parser;
 use std::path::PathBuf;
 
-/// Interactive terminal UI for exploring chen atoms, with optional AI agent.
 pub use chennai::config::{role_effort, role_model};
 
+/// Find weaknesses in a project and explore its code, data flows and dependencies.
 #[derive(Parser, Debug)]
 #[command(name = "chennai", version)]
 pub struct Args {

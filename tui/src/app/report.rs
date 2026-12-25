@@ -1,6 +1,7 @@
 //! What is shown, written to a file.
 
 use super::*;
+use crate::agent::markdown::{code_span, fence, inline};
 
 impl App {
     /// Build a body for `:memory save` from the last command and its output.
@@ -30,131 +31,83 @@ impl App {
                     _ => {}
                 }
             }
-        // Result table output.
         } else if let Some(table) = &self.output {
-            body.push_str(&format!("## {}\n\n", table.title));
-            if !table.columns.is_empty() {
-                body.push_str(&format!("| {} |\n", table.columns.join(" | ")));
-                body.push_str(&format!("|{}|\n", table.columns.iter().map(|_| "---".to_string()).collect::<Vec<_>>().join("|")));
-                for row in &table.rows {
-                    body.push_str(&format!("| {} |\n", row.iter().map(|c| c.v.clone()).collect::<Vec<_>>().join(" | ")));
-                }
-                body.push('\n');
-            }
-            body.push_str(&format!("_Total: {} row(s)_\n", table.total));
-        // Flow set output.
+            body.push_str(&table_markdown(table));
         } else if let Some(flows) = &self.flows {
-            body.push_str(&format!("## {}\n\n", flows.title));
-            body.push_str(&format!("_Total: {} flow(s)_\n\n", flows.total));
-            for f in &flows.flows {
-                body.push_str(&format!("**Flow {}:** `{}` → `{}`\n\n", f.id, f.source, f.sink));
-                for step in &f.steps {
-                    body.push_str(&format!("  - `{}` {}\n", step.kind, step.label));
-                }
-                body.push('\n');
-            }
+            body.push_str(&flows_markdown(flows));
         }
 
         body
     }
 
-    /// Write the current output panel content (agent transcript, table, or flows) to a
-    /// timestamped markdown file under `reports_dir`. Returns the file path on success.
-    ///
-    /// The report includes:
-    /// - Agent query and transcript (text, thinking, tool calls, results) when available.
-    /// - Query result tables as markdown tables otherwise.
+    /// Write what the Output panel shows to a Markdown file of its own under `reports_dir`.
     pub fn save_report(&mut self, reports_dir: &std::path::Path) {
-        if self.agent_report_saved {
+        let content = match self.screen() {
+            Screen::Findings => self.findings_markdown(),
+            Screen::Agent => transcript_markdown(&self.agent_transcript),
+            Screen::Table => self.output.as_ref().map(table_markdown).unwrap_or_default(),
+            Screen::Flows => self.flows.as_ref().map(flows_markdown).unwrap_or_default(),
+            Screen::Start | Screen::Failure => String::new(),
+        };
+        if content.is_empty() {
+            self.status = "there is nothing to save yet".into();
             return;
         }
-        let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
-        let filename = format!("chennai_report_{}.md", timestamp);
-        let path = reports_dir.join(&filename);
+        self.write_report(reports_dir, &content);
+    }
 
-        let mut content = String::new();
-        content.push_str("# Chennai Report\n\n");
-        content.push_str(&format!("_Generated: {}_\n\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
+    /// Write the answer of the agent, whatever is shown now. This is done once for each answer.
+    pub fn save_answer(&mut self, reports_dir: &std::path::Path) {
+        let content = transcript_markdown(&self.agent_transcript);
+        self.agent_report_saved = self.write_report(reports_dir, &content);
+    }
 
-        if !self.agent_transcript.is_empty() {
-            // Agent transcript report.
-            for entry in &self.agent_transcript {
-                match entry {
-                    AgentEntry::UserQuery(t) => content.push_str(&format!("## ❯ {}\n\n", t)),
-                    AgentEntry::Text(t) => content.push_str(&format!("{}\n\n", t)),
-                    AgentEntry::Thinking(t) => {
-                        let preview: String = t.chars().take(200).collect();
-                        content.push_str(&format!("> 💭 {}\n\n", preview));
-                    }
-                    AgentEntry::ToolCall { name, input, result, is_error, .. } => {
-                        let input_str = serde_json::to_string_pretty(input).unwrap_or_default();
-                        content.push_str(&format!("### Tool Call: `{}`\n\n", name));
-                        content.push_str(&format!("**Input:**\n```json\n{}\n```\n\n", input_str));
-                        if let Some(r) = result {
-                            let status = if *is_error { "Error" } else { "Result" };
-                            content.push_str(&format!("**{}:**\n```\n{}\n```\n\n", status, r));
-                        }
-                    }
-                    AgentEntry::Error(msg) => {
-                        content.push_str(&format!("**Error:** {}\n\n", msg));
-                    }
-                    AgentEntry::Usage { input_tokens, output_tokens } => {
-                        content.push_str(&format!("_Usage: {} in / {} out_\n\n", input_tokens, output_tokens));
-                    }
-                    AgentEntry::StopReason(reason) => {
-                        content.push_str(&format!("_Stop reason: {}_\n\n", reason));
-                    }
-                    AgentEntry::Done => {
-                        content.push_str("---\n\n");
-                    }
+    fn write_report(&mut self, reports_dir: &std::path::Path, content: &str) -> bool {
+        let now = chrono::Local::now();
+        let content = format!("# Chennai Report\n\n_Generated: {}_\n\n{content}", now.format("%Y-%m-%d %H:%M:%S"));
+        let stem = format!("chennai_report_{}", now.format("%Y%m%d_%H%M%S"));
+        // Two reports of the same second are two files.
+        let written = std::fs::create_dir_all(reports_dir).and_then(|()| {
+            let mut number = 1;
+            loop {
+                let name = if number == 1 { format!("{stem}.md") } else { format!("{stem}_{number}.md") };
+                match std::fs::File::create_new(reports_dir.join(&name)) {
+                    Ok(mut file) => return std::io::Write::write_all(&mut file, content.as_bytes()).map(|()| name),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && number < 100 => number += 1,
+                    Err(e) => return Err(e),
                 }
             }
-        } else if let Some(table) = &self.output {
-            // Result table report.
-            content.push_str(&format!("## {}\n\n", table.title));
-            if !table.columns.is_empty() {
-                content.push_str(&format!("| {} |\n", table.columns.join(" | ")));
-                content.push_str(&format!("|{}|\n", table.columns.iter().map(|_| "---".to_string()).collect::<Vec<_>>().join("|")));
-                for row in &table.rows {
-                    content.push_str(&format!("| {} |\n", row.iter().map(|c| c.v.clone()).collect::<Vec<_>>().join(" | ")));
-                }
-                content.push('\n');
+        });
+        match written {
+            Ok(name) => {
+                // The line is short, so the name of the file comes first.
+                self.status = format!("report saved: {name} in {}", reports_dir.display());
+                self.report_path = Some(reports_dir.join(name));
+                true
             }
-            content.push_str(&format!("_Total: {} row(s)_\n", table.total));
-        } else if let Some(flows) = &self.flows {
-            // Flow report.
-            content.push_str(&format!("## {}\n\n", flows.title));
-            content.push_str(&format!("_Total: {} flow(s)_\n\n", flows.total));
-            for f in &flows.flows {
-                content.push_str(&format!("### Flow {}: `{}` → `{}`\n\n", f.id, f.source, f.sink));
-                if f.mitigated {
-                    content.push_str("> ✓ This flow has a sanitisation/validation step.\n\n");
-                }
-                for step in &f.steps {
-                    let icon = match step.kind.as_str() {
-                        "source" => "⊙",
-                        "sink" => "◎",
-                        "sanitizer" => "✓",
-                        "external" => "⌘",
-                        _ => "·",
-                    };
-                    content.push_str(&format!(
-                        "- {} `{}:{}` `{}` — {}\n",
-                        icon, step.file, step.line, step.method, step.code
-                    ));
-                }
-                content.push('\n');
+            Err(e) => {
+                self.status = format!("the report was not saved: {e}");
+                false
             }
-        } else {
-            content.push_str("_No output data to report._\n");
         }
+    }
 
-        if std::fs::create_dir_all(reports_dir).is_ok() && std::fs::write(&path, &content).is_ok() {
-            self.agent_report_saved = true;
-            self.report_path = Some(path.clone());
-            // The line is short, so the name of the file comes first.
-            self.status = format!("report saved: {filename} in {}", reports_dir.display());
+    /// The findings that are listed, with their paths, and what was left out.
+    fn findings_markdown(&self) -> String {
+        let findings = &self.findings;
+        let mut out = String::new();
+        for finding in findings.visible.iter().filter_map(|at| findings.all.get(*at)) {
+            out.push_str(&crate::findings::markdown_of(finding));
+            out.push('\n');
         }
+        if !findings.filter.is_empty() || !findings.severities.is_empty() {
+            out.push_str(&format!("_{} of {} findings: a filter was set._\n\n", findings.visible.len(), findings.all.len()));
+        }
+        if !findings.left_out.is_empty() {
+            out.push_str("### Left out or not assessed\n\n");
+            findings.left_out.iter().for_each(|note| out.push_str(&format!("- {}\n", inline(note))));
+        }
+        out
     }
 
     /// Build a condensed console-history string from recent REPL entries and the current
@@ -197,5 +150,123 @@ impl App {
         }
 
         lines.join("\n")
+    }
+}
+
+fn transcript_markdown(transcript: &[AgentEntry]) -> String {
+    let mut content = String::new();
+    for entry in transcript {
+        match entry {
+            AgentEntry::UserQuery(t) => content.push_str(&format!("## ❯ {}\n\n", t)),
+            AgentEntry::Text(t) => content.push_str(&format!("{}\n\n", t)),
+            AgentEntry::Thinking(t) => {
+                let preview: String = t.chars().take(200).collect();
+                content.push_str(&format!("> 💭 {}\n\n", preview));
+            }
+            AgentEntry::ToolCall { name, input, result, is_error, .. } => {
+                let input_str = serde_json::to_string_pretty(input).unwrap_or_default();
+                content.push_str(&format!("### Tool Call: `{}`\n\n", name));
+                content.push_str(&format!("**Input:**\n```json\n{}\n```\n\n", input_str));
+                if let Some(r) = result {
+                    let status = if *is_error { "Error" } else { "Result" };
+                    content.push_str(&format!("**{status}:**\n{}", fence(r)));
+                }
+            }
+            AgentEntry::Error(msg) => {
+                content.push_str(&format!("**Error:** {}\n\n", msg));
+            }
+            AgentEntry::Usage { input_tokens, output_tokens } => {
+                content.push_str(&format!("_Usage: {} in / {} out_\n\n", input_tokens, output_tokens));
+            }
+            AgentEntry::StopReason(reason) => {
+                content.push_str(&format!("_Stop reason: {}_\n\n", reason));
+            }
+            AgentEntry::Done => {
+                content.push_str("---\n\n");
+            }
+        }
+    }
+    content
+}
+
+/// A table with what the project says escaped.
+fn table_markdown(table: &ResultTable) -> String {
+    let row = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
+    let mut out = format!("## {}\n\n", inline(&table.title));
+    if !table.columns.is_empty() {
+        out.push_str(&row(table.columns.iter().map(|c| inline(c)).collect()));
+        out.push_str(&row(vec!["---".into(); table.columns.len()]));
+        table.rows.iter().for_each(|r| out.push_str(&row(r.iter().map(|c| inline(&c.v)).collect())));
+        out.push('\n');
+    }
+    out.push_str(&format!("_Total: {} row(s)_\n", table.total));
+    out
+}
+
+fn flows_markdown(flows: &FlowSet) -> String {
+    let mut out = format!("## {}\n\n_Total: {} flow(s)_\n\n", inline(&flows.title), flows.total);
+    for flow in &flows.flows {
+        out.push_str(&format!("### Flow {}: {} to {}\n\n", flow.id, code_span(&flow.source), code_span(&flow.sink)));
+        if flow.mitigated {
+            out.push_str("This flow has a step that checks or cleans the value.\n\n");
+        }
+        for step in &flow.steps {
+            let place = code_span(&format!("{}:{}", step.file, step.line));
+            out.push_str(&format!("- {} {place} {} {}\n", inline(&step.kind), code_span(&step.method), code_span(&step.code)));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table(value: &str) -> ResultTable {
+        serde_json::from_value(serde_json::json!({
+            "title": "Calls", "columns": ["name"], "rows": [[{"v": value}]], "total": 1,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_report_has_what_is_shown_and_not_an_answer_from_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(None, String::new(), Default::default(), None);
+        app.agent_transcript.push(AgentEntry::Text("the answer".into()));
+        app.save_answer(dir.path());
+        assert!(app.agent_report_saved);
+        app.output = Some(table("a|b"));
+        app.choose(Screen::Table);
+        app.save_report(dir.path());
+        let text = std::fs::read_to_string(app.report_path.as_ref().unwrap()).unwrap();
+        assert!(text.contains("| a\\|b |") && !text.contains("the answer"), "{text}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_report_of_the_findings_has_those_that_are_listed() {
+        use crate::findings::tests::finding;
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(None, String::new(), Default::default(), None);
+        app.findings.all = vec![
+            finding("first", ("a.py", 1), crate::agent::finding::Severity::High, &[("a.py", 1, "run(x)")]),
+            finding("second", ("b.py", 2), crate::agent::finding::Severity::High, &[("b.py", 2, "go(y)")]),
+        ];
+        app.findings.open = true;
+        app.findings.set_filter("first");
+        app.save_report(dir.path());
+        let text = std::fs::read_to_string(app.report_path.as_ref().unwrap()).unwrap();
+        assert!(text.contains("run(x)") && !text.contains("go(y)") && text.contains("1 of 2 findings"), "{text}");
+    }
+
+    #[test]
+    fn without_a_result_no_file_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(None, String::new(), Default::default(), None);
+        app.save_report(dir.path());
+        assert_eq!(app.status, "there is nothing to save yet");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }

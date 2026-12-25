@@ -151,7 +151,7 @@ pub(super) fn render_output_table(frame: &mut Frame, app: &mut App, theme: &Them
                     Style::default().fg(theme.muted),
                 )),
                 Line::from(Span::styled(
-                    "Press r for data flows · / to filter · 1-9 to sort by column.",
+                    "Press d for data flows · / to filter · 1-9 to sort by column.",
                     Style::default().fg(theme.muted),
                 )),
             ]);

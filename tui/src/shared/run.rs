@@ -1053,18 +1053,23 @@ impl Scope {
     /// started in it.
     pub fn end(&self) {
         self.0.store(true, Ordering::SeqCst);
-        let children = held(&CHILDREN);
-        let mine = || children.iter().filter(|c| c.scope.as_ref().is_some_and(|s| Arc::ptr_eq(&s.0, &self.0)));
+        let (ids, unfinished) = {
+            let children = held(&CHILDREN);
+            let mine = || children.iter().filter(|c| c.scope.as_ref().is_some_and(|s| Arc::ptr_eq(&s.0, &self.0)));
+            #[cfg(windows)]
+            mine().filter_map(|c| c.job.as_ref()).for_each(sys::Job::end);
+            #[cfg(windows)]
+            let mine = || mine().filter(|c| c.job.is_none());
+            let ids: Vec<u32> = mine().map(|c| c.id).collect();
+            let unfinished: Vec<PathBuf> = mine().flat_map(|c| c.unfinished.clone()).collect();
+            (ids, unfinished)
+        };
+        // Without the lock, because the programs get time to end, and others start and end theirs.
         #[cfg(unix)]
-        sys::end_groups(&mine().map(|c| c.id).collect::<Vec<_>>());
+        sys::end_groups(&ids);
         #[cfg(windows)]
-        for child in mine() {
-            match &child.job {
-                Some(job) => job.end(),
-                None => sys::taskkill(child.id),
-            }
-        }
-        mine().flat_map(|c| &c.unfinished).for_each(|file| remove_part(file));
+        ids.into_iter().for_each(sys::taskkill);
+        unfinished.iter().for_each(|file| remove_part(file));
     }
 }
 

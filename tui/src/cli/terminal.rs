@@ -68,6 +68,15 @@ pub fn restore() {
 
 /// Take the screen, show the session until it is left, and give the screen back.
 pub fn run(mut driver: Driver, theme: &Theme) -> Result<(), Box<dyn std::error::Error>> {
+    // The message of a panic is lost on the other screen, and the shell gets a raw terminal.
+    let drawing = thread::current().id();
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        if thread::current().id() == drawing {
+            restore();
+        }
+        before(panic);
+    }));
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;

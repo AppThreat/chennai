@@ -127,7 +127,7 @@ impl Driver {
             changed |= self.app.drain_agent_events();
             // Auto-save report when agent transitions from running to done.
             if !self.app.agent_active && !self.app.agent_report_saved {
-                self.app.save_report(&self.reports_dir);
+                self.app.save_answer(&self.reports_dir);
             }
         }
 
