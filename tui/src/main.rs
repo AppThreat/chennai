@@ -37,7 +37,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     config.debug = args.debug;
     config.role_models = args.role_model.iter().cloned().collect();
     config.role_efforts = args.role_effort.iter().cloned().collect();
-    let theme = match args.theme.as_str() { "light" => Theme::light(), _ => Theme::dark() };
+    let theme = Theme::choose(args.theme.as_deref(), |name| std::env::var(name).ok())
+        .unwrap_or_else(|why| exit_unreadable(&why));
     let json = args.json.then_some(args.schema);
 
     let project = Project::open(Options {

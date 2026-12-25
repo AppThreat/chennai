@@ -303,6 +303,8 @@ fn action_name(action: Action) -> &'static str {
         Action::Filter => "Search the findings",
         Action::Group => "Group the findings",
         Action::Editor => "Open in the editor",
+        Action::HistoryBack => "Back",
+        Action::HistoryForward => "Forward",
         Action::Cancel => "Stop",
         Action::Quit => "Quit",
         _ => "Other",

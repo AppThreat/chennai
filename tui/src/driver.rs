@@ -248,6 +248,10 @@ impl Driver {
             self.app.agent_slash_effort = None;
             self.app.agent_active = false;
             self.app.agent_transcript.push(AgentEntry::StopReason("cancelled".into()));
+            if let Some(entry) = self.app.repl.entries.last_mut() {
+                entry.status = "cancelled".into();
+                entry.ok = false;
+            }
             return true;
         }
         if let Some(preparing) = &self.preparing {

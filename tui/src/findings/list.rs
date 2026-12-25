@@ -249,7 +249,10 @@ impl App {
     fn filter_status(&self) -> String {
         match self.findings.filter.as_str() {
             "" => "all findings are listed".into(),
-            _ => format!("{} of {} findings listed; Esc lists all", self.findings.visible.len(), self.findings.all.len()),
+            _ => {
+                let (shown, open) = (self.findings.visible_open(), self.findings.open_count());
+                format!("{shown} of {open} findings listed; Esc lists all")
+            }
         }
     }
 

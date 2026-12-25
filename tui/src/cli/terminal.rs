@@ -7,13 +7,14 @@ use chennai::startup::{Host, Notice};
 use chennai::ui::{self, theme::Theme};
 use chennai::{keys, shared};
 use crossterm::{
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind},
+    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton, MouseEventKind},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::backend::CrosstermBackend;
 use std::io::{self, Write};
 use std::thread;
+use std::time::{Duration, Instant};
 
 /// Asks on standard error and reads the answer from standard input.
 pub struct Prompts;
@@ -60,7 +61,7 @@ pub fn restore() {
         return;
     }
     // Let a frame that is being drawn finish.
-    thread::sleep(std::time::Duration::from_millis(60));
+    thread::sleep(Duration::from_millis(60));
     let _ = disable_raw_mode();
     let _ = execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::Show);
 }
@@ -88,26 +89,34 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     theme: &Theme,
 ) -> io::Result<()> {
     let reports_dir = driver.reports_dir().to_path_buf();
+    let mut frames = Frames::new(Instant::now());
     loop {
         shared::run::hold_if_stopping();
-        terminal.draw(|frame| ui::render(frame, &mut driver.app, theme))?;
+        frames.changed |= driver.tick();
+        if frames.due(Instant::now(), driver.app.animating()) {
+            driver.app.advance_spinner();
+            frames.changed = true;
+        }
+        if std::mem::take(&mut frames.changed) {
+            terminal.draw(|frame| ui::render(frame, &mut driver.app, theme))?;
+        }
 
         if driver.app.should_quit { return Ok(()); }
 
-        // Every frame is drawn, so what the tick says is not needed here.
-        driver.tick();
-
-        if !event::poll(std::time::Duration::from_millis(50))? {
+        if !event::poll(Duration::from_millis(50))? {
             continue;
         }
 
-        match event::read()? {
+        let event = event::read()?;
+        frames.changed = changes_the_screen(&event);
+        match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => keys::handle_key(&mut driver.app, key, &reports_dir),
             Event::Mouse(m) => keys::handle_mouse(&mut driver.app, m),
             _ => {}
         }
         if let Some(editor) = driver.app.editor_request.take() {
             open_editor(terminal, &mut driver.app.status, &editor)?;
+            frames.changed = true;
         }
     }
 }
@@ -131,4 +140,68 @@ fn open_editor<B: ratatui::backend::Backend<Error = io::Error>>(
     terminal.clear()?;
     *status = ran.map_or_else(|why| why, |()| "back from the editor".into());
     Ok(())
+}
+
+/// How long a frame of the spinner stays.
+const SPIN: Duration = Duration::from_millis(100);
+
+/// When the screen is drawn again: after something changed, and for the spinner. Nothing is
+/// drawn, and so nothing is written to the terminal, while nothing happens.
+struct Frames {
+    changed: bool,
+    spun: Instant,
+}
+
+impl Frames {
+    fn new(now: Instant) -> Self {
+        Frames { changed: true, spun: now }
+    }
+
+    /// Whether the spinner is to show its next frame.
+    fn due(&mut self, now: Instant, animating: bool) -> bool {
+        let due = animating && now.duration_since(self.spun) >= SPIN;
+        if due {
+            self.spun = now;
+        }
+        due
+    }
+}
+
+/// Whether what is shown can differ after `event`. The pointer moving over it changes nothing.
+fn changes_the_screen(event: &Event) -> bool {
+    match event {
+        Event::Key(key) => key.kind == KeyEventKind::Press,
+        Event::Mouse(m) => matches!(
+            m.kind,
+            MouseEventKind::Down(MouseButton::Left) | MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
+        ),
+        Event::Resize(..) => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+
+    #[test]
+    fn only_keys_clicks_the_wheel_and_a_new_size_draw_again() {
+        let mouse = |kind| Event::Mouse(MouseEvent { kind, column: 0, row: 0, modifiers: KeyModifiers::NONE });
+        assert!(changes_the_screen(&Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE))));
+        assert!(changes_the_screen(&Event::Resize(80, 24)));
+        assert!(changes_the_screen(&mouse(MouseEventKind::ScrollDown)));
+        assert!(!changes_the_screen(&mouse(MouseEventKind::Moved)));
+        assert!(!changes_the_screen(&Event::FocusGained));
+    }
+
+    #[test]
+    fn the_spinner_alone_is_timed() {
+        let start = Instant::now();
+        let mut frames = Frames::new(start);
+        assert!(!frames.due(start + SPIN * 5, false));
+        assert!(!frames.due(start + SPIN / 2, true));
+        assert!(frames.due(start + SPIN, true));
+        assert!(!frames.due(start + SPIN + SPIN / 2, true));
+    }
 }
