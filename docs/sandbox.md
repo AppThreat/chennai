@@ -9,7 +9,8 @@ and the paths come from `grants.rs` beside it.
 
 The analyzers read code that you may not trust. chennai can run them, and most other programs that it
 starts, in a sandbox made with [safer-exec](https://github.com/cdxgen/safer-exec): no network, and only the
-files that the tool needs. It is off unless you ask for it.
+files that the tool needs. chennai starts its engine, `safer-exec-rt`, directly, so the sandbox needs no Node.js
+of its own. It is off unless you ask for it.
 
 ```bash
 chennai scan ./app --sandbox auto
@@ -25,13 +26,30 @@ chennai scan ./app --sandbox auto
 `~/.config/chennai/config.toml`. A project can set the same key in its `.chennai/config.toml`, and that only
 makes the mode stricter, also than the command line.
 
-safer-exec has to be 1.4.5 or later, because `--stdin`, `--no-default-tmp` and the list of refusals are
-missing before. With an older release the engine and programs built with GraalVM run without the sandbox under
-`auto`, and `require` refuses them. Install it with `npm install -g @cdxgen/safer-exec`, or set
-`SAFER_EXEC_CMD` to a build of it. `chennai doctor` shows what is found.
+The engine has to speak contract 2 of safer-exec, which `safer-exec-rt --describe` lists. `chennai setup`
+installs it with npm, from the package of safer-exec for your system and processor. chennai looks for it in this
+order, and never takes one that lies in the analyzed project, also through a link:
+
+1. the file that `SAFER_EXEC_RT_CMD` names,
+2. the package that `chennai setup` installed,
+3. `safer-exec-rt` on `PATH`,
+4. the package inside a global `@cdxgen/safer-exec`.
+
+An engine without contract 2 is not used: `auto` runs the programs without a sandbox and says so, and `require`
+does not start them. `SAFER_EXEC_CMD`, which named the command line of safer-exec, is no longer used.
+`chennai doctor` shows the engine that is found, its version, its contract and the level of the machine.
 macOS and Linux are supported, and so is Windows 11 in a terminal of a signed-in user, except for atom, cdxgen
 and kosi: there `auto` runs them without a sandbox and says so, and `require` does not start them.
 See [platforms](#platforms).
+
+## A run that did not end as asked
+
+For each program the engine writes a report that says how the program was isolated and how the run ended. The
+status of a program and what it wrote count only when that report is complete. When the engine is killed,
+refuses the run, applies less than the full sandbox where it was asked for, or writes something that chennai
+cannot read, the step fails with an error that names the engine. The output of that run is removed, and the
+report of the scan is incomplete. A program whose arguments, variables or paths are not UTF-8 cannot be
+described to the engine and is not started, in `auto` as in `require`.
 
 ## Incomplete reports
 
@@ -51,7 +69,9 @@ analyzes the project again.
 It has no network and no write access to places that start programs later, such as shell profiles. On macOS
 it has no access to `/tmp` unless it is granted. It may read its own installation, that of its interpreter
 and of the helpers of its profile, and what the run names. It may write what the run names and a temp
-folder of its own. Of the environment it gets `PATH`, `HOME`, `TERM`, the locale and the few variables of
+folder of its own. It can read its working directory, which is that temp folder when chennai would otherwise
+pass on the temp folder of the machine. Node.js is granted to the tools that run on it, and to no other. Of the
+environment it gets `PATH`, `HOME`, `TERM`, the locale and the few variables of
 its profile, and never one whose name says that it holds a key, token or password. No program is looked up in
 a folder of `PATH` that lies in the analyzed project.
 
@@ -92,7 +112,7 @@ is printed and does not mark a report.
 | docker or podman | access to its socket is access to the machine, and `reproduce` isolates its containers itself |
 
 chennai itself is not wrapped either: it reads the project and, for the agent, talks to the model provider.
-It also runs safer-exec, `go env` (to find the Go folders, when a profile needs them) and, to end programs,
+It also runs safer-exec-rt, `go env` (to find the Go folders, when a profile needs them) and, to end programs,
 the process tools of the system outside the sandbox.
 
 ## Platforms
@@ -116,10 +136,13 @@ could still not read secrets, write outside its folders, use the network or sign
 version 6.12 or later. What it leaves in the background survives the run there. On an older kernel `reduced`
 holds back less. Hosts with AppArmor, such as Ubuntu, were not tried.
 
+On Windows the Rust compiler does not find the linker of Visual Studio in the sandbox, so the tests of a patch to
+a Rust project fail there. `--sandbox off` runs them without.
+
 The tests of a patch may use the loopback interface on Linux, where the sandbox has one of its own, and not on
 macOS, where it would reach the services of the machine.
 
-On Windows the sandbox needs Windows 11 with the BaseContainer API, which `safer-exec diagnostics` shows, and
+On Windows the sandbox needs Windows 11 with the BaseContainer API, which `safer-exec diagnostics` of the npm package `@cdxgen/safer-exec` shows, and
 a terminal of a signed-in user. Over SSH or from a service, Windows cannot start Node.js, Java or git in a
 container, and chennai reports that there is no sandbox. atom, cdxgen and kosi run without one, because Java
 cannot resolve the path of a file there and would leave files out. `auto` says so, and `require` does not
@@ -132,9 +155,13 @@ Windows 11 for ARM64. Windows has no check of who owns a file yet.
 
 Tests run a hostile program in place of each tool. It tries to read secrets, to write outside its folders, to
 use the network and to reach chennai itself. `cargo test hostile -- --ignored` does this on macOS and
-`cargo test --test sandbox_linux` on Linux, both with `SAFER_EXEC_CMD` set. On Windows the command is that of
-macOS, in a session with a desktop, and it leaves out atom, cdxgen and kosi. Every such attempt was refused on all
-three; what a profile allows on purpose is in the table above.
+`cargo test --test sandbox_linux` on Linux, also in a container, both with `SAFER_EXEC_RT_CMD` set. Without it the
+Linux tests say that they are skipped. On Windows the command is that of macOS, in a session with a desktop, and
+it leaves out atom, cdxgen and kosi. What a profile allows on purpose is in the table above. A script stands in
+for the engine in `cargo test --test sandbox_engine`, which needs no sandbox.
+
+The tests also read the schema and the example reports of the contract, of which `tui/tests-data/contract` is a
+copy. `python3 ci/check_contract.py <safer-exec checkout>` says whether the copy is still the same.
 
 ## Limits
 
@@ -161,4 +188,5 @@ Starting a program in the sandbox adds little, but on macOS asking for the refus
 Small projects take up to a few seconds longer: +55 to +122 % was measured on tiny samples. Over three noisy
 runs of a scan that takes 36 to 45 s, the median was +0.3 % and the mean +14 %.
 On Linux a sample took 4.3 s instead of 3.5 s, and chennai's own Rust code 4.1 s instead of 3.2 s (medians of
-three runs).
+three runs). These times were measured when chennai started the Node.js command line of safer-exec, which
+adds the start of Node.js to each program.

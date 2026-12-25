@@ -1,9 +1,10 @@
 use super::grants::{self, Grants, Host, Request};
 use super::profiles::{ALL, Starts};
-use super::safer::{Level, SaferExec};
+use super::wrap::{Run, configuration};
 use super::*;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::process::Command;
 
 #[test]
 fn every_tool_has_one_profile() {
@@ -240,78 +241,51 @@ fn rust_tools_do_not_see_the_credentials_of_cargo() {
     assert!(grants.reads.contains(&machine.at("home/.cargo/config.toml")));
 }
 
-fn options_of(help: &str, grants: &Grants, strict: bool) -> Vec<OsString> {
-    let safer = SaferExec::of_help("/s".into(), "1.0.0", help);
-    wrap::options(&safer, grants, strict, Path::new("/w"), true, Some(Path::new("/d/denials.json")))
+fn configured(grants: &Grants, given: &Command) -> Result<rt::Config, String> {
+    let arguments = [OsString::from("a b,$HOME"), OsString::from("é")];
+    let run = Run { program: Path::new("/p"), arguments: &arguments, cwd: Path::new("/w"), report: Path::new("/r") };
+    configuration(&run, grants, given)
 }
 
 #[test]
-fn only_options_that_safer_exec_knows_are_given() {
-    let new = "--strict --stdin --no-default-tmp --denials-output-file=<f> --no-registry-settings";
-    let old = "--strict --stdin-is-not-this --allow-hidden";
+fn the_configuration_holds_the_grants_and_the_variables_that_pass() {
     let mut grants = Grants { hidden: true, ..Default::default() };
-    grants.writes.insert("/a b,$HOME/é".into());
-    let given = options_of(new, &grants, true);
-    for option in ["--timeout=0", "--disable-network", "--deny-persistence-writes", "--strict", "--no-default-tmp", "--stdin", "--allow-hidden", "--write-path=/a b,$HOME/é", "--denials-output-file=/d/denials.json"] {
-        assert!(given.iter().any(|o| o == option), "{option} {given:?}");
-    }
-    let given = options_of(old, &grants, false);
-    for option in ["--strict", "--no-default-tmp", "--stdin", "--no-registry-settings"] {
-        assert!(!given.iter().any(|o| o == option), "{option} {given:?}");
-    }
-}
-
-#[test]
-fn what_safer_exec_lacks_is_said_for_each_tool() {
-    let old = SaferExec::of_help("/s".into(), "safer-exec 1.4.4", "--strict");
-    assert_eq!(old.version, "1.4.4");
-    assert!(old.cannot_hold(profile(Tool::Engine)).unwrap().contains("--stdin"));
-    assert!(old.cannot_hold(profile(Tool::Atom)).unwrap().contains("GraalVM"));
-    assert!(old.cannot_hold(profile(Tool::Golem)).is_none());
-    assert!(old.notes().iter().any(|n| n.contains("does not list")));
-    let new = SaferExec::of_help("/s".into(), "1.5.0", "--strict --stdin --no-default-tmp --denials-output-file=<f>");
-    // On Windows the programs that resolve paths in Java are not held by any release.
-    assert!(ALL.iter().all(|p| cfg!(windows) && p.graal || new.cannot_hold(p).is_none()) && new.missing_for_all().is_none());
-    assert_eq!(new.level, Level::Full);
-}
-
-/// A stand-in for safer-exec, which runs what follows `--` and says something of its own.
-#[cfg(unix)]
-fn fake(dir: &Path) -> PathBuf {
-    let path = dir.join("safer-exec");
-    let script = r#"#!/bin/sh
-case "$1" in
-  --version) echo 9.9.9; exit 0;;
-  --help) echo '--strict --stdin --no-default-tmp'; exit 0;;
-esac
-while [ "$1" != "--" ]; do shift; done
-shift
-echo 'safer-exec: warning: of the sandbox' >&2
-"$@"
-"#;
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    path
+    grants.reads.insert("/a b,$HOME".into());
+    grants.writes.insert("/w".into());
+    grants.starts = Some(["/p".into()].into());
+    grants.pass.extend(["CHN_GIVEN", "CHN_SET", "CHN_REMOVED", "CHN_UNSET"].map(String::from));
+    grants.set.insert("CHN_SET".into(), "of the sandbox".into());
+    let mut given = Command::new("x");
+    given.env("CHN_GIVEN", "a").env("CHN_SET", "of the caller").env("CHN_OTHER", "b").env_remove("CHN_REMOVED");
+    let config = configured(&grants, &given).unwrap();
+    assert_eq!(config.args, ["a b,$HOME", "é"]);
+    assert_eq!((config.cmd.as_str(), config.working_dir.as_str(), config.report_file.as_str()), ("/p", "/w", "/r"));
+    assert_eq!((config.read_paths, config.write_paths, config.allow_exec), (vec!["/a b,$HOME".into()], vec!["/w".into()], vec!["/p".into()]));
+    assert!(config.allow_hidden && config.disable_network && !config.block_fork);
+    let env = [("CHN_GIVEN", "a"), ("CHN_SET", "of the sandbox")];
+    assert_eq!(config.env, env.map(|(n, v)| (n.to_string(), v.to_string())).into());
+    assert_eq!(config.allow_envs, ["CHN_GIVEN", "CHN_REMOVED", "CHN_SET", "CHN_UNSET"]);
+    assert_eq!(config.use_reaper, cfg!(target_os = "linux"));
+    grants.block_fork = true;
+    assert!(!configured(&grants, &given).unwrap().use_reaper);
 }
 
 #[cfg(unix)]
 #[test]
-fn safer_exec_is_found_by_its_variable_or_on_path_and_never_in_the_project() {
-    let dir = tempfile::tempdir().unwrap();
-    let project = tempfile::tempdir().unwrap();
-    let outside = fake(dir.path());
-    let inside = fake(project.path());
-    let found = safer::find_from(Some(outside.clone()), None, Some(project.path())).unwrap();
-    assert_eq!((found.version.as_str(), found.stdin), ("9.9.9", true));
-    let found = safer::find_from(None, Some(outside.clone()), None).unwrap();
-    assert_eq!(found.program, outside);
-    let why = safer::find_from(Some(inside), Some(outside.clone()), Some(project.path())).unwrap_err();
-    assert!(why.contains("lies in the analyzed project"), "{why}");
-    // A variable that names no program does not fall back to PATH.
-    let why = safer::find_from(Some(dir.path().join("gone")), Some(outside), None).unwrap_err();
-    assert!(why.contains("SAFER_EXEC_CMD"), "{why}");
-    let why = safer::find_from(None, None, None).unwrap_err();
-    assert!(why.contains("was not found") && why.contains("npm install"), "{why}");
+fn nothing_is_configured_with_a_name_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStringExt;
+    let odd = || OsString::from_vec(b"/a/\xff".to_vec());
+    let plain = Command::new("x");
+    for place in 0..4 {
+        let mut grants = Grants::default();
+        match place {
+            0 => drop(grants.reads.insert(odd().into())),
+            1 => drop(grants.writes.insert(odd().into())),
+            2 => grants.starts = Some([odd().into()].into()),
+            _ => drop(grants.set.insert("CHN_ODD".into(), odd())),
+        }
+        assert!(configured(&grants, &plain).unwrap_err().contains("not UTF-8"), "{place}");
+    }
 }
 
 #[cfg(unix)]
@@ -368,7 +342,7 @@ fn a_project_cannot_make_git_read_another_repository() {
     assert!(granted("gitdir: ../other/.git\n"));
 }
 
-/// safer-exec leaves what a program started in the background running, with its errors open.
+/// The engine can leave what a program started in the background running, with its errors open.
 #[cfg(unix)]
 #[test]
 fn the_errors_of_a_wrapped_program_end_soon_after_it_does() {
@@ -399,7 +373,7 @@ fn on_windows_no_list_of_programs_is_asked_for_and_the_home_of_windows_is_empty(
 #[cfg(windows)]
 #[test]
 fn on_windows_the_programs_that_resolve_paths_in_java_are_not_held() {
-    let safer = SaferExec::of_help("safer-exec".into(), "1.4.5", "--strict --stdin --no-default-tmp");
+    let safer = SaferExec { program: "safer-exec-rt.exe".into(), version: "1".into(), level: Level::Full };
     for tool in [Tool::Atom, Tool::Cdxgen, Tool::Kosi] {
         assert!(safer.cannot_hold(profile(tool)).is_some(), "{tool:?}");
     }
@@ -422,12 +396,22 @@ fn the_folders_of_windows_are_too_broad_and_an_installation_in_them_is_not() {
 
 #[cfg(windows)]
 #[test]
-fn the_launcher_that_npm_writes_is_not_given_to_cmd() {
-    let dir = tempfile::tempdir().unwrap();
-    let script = dir.path().join("node_modules/@cdxgen/safer-exec/src/cli.js");
-    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
-    std::fs::write(&script, "").unwrap();
-    let command = super::safer::start(&dir.path().join("safer-exec.cmd"), None);
-    assert!(command.get_program().to_string_lossy().to_ascii_lowercase().ends_with("node.exe"));
-    assert_eq!(command.get_args().next().map(std::path::PathBuf::from), Some(script));
+fn a_program_of_a_virtual_environment_can_read_the_python_it_was_made_from() {
+    let machine = Machine::new();
+    let blint = machine.program("venv/Scripts/blint.exe", "x");
+    machine.program("Python314/python.exe", "x");
+    let base = machine.at("Python314");
+    machine.program("venv/pyvenv.cfg", &format!("home = {}\r\nversion = 3.14.0\r\n", base.display()));
+    let grants = machine.grants(Tool::Blint, &blint, &[]).unwrap();
+    assert!(grants.reads.contains(&base) && grants.reads.contains(&machine.at("venv")), "{:?}", grants.reads);
+}
+
+#[test]
+fn a_dotnet_program_is_told_that_the_system_has_no_icu() {
+    const NAME: &str = "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT";
+    let mut machine = Machine::new();
+    let program = machine.program("tools/bin/dosai", "x");
+    assert!(!machine.grants(Tool::Dosai, &program, &[]).unwrap().pass.contains(NAME));
+    machine.host.vars.insert(NAME.into(), "1".into());
+    assert!(machine.grants(Tool::Dosai, &program, &[]).unwrap().pass.contains(NAME));
 }

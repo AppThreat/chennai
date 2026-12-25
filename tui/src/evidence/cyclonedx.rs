@@ -1,5 +1,6 @@
 //! Records from a CycloneDX document: SBOM, CBOM, SaaSBOM, AI-BOM, OBOM, HBOM or VDR.
 
+use super::results::is_settled;
 use super::{add_fact, clean, Claim, Evidence, Kind, Record};
 use crate::agent::finding::Location;
 use serde_json::Value;
@@ -68,7 +69,8 @@ pub fn read(evidence: &mut Evidence, bom: &Value, from_project: bool) -> bool {
         evidence.looked_for(Kind::Service, &producer);
         evidence.add(service_record(service, &producer, from_project));
     }
-    for advisory in list(bom, "vulnerabilities") {
+    let advisories = list(bom, "vulnerabilities").iter();
+    for advisory in advisories.filter(|a| !is_settled(text(&a["analysis"], "state"), from_project)) {
         evidence.add(advisory_record(advisory, &producer, from_project));
     }
     !components.is_empty() || !evidence.assessed.is_empty()

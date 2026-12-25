@@ -1,0 +1,28 @@
+{
+  "name": "grants of paths that do not exist are left out",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "readPaths": [
+      "${dir}/file",
+      "${dir}/none"
+    ],
+    "writePaths": [
+      "${dir}/none"
+    ]
+  },
+  "effective": {
+    "readPaths": [
+      "${dir}/file"
+    ]
+  },
+  "lacks": {
+    "readPaths": [
+      "${dir}/none"
+    ],
+    "writePaths": [
+      "${dir}/none"
+    ]
+  }
+}

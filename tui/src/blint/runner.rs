@@ -52,9 +52,18 @@ pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<
         scan_args.push("--disassemble");
         scan_args.push("--export-callgraph-graphml");
     }
+    // blint names the metadata file after the full input file name *including* its
+    // extension (e.g. `app.apk` → `app.apk-metadata.json`), so use `file_name`, not `file_stem`.
+    let base = artifact_path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "artifact".to_string());
+    let metadata_path = output_dir.join(format!("{base}{BLINT_METADATA_SUFFIX}"));
+
     let (status, complaint) = Launch::new(Tool::Blint, &blint_bin)
         .reads(artifact_path)
         .writes(output_dir)
+        .unfinished(&metadata_path)
         .args(&scan_args)
         // Stdout belongs to the JSON document of a run.
         .stdout(crate::shared::messages())
@@ -67,14 +76,6 @@ pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<
         return Err(format!("blint scan exited with {status}{why}"));
     }
 
-    // blint names the metadata file after the full input file name *including* its
-    // extension (e.g. `app.apk` → `app.apk-metadata.json`), so use `file_name`, not `file_stem`.
-    let base = artifact_path
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "artifact".to_string());
-    let metadata_path = output_dir.join(format!("{base}{BLINT_METADATA_SUFFIX}"));
-
     // 2. Deep SBOM generation (best-effort — a missing SBOM must not fail the scan).
     let sbom_path = if deep {
         let sbom_out = output_dir.join(BLINT_SBOM_FILENAME);
@@ -82,6 +83,7 @@ pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<
         let ok = Launch::new(Tool::Blint, &blint_bin)
             .reads(artifact_path)
             .writes(output_dir)
+            .unfinished(&sbom_out)
             .args(["sbom", "-i", &artifact, "-o", &sbom_out_str, "--deep"])
             .stdout(std::process::Stdio::null())
             .stderr(crate::shared::messages())

@@ -1,0 +1,25 @@
+{
+  "name": "a hidden path below a folder of allowHiddenBelow is granted",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "readPaths": [
+      "${dir}/.hidden"
+    ],
+    "writePaths": [
+      "${dir}/.hidden"
+    ],
+    "allowHiddenBelow": [
+      "${dir}"
+    ]
+  },
+  "effective": {
+    "readPaths": [
+      "${dir}/.hidden"
+    ],
+    "writePaths": [
+      "${dir}/.hidden"
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+{"report":2,"engine":"1.4.5"}
+{"dropped":[{"path":"/a","reason":"missing"},{"path":"/b/.c","reason":"hidden"}]}
+{"isolation":{"level":"reduced","missing":["user-namespaces","mount-namespace","pid-namespace"],"notes":["a note"]}}
+{"message":{"level":"warning","text":"w"}}
+{"exit":{"by":"command","code":3,"signal":null,"timedOut":false}}

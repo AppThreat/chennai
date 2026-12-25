@@ -1,0 +1,14 @@
+{
+  "name": "a path to protect has to exist",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "readOnlyPaths": [
+      "${dir}/missing"
+    ]
+  },
+  "error": {
+    "field": "readOnlyPaths[0]"
+  }
+}

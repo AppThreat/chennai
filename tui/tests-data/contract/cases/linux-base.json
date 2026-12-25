@@ -1,0 +1,15 @@
+{
+  "name": "Linux base paths and the files that resolve names",
+  "platform": "linux",
+  "config": {
+    "contract": 2,
+    "cmd": "tool"
+  },
+  "effective": {
+    "readPaths": [
+      "/usr",
+      "/dev/null",
+      "/etc/hosts"
+    ]
+  }
+}

@@ -60,6 +60,15 @@ pub fn is_credential(name: &str) -> bool {
         || name.ends_with("_AUTH")
 }
 
+/// The Python that a virtual environment was made from, for a program in the `Scripts` of one. On
+/// Windows the environment has no link to it, only a small program that starts it.
+fn base_python(program: &Path) -> Option<PathBuf> {
+    let settings = resolved(program).parent()?.parent()?.join("pyvenv.cfg");
+    let text = std::fs::read_to_string(settings).ok()?;
+    let home = text.lines().filter_map(|l| l.split_once('=')).find(|(key, _)| key.trim() == "home")?.1.trim();
+    Some(PathBuf::from(home).join("python.exe")).filter(|p| p.is_absolute())
+}
+
 impl Host {
     pub fn here(project: Option<PathBuf>) -> Host {
         let vars: BTreeMap<String, String> = crate::shared::environment::vars_os()
@@ -150,6 +159,11 @@ impl Host {
             let Some(interpreter) = self.interpreter(&script) else { break };
             found.extend(self.installation(&interpreter));
             script = interpreter;
+        }
+        if cfg!(windows)
+            && let Some(python) = base_python(path)
+        {
+            found.extend(self.installation(&python));
         }
         found
     }
@@ -366,8 +380,13 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
                 programs.extend(host.var_path("DOTNET_ROOT").filter(|p| !host.is_broad(&resolved(p))));
                 // Where its installers put it, which programs look into whatever `PATH` says.
                 programs.extend(["/usr/local/share/dotnet", "/usr/share/dotnet", "/usr/lib/dotnet"].map(PathBuf::from));
-                if host.vars.contains_key("DOTNET_ROOT") {
-                    grants.pass.insert("DOTNET_ROOT".into());
+                // Names the folder of the installation where it is another one, as on Fedora and RHEL.
+                reads.push("/etc/dotnet".into());
+                // Without the second one a .NET program ends at once on a system that has no ICU.
+                for name in ["DOTNET_ROOT", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT"] {
+                    if host.vars.contains_key(name) {
+                        grants.pass.insert(name.into());
+                    }
                 }
                 reads.extend(host.var_path("NUGET_PACKAGES").or_else(|| home(".nuget/packages")));
                 for (name, under) in [("DOTNET_BUNDLE_EXTRACT_BASE_DIR", "bundle"), ("DOTNET_CLI_HOME", "dotnet")] {
@@ -417,7 +436,7 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
     }
     grants.writes.insert(resolved(request.work));
     match profile.starts {
-        // Windows has no list of the programs that may start, and safer-exec refuses a run that asks for
+        // Windows has no list of the programs that may start, and the engine refuses a run that asks for
         // one. What is left is what the program can read.
         Starts::Listed if cfg!(windows) => {}
         Starts::Listed => {

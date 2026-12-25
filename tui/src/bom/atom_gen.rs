@@ -170,27 +170,31 @@ pub fn find_npm() -> Option<PathBuf> {
 /// Automatically install the required npm packages globally.
 ///
 /// Runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.13
-/// @appthreat/atom-parsetools`.
+/// @appthreat/atom-parsetools`, and then the package of the sandbox engine for this machine. The
+/// sandbox is optional, so chennai is set up without it when npm cannot install that one.
 pub fn auto_install_npm() -> Result<(), String> {
     let npm = find_npm().ok_or_else(|| "npm not found on PATH".to_string())?;
-    let status = Launch::new(Tool::Npm, &npm)
-        .args([
-            "install",
-            "-g",
-            "--ignore-scripts",
-            "@cdxgen/cdxgen",
-            "@appthreat/atom@^4.0.13",
-            "@appthreat/atom-parsetools",
-        ])
-        .stdout(std::process::Stdio::inherit())
-        .stderr(Errors::Inherit)
-        .status()
-        .map_err(|e| format!("failed to run npm: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("npm install exited with {status}"))
+    let install = |packages: &[&str]| {
+        let status = Launch::new(Tool::Npm, &npm)
+            .args(["install", "-g", "--ignore-scripts"])
+            .args(packages)
+            .stdout(std::process::Stdio::inherit())
+            .stderr(Errors::Inherit)
+            .status()
+            .map_err(|e| format!("failed to run npm: {e}"))?;
+        if status.success() { Ok(()) } else { Err(format!("npm install exited with {status}")) }
+    };
+    install(&["@cdxgen/cdxgen", "@appthreat/atom@^4.0.13", "@appthreat/atom-parsetools"])?;
+    if let Some(engine) = crate::shared::sandbox::package_to_install() {
+        match install(&[&engine]) {
+            Ok(()) => crate::shared::sandbox::make_startable(),
+            Err(why) => crate::shared::sandbox::say(
+                "no engine",
+                &format!("{engine} was not installed ({why}); `--sandbox` needs it, and everything else works without"),
+            ),
+        }
     }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -265,7 +269,7 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
         .then(|| php_parser(&crate::shared::environment::var_os("PATH").unwrap_or_default(), source_dir))
         .flatten();
     let cache = cache_dir(source_dir, language);
-    // safer-exec can only grant what is there.
+    // The sandbox can only grant what is there.
     let _ = std::fs::create_dir(source_dir.join(".chen"));
     // The number of files that atom dropped, and of all that it left out.
     let run = |mut command: Launch, output: &Path| -> Result<(usize, usize), String> {
@@ -447,6 +451,8 @@ fn jvm_atom(atom: &Path, project: &Path) -> Option<Launch> {
     }
     let mut command = Launch::new(Tool::Atom, &java);
     command.args(["-XX:MaxRAMPercentage=70", "-cp"]).arg(lib.join("*")).arg("io.appthreat.atom.Atom");
+    // The package can be a link to a folder outside of node_modules.
+    command.reads(&lib);
     Some(command)
 }
 
@@ -723,6 +729,7 @@ mod tests {
         if programs::on_path("java").is_some() {
             let command = jvm_atom(&native, &root.join("project")).unwrap();
             assert!(command.parts().0.get_args().any(|a| a.to_string_lossy().ends_with("atom-jar/plugins/lib/*")));
+            assert!(command.parts().2.iter().any(|read| read.ends_with("atom-jar/plugins/lib")));
         }
 
         let crash = "echo 'WARNING: Error soon' >&2; echo 'Exception in thread \"main\" java.lang.StackOverflowError' >&2; echo '  at x.Error' >&2; exit 3";

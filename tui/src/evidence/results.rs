@@ -13,6 +13,9 @@ use std::path::Path;
 const TRANSITION_RULES: [&str; 7] =
     ["CBS-007", "CBS-008", "CBC-005", "CBC-006", "CBC-007", "CBC-009", "CBC-010"];
 
+/// What the producer of a record from dep-scan's findings starts with.
+pub const DEP_SCAN: &str = "dep-scan with";
+
 pub const ANALYZER_REPORTS: [&str; 3] = [
     crate::golem::runner::GOLEM_REPORT_FILENAME,
     crate::rusi::runner::RUSI_REPORT_FILENAME,
@@ -40,6 +43,11 @@ struct AnalyzerCrypto {
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
+}
+
+/// Whether somebody decided that a finding needs no work. The project itself cannot decide that.
+pub(super) fn is_settled(state: &str, from_project: bool) -> bool {
+    !from_project && matches!(state, "not_affected" | "false_positive" | "resolved" | "resolved_with_pedigree")
 }
 
 fn is_transition(category: &str, rule: &str) -> bool {
@@ -120,14 +128,17 @@ pub fn read_audit(evidence: &mut Evidence, report: &Value, from_project: bool) -
 pub fn read_depscan(evidence: &mut Evidence, report: &Value, from_project: bool) -> bool {
     evidence.looked_for(Kind::Package, "dep-scan");
     for finding in report["findings"].as_array().into_iter().flatten() {
+        if is_settled(text(&finding["triage"], "state"), from_project) {
+            continue;
+        }
         let (category, rule) = (text(finding, "category"), text(finding, "rule"));
         let kind = kind_of(category);
         let producer = &finding["producer"];
         let producer =
-            clean(&format!("dep-scan with {} {}", text(producer, "name"), text(producer, "version")), 80);
+            clean(&format!("{DEP_SCAN} {} {}", text(producer, "name"), text(producer, "version")), 80);
         let mut facts = BTreeMap::new();
         let mut transition = is_transition(category, rule);
-        let mut advice = String::new();
+        let mut advice = text(&finding["fix"], "recommendation").to_string();
         for property in finding["properties"].as_array().into_iter().flatten() {
             let (name, value) = (text(property, "name"), text(property, "value"));
             match name {

@@ -1,0 +1,14 @@
+{
+  "name": "a NUL in a string is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "args": [
+      "a\u0000b"
+    ]
+  },
+  "error": {
+    "field": "args[0]"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "a fraction for a whole number is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "timeoutMs": 1.5
+  },
+  "error": {
+    "field": "timeoutMs"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "description": "a config that was refused",
+  "level": null,
+  "missing": [],
+  "dropped": [],
+  "exit": {
+    "by": "engine",
+    "code": 125,
+    "signal": null,
+    "timedOut": false
+  }
+}

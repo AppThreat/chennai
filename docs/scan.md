@@ -145,8 +145,8 @@ chennai doctor ./app
 ```
 
 Nothing of the project runs. The exit status is 1 when a language cannot be analyzed, and `--json` prints the
-result for a script. Under "Sandbox" it also names the [sandbox](sandbox.md) mode, the safer-exec it
-found, what this machine can enforce and which programs would run without a sandbox.
+result for a script. Under "Sandbox" it also names the [sandbox](sandbox.md) mode, the sandbox engine it
+found with its version and contract, what this machine can enforce and which programs would run without a sandbox.
 
 ## `chennai analyze`
 

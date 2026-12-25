@@ -1,0 +1,12 @@
+{
+  "name": "a negative number is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "maxMemoryMB": -1
+  },
+  "error": {
+    "field": "maxMemoryMB"
+  }
+}

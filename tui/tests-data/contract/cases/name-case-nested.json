@@ -1,0 +1,16 @@
+{
+  "name": "a nested name in another case is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "lockFiles": [
+      {
+        "Path": "${dir}/file"
+      }
+    ]
+  },
+  "error": {
+    "field": "lockFiles[0].Path"
+  }
+}

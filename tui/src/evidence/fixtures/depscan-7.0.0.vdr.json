@@ -1,0 +1,229 @@
+{
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.7",
+ "metadata": {
+  "tools": {
+   "components": [
+    {
+     "group": "@cdxgen",
+     "name": "cdxgen",
+     "version": "13.12.0",
+     "purl": "pkg:npm/%40cdxgen/cdxgen@13.12.0",
+     "type": "application",
+     "bom-ref": "pkg:npm/@cdxgen/cdxgen@13.12.0",
+     "publisher": "OWASP Foundation",
+     "authors": [
+      {
+       "name": "OWASP Foundation"
+      }
+     ]
+    },
+    {
+     "type": "application",
+     "name": "owasp-depscan",
+     "version": "7.0.0",
+     "purl": "pkg:pypi/owasp-depscan@7.0.0",
+     "bom-ref": "pkg:pypi/owasp-depscan@7.0.0"
+    }
+   ]
+  }
+ },
+ "vulnerabilities": [
+  {
+   "id": "CVE-2026-4800",
+   "bom-ref": "CVE-2026-4800/pkg:npm/lodash@4.17.4",
+   "affects": [
+    {
+     "ref": "pkg:npm/lodash@4.17.4",
+     "versions": [
+      {
+       "range": "vers:npm/>=4.0.0|<4.18.0|!=4.18.0",
+       "status": "affected"
+      },
+      {
+       "version": "4.18.0",
+       "status": "unaffected"
+      }
+     ]
+    }
+   ],
+   "recommendation": "Update to version 4.18.0.",
+   "source": {
+    "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-4800",
+    "name": "NVD"
+   },
+   "cwes": [
+    94
+   ],
+   "description": "lodash vulnerable to Code Injection via `_.template` imports key names",
+   "ratings": [
+    {
+     "method": "CVSSv31",
+     "severity": "high",
+     "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+     "score": 8.1
+    }
+   ],
+   "published": "2026-04-01T23:51:12Z",
+   "updated": "2026-10-17T02:56:15Z",
+   "properties": [
+    {
+     "name": "depscan:prioritized",
+     "value": "false"
+    },
+    {
+     "name": "depscan:insights",
+     "value": "Reachable\\nUsed in 2 locations"
+    },
+    {
+     "name": "depscan:usage_data",
+     "value": "true"
+    },
+    {
+     "name": "depscan:direct",
+     "value": "true"
+    },
+    {
+     "name": "depscan:exploitability:grade",
+     "value": "moderate"
+    },
+    {
+     "name": "depscan:exploitability:rule",
+     "value": "reached"
+    },
+    {
+     "name": "depscan:exploitability:axis:presence",
+     "value": "proven"
+    },
+    {
+     "name": "depscan:exploitability:axis:reach",
+     "value": "likely"
+    },
+    {
+     "name": "depscan:exploitability:axis:exposure",
+     "value": "not_assessed"
+    },
+    {
+     "name": "depscan:exploitability:axis:barrier",
+     "value": "not_assessed"
+    },
+    {
+     "name": "depscan:exploitability:unassessed",
+     "value": "exposure,barrier"
+    },
+    {
+     "name": "depscan:evidence",
+     "value": "[\"ev-34b2af842e09888d\", \"ev-b34edc1691becb47\", \"ev-d070ca86a1b680f7\", \"ev-fc5d3dc9a1b31aa4\"]"
+    },
+    {
+     "name": "depscan:matched-by",
+     "value": "{\"pkg:npm/lodash@4.17.4\": {\"purlPrefixes\": [\"pkg:npm/lodash\"], \"via\": [\"direct\"]}}"
+    },
+    {
+     "name": "depscan:vex:generated",
+     "value": "true"
+    }
+   ],
+   "analysis": {
+    "state": "in_triage",
+    "detail": "graded from evidence of: vdb, cdxgen, atom; evidence ev-d070ca86a1b680f7, ev-34b2af842e09888d, ev-fc5d3dc9a1b31aa4, ev-b34edc1691becb47; Dependency Tree: [\"pkg:npm/demo@1.0.0\", \"pkg:npm/lodash@4.17.4\"]"
+   }
+  },
+  {
+   "id": "CVE-2026-12590",
+   "bom-ref": "CVE-2026-12590/pkg:npm/body-parser@1.18.2",
+   "affects": [
+    {
+     "ref": "pkg:npm/body-parser@1.18.2",
+     "versions": [
+      {
+       "range": "vers:npm/>=0.0.0|<1.20.6|!=1.20.6",
+       "status": "affected"
+      },
+      {
+       "version": "1.20.6",
+       "status": "unaffected"
+      }
+     ]
+    }
+   ],
+   "recommendation": "Update to version 1.20.6 to resolve CVE-2026-12590 or update to version 1.20.9 to resolve additional vulnerabilities for this package.",
+   "source": {
+    "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-12590",
+    "name": "NVD"
+   },
+   "cwes": [
+    770
+   ],
+   "description": "body-parser vulnerable to denial of service when invalid limit value silently disables size enforcement",
+   "ratings": [
+    {
+     "method": "CVSSv31",
+     "severity": "low",
+     "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L",
+     "score": 3.7
+    }
+   ],
+   "published": "2026-07-20T23:23:26Z",
+   "updated": "2026-09-10T03:50:53Z",
+   "properties": [
+    {
+     "name": "depscan:prioritized",
+     "value": "false"
+    },
+    {
+     "name": "depscan:insights",
+     "value": "Direct dependency"
+    },
+    {
+     "name": "depscan:usage_data",
+     "value": "true"
+    },
+    {
+     "name": "depscan:direct",
+     "value": "false"
+    },
+    {
+     "name": "depscan:exploitability:grade",
+     "value": "low"
+    },
+    {
+     "name": "depscan:exploitability:rule",
+     "value": "not-observed"
+    },
+    {
+     "name": "depscan:exploitability:axis:presence",
+     "value": "likely"
+    },
+    {
+     "name": "depscan:exploitability:axis:reach",
+     "value": "unknown"
+    },
+    {
+     "name": "depscan:exploitability:axis:exposure",
+     "value": "not_assessed"
+    },
+    {
+     "name": "depscan:exploitability:axis:barrier",
+     "value": "not_assessed"
+    },
+    {
+     "name": "depscan:exploitability:unassessed",
+     "value": "exposure,barrier"
+    },
+    {
+     "name": "depscan:matched-by",
+     "value": "{\"pkg:npm/body-parser@1.18.2\": {\"purlPrefixes\": [\"pkg:npm/body-parser\"], \"via\": [\"direct\"]}}"
+    },
+    {
+     "name": "depscan:vex:generated",
+     "value": "true"
+    }
+   ],
+   "analysis": {
+    "state": "in_triage",
+    "detail": "graded from evidence of: vdb, cdxgen, atom; Dependency Tree: [\"pkg:npm/express@4.16.0\", \"pkg:npm/body-parser@1.18.2\"]"
+   }
+  }
+ ]
+}

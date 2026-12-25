@@ -1,0 +1,12 @@
+{
+  "name": "a name in another case is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "ReadPaths": []
+  },
+  "error": {
+    "field": "ReadPaths"
+  }
+}

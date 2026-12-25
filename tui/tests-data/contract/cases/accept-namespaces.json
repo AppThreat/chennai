@@ -1,0 +1,17 @@
+{
+  "name": "a strict run can accept that namespaces are missing",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "strict": true,
+    "acceptReduced": [
+      "user-namespaces",
+      "mount-namespace",
+      "pid-namespace"
+    ]
+  },
+  "effective": {
+    "strict": true
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "contract given twice is refused",
+  "platform": "any",
+  "configText": "{\"contract\":1,\"contract\":2,\"cmd\":\"tool\"}",
+  "error": {
+    "field": "contract"
+  }
+}

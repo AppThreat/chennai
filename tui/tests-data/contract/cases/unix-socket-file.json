@@ -1,0 +1,14 @@
+{
+  "name": "a file is no socket",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "unixSockets": [
+      "${dir}/file"
+    ]
+  },
+  "error": {
+    "field": ""
+  }
+}

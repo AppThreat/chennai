@@ -1,8 +1,8 @@
 //! The sandbox on Linux against a program that stands in the place of an analyzer and tries what it
 //! must not do, and what a scan leaves behind when it is stopped.
 //!
-//! The tests need Python 3 and safer-exec in `SAFER_EXEC_CMD`, and do nothing without it. Run them
-//! with `--nocapture` to see what each stand-in could do.
+//! The tests need Python 3 and safer-exec-rt in `SAFER_EXEC_RT_CMD`. Without it they are skipped,
+//! which they say. Run them with `--nocapture` to see what each stand-in could do.
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeMap;
@@ -147,17 +147,27 @@ done
 wait
 "#;
 
-fn safer_exec() -> Option<PathBuf> {
-    let found = std::env::var_os("SAFER_EXEC_CMD").map(PathBuf::from).filter(|p| p.is_file());
+fn engine() -> Option<PathBuf> {
+    let found = std::env::var_os("SAFER_EXEC_RT_CMD").map(PathBuf::from).filter(|p| p.is_file());
     if found.is_none() {
-        eprintln!("SAFER_EXEC_CMD names no program, so nothing is tested");
+        eprintln!("skipped: SAFER_EXEC_RT_CMD names no program, so the sandbox on Linux is not tested");
     }
     found
 }
 
-fn full_isolation(safer: &Path) -> bool {
-    Command::new(safer)
-        .args(["--strict", "--disable-network", "--cwd=/", "--", "/bin/true"])
+/// Whether the engine runs a program with the full sandbox here.
+fn full_isolation(engine: &Path) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    let [config, report] = ["config.json", "report.jsonl"].map(|name| folder.join(name));
+    std::fs::write(&report, "").unwrap();
+    let asked = serde_json::json!({
+        "contract": 2, "cmd": "/bin/true", "args": [], "workingDir": "/", "strict": true,
+        "disableNetwork": true, "reportFile": report,
+    });
+    std::fs::write(&config, asked.to_string()).unwrap();
+    Command::new(engine)
+        .arg(format!("--config-file={}", config.display()))
         .output()
         .is_ok_and(|o| o.status.success())
 }
@@ -329,6 +339,10 @@ fn try_all(case: &Case, mode: &str) -> Option<(BTreeMap<String, bool>, Vec<Strin
     }
     let source = case.files.last().map_or("", |f| f.0);
     let program = bench.program(case.tool, &HOSTILE.replace("@SOURCE@", source));
+    if case.tool == "cdxgen" {
+        // An atom that is installed here would do the work, and cdxgen would not be started.
+        bench.program("atom", "raise SystemExit(1)\n");
+    }
     // Sockets that a program of the user might listen on, such as that of an agent or of Docker.
     let _file = UnixListener::bind(bench.path("other/socket")).unwrap();
     let name = SocketAddr::from_abstract_name(format!("chennai-{}", bench.nonce)).unwrap();
@@ -364,8 +378,8 @@ fn row(found: &BTreeMap<String, bool>) -> String {
 
 #[test]
 fn a_hostile_program_in_the_place_of_a_tool_is_held() {
-    let Some(safer) = safer_exec() else { return };
-    let full = full_isolation(&safer);
+    let Some(engine) = engine() else { return };
+    let full = full_isolation(&engine);
     let mode = if full { "require" } else { "auto" };
     eprintln!("isolation: {}", if full { "full" } else { "reduced" });
     let mut held = true;
@@ -432,8 +446,8 @@ fn started(bench: &Bench, mode: &str) -> Child {
 
 #[test]
 fn a_scan_that_is_stopped_or_killed_leaves_nothing_with_and_without_the_sandbox() {
-    let Some(safer) = safer_exec() else { return };
-    let sandboxed = if full_isolation(&safer) { "require" } else { "auto" };
+    let Some(engine) = engine() else { return };
+    let sandboxed = if full_isolation(&engine) { "require" } else { "auto" };
     let mut left = Vec::new();
     for mode in ["off", sandboxed] {
         for signal in ["INT", "TERM", "KILL"] {
@@ -467,4 +481,34 @@ fn a_scan_that_is_stopped_or_killed_leaves_nothing_with_and_without_the_sandbox(
         }
     }
     assert!(left.is_empty(), "{}", left.join("\n"));
+}
+
+/// Catches the trap signal and aborts, as the runtime of .NET does. As the first process of a sandbox it
+/// would go on forever.
+const CRASHES: &str = r#"#!/usr/bin/env python3
+import os, signal, sys
+if "--help" in sys.argv or "--version" in sys.argv:
+    sys.exit(0)
+signal.signal(signal.SIGTRAP, lambda *_: None)
+os.abort()
+"#;
+
+#[test]
+fn a_tool_that_crashes_in_the_sandbox_ends() {
+    if engine().is_none() {
+        return;
+    }
+    let bench = Bench::new();
+    for (name, text) in GO {
+        bench.put(&format!("project/{name}"), text);
+    }
+    bench.program("golem", CRASHES);
+    let mut chennai = bench.chennai(&["scan", "project", "--sandbox", "auto"]);
+    let mut chennai = chennai.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    let ended = within(60, || chennai.try_wait().unwrap().is_some());
+    let _ = chennai.kill();
+    let mut said = String::new();
+    let _ = chennai.stderr.take().unwrap().read_to_string(&mut said);
+    assert!(ended && said.contains("golem"), "{said}");
+    assert!(!chennai.wait().unwrap().success(), "{said}");
 }

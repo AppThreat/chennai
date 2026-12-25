@@ -1,0 +1,8 @@
+{
+  "name": "data after the object is refused",
+  "platform": "any",
+  "configText": "{\"contract\":2,\"cmd\":\"tool\"} {}",
+  "error": {
+    "field": ""
+  }
+}

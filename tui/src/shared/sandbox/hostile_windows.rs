@@ -2,7 +2,7 @@
 //! each tool. Besides the files and the network it tries what Windows offers to get out: a junction, the
 //! registry, a scheduled task, a process that the system starts for it, a named pipe and leaving the job.
 //!
-//! These tests need safer-exec, `rustc` and a session with a desktop, so not one of SSH:
+//! These tests need safer-exec-rt, `rustc` and a session with a desktop, so not one of SSH:
 //! `cargo test hostile -- --ignored --nocapture`.
 
 use super::*;
@@ -212,10 +212,10 @@ fn meant(tool: Tool, what: &str) -> bool {
 }
 
 #[test]
-#[ignore = "needs safer-exec and a session with a desktop"]
+#[ignore = "needs safer-exec-rt and a session with a desktop"]
 fn every_profile_on_windows_refuses_what_a_hostile_program_tries() {
-    if std::env::var_os(super::super::safer::VARIABLE).is_none() {
-        eprintln!("skipped: {} is not set", super::super::safer::VARIABLE);
+    if std::env::var_os(super::super::rt::VARIABLE).is_none() {
+        eprintln!("skipped: {} is not set", super::super::rt::VARIABLE);
         return;
     }
     let build = tempfile::tempdir().unwrap();

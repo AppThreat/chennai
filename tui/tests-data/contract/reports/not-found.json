@@ -1,0 +1,12 @@
+{
+  "description": "a command that could not be started after the isolation record",
+  "level": "full",
+  "missing": [],
+  "dropped": [],
+  "exit": {
+    "by": "engine",
+    "code": 125,
+    "signal": null,
+    "timedOut": false
+  }
+}

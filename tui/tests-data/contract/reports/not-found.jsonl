@@ -1,0 +1,4 @@
+{"report":2,"engine":"1.4.5"}
+{"isolation":{"level":"full","missing":[],"notes":[]}}
+{"message":{"level":"error","text":"finding the command"}}
+{"exit":{"by":"engine","code":125,"signal":null,"timedOut":false}}

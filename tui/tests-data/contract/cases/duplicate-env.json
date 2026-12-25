@@ -1,0 +1,8 @@
+{
+  "name": "a variable given twice is refused",
+  "platform": "any",
+  "configText": "{\"contract\":2,\"cmd\":\"tool\",\"env\":{\"A\":\"1\",\"A\":\"2\"}}",
+  "error": {
+    "field": "env.A"
+  }
+}

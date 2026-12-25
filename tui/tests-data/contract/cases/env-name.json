@@ -1,0 +1,14 @@
+{
+  "name": "a variable name with = is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "env": {
+      "A=B": "1"
+    }
+  },
+  "error": {
+    "field": "env"
+  }
+}

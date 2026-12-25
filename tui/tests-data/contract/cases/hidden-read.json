@@ -1,0 +1,16 @@
+{
+  "name": "a hidden path named in hiddenReadPaths is granted",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "hiddenReadPaths": [
+      "${dir}/.hidden"
+    ]
+  },
+  "effective": {
+    "readPaths": [
+      "${dir}/.hidden"
+    ]
+  }
+}

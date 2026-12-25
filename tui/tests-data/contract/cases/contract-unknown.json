@@ -1,0 +1,11 @@
+{
+  "name": "a contract that does not exist is refused",
+  "platform": "any",
+  "config": {
+    "contract": 3,
+    "cmd": "tool"
+  },
+  "error": {
+    "field": "contract"
+  }
+}

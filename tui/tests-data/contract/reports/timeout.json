@@ -1,0 +1,12 @@
+{
+  "description": "a command stopped at its timeout",
+  "level": "full",
+  "missing": [],
+  "dropped": [],
+  "exit": {
+    "by": "command",
+    "code": 124,
+    "signal": 9,
+    "timedOut": true
+  }
+}

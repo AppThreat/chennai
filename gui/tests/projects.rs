@@ -88,6 +88,40 @@ fn a_page_is_scrolled_to_where_it_was_left() {
 }
 
 #[test]
+fn a_project_that_was_left_before_its_code_was_there_still_shows_its_finding() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = start(State::default());
+    let [alpha, beta] = ["alpha", "beta"].map(|name| {
+        let root = dir.path().join(name);
+        std::fs::create_dir(&root).unwrap();
+        scanned(&root)
+    });
+    let code = |rt: &Runtime<State>| {
+        let doc = &rt.state.findings.doc;
+        doc.is_some() && !doc.due(f64::INFINITY) && has(rt, "L1")
+    };
+    open(&mut rt, alpha);
+    update(&mut rt, |s, _| s.go(Section::Findings));
+    wait(&mut rt, code);
+    settle(&mut rt);
+    let centred = rect(&rt, "L1")[1];
+    // The code of beta is read while alpha is on screen.
+    update(&mut rt, |s, tx| {
+        s.opened(beta, tx);
+        s.go(Section::Findings);
+        s.switch_project(0, tx);
+    });
+    for _ in 0..30 {
+        settle(&mut rt);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    command(&mut rt, '2');
+    wait(&mut rt, code);
+    settle(&mut rt);
+    assert_eq!(rect(&rt, "L1")[1], centred);
+}
+
+#[test]
 fn a_late_answer_goes_to_the_project_that_asked() {
     let (_dir, mut rt) = two();
     let (go, wait_for) = mpsc::channel::<()>();

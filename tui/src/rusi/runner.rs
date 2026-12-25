@@ -84,7 +84,7 @@ impl Drop for LockFile {
     }
 }
 
-/// Let Cargo write the lock file of a crate. safer-exec can only grant a file that is there, so it is
+/// Let Cargo write the lock file of a crate. The sandbox can only grant a file that is there, so it is
 /// made first. A link is not followed.
 fn writes_lock_file(command: &mut Launch, project: &Path) -> LockFile {
     let lock = project.join("Cargo.lock");

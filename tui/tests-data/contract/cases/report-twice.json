@@ -1,0 +1,13 @@
+{
+  "name": "reportFile with reportFd is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "reportFile": "${dir}/report",
+    "reportFd": 3
+  },
+  "error": {
+    "field": "reportFile"
+  }
+}

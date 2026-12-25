@@ -1,0 +1,19 @@
+{
+  "name": "a loader variable named in allowEnvs stays",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "env": {
+      "LD_PRELOAD": "x"
+    },
+    "allowEnvs": [
+      "LD_PRELOAD"
+    ]
+  },
+  "effective": {
+    "env": {
+      "LD_PRELOAD": "x"
+    }
+  }
+}

@@ -1,0 +1,363 @@
+{
+ "findings": [
+  {
+   "id": "dsf1:1fd113185f831f3dac92f0ca466207e6fd72272a89af9747c7a5e5b639da2883",
+   "category": "vulnerability",
+   "rule": "CVE-2026-4800",
+   "title": "CVE-2026-4800 affects pkg:npm/lodash@4.17.4",
+   "severity": "high",
+   "coverage": {
+    "state": "assessed"
+   },
+   "producer": {
+    "name": "dep-scan",
+    "version": "7.0.0"
+   },
+   "cwes": [
+    94
+   ],
+   "components": [
+    "pkg:npm/lodash@4.17.4"
+   ],
+   "matched_by": "pkg:npm/lodash@4.17.4",
+   "purl_prefixes": [
+    "pkg:npm/lodash"
+   ],
+   "match_via": [
+    "direct"
+   ],
+   "evidence": [
+    "ev-d070ca86a1b680f7",
+    "ev-34b2af842e09888d",
+    "ev-fc5d3dc9a1b31aa4",
+    "ev-b34edc1691becb47"
+   ],
+   "exploitability": {
+    "axes": {
+     "presence": "proven",
+     "reach": "likely",
+     "exposure": "not_assessed",
+     "barrier": "not_assessed"
+    },
+    "grade": "moderate",
+    "rule": "reached",
+    "unassessed": [
+     "exposure",
+     "barrier"
+    ],
+    "sources": {
+     "reach": [
+      "atom"
+     ],
+     "presence": [
+      "vdb",
+      "cdxgen",
+      "atom"
+     ]
+    },
+    "witness": "ev-b34edc1691becb47"
+   },
+   "fix": {
+    "fixed_versions": [
+     "4.18.0"
+    ],
+    "recommendation": "Upgrade npm/lodash from 4.17.4 to 4.18.0 to resolve 9 findings."
+   },
+   "references": [
+    {
+     "url": "https://github.com/lodash/lodash/security/advisories/GHSA-r5fr-rjxr-66jc",
+     "type": "advisory"
+    },
+    {
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-4800",
+     "type": "advisory"
+    },
+    {
+     "url": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm",
+     "type": "advisory"
+    },
+    {
+     "url": "https://github.com/advisories/GHSA-r5fr-rjxr-66jc",
+     "type": "advisory"
+    }
+   ],
+   "properties": [
+    {
+     "name": "depscan:prioritized",
+     "value": "false"
+    },
+    {
+     "name": "depscan:insights",
+     "value": "Reachable\\nUsed in 2 locations"
+    },
+    {
+     "name": "depscan:usage_data",
+     "value": "true"
+    },
+    {
+     "name": "depscan:direct",
+     "value": "true"
+    },
+    {
+     "name": "depscan:exploitability:grade",
+     "value": "moderate"
+    },
+    {
+     "name": "depscan:exploitability:rule",
+     "value": "reached"
+    },
+    {
+     "name": "depscan:exploitability:axis:presence",
+     "value": "proven"
+    },
+    {
+     "name": "depscan:exploitability:axis:reach",
+     "value": "likely"
+    },
+    {
+     "name": "depscan:exploitability:axis:exposure",
+     "value": "not_assessed"
+    },
+    {
+     "name": "depscan:exploitability:axis:barrier",
+     "value": "not_assessed"
+    }
+   ],
+   "component_handles": [
+    "cmp-818096930552"
+   ]
+  },
+  {
+   "id": "dsf1:9ccdeb44577d97320fded2aad102982bf20d2b4f619bbc4a7264412cf3430141",
+   "category": "vulnerability",
+   "rule": "CVE-2026-12590",
+   "title": "CVE-2026-12590 affects pkg:npm/body-parser@1.18.2",
+   "severity": "low",
+   "coverage": {
+    "state": "assessed"
+   },
+   "producer": {
+    "name": "dep-scan",
+    "version": "7.0.0"
+   },
+   "cwes": [
+    770
+   ],
+   "components": [
+    "pkg:npm/body-parser@1.18.2"
+   ],
+   "matched_by": "pkg:npm/body-parser@1.18.2",
+   "purl_prefixes": [
+    "pkg:npm/body-parser"
+   ],
+   "match_via": [
+    "direct"
+   ],
+   "exploitability": {
+    "axes": {
+     "presence": "likely",
+     "reach": "unknown",
+     "exposure": "not_assessed",
+     "barrier": "not_assessed"
+    },
+    "grade": "low",
+    "rule": "not-observed",
+    "unassessed": [
+     "exposure",
+     "barrier"
+    ],
+    "sources": {
+     "reach": [
+      "atom"
+     ],
+     "presence": [
+      "vdb",
+      "cdxgen"
+     ]
+    }
+   },
+   "fix": {
+    "fixed_versions": [
+     "1.20.9",
+     "1.20.6"
+    ],
+    "recommendation": "Upgrade direct parent npm/express@4.16.0 or override npm/body-parser from 1.18.2 to 1.20.9 to resolve 3 findings."
+   },
+   "references": [
+    {
+     "url": "https://github.com/expressjs/body-parser/security/advisories/GHSA-v422-hmwv-36x6",
+     "type": "advisory"
+    },
+    {
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-12590",
+     "type": "advisory"
+    },
+    {
+     "url": "https://github.com/advisories/GHSA-v422-hmwv-36x6",
+     "type": "advisory"
+    }
+   ],
+   "properties": [
+    {
+     "name": "depscan:prioritized",
+     "value": "false"
+    },
+    {
+     "name": "depscan:insights",
+     "value": "Direct dependency"
+    },
+    {
+     "name": "depscan:usage_data",
+     "value": "true"
+    },
+    {
+     "name": "depscan:direct",
+     "value": "false"
+    },
+    {
+     "name": "depscan:exploitability:grade",
+     "value": "low"
+    },
+    {
+     "name": "depscan:exploitability:rule",
+     "value": "not-observed"
+    },
+    {
+     "name": "depscan:exploitability:axis:presence",
+     "value": "likely"
+    },
+    {
+     "name": "depscan:exploitability:axis:reach",
+     "value": "unknown"
+    },
+    {
+     "name": "depscan:exploitability:axis:exposure",
+     "value": "not_assessed"
+    },
+    {
+     "name": "depscan:exploitability:axis:barrier",
+     "value": "not_assessed"
+    }
+   ],
+   "component_handles": [
+    "cmp-d844176b0e5f"
+   ]
+  },
+  {
+   "id": "dsf1:0c40b660c8ca9314193401d370a4cdfa9fba33bbafa5ae2b6a4dbdb8c6c3c676",
+   "category": "crypto",
+   "rule": "CBS-001",
+   "title": "Weak/Deprecated Cryptographic Algorithm",
+   "severity": "high",
+   "coverage": {
+    "state": "assessed",
+    "reasons": [
+     {
+      "capability": "crypto",
+      "reason": "coverage-gap",
+      "detail": "cdx-audit did not look up registry metadata because the audit was not asked for registry lookups (not-requested), so its rules that read it (deprecated npm packages, yanked releases, missing versions, package age and native binaries) did not assess 52 npm, PyPI or Cargo component(s)"
+     }
+    ]
+   },
+   "producer": {
+    "name": "cdx-audit",
+    "version": "13.12.0"
+   },
+   "assets": [
+    {
+     "ref": "crypto/algorithm/MD5@1.2.840.113549.2.5",
+     "type": "crypto-asset",
+     "identity": "oid=1.2.840.113549.2.5"
+    }
+   ],
+   "locations": [
+    {
+     "file": "index.js"
+    }
+   ],
+   "evidence": [
+    "{\"algorithmFamily\": \"MD5\", \"oid\": \"1.2.840.113549.2.5\", \"primitive\": \"hash\"}"
+   ],
+   "properties": [
+    {
+     "name": "crypto.kind",
+     "value": "misuse"
+    },
+    {
+     "name": "crypto:rule-source",
+     "value": "CBS-001"
+    },
+    {
+     "name": "crypto:mitigation",
+     "value": "Migrate to secure alternatives like SHA-256, SHA-3, or AES-GCM. Re-issue certificates signed with a weak-digest signature scheme under a SHA-256 or stronger signature algorithm."
+    },
+    {
+     "name": "crypto:primitive",
+     "value": "hash"
+    },
+    {
+     "name": "crypto:algorithm",
+     "value": "MD5"
+    },
+    {
+     "name": "crypto:cnsa-status",
+     "value": "outside-cnsa"
+    },
+    {
+     "name": "crypto:agility",
+     "value": "literal"
+    },
+    {
+     "name": "cdx-audit:category",
+     "value": "cbom-security"
+    },
+    {
+     "name": "cdx-audit:auditMode",
+     "value": "direct"
+    },
+    {
+     "name": "cdx-audit:message",
+     "value": "Weak/Deprecated cryptographic algorithm 'MD5' detected in component 'MD5'"
+    },
+    {
+     "name": "cdx-audit:description",
+     "value": "Usage of weak or deprecated cryptographic algorithms such as MD5, SHA-1, RC4, DES, 3DES, or Blowfish exposes data to decryption or collision attacks. DSA is reported because FIPS 186-5 no longer approves it for signature generation. A composite signature whose digest is weak (sha1WithRSAEncryption, md5WithRSAEncryption, dsa-with-sha1, ecdsa-with-SHA1) is reported as well, whether the BOM names it by OID or only pairs the digest with a signature scheme in the name."
+    },
+    {
+     "name": "crypto:standards",
+     "value": "nist-800-53 (SC-13 Cryptographic Protection); iso-27001 (A.8.24 Use of cryptography)"
+    },
+    {
+     "name": "crypto:standards-map",
+     "value": "{\"nist-800-53\": [\"SC-13 Cryptographic Protection\"], \"iso-27001\": [\"A.8.24 Use of cryptography\"]}"
+    }
+   ],
+   "exploitability": {
+    "axes": {
+     "presence": "proven",
+     "reach": "likely",
+     "exposure": "unknown",
+     "barrier": "unknown"
+    },
+    "grade": "moderate",
+    "rule": "crypto-reached",
+    "sources": {
+     "presence": [
+      "cdx-audit"
+     ],
+     "reach": [
+      "cdx-audit",
+      "cdxgen"
+     ],
+     "exposure": [
+      "cdx-audit",
+      "cdxgen"
+     ],
+     "barrier": [
+      "cdxgen"
+     ]
+    }
+   }
+  }
+ ]
+}

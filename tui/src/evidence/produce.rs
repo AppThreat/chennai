@@ -39,6 +39,7 @@ pub fn run_rules(boms: &[PathBuf], reports: &Path) -> Result<(), String> {
             .args(["--direct-bom-audit", "--offline", "--no-ai-provenance", "--report", "json"])
             .arg("--report-file")
             .arg(reports.join(name))
+            .unfinished(reports.join(name))
             .current_dir(gather.path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -55,10 +56,11 @@ pub fn run_rules(boms: &[PathBuf], reports: &Path) -> Result<(), String> {
                 Ok(None) if started.elapsed() < TIME_LIMIT => {
                     std::thread::sleep(Duration::from_millis(50));
                 }
-                _ => {
+                Ok(None) => {
                     child.kill();
                     return Err("cdx-audit did not finish in time".into());
                 }
+                Err(e) => return Err(format!("cdx-audit did not finish: {e}")),
             }
         }
         if !reports.join(name).is_file() {

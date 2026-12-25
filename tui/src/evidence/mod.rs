@@ -238,9 +238,14 @@ impl Evidence {
         let hash = Sha256::digest(key.as_bytes());
         record.id = ID_PREFIX.to_string();
         record.id.extend(hash.iter().take(6).map(|b| format!("{b:02x}")));
-        // The same subject is often in several BOMs of one scan.
-        if !self.records.iter().any(|r| r.id == record.id) {
-            self.records.push(record);
+        // The same subject is often in several files of one scan.
+        match self.records.iter_mut().find(|r| r.id == record.id) {
+            // The findings of dep-scan name the package to upgrade, also for a dependency of another one.
+            Some(known) if record.producer.starts_with(results::DEP_SCAN) && record.advice.is_some() => {
+                known.advice = record.advice;
+            }
+            Some(_) => {}
+            None => self.records.push(record),
         }
     }
 
@@ -367,7 +372,7 @@ impl Evidence {
         for advisory in self.leads(Kind::Package).filter(|r| r.facts.contains_key("reach")) {
             let reached = !matches!(
                 advisory.facts["reach"].as_str(),
-                "unknown" | "not_assessed" | "not_reachable" | "unreachable" | "none"
+                "unknown" | "unlikely" | "refuted" | "not_assessed" | "not_reachable" | "unreachable" | "none"
             );
             if reached && let Some(service) = open.first() {
                 join(

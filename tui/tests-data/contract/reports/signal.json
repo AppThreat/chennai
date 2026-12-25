@@ -1,0 +1,12 @@
+{
+  "description": "a command ended by a signal",
+  "level": "full",
+  "missing": [],
+  "dropped": [],
+  "exit": {
+    "by": "command",
+    "code": 137,
+    "signal": 9,
+    "timedOut": false
+  }
+}

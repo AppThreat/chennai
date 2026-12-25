@@ -355,6 +355,17 @@ mod workflows {
     }
 
     #[test]
+    fn a_run_is_not_followed_any_more_while_a_program_that_starts_has_a_copy_of_its_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = super::workflow::running_lock(dir.path()).unwrap();
+        let copy = lock.0.try_clone().unwrap();
+        assert!(super::workflow::is_followed(dir.path()));
+        drop(lock);
+        assert!(!super::workflow::is_followed(dir.path()));
+        drop(copy);
+    }
+
+    #[test]
     fn a_time_is_said_in_words() {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
         let said = |name| super::when(name, today);

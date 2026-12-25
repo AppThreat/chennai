@@ -1,0 +1,12 @@
+{
+  "name": "a report file that does not exist is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "reportFile": "${dir}/none"
+  },
+  "error": {
+    "field": "reportFile"
+  }
+}

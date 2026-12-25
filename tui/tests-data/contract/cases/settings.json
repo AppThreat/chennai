@@ -1,0 +1,19 @@
+{
+  "name": "settings files are readable although hidden",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "settingsPaths": [
+      "${dir}/.hidden"
+    ]
+  },
+  "effective": {
+    "readPaths": [
+      "${dir}/.hidden"
+    ],
+    "settingsPaths": [
+      "${dir}/.hidden"
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "the sandbox cannot start safer-exec",
+  "platform": "linux",
+  "config": {
+    "contract": 2,
+    "cmd": "tool"
+  },
+  "effective": {
+    "blockExec": [
+      "safer-exec",
+      "safer-exec-rt"
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "a field that the engine sets itself is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "inheritStdin": true
+  },
+  "error": {
+    "field": "inheritStdin"
+  }
+}

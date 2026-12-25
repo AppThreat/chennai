@@ -27,7 +27,7 @@ pub fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>
             let npm = bom::find_npm()
                 .ok_or_else::<Box<dyn std::error::Error>, _>(|| "npm not found on PATH. Install Node.js first.".into())?;
             eprintln!("Using npm: {}", npm.display());
-            eprintln!("Installing cdxgen, atom, and atom-parsetools...");
+            eprintln!("Installing cdxgen, atom, atom-parsetools, and safer-exec-rt...");
             let result = bom::auto_install_npm();
             match result {
                 Ok(_) => {
@@ -353,7 +353,7 @@ fn run_session(action: &SessionCommand) -> Result<(), String> {
     let archives = session::archive::directory();
     let project = |path: &Option<PathBuf>| {
         let path = path.clone().unwrap_or_else(|| PathBuf::from("."));
-        // git and safer-exec are not taken from the project.
+        // git and safer-exec-rt are not taken from the project.
         shared::run::about(&path);
         path
     };

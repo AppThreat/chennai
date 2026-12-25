@@ -1,0 +1,14 @@
+{
+  "name": "a relative write path is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "writePaths": [
+      "."
+    ]
+  },
+  "error": {
+    "field": "writePaths[0]"
+  }
+}

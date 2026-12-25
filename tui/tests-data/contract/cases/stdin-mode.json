@@ -1,0 +1,12 @@
+{
+  "name": "an unknown stdin mode is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "stdin": "pipe"
+  },
+  "error": {
+    "field": "stdin"
+  }
+}

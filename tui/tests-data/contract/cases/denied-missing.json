@@ -1,0 +1,14 @@
+{
+  "name": "a path to keep out of reach has to exist",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "deniedPaths": [
+      "${dir}/missing"
+    ]
+  },
+  "error": {
+    "field": "deniedPaths[0]"
+  }
+}

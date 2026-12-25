@@ -1,0 +1,12 @@
+{
+  "name": "null for a switch is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "disableNetwork": null
+  },
+  "error": {
+    "field": "disableNetwork"
+  }
+}

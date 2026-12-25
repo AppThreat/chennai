@@ -1,0 +1,8 @@
+{
+  "name": "contract in another case is refused",
+  "platform": "any",
+  "configText": "{\"Contract\":2,\"cmd\":\"tool\"}",
+  "error": {
+    "field": "Contract"
+  }
+}

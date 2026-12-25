@@ -1,0 +1,25 @@
+{
+  "description": "a run in reduced isolation with grants left out",
+  "level": "reduced",
+  "missing": [
+    "user-namespaces",
+    "mount-namespace",
+    "pid-namespace"
+  ],
+  "dropped": [
+    {
+      "path": "/a",
+      "reason": "missing"
+    },
+    {
+      "path": "/b/.c",
+      "reason": "hidden"
+    }
+  ],
+  "exit": {
+    "by": "command",
+    "code": 3,
+    "signal": null,
+    "timedOut": false
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "an empty command is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": ""
+  },
+  "error": {
+    "field": "cmd"
+  }
+}
