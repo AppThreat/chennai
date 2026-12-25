@@ -2,7 +2,7 @@
 
 This plugin gives a coding agent the analysis of chennai: data flows, call graphs, entry points, cryptography and BOM records. The agent's own model does the thinking, so no second API key is needed. Every weakness it claims is checked by an analyzer, and the answer says whether it is proven, refuted or not assessed.
 
-Install chennai first, with `npm install -g @appthreat/chennai` or another way from the [project README](https://github.com/AppThreat/chennai#installation). The plugin holds instructions and the configuration for `chennai mcp`, not the program.
+Install chennai first, with `npm install -g @appthreat/chennai` or another way from the [project README](https://github.com/AppThreat/chennai/blob/main/docs/install.md). The plugin holds instructions and the configuration for `chennai mcp`, not the program.
 
 ## Contents
 

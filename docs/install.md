@@ -1,0 +1,145 @@
+# Installing chennai
+
+This page lists the ways to install chennai, what each analyzer needs, and what happens the first time chennai opens a project. The short version is `npm install -g @appthreat/chennai` followed by `chennai setup`.
+
+## Requirements
+
+- For atom-based analysis: an atom file (from atom 4.0.10 or later) to open. The atom file is a Code Property Graph produced by running atom against a codebase.
+- For Rust and Go analysis: the `rusi` / `golem` binaries, bundled with cdxgen-plugins-bin or built from source. Override resolution with `RUSI_CMD` / `GOLEM_CMD`.
+- For Kotlin analysis: the `kosi` binary from cdxgen-plugins-bin 4.6.0 or later, and a JDK, without which kosi cannot resolve the Java types. `KOSI_CMD` overrides resolution, and may also name `kosi-portable.jar`, which runs on the Java in `JAVA_HOME` or on `PATH`.
+- For .NET analysis: the `dosai` binary (use the full release). Override with `DOSAI_CMD`. The data-flow report is the primary source; the optional methods report is best-effort and will be skipped if dosai cannot load a project's assemblies.
+- For binary / APK / IPA analysis: `blint` on PATH (`uv tool install blint` or `pip install blint[extended]`). The `extended` extra adds the disassembler (its wheels carry LLVM), and full APK depth needs the Android SDK. Override with `BLINT_CMD`.
+- Java 23 or newer if running the engine via the JAR fallback distribution (atom mode only). The native engine needs one too for free-form REPL queries, completions and data-flow expressions; everything else runs without Java.
+- At least 4GB of available memory for the TUI and engine together. Larger codebases may need more. The non-atom backends (rusi, golem, kosi, dosai, blint) do not require the Scala engine.
+
+## Homebrew (macOS arm64, Linux amd64 and arm64)
+
+```
+brew tap appthreat/tap
+brew trust --tap appthreat/tap   # only needed if HOMEBREW_REQUIRE_TAP_TRUST is set
+brew install chennai
+```
+
+## npm (all platforms)
+
+```
+npm install -g @appthreat/chennai
+```
+
+## Direct download (any platform)
+
+Download the archive for your platform from the [releases page](https://github.com/AppThreat/chennai/releases), extract it, and add the `chennai` and `chennai-engine` binaries to your PATH:
+
+```bash
+# Example for macOS arm64
+curl -sL https://github.com/AppThreat/chennai/releases/latest/download/chennai-darwin-arm64.tar.gz | tar xz
+sudo chmod +x chennai chennai-engine
+sudo cp chennai chennai-engine /usr/local/bin/
+```
+
+After installation the `chennai` command is available globally.
+
+```
+chennai [path-to-project-or-atom-file] [options]
+```
+
+The path is optional; when omitted, chennai analyses the current working directory (resolved to an absolute path).
+
+The [desktop interface](desktop.md) is a separate download.
+
+## Analyzers for Go, Rust, Kotlin, .NET and binaries
+
+The container image has these analyzers. Elsewhere, install them with the script [`scripts/setup.sh`](../scripts/setup.sh) of this repository. It detects your OS/arch, downloads `rusi`, `golem` and `kosi` (from cdxgen-plugins-bin) and `dosai` (full build), and installs `blint` via uv/pip:
+
+```bash
+# Installs into $HOME/.local/bin (or /usr/local/bin with --system)
+bash scripts/setup.sh
+
+# Skip blint, or force re-download:
+bash scripts/setup.sh --no-blint
+bash scripts/setup.sh --force
+```
+
+Because the binaries land on `PATH`, chennai resolves them automatically (the `RUSI_CMD` / `GOLEM_CMD` / `KOSI_CMD` / `DOSAI_CMD` / `BLINT_CMD` env vars override the lookup). `blint` disassembly comes with its `extended` extra and APK/IPA depth needs the Android SDK. The container image bundles both.
+
+## `chennai setup`
+
+Install or update the required analysis tools (cdxgen, atom, atom-parsetools) via npm:
+
+```
+chennai setup
+```
+
+This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.13 @appthreat/atom-parsetools`.
+
+## Tool discovery
+
+chennai looks for each tool in this order:
+
+| Tool   | Env var      | Search path                                       |
+| ------ | ------------ | ------------------------------------------------- |
+| cdxgen | `CDXGEN_CMD` | PATH, node_modules/.bin/cdxgen, npm global        |
+| atom   | `ATOM_CMD`   | ATOM_CMD, PATH                                    |
+| rusi   | `RUSI_CMD`   | RUSI_CMD, PATH (bundled with cdxgen-plugins-bin)  |
+| golem  | `GOLEM_CMD`  | GOLEM_CMD, PATH (bundled with cdxgen-plugins-bin) |
+| kosi   | `KOSI_CMD`   | KOSI_CMD, PATH (bundled with cdxgen-plugins-bin)  |
+| dosai  | `DOSAI_CMD`  | DOSAI_CMD, PATH (bundled with cdxgen-plugins-bin) |
+| blint  | `BLINT_CMD`  | BLINT_CMD, PATH (uv venv path is preferred)       |
+| npm    |              | PATH                                              |
+
+[`chennai doctor`](scan.md#chennai-doctor) says which of these a project needs and what is missing.
+
+## Making the analysis
+
+When you point chennai at a project directory that has no pre-existing analysis, it detects the language and offers to generate the appropriate analysis:
+
+Atom-based languages (JavaScript, Python, Java, Scala, PHP, Ruby, C/C++):
+
+```
+$ chennai /path/to/project
+No .atom file found in /path/to/project
+Generate one for analysis?  This will:
+  1. Run cdxgen to produce a CycloneDX SBOM
+  2. Run atom --with-data-deps to build the atom file
+
+Source: /path/to/project [Y/n]
+```
+
+If the tools are not installed but `npm` is available, chennai offers to install them automatically before proceeding.
+
+For Rust, Go, Kotlin and .NET projects chennai runs `rusi`, `golem`, `kosi` or `dosai` without asking, in the background when the interface is open and before the first question with `--ask` and `chennai audit`. It writes the report, such as `rusi-report.json`, into the reports directory and loads it from there, or from the project directory, the next time.
+
+## Container image
+
+A multi-arch (amd64/arm64) image is published to GitHub Container Registry. It bundles everything chennai needs in every mode: the atom toolchains (Java, Scala, Node, PHP, Ruby), the Android SDK, the chennai engine and TUI, the standalone non-atom backends (`rusi`, `golem`, `kosi`, `dosai`), and `blint` (with LLVM) for binary / APK / IPA analysis. It gives every language and binary backend without installing toolchains on the machine.
+
+```bash
+docker pull ghcr.io/appthreat/chennai:latest
+
+# Analyse the current directory (atom, Rust, Go, Kotlin, .NET, or a binary/APK/IPA).
+docker run --rm -it \
+  -e ANTHROPIC_API_KEY \
+  -v "$(pwd)":/app:rw -w /app \
+  ghcr.io/appthreat/chennai:latest /app
+```
+
+Notes:
+
+- Pass your LLM credentials through with `-e ANTHROPIC_API_KEY` (or `-e OPENAI_API_KEY` / `-e OPENAI_BASE_URL` for OpenAI-compatible providers).
+- Mount the project read-write (`-v "$(pwd)":/app:rw`) so generated reports (`rusi-report.json`, `golem-report.json`, `kosi-report.json`, dosai/blint outputs, the SBOM) are written back to the host.
+- For Android APK / iOS IPA analysis, mount the artifact and point chennai at the file: `-v "$(pwd)/app.apk":/app/app.apk ... /app/app.apk`.
+- The image tags follow the convention `:latest`, `:vX.Y.Z` (release tags), and per-arch `:<tag>-amd64` / `:<tag>-arm64` variants.
+
+## Platform support
+
+| Platform | Architecture      | Engine        | TUI           |
+| -------- | ----------------- | ------------- | ------------- |
+| Linux    | x64 (glibc)       | native        | native        |
+| Linux    | arm64 (glibc)     | native        | native        |
+| Linux    | x64 (musl/Alpine) | native (musl) | native (musl) |
+| macOS    | Apple Silicon     | native        | native        |
+| Windows  | x64               | native        | native        |
+
+The [desktop interface](desktop.md) is a program of its own for Linux with glibc 2.35 or newer, macOS and Windows.
+
+Other platforms fall back to the JAR distribution for the engine while the TUI runs natively where available. Rusi-based Rust analysis does not require the Scala engine.

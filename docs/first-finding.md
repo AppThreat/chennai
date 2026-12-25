@@ -1,7 +1,8 @@
-# From the installation to a first finding
+# Lesson 1: from the installation to a first finding
 
-This page takes a project from nothing to a finding that somebody has decided about. It needs no model, no key
-and no account. The code stays on your machine.
+You will install chennai, scan a small web shop that has weaknesses on purpose, understand one finding and record a
+decision about it. No model, key or account is needed, and the code stays on your machine. The other lessons use the
+same project.
 
 ## Install
 
@@ -10,125 +11,124 @@ npm install -g @appthreat/chennai
 chennai setup
 ```
 
-`chennai setup` installs atom, which analyzes Java, JavaScript, TypeScript, Python, PHP and C. The analyzers for
-Go, Rust, Kotlin and .NET come with a script of this repository:
+`chennai setup` installs atom, which analyzes Java, JavaScript, TypeScript, Python, PHP and C. There are
+[other ways to install](install.md), and the container image `ghcr.io/appthreat/chennai` has every analyzer.
+
+## Copy the sample project
+
+The sample is four Python files in [`docs/lessons/sample`](lessons/sample). Copy them and make a Git repository of
+them, which a later lesson needs. Do not run or deploy the sample.
 
 ```bash
-bash scripts/setup.sh --no-blint
+git clone https://github.com/AppThreat/chennai
+cp -R chennai/docs/lessons/sample shop
+cd shop
+git init -b main
+git add .
+git commit -m start
 ```
 
-The container image `ghcr.io/appthreat/chennai` has all of them.
+## Check what a scan needs
 
-`chennai doctor my-project` says whether something is still missing for the languages of your project, and how to
-install it.
+```bash
+chennai doctor .
+```
+
+```
+Python, 4 file(s): ready, with atom
+
+Tools
+  engine  found      ...
+  atom    4.0.13     ...
+  cdxgen  13.12.0    ...
+```
+
+When something is missing, `doctor` says what and how to install it.
 
 ## Scan
 
 ```bash
-cd my-project
 chennai scan
 ```
 
-The first scan analyzes the project, which takes seconds for a small one and minutes for a large one. The next
-one uses the same analysis until a file changes. A finding looks like this:
+The report has six findings. One of them is this:
 
 ```
-## F-5579083a6b89bab7: Untrusted input reaches a shell command
+## F-97a45935c684594c: Untrusted input reaches a shell command
 
 **Severity:** High | **Confidence:** Plausible | **CWE:** CWE-78
 
-- **Source:** `app/views.py:19` (framework-input)
-- **Sink:** `app/views.py:21` (shell-exec)
+- **Source:** `app.py`:18 (framework-input)
+- **Sink:** `helpers.py`:6 (shell-exec)
+- **Proof:** proven: a path connects the claimed source and sink
+- **Witness:** app.py:18 `request.args` -> helpers.py:6 `subprocess.check_output(command, shell = True)` (11 steps)
+- **Review:** not reviewed (no refuter ran)
+- **Fix:** Start the program directly with a list of arguments instead of a shell command line, ...
 ```
 
-It says that a path exists from input to a dangerous call. Nobody has looked at it yet, and it can be harmless.
-The section Coverage at the end says what was not looked at and which paths were left out, with the reason.
+At the end, under Coverage, the report says what it did not assess. Here it names two calls in `helpers.py:10`
+that input reaches and that it did not report, with the reason for each.
 
-If nothing is found, look at `chennai surface`. It shows where input enters and which calls it reaches. When it
-lists no function, chennai does not know the framework of the project, and a `[[source]]` in
-[a rule file](../README.md#rules-of-your-own) can name the calls that return input.
+## Understand it
 
-## Understand and decide
+The start of an id is enough:
 
 ```bash
-chennai explain F-5579
+chennai explain F-97a4
 ```
 
-This tells the path in words, with the usual fix. To read all findings in a browser, with the code beside each
-path, run `chennai scan --export html` and open `.chen/chennai-reports/report.html`. Two questions are left for you: can someone you do not trust
-reach the first place, and is the value checked somewhere that the path does not show? Then record the answer:
+```
+How the value gets there
+  1. app.py:18  input enters
+       return helpers.ping(request.args.get("host"))
+     It is sent by whoever calls the program, for example in a request.
+  2. helpers.py:4  it is passed on
+       def ping(host):
+  3. helpers.py:5  it is put into a text
+       command = "ping -c 1 " + host
+  4. helpers.py:6  the dangerous call
+       return subprocess.check_output(command, shell=True)
+```
+
+It goes on with why the call is dangerous, how it is usually fixed, with an example, and what is left for you to
+check. To read all findings in a browser, with the code beside each path, run `chennai scan --export html` and open
+`.chen/chennai-reports/report.html`.
+
+## Decide
+
+A finding says that a path exists, not that someone can use it. Ask whether a person you do not trust can reach the
+first place, and whether the value is checked at a place the path does not show. Then record the answer:
 
 ```bash
-chennai triage accept F-5579
+chennai triage accept F-97a4
+chennai triage dismiss F-3e8b --reason "the digest only names cache entries"
+chennai triage
 ```
 
-```bash
-chennai triage dismiss F-5579 --reason "the host comes from our own table"
+```
+F-1699a4bdda716479  High     Untrusted input reaches the text of an SQL statement  store.py:8  [open]
+F-3e8be906904b9d97  High     A password is hashed with a fast algorithm  store.py:12  [dismissed: the digest only names cache entries]
+F-97a45935c684594c  High     Untrusted input reaches a shell command  helpers.py:6  [accepted]
+...
 ```
 
-A dismissed finding stays away until the code on its path changes.
+Run `chennai scan` again. The accepted finding now says `Decision: accepted`, and the dismissed one is gone:
+`1 finding(s) not asserted and hidden (1 dismissed)`.
 
-Start `chennai` in the project to look at the same findings in the terminal interface, with the code beside the
-path, or `chennai gui` for [the same in a window](desktop.md).
+## What to notice
 
-## In a pull request
+The first scan analyzed the project, and the next one used the same analysis, because no file had changed. A
+dismissal ends when a statement on the path changes or input arrives from another place, so it cannot hide new code.
+The decisions are in `.chen/triage.json`; `.chen` is ignored by Git.
 
-This workflow scans what a pull request changes and shows the findings in its files. On the main branch it scans
-everything, so that code scanning knows which findings are old.
+If a scan of your own project finds nothing, run `chennai surface`. It shows where input enters and which calls it
+reaches. When it lists no function, chennai does not know the framework, and a `[[source]]` in
+[a rule file](scan.md#rules-of-your-own) can name the calls that return input.
 
-```yaml
-name: chennai
-on:
-  pull_request:
-  push:
-    branches: [main]
+## What to try next
 
-permissions:
-  contents: read
-  security-events: write
+Run `chennai` in the folder to see the same findings in the [terminal interface](terminal.md), then go on with:
 
-jobs:
-  scan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: AppThreat/chennai@v2.0.0
-        with:
-          fail-on: high
-```
-
-The Action exists from version 2.0.0 on. A private repository also needs the permission `actions: read`, and code
-scanning has to be available for it; without it, set `upload: false` and read the summary of the job. Pull
-requests from forks get no permission to upload, so their findings are only in the summary.
-
-| Input | Default | What it does |
-| --- | --- | --- |
-| `path` | `.` | The project to scan |
-| `changed-only` | `true` | In a pull request, look only at what it changes |
-| `fail-on` | | Fail on findings that are at least this severe |
-| `min-severity` | | Leave less severe findings out |
-| `baseline` | | A file of known findings |
-| `rules` | | A file with rules of your own |
-| `upload` | `true` | Send the findings to code scanning |
-| `version` | `2` | The version of chennai to install |
-| `executable` | | Use this chennai, and install nothing |
-
-The outputs `sarif`, `report` and `findings` name the two files and the number of findings.
-
-For a project with many old findings, record them once and commit the file:
-
-```bash
-chennai triage baseline --output .github/chennai-baseline.json
-```
-
-Then add `baseline: .github/chennai-baseline.json`. In a pull request the Action reads this file, the rule file and
-the threat model from the target branch, because a pull request could hide its own findings with them.
-
-## Go on
-
-[`chennai audit`](../README.md#deterministic-audits-chennai-audit) lets a model look for weaknesses that no rule
-covers, such as a missing permission check, and review the findings of the scan. That needs a key and costs
-tokens.
+- [Several projects and a first workflow](lessons/projects-and-workflows.md)
+- [Write a rule and test it](lessons/own-rule.md)
+- [Review a change before you merge it](lessons/review-a-change.md)
