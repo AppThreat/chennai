@@ -1,0 +1,15 @@
+{
+  "name": "proxyPorts holds ports",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "proxyEgress": true,
+    "proxyPorts": [
+      0
+    ]
+  },
+  "error": {
+    "field": "proxyPorts[0]"
+  }
+}

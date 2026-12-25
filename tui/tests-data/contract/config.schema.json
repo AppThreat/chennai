@@ -15,7 +15,15 @@
         "enum": [
           "host-filtering",
           "listen-address",
-          "url-rules"
+          "url-rules",
+          "user-namespaces",
+          "mount-namespace",
+          "pid-namespace",
+          "ipc-namespace",
+          "network-namespace",
+          "read-only-paths",
+          "denied-paths",
+          "unix-sockets"
         ]
       },
       "type": "array"
@@ -52,6 +60,13 @@
     },
     "allowHidden": {
       "type": "boolean"
+    },
+    "allowHiddenBelow": {
+      "items": {
+        "type": "string",
+        "pattern": "^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+      },
+      "type": "array"
     },
     "allowHosts": {
       "items": {
@@ -202,6 +217,13 @@
         "operations"
       ]
     },
+    "deniedPaths": {
+      "items": {
+        "type": "string",
+        "pattern": "^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+      },
+      "type": "array"
+    },
     "denyPersistenceWrites": {
       "type": "boolean"
     },
@@ -334,6 +356,21 @@
     "proxyEgress": {
       "type": "boolean"
     },
+    "proxyPorts": {
+      "items": {
+        "minimum": 1,
+        "type": "integer",
+        "maximum": 65535
+      },
+      "type": "array"
+    },
+    "readOnlyPaths": {
+      "items": {
+        "type": "string",
+        "pattern": "^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+      },
+      "type": "array"
+    },
     "readPaths": {
       "items": {
         "type": "string",
@@ -440,6 +477,13 @@
     "traceTempDir": {
       "type": "string",
       "pattern": "^($|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+    },
+    "unixSockets": {
+      "items": {
+        "type": "string",
+        "pattern": "^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+      },
+      "type": "array"
     },
     "useReaper": {
       "type": "boolean"

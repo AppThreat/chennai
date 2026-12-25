@@ -1,0 +1,19 @@
+{
+  "name": "allowHiddenBelow grants nothing, and does not reach beside its folder",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "readPaths": [
+      "${dir}/.hidden"
+    ],
+    "allowHiddenBelow": [
+      "${work}"
+    ]
+  },
+  "lacks": {
+    "readPaths": [
+      "${dir}/.hidden"
+    ]
+  }
+}

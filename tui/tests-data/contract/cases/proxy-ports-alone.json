@@ -1,0 +1,14 @@
+{
+  "name": "proxyPorts needs the proxy",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "proxyPorts": [
+      8443
+    ]
+  },
+  "error": {
+    "field": "proxyPorts"
+  }
+}
