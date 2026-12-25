@@ -1076,6 +1076,22 @@ Shows the findings until there is another result. The other results have these d
 
 `--theme` takes `dark`, `light`, `no-color` or `16-color`. Without it the theme is dark. A terminal that shows neither 256 nor true colors, which chennai reads from `COLORTERM` and `TERM`, gets 16 colors, and `NO_COLOR` turns colors off. What is chosen and where the keys go can be seen without color too.
 
+### Several projects and workflows
+
+`chennai a b c` opens several projects at once. A line at the top names each with what it does, and marks those that wait for you with `!` and those at work with `~`. Ctrl+T leads the keys for them and shows a list of these keys: a number goes to a project, `n` and `p` to the next and the previous, Ctrl+T back to the one before, `t` lists and searches them, `o` opens another and `w` closes this one. The others keep working in the meantime, each with its own sandbox and programs.
+
+Longer work runs beside the interface: Ctrl+T and then `s` starts a scan, `a` an audit, `r` a patch for the chosen finding, `q` a question for several agents and `b` an SBOM. `:run` does the same from the REPL, as in `:run audit --budget 500000 command injection`. Ctrl+T `j` opens the page of these workflows with their stages, time, tokens and results, and there Enter opens a result, `l` its log, and `x` stops one. Each writes to a folder of its own in `.chen/chennai-reports/runs`, and none changes your code.
+
+How much runs at once is set in the `[limits]` table of `~/.config/chennai/config.toml`:
+
+| Setting                 | Default                    | Meaning                                                               |
+| ----------------------- | -------------------------- | --------------------------------------------------------------------- |
+| `engines`               | 4                          | Engines that stay open. The longest idle one ends, and starts again when it is needed |
+| `engine_memory_percent` | 25                         | The share of the memory that engines may take                         |
+| `analyzers`             | 1, and 2 from 32 GB on     | Analyzers at once                                                     |
+| `model_calls`           | 4                          | Calls to the model at once                                            |
+| `workflows`             | 2                          | Workflows at once. The others wait                                    |
+
 ### Keybindings
 
 These are the most important keys. `?` lists all of them, also those that only apply in one place. In the REPL, `?` is a question mark when there is text before it.
