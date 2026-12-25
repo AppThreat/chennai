@@ -1,0 +1,20 @@
+tui/tests/cleanup_windows.rs
+  s_a473f3fa4e8177::t_fb5e78c167229c 5,42-46,73-75,85
+  s_a473f3fa4e8177::t_ecb07a96385b2e 4,76-84,86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "78634c10c7e83081c90b34cedf010a7967306bd2",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
