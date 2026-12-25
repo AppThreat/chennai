@@ -204,7 +204,7 @@ object QueryHandler:
   /** Code outside of functions runs when the file is loaded. */
   private val TopLevel = Set("<module>", "<global>", ":program", "main")
 
-  private def isEntry(method: Method): Boolean =
+  private[engine] def isEntry(method: Method): Boolean =
       TopLevel.contains(method.name) ||
           (method.start.tag.name ++ method.parameter.tag.name).exists(t =>
               t == "framework-input" || t == "framework-route"

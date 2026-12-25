@@ -9,21 +9,16 @@ import io.shiftleft.codepropertygraph.generated.nodes.*
 import io.shiftleft.semanticcpg.language.{ICallResolver, NoResolve, *}
 
 import overflowdb.Node
-import overflowdb.algorithm.{
-    DominatorTree,
-    PageRank,
-    PathFinder,
-    StronglyConnectedComponents,
-    TopologicalSort
-}
+import overflowdb.algorithm.{PageRank, StronglyConnectedComponents, TopologicalSort}
 
+import java.util.regex.Pattern
+import scala.collection.mutable
 import scala.util.Try
 import scala.jdk.CollectionConverters.*
-import scala.collection.immutable.Map as ImmutableMap
 
 /** Exposes overflowdb2 graph algorithms as engine commands so the agent can do structural reasoning
   * over the call graph — ranking hot methods, finding cyclic dependencies, ordering topologically,
-  * checking dominator relationships, and finding shortest paths.
+  * finding the functions that every call chain passes, and finding shortest call chains.
   *
   * Each algorithm returns a compact JSON table (same shape as [[QueryHandler]]) so the TUI and the
   * agent loop can consume it uniformly.
@@ -31,6 +26,13 @@ import scala.collection.immutable.Map as ImmutableMap
 object AlgoHandler:
 
   private val DefaultLimit = 50
+
+  private val DefaultMaxDepth = 20
+
+  /** The id of the root placed above the entry points. Graph node ids are never negative. */
+  private val VirtualRoot = -1L
+
+  private val NoCommonGate = "no single function is on every path"
 
   // ---------------------------------------------------------------------------
   // Public entry point
@@ -61,6 +63,30 @@ object AlgoHandler:
 
   given ICallResolver = NoResolve
 
+  /** The methods that a method calls, in a stable order. A function that is only passed on as a
+    * callback has no call edge from the function that passes it, so it is not among them.
+    */
+  private def callees(method: Method): List[Method] =
+      method.call.callee.l.distinct.sortBy(_.fullName)
+
+  /** The methods whose full name matches `pattern`: the name itself or a regular expression for the
+    * whole name. The signature after the name can be left out.
+    */
+  private def matching(cpg: Cpg, pattern: String): List[Method] =
+    val regex = Try(Pattern.compile(pattern)).toOption
+    def matches(name: String) = name == pattern || regex.exists(_.matcher(name).matches)
+    def withoutSignature(name: String) =
+      val at = name.lastIndexOf(':')
+      if at > 0 && name.indexOf('(', at) > at then name.take(at) else name
+    cpg.method.l
+        .filter(m => matches(m.fullName) || matches(withoutSignature(m.fullName)))
+        .sortBy(_.fullName)
+
+  private def counted(n: Int, noun: String): String = if n == 1 then s"1 $noun" else s"$n ${noun}s"
+
+  private def fileOf(method: Method): String =
+      Try(method.file.name.headOption.getOrElse("")).getOrElse("")
+
   /** Successor function: for a Method node, return its callee Method nodes (the methods it calls).
     */
   private val calleeSuccessor: java.util.function.Function[Node, java.util.Iterator[Node]] =
@@ -71,12 +97,17 @@ object AlgoHandler:
             case _ => java.util.Collections.emptyIterator()
 
   /** Build a JSON column/rows table from algorithm output. */
-  private def algoTable(title: String, columns: Seq[String], rows: Seq[Seq[Json]]): Json =
+  private def algoTable(
+    title: String,
+    columns: Seq[String],
+    rows: Seq[Seq[Json]],
+    total: Option[Int] = None
+  ): Json =
       Json.obj(
         "title"   -> Json.fromString(title),
         "columns" -> Json.arr(columns.map(Json.fromString)*),
         "rows"    -> Json.arr(rows.map(row => Json.arr(row*))*),
-        "total"   -> Json.fromInt(rows.size),
+        "total"   -> Json.fromInt(total.getOrElse(rows.size)),
         "offset"  -> Json.fromInt(0)
       )
 
@@ -217,98 +248,250 @@ object AlgoHandler:
   end computeTopoSort
 
   // ---------------------------------------------------------------------------
-  // Dominators — "must-pass-through gates"
+  // Dominators — "which functions must every call chain from an entry point pass?"
   // ---------------------------------------------------------------------------
 
+  /** The dominator tree of the call graph below `entries`, with a virtual root above them. `methods`
+    * holds what the entry points reach and `parent` the immediate dominator of each.
+    */
+  private final case class Dominators(
+    methods: collection.Map[Long, Method],
+    parent: collection.Map[Long, Long]
+  ):
+    /** The functions on every call chain to the method, the one nearest to the entry point first. */
+    def of(id: Long): List[Method] =
+        Iterator.iterate(parent(id))(parent).takeWhile(_ != VirtualRoot).map(methods).toList.reverse
+
+  /** Iterative dominator computation (Cooper, Harvey and Kennedy). */
+  private def dominatorsBelow(entries: List[Method]): Dominators =
+    val methods = mutable.LinkedHashMap.from(entries.map(m => m.id() -> m))
+    val next    = mutable.LongMap[List[Long]](VirtualRoot -> methods.keys.toList)
+    val queue   = mutable.Queue.from(methods.values)
+    while queue.nonEmpty do
+      val method = queue.dequeue()
+      val called = callees(method)
+      next(method.id()) = called.map(_.id())
+      called.foreach { callee =>
+          if !methods.contains(callee.id()) then
+            methods(callee.id()) = callee
+            queue.enqueue(callee)
+      }
+
+    // Depth first without recursion, as call chains can be deeper than the stack.
+    val postOrder = mutable.ArrayBuffer.empty[Long]
+    val seen      = mutable.Set(VirtualRoot)
+    val stack     = mutable.Stack(VirtualRoot -> next(VirtualRoot).iterator)
+    while stack.nonEmpty do
+      val (id, rest) = stack.top
+      rest.find(seen.add) match
+        case Some(child) => stack.push(child -> next(child).iterator)
+        case None =>
+            stack.pop()
+            postOrder += id
+
+    val number = mutable.LongMap.from(postOrder.iterator.zipWithIndex)
+    val preds  = mutable.LongMap.empty[List[Long]]
+    next.foreach { (from, to) => to.foreach(id => preds(id) = from :: preds.getOrElse(id, Nil)) }
+    val parent = mutable.LongMap[Long](VirtualRoot -> VirtualRoot)
+    @annotation.tailrec
+    def common(a: Long, b: Long): Long =
+        if a == b then a
+        else if number(a) < number(b) then common(parent(a), b)
+        else common(a, parent(b))
+    val order   = postOrder.reverseIterator.filterNot(_ == VirtualRoot).toList
+    var changed = true
+    while changed do
+      changed = false
+      order.foreach { id =>
+        val found = preds(id).filter(parent.contains).reduce(common)
+        if !parent.get(id).contains(found) then
+          parent(id) = found
+          changed = true
+      }
+    Dominators(methods, parent)
+  end dominatorsBelow
+
   private def computeDominators(cpg: Cpg, args: HCursor): Either[String, Json] =
-    val scope = args.get[String]("scope").toOption
+    val from  = args.get[String]("from").toOption.map(_.trim).filter(_.nonEmpty)
+    val to    = args.get[String]("to").toOption.map(_.trim).filter(_.nonEmpty)
     val limit = args.get[Int]("limit").getOrElse(DefaultLimit)
-    val nodes = methodNodes(cpg, scope).toList
 
-    nodes.maxByOption(m => Try(m.callIn.size).getOrElse(0))
-        .toRight("no methods found in the specified scope")
-        .flatMap { root =>
-          val rawDoms: java.util.Map[java.lang.Long, java.lang.Long] =
-              DominatorTree.computeDominators(root, calleeSuccessor)
-          val doms: Iterable[(Long, Long)] =
-              rawDoms.asScala.map { case (k, v) => (k.toLong, v.toLong) }
-
-          // Build a nice table of method → immediate dominator.
-          val domList = doms.toSeq.filter((id, _) => nodes.exists(_.id() == id) || id == root.id())
-              .sortBy { case (id, _) =>
-                  nodes.find(_.id() == id).map(_.name).getOrElse("")
-              }.take(limit)
-
-          val rows = domList.map { case (id, domId) =>
-              val method = nodes.find(_.id() == id)
-              val dom    = nodes.find(_.id() == domId)
-              Seq(
-                cell(method.map(_.name).getOrElse(s"node#$id"), "name"),
-                cell(dom.map(_.name).getOrElse("(root)"), "code"),
-                cell(
-                  if method.exists(_.id() == root.id()) then "(root — no dominator)" else "",
-                  "text"
-                )
+    val entries = from match
+      case Some(pattern) =>
+          Some(matching(cpg, pattern)).filter(_.nonEmpty)
+              .toRight(s"source method not found: $pattern")
+      case None =>
+          Some(cpg.method.internal.filter(QueryHandler.isEntry).l.sortBy(_.fullName))
+              .filter(_.nonEmpty)
+              .toRight(
+                "the atom has no entry points (no method tagged framework-input or " +
+                    "framework-route, and no top-level code). Name the methods to start from with 'from'."
               )
-          }
 
-          Right(algoTable(
-            s"Dominator Tree (root: ${root.name})",
-            Seq("Method", "Immediate Dominator", "Notes"),
-            rows
-          ))
-        }
+    entries.flatMap { roots =>
+      val tree     = dominatorsBelow(roots)
+      val rootIds  = roots.map(_.id()).toSet
+      val unseen   = cpg.method.internal.filterNot(m => tree.methods.contains(m.id())).size
+      // With 'from', the tree starts at the named methods and not at the entry points.
+      val kind      = if from.isDefined then "start method" else "entry point"
+      val scopeNote =
+          s"from ${counted(roots.size, kind)}; internal methods left out as no $kind " +
+              s"reaches them: $unseen"
+      to match
+        case Some(pattern) =>
+            Some(matching(cpg, pattern)).filter(_.nonEmpty)
+                .toRight(s"target method not found: $pattern")
+                .map(targets =>
+                    dominatorChains(tree, rootIds, kind, targets, pattern, scopeNote, limit)
+                )
+        case None => Right(dominatorList(tree, rootIds, kind, scopeNote, limit))
+    }
   end computeDominators
+
+  /** For each target, the functions that every call chain to it passes. */
+  private def dominatorChains(
+    tree: Dominators,
+    rootIds: Set[Long],
+    kind: String,
+    targets: List[Method],
+    pattern: String,
+    scopeNote: String,
+    limit: Int
+  ): Json =
+    val rows = targets.flatMap { target =>
+      def note(text: String) =
+          List(Seq(cell(target.fullName, "code"), cell(""), cell(text), cell(""), cell("")))
+      if !tree.methods.contains(target.id()) then note(s"no $kind reaches it")
+      else
+        tree.of(target.id()) match
+          case Nil if rootIds(target.id()) => note(s"$NoCommonGate (it is one of the ${kind}s)")
+          case Nil                         => note(NoCommonGate)
+          case chain =>
+              chain.zipWithIndex.map { (m, index) =>
+                  Seq(
+                    cell(target.fullName, "code"),
+                    cellNum((index + 1).toLong),
+                    cell(m.name, "name"),
+                    cell(m.fullName, "code"),
+                    cell(fileOf(m), "path")
+                  )
+              }
+      end if
+    }
+    algoTable(
+      s"Dominators of $pattern ($scopeNote)",
+      Seq("Target", "#", "Dominator", "Full Name", "File"),
+      rows.take(limit),
+      Some(rows.size)
+    )
+  end dominatorChains
+
+  /** The immediate dominator of every method that the entry points reach. */
+  private def dominatorList(
+    tree: Dominators,
+    rootIds: Set[Long],
+    kind: String,
+    scopeNote: String,
+    limit: Int
+  ): Json =
+    // Operators of the language are not functions that a reader can gate on or look up.
+    val listed = tree.methods.values.filterNot(_.name.startsWith("<operator>")).toList
+    // Methods with a gate first, and the code of the project before that of libraries.
+    val sorted =
+        listed.sortBy(m => (tree.parent(m.id()) == VirtualRoot, m.isExternal, m.fullName))
+    val rows = sorted.take(limit).map { m =>
+      val dominator = tree.parent(m.id()) match
+        case VirtualRoot if rootIds(m.id()) => s"$NoCommonGate ($kind)"
+        case VirtualRoot                    => NoCommonGate
+        case id                             => tree.methods(id).fullName
+      Seq(
+        cell(m.name, "name"),
+        cell(m.fullName, "code"),
+        cell(dominator, "code"),
+        cell(fileOf(m), "path")
+      )
+    }
+    algoTable(
+      s"Dominators ($scopeNote)",
+      Seq("Method", "Full Name", "Immediate Dominator", "File"),
+      rows,
+      Some(sorted.size)
+    )
+  end dominatorList
 
   // ---------------------------------------------------------------------------
   // Shortest Path — "is X reachable from Y, and how?"
   // ---------------------------------------------------------------------------
 
+  /** A shortest chain of at least one call from any of the sources to any of the targets, found
+    * breadth first.
+    */
+  private def callChain(sources: List[Method], targets: Set[Long]): Option[List[Method]] =
+    val caller = mutable.LongMap.empty[Method]
+    val seen   = mutable.Set.from(sources.map(_.id()))
+    val queue  = mutable.Queue.from(sources)
+    def chainTo(last: Method): List[Method] =
+        Iterator.iterate(Option(last))(_.flatMap(m => caller.get(m.id())))
+            .takeWhile(_.isDefined).flatten.toList.reverse
+    var found = Option.empty[List[Method]]
+    while found.isEmpty && queue.nonEmpty do
+      val method = queue.dequeue()
+      val called = callees(method)
+      called.find(c => targets(c.id())) match
+        case Some(target) => found = Some(chainTo(method) :+ target)
+        case None => called.foreach { callee =>
+                if seen.add(callee.id()) then
+                  caller(callee.id()) = method
+                  queue.enqueue(callee)
+            }
+    found
+  end callChain
+
   private def computeShortestPath(cpg: Cpg, args: HCursor): Either[String, Json] =
     val from     = args.get[String]("from").toOption.map(_.trim).filter(_.nonEmpty)
     val to       = args.get[String]("to").toOption.map(_.trim).filter(_.nonEmpty)
-    val maxDepth = args.get[Int]("maxDepth").getOrElse(20)
+    val maxDepth = args.get[Int]("maxDepth").getOrElse(DefaultMaxDepth)
 
     (from, to) match
       case (Some(srcName), Some(snkName)) =>
-          val srcNodes = cpg.method.fullName(srcName).l
-          val snkNodes = cpg.method.fullName(snkName).l
+          val sources = matching(cpg, srcName)
+          val targets = matching(cpg, snkName)
 
-          if srcNodes.isEmpty then return Left(s"source method not found: $srcName")
-          if snkNodes.isEmpty then return Left(s"sink method not found: $snkName")
+          if sources.isEmpty then return Left(s"source method not found: $srcName")
+          if targets.isEmpty then return Left(s"sink method not found: $snkName")
 
-          val paths = PathFinder(srcNodes.head, snkNodes.head, maxDepth)
-          if paths.isEmpty then
-            Right(algoTable(
-              s"Shortest Path: $srcName → $snkName",
-              Seq("#", "Method"),
-              Seq(Seq(cell("no path found within max depth", "text"), cell("", "text")))
-            ))
-          else
-            val shortest = paths.head
-            val rows = shortest.nodes.zipWithIndex.map { case (node, idx) =>
-                node match
-                  case m: Method =>
-                      Seq(
-                        cellNum((idx + 1).toLong),
-                        cell(m.name, "name"),
-                        cell(m.fullName, "code"),
-                        cell(Try(m.file.name.headOption.getOrElse("")).getOrElse(""), "path")
-                      )
-                  case n =>
-                      Seq(
-                        cellNum((idx + 1).toLong),
-                        cell(n.id().toString, "num"),
-                        cell("", "text"),
-                        cell("", "text")
-                      )
-            }
-            Right(algoTable(
-              s"Shortest Path: $srcName → $snkName (${shortest.nodes.size} steps)",
-              Seq("#", "Method", "Full Name", "File"),
-              rows
-            ))
-          end if
+          val matched =
+              if sources.size == 1 && targets.size == 1 then ""
+              else s"; 'from' matched ${sources.size} methods and 'to' ${targets.size}"
+          def none(reason: String) = algoTable(
+            s"Shortest Path: $srcName → $snkName ($reason$matched)",
+            Seq("Result"),
+            Seq(Seq(cell(reason)))
+          )
+
+          Right(callChain(sources, targets.map(_.id()).toSet) match
+            case None => none("no call chain exists")
+            case Some(chain) if chain.size - 1 > maxDepth =>
+                none(
+                  s"no call chain within the depth limit of ${counted(maxDepth, "call")}; " +
+                      s"the shortest one has ${chain.size - 1}, raise maxDepth to see it"
+                )
+            case Some(chain) =>
+                val rows = chain.zipWithIndex.map { (m, index) =>
+                    Seq(
+                      cellNum((index + 1).toLong),
+                      cell(m.name, "name"),
+                      cell(m.fullName, "code"),
+                      cell(fileOf(m), "path")
+                    )
+                }
+                algoTable(
+                  s"Shortest Path: ${chain.head.fullName} → ${chain.last.fullName} " +
+                      s"(${counted(chain.size - 1, "call")}$matched)",
+                  Seq("#", "Method", "Full Name", "File"),
+                  rows
+                )
+          )
       case _ => Left("shortest-path requires 'from' and 'to' method full names")
     end match
   end computeShortestPath
