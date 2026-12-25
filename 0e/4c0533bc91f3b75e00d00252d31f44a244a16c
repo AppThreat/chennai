@@ -1,0 +1,21 @@
+tui/src/ui/flows.rs
+  s_a473f3fa4e8177::t_684d9855cfe606 129,137-143
+tui/src/palette.rs
+  s_a473f3fa4e8177::t_684d9855cfe606 6,214
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0e4c0533bc91f3b75e00d00252d31f44a244a16c",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
