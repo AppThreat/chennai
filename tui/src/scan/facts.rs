@@ -5,6 +5,7 @@
 //! what their code has to say.
 
 use super::checks;
+use super::files;
 use super::source::Sources;
 use super::{MAX_PLACES, is_test};
 use crate::agent::AgentCtx;
@@ -13,14 +14,17 @@ use crate::agent::finding::{Confidence, Finding, Location, Severity};
 use crate::agent::fingerprint::relative_file;
 use crate::agent::markdown::{clip, visible};
 use crate::agent::proof::{Analyzer, Proof, ProofKind, ProofState};
+use crate::agent::seal;
 use crate::bom;
 use crate::evidence::{self, Kind};
 use crate::shared::facts::{self, Fact};
 use crate::shared::run::{self, Launch, Tool};
 use regex::Regex;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -598,6 +602,9 @@ const TLS_LANGUAGES: &[(&str, &str)] = &[
     ("RUBYSRC", "ruby"), ("RUBY", "ruby"), ("C", "c"), ("NEWC", "c"), ("CPP", "cpp"), ("C++", "cpp"),
 ];
 
+/// The records of TLS that atom wrote last, kept in the reports directory.
+const TLS_RECORDS: &str = "tls-records.json";
+
 /// Ask atom for the settings of TLS. Versions before 4.0.12 write no such file.
 fn tls_settings(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
     let language = atom_language(ctx).unwrap_or_default();
@@ -610,7 +617,14 @@ fn tls_settings(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
     let work = run::temp_dir("atom").map_err(|e| e.to_string())?;
     let copy = work.path().join("copy.atom");
     engine.lock().unwrap().copy_atom(&copy)?;
-    let status = Launch::new(Tool::Atom, &bom::atom_gen::find_atom()?)
+    let atom = bom::atom_gen::find_atom()?;
+    // Reading a large atom again takes atom many seconds, and gives the same while nothing changed.
+    let kept = ctx.reports_dir.as_ref().map(|dir| (dir.join(TLS_RECORDS), dir));
+    let kept = kept.and_then(|(file, dir)| Some((file, tls_key(&copy, &atom, language, root, dir)?)));
+    if let Some(text) = kept.as_ref().and_then(|(file, key)| kept_records(file, key)) {
+        return records(&text, root);
+    }
+    let status = Launch::new(Tool::Atom, &atom)
         .reads(root)
         .writes(work.path())
         .args(["reachables", "--reuse-atom", "--include-crypto", "--language", language, "--output"])
@@ -624,10 +638,53 @@ fn tls_settings(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
         .map_err(|e| format!("atom did not start: {e}"))?;
     let text = std::fs::read_to_string(work.path().join("slices.crypto.json"))
         .map_err(|_| format!("this version of atom does not record them ({status}); 4.0.12 is the first that does"))?;
-    let report: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let found = records(&text, root)?;
+    // What a failed run wrote may not be all.
+    if let Some((file, key)) = kept.filter(|_| status.success()) {
+        // Without it atom reads the atom again the next time.
+        let _ = seal::write(&file, &format!("{key}\n{text}"));
+    }
+    Ok(found)
+}
+
+/// The records of TLS in a file that atom wrote.
+fn records(text: &str, root: &str) -> Result<Vec<Fact>, String> {
+    let report: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let mut found = facts::of_tls_records(&report);
     without_root(&mut found, root);
     Ok(found)
+}
+
+/// What the records of TLS depend on: the contents of the atom, the program of atom and the
+/// version of its package, the language, the source files and this version of chennai. None, and
+/// nothing is kept, when one of them cannot be told.
+fn tls_key(copy: &Path, atom: &Path, language: &str, root: &str, reports_dir: &Path) -> Option<String> {
+    let mut hash = Sha256::new();
+    let mut file = std::fs::File::open(copy).ok()?;
+    let mut block = vec![0; 1 << 16];
+    loop {
+        match file.read(&mut block).ok()? {
+            0 => break,
+            n => hash.update(&block[..n]),
+        }
+    }
+    let atom = atom.canonicalize().ok()?;
+    let program = atom.metadata().ok()?;
+    // The script that npm installs can be the same in two versions, and the package says which it is.
+    let package = atom.ancestors().skip(1).take(3).find_map(|dir| seal::read_plain(&dir.join("package.json")).ok());
+    let code = files::code(Path::new(root), reports_dir)?;
+    hash.update(
+        format!("\n{atom:?} {} {:?} {package:?} {language} {code}", program.len(), program.modified().ok()),
+    );
+    Some(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The records that were kept for `key`. The file is in the analyzed project, which can put one
+/// there, so only one with the seal of this user is read.
+fn kept_records(file: &Path, key: &str) -> Option<String> {
+    let text = seal::read(file)?;
+    let (of, records) = text.split_once('\n')?;
+    (of == key).then(|| records.to_string())
 }
 
 /// `a.B.c` of `a.B.c:void(int)`. Names of JavaScript have `::program` in them.
@@ -698,4 +755,40 @@ fn memory_safety(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
     let mut found = facts::of_memory_safety(&report);
     without_root(&mut found, root);
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kept_records_of_tls_need_the_key_they_were_made_for_and_a_seal() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(TLS_RECORDS);
+        seal::write(&file, "key\n{}").unwrap();
+        assert_eq!(kept_records(&file, "key").as_deref(), Some("{}"));
+        assert_eq!(kept_records(&file, "another"), None);
+        std::fs::write(&file, "key\n{\"planted\": 1}").unwrap();
+        assert_eq!(kept_records(&file, "key"), None);
+    }
+
+    #[test]
+    fn the_key_of_the_records_changes_with_the_atom_the_program_and_the_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::create_dir(at("src")).unwrap();
+        for name in ["a.atom", "atom-program", "src/a.py"] {
+            std::fs::write(at(name), "one").unwrap();
+        }
+        let root = at("src").to_string_lossy().into_owned();
+        let key = || tls_key(&at("a.atom"), &at("atom-program"), "python", &root, &at("reports")).unwrap();
+        let mut seen = vec![key()];
+        assert_eq!(seen[0], key());
+        for name in ["a.atom", "atom-program", "src/a.py"] {
+            std::fs::write(at(name), "another").unwrap();
+            seen.push(key());
+        }
+        seen.dedup();
+        assert_eq!(seen.len(), 4);
+    }
 }
