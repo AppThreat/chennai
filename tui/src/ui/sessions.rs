@@ -24,6 +24,35 @@ pub enum Over {
     Close(crate::hub::SessionId),
     /// Leaving was asked for while other sessions work.
     Quit,
+    /// The objective of an audit or a question for the agents is being typed.
+    Ask { question: bool, typed: String },
+    /// The workflows of now and of earlier times, with the chosen line.
+    Workflows { chosen: usize },
+    /// A file of a run, such as a patch or a log.
+    Read { title: String, lines: Vec<String>, top: usize },
+}
+
+/// The most of a file that is read.
+const MAX_READ: u64 = 1 << 20;
+
+/// The lines of `files`, each under its path, with control characters made visible.
+pub fn read(files: &[std::path::PathBuf]) -> Vec<String> {
+    use std::io::Read;
+    let mut lines = Vec::new();
+    for file in files {
+        let mut bytes = Vec::new();
+        let opened = std::fs::File::open(file).and_then(|f| f.take(MAX_READ).read_to_end(&mut bytes));
+        lines.push(format!("== {}", crate::views::one_line(&file.display().to_string())));
+        match opened {
+            Ok(_) => {
+                let text = String::from_utf8_lossy(&bytes).replace('\t', "    ");
+                lines.extend(text.lines().map(crate::agent::markdown::visible));
+            }
+            Err(why) => lines.push(why.to_string()),
+        }
+        lines.push(String::new());
+    }
+    lines
 }
 
 /// The sessions that the list shows for `search`, by their place in the hub.
@@ -37,9 +66,9 @@ pub fn found(hub: &Hub, search: &str) -> Vec<usize> {
     (0..hub.sessions().len()).filter(fits).collect()
 }
 
-/// Whether the sessions have a strip. One session looks as it did without a hub.
+/// Whether the sessions have a strip. One session without a workflow looks as it did without a hub.
 pub fn has_strip(hub: &Hub) -> bool {
-    hub.sessions().len() > 1
+    hub.sessions().len() > 1 || !hub.workflows().is_empty()
 }
 
 /// The part of the screen for the strip and the part for the current session.
@@ -73,7 +102,7 @@ fn row_style(row: &Row, current: bool, theme: &Theme) -> Style {
 
 /// At most `width` characters of a line without control characters.
 fn cut(text: &str, width: usize) -> String {
-    super::truncate(&crate::views::one_line(text), width)
+    super::truncate(&crate::agent::markdown::visible(text).replace(['\r', '\n', '\t'], " "), width)
 }
 
 /// Every session is named. The room that is left says first what needs the user, then what works,
@@ -166,13 +195,19 @@ fn boxed(frame: &mut Frame, theme: &Theme, title: &str, lines: Vec<Line>, width:
 }
 
 /// The keys after Ctrl+T.
-const LEADER: [(&str, &str); 7] = [
+const LEADER: [(&str, &str); 13] = [
     ("n p", "next, previous session"),
     ("1-9", "go to a session"),
     ("Ctrl+T", "back to the one before"),
     ("t", "list of sessions"),
     ("o", "open a project"),
     ("w", "close this session"),
+    ("s", "start a scan"),
+    ("a", "start an audit"),
+    ("r", "patch for the chosen finding"),
+    ("q", "question for several agents"),
+    ("b", "make the SBOM"),
+    ("j k", "workflows, stop those here"),
     ("Esc", "nothing"),
 ];
 
@@ -204,6 +239,19 @@ pub fn render_over(frame: &mut Frame, hub: &Hub, theme: &Theme, over: &Over) {
             ];
             boxed(frame, theme, " Still running ", lines, 60);
         }
+        Over::Ask { question, typed } => {
+            let (title, hint) = match question {
+                true => (" Question for several agents ", "Enter asks, Esc does not."),
+                false => (" Audit ", "An objective, or nothing for a full audit; --budget N before it sets the tokens."),
+            };
+            let lines = vec![
+                Line::raw(format!("{}\u{2588}", crate::views::one_line(typed))),
+                Line::styled(hint, muted),
+            ];
+            boxed(frame, theme, title, lines, 90);
+        }
+        Over::Workflows { chosen } => workflows(frame, hub, theme, *chosen),
+        Over::Read { title, lines, top } => reader(frame, theme, title, lines, *top),
         Over::Quit => {
             let mut lines: Vec<Line> =
                 hub.at_work().into_iter().map(|(name, what)| Line::raw(format!("{name}: {what}"))).collect();
@@ -240,6 +288,131 @@ fn list(frame: &mut Frame, hub: &Hub, theme: &Theme, search: &str, chosen: usize
         lines.push(Line::styled("No session fits. Backspace removes letters.", muted));
     }
     boxed(frame, theme, " Sessions (Enter go, Delete close, Esc) ", lines, width);
+}
+
+/// What the workflows page lists: those of now, then the earlier runs of the current project.
+pub enum Job {
+    Now(u32),
+    Past(Box<crate::hub::Past>),
+}
+
+pub fn jobs(hub: &Hub) -> Vec<Job> {
+    let now = hub.workflows().iter().map(|w| Job::Now(w.number));
+    now.chain(hub.past(hub.current_index()).into_iter().map(|p| Job::Past(Box::new(p)))).collect()
+}
+
+fn time(seconds: u64) -> String {
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        _ => format!("{}m{:02}s", seconds / 60, seconds % 60),
+    }
+}
+
+fn stage_lines(record: &crate::hub::workflow::Record, inner: usize) -> Vec<String> {
+    let stages = record.stages.iter().map(|stage| {
+        let state = match (stage.skipped, stage.ended) {
+            (true, _) => "skipped".to_string(),
+            (false, false) => "running".to_string(),
+            (false, true) => format!(
+                "{:>7.1}s {:>8} tokens {:>3} findings",
+                stage.seconds.unwrap_or_default(),
+                stage.tokens.unwrap_or_default(),
+                stage.findings.unwrap_or_default()
+            ),
+        };
+        format!("       {:<20} {state}", cut(&stage.name, 20))
+    });
+    let problems = record.error.iter().chain(&record.questions).map(|said| format!("       {said}"));
+    stages.chain(problems).map(|line| cut(&line, inner)).collect()
+}
+
+fn workflows(frame: &mut Frame, hub: &Hub, theme: &Theme, chosen: usize) {
+    let muted = Style::default().fg(theme.muted);
+    let screen = frame.area();
+    let width = screen.width.min(110);
+    let inner = width.saturating_sub(2) as usize;
+    let mut lines = Vec::new();
+    // Where the chosen line is, so that it is kept in sight.
+    let mut at_chosen = 0;
+    let row = |number: String, project: &str, about: &str, state: &str, time: String, tokens: u64, found: usize| {
+        let head = format!("{number:<4}{:<16} {state:<9} {time:>7} {tokens:>8} tok {found:>3} found  ", cut(project, 16));
+        cut(&format!("{head}{about}"), inner)
+    };
+    let mut earlier = false;
+    for (n, job) in jobs(hub).iter().enumerate() {
+        let (text, detail) = match job {
+            Job::Now(number) => {
+                let Some(w) = hub.workflows().iter().find(|w| w.number == *number) else { continue };
+                let about = format!("{} {}", w.words(), w.kind.about());
+                let text = row(
+                    format!("#{number}"),
+                    &w.project,
+                    &about,
+                    w.status.words(),
+                    time(w.time().as_secs()),
+                    w.record.weighted_tokens,
+                    w.record.findings,
+                );
+                let mut detail = stage_lines(&w.record, inner);
+                detail.push(cut(&format!("       in {}", w.folder.display()), inner));
+                (text, detail)
+            }
+            Job::Past(past) => {
+                if !std::mem::replace(&mut earlier, true) {
+                    lines.push(Line::styled("Earlier runs of this project", muted));
+                }
+                let text = row(
+                    "".into(),
+                    &past.name,
+                    past.kind(),
+                    past.status(),
+                    time(past.seconds() as u64),
+                    past.record.weighted_tokens,
+                    past.record.findings,
+                );
+                let mut detail = stage_lines(&past.record, inner);
+                detail.push(cut(&format!("       in {}", past.folder.display()), inner));
+                (text, detail)
+            }
+        };
+        if n == chosen {
+            at_chosen = lines.len();
+            lines.push(Line::styled(text, Style::default().fg(theme.fg).add_modifier(Modifier::REVERSED)));
+            lines.extend(detail.into_iter().map(|d| Line::styled(d, muted)));
+        } else {
+            lines.push(Line::raw(text));
+        }
+    }
+    if lines.is_empty() {
+        lines.push(Line::styled("Nothing has run yet. Ctrl+T s starts a scan, Ctrl+T a an audit.", muted));
+    }
+    let room = screen.height.saturating_sub(4) as usize;
+    let skip = (at_chosen + 1).saturating_sub(room.saturating_sub(8).max(1));
+    let lines = lines.into_iter().skip(skip).take(room.max(1)).collect();
+    let title = " Workflows (Enter result, l log, x stop, r again, Delete remove, Esc) ";
+    boxed(frame, theme, title, lines, width);
+}
+
+fn reader(frame: &mut Frame, theme: &Theme, title: &str, lines: &[String], top: usize) {
+    let area = frame.area();
+    let width = area.width.saturating_sub(2) as usize;
+    let room = area.height.saturating_sub(2) as usize;
+    let shown = lines.iter().skip(top).take(room).map(|line| {
+        let color = match line.as_bytes().first() {
+            Some(b'+') => theme.string,
+            Some(b'-') => theme.error,
+            Some(b'@') => theme.accent,
+            Some(b'=') => theme.header,
+            _ => theme.fg,
+        };
+        Line::styled(cut(line, width), Style::default().fg(color))
+    });
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(" {} (arrows and Page keys scroll, Esc) ", cut(title, width.saturating_sub(40))))
+        .border_style(Style::default().fg(theme.accent));
+    frame.render_widget(Paragraph::new(shown.collect::<Vec<_>>()).block(block), area);
 }
 
 #[cfg(test)]

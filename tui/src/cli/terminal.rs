@@ -94,6 +94,8 @@ pub fn run(mut hub: Hub, theme: &Theme) -> Result<(), Box<dyn std::error::Error>
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
     terminal.show_cursor()?;
+    // Workflows that run write what they have to their folders before chennai is gone.
+    hub.end();
 
     result.map_err(|e| Box::new(e) as Box<dyn std::error::Error>)
 }

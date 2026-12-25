@@ -77,6 +77,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return ended(headless::ask(project, question, json));
     }
     let mut hub = Hub::new(template.clone(), Limits::load(), Waker::default());
+    if let Ok(program) = std::env::current_exe() {
+        hub.set_program(program);
+    }
     let first = hub.reserve(args.path.as_deref().unwrap_or(Path::new(".")));
     let driver = first
         .scope()
