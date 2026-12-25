@@ -552,6 +552,87 @@ jobs:
           gh release upload ${{ github.ref_name }} chennai-windows-amd64.zip chennai-windows-amd64.zip.sha256 --clobber
 
   # ──────────────────────────────────────────────────────────────
+  # Desktop program chennai-gui. A job of its own that nothing needs: a
+  # failure turns the run red and does not hold back the release of the
+  # terminal program. Release builds use no cache.
+  # ──────────────────────────────────────────────────────────────
+  build-gui:
+    name: Desktop program (${{ matrix.platform }})
+    if: github.repository_owner == 'appthreat' && github.event.inputs.container_only != 'true' && github.event_name != 'merge_group'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-amd64
+            runner: ubuntu-22.04
+            targets: x86_64-unknown-linux-gnu
+          - platform: linux-arm64
+            runner: ubuntu-22.04-arm
+            targets: aarch64-unknown-linux-gnu
+          # One job for both, because there is one Mac. The tests run for the first target.
+          - platform: darwin
+            runner: macos-15
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+          - platform: windows-amd64
+            runner: windows-latest
+            targets: x86_64-pc-windows-msvc
+    # The Mac is the self-hosted one, as for build-darwin-arm64.
+    runs-on: >-
+      ${{ matrix.platform == 'darwin'
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && fromJSON('["self-hosted", "appthreat-mac"]')
+      || matrix.runner }}
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGETS: ${{ matrix.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410  # v2.0.2
+        with:
+          cache: false
+      # The tests draw the window without a display, with the software driver of Mesa.
+      - name: Install what the tests draw with
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers libxkbcommon0
+      - name: Test
+        run: cargo test --locked --manifest-path gui/Cargo.toml --target "${TARGETS%% *}"
+      # On every run, so that a new dependency without an allowed licence is seen before a tag.
+      - name: Build and pack
+        env:
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        run: |
+          for target in $TARGETS; do
+            case "$target" in
+              x86_64-unknown-linux-gnu) name=chennai-gui-linux-amd64 ;;
+              aarch64-unknown-linux-gnu) name=chennai-gui-linux-arm64 ;;
+              aarch64-apple-darwin) name=chennai-gui-darwin-arm64 ;;
+              x86_64-apple-darwin) name=chennai-gui-darwin-amd64 ;;
+              x86_64-pc-windows-msvc) name=chennai-gui-windows-amd64 ;;
+            esac
+            rustup target add "$target"
+            cargo build --release --locked --manifest-path gui/Cargo.toml --target "$target"
+            "gui/target/$target/release/chennai-gui" --help
+            "$PYTHON" -I scripts/package_gui.py --target "$target" --name "$name"
+          done
+      - name: Upload to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create ${{ github.ref_name }} --notes "" --verify-tag || true
+          shopt -s nullglob
+          gh release upload ${{ github.ref_name }} chennai-gui-*.tar.gz* chennai-gui-*.zip* --clobber
+
+  # ──────────────────────────────────────────────────────────────
   # NPM Publish: assemble all packages and publish
   # ──────────────────────────────────────────────────────────────
   npm-publish:
