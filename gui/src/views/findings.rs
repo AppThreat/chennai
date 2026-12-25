@@ -6,7 +6,7 @@ use crate::state::findings::{GROUPINGS, Row, SEVERITIES};
 use chennai::agent::finding::{Finding, Severity};
 use chennai::agent::markdown::visible;
 use chennai::agent::triage::Triage;
-use chennai::findings::{Choice, Progress, set_aside, short_title};
+use chennai::findings::{Choice, Grouping, Progress, plain_title, set_aside};
 use rune::{Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Kit, TextInput};
 use std::borrow::Cow;
@@ -15,10 +15,11 @@ const ROW: f32 = 52.0;
 /// The window below which the list gets narrower.
 const NARROW: f32 = 1320.0;
 const SMALL: f32 = 1000.0;
+const HEADING: f32 = 30.0;
 /// The width of the finding below which its path goes above its code.
 const SIDE_BY_SIDE: f32 = 760.0;
-/// The width of the sidebar and what frames the page.
-const FRAME: f32 = 256.0;
+/// What frames the page beside the sidebar.
+const FRAME: f32 = 9.0;
 
 /// A severity as a word on its colour, so that the colour is never the only sign.
 pub fn severity_badge(k: &Kit, severity: &Severity) -> El {
@@ -40,11 +41,12 @@ fn short_place(finding: &Finding) -> String {
 
 fn entry(s: &State, k: &Kit, row_: &Row) -> El {
     match row_ {
-        Row::Heading { title, count, .. } => row()
+        Row::Heading { key, title, count } => row()
             .w_full()
-            .h(ROW)
+            // The first heading has nothing to stand apart from.
+            .h(if key.starts_with("g-0-") { HEADING - 8.0 } else { HEADING })
             .px(10.0)
-            .pb(6.0)
+            .pb(4.0)
             .gap(6.0)
             .items_end()
             .role("heading")
@@ -67,7 +69,8 @@ fn finding_row(s: &State, k: &Kit, at: usize, id: &str) -> El {
     let Some(finding) = s.app().and_then(|a| a.findings.all.get(at)) else { return col().h(ROW) };
     let chosen = s.app().and_then(|a| a.selected_finding()).is_some_and(|f| f.id == finding.id);
     let ticked = s.findings.ticked.contains(id);
-    let title = visible(&short_title(&finding.title));
+    let title = visible(&plain_title(&finding.title));
+    let by_severity = s.app().is_some_and(|a| a.findings.grouping == Grouping::Severity);
     let mut what = short_place(finding);
     if let Some(cwe) = &finding.cwe {
         what = format!("{what}  \u{b7}  {}", visible(cwe));
@@ -89,7 +92,7 @@ fn finding_row(s: &State, k: &Kit, at: usize, id: &str) -> El {
                 .w_full()
                 .gap(8.0)
                 .items_center()
-                .child(severity_badge(k, &finding.severity))
+                .children((!by_severity).then(|| severity_badge(k, &finding.severity)))
                 .child(text(title).font(k.ty.ui_medium).color(dim).shrink().truncate()),
         );
     let mut under = row().w_full().gap(8.0).child(text(what).font(k.ty.small).color(k.c.text_muted).shrink().truncate());
@@ -233,7 +236,11 @@ fn list(s: &State, k: &Kit, width: f32) -> El {
         .gap(8.0)
         .child(filter)
         .child(row().w_full().gap(6.0).flex_wrap().children(chips))
-        .child(row().w_full().gap(8.0).items_center().child(text("Group").font(k.ty.small).color(k.c.text_muted)).child(grouping))
+        .child({
+            // The smallest list has room for the four groupings only.
+            let word = (width > 248.0).then(|| text("Group").font(k.ty.small).color(k.c.text_muted));
+            row().w_full().gap(8.0).items_center().children(word).child(grouping)
+        })
         .child(
             col()
                 .key("findings")
@@ -252,8 +259,9 @@ fn list(s: &State, k: &Kit, width: f32) -> El {
 
 pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
     let (window, height) = cx.window_size();
-    let width = if window < SMALL { 272.0 } else if window < NARROW { 320.0 } else { 380.0 };
-    let detail_width = window - width - if s.sidebar.is_open() { FRAME } else { 16.0 };
+    let width = if window < SMALL { 248.0 } else if window < NARROW { 320.0 } else { 380.0 };
+    let sidebar = if s.sidebar.is_open() { s.sidebar.width() } else { 0.0 };
+    let detail_width = window - width - sidebar - FRAME;
     row()
         .key("findings-page")
         .w_full()
@@ -302,4 +310,6 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub fn overlays(_s: &State, _k: &Kit, _cx: &mut Cx<State>, _layer: &mut Vec<El>) {}
+pub fn overlays(s: &State, k: &Kit, _cx: &mut Cx<State>, layer: &mut Vec<El>) {
+    detail::more_menu(s).build_overlay(k, layer);
+}

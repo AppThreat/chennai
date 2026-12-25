@@ -1,7 +1,7 @@
 //! What `chennai-gui` takes. The options are those of `chennai` that make sense with a window.
 
 use chennai::agent::report::{ExportFormat, MinSeverity};
-use chennai::config::Config;
+use chennai::config::{Config, role_effort, role_model};
 use chennai::shared::sandbox::Mode;
 use chennai::startup::Options;
 use chennai::wake::Waker;
@@ -50,6 +50,12 @@ pub struct Args {
     pub debug: bool,
     #[arg(long)]
     pub orchestrate: bool,
+    /// Model of one role in orchestrated mode, as role=model. May be repeated.
+    #[arg(long, value_name = "ROLE=MODEL", value_parser = role_model)]
+    pub role_model: Vec<(String, String)>,
+    /// Effort of one role in orchestrated mode, as role=effort. May be repeated.
+    #[arg(long, value_name = "ROLE=EFFORT", value_parser = role_effort)]
+    pub role_effort: Vec<(String, String)>,
     #[arg(long)]
     pub max_subagents: Option<usize>,
     #[arg(long)]
@@ -80,6 +86,8 @@ impl Args {
             self.token_budget,
         );
         config.debug = self.debug;
+        config.role_models = self.role_model.iter().cloned().collect();
+        config.role_efforts = self.role_effort.iter().cloned().collect();
         config
     }
 

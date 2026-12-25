@@ -3,6 +3,7 @@
 mod support;
 
 use chennai::agent::finding::Severity;
+use chennai_gui::app::MIN;
 use chennai_gui::state::State;
 use chennai_gui::state::findings::Tab;
 use rune::{Key, Mods, Runtime};
@@ -127,4 +128,52 @@ fn the_line_of_the_chosen_step_is_scrolled_to_when_its_file_arrives() {
     handle.update(|s, tx| s.select_finding("F-far", tx));
     wait(&mut rt, |rt| rt.state.findings.doc.as_ref().is_some_and(|d| d.file == "far.go"));
     wait(&mut rt, |rt| has(rt, "L700"));
+}
+
+#[test]
+fn the_actions_are_one_row_in_the_smallest_window_and_the_first() {
+    for size in [MIN, SIZE] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = start_sized(size);
+        open(&mut rt, scanned(dir.path()));
+        wait(&mut rt, |rt| rt.state.findings.doc.is_some());
+        let keys = ["accept", "dismiss", "postpone", "ask", "editor", "more-button"];
+        let boxes = keys.map(|key| rect(&rt, key));
+        assert!(boxes.iter().all(|b| b[1] == boxes[0][1]), "{size:?} {boxes:?}");
+        assert!(boxes.windows(2).all(|two| two[0][0] + two[0][2] <= two[1][0]), "{size:?} {boxes:?}");
+        assert!(boxes[5][0] + boxes[5][2] <= size.0, "{size:?} {boxes:?}");
+        // A path takes a third of the window at most.
+        assert!(rect(&rt, "path")[3] <= size.1 / 3.0 + 1.0, "{size:?}");
+        // The first heading is right under the grouping.
+        assert!(rect(&rt, "findings")[1] - rect(&rt, "grouping")[1] < 40.0, "{size:?}");
+    }
+}
+
+#[test]
+fn the_menu_of_further_actions_has_the_copies() {
+    let (_dir, mut rt) = opened();
+    click(&mut rt, "more-button");
+    let tree = tree(&rt);
+    assert!(tree.contains("Copy path") && tree.contains("Copy as Markdown"), "{tree}");
+}
+
+#[test]
+fn the_palette_names_the_keys_of_the_window_and_leaves_out_what_it_does_not_have() {
+    let (_dir, mut rt) = opened();
+    command(&mut rt, 'k');
+    let names: Vec<String> = rt.state.palette.open.as_ref().unwrap().items.iter().map(|i| i.name.clone()).collect();
+    assert!(names.iter().all(|n| !n.contains("Ctrl+") && !n.starts_with("Quit") && !n.starts_with("Next view")), "{names:?}");
+    assert!(names.iter().any(|n| n == "Save a report"), "{names:?}");
+}
+
+#[test]
+fn escape_and_a_click_elsewhere_close_the_menu_of_further_actions() {
+    let (_dir, mut rt) = opened();
+    click(&mut rt, "more-button");
+    assert!(rt.state.findings.more);
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.findings.more, "Escape");
+    click(&mut rt, "more-button");
+    click(&mut rt, "count");
+    assert!(!rt.state.findings.more, "a click elsewhere");
 }

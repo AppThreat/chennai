@@ -137,8 +137,7 @@ fn steps(s: &State, k: &Kit) -> Vec<El> {
             Button::new("Back")
                 .variant(ButtonVariant::Ghost)
                 .on_press(|s: &mut State, _: &mut Tx| {
-                    s.close();
-                    s.start.phase = Phase::Welcome;
+                    s.shut();
                 })
                 .build(k)
                 .key("back"),
@@ -149,7 +148,11 @@ fn steps(s: &State, k: &Kit) -> Vec<El> {
 }
 
 pub fn view(s: &State, k: &Kit) -> El {
-    let parts = if s.start.phase == Phase::Welcome { welcome(s, k) } else { steps(s, k) };
+    let (page, parts) = if s.start.phase == Phase::Welcome {
+        ("welcome-page", welcome(s, k))
+    } else {
+        ("steps-page", steps(s, k))
+    };
     col()
         .key("start")
         .w_full()
@@ -159,5 +162,5 @@ pub fn view(s: &State, k: &Kit) -> El {
         .pt(56.0)
         .pb(16.0)
         .scroll(ScrollSpec::default())
-        .child(col().w(520.0).max_w_full().px(16.0).gap(12.0).children(parts))
+        .child(col().key(page).w(520.0).max_w_full().px(16.0).gap(12.0).children(parts))
 }

@@ -43,6 +43,23 @@ impl Entry {
         }
     }
 
+    /// The action of the keys that the entry stands for, so that another interface can name its
+    /// own key and leave out what it does not have.
+    pub fn action(&self) -> Option<Action> {
+        match &self.does {
+            Does::Act(_, action) => Some(*action),
+            _ => None,
+        }
+    }
+
+    /// The name without the key of the terminal.
+    pub fn title(&self) -> &str {
+        match self.action() {
+            Some(action) => action_name(action),
+            None => &self.name,
+        }
+    }
+
     pub fn run(self, app: &mut App, reports_dir: &Path) {
         match self.does {
             Does::Act(context, action) => keys::apply(app, context, action, KeyCode::Null, reports_dir),

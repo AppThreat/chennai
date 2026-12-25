@@ -7,6 +7,25 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Provider kind.
+/// Parse the value of `--role-model`.
+pub fn role_model(value: &str) -> Result<(String, String), String> {
+    match value.split_once('=') {
+        Some((role, setting)) if crate::agent::roles::is_valid_role_name(role) && !setting.is_empty() => {
+            Ok((role.into(), setting.into()))
+        }
+        _ => Err("expected role=value, for example reporter=claude-sonnet-5-6".into()),
+    }
+}
+
+/// Parse the value of `--role-effort`.
+pub fn role_effort(value: &str) -> Result<(String, String), String> {
+    let (role, effort) = role_model(value)?;
+    if !["low", "medium", "high", "xhigh", "max"].contains(&effort.as_str()) {
+        return Err("effort is one of low, medium, high, xhigh, max".into());
+    }
+    Ok((role, effort))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderKind {
     Anthropic,

@@ -22,6 +22,7 @@ use chennai::app::{App, InitPhase};
 use chennai::findings::editor::EditorCommand;
 use chennai::driver::Driver;
 use chennai::wake::Waker;
+use chennai::shared::run::Scope;
 use rune::Tx;
 use rune_kit::PaneState;
 use start::Phase;
@@ -115,6 +116,8 @@ pub trait SectionState: Default {
 pub struct State {
     pub args: Args,
     pub jobs: Jobs,
+    /// The programs of the project that is open or opening.
+    pub scope: Scope,
     pub section: Section,
     /// Welcome, the steps of a start, or why it failed. Over when a project is open.
     pub start: start::Start,
@@ -132,7 +135,12 @@ pub struct State {
     pub settings: settings::Settings,
     /// Where the settings are written. Without one nothing is remembered, as in tests.
     pub settings_file: Option<PathBuf>,
+    /// Why the settings were not written, until it has been said in the window.
+    unsaved: Option<String>,
     pub toasts: Vec<Toast>,
+    /// The entries of the menu bar, and which of them is open in the one of the window.
+    pub menu: Vec<rune::MenuItem<State>>,
+    pub menubar: rune_kit::MenubarState,
     next_toast: u64,
     /// The size of the window as it was last drawn.
     pub window: Cell<(f32, f32)>,
@@ -166,7 +174,10 @@ impl State {
             self.settings.section = self.section.title().to_string();
         }
         if let Some(file) = &self.settings_file {
-            self.settings.save(file);
+            self.unsaved = self.settings.save(file).err();
+            if let Some(why) = &self.unsaved {
+                eprintln!("chennai-gui: {why}");
+            }
         }
     }
 
@@ -177,6 +188,19 @@ impl State {
 
     /// Let go of the open project, with all that was shown of it.
     pub fn close(&mut self) {
+        if let Some(project) = &mut self.project {
+            project.driver.app.cancel_agent();
+            project.driver.app.cancel_flow();
+        }
+        // The analyzers, the engine and the tools of the project end with it.
+        self.scope.end();
+        self.scope = Scope::default();
+        self.scope.enter();
+        self.reset();
+    }
+
+    /// Forget what is shown of a project.
+    fn reset(&mut self) {
         self.project = None;
         self.overview = Default::default();
         self.findings = Default::default();
@@ -190,10 +214,26 @@ impl State {
         self.deadline = None;
     }
 
+    /// Show the recent projects in the menu bar.
+    fn list_recent(&mut self) {
+        let items = crate::menu::items(&self.settings.recent);
+        if let Some(handle) = self.jobs.handle() {
+            // A desktop without a menu bar is given the one that the window draws.
+            let _ = handle.set_menu(items.clone());
+        }
+        self.menu = items;
+    }
+
+    /// Close the project and go back to the welcome page.
+    pub fn shut(&mut self) {
+        self.close();
+        self.start.shut();
+    }
+
     /// A session was made for a project. It may still be making its analysis, and is shown when
     /// that is done.
     pub fn opened(&mut self, project: Project, tx: &mut Tx) {
-        self.close();
+        self.reset();
         self.start.phase = Phase::Starting;
         self.project = Some(project);
         self.tick(tx);
@@ -220,6 +260,7 @@ impl State {
         self.start.done();
         let path = project.path.clone();
         self.settings.opened(&path);
+        self.list_recent();
         self.each_section(|section, project, jobs| section.opened(project, jobs));
         let wanted = Section::ALL.into_iter().find(|s| s.title() == self.settings.section);
         self.section = wanted.unwrap_or_default();
@@ -244,7 +285,15 @@ impl State {
     }
 
     /// Have the core do what is due, and tell the sections when something changed.
+    /// Say once that the settings could not be written.
+    pub fn say_unsaved(&mut self, tx: &mut Tx) {
+        if let Some(why) = self.unsaved.take() {
+            self.toast(why, tx);
+        }
+    }
+
     pub fn tick(&mut self, tx: &mut Tx) {
+        self.say_unsaved(tx);
         if self.project.is_none() {
             return;
         }
@@ -284,6 +333,7 @@ impl State {
         self.settings.theme = self.settings.theme.next();
         self.save_settings();
         self.toast(format!("Theme: {}", self.settings.theme.words()), tx);
+        self.say_unsaved(tx);
     }
 
     /// Show a short message.

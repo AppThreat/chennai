@@ -55,6 +55,11 @@ impl Start {
         self.generation
     }
 
+    /// Back to the welcome page. A start that is running is given up.
+    pub fn shut(&mut self) {
+        *self = Start { generation: self.generation + 1, ..Default::default() };
+    }
+
     /// A step begins, and the one before it is done.
     pub fn step(&mut self, title: &str) {
         for step in &mut self.steps {

@@ -312,7 +312,7 @@ impl Driver {
         let waker = app.waker.clone();
         let (tx, rx) = mpsc::channel();
         self.preparing = Some(rx);
-        thread::spawn(move || {
+        thread::spawn(crate::shared::run::scoped(move || {
             let _wake = waker.on_drop();
             let tx = tx;
             let memory_index = startup::memory_index(source_root.as_deref());
@@ -345,7 +345,7 @@ impl Driver {
                 }
             };
             tx.send(AgentCtx { engine, backend, system_prompt, ..ctx }).ok();
-        });
+        }));
     }
 
     /// Start the run of the agent with `ctx`.
@@ -375,7 +375,7 @@ impl Driver {
         app.agent_rx = Some(rx);
         let waker = app.waker.clone();
         let (events, from_run) = mpsc::channel::<AgentEvent>();
-        thread::spawn(move || agent::run_agent(&ctx, &question, history, events));
+        thread::spawn(crate::shared::run::scoped(move || agent::run_agent(&ctx, &question, history, events)));
         // The run sends its events through here, so that each one wakes the interface.
         thread::spawn(move || {
             let _wake = waker.on_drop();

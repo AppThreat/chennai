@@ -51,6 +51,14 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
+/// The menu bar, where the system draws none.
+fn window_menu(s: &State, k: &Kit, cx: &mut Cx<State>, layer: &mut Vec<El>) -> Option<El> {
+    if cfg!(target_os = "macos") || cx.has_native_menubar() {
+        return None;
+    }
+    rune_kit::native_menu_bar("menubar", &s.menu, &s.menubar, |s: &mut State| &mut s.menubar, cx, k, layer)
+}
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = kit(s, cx);
     s.window.set(cx.window_size());
@@ -79,6 +87,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(k.c.bg_base)
+        .children(window_menu(s, &k, cx, &mut layer))
         .on_drop_files(|s: &mut State, paths: &[std::path::PathBuf], _| {
             if let Some(path) = paths.first() {
                 s.save_settings();

@@ -27,6 +27,31 @@ pub struct Doc {
     pub widest: usize,
 }
 
+/// The lines around a step that its indentation is taken from.
+const NEAR: usize = 8;
+
+impl Doc {
+    /// The white space that all lines near `line` begin with, in bytes.
+    pub fn indentation_around(&self, line: Option<u32>) -> usize {
+        let (Ok(lines), Some(line)) = (&self.lines, line) else { return 0 };
+        let at = (line as usize).saturating_sub(1).min(lines.len());
+        let near = &lines[at.saturating_sub(NEAR)..(at + NEAR).min(lines.len())];
+        let written = near.iter().filter(|l| !l.text.trim().is_empty());
+        written.map(|l| l.text.len() - l.text.trim_start_matches([' ', '\t']).len()).min().unwrap_or(0)
+    }
+}
+
+impl Line {
+    /// The line without the white space that it begins with, up to `most` bytes of it, and the
+    /// colours of what is left.
+    pub fn shifted(&self, most: usize) -> (&str, Vec<(Range<usize>, Paint)>) {
+        let cut = (self.text.len() - self.text.trim_start_matches([' ', '\t']).len()).min(most);
+        let paints = self.paints.iter().filter(|(range, _)| range.end > cut);
+        let paints = paints.map(|(range, paint)| (range.start.saturating_sub(cut)..range.end - cut, *paint));
+        (&self.text[cut..], paints.collect())
+    }
+}
+
 /// Read and colour `file` of the project in `root`.
 pub fn load(root: Option<&Path>, file: &str) -> Doc {
     let lines = match root {
@@ -79,6 +104,18 @@ fn colour(file: &str, lines: Vec<String>) -> Vec<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shared_indentation_near_a_line_can_be_left_out() {
+        let lines = ["class A {", "    void a() {", "", "        go(\"x\");", "    }"].map(String::from).to_vec();
+        let doc = Doc { file: "A.java".into(), lines: Ok(colour("A.java", lines[1..].to_vec())), widest: 0 };
+        assert_eq!(doc.indentation_around(Some(3)), 4);
+        let line = &doc.lines.as_ref().unwrap()[2];
+        let (text, paints) = line.shifted(4);
+        assert_eq!(text, "    go(\"x\");");
+        assert!(paints.iter().all(|(range, _)| text.get(range.clone()).is_some()));
+        assert!(paints.iter().any(|(range, _)| &text[range.clone()] == "\"x\""));
+    }
 
     #[test]
     fn a_block_comment_is_coloured_on_every_line_of_it() {

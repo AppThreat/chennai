@@ -1789,7 +1789,7 @@ pub fn run_agent(
             calls.iter()
                 .map(|(call_id, name, input)| {
                     let env = &env;
-                    scope.spawn(move || {
+                    scope.spawn(crate::shared::run::scoped(move || {
                         if ctx.cancel.load(Ordering::Relaxed) {
                             cancelled_call(call_id)
                         } else if allowed.is_some_and(|a| !a.contains(name)) {
@@ -1801,7 +1801,7 @@ pub fn run_agent(
                         } else {
                             dispatch_tool(env, call_id, name, input)
                         }
-                    })
+                    }))
                 })
                 .collect::<Vec<_>>()
                 .into_iter()

@@ -135,3 +135,13 @@ fn a_window_searches_with_the_whole_text_and_chooses_by_place() {
     assert!(palette.shown()[2].finding().is_none());
     assert_eq!(palette.chosen().map(|e| e.name), Some(third));
 }
+
+#[test]
+fn an_action_can_be_named_without_the_key_of_the_terminal() {
+    let app = App::new(None, "x".into(), crate::model::Summary::default(), None);
+    let palette = Palette::new(&app);
+    let shown = palette.shown();
+    let save = shown.iter().find(|e| e.action() == Some(Action::Save)).expect("saving is offered");
+    assert_eq!(save.title(), "Save a report");
+    assert!(save.name.starts_with("Save a report ("));
+}

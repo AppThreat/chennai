@@ -11,7 +11,7 @@ use chennai::config::Config;
 use chennai::driver::Driver;
 use chennai::findings::Outcome;
 use chennai::model::Summary;
-use chennai_gui::app::app;
+use chennai_gui::app::{app, app_sized};
 use chennai_gui::state::{Project, State};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::path::Path;
@@ -34,6 +34,18 @@ pub fn start(state: State) -> Runtime<State> {
     let mut rt = app(state).headless_runtime(SIZE, Env::new(true, 1.0));
     settle(&mut rt);
     rt
+}
+
+/// A window of another size.
+pub fn start_sized(size: (f32, f32)) -> Runtime<State> {
+    let mut rt = app_sized(State::default(), size).headless_runtime(size, Env::new(true, 1.0));
+    settle(&mut rt);
+    rt
+}
+
+pub fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key));
+    found.unwrap_or_else(|| panic!("no element {key}")).rect
 }
 
 pub fn settle(rt: &mut Runtime<State>) {

@@ -47,3 +47,43 @@ fn a_folder_that_cannot_be_opened_says_why_and_offers_to_try_again() {
     click(&mut rt, "back");
     assert_eq!(rt.state.start.phase, Phase::Welcome);
 }
+
+#[test]
+fn the_menu_bar_has_the_recent_projects_and_does_what_its_entries_say() {
+    use chennai_gui::menu;
+    use chennai_gui::state::Section;
+    use chennai_gui::state::settings::Theme;
+    use rune::MenuItem;
+
+    fn find(items: &[MenuItem<State>], title: &str) -> Option<MenuItem<State>> {
+        items.iter().find_map(|item| {
+            let below = || item.children().and_then(|children| find(children, title));
+            (item.title() == title).then(|| item.clone()).or_else(below)
+        })
+    }
+    let items = menu::items(&["/work/shop".into()]);
+    for title in ["Open folder...", "/work/shop", "Close project", "Findings", "Command palette", "Dark", "Back", "Keys of the window"] {
+        assert!(find(&items, title).is_some(), "no {title}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = start(State::default());
+    open(&mut rt, project(dir.path()));
+    let handle = rt.state.jobs.handle().unwrap();
+    for title in ["Components", "Dark", "Back", "Command palette"] {
+        let item = find(&items, title).unwrap();
+        handle.update(move |s, tx| {
+            item.invoke(s, tx);
+        });
+        settle(&mut rt);
+    }
+    assert_eq!(rt.state.settings.theme, Theme::Dark);
+    assert_eq!(rt.state.section, Section::Findings);
+    assert!(rt.state.palette.open.is_some());
+    let close = find(&items, "Close project").unwrap();
+    handle.update(move |s, tx| {
+        close.invoke(s, tx);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.start.phase, Phase::Welcome);
+    assert!(rt.state.project.is_none() && has(&rt, "open-folder"));
+}

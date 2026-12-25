@@ -37,7 +37,7 @@ pub(crate) fn open_in_background(
     let language = app.project_language.clone().filter(|_| app.backend.is_none());
     let waker = app.waker.clone();
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
+    thread::spawn(crate::shared::run::scoped(move || {
         let _wake = waker.on_drop();
         let tx = tx;
         let opened = match atom {
@@ -48,7 +48,7 @@ pub(crate) fn open_in_background(
             },
         };
         tx.send(opened).ok();
-    });
+    }));
     Some(rx)
 }
 

@@ -63,15 +63,24 @@ impl Settings {
         serde_json::from_str(&text).unwrap_or_default()
     }
 
-    /// Write the settings. What cannot be written is not remembered, which stops nothing.
-    pub fn save(&self, file: &Path) {
-        let Ok(text) = serde_json::to_string_pretty(self) else { return };
-        if let Some(folder) = file.parent()
-            && std::fs::create_dir_all(folder).is_ok()
-            && let Err(e) = std::fs::write(file, text)
-        {
-            eprintln!("chennai-gui: the settings were not saved: {e}");
-        }
+    /// Write the settings. A file that cannot be read as settings is kept beside the new one, and a
+    /// file that is read only is left as it is.
+    pub fn save(&self, file: &Path) -> Result<(), String> {
+        let write = || -> std::io::Result<()> {
+            if let Some(folder) = file.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            if let Ok(old) = std::fs::read(file) {
+                if file.metadata()?.permissions().readonly() {
+                    return Err(std::io::Error::other("the file is read only"));
+                }
+                if serde_json::from_slice::<Settings>(&old).is_err() {
+                    std::fs::write(file.with_extension("json.damaged"), old)?;
+                }
+            }
+            std::fs::write(file, serde_json::to_string_pretty(self)?)
+        };
+        write().map_err(|e| format!("The settings were not saved in {}: {e}", file.display()))
     }
 
     pub fn opened(&mut self, path: &Path) {
@@ -93,10 +102,28 @@ mod tests {
         for name in ["a", "b", "a"] {
             settings.opened(Path::new(name));
         }
-        settings.save(&file);
+        settings.save(&file).unwrap();
         let read = Settings::load(&file);
         assert_eq!(read.recent, [PathBuf::from("a"), PathBuf::from("b")]);
         assert_eq!(read, settings);
         assert_eq!(Settings::load(&dir.path().join("none")), Settings::default());
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_and_a_read_only_one_is_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("gui.json");
+        std::fs::write(&file, "{ \"theme\": ").unwrap();
+        assert_eq!(Settings::load(&file), Settings::default());
+        Settings::default().save(&file).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.path().join("gui.json.damaged")).unwrap(), "{ \"theme\": ");
+
+        let before = std::fs::read(&file).unwrap();
+        let mut permissions = file.metadata().unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&file, permissions).unwrap();
+        let why = Settings { theme: Theme::Dark, ..Default::default() }.save(&file).unwrap_err();
+        assert!(why.contains("read only"), "{why}");
+        assert_eq!(std::fs::read(&file).unwrap(), before);
     }
 }

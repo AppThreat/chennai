@@ -33,6 +33,11 @@ fn arguments(args: &Args) -> Vec<OsString> {
     option("--base-url", args.base_url.as_ref().map(Into::into));
     option("--effort", args.effort.as_ref().map(Into::into));
     option("--api-key", args.api_key.as_ref().map(Into::into));
+    for (name, values) in [("--role-model", &args.role_model), ("--role-effort", &args.role_effort)] {
+        for (role, value) in values {
+            out.extend([name.into(), format!("{role}={value}").into()]);
+        }
+    }
     if let Some(mode) = args.sandbox.and_then(|m| clap::ValueEnum::to_possible_value(&m)) {
         out.extend(["--sandbox".into(), mode.get_name().into()]);
     }
