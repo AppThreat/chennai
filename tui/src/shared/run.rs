@@ -890,6 +890,14 @@ impl Running {
         self.child.id()
     }
 
+    /// Let the program go on when the scope that it was started in ends. It still ends when this
+    /// is dropped.
+    pub(crate) fn outlive_scope(&self) {
+        if let Some(child) = held(&CHILDREN).iter_mut().find(|c| c.id == self.child.id()) {
+            child.scope = None;
+        }
+    }
+
     pub fn take_stdin(&mut self) -> Option<ChildStdin> {
         self.child.stdin.take()
     }

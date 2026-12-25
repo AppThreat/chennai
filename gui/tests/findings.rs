@@ -249,3 +249,18 @@ fn nothing_of_the_page_is_cut_off_at_the_bottom() {
     let [_, y, _, h] = rect(&rt, "count");
     assert!(y + h <= SIZE.1, "the count ends at {}", y + h);
 }
+
+#[test]
+fn an_older_analysis_is_said_on_the_findings_and_the_overview() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = start(State::default());
+    let mut project = scanned(dir.path());
+    let note = "This analysis is older than the code: files have changed since it was made.";
+    project.driver.app.analysis.note = Some(note.into());
+    open(&mut rt, project);
+    for section in ["overview", "findings"] {
+        click(&mut rt, &format!("nav-{section}"));
+        assert!(has(&rt, "older-analysis"), "{section}");
+        assert!(tree(&rt).contains(note), "{section}");
+    }
+}

@@ -4,7 +4,6 @@
 
 use crate::engine::Engine;
 use crate::model::Summary;
-use crate::shared::run::Scope;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -60,8 +59,9 @@ fn place(key: Key) -> Place {
     place
 }
 
-/// The engine that has `atom` open, or the one that `start` makes. `start` runs in a scope of its
-/// own, so that the engine does not end with the session that asked first while another uses it.
+/// The engine that has `atom` open, or the one that `start` makes. A start that is given up ends
+/// with the scope that asked for it. An engine that has started does not, so that it does not end
+/// with the session that asked first while another uses it.
 pub(crate) fn open(
     atom: &Path,
     source: Option<&str>,
@@ -72,7 +72,8 @@ pub(crate) fn open(
     if let Some(engine) = held.engine.upgrade() {
         return Ok((engine, held.summary.clone()));
     }
-    let (engine, summary) = Scope::default().run(start)?;
+    let (engine, summary) = start()?;
+    engine.outlive_scope();
     let engine = Arc::new(Mutex::new(engine));
     *held = Held { engine: Arc::downgrade(&engine), summary: summary.clone() };
     Ok((engine, summary))
