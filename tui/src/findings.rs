@@ -17,7 +17,7 @@ mod text;
 pub use code::{has_path, read_code};
 pub use decide::{Choice, Undo, name_of};
 pub use kept::found_by_audit;
-pub(crate) use kept::mark_as_from_audit;
+pub(crate) use kept::{digest_of, mark_as_from_audit, still_counts};
 pub use list::Grouping;
 pub use markdown::markdown_of;
 pub use scan::Whole;

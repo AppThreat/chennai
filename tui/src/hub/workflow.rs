@@ -3,7 +3,10 @@
 //! [events](crate::events), and writes into a folder of its own below the reports of the session.
 //! What it prints for a person goes into `output.log` there.
 
+use crate::agent::seal;
+use crate::analysis::current;
 use crate::events::{self, Event, StageState};
+use serde::{Deserialize, Serialize};
 use crate::shared::context::ProjectContext;
 use crate::shared::run::{Errors, Launch, Running, Scope};
 use crate::wake::Waker;
@@ -11,20 +14,31 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// The file of a run folder with what the run said.
 pub const EVENTS: &str = "events.jsonl";
+/// The sealed file of a run folder with what its events added up to. Only a run that has one is
+/// listed later, because a project can bring a folder with made up events.
+pub const RECORD: &str = "record.json";
+/// The most of a record that is read.
+const MAX_RECORD: u64 = 1 << 20;
+/// The most stages and questions that a record holds.
+const MAX_STAGES: usize = 200;
+const MAX_QUESTIONS: usize = 20;
 /// The file of a run folder with what the run printed.
 pub const LOG: &str = "output.log";
 /// The folder below the reports of a session that holds the folders of its workflows.
 pub const RUNS: &str = "runs";
 /// The atom that a session gives to a run, under a name that no analysis has.
 const ATOM_COPY: &str = "session.atom";
-/// How long a run has to end by itself when it is told to.
+/// How long a run has to end what it started once its input is closed, before it is killed.
 const TIME_TO_END: Duration = Duration::from_secs(10);
+/// What a run is asked to do, in the order of how much.
+const STOP: u8 = 1;
+const END: u8 = 2;
 
 #[derive(Debug, Clone)]
 pub enum Kind {
@@ -88,7 +102,7 @@ impl Status {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Stage {
     pub name: String,
     pub ended: bool,
@@ -99,7 +113,8 @@ pub struct Stage {
 }
 
 /// What the events of a run add up to.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Record {
     /// The kind of run, and its process, as it said at its start.
     pub workflow: String,
@@ -131,9 +146,11 @@ impl Record {
                     seconds,
                     name,
                 };
+                let room = self.stages.len() < MAX_STAGES;
                 match self.stages.iter_mut().rev().find(|s| s.name == stage.name && !s.ended) {
                     Some(open) => *open = stage,
-                    None => self.stages.push(stage),
+                    None if room => self.stages.push(stage),
+                    None => {}
                 }
             }
             Event::Progress { message } => self.message = crate::views::one_line(&message),
@@ -142,7 +159,11 @@ impl Record {
                 self.weighted_tokens = weighted_tokens;
             }
             Event::Finding { .. } => self.findings += 1,
-            Event::Question { text } => self.questions.push(crate::agent::markdown::visible(&text)),
+            Event::Question { text } => {
+                if self.questions.len() < MAX_QUESTIONS {
+                    self.questions.push(crate::agent::markdown::visible(&text));
+                }
+            }
             Event::Result { status, .. } => self.result = Some(status),
             Event::Error { message } => self.error = Some(crate::agent::markdown::visible(&message)),
         }
@@ -156,14 +177,23 @@ impl Record {
         }
     }
 
-    /// The record of the run that wrote into `folder`, when one did.
+    /// The record of the run that wrote into `folder`, when this user's chennai sealed it there.
     pub fn read(folder: &Path) -> Option<Record> {
-        let mut text = String::new();
-        let file = File::open(folder.join(EVENTS)).ok()?;
-        file.take(4 << 20).read_to_string(&mut text).ok()?;
-        let mut record = Record::default();
-        text.lines().filter_map(events::parse).for_each(|event| record.apply(event));
-        Some(record)
+        let file = folder.join(RECORD);
+        let metadata = file.symlink_metadata().ok()?;
+        if !metadata.is_file() || metadata.len() > MAX_RECORD {
+            return None;
+        }
+        serde_json::from_str(&seal::read(&file)?).ok()
+    }
+
+    fn write_new(&self, folder: &Path) {
+        if std::fs::create_dir_all(folder).is_ok()
+            && let Ok(text) = serde_json::to_string(self)
+        {
+            // What cannot be written is not listed later, which is all that happens.
+            seal::write(&folder.join(RECORD), &text).ok();
+        }
     }
 }
 
@@ -183,12 +213,19 @@ enum Message {
     Ended(Result<Option<i32>, String>),
 }
 
+/// The atom that a session has for a run.
+pub(super) struct Atom {
+    pub path: PathBuf,
+    /// For a run that would analyze older code again: what says whether the atom is about the
+    /// code as it is now.
+    pub check: Option<current::Spec>,
+}
+
 /// A run that goes on.
 struct Going {
-    /// Closed to end the run, with all that it started.
-    input: Option<ChildStdin>,
     messages: mpsc::Receiver<Message>,
-    kill: Arc<AtomicBool>,
+    /// What the run is asked to do, which its thread passes on.
+    asked: Arc<AtomicU8>,
 }
 
 pub struct Workflow {
@@ -262,47 +299,22 @@ impl Workflow {
         }
     }
 
-    /// Start the run, with a copy of `atom` when there is one to give.
-    pub(super) fn start(&mut self, atom: Option<&Path>, waker: &Waker) {
+    /// Start the run, with a copy of `atom` when there is one to give. A thread compares and
+    /// copies the atom, starts the program and follows it.
+    pub(super) fn start(&mut self, atom: Option<Atom>, waker: &Waker) {
         self.started = Some(Instant::now());
-        if let Err(why) = self.spawn(atom, waker) {
-            self.status = Status::Failed;
-            self.took = Some(Duration::ZERO);
-            self.record.error = Some(crate::agent::markdown::visible(&why));
-        }
-    }
-
-    fn spawn(&mut self, atom: Option<&Path>, waker: &Waker) -> Result<(), String> {
-        let fail = |e: std::io::Error| format!("{}: {e}", self.folder.display());
-        std::fs::create_dir_all(&self.folder).map_err(fail)?;
-        let events = self.folder.join(EVENTS);
-        // What an earlier attempt said is not what this one says.
-        File::create(&events).map_err(fail)?;
-        let log = File::create(self.folder.join(LOG)).map_err(fail)?;
-        let copy = atom.map(|atom| copy_atom(atom, &self.folder.join(ATOM_COPY))).transpose()?;
-
-        let mut launch = self.command.context.run(|| Launch::itself(&self.command.program));
-        launch.args(&self.command.args).arg("--events").arg(&events);
-        if let Some(copy) = &copy {
-            launch.arg("--atom-copy").arg(copy);
-        }
-        for (name, value) in &self.command.environment {
-            launch.env(name, value);
-        }
-        for (name, value) in crate::shared::slots::environment() {
-            launch.env(name, value);
-        }
-        launch.stdin(Stdio::piped()).stdout(log.try_clone().map_err(fail)?).stderr(Errors::File(log));
-        let mut running = self.scope.run(|| launch.spawn()).map_err(|e| format!("it could not be started: {e}"))?;
-
-        let input = running.take_stdin();
         let (tx, messages) = mpsc::channel();
-        let kill = Arc::new(AtomicBool::new(false));
-        let (stop, waker) = (kill.clone(), waker.clone());
-        std::thread::spawn(move || watch(running, events, &stop, &tx, &waker));
-        self.going = Some(Going { input, messages, kill });
+        let asked = Arc::new(AtomicU8::new(0));
+        let run = Run { command: self.command.clone(), folder: self.folder.clone(), scope: self.scope.clone() };
+        let (kind, asking, waker) = (self.kind.name(), asked.clone(), waker.clone());
+        Record { workflow: kind.into(), ..Default::default() }.write_new(&self.folder);
+        std::thread::spawn(move || {
+            let ended = run.go(atom, &asking, &tx, &waker);
+            let _ = tx.send(Message::Ended(ended));
+            waker.wake();
+        });
+        self.going = Some(Going { messages, asked });
         self.status = Status::Running;
-        Ok(())
     }
 
     /// Take what the run said. Returns whether something changed.
@@ -352,6 +364,7 @@ impl Workflow {
             }
             self.record.error = Some(message);
         }
+        self.record.write_new(&self.folder);
         // The copies are as large as the atom and are of no use once the run is over.
         if self.folder.join(ATOM_COPY).is_file() {
             for copy in [ATOM_COPY, crate::bom::atom_gen::ATOM_FILENAME] {
@@ -362,40 +375,33 @@ impl Workflow {
         }
     }
 
-    /// Ask the run to stop in order, or end it at once when it was asked already. A queued one
+    /// Ask the run to stop in order, or end it when it was asked already. A queued one
     /// will not run.
     pub fn stop(&mut self) {
-        match (self.status, &mut self.going) {
+        match (self.status, &self.going) {
             (Status::Queued, _) => self.status = Status::Stopped,
             (Status::Running, Some(going)) => {
-                let told = going.input.as_mut().is_some_and(|input| input.write_all(b"stop\n").is_ok());
-                if !told {
-                    going.input = None;
-                }
+                going.asked.fetch_max(STOP, Ordering::SeqCst);
                 self.status = Status::Stopping;
             }
-            (Status::Stopping, Some(going)) => going.kill.store(true, Ordering::SeqCst),
+            (Status::Stopping, Some(_)) => self.end_now(),
             _ => {}
         }
     }
 
     /// Tell the run to end with all that it started, without a report of what it did so far.
     pub(super) fn end_now(&mut self) {
-        if let Some(going) = &mut self.going {
-            going.input = None;
+        if let Some(going) = &self.going {
+            going.asked.store(END, Ordering::SeqCst);
             self.status = Status::Stopping;
         } else if self.status == Status::Queued {
             self.status = Status::Stopped;
         }
     }
 
-    /// Wait until the run that was told to end has ended, and end it when it takes too long.
+    /// Wait until the run that was told to end has ended.
     pub(super) fn wait(&mut self) {
-        let told = Instant::now();
-        while let Some(going) = &self.going {
-            if told.elapsed() > TIME_TO_END {
-                going.kill.store(true, Ordering::SeqCst);
-            }
+        while self.going.is_some() {
             self.poll();
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -421,7 +427,13 @@ pub fn results(folder: &Path) -> Vec<PathBuf> {
         found
     };
     let mut files = Vec::new();
-    for patches in std::fs::read_dir(folder.join("patches")).into_iter().flatten().flatten() {
+    // A link could show a file that is not the run's.
+    let real = |dir: &Path| dir.symlink_metadata().is_ok_and(|m| m.is_dir());
+    let patches = Some(folder.join("patches")).filter(|p| real(p));
+    for patches in patches.into_iter().flat_map(std::fs::read_dir).flatten().flatten() {
+        if !real(&patches.path()) {
+            continue;
+        }
         files.extend(named(&patches.path(), &|n| n.ends_with(".patch")));
         files.extend(named(&patches.path(), &|n| n == "patches.md"));
     }
@@ -430,6 +442,29 @@ pub fn results(folder: &Path) -> Vec<PathBuf> {
     files.extend(named(folder, &|n| n.starts_with("sbom-") && n.ends_with(".json")));
     files.extend(named(folder, &|n| n == LOG));
     files
+}
+
+/// The atom to give a run: the session's when it is about the code as it is, else one that is made
+/// now, and none where neither can be had, so that the run analyzes for itself.
+fn atom_to_give(atom: Atom) -> Option<PathBuf> {
+    let Some(spec) = atom.check else { return Some(atom.path) };
+    if spec.named_elsewhere().is_some() {
+        return Some(atom.path);
+    }
+    let subject = spec.subject();
+    match subject.state() {
+        current::State::Current => Some(atom.path),
+        current::State::Unknown(_) => Some(atom.path),
+        current::State::Older(_) if subject.barrier().is_some() => None,
+        current::State::Older(_) => {
+            let _one = seal::lock_analysis(subject.reports_dir());
+            // Another may have analyzed it while this one waited.
+            if subject.state() != current::State::Current {
+                subject.analyze().ok()?;
+            }
+            Some(subject.reports_dir().join(crate::bom::atom_gen::ATOM_FILENAME))
+        }
+    }
 }
 
 /// Copy the atom of a session, with what atom says it left out of it.
@@ -443,11 +478,101 @@ fn copy_atom(from: &Path, to: &Path) -> Result<PathBuf, String> {
     Ok(to.to_path_buf())
 }
 
-/// Send what a run says until it has ended.
-fn watch(mut running: Running, events: PathBuf, kill: &AtomicBool, to: &mpsc::Sender<Message>, waker: &Waker) {
+/// What the thread of a run needs of its workflow.
+struct Run {
+    command: Command,
+    folder: PathBuf,
+    scope: Scope,
+}
+
+impl Run {
+    /// Prepare, start and follow the run. Returns its exit status.
+    fn go(
+        self,
+        atom: Option<Atom>,
+        asked: &Arc<AtomicU8>,
+        to: &mpsc::Sender<Message>,
+        waker: &Waker,
+    ) -> Result<Option<i32>, String> {
+        let fail = |e: std::io::Error| format!("{}: {e}", self.folder.display());
+        let events = self.folder.join(EVENTS);
+        // What an earlier attempt said is not what this one says.
+        File::create(&events).map_err(fail)?;
+        let log = File::create(self.folder.join(LOG)).map_err(fail)?;
+        let context = self.command.context.clone();
+        // An analysis that is made for the run is ended with it.
+        let preparing = Arc::new(AtomicBool::new(true));
+        end_with(self.scope.clone(), asked.clone(), preparing.clone());
+        let atom = context.run(|| self.scope.run(|| atom.and_then(atom_to_give)));
+        preparing.store(false, Ordering::SeqCst);
+        if asked.load(Ordering::SeqCst) > 0 {
+            return Ok(Some(130));
+        }
+        let copy = atom.map(|atom| copy_atom(&atom, &self.folder.join(ATOM_COPY))).transpose()?;
+
+        let mut launch = context.run(|| Launch::itself(&self.command.program));
+        launch.args(&self.command.args).arg("--events").arg(&events);
+        if let Some(copy) = &copy {
+            launch.arg("--atom-copy").arg(copy);
+            // Removed by the next chennai when this one is killed.
+            for copy in copies(&self.folder) {
+                launch.unfinished(copy);
+            }
+        }
+        for (name, value) in &self.command.environment {
+            launch.env(name, value);
+        }
+        for (name, value) in crate::shared::slots::environment() {
+            launch.env(name, value);
+        }
+        launch.stdin(Stdio::piped()).stdout(log.try_clone().map_err(fail)?).stderr(Errors::File(log));
+        let mut running = self.scope.run(|| launch.spawn()).map_err(|e| format!("it could not be started: {e}"))?;
+        let input = running.take_stdin();
+        let status = watch(running, input, events, asked, to, waker);
+        // What a run that did not end well left behind, in groups of its own.
+        if !matches!(status, Ok(Some(0))) {
+            crate::shared::run::sweep();
+        }
+        status
+    }
+}
+
+/// The copies of an atom that a run folder can hold.
+fn copies(folder: &Path) -> Vec<PathBuf> {
+    [ATOM_COPY, crate::bom::atom_gen::ATOM_FILENAME]
+        .map(|name| folder.join(name))
+        .into_iter()
+        .flat_map(|copy| [crate::bom::atom_gen::left_out_path(&copy), copy])
+        .collect()
+}
+
+/// End what `scope` runs when the run is asked to end while it is being prepared.
+fn end_with(scope: Scope, asked: Arc<AtomicU8>, preparing: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        while preparing.load(Ordering::SeqCst) {
+            if asked.load(Ordering::SeqCst) > 0 {
+                return scope.end();
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+}
+
+/// Send what a run says until it has ended, and pass on what it is asked to do.
+fn watch(
+    mut running: Running,
+    mut input: Option<ChildStdin>,
+    events: PathBuf,
+    asked: &AtomicU8,
+    to: &mpsc::Sender<Message>,
+    waker: &Waker,
+) -> Result<Option<i32>, String> {
     let mut read = 0;
     let mut say_new = || {
         let mut text = String::new();
+        if !events.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            return;
+        }
         let Ok(mut file) = File::open(&events) else { return };
         if file.seek(SeekFrom::Start(read)).is_err() || file.take(1 << 20).read_to_string(&mut text).is_err() {
             return;
@@ -463,19 +588,29 @@ fn watch(mut running: Running, events: PathBuf, kill: &AtomicBool, to: &mpsc::Se
             waker.wake();
         }
     };
+    let (mut told, mut closed) = (0, None::<Instant>);
     let ended = loop {
         say_new();
+        let level = asked.load(Ordering::SeqCst);
+        if level > told {
+            told = level;
+            let stopped = level == STOP && input.as_mut().is_some_and(|input| input.write_all(b"stop\n").is_ok());
+            if !stopped {
+                // The run ends all that it started when its input ends.
+                input = None;
+                closed = Some(Instant::now());
+            }
+        }
         match running.try_wait() {
             Ok(Some(status)) => break Ok(status.code()),
             Ok(None) => {}
             Err(e) => break Err(e.to_string()),
         }
-        if kill.load(Ordering::SeqCst) {
+        if closed.is_some_and(|at| at.elapsed() > TIME_TO_END) {
             running.kill();
         }
         std::thread::sleep(Duration::from_millis(100));
     };
     say_new();
-    let _ = to.send(Message::Ended(ended));
-    waker.wake();
+    ended
 }

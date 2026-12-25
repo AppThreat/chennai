@@ -150,17 +150,23 @@ fn requested(hub: &mut Hub, view: &mut View) {
         Some(Request::Open) => view.over = Over::Open(String::new()),
         Some(Request::List) => view.over = Over::List { search: String::new(), chosen: hub.current_index() },
         Some(Request::Close) => ask_to_close(hub, view, hub.current_index()),
-        Some(Request::Workflows) => view.over = Over::Workflows { chosen: 0 },
+        Some(Request::Workflows) => open_workflows(hub, view),
         _ => {}
     }
 }
 
+fn open_workflows(hub: &Hub, view: &mut View) {
+    hub.load_past(hub.current_index());
+    view.over = Over::Workflows { chosen: 0 };
+}
+
 /// Leave, after saying what still runs in other sessions.
 fn leave(hub: &Hub, view: &mut View) {
-    let current = hub.current().map(|s| s.name().to_string());
+    let current = hub.current().map(|s| s.id);
     // The question of a session itself does not know of its workflows.
     let workflows = hub.workflows().iter().any(|w| !w.status.is_over());
-    match workflows || hub.at_work().iter().any(|(name, _)| Some(name) != current.as_ref()) {
+    let others = hub.sessions().iter().map(|s| s.id).filter(|id| Some(*id) != current);
+    match workflows || others.into_iter().any(|id| hub.loses_work(id)) {
         true => view.over = Over::Quit,
         false => view.quit = true,
     }
@@ -168,7 +174,7 @@ fn leave(hub: &Hub, view: &mut View) {
 
 fn ask_to_close(hub: &mut Hub, view: &mut View, at: usize) {
     let Some(session) = hub.sessions().get(at) else { return };
-    if hub.at_work().iter().any(|(name, _)| name == session.name()) {
+    if hub.loses_work(session.id) {
         view.over = Over::Close(session.id);
     } else {
         close(hub, view, at);
@@ -199,7 +205,7 @@ fn after_leader(hub: &mut Hub, view: &mut View, key: KeyEvent) {
         'b' => start(hub, Start::Bom),
         'a' => view.over = Over::Ask { question: false, typed: String::new() },
         'q' => view.over = Over::Ask { question: true, typed: String::new() },
-        'j' => view.over = Over::Workflows { chosen: 0 },
+        'j' => open_workflows(hub, view),
         'k' => {
             let here = hub.current().map(|s| s.id);
             let going = hub.workflows().iter().filter(|w| Some(w.session) == here && !w.status.is_over());

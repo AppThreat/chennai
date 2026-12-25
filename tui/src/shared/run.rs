@@ -682,7 +682,6 @@ impl Launch {
         }
         // What a program starts by name comes from outside of the project too, except in its tests.
         if self.tool != Tool::Tests
-            && !self.itself
             && !self.command.get_envs().any(|(name, _)| name.eq_ignore_ascii_case("PATH"))
             && let Some(path) = crate::shared::programs::path_outside(sandbox::project().as_deref())
         {
@@ -736,6 +735,7 @@ impl Launch {
         let job = sys::job(&child);
         children.push(Tracked {
             id: child.id(),
+            itself: self.itself,
             unfinished: self.unfinished.clone(),
             scope,
             #[cfg(windows)]
@@ -865,6 +865,8 @@ fn note(command: &Command, group: u32, unfinished: &[PathBuf]) -> Option<PathBuf
 
 struct Tracked {
     id: u32,
+    /// A chennai, which starts programs in groups of their own.
+    itself: bool,
     unfinished: Vec<PathBuf>,
     scope: Option<Scope>,
     #[cfg(windows)]
@@ -1052,6 +1054,15 @@ pub fn end_all() {
             }
         }
         children.iter().flat_map(|c| &c.unfinished).for_each(|file| remove_part(file));
+    }
+    // A chennai that was killed here could not end what it had started.
+    if held(&CHILDREN).iter().any(|c| c.itself) {
+        sweep();
+    }
+    // The atom that a session gave this run is of no use to anyone else.
+    if let Some(copy) = crate::analysis::current::atom_copy().filter(|c| c.ends_with("session.atom")) {
+        remove_part(copy);
+        remove_part(&crate::bom::atom_gen::left_out_path(copy));
     }
     for beside in held(&BESIDES).iter() {
         remove_beside(beside);

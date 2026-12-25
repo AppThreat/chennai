@@ -21,6 +21,7 @@ use crate::startup::{Host, Notice, Options, Project};
 use crate::wake::Waker;
 pub use jobs::{Past, Start, parse_command};
 pub use workflow::{Kind, Status, Workflow};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -294,6 +295,11 @@ pub struct Hub {
     next_workflow: u32,
     /// The chennai that runs the workflows.
     program: Option<PathBuf>,
+    /// The runs of earlier times of each session, and whether more were read since the last tick.
+    past: Arc<Mutex<BTreeMap<SessionId, Vec<Past>>>>,
+    past_loaded: Arc<AtomicBool>,
+    /// The threads that end what closed sessions ran.
+    closing: Vec<std::thread::JoinHandle<()>>,
 }
 
 impl Hub {
@@ -311,6 +317,9 @@ impl Hub {
             workflows: Vec::new(),
             next_workflow: 0,
             program: None,
+            past: Default::default(),
+            past_loaded: Default::default(),
+            closing: Vec::new(),
         }
     }
 
@@ -354,9 +363,16 @@ impl Hub {
         let path = reserved.path.real_path().unwrap_or(reserved.path);
         self.next += 1;
         let mut name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let same = self.sessions.iter().filter(|s| s.path == path).count();
-        if same > 0 {
-            name = format!("{name}#{}", same + 1);
+        let taken = |name: &str| self.sessions.iter().any(|s| s.row.name == crate::views::one_line(name));
+        if taken(&name) {
+            // The parent folder where it tells them apart, else a number.
+            let parent = path.parent().and_then(Path::file_name).map(|p| p.to_string_lossy().into_owned());
+            let longer = parent.map(|parent| format!("{parent}/{name}"));
+            let other = !self.sessions.iter().any(|s| s.path == path);
+            name = match longer.filter(|longer| other && !taken(longer)) {
+                Some(longer) => longer,
+                None => (2..).map(|n| format!("{name}#{n}")).find(|n| !taken(n)).unwrap_or(name),
+            };
         }
         let row = Row {
             id: self.next,
@@ -459,7 +475,11 @@ impl Hub {
         session.used = Instant::now();
         session.row.unread = false;
         session.dirty.store(true, Ordering::SeqCst);
-        if session.asleep {
+        // Also an engine that could not be opened again is tried once more.
+        let failed_to_wake = session.driver().is_some_and(|d| {
+            d.app.engine_slept && d.app.engine.is_none() && d.app.init_phase != InitPhase::Starting
+        });
+        if session.asleep || failed_to_wake {
             self.wake(at);
         }
     }
@@ -491,12 +511,15 @@ impl Hub {
             driver.app.cancel_agent();
             driver.app.cancel_flow();
         }
-        std::thread::spawn(move || {
+        let ending = std::thread::spawn(move || {
             workflows.iter_mut().for_each(Workflow::end_now);
             workflows.iter_mut().for_each(Workflow::wait);
             session.scope.end();
             drop(session);
         });
+        self.closing.push(ending);
+        // What waited for a workflow of the closed session has its turn.
+        self.start_queued();
         match looked_at.and_then(|id| self.index_of(id)) {
             Some(still) => self.current = still,
             None => {
@@ -543,6 +566,11 @@ impl Hub {
         let reports_dir = driver.reports_dir().to_string_lossy().into_owned();
         let app = &mut driver.app;
         app.engine_slept = true;
+        // The code can have changed while the session slept.
+        app.analysis.due = app.analysis.spec.is_some();
+        if let Ok(mut tasks) = app.bg_progress.lock() {
+            tasks.retain(|t| t.name != "engine");
+        }
         app.init_phase = InitPhase::Starting;
         app.deferred_atom_path = Some(app.atom_path.clone());
         // The one that opened it before, where the start noted it.
@@ -631,6 +659,8 @@ impl Hub {
                 changed |= session.look(seen, &self.workflows);
             }
         }
+        changed |= self.take_requests();
+        changed |= self.past_loaded.swap(false, Ordering::SeqCst);
         changed |= self.tick_workflows();
         if opened {
             self.keep_within_limits();
@@ -641,6 +671,13 @@ impl Hub {
     /// When [`Hub::tick`] is to be called although nothing woke the interface.
     pub fn next_deadline(&self) -> Option<Instant> {
         self.sessions.iter().filter_map(|s| s.driver()?.next_deadline()).min()
+    }
+
+    /// Whether closing the session `id` would stop something that would be lost.
+    pub fn loses_work(&self, id: SessionId) -> bool {
+        let working = self.sessions.iter().find(|s| s.id == id).and_then(Session::working);
+        working.is_some_and(|what| what != CHECKING && what != LOOKING)
+            || self.workflows.iter().any(|w| w.session == id && !w.status.is_over())
     }
 
     /// The sessions that work on something, by name, for the question before leaving.
@@ -688,6 +725,23 @@ impl Hub {
             }
         }
         entries
+    }
+
+    /// Start what a session asked for while it was looked after, such as a command that waited
+    /// for its analysis. What needs the interface stays for it.
+    fn take_requests(&mut self) -> bool {
+        let mut started = false;
+        for at in 0..self.sessions.len() {
+            let State::Open(driver) = &mut self.sessions[at].state else { continue };
+            if !matches!(driver.app.requested, Some(Request::Start(_))) {
+                continue;
+            }
+            let Some(Request::Start(what)) = driver.app.requested.take() else { continue };
+            let said = self.start(at, what).unwrap_or_else(|why| why);
+            self.with(at, |driver| driver.app.status = said);
+            started = true;
+        }
+        started
     }
 
     /// Do what `request` asks of the sessions. What needs the interface is given back.

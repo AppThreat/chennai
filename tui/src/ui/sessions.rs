@@ -41,7 +41,12 @@ pub fn read(files: &[std::path::PathBuf]) -> Vec<String> {
     let mut lines = Vec::new();
     for file in files {
         let mut bytes = Vec::new();
-        let opened = std::fs::File::open(file).and_then(|f| f.take(MAX_READ).read_to_end(&mut bytes));
+        // A link could lead out of the folder of the run, and a pipe might never end.
+        let plain = file.symlink_metadata().and_then(|m| match m.is_file() {
+            true => std::fs::File::open(file),
+            false => Err(std::io::Error::other("it is not a plain file")),
+        });
+        let opened = plain.and_then(|f| f.take(MAX_READ).read_to_end(&mut bytes));
         lines.push(format!("== {}", crate::views::one_line(&file.display().to_string())));
         match opened {
             Ok(_) => {

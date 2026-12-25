@@ -61,6 +61,10 @@ fn look_for_the_planted_program(first: &Path, second: &Path) {
     first.run(|| assert_eq!(found(), None, "a session on the first project would start it"));
     let path = second.run(|| crate::shared::programs::path_outside(second.root()).unwrap());
     assert!(!path.to_string_lossy().contains(&planted), "{path:?}");
+    // A chennai that runs for the first project gets the same `PATH`.
+    let script = "command -v chennai-planted-tool; echo ran";
+    let said = first.run(|| crate::shared::run::Launch::itself(Path::new("/bin/sh")).args(["-c", script]).output());
+    assert_eq!(String::from_utf8_lossy(&said.unwrap().stdout), "ran\n");
     println!("looked");
 }
 
@@ -76,6 +80,8 @@ fn a_program_planted_in_a_project_is_never_found_while_it_is_open() {
     let bin = first.path().join("node_modules/.bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::write(bin.join("chennai-planted-tool"), "#!/bin/sh\n").unwrap();
+    let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(bin.join("chennai-planted-tool"), executable).unwrap();
     // In a process of its own, whose `PATH` can be chosen.
     let path = std::env::join_paths(
         [bin].into_iter().chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())),

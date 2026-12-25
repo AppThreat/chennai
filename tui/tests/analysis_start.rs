@@ -3,7 +3,9 @@
 #![cfg(unix)]
 
 use chennai::app::InitPhase;
-use chennai::config::Config;
+use chennai::config::{Config, Limits};
+use chennai::hub::{Hub, Start, Template};
+use chennai::wake::Waker;
 use chennai::driver::Driver;
 use chennai::findings::Progress;
 use chennai::startup::{self, Host, Notice, Options};
@@ -223,4 +225,48 @@ fn a_locked_atom_is_not_replaced_and_its_findings_come_when_it_is_analyzed() {
     tick_until(&mut driver, "the findings", |d| d.app.findings.progress == Progress::Done);
     assert!(driver.app.engine.is_some() && runs(&home) == 1);
     assert_eq!(driver.app.start_problem(), None);
+}
+
+/// An audit or a scan of an interface must not report about the code as it was.
+#[test]
+fn a_run_of_an_edited_project_gets_an_atom_of_the_code_as_it_is() {
+    let name = "a_run_of_an_edited_project_gets_an_atom_of_the_code_as_it_is";
+    let Some(home) = home(name) else { return };
+    let project = home.join("project");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(project.join("app.py"), "print('made up')\n").unwrap();
+    std::fs::write(project.join("sbom.cdx.json"), SBOM).unwrap();
+    // An atom that came with the project, which the session makes again.
+    std::fs::write(project.join("app.atom"), "H:2,made up").unwrap();
+    let mut driver = first_screen(&home, &project);
+    let done = |d: &Driver| runs(&home) > 0 && d.app.analysis.note.is_none() && d.app.findings.progress == Progress::Done;
+    tick_until(&mut driver, "the first analysis", done);
+    let made = runs(&home);
+
+    // What stands in for the run notes what it was given.
+    let program = home.join("run");
+    let script = "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  [ \"$1\" = --atom-copy ] && echo \"$2\" >> \"$HOME/given\"\n  shift\ndone\n";
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut config = Config::load_with_base_url(None, None, None, None, false, None, false, None, None, None);
+    config.enabled = false;
+    let mut hub = Hub::new(Template::new(config), Limits::load(), Waker::default());
+    hub.set_program(program);
+    let reserved = hub.reserve(&project);
+    hub.adopt(reserved, driver);
+    let mut scan = || {
+        hub.start(0, Start::Scan).unwrap();
+        let end = Instant::now() + Duration::from_secs(30);
+        while !hub.workflows().iter().all(|w| w.status.is_over()) {
+            hub.tick();
+            assert!(Instant::now() < end, "the run did not end");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let given = || std::fs::read_to_string(home.join("given")).unwrap_or_default().lines().count();
+    scan();
+    assert_eq!((runs(&home), given()), (made, 1), "a current atom is given as it is");
+    std::fs::write(project.join("app.py"), "print('made up and changed')\n").unwrap();
+    scan();
+    assert_eq!((runs(&home), given()), (made + 1, 2), "older code is analyzed before the run");
 }

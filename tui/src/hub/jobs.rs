@@ -1,15 +1,18 @@
 //! The workflows of a hub: how one is asked for, what command it becomes, the queue, and what a
 //! finished one puts into its session.
 
-use super::workflow::{self, Command, Kind, Record, Status, Workflow};
+use super::workflow::{self, Atom, Command, Kind, Record, Status, Workflow};
 use super::{Hub, Request, Session, SessionId, State};
 use crate::agent::finding::Finding;
 use crate::agent::report::Report;
 use crate::app::{App, InitPhase};
 use crate::config::{Config, ProviderKind};
 use crate::driver::Driver;
+use crate::shared::programs::RealPath;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 
 /// What kind of workflow is asked for. The finding of a patch is the chosen one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,7 +290,7 @@ impl Hub {
     }
 
     /// Start the queued workflows whose turn has come.
-    fn start_queued(&mut self) {
+    pub(super) fn start_queued(&mut self) {
         let mut going =
             self.workflows.iter().filter(|w| matches!(w.status, Status::Running | Status::Stopping)).count();
         for at in 0..self.workflows.len() {
@@ -299,12 +302,21 @@ impl Hub {
             }
             let driver = self.index_of(self.workflows[at].session).and_then(|i| self.sessions[i].driver());
             let atom = driver.and_then(|driver| match self.workflows[at].kind {
-                Kind::Scan | Kind::Audit { .. } => atom_of(&driver.app, true),
+                // The atom is compared with the code when the run starts.
+                Kind::Scan | Kind::Audit { .. } => {
+                    let mut check = driver.app.analysis.spec.clone();
+                    let path = atom_of(&driver.app, check.is_none())?;
+                    // The one that the session has open, which may not be the one that it began with.
+                    if let Some(spec) = &mut check {
+                        spec.atom = Some(path.real_path().unwrap_or_else(|_| path.clone()));
+                    }
+                    Some(Atom { path, check })
+                }
                 // A question is about the analysis that the session shows.
-                Kind::Question(_) => atom_of(&driver.app, false),
+                Kind::Question(_) => atom_of(&driver.app, false).map(|path| Atom { path, check: None }),
                 Kind::Patch(_) | Kind::Bom => None,
             });
-            self.workflows[at].start(atom.as_deref(), &self.waker);
+            self.workflows[at].start(atom, &self.waker);
             going += 1;
         }
     }
@@ -396,6 +408,13 @@ impl Hub {
         let (session, folder, kind) = (workflow.session, workflow.folder.clone(), workflow.kind.name());
         let words = format!("{kind} {}", workflow.status.words());
         let Some(i) = self.index_of(session) else { return };
+        // A link in the folder could bring in a file that the run did not make.
+        let entries = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+        if entries.into_iter().any(|e| e.file_type().is_ok_and(|t| t.is_symlink())) {
+            let said = format!("{words}; its folder holds a link, so nothing was taken from it");
+            self.with(i, |driver| driver.app.status = said);
+            return;
+        }
         let said = self.with(i, |driver| {
             let context = driver.app.context.clone();
             context.run(|| match kind {
@@ -442,6 +461,10 @@ impl Hub {
     pub fn end(&mut self) {
         self.workflows.iter_mut().for_each(Workflow::end_now);
         self.workflows.iter_mut().for_each(Workflow::wait);
+        // Also what sessions that were closed a moment ago still end.
+        for closing in self.closing.drain(..) {
+            let _ = closing.join();
+        }
     }
 
     /// The entries of the palette that start a workflow.
@@ -463,26 +486,52 @@ impl Hub {
         ]
     }
 
-    /// The runs of earlier times of the project of the session at `at`, the latest first.
+    /// The runs of earlier times of the project of the session at `at`, the latest first, as
+    /// [`Hub::load_past`] found them.
     pub fn past(&self, at: usize) -> Vec<Past> {
-        let Some(driver) = self.sessions.get(at).and_then(|s| s.driver()) else { return Vec::new() };
-        let folder = driver.reports_dir().join(workflow::RUNS);
-        let mut found: Vec<Past> = std::fs::read_dir(folder)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-            .filter(|e| !self.workflows.iter().any(|w| w.folder == e.path()))
-            .filter_map(|e| {
-                let record = Record::read(&e.path())?;
-                let name = crate::views::one_line(&e.file_name().to_string_lossy());
-                Some(Past { name, folder: e.path(), record })
-            })
-            .collect();
-        found.sort_by(|a, b| b.name.cmp(&a.name));
-        found.truncate(30);
-        found
+        let Some(session) = self.sessions.get(at) else { return Vec::new() };
+        let past = self.past.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = past.get(&session.id).into_iter().flatten();
+        found.filter(|p| !self.workflows.iter().any(|w| w.folder == p.folder)).cloned().collect()
     }
+
+    /// Read the runs of earlier times of the session at `at` on a thread. [`Hub::tick`] says when
+    /// they are there.
+    pub fn load_past(&self, at: usize) {
+        let Some(session) = self.sessions.get(at) else { return };
+        let Some(driver) = session.driver() else { return };
+        let (folder, id) = (driver.reports_dir().join(workflow::RUNS), session.id);
+        let (past, loaded, waker) = (self.past.clone(), self.past_loaded.clone(), self.waker.clone());
+        std::thread::spawn(move || {
+            let found = read_past(&folder);
+            past.lock().unwrap_or_else(PoisonError::into_inner).insert(id, found);
+            loaded.store(true, Ordering::SeqCst);
+            waker.wake();
+        });
+    }
+}
+
+/// The most folders of earlier runs that are listed, and that are looked at.
+const PAST_LISTED: usize = 30;
+const PAST_LOOKED_AT: usize = 10_000;
+
+/// The sealed records of the newest run folders in `runs`.
+fn read_past(runs: &Path) -> Vec<Past> {
+    if !runs.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Vec::new();
+    }
+    let entries = std::fs::read_dir(runs).into_iter().flatten().flatten().take(PAST_LOOKED_AT);
+    let mut folders: Vec<_> = entries
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| (e.file_name(), e.path()))
+        .collect();
+    // A name begins with the time.
+    folders.sort_by(|a, b| b.0.cmp(&a.0));
+    let read = |(name, folder): (OsString, PathBuf)| {
+        let record = Record::read(&folder)?;
+        Some(Past { name: crate::views::one_line(&name.to_string_lossy()), folder, record })
+    };
+    folders.into_iter().take(PAST_LISTED).filter_map(read).collect()
 }
 
 /// A folder for a new run below the reports of the session.
