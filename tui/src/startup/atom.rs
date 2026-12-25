@@ -22,10 +22,6 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     let config = options.config;
     let source_root = options.source;
     let atom_str = existing_atom.to_string_lossy().to_string();
-    let OpenAtom { engine, summary, .. } =
-        open_atom_engine(&existing_atom, source_root.as_deref(), options.engine.as_deref(), &config)?;
-    let engine_arc = Arc::new(Mutex::new(engine));
-
     let source_path = source_root.as_ref().map(PathBuf::from);
     let reports_dir = options.reports_dir.unwrap_or_else(|| {
         let base = source_root.clone().unwrap_or_else(|| {
@@ -39,8 +35,28 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
         find_existing_boms(source_path.as_deref().unwrap_or(Path::new(".")))
     };
 
+    // Starting the engine takes a second or more. With an SBOM at hand nothing else waits for it,
+    // so a thread opens the atom while the screen is there already. Without one the engine is
+    // asked about it first, and the SBOM that is made is added to the atom.
+    let later = if bom_store.loaded {
+        let command = Engine::resolve_command(options.engine.as_deref()).ok_or(
+            "engine binary not found; build it with `sbt stage` in engine/, or set CHENNAI_ENGINE",
+        )?;
+        Some(command.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+    let (engine, summary) = match later {
+        Some(_) => (None, Summary::default()),
+        None => {
+            let OpenAtom { engine, summary, .. } =
+                open_atom_engine(&existing_atom, source_root.as_deref(), options.engine.as_deref(), &config)?;
+            (Some(Arc::new(Mutex::new(engine))), summary)
+        }
+    };
+
     let mut bom_tip = String::new();
-    if !bom_store.loaded {
+    if let Some(engine_arc) = &engine {
         // A structured query, not an `eval`: it needs no REPL, so a native engine answers it
         // without starting its JVM.
         let has_cdx_config = engine_arc.lock().unwrap()
@@ -102,7 +118,7 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
 
     let provider = provider(&config);
 
-    let mut app = App::new(Some(engine_arc), atom_str, summary, agent_source_root.clone());
+    let mut app = App::new(engine, atom_str.clone(), summary, agent_source_root.clone());
     app.waker = options.waker;
     // Keep the aux blint backend on the app so the agent-context recreation path
     // (which reads app.backend) preserves blint_* tools across runs.
@@ -119,7 +135,17 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     } else if !bom_tip.is_empty() {
         app.status = bom_tip;
     }
-    app.generate_starter_questions();
+    match later {
+        // The questions are made from the summary, when it is there.
+        Some(command) => {
+            crate::shared::keep_screen_clean();
+            app.init_phase = InitPhase::Starting;
+            app.deferred_atom_path = Some(atom_str);
+            app.deferred_engine_cmd = Some(command);
+            app.deferred_reports_dir = Some(reports_dir.to_string_lossy().to_string());
+        }
+        None => app.generate_starter_questions(),
+    }
 
     Ok(Driver::started(app, provider, config, agent_source_root, reports_dir, custom_system_prompt, recording))
 }

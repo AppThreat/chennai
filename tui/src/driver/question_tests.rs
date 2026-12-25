@@ -1,5 +1,6 @@
 //! What a question is asked with, and that nothing waits for it.
 
+use crate::findings::Progress;
 use super::*;
 use crate::agent::provider::{
     ContentBlock, EventSink, ProviderError, TurnRequest, TurnResult,
@@ -249,4 +250,36 @@ fn an_atom_that_another_process_has_open_is_said_in_words() {
     std::fs::write(dir.path().join("locked"), "").unwrap();
     let error = start(dir.path(), Some(fake_engine(dir.path())), None).err().unwrap().to_string();
     assert!(error.contains("another chennai has this project open") && error.contains("Close"), "{error}");
+}
+
+#[test]
+fn an_atom_with_an_sbom_is_opened_after_the_screen_is_there() {
+    for locked in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("app.atom"), "").unwrap();
+        if locked {
+            std::fs::write(dir.path().join("locked"), "").unwrap();
+        }
+        let reports = dir.path().join(".chen").join("chennai-reports");
+        std::fs::create_dir_all(&reports).unwrap();
+        std::fs::write(
+            reports.join("sbom.cdx.json"),
+            r#"{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","name":"a","version":"1"}]}"#,
+        )
+        .unwrap();
+        let mut driver = start(dir.path(), Some(fake_engine(dir.path())), None).unwrap();
+        assert_eq!(driver.app.init_phase, InitPhase::Starting);
+        assert!(driver.app.engine.is_none());
+        let (_, woken) = model(&mut driver);
+        tick_until(&mut driver, &woken, |d| d.app.init_phase == InitPhase::Ready);
+        match locked {
+            false => assert!(driver.app.engine.is_some() && driver.app.bom_store.is_some()),
+            // The findings say why there are none.
+            true => assert!(
+                matches!(&driver.app.findings.progress, Progress::Failed(why) if why.contains("another chennai")),
+                "{:?}",
+                driver.app.findings.progress
+            ),
+        }
+    }
 }
