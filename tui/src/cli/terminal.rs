@@ -62,12 +62,11 @@ fn prompt_yes_no(prompt: &str) -> bool {
     }
 }
 
-/// Ask which of the projects that were open the last time are to be opened, when there are others
-/// than the current folder. None means the current folder.
+/// Ask which of the projects that were open the last time are to be opened, when there were several.
+/// None means the current folder.
 pub fn offer_recent() -> Vec<PathBuf> {
-    let here = std::env::current_dir().ok();
     let open = chennai::hub::recent::load().open;
-    if !open.iter().any(|path| Some(path) != here.as_ref()) || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+    if !worth_asking(&open) || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Vec::new();
     }
     eprintln!("Open when chennai was last left:");
@@ -81,6 +80,12 @@ pub fn offer_recent() -> Vec<PathBuf> {
         std::process::exit(0);
     }
     chosen(&answer, open)
+}
+
+/// One project is opened from its own folder as quickly as it is chosen from a list, so that whoever
+/// goes from folder to folder is not asked at every start.
+fn worth_asking(open: &[PathBuf]) -> bool {
+    open.len() > 1
 }
 
 /// The projects of `open` that `answer` names by their numbers, or all of them for `a`.
@@ -275,6 +280,13 @@ mod tests {
 #[cfg(test)]
 mod recent_tests {
     use super::*;
+
+    #[test]
+    fn only_several_projects_are_asked_about() {
+        assert!(!worth_asking(&[]));
+        assert!(!worth_asking(&["/a".into()]));
+        assert!(worth_asking(&["/a".into(), "/b".into()]));
+    }
 
     #[test]
     fn the_projects_of_the_last_time_are_chosen_by_number() {
