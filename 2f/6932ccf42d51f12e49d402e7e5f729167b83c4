@@ -1,0 +1,109 @@
+README.md
+  s_a473f3fa4e8177::t_4e4fdee274ae38 1083-1086
+gui/src/state/mod.rs
+  s_a473f3fa4e8177::t_ea63ae332afa20 414
+gui/src/state/projects.rs
+  s_a473f3fa4e8177::t_4707ec19278d19 203-205,212,241-242,245
+gui/src/state/workflows.rs
+  s_a473f3fa4e8177::t_1ccbaee0693bf2 8,208,211-218,220,252,254,405,408-409,413-422
+gui/src/views/detail.rs
+  s_a473f3fa4e8177::t_a4ebeeac4f170b 13,90,92
+gui/src/views/findings.rs
+  s_a473f3fa4e8177::t_65d42884cd2635 10,69-78,89-90,203-205,288-290
+gui/src/views/sidebar.rs
+  s_a473f3fa4e8177::t_a48930f753a880 50,53,68
+gui/tests/quit.rs
+  s_a473f3fa4e8177::t_07b7eafeae8f42 23-26
+tui/src/agent/explain.rs
+  s_a473f3fa4e8177::t_388ce137005cb2 278-280
+tui/src/agent/finding.rs
+  s_a473f3fa4e8177::t_10e9be5c5947f2 243
+tui/src/agent/process_note.rs
+  s_a473f3fa4e8177::t_3da5866d774b20 129-141
+tui/src/agent/state.rs
+  s_a473f3fa4e8177::t_0eda8877349496 99-104
+tui/src/analysis/current.rs
+  s_a473f3fa4e8177::t_a7317c6e355ded 298-299,324-332,335
+tui/src/app.rs
+  s_a473f3fa4e8177::t_c78964dab74edc 35-36,379-380,464-465,571,600
+tui/src/app/agent.rs
+  s_a473f3fa4e8177::t_6ac81ca01e6ccb 126
+tui/src/app/analysis.rs
+  s_a473f3fa4e8177::t_9ba66da786cebe 53,132
+tui/src/app/command_line.rs
+  s_a473f3fa4e8177::t_7d4ae236e0047b 25,97-100,533,654,790
+tui/src/app/conversation.rs
+  s_a473f3fa4e8177::t_3c6b92ccea8aba 1-218
+tui/src/cli/args.rs
+  s_a473f3fa4e8177::t_4e830e7420feb3 71-74
+tui/src/cli/gui.rs
+  s_a473f3fa4e8177::t_52d23b8038b9b1 40,49-51
+tui/src/cli/sessions.rs
+  s_a473f3fa4e8177::t_e963ebc421852c 153,158-162,165,168-169,177,208,219-229,232-256,262-271,274-275,285-287,303,400-403,417-431
+tui/src/cli/terminal.rs
+  s_a473f3fa4e8177::t_fe5a509b004477 16-17,65-105,151-152,166-171,279-298
+tui/src/config.rs
+  s_a473f3fa4e8177::t_ae5ba4a322adf4 75,168-170,258-260
+tui/src/driver.rs
+  s_a473f3fa4e8177::t_65b74c46da32ce 65-66
+tui/src/findings.rs
+  s_a473f3fa4e8177::t_3aa074e997480c 8,19-20,23,92-97,244-246
+tui/src/findings/kept.rs
+  s_a473f3fa4e8177::t_6ba2c443701262 1-134
+tui/src/findings/markdown.rs
+  s_a473f3fa4e8177::t_af0712d4e59886 17-18
+tui/src/findings/scan.rs
+  s_a473f3fa4e8177::t_ee2c120388c336 4,12,14,18-56,69-71,146,150,154-266,286-291,328-330,377-383,400-412,419
+tui/src/hub/jobs.rs
+  s_a473f3fa4e8177::t_92dab1776340b6 4-6,11,14-15,143-166,172,184-185,206,209-213,294,306-315,317,320,412-418,424-431,465-468,490-491,493-511,515-525,527,529-535
+tui/src/hub/mod.rs
+  s_a473f3fa4e8177::t_1ef91045ee28f4 12,22,24,166-170,174-177,201-222,239-240,301-305,323-325,339-343,375-384,526-530,550-551,553,568-570,617-621,710-711,719-724,730-736,741,784-800
+tui/src/hub/recent.rs
+  s_a473f3fa4e8177::t_33f18cffdfda66 1-80
+tui/src/hub/tests.rs
+  s_a473f3fa4e8177::t_c8ec8075ec1d1d 154-155,173-207,289-308,323-324,336,339-401,483-509
+tui/src/hub/workflow.rs
+  s_a473f3fa4e8177::t_fae6dc3aa00638 6-7,9,17,23-30,37,39-41,105,116-117,149,152-153,162-166,180,182-196,216-223,227-228,302-304,307-316,367,378,381,384,387,394-395,402,404,430-436,447-469,481-569,573-575,591,594-603,609,615
+tui/src/main.rs
+  s_a473f3fa4e8177::t_5d5a5382c00739 17,46,59-65
+tui/src/many_sessions_tests.rs
+  s_a473f3fa4e8177::t_ac098936a196de 64-67,83-84
+tui/src/pool.rs
+  s_a473f3fa4e8177::t_acd6b31f63c0de 6-7,63-87
+tui/src/scan/run.rs
+  s_a473f3fa4e8177::t_3710b425a15a76 10,61-114,124-125,170,179-180,186,204-207,217-226,236-238,250,281-289,292,309,391,415,426,428-429,434-444,496,504-506,510,523,558-561,569-571,600-603,615-617,649,652
+tui/src/session/layout.rs
+  s_a473f3fa4e8177::t_f2541c9dae9267 104-106,348-349
+tui/src/shared/programs.rs
+  s_a473f3fa4e8177::t_fc613840e72a59 121-129
+tui/src/shared/run.rs
+  s_a473f3fa4e8177::t_1576cc77f9ed72 738,868-869,1058-1066
+tui/src/startup/deferred.rs
+  s_a473f3fa4e8177::t_936cb1f454df82 10,89-93
+tui/src/ui/findings.rs
+  s_a473f3fa4e8177::t_6acbfeea6e6a30 64,66,289,339-341
+tui/src/ui/sessions.rs
+  s_a473f3fa4e8177::t_15e788fbaf585c 44-49,63-69,239,243-251
+tui/tests/analysis_start.rs
+  s_a473f3fa4e8177::t_da5990ff802334 6-8,134-135,150-152,229-272
+tui/tests/same_findings.rs
+  s_a473f3fa4e8177::t_2177336ce1a433 1-108
+tui/tests/workflow_family.rs
+  s_a473f3fa4e8177::t_19cee9031b0850 1-147
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2f6932ccf42d51f12e49d402e7e5f729167b83c4",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
