@@ -227,7 +227,7 @@ pub fn run(
     let patches = std::thread::scope(|scope| {
         let check = &check;
         let running: Vec<_> =
-            (1..).zip(candidates).map(|(n, c)| scope.spawn(move || check(n, c))).collect();
+            (1..).zip(candidates).map(|(n, c)| scope.spawn(crate::shared::run::scoped(move || check(n, c)))).collect();
         running.into_iter().map(|r| r.join().expect("a check panicked")).collect()
     });
     let outcome = Outcome {

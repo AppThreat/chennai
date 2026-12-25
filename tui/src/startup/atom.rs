@@ -268,9 +268,12 @@ pub(super) fn in_background(
     }
     let progress = progress.clone();
     let waker = waker.clone();
-    thread::spawn(move || {
+    thread::spawn(crate::shared::run::scoped(move || {
         let _wake = waker.on_drop();
-        let status = match job() {
+        // A task that stops by a fault is not shown as running for ever.
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+            .unwrap_or_else(|_| Err("it stopped unexpectedly".into()));
+        let status = match done {
             Ok(()) => BgStatus::Done,
             Err(e) => BgStatus::Failed(e),
         };
@@ -279,7 +282,7 @@ pub(super) fn in_background(
         {
             t.status = status;
         }
-    });
+    }));
 }
 
 /// The job of making an SBOM with cdxgen, for [`in_background`].

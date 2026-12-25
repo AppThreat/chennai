@@ -689,12 +689,17 @@ impl Launch {
             hold_if_stopping();
             return Err(io::Error::other("chennai is ending"));
         }
+        let scope = Scope::current();
+        if scope.as_ref().is_some_and(Scope::is_over) {
+            return Err(io::Error::other("the project was closed"));
+        }
         let mut child = command.spawn()?;
         #[cfg(windows)]
         let job = sys::job(&child);
         children.push(Tracked {
             id: child.id(),
             unfinished: self.unfinished.clone(),
+            scope,
             #[cfg(windows)]
             job,
         });
@@ -823,6 +828,7 @@ fn note(command: &Command, group: u32, unfinished: &[PathBuf]) -> Option<PathBuf
 struct Tracked {
     id: u32,
     unfinished: Vec<PathBuf>,
+    scope: Option<Scope>,
     #[cfg(windows)]
     job: Option<sys::Job>,
 }
@@ -1017,6 +1023,59 @@ pub fn end_all() {
     let patience = if cfg!(windows) { LOCKED } else { Duration::from_millis(250) };
     while std::fs::remove_dir_all(&run).is_err() && run.exists() && start.elapsed() < patience {
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The programs of one project that is open in an interface which stays when the project is
+/// closed, such as a window. A thread is in the scope that it entered, and what it starts belongs
+/// to it.
+#[derive(Debug, Clone, Default)]
+pub struct Scope(Arc<AtomicBool>);
+
+thread_local! {
+    static SCOPE: std::cell::RefCell<Option<Scope>> = const { std::cell::RefCell::new(None) };
+}
+
+impl Scope {
+    pub fn enter(&self) {
+        SCOPE.set(Some(self.clone()));
+    }
+
+    fn current() -> Option<Scope> {
+        SCOPE.with_borrow(Clone::clone)
+    }
+
+    fn is_over(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// End the programs of the scope, with the files that they did not finish. Nothing more is
+    /// started in it.
+    pub fn end(&self) {
+        self.0.store(true, Ordering::SeqCst);
+        let children = held(&CHILDREN);
+        let mine = || children.iter().filter(|c| c.scope.as_ref().is_some_and(|s| Arc::ptr_eq(&s.0, &self.0)));
+        #[cfg(unix)]
+        sys::end_groups(&mine().map(|c| c.id).collect::<Vec<_>>());
+        #[cfg(windows)]
+        for child in mine() {
+            match &child.job {
+                Some(job) => job.end(),
+                None => sys::taskkill(child.id),
+            }
+        }
+        mine().flat_map(|c| &c.unfinished).for_each(|file| remove_part(file));
+    }
+}
+
+/// `work` for a new thread, which is then in the scope of the thread that asks.
+pub fn scoped<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    let scope = Scope::current();
+    move || {
+        if let Some(scope) = scope {
+            scope.enter();
+        }
+        work()
     }
 }
 
@@ -1496,6 +1555,34 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         !runs(process)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ending_a_scope_ends_its_programs_and_no_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let [mine, theirs] = ["mine", "theirs"].map(|name| {
+            let dir = dir.path().join(name);
+            std::fs::create_dir(&dir).unwrap();
+            dir
+        });
+        let scope = Scope::default();
+        let inside = scope.clone();
+        let (mine, other) = std::thread::spawn(move || {
+            let other = family(&theirs);
+            inside.enter();
+            (std::thread::spawn(scoped(move || family(&mine))).join().unwrap(), other)
+        })
+        .join()
+        .unwrap();
+        scope.end();
+        assert!(gone_soon(&mine.1) && gone_soon(&mine.0.id().to_string()));
+        assert!(runs(&other.1));
+        let refused = std::thread::spawn(move || {
+            scope.enter();
+            Launch::new(Tool::Tests, Path::new("/bin/sh")).args(["-c", "true"]).spawn().map(drop)
+        });
+        assert!(refused.join().unwrap().is_err());
     }
 
     #[cfg(unix)]
