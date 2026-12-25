@@ -1,0 +1,23 @@
+tui/src/hub/workflow.rs
+  s_a473f3fa4e8177::t_22bed1d0eb82a7 258,261-262,264-273,276
+  s_a473f3fa4e8177::t_71237f7f942b07 263
+tui/src/hub/tests.rs
+  s_a473f3fa4e8177::t_71237f7f942b07 358-367
+  s_a473f3fa4e8177::t_2ec427c76749dc 357
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bd171dc86b2ef587c8c81178d7ec3838384da41e",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
