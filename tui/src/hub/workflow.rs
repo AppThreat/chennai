@@ -418,13 +418,10 @@ impl Workflow {
             self.record.error = Some(message);
         }
         self.record.write_new(&self.folder);
-        // The copies are as large as the atom and are of no use once the run is over.
-        if self.folder.join(ATOM_COPY).is_file() {
-            for copy in [ATOM_COPY, crate::bom::atom_gen::ATOM_FILENAME] {
-                let copy = self.folder.join(copy);
-                let _ = std::fs::remove_file(crate::bom::atom_gen::left_out_path(&copy));
-                let _ = std::fs::remove_file(copy);
-            }
+        // The atoms of a run are large and of no use once it is over. The run removed the copy
+        // that it was given, but not what it made from it.
+        for atom in copies(&self.folder) {
+            let _ = std::fs::remove_file(atom);
         }
     }
 

@@ -307,6 +307,17 @@ mod workflows {
     }
 
     #[test]
+    fn the_atom_that_a_run_made_goes_when_it_is_over() {
+        let (_dir, mut hub, woken) = scripted(&format!("{STARTED}\nread line\n{DONE}"), 1);
+        hub.start(0, Start::Scan).unwrap();
+        until(&mut hub, &woken, |hub| hub.workflows()[0].record.workflow == "scan");
+        let made = hub.workflows()[0].folder.join(crate::bom::atom_gen::ATOM_FILENAME);
+        std::fs::write(&made, "large").unwrap();
+        hub.end();
+        assert!(over(&hub) && !made.exists());
+    }
+
+    #[test]
     fn a_run_that_did_not_cover_everything_is_partial_now_and_later() {
         let result = r#"say '{"v":1,"event":"result","status":"partial","summary":""}'"#;
         let (_dir, mut hub, woken) = scripted(&format!("{STARTED}\n{result}"), 1);
