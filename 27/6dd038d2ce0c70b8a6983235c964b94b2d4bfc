@@ -1,0 +1,40 @@
+tui/src/agent/audit.rs
+  s_a473f3fa4e8177::t_aec2e980b3aeb1 21,221-231,234,242,248,286,456,535,643
+tui/src/agent/mod.rs
+  s_a473f3fa4e8177::t_aec2e980b3aeb1 36,1833-1834
+tui/src/agent/orchestrator.rs
+  s_a473f3fa4e8177::t_aec2e980b3aeb1 564,567,644,745-746,750
+tui/src/agent/record.rs
+  s_a473f3fa4e8177::t_aec2e980b3aeb1 171-172
+tui/src/agent/state.rs
+  s_a473f3fa4e8177::t_aec2e980b3aeb1 1-150
+tui/src/agent/finding.rs
+  s_a473f3fa4e8177::t_aec2e980b3aeb1 449,455-461,814-822
+tui/src/agent/process_note.rs
+  s_a473f3fa4e8177::t_aec2e980b3aeb1 115-123,126,129-131
+tui/src/driver.rs
+  s_a473f3fa4e8177::t_aec2e980b3aeb1 9,46-47,73,321-325
+tui/src/agent/review.rs
+  s_a473f3fa4e8177::t_aec2e980b3aeb1 84
+  s_a473f3fa4e8177::t_a5a67470e7fa46 674
+tui/src/many_sessions_tests.rs
+  s_a473f3fa4e8177::t_aec2e980b3aeb1 5,8,242-279
+tui/src/session/layout.rs
+  s_a473f3fa4e8177::t_aec2e980b3aeb1 98-103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "276dd038d2ce0c70b8a6983235c964b94b2d4bfc",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
