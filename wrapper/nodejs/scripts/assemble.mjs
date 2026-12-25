@@ -88,7 +88,7 @@ const packagesInfo = [
 function stageParentMetadata() {
   const chennaiDir = path.join(packagesDir, "chennai");
   fs.writeFileSync(path.join(chennaiDir, "LICENSE"), licenseContent, "utf8");
-  // Copy the root README so the npm package ships the full documentation
+  // Copy the root README. npm resolves its relative links against the repository.
   const rootReadme = path.resolve(__dirname, "..", "..", "..", "README.md");
   const readmeDest = path.join(chennaiDir, "README.md");
   if (fs.existsSync(rootReadme)) {
