@@ -62,6 +62,8 @@ impl Driver {
         let tasks = tasks_of(&app);
         let debug_logger = debug_logger(&config, source_root.as_deref());
         crate::shared::keep_screen_clean();
+        let mut app = app;
+        app.conversation.kept = config.conversations;
         Driver {
             app,
             config,

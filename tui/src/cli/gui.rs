@@ -37,6 +37,7 @@ fn given(args: &Args) -> Result<Given, String> {
         path, more, engine, sandbox, theme, source, ask, provider, model, api_key, base_url, reports_dir,
         no_thinking, effort, role_model, role_effort, system_prompt, debug, orchestrate,
         max_subagents, turn_budget, token_budget, json, schema, export, min_severity, command, events, atom_copy,
+        no_conversations,
     } = args;
     let Some(CliCommand::Gui { path: own_path, source: own_source, engine: own_engine, reports_dir: own_reports }) = command else {
         return Ok(Given::default());
@@ -44,6 +45,9 @@ fn given(args: &Args) -> Result<Given, String> {
     let refused = [("--ask", ask.is_some()), ("--json", *json), ("--schema", *schema != SchemaVersion::V2)];
     if let Some((name, _)) = refused.iter().find(|(_, used)| *used) {
         return Err(format!("chennai gui does not take {name}, which is for a run without a window"));
+    }
+    if *no_conversations {
+        return Err("chennai gui does not take --no-conversations; set `conversations = false` in the config file".into());
     }
     if events.is_some() || atom_copy.is_some() {
         return Err("chennai gui does not take --events or --atom-copy, which are for a run without a window".into());

@@ -22,6 +22,7 @@ impl App {
         self.agent_auto_scroll = true;
         self.agent_report_saved = false;
         self.agent_history.clear();
+        self.conversation.end();
         self.agent_query_text.clear();
         self.repl.clear_scrollback();
         self.waiting.clear();
@@ -91,6 +92,10 @@ impl App {
             };
             self.repl.record(&t, status.clone(), true);
             self.status = status;
+            return;
+        }
+        if t == ":conversations" || t.starts_with(":conversations ") {
+            self.conversations_command(&t);
             return;
         }
         if t == ":session" || t.starts_with(":session ") {
@@ -525,7 +530,7 @@ impl App {
     fn ask_agent(&mut self, t: &str) {
         // The query is shown in the agent transcript, not the REPL scrollback.
         self.status = "agent thinking...".into();
-        self.agent_query_text = t.to_string();
+        self.agent_query_text = self.conversation.with_summary(t);
         self.agent_active = true;
         self.agent_rx = None;
         self.clear_transcript();
@@ -646,6 +651,7 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
     s.push_str("  bom [filter]                 Show the CycloneDX SBOM components\n");
     s.push_str("  :memory list                 List per-project facts (also: show <n>, forget <n>, save [<n>], prune)\n");
     s.push_str("  :session                     What chennai keeps here (also: clear, archive, delete, then confirm)\n");
+    s.push_str("  :conversations               What was asked here before (:conversations N takes one up)\n");
 
     // Run a tool directly. These are the same tools the AI agent calls — humans can
     // invoke them too via `:tool key=value …` (or `:tool {json}`). Type `:` then
@@ -781,7 +787,7 @@ pub(crate) fn looks_like_dsl_or_command(t: &str) -> bool {
     if lower == ":memory" || lower.starts_with(":memory ") {
         return true;
     }
-    if t == ":analyze" || t == ":session" || t.starts_with(":session ") || crate::hub::parse_command(t).is_some() {
+    if t == ":analyze" || t == ":session" || t.starts_with(":session ") || t.starts_with(":conversations") || crate::hub::parse_command(t).is_some() {
         return true;
     }
     // DSL prefix.

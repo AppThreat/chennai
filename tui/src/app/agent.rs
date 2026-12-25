@@ -123,6 +123,7 @@ impl App {
                 self.agent_rx = None;
                 // Install any flow result from the last transcript entry into the flow view.
                 self.install_pending_flows();
+                self.keep_conversation();
                 self.mark_question(if cancelled { "cancelled" } else { "agent done" }, !cancelled);
             }
             AgentEvent::Profile(line) => {

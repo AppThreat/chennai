@@ -32,6 +32,8 @@ mod command_line;
 mod completion;
 mod failure;
 mod flows;
+mod conversation;
+pub(crate) use conversation::FOLDER as CONVERSATIONS;
 mod history;
 mod input;
 mod report;
@@ -374,6 +376,8 @@ pub struct App {
     /// questions retain context from earlier turns. Seeded into each new agent
     /// run and refreshed when the run completes. Cleared by `clear_session`.
     pub agent_history: Vec<crate::agent::provider::Message>,
+    /// What is kept of the questions and answers.
+    pub(crate) conversation: conversation::Conversation,
     /// When true, thinking blocks are shown in full (not collapsed to 120-char preview).
     pub agent_thinking_expanded: bool,
     /// Cumulative token usage across the current agent run (for the usage meter).
@@ -564,6 +568,7 @@ impl App {
             agent_flows: None,
             agent_turn: 0,
             agent_history: Vec::new(),
+            conversation: Default::default(),
             agent_thinking_expanded: false,
             agent_total_in: 0,
             agent_total_out: 0,
