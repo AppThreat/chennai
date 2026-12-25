@@ -1,0 +1,74 @@
+tui/src/findings/tests.rs
+  s_a473f3fa4e8177::t_2905f0b106407f 48
+  s_a473f3fa4e8177::t_1be443bc414544 4-5
+  s_a473f3fa4e8177::t_352bca33afd591 691-731
+tui/src/scan/templates/mod.rs
+  s_a473f3fa4e8177::t_2905f0b106407f 651
+tui/src/findings/per_file.rs
+  s_a473f3fa4e8177::t_2905f0b106407f 136
+tui/src/agent/export/tests.rs
+  s_a473f3fa4e8177::t_2905f0b106407f 49
+docs/schema/chennai.audit.v2.schema.json
+  s_a473f3fa4e8177::t_2905f0b106407f 579-585
+tui/src/scan/facts.rs
+  s_a473f3fa4e8177::t_2905f0b106407f 320
+tui/src/agent/process_note.rs
+  s_a473f3fa4e8177::t_21547a5fadf2b9 126-131,133-134,138
+tui/src/scan/source.rs
+  s_a473f3fa4e8177::t_21547a5fadf2b9 68-72
+tui/src/findings/scan.rs
+  s_a473f3fa4e8177::t_65f83106a19fad 4
+  s_a473f3fa4e8177::t_84bef2d22857d8 3,291-293
+  s_a473f3fa4e8177::t_672d5bcc91c0d5 17-19,24-25,49-54,61,79,121-123,196-201,203,221-225,243,262-268,294,319,330,353-360,368,379-381,387-389,398-400,406,415-417,429-432,435,438,456,458-461
+gui/tests/support/mod.rs
+  s_a473f3fa4e8177::t_2905f0b106407f 128
+tui/src/agent/report.rs
+  s_a473f3fa4e8177::t_2905f0b106407f 775
+tui/src/findings/kept.rs
+  s_a473f3fa4e8177::t_21547a5fadf2b9 4-5,25-27,30,32-61,63-64,66,74-87,90-94,97-103,110,119,129-131,134-135,145,178,183,189
+  s_a473f3fa4e8177::t_1be443bc414544 167
+  s_a473f3fa4e8177::t_352bca33afd591 168,205-309
+  s_a473f3fa4e8177::t_2905f0b106407f 7-8,10,12,16-17,21,24,28-29
+  s_a473f3fa4e8177::t_65f83106a19fad 13,62,67-73
+  s_a473f3fa4e8177::t_9dd1df6149a04e 31,169
+tui/src/findings.rs
+  s_a473f3fa4e8177::t_21547a5fadf2b9 156-157,254,262-265,269-290,292,294-295
+  s_a473f3fa4e8177::t_65f83106a19fad 20
+  s_a473f3fa4e8177::t_672d5bcc91c0d5 26
+tui/src/evidence/mod.rs
+  s_a473f3fa4e8177::t_2905f0b106407f 22,122-123,289-292
+  s_a473f3fa4e8177::t_17b31d4fd0c531 293-294
+tui/src/hub/jobs.rs
+  s_a473f3fa4e8177::t_21547a5fadf2b9 424
+tui/src/agent/threat_model.rs
+  s_a473f3fa4e8177::t_2905f0b106407f 581
+tui/src/agent/review.rs
+  s_a473f3fa4e8177::t_2905f0b106407f 855
+tui/src/scan/mod.rs
+  s_a473f3fa4e8177::t_2905f0b106407f 646
+tui/src/agent/state.rs
+  s_a473f3fa4e8177::t_21547a5fadf2b9 143
+tui/src/agent/finding.rs
+  s_a473f3fa4e8177::t_2905f0b106407f 53-61,91-94,149-158,302-305,924
+  s_a473f3fa4e8177::t_21547a5fadf2b9 1435
+tui/src/evidence/cyclonedx.rs
+  s_a473f3fa4e8177::t_2905f0b106407f 52-53
+tui/src/agent/submit.rs
+  s_a473f3fa4e8177::t_2905f0b106407f 77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8639073a69e8f5bb0eebbde73e2a63d2900a6348",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
