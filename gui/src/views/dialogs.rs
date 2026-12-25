@@ -124,7 +124,7 @@ fn keys(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !s.keys_shown {
         return;
     }
-    let list: [(String, &str); 17] = [
+    let list: [(String, &str); 19] = [
         (command_key("K"), "Search everything that can be done"),
         (command_key("O"), "Open a folder"),
         (format!("{} to 6", command_key("1")), "Go to a section"),
@@ -142,6 +142,8 @@ fn keys(s: &State, k: &Kit, layer: &mut Vec<El>) {
         ("g".into(), "Group by the next thing"),
         ("/".into(), "Filter the findings"),
         ("Esc".into(), "Close, or untick all"),
+        ("c  C  [  ]".into(), "Explore: copy a row or all, go through results"),
+        ("s  m".into(), "Explore: parts of flows, flows with a check"),
     ];
     let rows = list.into_iter().map(|(key, what)| {
         row()
