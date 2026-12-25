@@ -134,6 +134,7 @@ impl App {
 
     pub fn open_detail_for_selected(&mut self) {
         let Some(kind) = self.detail_query_kind.clone() else {
+            self.status = "these rows have no details".into();
             return;
         };
         let Some(table) = self.output.as_ref() else {
@@ -160,7 +161,10 @@ impl App {
                 let line = row.get(3).and_then(|c| c.v.parse::<i64>().ok());
                 (key, file, line)
             }
-            _ => return,
+            _ => {
+                self.status = "these rows have no details".into();
+                return;
+            }
         };
 
         if key.is_empty() {

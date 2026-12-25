@@ -157,7 +157,7 @@ impl App {
     /// Go to the view before this one, or after it.
     pub fn go_through_history(&mut self, back: bool) {
         if self.agent_active {
-            self.status = "the agent is still running; press c to stop it".into();
+            self.status = "the agent is still running; press Esc to stop it".into();
             return;
         }
         self.record_place();

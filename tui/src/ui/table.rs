@@ -200,10 +200,9 @@ pub(super) fn render_output_table(frame: &mut Frame, app: &mut App, theme: &Them
                 .iter()
                 .enumerate()
                 .map(|(column, cell): (usize, &ModelCell)| {
-                    // A path that does not fit keeps the file name.
+                    // A cut is marked, and a path that does not fit keeps the file name.
                     let room = col_rects.get(column).map_or(usize::MAX, |r| r.width as usize);
-                    let is_path = cell.k == "path" || matches!(table.columns.get(column).map(String::as_str), Some("File" | "Path"));
-                    let text = if is_path { shorten(&cell.v, room) } else { cell.v.clone() };
+                    let text = shorten(&one_line(&cell.v), room);
                     Cell::from(Span::styled(text, style_for_kind(&cell.k, theme)))
                 })
                 .collect();

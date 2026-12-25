@@ -556,3 +556,16 @@ fn a_question_without_a_line_of_its_own_changes_no_other() {
     app.apply_agent_event(crate::agent::provider::AgentEvent::Done);
     assert_eq!(app.repl.entries.last().unwrap().status, "2 flows");
 }
+
+#[test]
+fn a_table_says_how_many_rows_its_filter_lets_through() {
+    let mut app = plain();
+    app.output = Some(table());
+    app.recompute_table_view();
+    press(&mut app, KeyCode::Char('/'));
+    press(&mut app, KeyCode::Char('a'));
+    assert_eq!(app.status, "T: showing 1 of 2 row(s)");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.status, "these rows have no details");
+}

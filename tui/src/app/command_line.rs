@@ -109,7 +109,7 @@ impl App {
         // fresh session. The loaded atom/backend/engine and summary panel are kept intact.
         if t == "/clear" {
             if self.agent_active {
-                self.repl.record(&t, "agent is running — cancel it first ([c] or Esc)".into(), false);
+                self.repl.record(&t, "agent is running — press Esc to stop it".into(), false);
             } else {
                 self.clear_session();
                 self.status = "session cleared".into();

@@ -251,7 +251,7 @@ impl App {
     /// Go to a finding from anywhere, which shows all of them.
     pub fn jump_to_finding(&mut self, id: &str) {
         if self.agent_active {
-            self.status = "the agent is still running; press c to stop it".into();
+            self.status = "the agent is still running; press Esc to stop it".into();
             return;
         }
         self.show_findings();
