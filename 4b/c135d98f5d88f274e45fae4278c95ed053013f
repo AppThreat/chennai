@@ -1,0 +1,35 @@
+docs/lessons/audit.md
+  s_a473f3fa4e8177::t_77e39c661eb13e 21,52
+docs/lessons/projects-and-workflows.md
+  s_a473f3fa4e8177::t_85f1a42130fc29 62-63
+docs/terminal.md
+  s_a473f3fa4e8177::t_08db9daa080829 128-129
+tui/src/cli/audit.rs
+  s_a473f3fa4e8177::t_e77cca8377df5f 14,111-112
+tui/src/cli/headless.rs
+  s_a473f3fa4e8177::t_093012945908fc 11,41-42
+tui/src/startup.rs
+  s_a473f3fa4e8177::t_da02bdbc4618ce 20
+tui/src/startup/atom.rs
+  s_a473f3fa4e8177::t_4e3e1a9f77e84f 5,31
+tui/src/startup/deferred.rs
+  s_a473f3fa4e8177::t_d24837e2bdc65c 5,95-97
+tui/src/startup/project.rs
+  s_a473f3fa4e8177::t_49aad63ada8435 49-56,329-343
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4bc135d98f5d88f274e45fae4278c95ed053013f",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
