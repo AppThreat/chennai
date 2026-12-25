@@ -533,7 +533,9 @@ fn esc_in_the_repl_cancels_the_agent_and_a_cancelled_question_is_not_done() {
     let mut app = plain();
     app.enable_agent();
     app.focus = Panel::Repl;
+    app.repl.record("reachables", "2 flows".into(), true);
     app.repl.record("why?", "asking".into(), true);
+    app.agent_transcript.push(crate::app::AgentEntry::UserQuery("why?".into()));
     app.agent_active = true;
     press(&mut app, KeyCode::Esc);
     assert_eq!((app.status.as_str(), app.should_quit), ("agent cancelled", false));
@@ -544,4 +546,13 @@ fn esc_in_the_repl_cancels_the_agent_and_a_cancelled_question_is_not_done() {
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Esc);
     assert!(!app.should_quit);
+}
+
+#[test]
+fn a_question_without_a_line_of_its_own_changes_no_other() {
+    let mut app = plain();
+    app.repl.record("reachables", "2 flows".into(), true);
+    app.agent_transcript.push(crate::app::AgentEntry::UserQuery("why?".into()));
+    app.apply_agent_event(crate::agent::provider::AgentEvent::Done);
+    assert_eq!(app.repl.entries.last().unwrap().status, "2 flows");
 }

@@ -447,7 +447,7 @@ pub fn hints(app: &App) -> (&'static str, Vec<(String, &'static str)>) {
         }
         Context::Findings => (
             "Findings",
-            [(context, Into, "path"), (context, Explain, "explain"), (context, Dismiss, "dismiss")],
+            [(context, Into, "path"), (context, Explain, "explain"), (context, Filter, "search")],
         ),
         Context::InsideFinding => (
             "Finding",

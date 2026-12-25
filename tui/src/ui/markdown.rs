@@ -90,8 +90,10 @@ pub(super) fn flush_table_buf<'a>(lines: &mut Vec<Line<'a>>, buf: &mut Vec<&str>
     let rows: Vec<Vec<String>> = raw
         .iter()
         .map(|line| {
-            line.split('|')
-                .skip(1)
+            let line = line.trim();
+            let line = line.strip_prefix('|').unwrap_or(line);
+            line.strip_suffix('|').unwrap_or(line)
+                .split('|')
                 .map(|s| s.trim().to_string())
                 .collect()
         })
@@ -128,7 +130,7 @@ pub(super) fn render_table_rows<'a>(rows: &[Vec<String>], theme: &Theme) -> Vec<
     for row in &data_rows {
         for (i, cell) in row.iter().enumerate() {
             if i < col_count {
-                widths[i] = widths[i].max(cell.len());
+                widths[i] = widths[i].max(cell.chars().count());
             }
         }
     }
@@ -141,16 +143,9 @@ pub(super) fn render_table_rows<'a>(rows: &[Vec<String>], theme: &Theme) -> Vec<
     let mut out = Vec::new();
     for (idx, row) in rows.iter().enumerate() {
         if is_separator_row(row) {
-            let mut spans = vec![
-                Span::styled("├─", sep),
-                Span::styled("─".repeat(widths[0].saturating_sub(1)), sep),
-            ];
-            for w in &widths[1..] {
-                spans.push(Span::styled("┼─", sep));
-                spans.push(Span::styled("─".repeat(w.saturating_sub(1)), sep));
-            }
-            spans.push(Span::styled("┤", sep));
-            out.push(Line::from(spans));
+            // Every column is as wide as its cells and the space on both sides of them.
+            let rule: Vec<String> = widths.iter().map(|w| "─".repeat(w + 2)).collect();
+            out.push(Line::styled(format!("├{}┤", rule.join("┼")), sep));
         } else {
             let is_header = idx == 0 && has_sep && rows.len() > 1;
             let st = if is_header { head } else { cell };
@@ -160,7 +155,7 @@ pub(super) fn render_table_rows<'a>(rows: &[Vec<String>], theme: &Theme) -> Vec<
                     spans.push(Span::styled(" │ ", sep));
                 }
                 let c = row.get(i).map(String::as_str).unwrap_or("");
-                let pad = w.saturating_sub(c.len());
+                let pad = w.saturating_sub(c.chars().count());
                 spans.push(Span::styled(format!("{c}{:pad$}", "", pad = pad), st));
             }
             spans.push(Span::styled(" │", sep));
@@ -225,4 +220,18 @@ pub(super) fn inline_spans<'a>(text: &str, base: Style, theme: &Theme) -> Vec<Sp
         spans.push(Span::styled(String::new(), base));
     }
     spans
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_has_its_columns_and_no_more() {
+        let mut lines = Vec::new();
+        let mut table = vec!["| File | Line |", "|---|---|", "| é.java | 67 |"];
+        flush_table_buf(&mut lines, &mut table, &Theme::dark());
+        let text: Vec<String> = lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+        assert_eq!(text, ["│ File   │ Line │", "├────────┼──────┤", "│ é.java │ 67   │"]);
+    }
 }
