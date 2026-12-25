@@ -45,7 +45,7 @@ impl App {
         let content = match self.screen() {
             Screen::Findings => self.findings_markdown(),
             Screen::Agent => transcript_markdown(&self.agent_transcript),
-            Screen::Table => self.output.as_ref().map(table_markdown).unwrap_or_default(),
+            Screen::Table => self.output.as_deref().map(table_markdown).unwrap_or_default(),
             Screen::Flows => self.flows.as_ref().map(flows_markdown).unwrap_or_default(),
             Screen::Start | Screen::Failure => String::new(),
         };
@@ -237,7 +237,7 @@ mod tests {
         app.agent_transcript.push(AgentEntry::Text("the answer".into()));
         app.save_answer(dir.path());
         assert!(app.agent_report_saved);
-        app.output = Some(table("a|b"));
+        app.output = Some(table("a|b").into());
         app.choose(Screen::Table);
         app.save_report(dir.path());
         let text = std::fs::read_to_string(app.report_path.as_ref().unwrap()).unwrap();

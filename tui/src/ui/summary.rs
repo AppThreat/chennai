@@ -86,13 +86,13 @@ mod tests {
             rows: vec![SummaryRow { label: "Files".into(), count: 1484 }],
         };
         let mut app = App::new(None, "x.atom".into(), summary, None);
-        app.output = Some(ResultTable {
+        app.output = Some(std::sync::Arc::new(ResultTable {
             title: "Methods".into(),
             columns: vec!["Name".into()],
             rows: vec![vec![Cell { v: "main".into(), k: "name".into() }]],
             total: 1,
             offset: 0,
-        });
+        }));
         app.recompute_table_view();
 
         // Output focused → summary collapses to the one-line hint, no full table header.

@@ -9,7 +9,8 @@ use crate::findings::Pane;
 
 /// The most views that are kept.
 const KEPT: usize = 30;
-/// The most rows that the views keep together, a view that alone has more being the exception.
+/// The most rows that the views keep together. The view that is shown and the one before it stay
+/// whatever they hold, so that a large table can be gone back to.
 const KEPT_ROWS: usize = 20_000;
 
 /// A view with its content and where the user was in it.
@@ -23,11 +24,13 @@ struct Place {
 enum Content {
     Findings { selected: usize, pane: Pane },
     Table {
-        table: ResultTable,
+        table: Arc<ResultTable>,
         kind: Option<String>,
         view: Option<View>,
         filter: String,
         sort: Option<(usize, bool)>,
+        /// The rows that the filter and the order give, so that they are not made again.
+        visible: Vec<usize>,
         selected: (usize, usize),
         detail: Option<Box<(NodeDetail, Option<SourceText>)>>,
     },
@@ -52,6 +55,13 @@ impl Content {
             Content::Table { table, .. } => table.rows.len(),
             Content::Flows { flows, .. } => flows.flows.iter().map(|f| 1 + f.steps.len()).sum(),
         }
+    }
+}
+
+/// Give up a view. A large result takes long to free, so a thread does it.
+fn discard(place: Place) {
+    if place.content.rows() > KEPT_ROWS {
+        thread::spawn(move || drop(place));
     }
 }
 
@@ -92,13 +102,15 @@ impl App {
         let Some(content) = self.content_of(screen) else { return };
         let history = &mut self.history;
         if !history.places.is_empty() {
-            history.places.truncate(history.at + 1);
+            history.places.drain(history.at + 1..).for_each(discard);
         }
         history.places.push(Place { screen, result, content });
         let mut rows: usize = history.places.iter().map(|p| p.content.rows()).sum();
-        // The oldest views give way, never the one that is shown.
-        while history.places.len() > 1 && (history.places.len() > KEPT || rows > KEPT_ROWS) {
-            rows -= history.places.remove(0).content.rows();
+        // The oldest views give way.
+        while history.places.len() > KEPT || history.places.len() > 2 && rows > KEPT_ROWS {
+            let oldest = history.places.remove(0);
+            rows -= oldest.content.rows();
+            discard(oldest);
         }
         history.at = history.places.len() - 1;
     }
@@ -113,6 +125,7 @@ impl App {
                 view: self.view,
                 filter: String::new(),
                 sort: None,
+                visible: Vec::new(),
                 selected: (0, 0),
                 detail: None,
             },
@@ -139,7 +152,10 @@ impl App {
                 (*selected, *pane) = (self.findings.list.selected, self.findings.pane);
             }
             Content::Agent { scroll, follow } => (*scroll, *follow) = (self.agent_scroll, self.agent_auto_scroll),
-            Content::Table { filter, sort, selected, detail, .. } => {
+            Content::Table { filter, sort, visible, selected, detail, .. } => {
+                if visible.is_empty() || *filter != self.table_filter || *sort != self.table_sort {
+                    visible.clone_from(&self.table_visible);
+                }
                 filter.clone_from(&self.table_filter);
                 *sort = self.table_sort;
                 *selected = (self.output_state.selected, self.output_state.scroll);
@@ -206,14 +222,17 @@ impl App {
             Content::Agent { scroll, follow } => {
                 (self.agent_scroll, self.agent_auto_scroll) = (*scroll, *follow);
             }
-            Content::Table { table, kind, view, filter, sort, selected, detail } => {
+            Content::Table { table, kind, view, filter, sort, visible, selected, detail } => {
                 self.output = Some(table.clone());
                 self.detail_query_kind.clone_from(kind);
                 self.view = *view;
                 self.table_filter.clone_from(filter);
                 self.table_sort = *sort;
                 (self.output_state.selected, self.output_state.scroll) = *selected;
-                self.recompute_table_view();
+                match visible.is_empty() {
+                    true => self.recompute_table_view(),
+                    false => self.table_visible.clone_from(visible),
+                }
                 if let Some((detail, source)) = detail.as_deref() {
                     self.detail = Some(detail.clone());
                     self.detail_source.clone_from(source);
@@ -290,6 +309,19 @@ mod tests {
     }
 
     #[test]
+    fn the_history_shares_the_rows_of_a_table_with_what_is_shown() {
+        let mut app = app();
+        show(&mut app, "a");
+        app.sort_by_column(0);
+        app.sort_by_column(0);
+        let (rows, order) = (app.output.clone().unwrap(), app.table_visible.clone());
+        show(&mut app, "b");
+        app.go_through_history(true);
+        assert!(Arc::ptr_eq(&rows, app.output.as_ref().unwrap()), "no copy of the table");
+        assert_eq!(app.table_visible, order, "the order is kept and not made again");
+    }
+
+    #[test]
     fn the_history_is_bounded() {
         let mut app = app();
         for i in 0..KEPT + 20 {
@@ -312,7 +344,14 @@ mod tests {
         show(&mut app, "c", 1);
         assert_eq!(app.history.position(), (2, 1), "a gave way");
         show(&mut app, "d", KEPT_ROWS + 1);
-        assert_eq!(app.history.position(), (1, 0));
+        assert_eq!(app.history.position(), (2, 1), "the view before stays");
+        show(&mut app, "e", 1);
+        assert_eq!(app.history.position(), (2, 1), "d can be gone back to");
+        app.go_through_history(true);
+        assert_eq!(app.output.as_ref().unwrap().rows.len(), KEPT_ROWS + 1);
+        app.go_through_history(false);
+        show(&mut app, "f", 1);
+        assert_eq!(app.history.position(), (2, 1), "d gave way");
     }
 
     #[test]

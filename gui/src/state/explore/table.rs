@@ -35,7 +35,7 @@ pub struct TableShown {
 }
 
 impl TableShown {
-    pub(super) fn new(table: ResultTable, kind: Option<String>) -> Self {
+    pub(super) fn new(table: Arc<ResultTable>, kind: Option<String>) -> Self {
         let lengths = (0..table.columns.len())
             .map(|i| {
                 let values = table.rows.iter().take(300).filter_map(|r| r.get(i));
@@ -45,7 +45,7 @@ impl TableShown {
             .collect();
         TableShown {
             order: Arc::new((0..table.rows.len()).collect()),
-            table: Arc::new(table),
+            table,
             kind,
             lengths,
             filter: TextEdit::default(),

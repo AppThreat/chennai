@@ -221,12 +221,18 @@ fn a_table_of_a_hundred_thousand_rows() {
     press(&mut app, KeyCode::Esc);
     frames("sort by the file", &mut app, &mut screen, 4, |app, _| app.sort_by_column(2));
     frames("down in a sorted table", &mut app, &mut screen, 100, |app, _| press(app, KeyCode::Down));
-    frames("another view and back", &mut app, &mut screen, 6, |app, i| {
-        match i % 2 {
-            0 => app.show_findings(),
-            _ => app.go_through_history(true),
-        }
-    });
+    for _ in 0..3 {
+        app.record_place();
+        once("another view", || {
+            app.show_findings();
+            app.record_place();
+            screen.draw(&mut app)
+        });
+        once("and back to the table", || {
+            app.go_through_history(true);
+            screen.draw(&mut app)
+        });
+    }
     let held = resident();
     app.output = None;
     app.history = Default::default();

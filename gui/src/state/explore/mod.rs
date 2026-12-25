@@ -140,7 +140,7 @@ impl ExploreState {
     /// Keep a table that did not come from the core's screen, and show it.
     pub fn add_table(&mut self, asked: &str, table: ResultTable, kind: Option<&str>) {
         let number = self.next_own();
-        self.add(number, asked.into(), None, Data::Table(Box::new(TableShown::new(table, kind.map(String::from)))));
+        self.add(number, asked.into(), None, Data::Table(Box::new(TableShown::new(table.into(), kind.map(String::from)))));
     }
 
     /// Keep flows that did not come from the core's screen, and show them.

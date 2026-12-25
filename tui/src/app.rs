@@ -233,7 +233,8 @@ pub struct App {
     pub engine: Option<Arc<Mutex<Engine>>>,
     pub atom_path: String,
     pub summary: Summary,
-    pub output: Option<ResultTable>,
+    /// The table that is shown. The history keeps it too, so it is shared and not copied.
+    pub output: Option<Arc<ResultTable>>,
     /// Data-flow result; when present the Output panel renders a master/detail flow view instead
     /// of the generic table.
     pub flows: Option<FlowSet>,

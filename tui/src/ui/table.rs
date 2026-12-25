@@ -240,7 +240,7 @@ mod tests {
     #[test]
     fn renders_output_table_with_line_count_column() {
         let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
-        app.output = Some(ResultTable {
+        app.output = Some(std::sync::Arc::new(ResultTable {
             title: "Methods".into(),
             columns: vec!["Name".into(), "File".into(), "Line Count".into()],
             rows: vec![vec![
@@ -250,7 +250,7 @@ mod tests {
             ]],
             total: 1,
             offset: 0,
-        });
+        }));
         app.recompute_table_view();
         app.focus = Panel::Output;
         let text = rendered_text(&mut app);
@@ -269,13 +269,13 @@ mod tests {
             ]
         };
         let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
-        app.output = Some(ResultTable {
+        app.output = Some(std::sync::Arc::new(ResultTable {
             title: "Methods".into(),
             columns: vec!["Name".into(), "Line Count".into()],
             rows: vec![row("charlie", "30"), row("alpha", "100"), row("bravo", "9")],
             total: 3,
             offset: 0,
-        });
+        }));
         app.recompute_table_view();
         app.focus = Panel::Output;
         app
@@ -342,7 +342,7 @@ mod tests {
             app.recompute_table_view();
             let screen = text_of(&drawn(&mut app, &Theme::dark(), width, height));
             assert!(screen.contains("No row matches /zzz"), "{width}x{height}");
-            app.output.as_mut().unwrap().rows.clear();
+            std::sync::Arc::make_mut(app.output.as_mut().unwrap()).rows.clear();
             app.table_filter.clear();
             app.asked = "atom.call.name(\"none\")".into();
             app.recompute_table_view();

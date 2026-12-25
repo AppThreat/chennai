@@ -230,7 +230,10 @@ fn lines(title: &str, column: &str, lines: impl IntoIterator<Item = String>) -> 
 /// Remove control characters from a table of the engine.
 pub fn clean_table(table: &mut ResultTable) {
     for cell in table.rows.iter_mut().flatten() {
-        cell.v = one_line(&cell.v);
+        // Most cells are plain and short, and stay as they are without a copy.
+        if cell.v.len() > MAX_CELL || !cell.v.bytes().all(|b| matches!(b, b' '..=b'~')) {
+            cell.v = one_line(&cell.v);
+        }
     }
 }
 

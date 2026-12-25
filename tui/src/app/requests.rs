@@ -233,7 +233,7 @@ impl App {
     /// Put a table into the Output panel, unfiltered and unsorted.
     pub(crate) fn install_table(&mut self, table: ResultTable, kind: Option<String>) {
         self.choose(Screen::Table);
-        self.output = Some(table);
+        self.output = Some(Arc::new(table));
         self.failure = None;
         self.flows = None;
         self.detail = None;
