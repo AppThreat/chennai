@@ -42,6 +42,8 @@ pub struct FindingsState {
     pub ticked: BTreeSet<String>,
     pub filter: TextEdit,
     pub tab: Tab,
+    /// Whether the menu of further actions is open.
+    pub more: bool,
     /// The file of the chosen step, when it has been read.
     pub doc: Option<Arc<Doc>>,
     /// The file that is being read.

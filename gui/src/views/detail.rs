@@ -10,7 +10,7 @@ use chennai::agent::finding::Finding;
 use chennai::agent::markdown::{review_words, visible};
 use chennai::findings::{Choice, Place};
 use rune::{El, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Menu, MenuItem};
 
 /// The room for the finding.
 #[derive(Debug, Clone, Copy)]
@@ -23,8 +23,14 @@ pub struct Room {
 }
 
 impl Room {
+    /// Whether the names of the actions are shortened, for them to fit in one row.
     fn short_names(self) -> bool {
-        self.width < 460.0
+        self.width < 500.0
+    }
+
+    /// Whether each step of the path takes one line, in a low window.
+    fn compact(self) -> bool {
+        self.height < 680.0
     }
 }
 
@@ -36,31 +42,43 @@ fn line_of(line: Option<u32>) -> String {
     line.map(|l| format!(":{l}")).unwrap_or_default()
 }
 
-/// The buttons, each with the key that does the same.
-fn actions(k: &Kit, can_undo: bool, short: bool) -> El {
-    let button = |label: &str, key: &str, act: fn(&mut State, &mut Tx), id: &str| {
-        Button::new(format!("{label}  {key}"))
-            .variant(ButtonVariant::Outline)
-            .control_size(ControlSize::Small)
+/// What the "More" button holds. The trigger is drawn with the actions, the menu above the page.
+pub fn more_menu(s: &State) -> Menu {
+    let item = |label: &str, key: &str, act: fn(&mut State, &mut Tx)| {
+        MenuItem::new(label).shortcut(key).on_select_tx(move |s: &mut State, tx: &mut Tx| {
+            s.findings.more = false;
+            act(s, tx);
+        })
+    };
+    let mut menu = Menu::new("more")
+        .open(s.findings.more)
+        .on_toggle(|s: &mut State| s.findings.more = !s.findings.more);
+    if s.app().is_some_and(|a| a.findings.undo_steps() > 0) {
+        menu = menu.item(item("Undo the decision", "u", State::undo)).separator();
+    }
+    menu.item(item("Copy path", "c", State::copy_path)).item(item("Copy as Markdown", "m", State::copy_markdown))
+}
+
+/// The buttons in one row. Each says its key when the pointer rests on it.
+fn actions(s: &State, k: &Kit, short: bool) -> El {
+    let button = |label: &str| Button::new(label).variant(ButtonVariant::Outline).control_size(ControlSize::Small);
+    let act = |label: &str, key: &str, act: fn(&mut State, &mut Tx), id: &str| {
+        button(label)
+            .help(format!("Key {key}"))
             .on_press(move |s: &mut State, tx: &mut Tx| act(s, tx))
             .build(k)
             .key(id.to_string())
     };
-    let mut out = row()
+    row()
         .key("actions")
         .w_full()
-        .gap(6.0)
-        .flex_wrap()
-        .child(button("Accept", "a", |s, tx| s.decide(Choice::Accept, tx), "accept"))
-        .child(button("Dismiss", "x", State::ask_reason, "dismiss"))
-        .child(button("Postpone", "z", |s, tx| s.decide(Choice::Postpone, tx), "postpone"));
-    if can_undo {
-        out = out.child(button("Undo", "u", State::undo, "undo"));
-    }
-    out.child(button(if short { "Ask agent" } else { "Ask the agent" }, "i", State::ask_agent, "ask"))
-        .child(button(if short { "Editor" } else { "Open in editor" }, "e", State::open_editor, "editor"))
-        .child(button("Copy path", "c", State::copy_path, "copy-path"))
-        .child(button(if short { "Markdown" } else { "Copy as Markdown" }, "m", State::copy_markdown, "copy-markdown"))
+        .gap(if short { 4.0 } else { 6.0 })
+        .child(act("Accept", "a", |s, tx| s.decide(Choice::Accept, tx), "accept"))
+        .child(act("Dismiss", "x", State::ask_reason, "dismiss"))
+        .child(act("Postpone", "z", |s, tx| s.decide(Choice::Postpone, tx), "postpone"))
+        .child(act(if short { "Ask agent" } else { "Ask the agent" }, "i", State::ask_agent, "ask"))
+        .child(act(if short { "Editor" } else { "Open in editor" }, "e", State::open_editor, "editor"))
+        .child(more_menu(s).trigger(button("More").build(k).key("more-button")).build_trigger(k))
 }
 
 fn header(s: &State, k: &Kit, finding: &Finding, short: bool) -> El {
@@ -71,7 +89,6 @@ fn header(s: &State, k: &Kit, finding: &Finding, short: bool) -> El {
         visible(&finding.id),
         finding.confidence
     );
-    let can_undo = s.app().is_some_and(|a| a.findings.undo_steps() > 0);
     col()
         .w_full()
         .gap(8.0)
@@ -92,21 +109,37 @@ fn header(s: &State, k: &Kit, finding: &Finding, short: bool) -> El {
                 ),
         )
         .child(text(meta).font(k.ty.small).color(k.c.text_muted).selectable(true).wrap())
-        .child(actions(k, can_undo, short))
+        .child(actions(s, k, short))
 }
 
-fn step(k: &Kit, i: usize, place: &Place, chosen: bool) -> El {
+fn step(k: &Kit, i: usize, place: &Place, chosen: bool, compact: bool) -> El {
     let file = visible(file_name(&place.file));
     let line = line_of(place.line);
     let method = visible(&place.method);
     let snippet = visible(place.code.lines().next().unwrap_or_default().trim());
     let tone = if place.role == "sink" || place.role == "place" { k.c.danger.fg } else { k.c.text_muted };
+    let number = text((i + 1).to_string()).font(k.ty.small_medium).color(k.c.text_faint).w(14.0);
+    let role = text(place.role).font(k.ty.small_medium).color(tone);
+    let at = text(common::tail(&format!("{file}{line}"), if compact { 24 } else { 22 }))
+        .font(k.ty.small)
+        .color(k.c.text_muted)
+        .shrink()
+        .truncate();
+    let code = text(snippet.clone()).font(k.ty.mono).color(k.c.text_base);
+    let lines = if compact {
+        row().w_full().gap(8.0).items_center().child(number).child(role).child(at).child(code.grow(1.0).min_w(0.0).truncate())
+    } else {
+        col()
+            .w_full()
+            .gap(3.0)
+            .child(row().w_full().gap(8.0).items_center().child(number).child(role).child(at))
+            .child(code.pl(22.0).w_full().truncate())
+    };
     let mut out = col()
         .key(format!("step-{i}"))
         .w_full()
         .px(8.0)
-        .py(6.0)
-        .gap(3.0)
+        .py(if compact { 2.0 } else { 6.0 })
         .radius(k.radius.md)
         .role("option")
         .a11y_selected(chosen)
@@ -114,16 +147,7 @@ fn step(k: &Kit, i: usize, place: &Place, chosen: bool) -> El {
         .focusable(true)
         .press_on_return()
         .on_press(move |s: &mut State, tx: &mut Tx| s.select_step(i, tx))
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(text((i + 1).to_string()).font(k.ty.small_medium).color(k.c.text_faint).w(14.0))
-                .child(text(place.role).font(k.ty.small_medium).color(tone))
-                .child(text(common::tail(&format!("{file}{line}"), 22)).font(k.ty.small).color(k.c.text_muted).shrink().truncate()),
-        )
-        .child(text(snippet).font(k.ty.mono).color(k.c.text_base).pl(22.0).w_full().truncate());
+        .child(lines);
     if !method.is_empty() {
         out = out.help(method);
     }
@@ -150,9 +174,13 @@ fn path_and_code(s: &State, k: &Kit, space: Room) -> El {
             p.line.map(|line| Mark { line, kind, label: (i + 1).to_string() })
         })
         .collect();
-    let steps = places.iter().enumerate().map(|(i, p)| step(k, i, p, i == chosen));
+    let steps = places.iter().enumerate().map(|(i, p)| step(k, i, p, i == chosen, space.compact()));
     let code = match &s.findings.doc {
-        Some(doc) if doc.file == place.file => code::view(k, code::KEY, doc.clone(), marks),
+        Some(doc) if doc.file == place.file => {
+            // A narrow view does not spend its width on the indentation that the lines share.
+            let shift = if space.compact() { doc.indentation_around(place.line) } else { 0 };
+            code::view_shifted(k, code::KEY, doc.clone(), marks, shift)
+        }
         _ => code::message(k, "code-reading", "Reading the file..."),
     };
     let mut path = col()
@@ -163,7 +191,9 @@ fn path_and_code(s: &State, k: &Kit, space: Room) -> El {
         .gap(2.0)
         .scroll(ScrollSpec::default())
         .children(steps);
-    path = if stacked { path.w_full().max_h((height * 0.34 - 110.0).clamp(84.0, 168.0)) } else { path.w(232.0).h_full() };
+    // Never more than a third of the window's height.
+    let tall = if space.compact() { (height / 5.0).max(72.0) } else { (height * 0.22).max(120.0) };
+    path = if stacked { path.w_full().max_h(tall.min(height / 3.0)) } else { path.w(232.0).h_full() };
     let shown = col()
         .grow(1.0)
         .min_w(0.0)

@@ -5,6 +5,10 @@ use crate::state::settings::{Settings, Theme};
 use crate::state::{Section, State};
 use crate::{bridge, views};
 use rune::{App, AppSpec, Chrome, Key, KeyEvent, Tx};
+use rune_kit::PaneState;
+
+/// The width of the sidebar.
+const SIDEBAR: f32 = 208.0;
 
 /// The size of the first window.
 pub const SIZE: (f32, f32) = (1200.0, 760.0);
@@ -102,6 +106,8 @@ fn quit(s: &mut State, _: &mut Tx) {
 
 /// [`app`] with a window of another size, such as the smallest one.
 pub fn app_sized(mut state: State, size: (f32, f32)) -> App<State> {
+    // The names of the sections are short, and the page wants the width.
+    state.sidebar = PaneState::new(SIDEBAR);
     let jobs = state.jobs.clone();
     state.waker = bridge::waker(jobs.clone());
     let spec = AppSpec { size, ..spec() };
