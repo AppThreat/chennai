@@ -1,0 +1,117 @@
+gui/src/app.rs
+  s_a473f3fa4e8177::t_18714cb00cc955 5,32-35,41-56,79,83-84,96,99-106,137-139,142-146,158-159,215-216,219-223
+gui/src/bridge.rs
+  s_a473f3fa4e8177::t_5c3df0f56c1053 1,5-7,32-34,36-37,40-41,43,45,50,52,64,75,79-90,93-109,111-130
+gui/src/menu.rs
+  s_a473f3fa4e8177::t_bf929db7ce7401 44-46,49,55-56
+gui/src/state/agent/mod.rs
+  s_a473f3fa4e8177::t_1c5b18f0674782 6,52
+gui/src/state/components.rs
+  s_a473f3fa4e8177::t_08d95e16604271 4,33,74,92,96,104
+gui/src/state/diff.rs
+  s_a473f3fa4e8177::t_9bfdd7c3719715 1-126
+gui/src/state/explore/console.rs
+  s_a473f3fa4e8177::t_6db157ef864b86 95,114
+gui/src/state/explore/flows.rs
+  s_a473f3fa4e8177::t_680a62a6fbc965 95,97
+gui/src/state/explore/mod.rs
+  s_a473f3fa4e8177::t_8634a59cdf160f 12,107,163,179,187,237,240
+gui/src/state/explore/table.rs
+  s_a473f3fa4e8177::t_36372a3a60f66e 4,126,172,176
+gui/src/state/files.rs
+  s_a473f3fa4e8177::t_efc61ba43a17cc 5,70,78,111,141,155,159,167,219,223,292,295,297
+gui/src/state/findings.rs
+  s_a473f3fa4e8177::t_e951fae085bbd0 6,139,153,163,230,237,264,266,286,294,366-367
+gui/src/state/jobs.rs
+  s_a473f3fa4e8177::t_f0537b6f82a07c 5,9,20-21,39-41,44,48-51,58,62,68-71
+gui/src/state/mod.rs
+  s_a473f3fa4e8177::t_5668cdaa9c280c 1-2,9,16-17,21,28,34-35,49,54-62,71,77-84,108,117-122,132,135,138,141-142,148-153,157-158,160,168-172,197-241,260,271-281,283-287,290,292-294,307-312,315,317-327,337-344,351,356,367-383,390,393,407-408,413,417,423,465-469,509,527-531,538,560,627-628,630,636-637,641,645,649-650
+gui/src/state/overview.rs
+  s_a473f3fa4e8177::t_ad2d244adbcb85 4,16,23,27,31
+gui/src/state/palette.rs
+  s_a473f3fa4e8177::t_edcf34fdbf0bfe 17,60,63-64,190
+gui/src/state/projects.rs
+  s_a473f3fa4e8177::t_4beee1d0531dc5 1-273
+gui/src/state/scrolls.rs
+  s_a473f3fa4e8177::t_c1f67276198908 1-49
+gui/src/state/start.rs
+  s_a473f3fa4e8177::t_fc5a6953ad021f 42-44
+gui/src/state/workflows.rs
+  s_a473f3fa4e8177::t_0af5f3ade64d08 1-415
+gui/src/views/agent/mod.rs
+  s_a473f3fa4e8177::t_f92a79bb44e809 6,153
+gui/src/views/code.rs
+  s_a473f3fa4e8177::t_46890c6b2f410f 5,105-106,110-111,115-116,119,138
+gui/src/views/compare.rs
+  s_a473f3fa4e8177::t_26ce88e34da773 1-113
+gui/src/views/components.rs
+  s_a473f3fa4e8177::t_ec8df851128b73 5,149,226
+gui/src/views/detail.rs
+  s_a473f3fa4e8177::t_7b8d232a4236ef 7,185,195,219,226,254,266,292,316
+gui/src/views/dialogs.rs
+  s_a473f3fa4e8177::t_e963bbf59571ac 146,168,287,293-295
+gui/src/views/explore/flows.rs
+  s_a473f3fa4e8177::t_955a520483a2d4 5,68,89,138,154,182,229-230,234,236
+gui/src/views/explore/mod.rs
+  s_a473f3fa4e8177::t_af3ca01d5ac3d9 216-217,295-296
+gui/src/views/explore/table.rs
+  s_a473f3fa4e8177::t_ea3c485df32d07 248
+gui/src/views/files.rs
+  s_a473f3fa4e8177::t_b818fddaec5c61 6,135,220,240
+gui/src/views/findings.rs
+  s_a473f3fa4e8177::t_42cdf5a862bafd 4,182-185,267,313-315
+gui/src/views/keys.rs
+  s_a473f3fa4e8177::t_0d7c0625bc13c2 4,19-23,38,44-46,57,79-84,101
+gui/src/views/mod.rs
+  s_a473f3fa4e8177::t_f4111267abaf85 14,17-18,42,55,72-75
+gui/src/views/overview.rs
+  s_a473f3fa4e8177::t_297d5f4fe3fbfb 6,115-116,317
+gui/src/views/projects.rs
+  s_a473f3fa4e8177::t_ae039bcd2d56ed 1-88
+gui/src/views/sidebar.rs
+  s_a473f3fa4e8177::t_cc712aaf133906 1,3,17-20,27,50,68-72,74-82
+gui/src/views/start.rs
+  s_a473f3fa4e8177::t_6f7b19ca7db3c6 103-124,161,163
+gui/src/views/workflows.rs
+  s_a473f3fa4e8177::t_987af723d93762 1-654
+gui/tests/agent.rs
+  s_a473f3fa4e8177::t_546feea506857b 121,259
+gui/tests/explore.rs
+  s_a473f3fa4e8177::t_46016af34dd32e 82,219,221
+gui/tests/keys.rs
+  s_a473f3fa4e8177::t_9b316a3f630474 7,21,31-33,46-47,66,68,85,99-105
+gui/tests/lifecycle.rs
+  s_a473f3fa4e8177::t_fdbbce1094e432 41,114-116,165,174-191,202
+gui/tests/projects.rs
+  s_a473f3fa4e8177::t_79bd2a38ee718a 1-157
+gui/tests/quit.rs
+  s_a473f3fa4e8177::t_3e04704268dea4 1-64
+gui/tests/section_shots.rs
+  s_a473f3fa4e8177::t_8e3ecdc243b350 80,82-84
+gui/tests/shots.rs
+  s_a473f3fa4e8177::t_739845bd13bd83 85,87,89,91
+gui/tests/shots_explore.rs
+  s_a473f3fa4e8177::t_139378036d293d 139,141-143,221-222,230,233-234,238
+gui/tests/start.rs
+  s_a473f3fa4e8177::t_7a3146c828a96e 22-23,25-34,36,39,51,92
+gui/tests/support/mod.rs
+  s_a473f3fa4e8177::t_48ab4b9d9aaca6 182-189
+gui/tests/workflows.rs
+  s_a473f3fa4e8177::t_513ce27ddc59ed 1-194
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0ec9c6c19d56aa805ce1f905e0aa68760a71b773",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
