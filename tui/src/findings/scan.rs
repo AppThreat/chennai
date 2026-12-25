@@ -57,7 +57,7 @@ impl App {
     /// Put the findings into the Output panel.
     pub fn show_findings(&mut self) {
         if self.agent_active {
-            self.status = "the agent is still running; press c to stop it".into();
+            self.status = "the agent is still running; press Esc to stop it".into();
             return;
         }
         self.output = None;

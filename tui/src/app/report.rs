@@ -152,7 +152,8 @@ impl App {
         if std::fs::create_dir_all(reports_dir).is_ok() && std::fs::write(&path, &content).is_ok() {
             self.agent_report_saved = true;
             self.report_path = Some(path.clone());
-            self.status = format!("report saved → {}", path.display());
+            // The line is short, so the name of the file comes first.
+            self.status = format!("report saved: {filename} in {}", reports_dir.display());
         }
     }
 

@@ -386,7 +386,7 @@ pub(super) fn agent_footer_line<'a>(app: &App, theme: &Theme) -> Line<'a> {
             Style::default().fg(theme.muted),
         ));
     }
-    let hint = if app.agent_active { "· [c] cancel" } else { "· [t] thinking" };
+    let hint = if app.agent_active { "· Esc stops it" } else { "· [t] thinking" };
     spans.push(Span::styled(hint.to_string(), Style::default().fg(theme.muted)));
     Line::from(spans)
 }

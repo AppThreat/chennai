@@ -251,7 +251,7 @@ impl App {
             "" => "all findings are listed".into(),
             _ => {
                 let (shown, open) = (self.findings.visible_open(), self.findings.open_count());
-                format!("{shown} of {open} findings listed; Esc lists all")
+                format!("{shown} of {open} listed (Esc: all)")
             }
         }
     }
@@ -266,7 +266,7 @@ impl App {
     /// Go to a finding from anywhere, which shows all of them.
     pub fn jump_to_finding(&mut self, id: &str) {
         if self.agent_active {
-            self.status = "the agent is still running; press c to stop it".into();
+            self.status = "the agent is still running; press Esc to stop it".into();
             return;
         }
         self.show_findings();

@@ -1,5 +1,6 @@
 //! What a person decides about findings, and taking it back.
 
+use super::text::short_title;
 use super::{Findings, Pane, set_aside};
 use crate::agent::explain::explain_with;
 use crate::agent::finding::Finding;
@@ -38,11 +39,11 @@ impl Findings {
     }
 }
 
-/// The finding in a few words: its title and where it is.
+/// The finding in a few words: where it is, which is what a short line keeps, and its title.
 pub fn name_of(finding: &Finding) -> String {
     let file = finding.sink.file.rsplit(['/', '\\']).next().unwrap_or_default();
     let line = finding.sink.line.map(|l| format!(":{l}")).unwrap_or_default();
-    one_line(&format!("{} ({file}{line})", finding.title))
+    one_line(&format!("{file}{line} {}", short_title(&finding.title)))
 }
 
 /// Keep a decision about `finding`, or take it back without one.
@@ -275,7 +276,7 @@ impl App {
         }
         self.findings.code_offset = 0;
         self.findings.sync();
-        self.status = one_line(&format!("{words}: {name}; u undoes"));
+        self.status = one_line(&format!("{words} (u undoes): {name}"));
     }
 
     /// The finding that is chosen in the findings view, for what acts on one.

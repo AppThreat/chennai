@@ -48,17 +48,28 @@ impl App {
         self.table_filter.clear();
         self.table_filter_edit = false;
         self.recompute_table_view();
+        self.say_rows_shown();
+    }
+
+    /// Say how many rows the filter lets through.
+    fn say_rows_shown(&mut self) {
+        if let Some(table) = &self.output {
+            let (shown, all) = (self.table_visible.len(), table.rows.len());
+            self.status = format!("{}: showing {shown} of {all} row(s)", table.title);
+        }
     }
 
     pub fn table_filter_input(&mut self, c: char) {
         self.table_filter.push(c);
         self.output_state.select(0, self.table_visible.len());
         self.recompute_table_view();
+        self.say_rows_shown();
     }
 
     pub fn table_filter_backspace(&mut self) {
         self.table_filter.pop();
         self.recompute_table_view();
+        self.say_rows_shown();
     }
 
     /// Sort by `col`; sorting by the active column again flips the direction.

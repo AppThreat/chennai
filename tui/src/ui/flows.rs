@@ -126,7 +126,7 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, fo
             let sub = if f.sub_flow_of.is_some() { "↳" } else { " " };
             // ◆ marks flows attributable to a package (purl-tagged), i.e. "reachable".
             let purl = if f.has_purl { "◆" } else { " " };
-            let line = Line::from(vec![
+            let mut line = Line::from(vec![
                 Span::styled(format!("{sub}{badge} "), badge_style),
                 Span::styled(format!("{purl} "), Style::default().fg(theme.accent)),
                 Span::styled(shorten(&f.source, half), Style::default().fg(theme.header)),
@@ -134,6 +134,13 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, fo
                 Span::styled(shorten(&f.sink, half), Style::default().fg(theme.error)),
                 Span::styled(format!("  [{}]", f.length), Style::default().fg(theme.muted)),
             ]);
+            // Where the flow ends tells flows apart that have the same names.
+            if let Some(end) = f.steps.last().filter(|s| !s.file.is_empty()) {
+                let end = format!("  {}", place(end));
+                if line.width() + end.chars().count() < area.width as usize {
+                    line.push_span(Span::styled(end, Style::default().fg(theme.link)));
+                }
+            }
             line.style(row_style(scroll + i == selected, focused, theme))
         })
         .collect();
@@ -145,7 +152,11 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, fo
 /// The file name and line of a step. The code beside the steps has the whole path in its title.
 fn place(step: &FlowStep) -> String {
     let name = step.file.rsplit(['/', '\\']).next().unwrap_or(&step.file);
-    format!("{}:{}", shorten(name, 32), step.line)
+    // Line 0 is how an analyzer says that it knows none.
+    match step.line {
+        0 => shorten(name, 32),
+        line => format!("{}:{line}", shorten(name, 32)),
+    }
 }
 
 /// Span list for a single flow step (optionally indented under an expanded group header).

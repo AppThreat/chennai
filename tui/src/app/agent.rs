@@ -43,6 +43,18 @@ impl App {
         }
     }
 
+    /// Say what became of the question, where the input panel has a line for it. Most questions
+    /// are only in the transcript.
+    pub(crate) fn mark_question(&mut self, status: &str, ok: bool) {
+        let Some(AgentEntry::UserQuery(question)) = self.agent_transcript.first() else { return };
+        if let Some(entry) = self.repl.entries.last_mut()
+            && entry.input == *question
+        {
+            entry.status = status.into();
+            entry.ok = ok;
+        }
+    }
+
     /// Apply a single agent event to the transcript state.
     pub(crate) fn apply_agent_event(&mut self, event: AgentEvent) {
         match event {
@@ -111,11 +123,7 @@ impl App {
                 self.agent_rx = None;
                 // Install any flow result from the last transcript entry into the flow view.
                 self.install_pending_flows();
-                // Update the REPL entry status.
-                if let Some(entry) = self.repl.entries.last_mut() {
-                    entry.status = if cancelled { "cancelled" } else { "agent done" }.into();
-                    entry.ok = !cancelled;
-                }
+                self.mark_question(if cancelled { "cancelled" } else { "agent done" }, !cancelled);
             }
             AgentEvent::Profile(line) => {
                 // Live profile updates from the orchestrator (per-sub-agent cost/timing).
