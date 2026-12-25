@@ -1,0 +1,22 @@
+.github/workflows/release.yml
+  s_a473f3fa4e8177::t_d168800b416b9b 607-608,610-616
+gui/tests/drawn.rs
+  s_a473f3fa4e8177::t_d168800b416b9b 84,100-112
+  s_a473f3fa4e8177::t_6f02e10cbd890f 113-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ed35e3357903327b6f59f7b4010dfb9ff51b0b48",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
