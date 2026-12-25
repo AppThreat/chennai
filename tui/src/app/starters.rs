@@ -118,10 +118,13 @@ impl App {
 
         // Atom mode with agent enabled: generate questions based on summary rows.
         if questions.is_empty() && !self.non_atom && self.agent_enabled {
-            let lang = if self.summary.language.is_empty() { "the" } else { &self.summary.language };
+            let lang = match self.summary.language.as_str() {
+                "" => String::new(),
+                known => format!("{known} "),
+            };
             questions.push(StarterQuestion {
-                label: format!("Summarize this {lang} project"),
-                command: format!("Provide a high-level summary of this {lang} project — its main modules, classes, and architecture."),
+                label: format!("Summarize this {lang}project"),
+                command: format!("Provide a high-level summary of this {lang}project — its main modules, classes, and architecture."),
             });
             // Mention interesting summary figures.
             for row in &self.summary.rows {
@@ -149,10 +152,11 @@ impl App {
 
         // Fallback: generic questions if none were generated above.
         if questions.is_empty() {
-            let lang = self.project_language.as_deref().unwrap_or("this");
+            // With a space, so that nothing is left of it when the language is not known.
+            let lang = self.project_language.as_ref().map(|l| format!("{l} ")).unwrap_or_default();
             questions.push(StarterQuestion {
-                label: format!("Summarize this {lang} project"),
-                command: format!("Provide a high-level summary of this {lang} project — its main modules and architecture."),
+                label: format!("Summarize this {lang}project"),
+                command: format!("Provide a high-level summary of this {lang}project — its main modules and architecture."),
             });
             if let Some(n) = bom_note {
                 questions.push(StarterQuestion {
