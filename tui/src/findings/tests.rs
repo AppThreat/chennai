@@ -541,7 +541,9 @@ fn an_editor_is_given_the_line_in_its_own_way() {
     use super::editor::command;
     let file = Path::new("/p/a.go");
     let of = |editor: &str, line| {
-        let made = command(editor, file, line, |w| Some(w.into())).unwrap();
+        // Only a single word, or the one path with spaces, names a program.
+        let find = |w: &str| (!w.contains(' ') || w == "/opt/My Editor/vim").then(|| w.into());
+        let made = command(editor, file, line, find).unwrap();
         let args: Vec<String> = made.args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
         (args.join(" "), made.in_terminal)
     };
@@ -556,6 +558,9 @@ fn an_editor_is_given_the_line_in_its_own_way() {
     assert_eq!(of("vim", None), ("/p/a.go".into(), true));
     // No shell reads the value, so what a shell would do is part of a word.
     assert_eq!(of("vim ;rm $(x)", None).0, ";rm $(x) /p/a.go");
+    assert_eq!(of("/opt/My Editor/vim", Some(7)), ("+7 /p/a.go".into(), true));
+    assert_eq!(of("\"/opt/My Editor/vim\" -c 'set nu'", Some(7)), ("-c set nu +7 /p/a.go".into(), true));
+    assert!(command("vim 'x", file, None, |w| (w == "vim").then(|| w.into())).unwrap_err().contains("not closed"));
     assert!(command("", file, None, |w| Some(w.into())).is_err());
     assert!(command("gone", file, None, |_| None).unwrap_err().contains("was not found"));
 }

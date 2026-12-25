@@ -228,6 +228,9 @@ fn entry_lines(
                 lines.push(Line::from(Span::styled(format!("✗ {wrapped}"), Style::default().fg(theme.error))));
             }
         }
+        AgentEntry::StopReason(reason) if reason == "cancelled" => {
+            lines.push(Line::from(Span::styled("  cancelled", Style::default().fg(theme.muted))));
+        }
         AgentEntry::Usage { .. } | AgentEntry::StopReason(_) => {}
         AgentEntry::Done => {
             lines.push(Line::from(Span::styled("  ✓ done", Style::default().fg(theme.num))));
@@ -368,6 +371,8 @@ pub(super) fn agent_footer_line<'a>(app: &App, theme: &Theme) -> Line<'a> {
         if let Some(tool) = &app.agent_last_tool {
             spans.push(Span::styled(format!("· ⚙ {tool} "), Style::default().fg(theme.muted)));
         }
+    } else if matches!(app.agent_transcript.last(), Some(AgentEntry::StopReason(r)) if r == "cancelled") {
+        spans.push(Span::styled("cancelled ", Style::default().fg(theme.muted)));
     } else {
         spans.push(Span::styled("✓ done ", Style::default().fg(theme.num)));
     }

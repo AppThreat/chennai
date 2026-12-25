@@ -303,8 +303,13 @@ fn list_title(findings: &Findings) -> String {
     };
     if findings.filtering || !findings.filter.is_empty() {
         let caret = if findings.filtering { "_" } else { "" };
-        let (shown, all) = (findings.visible.len(), findings.all.len());
-        return format!(" Findings {shown} of {all} · /{}{caret}{by} ", one_line(&findings.filter));
+        // Those that are set aside are counted apart, as without a filter.
+        let shown = findings.visible_open();
+        let listed_aside = match findings.visible.len() - shown {
+            0 => String::new(),
+            n => format!(" · {n} set aside"),
+        };
+        return format!(" Findings {shown} of {open} · /{}{caret}{listed_aside}{by} ", one_line(&findings.filter));
     }
     let paths = findings.all.iter().filter(|f| !set_aside(f)).all(has_path);
     let mut title = format!(" Findings ({open}): {}not reviewed", if paths { "path found, " } else { "" });
@@ -326,7 +331,7 @@ fn render_list(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: 
 
     if findings.entries() == 0 {
         let filter = one_line(&findings.filter);
-        let text = format!("No finding of {} matches \"{filter}\". Esc lists all of them.", findings.all.len());
+        let text = format!("No finding of {} matches \"{filter}\". Esc lists all of them.", findings.open_count());
         let lines: Vec<Line> = crate::views::wrap(&text, width).into_iter().map(Line::raw).collect();
         frame.render_widget(Paragraph::new(lines).style(Style::default().fg(theme.accent)), inner);
         return;

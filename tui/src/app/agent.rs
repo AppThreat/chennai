@@ -102,15 +102,19 @@ impl App {
             }
             AgentEvent::Done => {
                 self.agent_streaming = false;
-                self.agent_transcript.push(AgentEntry::Done);
+                let cancelled = self.agent_cancel.as_ref().is_some_and(|c| c.load(AtomicOrdering::SeqCst));
+                self.agent_transcript.push(match cancelled {
+                    true => AgentEntry::StopReason("cancelled".into()),
+                    false => AgentEntry::Done,
+                });
                 self.agent_active = false;
                 self.agent_rx = None;
                 // Install any flow result from the last transcript entry into the flow view.
                 self.install_pending_flows();
                 // Update the REPL entry status.
                 if let Some(entry) = self.repl.entries.last_mut() {
-                    entry.status = "agent done".into();
-                    entry.ok = true;
+                    entry.status = if cancelled { "cancelled" } else { "agent done" }.into();
+                    entry.ok = !cancelled;
                 }
             }
             AgentEvent::Profile(line) => {

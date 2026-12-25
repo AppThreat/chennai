@@ -9,6 +9,8 @@ use crate::findings::Pane;
 
 /// The most views that are kept.
 const KEPT: usize = 30;
+/// The most rows that the views keep together, a view that alone has more being the exception.
+const KEPT_ROWS: usize = 20_000;
 
 /// A view with its content and where the user was in it.
 struct Place {
@@ -40,6 +42,17 @@ enum Content {
         expanded: HashSet<(String, i64)>,
     },
     Agent { scroll: usize, follow: bool },
+}
+
+impl Content {
+    /// How many rows of results the view holds.
+    fn rows(&self) -> usize {
+        match self {
+            Content::Findings { .. } | Content::Agent { .. } => 0,
+            Content::Table { table, .. } => table.rows.len(),
+            Content::Flows { flows, .. } => flows.flows.iter().map(|f| 1 + f.steps.len()).sum(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -82,8 +95,10 @@ impl App {
             history.places.truncate(history.at + 1);
         }
         history.places.push(Place { screen, result, content });
-        if history.places.len() > KEPT {
-            history.places.remove(0);
+        let mut rows: usize = history.places.iter().map(|p| p.content.rows()).sum();
+        // The oldest views give way, never the one that is shown.
+        while history.places.len() > 1 && (history.places.len() > KEPT || rows > KEPT_ROWS) {
+            rows -= history.places.remove(0).content.rows();
         }
         history.at = history.places.len() - 1;
     }
@@ -281,6 +296,23 @@ mod tests {
             show(&mut app, &i.to_string());
         }
         assert_eq!(app.history.position(), (KEPT, KEPT - 1));
+    }
+
+    #[test]
+    fn the_rows_that_the_history_keeps_are_bounded() {
+        let mut app = app();
+        let show = |app: &mut App, name: &str, rows: usize| {
+            app.record_place();
+            app.settle(table(name, rows));
+            app.record_place();
+        };
+        show(&mut app, "a", KEPT_ROWS / 2);
+        show(&mut app, "b", KEPT_ROWS / 2);
+        assert_eq!(app.history.position(), (2, 1));
+        show(&mut app, "c", 1);
+        assert_eq!(app.history.position(), (2, 1), "a gave way");
+        show(&mut app, "d", KEPT_ROWS + 1);
+        assert_eq!(app.history.position(), (1, 0));
     }
 
     #[test]

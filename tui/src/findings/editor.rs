@@ -54,19 +54,51 @@ fn find(word: &str) -> Option<PathBuf> {
     }
 }
 
-/// The command that opens `file` at `line` with `editor`, a program and its arguments separated by
-/// spaces. An editor whose way of taking a line is not known gets the file alone.
+/// The words of `text`, separated by spaces. Quotes keep what is between them in one word, and
+/// nothing else is read the way a shell would read it.
+fn words(text: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    for c in text.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            (None, c) if c.is_whitespace() => words.extend(word.take()),
+            _ => word.get_or_insert_default().push(c),
+        }
+    }
+    if quote.is_some() {
+        return Err("a quote in VISUAL or EDITOR is not closed".into());
+    }
+    words.extend(word);
+    Ok(words)
+}
+
+/// The command that opens `file` at `line` with `editor`. That is a program, which may be a path
+/// with spaces in it, or a program and its arguments, separated by spaces or kept together by
+/// quotes. An editor whose way of taking a line is not known gets the file alone.
 pub fn command(
     editor: &str,
     file: &Path,
     line: Option<u32>,
     find: impl Fn(&str) -> Option<PathBuf>,
 ) -> Result<EditorCommand, String> {
-    let mut words = editor.split_whitespace();
-    let first = words.next().ok_or("set VISUAL or EDITOR to open files")?;
-    let program = find(first).ok_or_else(|| format!("the editor {} was not found", one_line(first)))?;
-    let mut args: Vec<OsString> = words.map(OsString::from).collect();
-    let name = Path::new(first).file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let whole = editor.trim();
+    let (first, program, rest) = match find(whole).filter(|_| !whole.is_empty()) {
+        Some(program) => (whole.to_string(), program, Vec::new()),
+        None => {
+            let mut words = words(whole)?.into_iter();
+            let first = words.next().ok_or("set VISUAL or EDITOR to open files")?;
+            let program = find(&first).ok_or_else(|| format!("the editor {} was not found", one_line(&first)))?;
+            (first, program, words.collect())
+        }
+    };
+    let mut args: Vec<OsString> = rest.into_iter().map(OsString::from).collect();
+    let name = Path::new(&first).file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let at = |line: u32| {
         let mut place = file.as_os_str().to_os_string();
         place.push(format!(":{line}"));

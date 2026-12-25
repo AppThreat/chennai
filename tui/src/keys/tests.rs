@@ -527,3 +527,21 @@ fn an_editor_that_fails_is_reported() {
     assert!(run("/usr/bin/false").unwrap_err().contains("the editor ended with"));
     assert!(run("/nonexistent").unwrap_err().contains("did not start"));
 }
+
+#[test]
+fn esc_in_the_repl_cancels_the_agent_and_a_cancelled_question_is_not_done() {
+    let mut app = plain();
+    app.enable_agent();
+    app.focus = Panel::Repl;
+    app.repl.record("why?", "asking".into(), true);
+    app.agent_active = true;
+    press(&mut app, KeyCode::Esc);
+    assert_eq!((app.status.as_str(), app.should_quit), ("agent cancelled", false));
+    app.apply_agent_event(crate::agent::provider::AgentEvent::Done);
+    assert_eq!(app.repl.entries.last().unwrap().status, "cancelled");
+    let text = screen(&mut app, 80, 24);
+    assert!(text.contains("cancelled") && !text.contains("done"), "{text}");
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Esc);
+    assert!(!app.should_quit);
+}

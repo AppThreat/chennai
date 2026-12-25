@@ -35,11 +35,12 @@ pub(super) fn render_repl(frame: &mut Frame, app: &mut App, theme: &Theme, area:
         );
     frame.render_widget(border_block, area);
 
+    // The title has the first line.
     let inner = Rect {
         x: area.x + 1,
-        y: area.y,
+        y: area.y + 1,
         width: area.width.saturating_sub(1),
-        height: area.height,
+        height: area.height.saturating_sub(1),
     };
     if inner.height == 0 {
         return;
