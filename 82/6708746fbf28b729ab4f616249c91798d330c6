@@ -1,0 +1,21 @@
+tui/src/driver/question_tests.rs
+  s_a473f3fa4e8177::t_f22745a130c7ee 3,254-285
+tui/src/startup/atom.rs
+  s_a473f3fa4e8177::t_66db04a57ba785 38-57,59,121,138-148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "826708746fbf28b729ab4f616249c91798d330c6",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
