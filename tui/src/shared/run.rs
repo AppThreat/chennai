@@ -1156,6 +1156,7 @@ struct Soft {
 
 /// Stop as for a first Ctrl+C: a run that can stop in order does, and another one ends.
 pub fn stop_now() {
+    crate::events::stop_asked();
     if let Some(soft) = held(&SOFT).as_mut()
         && soft.first.is_none()
     {
