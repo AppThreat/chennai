@@ -72,6 +72,59 @@ struct FileConfig {
     base_url: Option<String>,
     effort: Option<String>,
     compaction_tokens: Option<usize>,
+    conversations: Option<bool>,
+}
+
+/// The `[limits]` table of the config file: how much an interface with several sessions does at
+/// once. Each value has a default that suits one machine of one person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Engines that are open at once.
+    pub engines: usize,
+    /// The most that the engines may hold together, as a part of the memory in percent.
+    pub engine_memory_percent: u64,
+    /// Heavy analyzers and atom builds at once.
+    pub analyzers: usize,
+    /// Calls of the model at once.
+    pub model_calls: usize,
+    /// Workflows that run at once. The others wait in a queue.
+    pub workflows: usize,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct LimitsFile {
+    #[serde(default)]
+    limits: LimitsTable,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct LimitsTable {
+    engines: Option<usize>,
+    engine_memory_percent: Option<u64>,
+    analyzers: Option<usize>,
+    model_calls: Option<usize>,
+    workflows: Option<usize>,
+}
+
+impl Limits {
+    /// From the config file of the user.
+    pub fn load() -> Self {
+        let written = std::fs::read_to_string(Config::config_path()).unwrap_or_default();
+        Self::read(&written, crate::machine::memory())
+    }
+
+    /// From the text of a config file, on a machine with `memory` bytes where that is known.
+    fn read(text: &str, memory: Option<u64>) -> Self {
+        let file = toml::from_str::<LimitsFile>(text).unwrap_or_default().limits;
+        let large = memory.is_some_and(|bytes| bytes >= 32 * (1 << 30));
+        Limits {
+            engines: file.engines.unwrap_or(4).max(1),
+            engine_memory_percent: file.engine_memory_percent.unwrap_or(25).clamp(1, 100),
+            analyzers: file.analyzers.unwrap_or(if large { 2 } else { 1 }).max(1),
+            model_calls: file.model_calls.unwrap_or(crate::shared::slots::MODEL_CALLS_AT_ONCE).max(1),
+            workflows: file.workflows.unwrap_or(2).max(1),
+        }
+    }
 }
 
 /// Resolved agent configuration.
@@ -112,6 +165,9 @@ pub struct Config {
     pub token_budget: u64,
     /// The budget the user chose with `--token-budget` or `CHENNAI_TOKEN_BUDGET`, if any.
     pub requested_token_budget: Option<u64>,
+    /// Whether an interface keeps its conversations below `.chen`; `conversations = false` in the
+    /// config file or `--no-conversations` turns it off.
+    pub conversations: bool,
 }
 
 impl Config {
@@ -199,7 +255,9 @@ impl Config {
         let compaction_tokens = file_cfg.compaction_tokens;
         let (role_models, role_efforts) = Default::default();
 
-        Config { provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, compaction_tokens, role_models, role_efforts, debug: false, orchestrate, max_subagents, turn_budget, token_budget, requested_token_budget }
+        let conversations = file_cfg.conversations.unwrap_or(true);
+
+        Config { conversations, provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, compaction_tokens, role_models, role_efforts, debug: false, orchestrate, max_subagents, turn_budget, token_budget, requested_token_budget }
     }
 
     /// Read the config file at `~/.config/chennai/config.toml`.
@@ -528,5 +586,19 @@ mod tests {
         unsafe {
             match prev { Some(val) => std::env::set_var("CHENNAI_ORCHESTRATE", val), None => std::env::remove_var("CHENNAI_ORCHESTRATE") }
         }
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::Limits;
+
+    #[test]
+    fn the_limits_follow_the_file_and_else_the_machine() {
+        let small = Limits::read("", Some(16 << 30));
+        assert_eq!((small.engines, small.analyzers, small.model_calls, small.workflows), (4, 1, 4, 2));
+        assert_eq!(Limits::read("", Some(64 << 30)).analyzers, 2);
+        let asked = Limits::read("model = \"x\"\n[limits]\nengines = 1\nworkflows = 0\n", None);
+        assert_eq!((asked.engines, asked.workflows, asked.engine_memory_percent), (1, 1, 25));
     }
 }

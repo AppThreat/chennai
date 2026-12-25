@@ -3,6 +3,7 @@
 
 mod blocks;
 
+use crate::state::scrolls::Watched;
 use crate::state::State;
 use crate::state::agent::{Block, SHOWN};
 use chennai::agent::markdown::visible;
@@ -149,7 +150,7 @@ fn transcript(s: &State, k: &Kit) -> El {
         .grow(1.0)
         .min_h(0.0)
         .items_center()
-        .scroll(ScrollSpec::stick_bottom())
+        .scroll(ScrollSpec::stick_bottom()).watched(&s.scrolls, "transcript")
         .on_scroll_tail_gap(80.0, |s: &mut State, away| s.agent.away = away)
         .child(inside)
 }

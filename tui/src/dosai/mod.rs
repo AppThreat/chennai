@@ -49,7 +49,7 @@ pub struct DosaiCtx {
 impl DosaiCtx {
     /// Render a merged summary from both dosai reports.
     pub fn summary(&self) -> String {
-        let methods_val = self.methods.as_ref().map(|m| m.report.clone());
+        let methods_val = self.methods.as_ref().map(|m| Value::clone(&m.report));
         query::extract_summary(&self.dataflows.report, &methods_val)
     }
 
@@ -57,11 +57,11 @@ impl DosaiCtx {
     pub fn query(&self, kind: &str, pattern: Option<&str>, limit: usize) -> String {
         let methods_val = self.methods.as_ref().map(|m| &m.report);
         match kind {
-            "methods" => query::query_methods(&methods_val.cloned(), pattern, limit),
-            "method_calls" => query::query_method_calls(&methods_val.cloned(), pattern, limit),
+            "methods" => query::query_methods(&methods_val.map(|m| Value::clone(m)), pattern, limit),
+            "method_calls" => query::query_method_calls(&methods_val.map(|m| Value::clone(m)), pattern, limit),
             "dependencies" => self.query_dependencies(pattern).unwrap_or_else(|e| e),
             "api_endpoints" | "endpoints" => {
-                query::query_endpoints(&self.dataflows.report, &methods_val.cloned(), pattern)
+                query::query_endpoints(&self.dataflows.report, &methods_val.map(|m| Value::clone(m)), pattern)
             }
             "entry_points" => self.query_entry_points(pattern),
             "package_reachability" => self.query_package_reachability(pattern, limit),
@@ -75,7 +75,7 @@ impl DosaiCtx {
             "detail" => {
                 let name = pattern.unwrap_or("");
                 let methods_val = self.methods.as_ref().map(|m| &m.report);
-                query::detail_method(&methods_val.cloned(), name)
+                query::detail_method(&methods_val.map(|m| Value::clone(m)), name)
             }
             _ => format!("Unknown query kind '{kind}'. Valid kinds: methods, method_calls, dependencies, api_endpoints, entry_points, package_reachability, dataflow_nodes, dataflow_edges, security_signals, dataflow, flows, trace, callgraph, detail"),
         }
@@ -85,7 +85,7 @@ impl DosaiCtx {
     #[allow(dead_code)]
     pub fn callgraph(&self, pattern: Option<&str>, limit: usize) -> String {
         let methods_val = self.methods.as_ref().map(|m| &m.report);
-        let mc = query::query_method_calls(&methods_val.cloned(), pattern, limit);
+        let mc = query::query_method_calls(&methods_val.map(|m| Value::clone(m)), pattern, limit);
         let cg = self.query_callgraph_edges(pattern, limit);
         format!("{mc}\n\n{cg}")
     }
@@ -374,7 +374,7 @@ impl Backend for DosaiCtx {
 
     fn view(&self, view: crate::views::View) -> crate::views::Shown {
         let (methods, crypto) = (self.methods.as_ref(), self.crypto.as_ref());
-        crate::views::dosai(&self.dataflows.report, methods.map(|r| &r.report), crypto.map(|r| &r.report), view)
+        crate::views::dosai(&self.dataflows.report, methods.map(|r| &*r.report), crypto.map(|r| &*r.report), view)
     }
     fn clone_box(&self) -> Box<dyn Backend> { Box::new(self.clone()) }
 }
@@ -546,7 +546,7 @@ mod tests {
                     { "Purl": "pkg:nuget/Newtonsoft.Json@13.0.0", "Reachable": true, "Confidence": "High" }
                 ],
                 "EntryPoints": []
-            }),
+            }).into(),
             report_path: "/tmp/dosai-dataflows.json".to_string(),
         };
         let methods = Some(LoadedReport {
@@ -557,7 +557,7 @@ mod tests {
                 "MethodCalls": [],
                 "ApiEndpoints": [],
                 "CallGraph": { "Edges": [], "Nodes": [] }
-            }),
+            }).into(),
             report_path: "/tmp/dosai-methods.json".to_string(),
         });
         DosaiCtx { dataflows, methods, crypto: None, source_root: "/tmp/test".to_string() }

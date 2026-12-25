@@ -1,1357 +1,186 @@
 # chennai
 
-chennai (chen N ai) is a hybrid AI agent and terminal user interface for exploring source code, dependencies, and binaries across many languages backed by real static-analysis. It integrates AppThreat [atom](https://github.com/AppThreat/atom) (Java, Scala, JavaScript, Python, PHP, Ruby, C/C++) with dedicated non-atom backends for Rust ([rusi](https://github.com/cdxgen/cdxgen-plugins-bin/tree/main/thirdparty/rusi)), Go ([golem](https://github.com/cdxgen/cdxgen-plugins-bin)), Kotlin ([kosi](https://github.com/cdxgen/cdxgen-plugins-bin/tree/main/thirdparty/kosi)), .NET ([dosai](https://github.com/owasp-dep-scan/dosai)), and compiled binaries / Android APK / iOS IPA ([blint](https://github.com/owasp-dep-scan/blint)), all behind one keyboard-driven interface for static analysis, data-flow tracing, and AI-assisted code and security review. It is built on top of the [chen](https://github.com/AppThreat/chen) library (Code Hierarchy Exploratory Network).
+chennai finds weaknesses in source code and binaries on your own machine and shows the path that proves each one.
 
-Unlike a traditional SAST engine or a generic LLM chatbot, chennai gives you direct access to the underlying analysis data so you can ask arbitrary questions about a program's structure and data flows without leaving the terminal. It runs entirely on your machine with no server backend and no data leaving your environment.
+![The terminal interface of chennai: a list of findings, and the path and code of an SQL injection](docs/images/terminal-findings.svg)
 
-chennai includes a built-in AI agent that uses an atom, language-specific static slices, or binary metadata as grounding context. The agent can run queries, traverse data-flow paths, run graph algorithms, read source files, and search code, all orchestrated from a single chat interface inside the TUI. The agent supports both Anthropic and OpenAI compatible providers and can work either with or without an LLM.
+The analysis is real. Analyzers ([atom](https://github.com/AppThreat/atom),
+[rusi, golem, kosi](https://github.com/cdxgen/cdxgen-plugins-bin), [dosai](https://github.com/owasp-dep-scan/dosai)
+and [blint](https://github.com/owasp-dep-scan/blint)) read your code, and a fixed set of rules follows input to
+dangerous calls. A finding carries that path as its proof, step by step, so that you can check it. Scanning needs no
+model, no key and no network, and the same code gives the same report. An agent is there if you want one: with the
+key of an Anthropic or OpenAI compatible model it can answer questions, audit the code and write patches, using the
+same tools you can run yourself.
 
-## Supported languages & artifacts
+## Quick start
 
-| Backend   | Targets                                                      | Data surfaced                                                                                                      |
-| --------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| **atom**  | Java, Scala, JavaScript/TypeScript, Python, PHP, Ruby, C/C++ | methods, calls, namespaces, tags, literals, data flows, graph algorithms                                           |
-| **rusi**  | Rust source                                                  | Declarations, imports, usages, call graph, data-flow slices, crypto, HTTP endpoints                                |
-| **golem** | Go source                                                    | Packages, declarations, usages, call graph, taint summaries, crypto, HTTP endpoints                                |
-| **kosi**  | Kotlin source, with the Java sources beside it               | Declarations, usages, call graph, data-flow slices, crypto, HTTP endpoints, services                               |
-| **dosai** | .NET (C#/VB/F#, assemblies)                                  | Methods, call graph, data-flow nodes/slices, weakness candidates, dangerous-API reachability, API endpoints        |
-| **blint** | ELF/PE/Mach-O/WASM binaries, Android APK/AAB, iOS IPA        | Binary metadata, hardening findings, capability reviews, symbols, strings, SBOM components, Android/iOS behaviours |
-
-The right backend is selected automatically from the target: atom languages spawn the Scala engine; Rust, Go, Kotlin, and .NET resolve to their standalone analyzers; and a binary/APK/IPA file (detected by extension or magic bytes) routes to blint. Each backend exposes its own grounded tool set and system prompt to the agent. A Maven or Gradle project counts as Kotlin when it has more `.kt` than `.java` files outside its tests. A directory that already holds a `.atom` file is opened as an atom, whatever its language.
-
-## Screencasts
-
-### Analysing cdxgen, a JavaScript project
-
-[![asciicast](https://asciinema.org/a/1D6OQ5rn5yRSN393.svg)](https://asciinema.org/a/1D6OQ5rn5yRSN393)
-
-### Analysing Android apks
-
-[![asciicast](https://asciinema.org/a/AjDLPEPUlnI3aCgN.svg)](https://asciinema.org/a/AjDLPEPUlnI3aCgN)
-
-## Use cases
-
-- Interactive exploration of atom files generated by the atom tool for languages such as JavaScript, Python, Java, Scala, PHP, Ruby, and C/C++. Open an atom, browse methods, calls, namespaces, tags, and literals without writing queries by hand.
-- Interactive exploration of Rust, Go, Kotlin, and .NET codebases using rusi, golem, kosi, and dosai analysis reports. Browse declarations, imports, usages, call graphs, data flows, API endpoints, and cryptographic evidence with dedicated per-language tools.
-- Binary, Android APK, and iOS IPA review with blint: inspect hardening findings, capability reviews, imported/exported symbols, SBOM components, and Android/iOS behavioural signals — treated as static evidence of presence, not proof of execution.
-- Data-flow analysis with source to sink tracing. The TUI displays flows with grouped paths, sub-flow toggling, and mitigation indicators.
-- Graph algorithm execution including PageRank, strongly connected components, topological sort, dominator trees, and interprocedural path finding.
-- AI-assisted vulnerability analysis with slash commands for security review, code review, explain, and trace. The agent routes tool calls through the underlying analysis engine and returns structured findings.
-- REPL-driven querying with tab completions, command history, and the full chen DSL available through the eval command (atom mode).
-
-## Requirements
-
-- For atom-based analysis: an atom file (from atom 4.0.10 or later) to open. The atom file is a Code Property Graph produced by running atom against a codebase.
-- For Rust and Go analysis: the `rusi` / `golem` binaries, bundled with cdxgen-plugins-bin or built from source. Override resolution with `RUSI_CMD` / `GOLEM_CMD`.
-- For Kotlin analysis: the `kosi` binary from cdxgen-plugins-bin 4.6.0 or later, and a JDK, without which kosi cannot resolve the Java types. `KOSI_CMD` overrides resolution, and may also name `kosi-portable.jar`, which runs on the Java in `JAVA_HOME` or on `PATH`.
-- For .NET analysis: the `dosai` binary (use the **full** release). Override with `DOSAI_CMD`. The data-flow report is the primary source; the optional methods report is best-effort and will be skipped if dosai cannot load a project's assemblies.
-- For binary / APK / IPA analysis: `blint` on PATH (`uv tool install blint` or `pip install blint[extended]`), the `extended` extra adds the disassembler (its wheels carry LLVM), and full APK depth needs the Android SDK. Override with `BLINT_CMD`.
-- Java 23 or newer if running the engine via the JAR fallback distribution (atom mode only). The native engine needs one too for free-form REPL queries, completions and data-flow expressions; everything else runs without Java.
-- At least 4GB of available memory for the TUI and engine together. Larger codebases may need more. The non-atom backends (rusi, golem, kosi, dosai, blint) do not require the Scala engine.
-
-## Installation
-
-### Homebrew (macOS arm64, Linux amd64/arm64)
-
+```bash
+npm install -g @appthreat/chennai
+chennai setup        # installs atom and cdxgen
+cd your-project
+chennai scan         # prints the findings
+chennai              # opens them in the terminal interface
 ```
+
+`chennai doctor .` says what a project needs that is missing. The [first lesson](docs/first-finding.md) does all of
+this on a small sample project.
+
+## The terminal interface
+
+![Three projects open, with the runs beside them on the workflows page](docs/images/terminal-workflows.svg)
+
+The first screen is the list of findings, with the path of the chosen one and its code side by side. `/` searches
+them and `w` groups them by file, call, CWE or severity. Ctrl+P finds any view, command, tool or finding by what it
+does. Several projects can be open at once, and scans, audits, patches and SBOMs run beside them as workflows. Dark,
+light, 16-color and no-color themes are built in.
+
+![The palette of Ctrl+P](docs/images/terminal-palette.svg)
+
+| Key | What it does |
+| --- | --- |
+| `?` | Show the keys of where you are |
+| Ctrl+P | Search everything |
+| Enter, Esc | Go into a finding, and back |
+| `n`, `p` | Next or previous step of the path |
+| `e` | Tell the finding in words, with the usual fix |
+| `a`, `x`, `z` | Accept, dismiss or postpone it |
+| `/` | Search the findings |
+| `o` | Open the place in your editor |
+| `v` | Next view: data flows, calls, endpoints, packages and more |
+| Ctrl+T | Keys for several projects and workflows |
+
+All keys, views and themes are in [the terminal interface](docs/terminal.md).
+
+## The desktop interface (upcoming)
+
+A window over the same analysis and decisions, for local use and for people who like to try things early. It is not
+signed and not part of the npm package. Build it from a clone of this repository with
+`cargo build --release --manifest-path gui/Cargo.toml`, put `gui/target/release/chennai-gui` on PATH or beside
+`chennai`, and run `chennai gui your-project`.
+
+![A finding in the desktop interface, with its path and the whole file](docs/images/desktop-findings.png)
+
+More about it is in [the desktop interface](docs/desktop.md).
+
+## What you can do
+
+| You want to | Read |
+| --- | --- |
+| scan a project and decide about a finding | [First finding](docs/first-finding.md) |
+| work on several projects and run things beside them | [Projects and workflows](docs/lessons/projects-and-workflows.md) |
+| scan a pull request | [Review a change](docs/lessons/review-a-change.md) |
+| write your own rule | [A rule and its test](docs/lessons/own-rule.md) |
+| ask where input goes | [Follow input through the code](docs/lessons/follow-input.md) |
+| find out what a dependency does | [Dependencies](docs/lessons/dependencies.md) |
+| let a model look for more, and patch | [Audit and patch](docs/lessons/audit.md) |
+| use a window | [The desktop interface](docs/lessons/desktop.md) |
+| connect another coding agent | [MCP and the plugin](docs/agent.md#chennai-mcp) |
+| run analyzers in a sandbox | [The sandbox](docs/sandbox.md) |
+
+## More
+
+<details>
+<summary>Supported languages and artifacts, and how the analyzer is chosen</summary>
+
+| Backend | Targets | What it shows |
+| --- | --- | --- |
+| atom | Java, Scala, JavaScript/TypeScript, Python, PHP, Ruby, C/C++ | methods, calls, namespaces, tags, literals, data flows, graph algorithms |
+| rusi | Rust source | declarations, imports, usages, call graph, data-flow slices, crypto, HTTP endpoints |
+| golem | Go source | packages, declarations, usages, call graph, taint summaries, crypto, HTTP endpoints |
+| kosi | Kotlin source, with the Java sources beside it | declarations, usages, call graph, data-flow slices, crypto, HTTP endpoints, services |
+| dosai | .NET (C#/VB/F#, assemblies) | methods, call graph, data-flow nodes and slices, weakness candidates, dangerous-API reachability, API endpoints |
+| blint | ELF/PE/Mach-O/WASM binaries, Android APK/AAB, iOS IPA | binary metadata, hardening findings, capability reviews, symbols, strings, SBOM components, Android and iOS behaviours |
+
+The analyzer is chosen from the target: atom languages start the Scala engine, Rust, Go, Kotlin and .NET their own
+analyzers, and a binary, APK or IPA file (by extension or first bytes) goes to blint. A Maven or Gradle project
+counts as Kotlin when it has more `.kt` than `.java` files outside its tests. A folder that already holds a `.atom`
+file is opened as an atom, whatever its language.
+
+</details>
+
+<a id="installation"></a>
+
+<details>
+<summary>Installation: Homebrew, direct download, and the analyzers for Go, Rust, Kotlin, .NET and binaries</summary>
+
+Homebrew, on macOS arm64 and Linux amd64 or arm64:
+
+```bash
 brew tap appthreat/tap
 brew trust --tap appthreat/tap   # only needed if HOMEBREW_REQUIRE_TAP_TRUST is set
 brew install chennai
 ```
 
-### npm (all platforms)
+A direct download is on the [releases page](https://github.com/AppThreat/chennai/releases): extract it and put
+`chennai` and `chennai-engine` on PATH. The analyzers beyond atom come with a script of this repository,
+`bash scripts/setup.sh` (`--no-blint` leaves out blint). Details are in [installing](docs/install.md).
 
-```
-npm install -g @appthreat/chennai
-```
+</details>
 
-### Direct download (any platform)
-
-Download the archive for your platform from the [releases page](https://github.com/AppThreat/chennai/releases), extract it, and add the `chennai` and `chennai-engine` binaries to your PATH:
-
-```bash
-# Example for macOS arm64
-curl -sL https://github.com/AppThreat/chennai/releases/latest/download/chennai-darwin-arm64.tar.gz | tar xz
-sudo chmod +x chennai chennai-engine
-sudo cp chennai chennai-engine /usr/local/bin/
-```
-
-After installation the `chennai` command is available globally.
-
-```
-chennai [path-to-project-or-atom-file] [options]
-```
-
-The path is optional; when omitted, chennai analyses the current working directory (resolved to an absolute path).
-
-### Desktop interface
-
-`chennai gui [path]` opens the same analysis in a window. The program for it, `chennai-gui`, is not part of the npm package. Each release has it as `chennai-gui-<platform>`: unpack that archive into the folder that holds `chennai` and `chennai-engine`. [The desktop interface](docs/desktop.md) describes what it shows. A folder that is itself named `gui` is opened with `chennai ./gui`.
-
-### Container image
-
-A multi-arch (amd64/arm64) image is published to GitHub Container Registry. It bundles everything chennai needs across all modes -- the atom toolchains (Java, Scala, Node, PHP, Ruby), the Android SDK, the chennai engine and TUI, the standalone non-atom backends (`rusi`, `golem`, `kosi`, `dosai`), and `blint` (with LLVM) for binary / APK / IPA analysis. This is the simplest way to get every language and binary backend without installing toolchains locally.
+<details>
+<summary>Container image with every analyzer</summary>
 
 ```bash
 docker pull ghcr.io/appthreat/chennai:latest
-
-# Analyse the current directory (atom, Rust, Go, Kotlin, .NET, or a binary/APK/IPA).
-docker run --rm -it \
-  -e ANTHROPIC_API_KEY \
-  -v "$(pwd)":/app:rw -w /app \
-  ghcr.io/appthreat/chennai:latest /app
+docker run --rm -it -e ANTHROPIC_API_KEY -v "$(pwd)":/app:rw -w /app ghcr.io/appthreat/chennai:latest /app
 ```
 
-Notes:
+The image has the toolchains for atom, the Android SDK, chennai, every analyzer and blint. The key is only needed
+for the agent. [More about the image](docs/install.md#container-image).
 
-- Pass your LLM credentials through with `-e ANTHROPIC_API_KEY` (or `-e OPENAI_API_KEY` / `-e OPENAI_BASE_URL` for OpenAI-compatible providers).
-- Mount the project read-write (`-v "$(pwd)":/app:rw`) so generated reports (`rusi-report.json`, `golem-report.json`, `kosi-report.json`, dosai/blint outputs, the SBOM) are written back to the host.
-- For Android APK / iOS IPA analysis, mount the artifact and point chennai at the file: `-v "$(pwd)/app.apk":/app/app.apk ... /app/app.apk`.
-- The image tags follow the convention `:latest`, `:vX.Y.Z` (release tags), and per-arch `:<tag>-amd64` / `:<tag>-arm64` variants.
+</details>
 
-### Standalone backend binaries
+<details>
+<summary>Requirements: memory, Java and the programs each language needs</summary>
 
-If you are not using the container image, install the non-atom backend binaries with the bundled script. It detects your OS/arch, downloads `rusi`, `golem` and `kosi` (from cdxgen-plugins-bin) and `dosai` (full build), and installs `blint` via uv/pip:
+At least 4 GB of free memory for the interface and the engine together. Java 23 or newer only for free-form queries
+and data-flow expressions in the native engine, and for the JAR fallback. Rust and Go need `rusi` and `golem`;
+Kotlin needs `kosi` and a JDK; .NET needs `dosai`; binaries need `blint`. The full list is in
+[requirements](docs/install.md#requirements).
 
-```bash
-# Installs into $HOME/.local/bin (or /usr/local/bin with --system)
-bash scripts/setup.sh
+</details>
 
-# Skip blint, or force re-download:
-bash scripts/setup.sh --no-blint
-bash scripts/setup.sh --force
-```
+<details>
+<summary>Needed only sometimes: audits, patches, exports, MCP, sandbox, clean-up, configuration</summary>
 
-Because the binaries land on `PATH`, chennai resolves them automatically (the `RUSI_CMD` / `GOLEM_CMD` / `KOSI_CMD` / `DOSAI_CMD` / `BLINT_CMD` env vars override the lookup). `blint` disassembly comes with its `extended` extra and APK/IPA depth needs the Android SDK -- the container image bundles both.
+- [`chennai audit`](docs/audit.md) and [`chennai patch`](docs/audit.md#patches) use a model.
+- [Reports and exports](docs/reports.md): HTML, SARIF, CycloneDX VDR, JSON and `chennai diff`.
+- [`chennai mcp`](docs/agent.md#chennai-mcp) serves the analysis to another agent.
+- [`--sandbox`](docs/sandbox.md) runs the analyzers without a network and with only the files they need.
+- [`chennai session`](docs/project-files.md#cleaning-up-chennai-session) shows and removes what chennai wrote.
+- [Configuration](docs/configuration.md): options, environment variables and the config file.
 
-## A first finding
+</details>
 
-[From the installation to a first finding](docs/first-finding.md) shows the whole route without a model or a key:
-scan a project, understand a finding, decide about it, and do the same in pull requests with the GitHub Action.
+<details>
+<summary>Screencasts: a JavaScript project, and Android apps</summary>
 
-## Subcommands
+Analysing cdxgen, a JavaScript project:
 
-### `setup`
+[![asciicast](https://asciinema.org/a/1D6OQ5rn5yRSN393.svg)](https://asciinema.org/a/1D6OQ5rn5yRSN393)
 
-Install or update the required analysis tools (cdxgen, atom, atom-parsetools) via npm:
+Analysing Android apks:
 
-```
-chennai setup
-```
+[![asciicast](https://asciinema.org/a/AjDLPEPUlnI3aCgN.svg)](https://asciinema.org/a/AjDLPEPUlnI3aCgN)
 
-This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.13 @appthreat/atom-parsetools`.
+</details>
 
-### `doctor`
+## Documentation
 
-Says which languages a project has, whether a scan can look at them here, and what to install when it cannot:
-an analyzer, a program that it starts such as `go`, `cargo`, `node` or `php`, or a build file.
+The [documentation index](docs/README.md) lists every lesson, guide and reference page.
 
-```bash
-chennai doctor ./app
-```
+## Trust and privacy
 
-Nothing of the project runs. The exit status is 1 when a language cannot be analyzed, and `--json` prints the
-result for a script. Under "Sandbox" it also names the [sandbox](#sandbox---sandbox) mode, the safer-exec it
-found, what this machine can enforce and which programs would run without a sandbox.
+Analysis runs on your machine, and chennai has no server. Text of your code leaves the machine only when you use a
+model or connect another agent over MCP. Decisions, remembered facts and rule files that came with a project are not
+used unless you say so, so a project cannot dismiss its own findings with them. A threat model in the project is read
+and can leave findings out, so read it before you trust a result. The analyzers read code that you may not trust;
+[`--sandbox auto`](docs/sandbox.md) narrows what they can do. Report a weakness in chennai as
+[SECURITY.md](SECURITY.md) describes.
 
-### `analyze`
+## Development
 
-Makes the analysis of a project without a model: the atom or the report of its analyzer, the SBOM, what the BOM rules say about it and, with an atom, where the project uses its packages. An analysis that exists is kept. The atom is written as `app.atom` in the project directory, with `app.parse.json` beside it, so both show in `git status`; `chennai session clear` removes them.
-
-```bash
-chennai analyze ./app
-```
-
-### `scan`
-
-Finds weaknesses with a fixed set of rules. It needs no model, no key and no network, and the same code gives
-the same report.
-
-```bash
-chennai scan ./app
-```
-
-The project is analyzed first, and that analysis is used again until a file changes. An analysis that came with
-the project is not used; name an `.atom` file to scan one that you trust. Each rule then looks at the
-paths from input to one kind of dangerous call, such as a shell command, an SQL statement or the path of a
-file. `chennai scan --list-rules` prints the rules with their CWE and the analyzers that support them.
-
-Nothing is downloaded while a project is analyzed, with or without the sandbox. Go modules and crates that are
-not on the machine are named in the report under what was not assessed. Run `go mod download` or `cargo fetch`
-where the network is allowed, and the next scan includes them. atom does not start Maven, Gradle or sbt, because
-these also run code that the project names.
-
-A finding says that a path exists, not that the project can be attacked: it carries the path as its proof and
-the state `not reviewed`. Paths that end at the same call are one finding with its other sources listed. The
-rules leave a path out when they cannot tell, for example when the value is checked on the way, is bound to a
-statement, or comes from the person who runs the program. The report names those calls and the reason under what
-was not assessed, so that you can look at them. Calls in tests and in a folder named `examples` outside the
-source folders are treated the same way.
-
-For Python, JavaScript, TypeScript, Java, PHP and Go, a path is also left out when chennai can follow every
-value of the call back, through other functions of the project and through all callers, to something harmless:
-a fixed text, a number, an entry of a fixed table, the address of a route, or a condition that lets only such
-values pass. The report names the check with its file and line. A check that only writes to a log, one of
-another value and a list of what is forbidden do not count, and a path stays a finding when anything on the
-way is not understood.
-
-A second set of rules needs no path: a password hashed with a fast algorithm, an outdated cipher, a certificate
-check that is switched off, an old version of TLS, a key that is too short, a token that is not verified, a secret
-in the code or from a predictable generator, and a debug server. The records of the analyzers are used too: the
-cryptography findings of dosai, golem, rusi and kosi, the memory errors that atom finds in C, unsafe code in Rust,
-Go and Kotlin, and what blint says about a binary. With an atom, such a finding also names the nearest entry point
-that calls the code. A digest of a file or a random delay
-protects nothing, so such places are named under what was not assessed. A missing permission check needs
-[`chennai audit`](#deterministic-audits-chennai-audit) or a person. A certificate check that is switched off only
-under a condition, such as a setting of the user, has low confidence and names the condition.
-
-Templates of pages are read as well: Jinja, Django, Twig, EJS, Handlebars, Pug, Thymeleaf, JSP, ERB, Blade,
-Razor and the templates of Go. Where one writes a value without escaping it, and the code that renders the
-page takes that value from a request or from stored data, the scan reports cross-site scripting. No analyzer
-has shown such a path, so the finding is never called proven, and one about stored data has low confidence.
-Values that could not be connected with the code are listed under what was not assessed. For Haml, FreeMarker
-and Velocity the report only names the lines that may write a value unescaped, and Vue components are not read
-this way.
-
-For Android, the scan reads the manifests and the files that they name: parts of the app that others can
-start, backups, traffic without encryption and folders that a file provider shares. In Kotlin and Java it
-reports values of an intent that choose the address of a WebView or start another part of the app. For .NET,
-chennai tells dosai about sources and dangerous calls that dosai does not list, also when the packages of the
-project are not restored.
-
-For Rust only the syntax of unsafe code is read, because more needs a build. `--allow-build` lets rusi use the
-compiler, which finds more. That needs a nightly toolchain and runs the build scripts and macros of the project
-and of its dependencies, so use it only for code that you would build yourself. Cargo is told to stay offline
-then too, but only the sandbox keeps those scripts from the network.
-
-#### Rules of your own
-
-A TOML file adds rules, names sources and validators that only your project has, and switches built-in rules off:
-
-```toml
-disable = ["debug-server"]
-
-# A path from input to a call.
-[[rule]]
-id = "audit-log-forging"
-cwe = "CWE-117"
-severity = "medium"
-reaches = "the audit log"
-sink = [{ calls = ["write_audit"], arguments = [1] }]
-checks = ["one_line"]
-remediation = "Take line breaks out of the value."
-
-# A call that is a weakness wherever it stands. The patterns are regular expressions on its code.
-[[call]]
-id = "old-client"
-cwe = "CWE-477"
-severity = "low"
-title = "The old client is used"
-calls = ["LegacyClient"]
-code = ['LegacyClient\(']
-
-# A call that returns input.
-[[source]]
-calls = ["read_queue"]
-
-# A call that makes a value safe, for these rules or for all of them.
-[[validator]]
-calls = ["clean_path"]
-rules = ["path-traversal"]
-```
-
-`chennai scan . --rules team.toml` uses the file, and so does `chennai audit`. Rules in
-`~/.config/chennai/rules.toml` are always used. A project can hide its weaknesses behind such a file, so
-`.chennai/rules.toml` in the project is used only when `--rules` names it, and the report says which files were
-in use. A sink with `calls` alone and the `[[call]]` and `[[source]]` entries work for the languages of atom, and
-the report says when they were not used; for another analyzer, a sink names it and one of its categories, such as
-`{ analyzer = "golem", tag = "command" }`.
-
-Mark the lines that have to be found in a directory of samples with a comment `scan: audit-log-forging`, and
-check that the rules find those lines and no others:
-
-```bash
-chennai test-rules ./samples --rules team.toml
-```
-
-In a build, look only at what changed and fail on serious findings:
-
-```bash
-chennai scan . --since origin/main --fail-on high --export sarif
-```
-
-The threat model of the project can leave findings out. When you scan a change of somebody else, name the one that
-counts with `--threat-model FILE`; an empty file stands for none.
-
-A scan covers every language and every package of a repository that chennai has an analyzer for, and writes one
-report. The report names source files that no analysis has, and says that it is incomplete when code is missing.
-When atom stops with an error or leaves files out, chennai runs the Java version of atom that npm installs with it,
-which needs Java 23 or later. The report gives the reason for what is still missing, and says how many files atom
-could read only in part.
-
-The exit status is 0 when the scan ran, 1 when `--fail-on` applies and 2 when nothing could be assessed. The
-report files are the same as those of an audit, so [exports](#reports-and-exports) work the same way, and
-`--json` prints the `chennai.audit.v2` document.
-
-### `explain`
-
-Tells a finding of the last scan or audit in words, from templates and without a model: where input enters, each
-place it passes, why the last call is dangerous, the usual fix for that weakness in the language of the file, and
-what is left for you to check.
-
-```bash
-chennai explain F-38e2
-```
-
-### `surface`
-
-Lists the functions that input enters, the dangerous calls that each of them reaches, and the functions that most
-of the paths go through, where one check covers many paths. It shows all paths to calls that a rule is about, also
-those that `scan` does not report, so it is an overview and not a list of weaknesses.
-
-```bash
-chennai surface ./app
-```
-
-`--json` prints all of it. When a project has no input that the analyzer knows, as a library, the parameters of its
-functions count as input.
-
-### `triage`
-
-Decide about the findings of the last scan or audit. Without a command it lists them with their ids.
-
-```bash
-chennai triage
-chennai triage dismiss F-38e2 --reason "the name comes from our own table"
-chennai triage postpone F-5579 --until 2027-03-31
-chennai triage accept F-6fb3
-```
-
-Reports leave out findings that are dismissed or postponed and say how many there are. `--fail-on` does not
-count them, and the refuter of an audit does not spend tokens on them. An accepted finding stays, with the
-decision beside it. `clear` takes a decision back.
-
-A decision is about the code that you looked at. It ends, and the finding is back, when a statement on the path
-changes or input arrives from another place. A change elsewhere, such as in a check that is not on the path,
-does not end it. Decisions are kept in `.chen/triage.json` with a seal made from a key in your home directory,
-so a project cannot dismiss its own findings, and the file does not work for another user.
-
-To start with a project that has many findings, record them as known and look only at new ones:
-
-```bash
-chennai triage baseline
-```
-
-`chennai triage baseline --output baseline.json` writes them to a file for other machines, which `scan` and
-`audit` read with `--baseline baseline.json`. Whoever can edit that file can hide findings, so in CI take it from
-the target branch and not from the pull request.
-
-The SARIF export contains the findings that are set aside, each with its reason under `suppressions`. GitHub's
-documentation of code scanning does not list that property, so the [GitHub Action](docs/first-finding.md#in-a-pull-request) removes
-them before it uploads the file.
-
-### `mcp`
-
-Serves the analysis to another agent over the Model Context Protocol on stdio. That agent's own model does the thinking, so chennai needs no API key, and `report_finding` runs the same check as in an audit.
-
-```bash
-chennai mcp --allow-dir ~/work
-```
-
-The server opens projects below the working directory, or below each `--allow-dir`, and only reads. `--allow-analysis` lets the client start analyzers, which write into the project. `--allow-eval` lets it evaluate free expressions. Those can run any code on the machine, so leave it off for projects you do not trust.
-
-The [plugin](agent-plugin/README.md) for Claude Code and other coding agents brings this server together with skills for audits, proofs, reviews, cryptography, hosts and binaries:
-
-```bash
-claude plugin marketplace add AppThreat/chennai
-claude plugin install chennai@chennai-plugins
-```
-
-### `dump-system-prompt`
-
-Build and print the full system prompt that would be sent to the LLM agent as a markdown document. This command detects the project language and generates the appropriate prompt (for an atom, or for the analyzer of that language). Optionally write it to a file with `-o`:
-
-```
-# Print to stdout (requires a project path for real analysis data)
-chennai dump-system-prompt /path/to/project
-
-# Write to a file
-chennai dump-system-prompt /path/to/project -o prompt.md
-
-# Template only (no project loaded -- shows placeholder values)
-chennai dump-system-prompt
-```
-
-### Tool discovery
-
-chennai auto-detects these tools in the following order:
-
-| Tool   | Env var      | Search path                                       |
-| ------ | ------------ | ------------------------------------------------- |
-| cdxgen | `CDXGEN_CMD` | PATH, node_modules/.bin/cdxgen, npm global        |
-| atom   | `ATOM_CMD`   | ATOM_CMD, PATH                                    |
-| rusi   | `RUSI_CMD`   | RUSI_CMD, PATH (bundled with cdxgen-plugins-bin)  |
-| golem  | `GOLEM_CMD`  | GOLEM_CMD, PATH (bundled with cdxgen-plugins-bin) |
-| kosi   | `KOSI_CMD`   | KOSI_CMD, PATH (bundled with cdxgen-plugins-bin)  |
-| dosai  | `DOSAI_CMD`  | DOSAI_CMD, PATH (bundled with cdxgen-plugins-bin) |
-| blint  | `BLINT_CMD`  | BLINT_CMD, PATH (uv venv path is preferred)       |
-| npm    |              | PATH                                              |
-
-### Analysis auto-generation
-
-When you point chennai at a project directory that has no pre-existing analysis, it detects the language and offers to generate the appropriate analysis:
-
-**Atom-based languages** (JavaScript, Python, Java, Scala, PHP, Ruby, C/C++):
-
-```
-$ chennai /path/to/project
-No .atom file found in /path/to/project
-Generate one for analysis?  This will:
-  1. Run cdxgen to produce a CycloneDX SBOM
-  2. Run atom --with-data-deps to build the atom file
-
-Source: /path/to/project [Y/n]
-```
-
-If the tools are not installed but `npm` is available, chennai offers to install them automatically before proceeding.
-
-**Rust, Go, Kotlin and .NET projects**: chennai runs `rusi`, `golem`, `kosi` or `dosai` without asking, in the background when the interface is open and before the first question with `--ask` and `chennai audit`. It writes the report, such as `rusi-report.json`, into the reports directory and loads it from there, or from the project directory, the next time.
-
-### Software Bill of Materials
-
-chennai integrates with [cdxgen](https://github.com/AppThreat/cdxgen) to automatically generate and load CycloneDX SBOMs for deeper dependency-aware analysis. When you invoke chennai with a source or reports directory, it first looks for any existing `.cdx.json` files. If none are found, it invokes cdxgen to create a BOM with the naming convention `sbom-<language>-<lifecycle>.cdx.json`.
-
-#### Installing cdxgen
-
-```
-npm install -g @cdxgen/cdxgen
-```
-
-cdxgen will be auto-detected in PATH. You can also set the `CDXGEN_CMD` environment variable to point to a custom location. Once installed, chennai will automatically generate BOMs on startup when a source directory is available.
-
-### BOM commands
-
-| Command       | Description                                                    |
-| ------------- | -------------------------------------------------------------- |
-| `bom`         | Display all BOM components as a searchable, sortable table     |
-| `bom <query>` | Filter BOM components by name, type, version, PURL, or license |
-
-The BOM data is also injected into AI agent prompts for security and code reviews, improving the LLM's understanding of third-party dependencies, their licenses, and known vulnerabilities.
-
-### Project facts memory
-
-chennai maintains a **per-project persistent memory** of durable facts (architecture,
-entrypoints, auth boundaries, confirmed/refuted findings, user corrections) under
-`<source_root>/.chen/facts-memory/`.
-
-- Each fact is a markdown file with YAML frontmatter, stored **locally only** and
-  **git-ignored** — facts are never committed or uploaded.
-- The AI agent automatically **saves** grounded facts (preferring callgraph/dataflow
-  results over text matches), loads the index into its system prompt every session,
-  and **recalls** full fact bodies on demand via the `project_memory` tool.
-- Use the `:memory` REPL command to inspect and manage stored facts:
-  `:memory list`, `:memory show <name>`, `:memory forget <name>`,
-  `:memory prune`, `:memory trust <name>`.
-- Only facts that chennai wrote for you are used. A project can put files in this folder too, so
-  each fact has a seal made with a key in `~/.config/chennai/state.key`. `:memory list` names the
-  files without a valid seal, which includes facts of chennai 1.x and ones edited by hand. Read
-  such a file before you accept it with `:memory trust <name>`.
-- Facts are auto-pruned at session start and after each save (de-duplication,
-  staleness demotion, eviction of low-priority facts when over budget).
-
-### Cleaning up (`chennai session`)
-
-chennai keeps atoms, caches, reports, audit state and decisions in the `.chen` folder of a project, and
-writes `.chen/.gitignore` so that they stay out of `git status`. `chennai session` shows and removes them.
-
-```bash
-chennai session list                  # what there is, with size, age and owner
-chennai session show --json           # every file with its class
-chennai session clear --dry-run       # say what would go and what stays, and change nothing
-chennai session clear                 # remove what the next run makes again
-chennai session archive               # pack reports and state outside the project, then remove them
-chennai session delete                # remove everything chennai made, except decisions and notes
-chennai session delete --with-decisions
-chennai session clear --all-projects  # the caches that projects share, and all leftovers
-```
-
-| Action | Removes | Keeps |
-| --- | --- | --- |
-| `clear` | atoms, slices, caches, tool logs, leftovers of ended runs | reports, audit state, decisions, notes |
-| `archive` | what `clear` removes, reports and audit state, after packing reports, state, decisions and notes into one file | decisions, notes |
-| `delete` | what `clear` removes, reports and audit state | decisions and notes, unless `--with-decisions` |
-
-Decisions are what `chennai triage` recorded in `.chen/triage.json`, and notes are the remembered facts in
-`.chen/facts-memory/`. Every action takes `--dry-run` and `--json`. `delete` shows the list and asks first,
-and needs `--yes` without a terminal or with `--json`. The exit status is 1 when a file that was to go is
-still there.
-
-No action removes the files of the project, `.chennai/`, `.chen/agents/`, `~/.config/chennai`, a file that
-chennai does not know, a file that git tracks, a hard-linked or read-only file, or a file of another user.
-A link is never followed. The output names each kept file with the reason. chennai tells its own files by
-their fixed names and by a sealed list in `.chen/session.json`, so a file that you save in `.chen` under one
-of those names counts as one of chennai's. Nothing is removed while another chennai works in the project, or
-when the project is the home folder or the root of the file system.
-
-Archives go to `~/Library/Application Support/chennai/archive` on macOS, `$XDG_DATA_HOME/chennai/archive`
-or `~/.local/share/chennai/archive` on Linux, and `%LOCALAPPDATA%\chennai\archive` on Windows. Only their
-owner can read them, because reports quote source code and the secrets found in it. A report taken out of
-an archive opens as not sealed, because a seal covers the folder of its file.
-
-`--all-projects` takes no path. It removes the copies of the engine's Java jars, the Go build cache that the
-sandbox uses, and what ended runs of any project left behind. In the interface, `:session` shows the same,
-and a removal is shown first and needs `:session confirm`. The MCP tool `session` only lists and previews.
-
-#### When a run is stopped
-
-On Ctrl-C, on TERM and on a closed terminal, chennai ends the programs it started, removes its containers
-and temp folder, and exits with status 130. `audit`, `patch` and `--ask` take the first signal as a request
-to stop in order and still write their reports; a second one ends them at once.
-
-Nothing can run after KILL (`kill -9`), so programs, temp folders and containers can stay. The next command
-that analyzes, the start of `chennai mcp`, a `chennai session` removal in that project or `chennai session
-clear --all-projects` ends and removes them.
-
-### Sandbox (`--sandbox`)
-
-The analyzers read code that you may not trust. chennai can run them, and most other programs that it
-starts, in a sandbox made with [safer-exec](https://github.com/cdxgen/safer-exec): no network, and only the
-files that the tool needs. It is off unless you ask for it.
-
-```bash
-chennai scan ./app --sandbox auto
-```
-
-| Mode | What happens |
-| --- | --- |
-| `off` | the default: programs run with your rights |
-| `auto` | programs run in the sandbox where the machine can do it, and chennai says which run without |
-| `require` | a program runs in the full sandbox or not at all, and a command that analyzes stops before it starts |
-
-`--sandbox` comes before `CHENNAI_SANDBOX`, which comes before `sandbox = "auto"` in
-`~/.config/chennai/config.toml`. A project can set the same key in its `.chennai/config.toml`, and that only
-makes the mode stricter, also than the command line.
-
-safer-exec has to be 1.4.5 or later, because `--stdin`, `--no-default-tmp` and the list of refusals are
-missing before. With an older release the engine and programs built with GraalVM run without the sandbox under
-`auto`, and `require` refuses them. Install it with `npm install -g @cdxgen/safer-exec`, or set
-`SAFER_EXEC_CMD` to a build of it. `chennai doctor` shows what is found.
-macOS and Linux are supported, and so is Windows 11 in a terminal of a signed-in user, except for atom, cdxgen
-and kosi: there `auto` runs them without a sandbox and says so, and `require` does not start them.
-[docs/sandbox.md](docs/sandbox.md#platforms) has the details.
-
-A sandbox that is too tight could make an analyzer find less. When an analyzer was refused something, or
-left out what it should have written, the report is headed "Security report (incomplete run)", and its
-Coverage names the tool and what was refused:
-
-```
-The sandbox refused atom something, so what atom reports may be incomplete: reading /tmp/outside.py. `--sandbox off` runs it without.
-```
-
-Do not read such a report as a result. The exit status of `scan` does not change for it. The next scan
-analyzes the project again. [docs/sandbox.md](docs/sandbox.md) lists
-what each tool may do, the differences between platforms and the limits.
-
-### Findings and their proofs
-
-When the AI agent identifies a security weakness it records it with the `report_finding` tool: a
-title, severity, confidence and CWE, a source and a sink location, and what proves them. With an
-atom open that is `proof_expr`, a chen data-flow expression. With another analyzer it is
-`proof_ref`, a slice or evidence id from its report, or nothing, in which case the analyzer
-searches its report for the claim.
-
-The proof is checked when the finding is submitted. A path only counts when it starts at the
-claimed source and ends at the claimed sink, within two lines.
-
-| State          | Meaning                                                   | Confidence      | Asserted             |
-| -------------- | --------------------------------------------------------- | --------------- | -------------------- |
-| `proven`       | The analyzer reproduced the claim                         | as claimed      | yes                  |
-| `mismatch`     | It returned paths or records, none matching the claim     | Low             | no                   |
-| `refuted`      | It ran to completion and found nothing                    | Low             | no                   |
-| `error`        | It failed, so nothing is known; the proof can be retried  | at most Plausible | unless Low         |
-| `not_assessed` | Nothing checked the claim, or not every path was searched | at most Plausible | unless Low         |
-
-`refuted` says what the analyzer found, not that the code is safe, and `error` and `not_assessed`
-never mean that a path is unreachable. An atom check reads at most 1000 paths of an expression.
-An expression runs once per session when its answer is complete; errors are not remembered.
-
-Findings are merged when they have the same fingerprint, or the same CWE family at the same source
-and sink lines. The fingerprint is built from the CWE family, the sink's file, and the
-code at the source and the sink, so it does not change when lines are inserted above or a title is
-reworded. The record with the better proof is kept.
-
-In headless mode (`--ask`) the findings are written to `report.md` and `report.json` in the reports
-directory. `report.md` shows the asserted findings with their state and the two ends of the
-witness path, and counts the others. `report.json` holds every finding. A summary line with token
-use and finding counts is printed when the run finishes.
-
-### Session working memory
-
-During a single analysis the agent keeps a **working note** — its confirmed findings, ruled-out
-leads, open questions, discovered entrypoints, and planned next steps — updated through the
-`process_note` tool.
-
-- The note is shown to the model again whenever it changes, so the model sees its own progress and
-  avoids re-investigating a lead it has already dismissed.
-- A conversation is only ever added to, never edited. One that grows too large for the model is
-  replaced by a new one that opens with your request, a summary of the work and the recorded
-  findings. `compaction_tokens` in the config file sets the size at which that happens.
-- The working note and findings are saved under `<source_root>/.chen/agent-state/` (local only
-  and git-ignored) so an interrupted session can resume where it left off.
-
-### Orchestrated audits (`--orchestrate`)
-
-For a broad audit, `--orchestrate` runs the agent as a coordinator that dispatches focused
-**sub-agents** instead of doing everything in one long conversation. Each sub-agent has a
-single job and a minimal toolset:
-
-- **recon** — maps entrypoints, frameworks, untrusted-input tags, and candidate sinks.
-- **sink-hunter** — locates dangerous sink call sites and proves reachability.
-- **taint-prover** — proves end-to-end source→sink data-flow paths.
-- **auth-boundary** — checks whether reachable sinks are guarded by auth/validation.
-- **supply-chain** — reviews dependencies for known-vulnerable or suspicious usage.
-- **reporter** — records the findings that no other role has recorded yet and writes the summary.
-
-Each sub-agent runs in its own isolated conversation and returns only a short summary to the
-coordinator, so the coordinator's context stays small even across a large audit. The sub-agents
-share one findings pool and one working note, so results and ruled-out leads accumulate without
-duplicated effort. The role prompts live in `tui/agents/roles/`; drop a file with the same name
-under `~/.config/chennai/agents/roles/` to override a role for your own workflow. A role file can
-name a `model:` and an `effort:` in its front matter. A role file inside the analyzed project
-(`.chen/agents/roles/`) can neither choose a model nor raise the effort.
-
-```bash
-chennai app.atom --source ./app --orchestrate \
-  --ask "Audit for command injection and path traversal"
-```
-
-**Cost and time visibility.** Each sub-agent is timed and its token use measured. During the
-run you see a compact per-sub-agent line (`[profile] sink-hunter: 18.2k tok · 12 turns · 1m40s |
-run total: …`), and at the end a per-role table with a reconciling total, written to
-`.chen/agent-state/profile.json`.
-
-**Budgets.** Every sub-agent has a per-role turn budget (a role can be cut off and re-spawned
-with a narrower objective; its progress persists in the shared note). The whole run also has two
-*advisory* budgets — `--turn-budget` and `--token-budget` — that surface a warning to the
-coordinator once exceeded but never block a spawn. The single hard stop is `--max-subagents`
-(default 8), which guarantees the run terminates.
-
-Set budgets too tight and you can starve the run: the reporter sub-agent, which crystallizes
-confirmed vulnerabilities into the findings report, usually runs last, so an over-aggressive
-`--turn-budget` or a small `--max-subagents` may exhaust the allowance on recon and taint-proving
-and leave the reporter too little room to record anything. If a run ends with an empty findings
-report despite the coordinator describing vulnerabilities, raise these limits (the defaults are
-tuned for a full audit) or spawn the reporter earlier.
-
-### Deterministic audits (`chennai audit`)
-
-`--orchestrate` lets the LLM coordinator decide which roles to spawn, in what order, and how
-often — great for open-ended exploration, but the run shape (and its token cost) varies from run
-to run. The `chennai audit` subcommand instead runs the **same specialist roles in a fixed,
-code-driven pipeline**, so the orchestration shape is reproducible and the run is easy to script
-in CI:
-
-```
-recon → sink-hunter → taint-prover → auth-boundary → supply-chain → reporter → refuter
-```
-
-```bash
-chennai audit ./app --json --objective "Audit for command injection and path traversal"
-```
-
-The rules of [`chennai scan`](#scan) run first and cost no tokens. The roles get their findings and the paths that
-the rules left out, and look for what fixed rules cannot see. The refuter reviews those findings like any other.
-
-The audit works on every supported target. For Rust, Go, Kotlin and .NET it runs the analyzer of that
-language first, and it fails when the analyzer does, because no finding could be proven without one.
-A binary, APK or IPA needs a blint report next to it or in the reports directory. All other
-languages need a `.atom` file.
-
-Each stage runs as an isolated sub-agent that shares one findings pool, working note, and token
-ledger with the others (exactly like `--orchestrate`), and `reporter` runs at the end of the
-pipeline because it records what the others left out. Only the *pipeline shape* and *cost
-envelope* are deterministic; the LLM's per-stage text is not.
-
-The audit enforces its token budget, 2,000,000 by default, in which input read from the cache counts
-a tenth. Every stage keeps a share that earlier stages cannot use, and a stage at its limit gets one
-last turn to record its results. A stage that was cut off, refused by the model or failed is named in
-the report, and the run counts as incomplete. When every stage failed or was refused, the command
-exits with status 1.
-
-A data flow proves injection-like weaknesses only. A missing authentication check or a weak algorithm
-that sits on a proven path is still reported as not assessed by the analyzer. Ctrl-C stops the audit in
-order: the reports are written for what was done, and `--resume` goes on from there.
-
-#### Evidence from BOMs
-
-An audit also uses what BOM tools record about the project. With [cdxgen](#software-bill-of-materials)
-installed it makes an SBOM with the cryptography of the project and a list of its AI models, services
-and agent files, and runs the rules of `cdx-audit` on them. This makes no network requests for rules
-and starts no package manager. `--evidence PATH` uses saved BOMs or a dep-scan scan directory instead,
-and can be repeated.
-
-A record is a lead and not a finding. The role that gets it reads the code first, and the finding cites
-the record id (`E-...`). Three roles join the pipeline when there is something for them to look at:
-`crypto` for rules about cryptography that matched, `services-ai` for AI components, and `host` for
-records of a host or an image. `supply-chain` works from the leads and does not report vulnerabilities
-from the model's memory; when the package rules ran and none matched, it is skipped at no cost.
-
-The move to post-quantum cryptography has its own section in the reports, and is `post_quantum` in the
-JSON document. Its items are not vulnerabilities and have no severity. The class, the replacement and
-the next step come from cdxgen and dep-scan. Key fingerprints, serial numbers and key material are
-removed when a BOM is read.
-
-A saved BOM can be audited without a project, for example one of a host (`obom`), of hardware (`hbom`)
-or of an image. Chennai reads the file and collects nothing from a live system.
-
-```bash
-chennai audit ./app --evidence ./depscan-reports
-chennai audit ./obom.cdx.json
-```
-
-#### Auditing a change
-
-```bash
-chennai audit . --since origin/main
-```
-
-With `--since REVISION` an audit looks only at what changed: everything between the merge base with that
-revision and the files on disk, uncommitted and new files included. One role, `change-reviewer`, gets the
-diff instead of the whole pipeline, and the reporter and the refuter follow it. A finding counts when its
-source, its sink or a step of its proof is in a function that the change touches. The others are set
-aside in `report.json` with the scope `outside_change`. When nothing changed, no model is called. An atom
-or a report that is older than the change is made again in the reports directory.
-
-Such a run says nothing about the rest of the project, and its Coverage section states that. To compare
-it with a saved full audit use `chennai diff`, which counts findings outside the change as not seen.
-
-#### Findings in dependencies
-
-A finding that starts and ends in a dependency stored in the project (`node_modules`, `site-packages`,
-`third_party`, `Pods`, or a `vendor` directory that a package manager filled) is not asserted. The report
-lists it under "In dependencies", because the fix is an update or a report to that other project. A flow
-from the project's own code into a dependency is still a finding of the project.
-
-#### Audit options
-
-- `--pipeline recon,sink-hunter,reporter` overrides the default sequence (names must be discovered
-  roles; `reporter` should stay last or you get a warning).
-- `--skip-missing-roles` drops unknown role names with a warning instead of erroring.
-- `--resume` skips stages that already completed in a prior run and restores findings/notes
-  from `.chen/agent-state/`, so interrupted or truncated audits can pick up where they left off.
-  Stage progress is saved incrementally after each completed stage.
-  State that chennai did not write for the same user is ignored with a warning. In a container, set
-  `CHENNAI_STATE_KEY_FILE` to a file on a volume to resume in a later container.
-- `--include-low-value` also shows the findings that are not asserted in `report.md`.
-  `report.json` always includes all findings.
-- `--json` prints the [JSON document](#json-output) on stdout.
-- `--refute-jobs N` sets how many findings the refuter reviews at the same time (4 by default).
-- `--no-refute` skips the refuter, and `--reproduce` adds the reproducer (see below).
-- `--role-model role=model` and `--role-effort role=effort` set the model and effort of one role.
-  Both can be repeated.
-
-The recon stage records candidate dangerous sink call sites in the Process Note's `candidate_sinks`
-field (structured as `"file:line sink_api"`), and sink-hunter starts from that list instead of
-re-discovering sinks from scratch.
-
-The [reports](#reports-and-exports), the working note, and the reconciling run profile
-(`.chen/agent-state/profile.json`) are written just as with `--orchestrate`.
-
-#### Checking the findings
-
-**Refuter.** After the pipeline, each asserted finding goes to a new conversation that tries to
-disprove it. The refuter gets the claim and the analyzer's proof, but not the title, the notes or
-anything else the finder wrote. It has read-only tools, and the analyzed project cannot replace its
-prompt. A refutation needs a reason from a fixed list, such as `sanitized` or `dead_code`, and it
-counts only when every file and line it cites exists. A refuted finding is no longer asserted, and
-stays in `report.json` and `report.detailed.md` with the reason. The refuter is a model too and can be
-wrong, so read those reasons. When it gives no valid answer, the finding is marked as not assessed.
-
-**Threat model.** `chennai threat-model init ./app` writes a draft of `.chennai/threat-model.md` from
-what the analyzer reports, without a model, and never overwrites a file. Edit it to say what the
-project defends against. An existing `.oss-scanner/threat_model.md` is read when there is no such file.
-
-```yaml
----
-untrusted_sources: [framework-input]
-trusted_sources: [env-source]
-exclude: ["tests/**"]
-severity:
-  cwe: { command-injection: Critical, CWE-79: Medium }
-  entry_points: { cli-source: Medium, "admin/**": Low }
----
-Describe in prose what an attacker can and cannot do.
-```
-
-Rules refute findings from trusted sources or excluded files. `severity.cwe` sets the severity of a
-kind of weakness and `severity.entry_points` caps it. The report names the threat model it used. When
-you audit a project you do not trust, read its threat model first, since it can hide findings.
-
-**Reproducer.** With `--reproduce`, the model writes a test for each asserted finding and chennai runs
-it in docker or podman, never outside a container. The container has no network, no capabilities and
-none of your environment, the source is mounted read-only, and memory, processes and time are
-limited. Only official images that are already present are used, unless `--reproduce-image` names one.
-`--reproduce-timeout` sets the seconds one test may run (120 by default).
-
-A finding is `reproduced` when the test prints a random marker, and no longer prints one with the
-sink's file emptied. That shows the result depends on that file. It does not show that the weakness
-caused it, so read the test, which is kept under `reproducers/` in the reports directory. A finding that was
-not reproduced can still be real.
-
-### Reports and exports
-
-Every run with a reports directory writes these files, also when there are no findings:
-
-- `report.md`: the short report, with asserted findings only unless `--include-low-value` is given.
-- `report.detailed.md`: every step of each proof, how to repeat the check, the review, the
-  reproduction, and the findings that were rejected.
-- `report.json`: the same document that `--json` prints, always with all findings.
-
-Each has a coverage section that says which stages ran and what was not assessed. A report without
-findings covers only that. Known secret formats are replaced with `***redacted***`, but check a report
-before you share it.
-
-`--export html` adds `report.html`, one page to read in a browser or to pass on. It starts with what to do first,
-shows each finding with its path beside the code, and ends with what was not assessed. The page loads nothing and
-has no script. It contains lines of your code, and a line with what looks like a secret is left out.
-
-`--export sarif,vdr,advisory` adds a SARIF 2.1.0 file for code scanning, a CycloneDX 1.6 vulnerability
-disclosure report, and a draft advisory for each confirmed finding. Chennai sends none of them
-anywhere. `--min-severity medium` leaves lower severities out of the Markdown reports and exports.
-
-```bash
-chennai report .chen/chennai-reports/report.json --format sarif -o report.sarif
-```
-
-`chennai report` renders a saved `report.json` again without a model, as `short`, `detailed`, `html`, `sarif`,
-`vdr` or `advisory`. For `html` it takes the code from the project that the report is in, or from `--source DIR`.
-Code that has changed since the scan is not shown, and the code in the report takes its place.
-
-```bash
-chennai diff old/report.json new/report.json --fail-on new
-```
-
-`chennai diff` matches findings by fingerprint. With `--fail-on new` it exits with status 1 when a
-finding is newly asserted. It never calls a missing finding fixed, because a model can overlook what it
-found before: the finding is "no longer reported" when the new run was complete and had the same
-stages, and "not seen" otherwise.
-
-### Patches (`chennai patch`)
-
-```bash
-chennai patch F-89064c1a984ea133 ./app
-chennai patch F-89064c1a ./app --test-command "npm test"
-```
-
-`chennai patch` writes up to three different fixes for one finding of a saved `report.json`. It works on
-copies in a temporary directory and changes nothing in the project. One agent writes the fixes. Code
-then applies each to a copy and analyzes that copy again, and a second agent, which is not told what the
-first one thought, looks for a reason against it. The patches go to `patches/<finding>/` in the reports
-directory, with `patches.md` and `patches.json`. Nothing is committed or pushed.
-
-Each patch has one of these states:
-
-- `verified`: the analyzer no longer finds the path, and the reviewer found nothing against the patch.
-- `reviewed`: the reviewer found nothing against it and named the line that stops the attack, but the
-  analyzer cannot confirm it. Data flow does not see that a value was checked before it was used, so a
-  correct check leaves the path in place.
-- `rejected`: the patch does not parse, removes a function or the operation itself, gives the dangerous
-  call another name, adds a new path to a dangerous call, breaks the tests, or the reviewer found a
-  reason against it. The reason is stated.
-- `not reviewed`: no second agent gave an answer, for example because the run was stopped.
-
-`--max-patches` (1 to 3, default 3) limits the number of patches and `--token-budget` (default 400000) what
-they may cost, `--report` names another saved report, and the model options of `chennai audit` work here
-too. The project's own tests run only with `--test-command`, with a shell and outside a container, because they
-run code of the project. Keys of the model provider are not passed on to them. When the project has a file
-`.chennai/patch-guidelines.md`, the first agent follows it for style and method. The command exits with
-status 1 when no patch is verified or reviewed. Read every patch before you use it.
-
-### JSON output
-
-`--json` works with `chennai audit`, `chennai scan` and with `--ask`, with or without `--orchestrate`. Stdout
-carries one `chennai.audit.v2` document and all progress goes to stderr. The document is described
-by [`docs/schema/chennai.audit.v2.schema.json`](docs/schema/chennai.audit.v2.schema.json).
-
-```bash
-chennai ./app --ask "Audit for SQL injection" --json > result.json
-```
-
-Its main keys are `mode` (`audit`, `scan`, `orchestrate` or `single`), `analyzers`, `findings` (a flat
-list, each with `asserted`, `fingerprint` and a `proof` carrying `state`, `reason` and the
-`witness` path, and where they ran a `review`, `reproduction` and `rating`), `groups` (findings with
-one cause), `coverage`, `evidence` and `post_quantum` (see [above](#evidence-from-boms)), `totals` (with a count per proof state), `stages` and `profile`. Read `asserted`
-to decide which findings to act on.
-
-`--schema v1` prints the previous `chennai.audit.v1` shape, where `proof.verified` and
-`reachable` are true only for proven findings. It will be removed after one release.
-
-### Options
-
-| Option                 | Default               | Description                                                         |
-| ---------------------- | --------------------- | ------------------------------------------------------------------- |
-| `--engine PATH`        | auto                  | Path to the chennai-engine binary (atom mode only)                  |
-| `--theme NAME`         | by the terminal       | `dark`, `light`, `no-color` or `16-color` ([see below](#themes))     |
-| `--source PATH`        | project dir           | Project source root for file resolution                             |
-| `--ask TEXT`           | --                    | Headless mode: ask a question and print the answer                  |
-| `--json`               | false                 | Print a JSON document on stdout (with `--ask`/`--orchestrate`)      |
-| `--schema v1/v2`       | v2                    | Shape of the `--json` document                                      |
-| `--orchestrate`        | false                 | Coordinate focused sub-agents for a broad audit (see above)         |
-| `--max-subagents N`    | 8                     | Hard cap on sub-agents per orchestrated run (guarantees termination) |
-| `--turn-budget N`      | 80                    | Advisory total turn budget; warns the coordinator, never blocks     |
-| `--token-budget N`     | 256000                | Advisory total token budget; `audit` enforces it, default 2000000   |
-| `--provider STR`       | anthropic             | LLM provider (anthropic or openai)                                  |
-| `--model STR`          | claude-opus-5-6       | LLM model name                                                      |
-| `--role-model R=M`     | --                    | Model of one role (repeatable)                                      |
-| `--role-effort R=E`    | --                    | Effort of one role (repeatable)                                     |
-| `--api-key STR`        | env var               | API key for the LLM provider                                        |
-| `--base-url STR`       | --                    | Custom API base URL for OpenAI-compatible endpoints                 |
-| `--reports-dir PATH`   | .chen/chennai-reports | Directory for markdown reports and BOM files                        |
-| `--sandbox MODE`       | off                   | Run analyzers and other programs in a sandbox (off, auto, require; [see above](#sandbox---sandbox)) |
-| `--system-prompt PATH` | --                    | Path to a custom system prompt file (overrides the built-in prompt) |
-| `--no-thinking`        | false                 | Omit thinking blocks from the LLM request                           |
-| `--effort STR`         | medium                | Reasoning effort (low, medium, high, xhigh, max; not every model accepts each) |
-| `--resume`             | false                 | Resume interrupted audit: skip completed stages, restore findings     |
-| `--since REVISION`     | --                    | Audit only what changed since the merge base with this revision       |
-| `--include-low-value`  | false                 | Include findings that are not asserted in report.md                 |
-| `--evidence PATH`      | --                    | Saved BOMs or a dep-scan scan directory for `audit` (repeatable)     |
-| `--export LIST`        | --                    | Also write `html`, `sarif`, `vdr` or `advisory` files               |
-| `--min-severity STR`   | --                    | Leave lower severities out of the Markdown reports and exports      |
-
-The default model, Claude Opus 5.6, needs 30-day data retention. An organization with zero data
-retention gets an error 400 from it and can use `--model claude-opus-5-5`. The model can also decline
-a security question; chennai then says so instead of reporting an empty result.
-
-### Environment variables
-
-- `CHENNAI_ENGINE`: Path to the engine binary. Overrides auto-detection.
-- `ANTHROPIC_API_KEY`: API key for Anthropic provider.
-- `ANTHROPIC_AUTH_TOKEN`: Alternate Anthropic key (as set by Claude Code and Anthropic-compatible gateways). Used when `ANTHROPIC_API_KEY` is unset.
-- `ANTHROPIC_BASE_URL`: Anthropic API base URL. Honored for the anthropic provider when `CHENNAI_BASE_URL` is unset.
-- `OPENAI_API_KEY`: API key for OpenAI-compatible providers.
-- `CHENNAI_PROVIDER`: LLM provider (`anthropic` or `openai`). Same as `--provider`.
-- `CHENNAI_MODEL`: LLM model name. Same as `--model`.
-- `CHENNAI_BASE_URL`: Custom API base URL for OpenAI-compatible endpoints. Same as `--base-url`.
-- `CHENNAI_MAX_SUBAGENTS`: Hard cap on sub-agents per orchestrated run. Same as `--max-subagents`.
-- `CHENNAI_TURN_BUDGET`: Advisory total turn budget. Same as `--turn-budget`.
-- `CHENNAI_TOKEN_BUDGET`: Total token budget. Same as `--token-budget`.
-- `CDXGEN_CMD`: Path to the cdxgen binary.
-- `CDX_AUDIT_CMD`: Path to the cdx-audit binary, which comes with cdxgen.
-- `ATOM_CMD`: Path to the atom CLI binary (e.g. `/path/to/atom/atom.sh`).
-- `RUSI_CMD`, `GOLEM_CMD`, `KOSI_CMD`, `DOSAI_CMD`, `BLINT_CMD`: Path to the binary of that analyzer. Overrides PATH lookup. `KOSI_CMD` may also name a jar.
-- `VISUAL`, `EDITOR`: The editor that opens the place of a finding.
-- `NO_COLOR`: Set to any value for a terminal interface without colors.
-- `CHENNAI_SANDBOX`: `off`, `auto` or `require`. Same as `--sandbox`.
-- `SAFER_EXEC_CMD`: Path to safer-exec, when it is not the one on PATH.
-- `CHENNAI_DEBUG`: Set to any value to enable resolver diagnostics.
-- `CHENNAI_JAVA_HOME`: Java 23+ home the native engine uses for REPL queries. Otherwise it tries `JAVA_HOME`, `JDK_HOME`, `java` on PATH and the usual install folders.
-- `CHENNAI_JAVA_OPTS`: Extra JVM options for that Java process, such as `-Xmx8g`.
-- `CHENNAI_ENGINE_LIB`: Folder of engine jars (a stage's `lib`) for that Java process, instead of the copy the native engine unpacks.
-- `CHENNAI_CACHE_DIR`: Where the native engine unpacks its jars and the sandbox keeps the Go build cache (default: the platform's cache folder, such as `~/.cache/chennai`).
-
-### Platform support
-
-| Platform | Architecture      | Engine        | TUI           |
-| -------- | ----------------- | ------------- | ------------- |
-| Linux    | x64 (glibc)       | native        | native        |
-| Linux    | arm64 (glibc)     | native        | native        |
-| Linux    | x64 (musl/Alpine) | native (musl) | native (musl) |
-| macOS    | Apple Silicon     | native        | native        |
-| Windows  | x64               | native        | native        |
-
-The [desktop interface](docs/desktop.md) is a program of its own for Linux with glibc 2.35 or newer, macOS and Windows.
-
-Other platforms fall back to the JAR distribution for the engine while the TUI runs natively where available. Rusi-based Rust analysis does not require the Scala engine.
-
-## Architecture
-
-chennai has two analysis paths depending on the project language.
-
-### Atom mode (JavaScript, Python, Java, Scala, PHP, Ruby, C/C++)
-
-Two processes communicate over NDJSON on stdin/stdout.
-
-**Engine (chennai-engine):** The engine is a Scala 3 application built with the chen library. It reads atom files and runs queries against the atom file. It is distributed as a GraalVM native-image binary on supported platforms and as a JAR distribution elsewhere. The engine accepts NDJSON request lines on stdin and writes NDJSON response lines to stdout. Each request has an id, a command, and arguments. The engine opens an atom file on startup and keeps it in memory for the duration of the session.
-
-A native image cannot run the Scala compiler, so the native engine carries its own jars. The first free-form REPL query, completion or data-flow expression unpacks them into the cache, starts them on a Java 23+ runtime it finds on the machine, and hands the open atom to that process, which answers every request from then on. Without a Java runtime those commands report what is missing and the rest of the engine keeps working.
-
-**Desktop interface (chennai-gui):** The crate in `gui/` draws a window with [Rune](https://github.com/anomalyco/rune), pinned to one revision. It uses the library in `tui/` for everything else, so both interfaces start, analyze and decide in the same way. `chennai` itself does not depend on Rune.
-
-**TUI (chennai):** The TUI is a Rust application using ratatui and crossterm. It spawns the engine as a child process, opens the atom file, and presents the findings of its rules first, with a summary panel, a REPL panel for input, and an output panel for results. The TUI auto-detects the engine binary location -- by default it looks for chennai-engine in the same directory, then checks the standard development build paths.
-
-### Rust mode (rusi)
-
-For Rust projects, chennai uses [rusi](https://github.com/AppThreat/rusi) (Rust Source Inspector) instead of the atom tool and the Scala engine. Rusi produces a structured JSON report containing declarations, imports, usages, security signals, call graph nodes and edges, data-flow slices, and cryptographic evidence. The TUI loads this report and provides a set of rusi-specific tools to the AI agent. No separate engine process is needed -- the analysis data lives in memory within the TUI process.
-
-The agent has access to six rusi tools: `rusi_summary`, `rusi_query`, `rusi_callgraph`, `rusi_flows`, `rusi_detail`, and `rusi_crypto`. These tools provide the same kind of structured analysis as the atom tools but are backed by the rusi report instead of a Code Property Graph. The system prompt is adapted to describe rusi's data model and instruct the agent to use rusi tools for analysis.
-
-## User interface
-
-The first screen shows findings. When the analysis of a project is open, the rules of `chennai scan` are applied to it in the background, without a model and without a key, and their findings appear in the output panel. Everything else can be used in the meantime. A query to an atom that is entered while the rules use the engine runs as soon as they are done.
-
-`?` shows all keys, and Ctrl+P opens a palette in which you can search all views, commands, tools and findings by what they do or say, so you do not have to know their names.
-
-The project summary of an atom is at the top, the result is in the middle, and the input line is below it. The last line says where the keys go now and which three are most useful there. Tab and Shift+Tab go from one panel to the next. Esc stops what is running or goes back one step, and never quits. `q` and Ctrl+C ask a second time while an analysis is open or something runs. `[` and `]`, or Alt+Left and Alt+Right, go back and forward through the views, each as it was left.
-
-There is also a [desktop interface](docs/desktop.md).
-
-### Findings
-
-From 100 columns on, the list is on the left, with the path of the chosen finding above the code on the right. A narrower terminal shows the list above, with Path, Code and In words as tabs below it. Each finding is one line with its severity, title, line and CWE, under the name of its file. `w` groups the list by call, CWE or severity instead.
-
-`/` lists only the findings that have all the words you type, in their severity, CWE, title, file, method or code. Esc lists all again.
-
-Enter or the right arrow goes from the list into the path and then into the code, and Esc or the left arrow goes back. `n` and `p` go through the steps without leaving the list. `o` opens the chosen place in the editor that `VISUAL` or `EDITOR` names, at its line for vi, vim, nvim, nano, emacs, micro, hx, VS Code, Sublime Text and IntelliJ IDEA. Code is read from the project folder only, and only from files up to 2 MiB.
-
-Most findings say that a path was found. Others are about a single call or a record of the analyzer, and have one place and no path. Nobody has reviewed them. The last entry of the list says what was left out, for example paths with a check that the rules cannot judge or files that the analyzer could not read, and the title says when the scan is not complete. When there are no findings, the screen says what was looked at. blint does not follow values through a binary, so for binaries the findings are the weaknesses that blint reports, and when there are none the first screen shows its other records.
-
-You can decide about the chosen finding, as [`chennai triage`](#triage) does, and the list changes at once:
-
-- `e` tells the finding in words, with the usual fix, as [`chennai explain`](#explain) does. `e` or Esc goes back.
-- `a` accepts it. It is real and stays in the list.
-- `x` dismisses it. The reason is asked for, because others have to be able to follow the decision.
-- `z` postpones it for 30 days.
-- `u` takes the last decision back, also when another finding is chosen by now, and then the ones before it.
-
-Findings that are dismissed, postponed or in a baseline are at the end of the list, under a line of their own. The decisions are the same ones that the commands use, so the next `chennai scan` applies them. Your rules in `~/.config/chennai/rules.toml` are used here too.
-
-`f` brings the findings back from any other view.
-
-### Views
-
-Every analysis has the same views, whether it is an atom or the report of rusi, golem, kosi, dosai or blint. `v` goes through them and `V` goes back. Each can also be opened from the palette or with a word in the REPL:
-
-| Word         | View                                                                                       |
-| ------------ | ------------------------------------------------------------------------------------------ |
-| `findings`   | What the rules found                                                                       |
-| `summary`    | What was analyzed, with counts. For an atom this is the summary panel                      |
-| `dataflows`  | The paths from inputs to dangerous calls                                                   |
-| `callgraph`  | Which function calls which, and where                                                      |
-| `endpoints`  | Routes with their method, path and handler. For a binary, the functions that it exports    |
-| `packages`   | The packages that the code uses, how often, and where first                                |
-| `cryptos`    | Algorithms and cryptographic libraries. For an atom, the data flows that have to do with them |
-| `signals`    | What the analyzer itself marks as risky. For an atom, its tags                             |
-
-When a report cannot have a view, such as data flows of a binary, the view says why.
-
-### Summary panel
-
-For an atom, this shows its language, version, and row counts for files, methods, calls, literals, namespaces, annotations, config files, and dependencies. Pressing Enter on a row runs a query for that type and displays the results in the output panel. The other analyses have no such panel, and `summary` shows their counts.
-
-### REPL panel
-
-A command-line input at the bottom of the screen. Enter queries here to run them. The REPL supports:
-
-- Command labels: `files`, `methods`, `calls`, `external methods`, `internal methods`, `namespaces`, `annotations`, `imports`, `literals`, `config files`
-- DSL expressions: any chen DSL expression such as `atom.method.name(".*Handler")` (atom mode only)
-- Tag queries: `atom.tag.name("crypto.*")` (atom mode only)
-- Views: `findings`, `summary`, `callgraph`, `endpoints`, `packages`, `signals` (see [Views](#views))
-- Flow presets: `dataflows`, `reachables`, `cryptos`. Arguments such as `take=200` are for an atom only
-- Custom flow DSL: expressions containing `reachableByFlows` or `.df(` (atom mode only)
-- DSL prefix with `=`: forces raw eval mode (atom mode only)
-- BOM commands: `bom` or `bom <query>` for dependency display
-- Tool commands: `:<tool_name> key=value …` runs any agent tool directly (see [Running tools directly](#running-tools-directly-tool))
-- Natural language: any free text is routed to the AI agent when the agent is enabled
-
-Tab completions are available with Ctrl+Space, including tool names and argument keys for `:tool` commands. Command history is accessible with Up and Down arrows.
-
-The tools of the other analyzers, such as `rusi_summary`, `rusi_query` and `rusi_flows`, can be run from the REPL as `:rusi_summary` and so on, or be chosen in the palette (see [Running tools directly](#running-tools-directly-tool)). Their answer is shown in the output panel.
-
-### Output panel
-
-Shows the findings until there is another result. The other results have these display modes:
-
-**Table view**: Query results are shown as a scrollable, sortable table. Columns are sorted by pressing 1 through 9 or with a click on the heading. Filter rows with /. Press Enter to open a detail pane for a row. The detail pane shows node properties, a child table (arguments, parameters, locals), and source code side by side.
-
-**Flow view**: Data-flow paths are displayed as master-detail groups. Each group represents a source to sink path. Enter goes into the steps of a flow, where the arrow keys choose a step and Enter opens the steps on the same line. The code around the chosen step is shown with it. Sub-flows are shown with `s` and mitigated flows (passing through sanitizers or validators) can be hidden with `m`.
-
-**Agent view**: The answer of the AI agent appears as it is written, in a transcript with thinking blocks, tool calls, and results. Tools results that return flow data can be installed into the flow view for further exploration.
-
-**Failures**: When a query fails, the panel shows the whole message. A query without a result says so.
-
-### Themes
-
-`--theme` takes `dark`, `light`, `no-color` or `16-color`. Without it the theme is dark. A terminal that shows neither 256 nor true colors, which chennai reads from `COLORTERM` and `TERM`, gets 16 colors, and `NO_COLOR` turns colors off. What is chosen and where the keys go can be seen without color too.
-
-### Keybindings
-
-These are the most important keys. `?` lists all of them, also those that only apply in one place. In the REPL, `?` is a question mark when there is text before it.
-
-| Key                          | Action                                                      |
-| ---------------------------- | ----------------------------------------------------------- |
-| ?                            | Show all keys and the commands for the REPL                 |
-| Ctrl+P                       | Search all views, commands, tools and findings              |
-| f                            | Show the findings                                           |
-| v / V                        | Go to the next or the previous view                         |
-| n / p                        | Next or previous step of the path of a finding              |
-| e                            | Tell the finding in words                                   |
-| a / x / z                    | Accept, dismiss or postpone the finding                     |
-| u                            | Take the last decision back                                 |
-| w                            | Group the findings by file, call, CWE or severity           |
-| o                            | Open the place of the finding in your editor                |
-| [ / ] (or Alt+Left/Right)    | Go back or forward through the views                        |
-| Tab / Shift+Tab              | Cycle panels forward/backward                               |
-| Up/Down (or j/k)             | Navigate lists, scroll output                               |
-| PageUp/PageDown (or b/Space) | Page through lists                                          |
-| Enter                        | Open a row, or run the command in the REPL                  |
-| Esc                          | Stop what is running, or go back                            |
-| c                            | Stop a query or the agent                                   |
-| /                            | Filter the findings or the table                            |
-| 1-9                          | Sort table by column                                        |
-| s                            | Toggle sub-flows in flow view                               |
-| m                            | Toggle mitigated flows in flow view                         |
-| d / r                        | Run dataflows or reachables preset                          |
-| Ctrl+S                       | Save report to markdown file                                |
-| q                            | Quit, after asking when there is something to lose          |
-
-## DSL queries and traversals (atom mode)
-
-The full chen DSL is available through the eval command in atom mode. The reference documentation for all traversal steps and node types is maintained in the chen repository at `docs/TRAVERSAL.md`. The atom repository at `docs/lessons/` has nineteen lessons covering everything from frontend setup through data-flow analysis and graph algorithms.
-
-The entry point for queries is `atom`, representing the root of the Code Property Graph. Common starters include `atom.file`, `atom.method`, `atom.call`, `atom.literal`, `atom.tag`, and `atom.namespace`. These can be chained with steps like `.name(".*Handler")`, `.isExternal(false)`, `.callee`, `.caller`, `.cfgNext`, `.dominatedBy`, and many others.
-
-For type-based filtering the DSL provides `.isCall`, `.isLiteral`, `.isIdentifier`, `.isMethod`, `.isFile`, and similar predicates on any AST node.
-
-## Data-flow analysis
-
-### Atom mode
-
-chennai supports three flow presets accessible from the REPL or the summary panel:
-
-- `dataflows`: Runs reachableByFlows from framework-input tagged sources to framework-output tagged sinks.
-- `reachables`: Runs reachableByFlows using the default reachables configuration.
-- `cryptos`: Runs crypto-related data-flow analysis.
-
-Custom flow queries use the `reachableByFlows` or `df` steps. For example:
-
-```
-atom.call.name(".*execute.*").reachableByFlows(atom.call.name(".*getInput.*"))
-```
-
-The flow view groups results by source-sink pair, shows each step in the path, and indicates methods that have sanitization or validation tags. The engine supports two reaching-definitions solvers: the default Flux solver (low-allocation, fast on large methods) and a classic solver for comparison.
-
-### Rust mode (rusi)
-
-Data-flow analysis in Rust mode is provided by rusi's security data-flow engine. The agent uses `rusi_flows` to query source-to-sink slices from the rusi report. Each slice carries a source name, sink name, source category, sink category, rule name, and path length. The agent can also use `rusi_callgraph` to trace call relationships and `rusi_query` to inspect declarations and usages around a flow.
-
-## Graph algorithms
-
-### Atom mode
-
-Run via the `algo` command in the engine. Available algorithms:
-
-- **PageRank** (`centrality`): Ranks methods by PageRank score and in-degree centrality on the call graph.
-- **Strongly connected components** (`scc`): Finds recursion clusters in the call graph.
-- **Topological sort** (`toposort`): Orders methods callee-before-caller, grouped by SCC.
-- **Dominator tree** (`dominators`): Computes immediate dominators per method over CFG edges.
-- **Interprocedural paths** (`paths`): Finds BFS-limited call paths between a source and target method.
-
-### Rust mode (rusi)
-
-Rusi provides call graph analysis through the `rusi_callgraph` tool. The agent can query call graph nodes and edges by name pattern. The rusi report includes call graph mode, node metadata (name, qualified name, kind, file path, local/external status), and edge metadata (source, target, call type, position).
-
-## AI agent
-
-When an API key is configured (via environment variable or config file), the slash commands activate. These are entered in the REPL panel like any other command.
-
-### Slash commands
-
-| Command            | Purpose                                                                                                                                             |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/security-review` | Reachability-grounded vulnerability analysis. Finds source-to-sink taint paths, ranks findings, and produces a markdown report. Uses `high` effort. |
-| `/code-review`     | Review code changes (diff or methods) for correctness and security. Uses `medium` effort.                                                           |
-| `/explain`         | Natural-language explanation of a method, data-flow, or code structure. Uses `medium` effort.                                                       |
-| `/trace`           | Prove or disprove a taint path between a given source and sink. Uses `high` effort.                                                                 |
-| `/help`            | List available slash commands.                                                                                                                      |
-
-Free text input (without a slash) is also routed to the agent for ad hoc questions.
-
-### Agent tools
-
-The agent's available tools depend on the analysis mode. These are the same tools a human can run with `:tool` (see below).
-
-**Atom mode (21 tools):** atom_traversal_docs, atom_summary, atom_query, atom_dsl_eval, atom_flows, atom_flows_through, atom_callsites, atom_callgraph, atom_controlflow, atom_reaches, atom_detail, atom_algorithms, atom_package_uses, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
-
-**Rust/rusi mode (15 tools):** rusi_endpoints, rusi_summary, rusi_query, rusi_callgraph, rusi_flows, rusi_detail, rusi_crypto, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
-
-**Go/golem mode:** golem*summary, golem_query, golem_callgraph, golem_flows, golem_sources, golem_sinks, golem_endpoints, golem_crypto, golem_detail, plus the shared tools (project_memory, bom_query, evidence_query, ripgrep, read_file, git*\*).
-
-**Kotlin/kosi mode:** kosi_summary, kosi_query, kosi_callgraph, kosi_flows, kosi_sources, kosi_sinks, kosi_endpoints, kosi_crypto, kosi_detail, plus the shared tools.
-
-**.NET/dosai mode:** dosai_summary, dosai_query, dosai_callgraph, dosai_flows, dosai_endpoints, dosai_trace, dosai_detail, plus the shared tools.
-
-**Binary/APK/IPA (blint):** blint_summary, blint_symbols, blint_strings, blint_capabilities, blint_behaviours, blint_findings, blint_components, blint_callgraph, blint_disassembly, plus the shared tools. When an atom is also present, blint tools are offered alongside the atom toolset.
-
-**Agent-only mode (for any target without structured analysis):** project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
-
-The agent uses the streaming API of the configured provider and renders thinking blocks, text deltas, and tool calls in real time. Tool results are truncated to 48 KiB to stay within model token limits. When the agent produces flow results they are automatically installed into the flow view for interactive exploration.
-
-Agent reports can be saved to markdown with Ctrl+S. Reports include the full transcript, token usage, and any generated data-flow paths or analysis results.
-
-### Running tools directly (`:tool`)
-
-Every agent tool can also be run by hand from the REPL — no API key or LLM round-trip required — by typing a colon, the tool name, and `key=value` arguments. This works in every mode and uses the same tools the agent calls:
-
-```
-:atom_summary
-:atom_query kind=tags pattern=crypto.*
-:atom_callsites name=executeQuery
-:atom_reaches name=executeQuery sourceTags=framework-input,cli-source
-:bom_query query=log4j
-:atom_package_uses package=lodash
-```
-
-Arguments are parsed as `key=value` pairs; values that parse as integers or booleans are coerced (`limit=20`, `deep=true`), everything else is a string. For a value that contains spaces, pass a JSON object instead:
-
-```
-:atom_dsl_eval {"expr": "atom.method.name(\".*Handler\").caller.toJson"}
-```
-
-`atom_package_uses` shows where the project uses its third-party packages, from the `callsites` slice of atom 4. Without arguments it lists the packages with their number of uses and the members used most; `package=` takes a module, a package name or a purl, and `file=` one file. The slice is made when it is first asked for, from a copy of the open atom, and is kept in the reports directory until the atom changes. The standard library is left out unless you add `include_builtins=true`.
-
-Type `:` and press Ctrl+Space to autocomplete tool names; after a tool name and a space, Ctrl+Space completes that tool's argument keys. Only the tools for the current analysis mode are offered, so backend tools such as `:blint_strings`, `:rusi_flows`, `:golem_query`, `:kosi_flows`, and `:dosai_trace` appear automatically when their backend is loaded.
-
-#### Regex vs. substring matching
-
-The **atom** traversal tools match with **anchored regex** on their `name`/`code`/`fullName` arguments — wrap partial matches in `.*`, and use `(?i)` for case-insensitivity:
-
-| Command                                                         | Meaning                                               |
-| --------------------------------------------------------------- | ----------------------------------------------------- |
-| `:atom_callsites name=system`                                   | call sites of a method named exactly `system`         |
-| `:atom_callsites name=(?i).*exec.*`                             | any call whose name contains `exec`, case-insensitive |
-| `:atom_callsites fullName=java\.sql\.Statement\.execute.*`      | match on the fully-qualified callee                   |
-| `:atom_callgraph name=(?i).*handler.* direction=callers`        | methods that call any `*handler*` method              |
-| `:atom_controlflow code=.*executeQuery.* relation=controlledBy` | guards that must hold to reach an `executeQuery` call |
-| `:atom_reaches name=(?i).*(system\|popen\|exec)`                | prove untrusted input reaches an exec-like sink       |
-| `:atom_query kind=tags pattern=framework.*`                     | tags matching the regex `framework.*`                 |
-
-The **backend** tools (`blint_*`, `rusi_*`, `golem_*`, `kosi_*`, `dosai_*`) instead filter with a **case-insensitive substring** `pattern` (not regex):
-
-| Command                                        | Meaning                                      |
-| ---------------------------------------------- | -------------------------------------------- |
-| `:blint_strings pattern=http`                  | strings containing `http`                    |
-| `:blint_symbols pattern=system`                | symbols whose name or type contains `system` |
-| `:rusi_query kind=usages pattern=Command::new` | Rust call usages mentioning `Command::new`   |
-| `:rusi_flows pattern=process-exec`             | rusi taint slices touching `process-exec`    |
-| `:golem_query kind=dataflow pattern=Getenv`    | Go data-flow entries mentioning `Getenv`     |
-| `:kosi_query kind=usages pattern=exec`         | Kotlin calls mentioning `exec`               |
-| `:dosai_trace pattern=sql`                     | .NET taint slices touching `sql`             |
-
-### Offline operation
-
-The agent is optional. When no API key is set, chennai operates as a fully offline code analysis tool with the findings, all views, and all query, data-flow, and algorithm features available through the keyboard, the palette and the REPL. The slash commands and free-text agent features only activate when a provider is configured.
-
-## Configuration
-
-The agent can be configured with a TOML file at `~/.config/chennai/config.toml`, environment variables, or CLI flags. CLI flags take precedence over environment variables, which take precedence over the config file.
-
-Example config file:
-
-```toml
-provider = "openai"
-model = "deepseek-chat"
-api_key = "sk-..."
-base_url = "https://api.deepseek.com"
-effort = "high"
-sandbox = "auto"
-```
-
-## Developing
-
-### Prerequisites
-
-- Rust 1.101.0 (`rustup` installs it from `rust-toolchain.toml`)
-- Scala 3.10.1 and sbt 2.1.4 (for atom mode engine development; chen 4.0.16 is fetched from GitHub Packages, so set GITHUB_TOKEN)
-- GraalVM Community Edition 25 for native-image builds (optional for development)
-- Rusi binary (for Rust mode development, optional)
-
-### Build
-
-```
-# Engine (staged JAR distribution, atom mode only)
-(cd engine && sbt stage)
-
-# Engine native image (requires GraalVM, atom mode only)
-bash ci/native-image.sh
-
-# TUI (required for all modes)
-(cd tui && cargo build --release)
-
-# Desktop interface (optional)
-(cd gui && cargo build --release)
-
-# Rusi (for Rust mode development, optional)
-(cd /path/to/rusi && cargo build --release -p rusi-cli)
-```
-
-### Native image metadata
-
-The native engine reflects only on what `engine/src/main/resources/META-INF/native-image` names. After a dependency change, regenerate it with a GraalVM `JAVA_HOME` and compare the binary with the JVM engine:
-
-```
-bash ci/trace-native-image.sh
-bash ci/native-image.sh
-bash ci/native-smoke.sh engine/target/graalvm-native-image/chennai-engine
-```
-
-### Build all npm packages locally
-
-```
-bash wrapper/nodejs/scripts/build-local.sh
-```
-
-## Philosophy
-
-### Code analysis, not chat
-
-chennai was built on a simple conviction: an LLM that cannot _run code analysis_ is guessing. Most AI coding tools wrap a chat window around a vector index. They retrieve documentation, sprinkle in a few file contents, and hope the model's training prior is good enough. That works for boilerplate generation but fails for anything that requires precise answers about a real codebase -- reachability, data-flow paths, call graphs, dependency resolution.
-
-chennai is the opposite: the LLM is the _orchestrator_, not the oracle. The code analysis is done by real tools -- the chen DSL for graph traversals, the rusi analysis engine for Rust codebases, the data-flow engine for taint paths, graph algorithms for structural analysis, and ripgrep for source search. The agent's job is to decide _which_ tool to call and how to interpret the result, never to invent an answer from its training data.
-
-### Tools are first-class, not afterthoughts
-
-A typical AI coding tool has tools bolted on: "search the codebase," "read a file," maybe "run a test." The tool list is an implementation detail the user never sees.
-
-In chennai, the tools _are_ the interface. Every tool is a real analysis capability exposed directly in the TUI as well. Users can run `atom.method.name("auth").callee.toJson` in the REPL (atom mode) or ask the agent to call `rusi_query` (Rust mode), see the exact same result the agent would get, and then ask the agent to explain it. The agent's tool calls are streamed to the transcript in real time -- users watch the agent think, pick tools, and interpret results. Nothing is hidden.
-
-This design feeds both directions:
-
-- **User to Agent**: You can explore manually, then ask the agent to go deeper. The console history section of the system prompt means the agent knows what queries you already ran and what they returned, so follow-up questions have real context.
-- **Agent to User**: When the agent discovers something interesting, its tool results stay in the transcript. You can inspect the exact query that produced the finding.
-
-### The DSL is the interface (atom mode)
-
-The chen DSL is a user-facing query language designed for interactive exploration. The agent uses it via `atom_dsl_eval`, and you use it directly in the REPL with the same syntax, the same semantics, and the same results.
-
-This symmetry means the agent does not have a "special" way of querying the atom that is hidden from you. Every query the agent runs is one you could have typed yourself. There is no black box between the agent's reasoning and the actual code analysis -- the full traversal reference is available through `atom_traversal_docs`, and every tool result is visible.
-
-### The report is the interface (Rust mode)
-
-For Rust codebases, the rusi analysis report plays the same role as the Code Property Graph in atom mode. The agent queries the report using rusi-specific tools, and the results are structured evidence that can be inspected and cross-referenced with source code. The report contains declarations, imports, usages, security signals, call graph data, data-flow slices, and crypto evidence -- all organized into queryable sections.
-
-### Grounding rules and the trust boundary
-
-The system prompt's grounding rules are not decorative -- they are the contract that makes the tool-based architecture work:
-
-1. **Never invent call graphs, taints, or reachability.** Every claim must trace to a tool result.
-2. **Prefer structured evidence over source text search.** Traversals, report queries, and data-flow slices are structured evidence; text search is for cross-referencing.
-3. **If a tool returns nothing, state it plainly.** The agent must not dress up a grep-based guess as a real finding.
-4. **Concrete file:line references for every finding.** The user must be able to verify every claim.
-
-These rules mean the agent operates within a strict trust boundary. It is authorized to analyze the user's own code -- it does not need to be "harmless" or refuse to look at code. The tool results are the single source of truth, and the agent is explicitly directed to refuse to answer based on its training prior alone.
-
-### Offline-first, agent-optional
-
-The agent is a feature of chennai, not the product. Every analysis capability -- queries, data-flows, algorithms, graph traversals -- works offline with no API key, no network, and no LLM. In atom mode, the TUI is a fully functional static analysis environment by itself. For the other analyzers, the findings and the same views are built from their reports. The agent layer adds natural-language orchestration on top, but it is strictly additive.
-
-This means you can:
-
-- Explore code with the REPL during development (atom mode)
-- Run rusi analysis on Rust codebases for structured insights
-- Save queries as reproducible analysis steps
-- Run the agent only when you need natural-language reasoning about what you found
-
-The architecture ensures that the agent's value is proportional to the quality of the underlying analysis tools, not the size of the LLM's context window or training corpus.
+[Development and design](docs/development.md) has the build steps, the architecture and the ideas behind it.
 
 ## License
 

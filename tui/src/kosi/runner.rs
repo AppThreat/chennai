@@ -36,6 +36,7 @@ pub fn command(kosi: &Path) -> Launch {
 /// makes the parameters of HTTP handlers sources of untrusted input. The call graph holds only what
 /// its roots reach, and a library or a web service has no `main`, so every function is a root.
 pub fn run_kosi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
+    let _slot = crate::shared::slots::analyzer()?;
     let kosi = find_kosi()?;
     std::fs::create_dir_all(out_dir)
         .map_err(|e| format!("failed to create output dir {}: {e}", out_dir.display()))?;

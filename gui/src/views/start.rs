@@ -6,6 +6,7 @@ use crate::bridge;
 use crate::state::start::{Phase, StepState};
 use crate::state::{State, command_key};
 use chennai::agent::markdown::visible;
+use std::path::Path;
 use rune::{El, FileDialogOptions, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
@@ -28,6 +29,10 @@ fn open_button(k: &Kit, variant: ButtonVariant) -> El {
         .key("open-folder")
 }
 
+fn name_of(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+
 fn welcome(s: &State, k: &Kit) -> Vec<El> {
     let mut parts = vec![
         text("chennai").font(k.ty.body_medium).color(k.c.text_base),
@@ -41,10 +46,32 @@ fn welcome(s: &State, k: &Kit) -> Vec<El> {
             .child(open_button(k, ButtonVariant::Submit))
             .child(text("or drop a folder here").font(k.ty.ui).color(k.c.text_muted)),
     ];
+    // One project is as quickly chosen from the list below.
+    if s.last_open.len() > 1 && s.hub.sessions().is_empty() {
+        let names: Vec<String> = s.last_open.iter().map(|p| visible(&name_of(p))).collect();
+        let paths = s.last_open.clone();
+        parts.push(
+            col()
+                .w_full()
+                .pt(12.0)
+                .gap(6.0)
+                .child(text("Open when chennai was last left").font(k.ty.small_medium).color(k.c.text_muted))
+                .child(text(names.join(", ")).font(k.ty.ui).color(k.c.text_base).w_full().wrap().max_lines(3))
+                .child(
+                    row().child(
+                        Button::new(format!("Open these {}", paths.len()))
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State, _: &mut Tx| bridge::open_all(s, paths.clone()))
+                            .build(k)
+                            .key("open-last"),
+                    ),
+                ),
+        );
+    }
     if !s.settings.recent.is_empty() {
         parts.push(text("Recent").font(k.ty.small_medium).color(k.c.text_muted).pt(12.0));
         let rows = s.settings.recent.iter().enumerate().map(|(i, path)| {
-            let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+            let name = name_of(path);
             let whole = visible(&path.display().to_string());
             let path = path.clone();
             col()
@@ -100,6 +127,28 @@ fn steps(s: &State, k: &Kit) -> Vec<El> {
         out
     });
     parts.push(col().w_full().py(6.0).children(list));
+    // The question stays with its project, and another one can be looked at meanwhile.
+    if let Some(question) = s.question() {
+        let answer = |yes: bool| move |s: &mut State, tx: &mut Tx| s.answer(yes, tx);
+        parts.push(
+            col()
+                .key("question")
+                .w_full()
+                .padding(12.0)
+                .gap(10.0)
+                .radius(k.radius.md)
+                .border(1.0, k.c.border_base)
+                .role("group")
+                .label("A question before going on")
+                .child(text(visible(question)).font(k.ty.ui).color(k.c.text_base).w_full().wrap())
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(Button::new("Yes, do it").variant(ButtonVariant::Submit).on_press(answer(true)).build(k).key("answer-yes"))
+                        .child(Button::new("No").variant(ButtonVariant::Outline).on_press(answer(false)).build(k).key("answer-no")),
+                ),
+        );
+    }
     if let Phase::Failed(why) = &s.start.phase {
         parts.push(
             text(visible(why))
@@ -136,11 +185,9 @@ fn steps(s: &State, k: &Kit) -> Vec<El> {
         buttons = buttons.child(open_button(k, ButtonVariant::Outline)).child(
             Button::new("Back")
                 .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State, _: &mut Tx| {
-                    s.shut();
-                })
+                .on_press(|s: &mut State, tx: &mut Tx| s.shut(tx))
                 .build(k)
-                .key("back"),
+                .key("start-back"),
         );
         parts.push(buttons);
     }

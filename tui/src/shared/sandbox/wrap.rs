@@ -7,6 +7,7 @@ use super::safer::{self, Level, SaferExec};
 use super::{Mode, refused, say};
 use crate::shared::run::{self, Tool};
 use serde_json::Value;
+use crate::shared::context::{self, ProjectContext};
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader, Read};
@@ -168,6 +169,7 @@ pub fn wrap(plain: &Plain) -> io::Result<Option<Wrapped>> {
     command.args(arguments);
     let reads = grants.reads;
     let after = After {
+        context: context::current_or_user(),
         profile,
         check: plain.check,
         heard: Arc::default(),
@@ -290,6 +292,9 @@ pub struct Heard {
 }
 
 pub struct After {
+    /// What was refused belongs to the project that the program was started for, also when another
+    /// thread waits for it.
+    context: Arc<ProjectContext>,
     profile: &'static Profile,
     check: bool,
     heard: Arc<Mutex<Heard>>,
@@ -307,6 +312,10 @@ impl After {
 
     /// The program has ended by itself.
     pub fn finish(&self, success: bool) {
+        self.context.run(|| self.judge(success));
+    }
+
+    fn judge(&self, success: bool) {
         let heard = std::mem::take(&mut *self.heard.lock().unwrap_or_else(PoisonError::into_inner));
         if !self.check {
             return;

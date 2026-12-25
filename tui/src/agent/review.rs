@@ -11,7 +11,6 @@ use super::cwe::cwe_family;
 use crate::evidence::Evidence;
 use super::finding::{Finding, FindingSet, Location};
 use super::orchestrator::{run_subagent_with, Isolated};
-use super::process_note::ProcessNote;
 use super::record::{RefutationGround, Review, StageStatus, Verdict};
 use super::roles::project_roles_dir;
 use super::threat_model::ThreatModel;
@@ -82,8 +81,7 @@ pub fn apply_scope_rules(ctx: &AgentCtx, model: &ThreatModel) -> usize {
 
 /// Write the findings to the agent state, so that a stopped run keeps its answers.
 pub fn save(ctx: &AgentCtx) {
-    let findings = ctx.findings.lock().unwrap();
-    let _ = ProcessNote::save_findings(ctx.source_root.as_deref(), &findings);
+    ctx.save_findings();
 }
 
 /// The budget of the stage while several reviews run.
@@ -673,6 +671,7 @@ fn cited_line(root: &str, file: &str, line: u64) -> Result<Location, String> {
 pub(crate) mod tests {
     use super::*;
     use crate::agent::finding::{AuditProgress, Confidence, RunProfile, Severity, TokenLedger};
+    use crate::agent::process_note::ProcessNote;
     use crate::agent::proof::{FlowPath, FlowStep, Proof, ProofKind, ProofState};
     use crate::agent::provider::{
         AgentEvent, ContentBlock, EventSink, LlmProvider, Message, ProviderError, TurnRequest,
@@ -853,6 +852,7 @@ pub(crate) mod tests {
             proof,
             sanitizers_checked: vec!["FINDER-SANITIZER".into()],
             grounded_by: Some("FINDER-GROUND".into()),
+            origin: None,
             remediation: Some("FINDER-REMEDIATION".into()),
             review: None,
             reproduction: None,

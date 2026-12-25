@@ -2,21 +2,25 @@
 
 use chennai::agent::report::SchemaVersion;
 use chennai::agent::{self, AgentCtx, DebugLogger};
+use chennai::analysis::current;
 use chennai::analysis;
 use chennai::config::Config;
 use chennai::shared;
 use chennai::startup::{
     default_reports_dir, existing_bom, load_or_generate_bom, memory_index, non_atom_prompt,
-    open_atom_engine, project_root, OpenAtom, Project,
+    open_atom_engine, project_of_own_atom, project_root, OpenAtom, Project,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// Answer `question` about a project whose analysis is there, or can be made without asking.
 pub fn ask(project: Project, question: String, json: Option<SchemaVersion>) -> Result<(), Box<dyn std::error::Error>> {
+    if current::atom_copy().is_none() {
+        project.bring_up_to_date();
+    }
     match &project.language {
         Some(language) => ask_without_atom(&project, language, question, json),
-        None => match project.atom() {
+        None => match current::atom_copy().map(Path::to_path_buf).or_else(|| project.atom()) {
             Some(atom) => ask_atom(&project, &atom, question, json),
             None => Err(format!(
                 "no .atom file in {} — generate one first with: atom --with-data-deps <source_dir>",
@@ -34,7 +38,8 @@ fn ask_atom(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let options = &project.options;
     let config = &options.config;
-    let source_root = options.source.clone();
+    let own_project = || project_of_own_atom(atom).map(|p| p.to_string_lossy().into_owned());
+    let source_root = options.source.clone().or_else(own_project);
     let OpenAtom { engine, summary, tags } =
         open_atom_engine(atom, source_root.as_deref(), options.engine.as_deref(), config)
             .map_err(|e| e as Box<dyn std::error::Error>)?;
@@ -82,7 +87,7 @@ fn ask_without_atom(
     let source_dir = &project.source_dir;
     let reports_dir = options.reports_dir.clone().unwrap_or_else(|| default_reports_dir(source_dir));
     let mut bom_store = existing_bom(source_dir, &reports_dir);
-    let mut backend = analysis::load_existing(language, source_dir, &reports_dir);
+    let mut backend = current::existing_report(language, source_dir, &reports_dir);
     if !bom_store.loaded || backend.is_none() {
         bom_store = load_or_generate_bom(source_dir, &reports_dir, language);
         backend = analysis::load_or_run(language, source_dir, &reports_dir)

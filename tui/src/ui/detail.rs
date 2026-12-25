@@ -11,10 +11,8 @@ use ratatui::Frame;
 
 pub(super) fn render_node_detail(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let focused = app.focus == Panel::Output && app.detail_focused;
-    let detail = match app.detail.as_ref() {
-        Some(d) => d.clone(),
-        None => return,
-    };
+    // Borrowed, not copied: the rows and the code of a large method are megabytes.
+    let Some(detail) = &app.detail else { return };
 
     let title = if detail.child_title.is_empty() {
         " Detail ".to_string()
@@ -198,13 +196,13 @@ mod tests {
         let theme = Theme::dark();
         for (width, height) in SIZES {
             let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
-            app.output = Some(ResultTable {
+            app.output = Some(std::sync::Arc::new(ResultTable {
                 title: "Methods".into(),
                 columns: vec!["Name".into()],
                 rows: vec![vec![Cell { v: "f".into(), k: "name".into() }]],
                 total: 1,
                 offset: 0,
-            });
+            }));
             app.recompute_table_view();
             app.focus = Panel::Output;
             app.detail_query_kind = Some("methods".into());

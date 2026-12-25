@@ -79,7 +79,7 @@ fn explore() -> (tempfile::TempDir, Runtime<State>) {
     let dir = tempfile::tempdir().unwrap();
     let mut rt = start(State::default());
     open(&mut rt, scanned(dir.path()));
-    command(&mut rt, '4');
+    section(&mut rt, '4');
     assert_eq!(rt.state.section, Section::Explore);
     (dir, rt)
 }
@@ -170,9 +170,10 @@ fn the_chosen_row_is_shown_with_its_code_and_each_value_can_be_copied() {
 fn a_large_table_is_ordered_away_from_the_window() {
     let (_dir, mut rt) = explore();
     add(&mut rt, |s| s.explore.add_table("atom.method", table(50_000), None));
-    let asked = std::time::Instant::now();
-    add(&mut rt, |s| s.sort_table("c0", rune_kit::SortDir::Descending));
-    assert!(asked.elapsed() < std::time::Duration::from_millis(1500), "{:?}", asked.elapsed());
+    add(&mut rt, |s| {
+        s.sort_table("c0", rune_kit::SortDir::Descending);
+        assert!(s.explore.table().unwrap().ordering, "the window waited for the order");
+    });
     wait(&mut rt, |rt| !rt.state.explore.table().unwrap().ordering);
     assert_eq!(order(&rt)[0], 49_999);
     assert!(rt.elements().len() < 2000, "only the rows on screen are built");
@@ -216,9 +217,9 @@ fn earlier_results_are_reached_with_back_and_forward() {
 fn a_failure_is_shown_in_full_and_can_be_copied() {
     let (_dir, mut rt) = explore();
     add(&mut rt, |s| {
-        if let Some(project) = &mut s.project {
+        if let Some(driver) = s.app_mut() {
             let message = "eval failed: not a member\natom.method.nmae\n           ^".into();
-            project.driver.app.failure = Some(chennai::app::Failure { what: "atom.method.nmae".into(), message, scroll: 0 });
+            driver.failure = Some(chennai::app::Failure { what: "atom.method.nmae".into(), message, scroll: 0 });
         }
     });
     assert!(has(&rt, "failure") && tree(&rt).contains("not a member"));
@@ -239,6 +240,8 @@ fn a_completion_is_waited_for_beside_the_window_and_dropped_when_the_line_change
                    echo \"{\\\"id\\\":$id,\\\"ok\\\":true,\\\"data\\\":{\\\"completions\\\":[\\\"method\\\"]}}\"; done\n";
     std::fs::write(&script, answers).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The program enters a context at its start, and the engine is started in one.
+    chennai::shared::context::ProjectContext::user().enter();
     let engine = chennai::engine::Engine::spawn(&script, None, &[]).unwrap();
     let mut asked = project(dir.path());
     asked.driver.app.engine = Some(std::sync::Arc::new(std::sync::Mutex::new(engine)));

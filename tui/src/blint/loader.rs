@@ -119,7 +119,7 @@ fn load_callgraph_sidecars(dir: &Path) -> Vec<(String, serde_json::Value)> {
         if let Ok(report) = LoadedReport::from_file(&p)
             && report.report.get("nodes").map(|n| n.is_array()).unwrap_or(false)
         {
-            out.push((label, report.report));
+            out.push((label, serde_json::Value::clone(&report.report)));
         }
     }
     out

@@ -55,7 +55,7 @@ fn app_in(context: Context) -> App {
             app.findings.asking = Some(String::new());
         }
         Context::Table | Context::Filter | Context::Detail | Context::InsideDetail => {
-            app.output = Some(table());
+            app.output = Some(table().into());
             app.recompute_table_view();
             app.table_filter_edit = context == Context::Filter;
             if matches!(context, Context::Detail | Context::InsideDetail) {
@@ -179,7 +179,7 @@ fn escape_goes_one_step_back_and_never_quits() {
     assert!(!app.should_quit);
     assert_eq!(app.status, "q leaves chennai");
     // From a table it goes back to the findings, and in the REPL it clears the line first.
-    app.output = Some(table());
+    app.output = Some(table().into());
     app.recompute_table_view();
     press(&mut app, KeyCode::Esc);
     assert!(app.showing_findings());
@@ -560,7 +560,7 @@ fn a_question_without_a_line_of_its_own_changes_no_other() {
 #[test]
 fn a_table_says_how_many_rows_its_filter_lets_through() {
     let mut app = plain();
-    app.output = Some(table());
+    app.output = Some(table().into());
     app.recompute_table_view();
     press(&mut app, KeyCode::Char('/'));
     press(&mut app, KeyCode::Char('a'));

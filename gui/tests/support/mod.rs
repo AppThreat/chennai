@@ -125,6 +125,7 @@ pub fn finding(title: &str, severity: Severity, sink: u32, steps: &[(u32, &str)]
         proof,
         sanitizers_checked: Vec::new(),
         grounded_by: None,
+        origin: None,
         remediation: Some("Pass the value as an argument, not as part of a command line.".into()),
         review: None,
         reproduction: None,
@@ -178,4 +179,12 @@ pub fn command(rt: &mut Runtime<State>, c: char) {
         mods.ctrl = true;
     }
     press(rt, Key::Command(c), mods);
+}
+
+/// The chord of the section at `number`, from one: the command key with Option on macOS, Alt
+/// elsewhere.
+pub fn section(rt: &mut Runtime<State>, number: char) {
+    let mut mods = Mods { alt: true, ..Mods::default() };
+    mods.cmd = cfg!(target_os = "macos");
+    press(rt, Key::Command(number), mods);
 }

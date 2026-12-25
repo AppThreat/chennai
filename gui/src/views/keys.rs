@@ -1,7 +1,7 @@
 //! The keys of the window, as the list that `?` opens shows them. A test holds the table and what
 //! the keys do together.
 
-use crate::state::{Section, command_key};
+use crate::state::{Section, command_key, section_key};
 
 /// One line of the list.
 pub struct Line {
@@ -16,7 +16,11 @@ pub struct Line {
 
 impl Line {
     pub fn shown(&self) -> String {
-        let words = self.shown.split(' ').map(|w| w.strip_prefix("mod+").map_or_else(|| w.to_string(), command_key));
+        let words = self.shown.split(' ').map(|w| match (w.strip_prefix("mod+"), w.strip_prefix("section+")) {
+            (Some(key), _) => command_key(key),
+            (_, Some(number)) => section_key(number.parse().unwrap_or(1)),
+            _ => w.to_string(),
+        });
         words.collect::<Vec<_>>().join(" ")
     }
 }
@@ -31,12 +35,15 @@ const FINDINGS: Option<Section> = Some(Section::Findings);
 const FILES: Option<Section> = Some(Section::Files);
 const EXPLORE: Option<Section> = Some(Section::Explore);
 const COMPONENTS: Option<Section> = Some(Section::Components);
+const WORKFLOWS: Option<Section> = Some(Section::Workflows);
 const AGENT: Option<Section> = Some(Section::Agent);
 
 pub const KEYS: &[Line] = &[
     line(ALL, "mod+K", "Search everything that can be done", &["mod+k"]),
     line(ALL, "mod+O", "Open a folder", &["mod+o"]),
-    line(ALL, "mod+1  to 6", "Go to a section", &["mod+1", "mod+2", "mod+3", "mod+4", "mod+5", "mod+6"]),
+    line(ALL, "mod+1  to 9", "Go to a project", &["mod+1", "mod+2", "mod+3", "mod+4", "mod+5", "mod+6", "mod+7", "mod+8", "mod+9"]),
+    line(ALL, "Ctrl+Tab  Ctrl+Shift+Tab", "Next and previous project", &[]),
+    line(ALL, "section+1  to 7", "Go to a section", &["alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7"]),
     line(ALL, "mod+[  mod+]", "Back and forward", &["mod+[", "mod+]"]),
     line(ALL, "mod+B", "Show or hide the sidebar", &["mod+b"]),
     line(ALL, "?", "This list", &[]),
@@ -47,6 +54,7 @@ pub const KEYS: &[Line] = &[
     line(FINDINGS, "a  x  z  u", "Accept, dismiss, postpone, undo", &["a", "x", "z", "u"]),
     line(FINDINGS, "e", "Open in the editor", &["e"]),
     line(FINDINGS, "i  c  m", "Ask the agent, copy the path, copy as Markdown", &["i", "c", "m"]),
+    line(FINDINGS, "p  v", "Patch, compare the ticked findings", &["p", "v"]),
     line(FINDINGS, "g", "Group by the next thing", &["g"]),
     line(FINDINGS, "/", "Filter the findings", &["/"]),
     line(FINDINGS, "Esc", "Untick all", &["Escape"]),
@@ -68,6 +76,13 @@ pub const KEYS: &[Line] = &[
     line(COMPONENTS, "s  d", "Sort by the next column, turn the order around", &["s", "d"]),
     line(COMPONENTS, "c  /", "Copy the purl, search", &["c", "/"]),
     line(OVERVIEW, "f  b", "Show the findings, the components", &["f", "b"]),
+    line(WORKFLOWS, "Up  Down  j  k", "Choose a run", &["Up", "Down", "j", "k"]),
+    line(WORKFLOWS, "s  a  p  q  b", "Scan, audit, patch, question, SBOM", &["s", "a", "p", "q", "b"]),
+    line(WORKFLOWS, "Enter  l  o", "Its result, its log, its folder", &["Enter", "l", "o"]),
+    line(WORKFLOWS, "v", "What a partial run did not cover", &["v"]),
+    line(WORKFLOWS, "x  r  Del", "Stop, run again, remove", &["x", "r", "Delete"]),
+    line(WORKFLOWS, "Left  Right  c  C", "Files of a patch, copy one, copy all", &["Left", "Right", "c", "C"]),
+    line(WORKFLOWS, "Esc", "Back to the run", &["Escape"]),
     line(AGENT, "/", "Go to the question", &["/"]),
     line(AGENT, "Esc", "Stop the agent", &["Escape"]),
     line(AGENT, "Home  End  PageUp  PageDown", "Move through the conversation", &["Home", "End", "PageUp", "PageDown"]),
@@ -84,6 +99,7 @@ pub fn name(key: &rune::Key) -> Option<String> {
         Key::Left => "Left",
         Key::Right => "Right",
         Key::Enter => "Enter",
+        Key::Delete => "Delete",
         Key::Escape => "Escape",
         Key::Home => "Home",
         Key::End => "End",

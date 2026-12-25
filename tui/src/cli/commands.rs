@@ -132,6 +132,24 @@ pub fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>
             },
         )
         }
+        CliCommand::MakeBom { path, reports_dir } => {
+            begin(path);
+            let language = bom::detect_language(path).unwrap_or_default();
+            chennai::events::progress(|| "running cdxgen".into());
+            let mut made = None;
+            for lifecycle in bom::LIFECYCLES {
+                match bom::generate_bom(path, reports_dir, lifecycle, Some(&language).filter(|l| !l.is_empty()).map(String::as_str)) {
+                    Ok(path) => made = Some(path),
+                    Err(e) => eprintln!("[bom] {lifecycle}: {e}"),
+                }
+                if made.is_some() {
+                    break;
+                }
+            }
+            let made = made.ok_or("cdxgen made no SBOM; the log says why")?;
+            println!("{}", made.display());
+            Ok(())
+        }
         CliCommand::Scan {
             path, source, engine, since, reports_dir, json, export, min_severity, fail_on, rules, list_rules, baseline,
             threat_model, allow_build,

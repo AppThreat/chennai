@@ -561,16 +561,10 @@ pub fn finalize_run_with_options(
     }; // findings lock released here
 
     // --- Persist Process Note ---
-    {
-        let note = ctx.process_note.lock().unwrap();
-        let _ = note.save(ctx.source_root.as_deref());
-    } // note lock released here
+    ctx.save_note();
 
     // --- Persist findings ---
-    {
-        let findings = ctx.findings.lock().unwrap();
-        let _ = ProcessNote::save_findings(ctx.source_root.as_deref(), &findings);
-    } // findings lock released here
+    ctx.save_findings();
 
     // --- Print ledger summary ---
     {
@@ -647,7 +641,7 @@ pub fn finalize_run_with_options(
         if !report.is_empty() {
             eprintln!("{report}");
         }
-        let _ = profile.save(ctx.source_root.as_deref());
+        ctx.save_profile(&profile);
     } // profile lock released here
 }
 
@@ -748,18 +742,12 @@ pub fn run_orchestrator_async(
     };
     let ending = drive(ctx, &mut transcript, &turns, &mut ChannelSink(tx.clone()), &mut run);
     // Persist agent state for resumability.
-    {
-        let note = ctx.process_note.lock().unwrap();
-        let _ = note.save(ctx.source_root.as_deref());
-    }
-    {
-        let findings = ctx.findings.lock().unwrap();
-        let _ = ProcessNote::save_findings(ctx.source_root.as_deref(), &findings);
-    }
+    ctx.save_note();
+    ctx.save_findings();
     record_orchestrator_segment(ctx, run_start, "orchestrator", ending.status);
     {
         let profile = ctx.run_profile.lock().unwrap();
-        let _ = profile.save(ctx.source_root.as_deref());
+        ctx.save_profile(&profile);
     }
 
     // A prompt that was refused before any work is not kept for the next one.

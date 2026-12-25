@@ -15,6 +15,9 @@ pub struct Args {
     /// Omit this to run a subcommand (e.g. `chennai setup`).
     #[arg()]
     pub path: Option<PathBuf>,
+    /// More projects, each of which is opened as a session of its own (Ctrl+T switches).
+    #[arg(value_name = "MORE_PATHS")]
+    pub more: Vec<PathBuf>,
     #[arg(long)]
     pub engine: Option<String>,
     /// Run the analyzers and other programs in a sandbox made with safer-exec: off (the default),
@@ -65,6 +68,10 @@ pub struct Args {
     /// dosai_*, blint_*) to timestamped JSON files under `.chen/chennai-debug-logs/`.
     #[arg(long, default_value_t = false)]
     pub debug: bool,
+    /// Do not keep the questions and answers of an interactive session below `.chen`.
+    /// `conversations = false` in the config file does the same.
+    #[arg(long)]
+    pub no_conversations: bool,
     /// Use the orchestrator loop: the agent delegates analysis to focused
     /// sub-agents with isolated contexts, then synthesizes their results.
     #[arg(long, default_value_t = false)]
@@ -97,6 +104,15 @@ pub struct Args {
     /// left out is printed, and report.json keeps all.
     #[arg(long, value_enum)]
     pub min_severity: Option<MinSeverity>,
+    /// For a program that runs chennai: append what the run does to this file, as one JSON object a
+    /// line. The schema is in the documentation of the events module. With it the run takes `stop`
+    /// on standard input as a first Ctrl+C, and ends when that input is closed.
+    #[arg(long, global = true, hide = true, value_name = "FILE")]
+    pub events: Option<PathBuf>,
+    /// For a program that runs chennai: an atom of the code as it is, to use in place of one that
+    /// this run would make, or that the program has open and locked.
+    #[arg(long, global = true, hide = true, value_name = "FILE")]
+    pub atom_copy: Option<PathBuf>,
     /// Subcommand to run instead of launching the TUI.
     #[command(subcommand)]
     pub command: Option<CliCommand>,
@@ -106,6 +122,14 @@ pub struct Args {
 #[derive(Parser, Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum CliCommand {
+    /// Make the SBOM of a project with cdxgen, for an interface that shows it.
+    #[command(name = "make-bom", hide = true)]
+    MakeBom {
+        #[arg()]
+        path: PathBuf,
+        #[arg(long)]
+        reports_dir: PathBuf,
+    },
     /// Open the desktop interface, chennai-gui. It is looked for next to this program and on PATH.
     Gui {
         /// Project path (directory, .atom file or binary). Without one the window shows the
@@ -655,4 +679,25 @@ pub enum ThreatModelCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum FailOn {
     New,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn several_paths_are_several_projects_and_no_command_is_taken_for_one() {
+        let parsed = |line: &str| Args::try_parse_from(line.split(' ')).unwrap();
+        let args = parsed("chennai a b c");
+        assert_eq!((args.path, args.more.len(), args.command.is_none()), (Some("a".into()), 2, true));
+        assert!(parsed("chennai a").more.is_empty());
+        for command in Args::command().get_subcommands() {
+            let name = command.get_name();
+            let found = Args::try_parse_from(["chennai", name, "--help"]).unwrap_err();
+            assert!(found.to_string().contains(&format!("chennai {name}")), "{name}: {found}");
+        }
+        assert!(parsed("chennai scan a").command.is_some());
+        assert!(parsed("chennai --engine e scan a").command.is_some());
+    }
 }

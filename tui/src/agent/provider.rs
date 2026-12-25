@@ -236,6 +236,28 @@ pub trait LlmProvider {
     }
 }
 
+/// A provider whose calls take one of the places of [`crate::shared::slots`], so that many
+/// sessions and agents do not send more at once than the user allows.
+pub struct Counted<P>(pub P);
+
+impl<P: LlmProvider> LlmProvider for Counted<P> {
+    fn stream_turn(&self, req: &TurnRequest, sink: &mut dyn EventSink) -> Result<TurnResult, ProviderError> {
+        use std::sync::atomic::Ordering;
+        let stopped = || req.cancel.load(Ordering::SeqCst);
+        // A request that was given up is left to the provider, which says so in its own words.
+        let _slot = crate::shared::slots::take(crate::shared::slots::Kind::Model, stopped);
+        let result = self.0.stream_turn(req, sink);
+        if let Ok(TurnResult { usage: Some((input, output)), .. }) = &result {
+            crate::events::used((*input).into(), (*output).into());
+        }
+        result
+    }
+
+    fn settings(&self) -> &ModelSettings {
+        self.0.settings()
+    }
+}
+
 /// The provider of a run without a model.
 pub struct NoModel;
 

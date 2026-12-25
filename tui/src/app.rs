@@ -12,6 +12,7 @@ use crate::findings::Findings;
 use crate::model::{Flow, FlowSet, NodeDetail, ResultTable, StarterQuestion, Summary};
 use crate::repl::Repl;
 use crate::shared::backend::{BACKEND_NAMES, Backend};
+use crate::shared::context::ProjectContext;
 use crate::palette::Palette;
 use crate::views::{self, Shown, View};
 use crate::wake::Waker;
@@ -22,14 +23,17 @@ use ratatui::layout::Rect;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::thread;
 use std::time::Instant;
 
 mod agent;
+mod analysis;
+pub use analysis::Checking;
 mod command_line;
 mod completion;
 mod failure;
 mod flows;
+mod conversation;
+pub(crate) use conversation::FOLDER as CONVERSATIONS;
 mod history;
 mod input;
 mod report;
@@ -38,8 +42,10 @@ mod screen;
 mod source;
 mod starters;
 mod table;
+mod waiting;
 
 use requests::ask;
+use waiting::Waiting;
 
 pub use completion::{Completing, Question, completion_words};
 pub use failure::Failure;
@@ -231,7 +237,8 @@ pub struct App {
     pub engine: Option<Arc<Mutex<Engine>>>,
     pub atom_path: String,
     pub summary: Summary,
-    pub output: Option<ResultTable>,
+    /// The table that is shown. The history keeps it too, so it is shared and not copied.
+    pub output: Option<Arc<ResultTable>>,
     /// Data-flow result; when present the Output panel renders a master/detail flow view instead
     /// of the generic table.
     pub flows: Option<FlowSet>,
@@ -361,12 +368,16 @@ pub struct App {
     pub agent_report_saved: bool,
     /// Where the last report was written.
     pub report_path: Option<std::path::PathBuf>,
+    /// The call of the agent whose flows are in the flow view.
+    agent_flows: Option<String>,
     /// How often the transcript was begun anew, which tells one question of the agent from the next.
     pub(crate) agent_turn: u64,
     /// Conversation history (LLM messages) carried across prompts so follow-up
     /// questions retain context from earlier turns. Seeded into each new agent
     /// run and refreshed when the run completes. Cleared by `clear_session`.
     pub agent_history: Vec<crate::agent::provider::Message>,
+    /// What is kept of the questions and answers.
+    pub(crate) conversation: conversation::Conversation,
     /// When true, thinking blocks are shown in full (not collapsed to 120-char preview).
     pub agent_thinking_expanded: bool,
     /// Cumulative token usage across the current agent run (for the usage meter).
@@ -414,10 +425,17 @@ pub struct App {
     // Background startup tasks (cdxgen, atom, rusi) and initialisation phase.
     pub bg_progress: Arc<Mutex<Vec<BgTaskInfo>>>,
     pub init_phase: InitPhase,
+    /// Whether the engine of a session that was ready was ended to save memory, and is being
+    /// opened again.
+    pub(crate) engine_slept: bool,
     /// Atom path to use once deferred init completes (set at the start).
     pub deferred_atom_path: Option<String>,
     /// Engine command path for deferred init.
     pub deferred_engine_cmd: Option<String>,
+    /// A report that is there and is still to be read. The driver has a thread do it.
+    pub(crate) to_read: Option<crate::startup::ReadJob>,
+    /// The commands and views that wait for the analysis of a start.
+    pub(crate) waiting: std::collections::VecDeque<Waiting>,
     /// Reports directory for deferred init.
     pub deferred_reports_dir: Option<String>,
     /// Project source root directory (used by the `:memory` command and other
@@ -438,6 +456,18 @@ pub struct App {
     pub touched: bool,
     /// Called by the background threads when they have something for [`crate::driver::Driver::tick`].
     pub waker: Waker,
+    /// The project that the session works on. Its threads and commands run in it, so that what
+    /// another session opens changes nothing here.
+    pub context: Arc<ProjectContext>,
+    /// Whether the analysis that is shown is still about the code.
+    pub analysis: Checking,
+    /// The scan of the whole project that follows the one of the open analysis.
+    pub(crate) whole: crate::findings::Whole,
+    /// The findings that workflows of this session reported, which stay when the rules are applied
+    /// again.
+    pub(crate) from_workflows: Vec<crate::agent::finding::Finding>,
+    /// What was asked of the interface as a whole, which [`crate::hub::Hub::act`] takes.
+    pub requested: Option<crate::hub::Request>,
     /// Whether leaving was asked for once while there is something to lose.
     pub quit_asked: bool,
     /// The editor that the interface is to start.
@@ -445,6 +475,12 @@ pub struct App {
 }
 
 impl App {
+    /// Do `work` for the project of this session.
+    pub(crate) fn in_project<T>(&mut self, work: impl FnOnce(&mut App) -> T) -> T {
+        let context = self.context.clone();
+        context.run(|| work(self))
+    }
+
     pub fn new(engine: Option<Arc<Mutex<Engine>>>, atom_path: String, summary: Summary, source_root: Option<String>) -> Self {
         App {
             engine,
@@ -529,8 +565,10 @@ impl App {
             agent_slash_effort: None,
             agent_report_saved: false,
             report_path: None,
+            agent_flows: None,
             agent_turn: 0,
             agent_history: Vec::new(),
+            conversation: Default::default(),
             agent_thinking_expanded: false,
             agent_total_in: 0,
             agent_total_out: 0,
@@ -543,8 +581,11 @@ impl App {
             backend: None,
             bg_progress: Arc::new(Mutex::new(Vec::new())),
             init_phase: InitPhase::Ready,
+            engine_slept: false,
             deferred_atom_path: None,
             deferred_engine_cmd: None,
+            to_read: None,
+            waiting: Default::default(),
             deferred_reports_dir: None,
             source_root,
             session_plan: None,
@@ -554,6 +595,11 @@ impl App {
             help: None,
             touched: false,
             waker: Waker::default(),
+            context: crate::shared::context::current_or_user(),
+            analysis: Checking::default(),
+            whole: Default::default(),
+            from_workflows: Vec::new(),
+            requested: None,
             quit_asked: false,
             editor_request: None,
         }

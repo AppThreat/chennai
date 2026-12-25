@@ -64,6 +64,16 @@ impl Engine {
 
     /// Spawn the engine in `--serve` mode. It will be asked to open `atom`, which it writes to when it
     /// closes it, and reads in `reads`.
+    /// Keep the engine when the scope that started it ends, for as long as it is held.
+    pub(crate) fn outlive_scope(&self) {
+        self._child.outlive_scope();
+    }
+
+    /// The process of the engine.
+    pub(crate) fn pid(&self) -> u32 {
+        self._child.id()
+    }
+
     pub fn spawn(command: &Path, atom: Option<&Path>, reads: &[&Path]) -> Result<Self, EngineError> {
         let mut launch = Launch::new(Tool::Engine, command);
         launch.arg("--serve");

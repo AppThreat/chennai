@@ -1,0 +1,458 @@
+//! The keys and the mouse of an interface with sessions. Everything about one session goes to that
+//! session. Ctrl+T leads the commands about sessions, because no key of a session uses it, a
+//! terminal does not take it and tmux passes it on.
+
+use chennai::hub::{Hub, Kind, Request, Start, parse_command};
+use chennai::hub::workflow::Status;
+use chennai::keys;
+use chennai::ui::sessions::{self, Job, Named, Over};
+use chennai::ui::{self, theme::Theme};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use std::path::PathBuf;
+
+/// What the interface keeps beside the hub.
+#[derive(Default)]
+pub struct View {
+    pub over: Over,
+    /// Where the strip that was drawn last names each session.
+    named: Named,
+    pub quit: bool,
+}
+
+pub fn draw(frame: &mut ratatui::Frame, hub: &mut Hub, view: &mut View, theme: &Theme) {
+    let (strip, area) = sessions::areas(frame.area(), hub);
+    let drawn = hub.with_current(|driver| ui::render_in(frame, &mut driver.app, theme, area));
+    if drawn.is_none() {
+        sessions::render_page(frame, hub, theme, area);
+    }
+    view.named = strip.map(|strip| sessions::render_strip(frame, hub, theme, strip)).unwrap_or_default();
+    sessions::render_over(frame, hub, theme, &view.over);
+}
+
+pub fn mouse(hub: &mut Hub, view: &mut View, event: MouseEvent) {
+    let wheel = match event.kind {
+        MouseEventKind::ScrollDown => Some(3_isize),
+        MouseEventKind::ScrollUp => Some(-3),
+        _ => None,
+    };
+    if let (Over::Read { top, lines, .. }, Some(by)) = (&mut view.over, wheel) {
+        *top = top.saturating_add_signed(by).min(lines.len().saturating_sub(1));
+        return;
+    }
+    if let Over::List { chosen, search } = &mut view.over {
+        let last = sessions::found(hub, search).len().saturating_sub(1);
+        match event.kind {
+            MouseEventKind::ScrollDown => *chosen = (*chosen + 1).min(last),
+            MouseEventKind::ScrollUp => *chosen = chosen.saturating_sub(1),
+            _ => {}
+        }
+        return;
+    }
+    if view.over != Over::Nothing {
+        return;
+    }
+    if !view.named.is_empty() && event.row == 0 {
+        if event.kind == MouseEventKind::Down(MouseButton::Left)
+            && let Some((_, at)) = view.named.iter().find(|(columns, _)| columns.contains(&event.column))
+        {
+            hub.switch_to(*at);
+        }
+        return;
+    }
+    hub.with_current(|driver| keys::handle_mouse(&mut driver.app, event));
+    requested(hub, view);
+}
+
+pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    match std::mem::take(&mut view.over) {
+        Over::Nothing => {}
+        Over::Leader => return after_leader(hub, view, key),
+        Over::List { search, chosen } => return in_list(hub, view, key, search, chosen),
+        Over::Open(typed) => return typing_path(hub, view, key, typed),
+        Over::Ask { question, typed } => return typing_ask(hub, view, key, question, typed),
+        Over::Workflows { chosen } => return in_workflows(hub, view, key, chosen),
+        Over::Read { title, lines, top, back } => {
+            let last = lines.len().saturating_sub(1);
+            let top = match key.code {
+                KeyCode::Esc | KeyCode::Char('q') => return view.over = Over::Workflows { chosen: back },
+                KeyCode::Up | KeyCode::Char('k') => top.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => (top + 1).min(last),
+                KeyCode::PageUp => top.saturating_sub(20),
+                KeyCode::PageDown | KeyCode::Char(' ') => (top + 20).min(last),
+                KeyCode::Home => 0,
+                KeyCode::End => lines.len().saturating_sub(20),
+                _ => top,
+            };
+            view.over = Over::Read { title, lines, top, back };
+            return;
+        }
+        Over::Close(id) => {
+            match key.code {
+                KeyCode::Char('w') => {
+                    if let Some(at) = hub.index_of(id) {
+                        close(hub, view, at);
+                    }
+                }
+                KeyCode::Esc => {}
+                _ => view.over = Over::Close(id),
+            }
+            return;
+        }
+        Over::Quit => {
+            match key.code {
+                KeyCode::Char('q') => view.quit = true,
+                KeyCode::Char('c') if ctrl => view.quit = true,
+                KeyCode::Esc => {}
+                _ => view.over = Over::Quit,
+            }
+            return;
+        }
+    }
+    if ctrl && key.code == KeyCode::Char('t') {
+        view.over = Over::Leader;
+        return;
+    }
+    if hub.current().is_some_and(|s| s.driver().is_none()) {
+        match key.code {
+            KeyCode::Char('y') => hub.answer(true),
+            KeyCode::Char('n') => hub.answer(false),
+            KeyCode::Char('q') => leave(hub, view),
+            KeyCode::Char('c') if ctrl => leave(hub, view),
+            _ => {}
+        }
+        return;
+    }
+    let elsewhere = hub.current().and_then(|s| s.driver()).is_some_and(|d| d.app.palette.is_none());
+    hub.with_current(|driver| {
+        let reports_dir = driver.reports_dir().to_path_buf();
+        keys::handle_key(&mut driver.app, key, &reports_dir);
+    });
+    // The palette has just been opened.
+    if elsewhere && hub.current().and_then(|s| s.driver()).is_some_and(|d| d.app.palette.is_some()) {
+        let entries = hub.elsewhere();
+        hub.with_current(|driver| {
+            if let Some(palette) = &mut driver.app.palette {
+                palette.add(entries);
+            }
+        });
+    }
+    let quit = hub.with_current(|driver| std::mem::take(&mut driver.app.should_quit));
+    requested(hub, view);
+    if quit == Some(true) {
+        leave(hub, view);
+    }
+}
+
+/// Do what the current session asked of the interface as a whole.
+fn requested(hub: &mut Hub, view: &mut View) {
+    let request = hub.with_current(|driver| driver.app.requested.take()).flatten();
+    match request.and_then(|request| hub.act(request)) {
+        Some(Request::Open) => view.over = Over::Open(String::new()),
+        Some(Request::List) => view.over = Over::List { search: String::new(), chosen: hub.current_index() },
+        Some(Request::Close) => ask_to_close(hub, view, hub.current_index()),
+        Some(Request::Workflows) => open_workflows(hub, view),
+        _ => {}
+    }
+}
+
+fn open_workflows(hub: &Hub, view: &mut View) {
+    hub.load_past(hub.current_index());
+    view.over = Over::Workflows { chosen: first_chosen(hub.workflows().iter().map(|w| w.status)) };
+}
+
+/// The line to begin with: the first workflow that has not ended, or else the latest one. The keys
+/// that stop one or open its result are mostly for these.
+fn first_chosen(statuses: impl ExactSizeIterator<Item = Status> + Clone) -> usize {
+    let latest = statuses.len().saturating_sub(1);
+    statuses.clone().position(|status| !status.is_over()).unwrap_or(latest)
+}
+
+/// Leave, after saying what still runs in other sessions.
+fn leave(hub: &Hub, view: &mut View) {
+    let current = hub.current().map(|s| s.id);
+    // The question of a session itself does not know of its workflows.
+    let workflows = hub.workflows().iter().any(|w| !w.status.is_over());
+    let others = hub.sessions().iter().map(|s| s.id).filter(|id| Some(*id) != current);
+    match workflows || others.into_iter().any(|id| hub.loses_work(id)) {
+        true => view.over = Over::Quit,
+        false => view.quit = true,
+    }
+}
+
+fn ask_to_close(hub: &mut Hub, view: &mut View, at: usize) {
+    let Some(session) = hub.sessions().get(at) else { return };
+    if hub.loses_work(session.id) {
+        view.over = Over::Close(session.id);
+    } else {
+        close(hub, view, at);
+    }
+}
+
+fn close(hub: &mut Hub, view: &mut View, at: usize) {
+    // Without a session there is nothing left to show.
+    if hub.sessions().len() == 1 {
+        view.quit = true;
+    } else {
+        hub.close(at);
+    }
+}
+
+fn after_leader(hub: &mut Hub, view: &mut View, key: KeyEvent) {
+    let KeyCode::Char(c) = key.code else { return };
+    match c {
+        't' if key.modifiers.contains(KeyModifiers::CONTROL) => hub.switch_back(),
+        't' => view.over = Over::List { search: String::new(), chosen: hub.current_index() },
+        'n' => hub.switch_by(1),
+        'p' => hub.switch_by(-1),
+        '1'..='9' => hub.switch_to(c as usize - '1' as usize),
+        'o' => view.over = Over::Open(String::new()),
+        'w' => ask_to_close(hub, view, hub.current_index()),
+        's' => start(hub, Start::Scan),
+        'r' => start(hub, Start::Patch),
+        'b' => start(hub, Start::Bom),
+        'a' => view.over = Over::Ask { question: false, typed: String::new() },
+        'q' => view.over = Over::Ask { question: true, typed: String::new() },
+        'j' => open_workflows(hub, view),
+        'k' => {
+            let here = hub.current().map(|s| s.id);
+            let going = hub.workflows().iter().filter(|w| Some(w.session) == here && !w.status.is_over());
+            let numbers: Vec<u32> = going.map(|w| w.number).collect();
+            numbers.into_iter().for_each(|number| hub.stop(number));
+        }
+        _ => {}
+    }
+}
+
+/// What a key did to a line that is typed.
+enum Typed {
+    Changed,
+    Enter,
+    /// The line is given up.
+    Leave,
+    /// The key does nothing to the line.
+    Other,
+}
+
+fn edit(typed: &mut String, key: KeyEvent) -> Typed {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    match key.code {
+        KeyCode::Esc => Typed::Leave,
+        KeyCode::Char('c') if ctrl => Typed::Leave,
+        KeyCode::Char('u') if ctrl => {
+            typed.clear();
+            Typed::Changed
+        }
+        KeyCode::Char(c) if !ctrl => {
+            typed.push(c);
+            Typed::Changed
+        }
+        KeyCode::Backspace => {
+            typed.pop();
+            Typed::Changed
+        }
+        KeyCode::Enter => Typed::Enter,
+        _ => Typed::Other,
+    }
+}
+
+fn in_list(hub: &mut Hub, view: &mut View, key: KeyEvent, mut search: String, mut chosen: usize) {
+    let found = sessions::found(hub, &search);
+    match edit(&mut search, key) {
+        Typed::Leave => return,
+        Typed::Changed => chosen = 0,
+        Typed::Enter => {
+            if let Some(&at) = found.get(chosen) {
+                hub.switch_to(at);
+            }
+            return;
+        }
+        Typed::Other => match key.code {
+            KeyCode::Up => chosen = chosen.saturating_sub(1),
+            KeyCode::Down => chosen = (chosen + 1).min(found.len().saturating_sub(1)),
+            KeyCode::Delete => {
+                if let Some(&at) = found.get(chosen) {
+                    ask_to_close(hub, view, at);
+                    if view.over != Over::Nothing {
+                        return;
+                    }
+                    chosen = chosen.min(sessions::found(hub, &search).len().saturating_sub(1));
+                }
+            }
+            _ => {}
+        },
+    }
+    view.over = Over::List { search, chosen };
+}
+
+fn start(hub: &mut Hub, what: Start) {
+    hub.act(Request::Start(what));
+}
+
+fn typing_ask(hub: &mut Hub, view: &mut View, key: KeyEvent, question: bool, mut typed: String) {
+    match edit(&mut typed, key) {
+        Typed::Leave => return,
+        Typed::Enter => {
+            if question && typed.trim().is_empty() {
+                return;
+            }
+            let line = format!(":run {} {}", if question { "ask" } else { "audit" }, typed.trim());
+            match parse_command(&line) {
+                Some(Ok(request)) => {
+                    hub.act(request);
+                }
+                Some(Err(why)) => {
+                    hub.with_current(|driver| driver.app.status = why);
+                }
+                None => {}
+            }
+            return;
+        }
+        Typed::Changed | Typed::Other => {}
+    }
+    view.over = Over::Ask { question, typed };
+}
+
+fn in_workflows(hub: &mut Hub, view: &mut View, key: KeyEvent, mut chosen: usize) {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let jobs = sessions::jobs(hub);
+    let job = jobs.get(chosen);
+    let now = match job {
+        Some(Job::Now(number)) => hub.workflows().iter().find(|w| w.number == *number),
+        _ => None,
+    };
+    let number = now.map(|w| w.number);
+    match key.code {
+        KeyCode::Esc => return,
+        KeyCode::Char('c') if ctrl => return,
+        KeyCode::Up | KeyCode::Char('k') => chosen = chosen.saturating_sub(1),
+        KeyCode::Down | KeyCode::Char('j') => chosen = (chosen + 1).min(jobs.len().saturating_sub(1)),
+        KeyCode::Char('x') => number.into_iter().for_each(|n| hub.stop(n)),
+        KeyCode::Delete => {
+            number.into_iter().for_each(|n| {
+                hub.remove(n);
+            });
+            chosen = chosen.min(sessions::jobs(hub).len().saturating_sub(1));
+        }
+        KeyCode::Char('r') => {
+            if let Some(number) = number
+                && let Err(why) = hub.again(number)
+            {
+                hub.with_current(|driver| driver.app.status = why);
+            }
+        }
+        KeyCode::Char('l') => {
+            let folder = match job {
+                Some(Job::Past(past)) => Some(past.folder.clone()),
+                _ => now.map(|w| w.folder.clone()),
+            };
+            if let Some(folder) = folder {
+                let log = folder.join(chennai::hub::workflow::LOG);
+                view.over = read("log", &[log], chosen);
+                return;
+            }
+        }
+        KeyCode::Enter => match job {
+            Some(Job::Past(past)) => {
+                view.over = read(past.kind(), &first(chennai::hub::workflow::results(&past.folder)), chosen);
+                return;
+            }
+            _ => {
+                if let Some(workflow) = now.filter(|w| w.status.is_over()) {
+                    open_result(hub, view, workflow.number, chosen);
+                    return;
+                }
+            }
+        },
+        _ => {}
+    }
+    view.over = Over::Workflows { chosen };
+}
+
+fn read(title: &str, files: &[PathBuf], back: usize) -> Over {
+    Over::Read { title: title.to_string(), lines: sessions::read(files), top: 0, back }
+}
+
+fn first(files: Vec<PathBuf>) -> Vec<PathBuf> {
+    files.into_iter().take(1).collect()
+}
+
+/// Open what an ended workflow made: findings and the SBOM in its session, and the rest as text.
+fn open_result(hub: &mut Hub, view: &mut View, number: u32, back: usize) {
+    let Some(workflow) = hub.workflows().iter().find(|w| w.number == number) else { return };
+    let (kind, session, taken) = (workflow.kind.clone(), workflow.session, workflow.taken);
+    let files = workflow.results();
+    let shown = match kind {
+        Kind::Scan | Kind::Audit { .. } | Kind::Bom if taken => hub.index_of(session).is_some_and(|at| {
+            hub.switch_to(at);
+            hub.with_current(|driver| match kind {
+                Kind::Bom => driver.app.execute("bom"),
+                _ => driver.app.show_findings(),
+            })
+            .is_some()
+        }),
+        _ => false,
+    };
+    if shown {
+        return;
+    }
+    // A patch is its diffs and what was found out about them.
+    let files = match kind {
+        Kind::Patch(_) => files.into_iter().filter(|f| !f.ends_with(chennai::hub::workflow::LOG)).collect(),
+        _ => first(files),
+    };
+    view.over = read(kind.name(), &files, back);
+}
+
+fn typing_path(hub: &mut Hub, view: &mut View, key: KeyEvent, mut typed: String) {
+    match edit(&mut typed, key) {
+        Typed::Leave => return,
+        Typed::Changed => {}
+        Typed::Enter => {
+            let path = typed_path(typed.trim());
+            if typed.trim().is_empty() {
+                return;
+            }
+            if path.exists() {
+                hub.open(&path);
+                hub.switch_to(hub.sessions().len() - 1);
+                return;
+            }
+            let name = chennai::views::one_line(&path.display().to_string());
+            hub.with_current(|driver| driver.app.status = format!("there is no file or folder {name}"));
+            return;
+        }
+        // The arrows choose among the projects of earlier times.
+        Typed::Other => {
+            if matches!(key.code, KeyCode::Up | KeyCode::Down) {
+                let recent = sessions::not_open(hub, chennai::hub::recent::load().recent);
+                let at = recent.iter().position(|path| path.display().to_string() == typed);
+                let at = match (key.code, at) {
+                    (KeyCode::Down, Some(at)) => (at + 1).min(recent.len() - 1),
+                    (KeyCode::Up, Some(at)) => at.saturating_sub(1),
+                    _ => 0,
+                };
+                if let Some(path) = recent.get(at) {
+                    typed = path.display().to_string();
+                }
+            }
+        }
+    }
+    view.over = Over::Open(typed);
+}
+
+/// A path as it is typed, where `~` stands for the home folder.
+fn typed_path(typed: &str) -> PathBuf {
+    let home = || std::env::home_dir();
+    match typed.strip_prefix('~') {
+        Some("") => home().unwrap_or_else(|| typed.into()),
+        Some(rest) => match (rest.strip_prefix(['/', '\\']), home()) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => typed.into(),
+        },
+        None => typed.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

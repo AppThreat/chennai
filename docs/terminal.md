@@ -1,0 +1,242 @@
+# The terminal interface
+
+`chennai [path]` opens a project in the terminal. This page describes what is on the screen, every key, the views and the REPL, themes, and how to work on several projects with longer runs beside them. The lesson [several projects and a first workflow](lessons/projects-and-workflows.md) walks through it.
+
+![The findings with the path of the chosen one and its code](images/terminal-findings.svg)
+
+## The screen
+
+The first screen shows findings. When the analysis of a project is open, the rules of `chennai scan` are applied to it in the background, without a model and without a key, and their findings appear in the output panel. Everything else can be used in the meantime. A query to an atom that is entered while the rules use the engine runs as soon as they are done.
+
+`?` shows all keys, and Ctrl+P opens a palette in which you can search all views, commands, tools and findings by what they do or say, so you do not have to know their names.
+
+The project summary of an atom is at the top, the result is in the middle, and the input line is below it. The last line says where the keys go now and which three are most useful there. Tab and Shift+Tab go from one panel to the next. Esc stops what is running or goes back one step, and never quits. `q` and Ctrl+C ask a second time while an analysis is open or something runs. `[` and `]`, or Alt+Left and Alt+Right, go back and forward through the views, each as it was left.
+
+There is also a [desktop interface](desktop.md).
+
+## Findings
+
+From 100 columns on, the list is on the left, with the path of the chosen finding above the code on the right. A narrower terminal shows the list above, with Path, Code and In words as tabs below it. Each finding is one line with its severity, title, line and CWE, under the name of its file. `w` groups the list by call, CWE or severity instead.
+
+`/` lists only the findings that have all the words you type, in their severity, CWE, title, file, method or code. Esc lists all again.
+
+Enter or the right arrow goes from the list into the path and then into the code, and Esc or the left arrow goes back. `n` and `p` go through the steps without leaving the list. `o` opens the chosen place in the editor that `VISUAL` or `EDITOR` names, at its line for vi, vim, nvim, nano, emacs, micro, hx, VS Code, Sublime Text and IntelliJ IDEA. Code is read from the project folder only, and only from files up to 2 MiB.
+
+Most findings say that a path was found. Others are about a single call or a record of the analyzer, and have one place and no path. Nobody has reviewed them. The last entry of the list says what was left out, for example paths with a check that the rules cannot judge or files that the analyzer could not read, and the title says when the scan is not complete. When there are no findings, the screen says what was looked at. blint does not follow values through a binary, so for binaries the findings are the weaknesses that blint reports, and when there are none the first screen shows its other records.
+
+You can decide about the chosen finding, as [`chennai triage`](triage.md) does, and the list changes at once:
+
+- `e` tells the finding in words, with the usual fix, as [`chennai explain`](scan.md#chennai-explain) does. `e` or Esc goes back.
+- `a` accepts it. It is real and stays in the list.
+- `x` dismisses it. The reason is asked for, because others have to be able to follow the decision.
+- `z` postpones it for 30 days.
+- `u` takes the last decision back, also when another finding is chosen by now, and then the ones before it.
+
+Findings that are dismissed, postponed or in a baseline are at the end of the list, under a line of their own. The decisions are the same ones that the commands use, so the next `chennai scan` applies them. Your rules in `~/.config/chennai/rules.toml` are used here too.
+
+`f` brings the findings back from any other view.
+
+A session opens the analysis that is there and compares it with the code beside the screen. When files have changed, or the folder was moved, chennai says so, analyzes the code again and then replaces the findings. `:analyze` does this on request. An atom or a report that you made yourself is used as it is.
+
+## The palette
+
+Ctrl+P searches everything by what it does or says: views, keys, REPL commands, BOM components, project memory, session files, starter questions, slash commands, tools and findings. Enter runs the chosen entry.
+
+![The palette after typing "flow"](images/terminal-palette.svg)
+
+## Views
+
+Every analysis has the same views, whether it is an atom or the report of rusi, golem, kosi, dosai or blint. `v` goes through them and `V` goes back. Each can also be opened from the palette or with a word in the REPL:
+
+| Word         | View                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------ |
+| `findings`   | What the rules found                                                                       |
+| `summary`    | What was analyzed, with counts. For an atom this is the summary panel                      |
+| `dataflows`  | The paths from inputs to dangerous calls                                                   |
+| `callgraph`  | Which function calls which, and where                                                      |
+| `endpoints`  | Routes with their method, path and handler. For a binary, the functions that it exports    |
+| `packages`   | The packages that the code uses, how often, and where first                                |
+| `cryptos`    | Algorithms and cryptographic libraries. For an atom, the data flows that have to do with them |
+| `signals`    | What the analyzer itself marks as risky. For an atom, its tags                             |
+
+When a report cannot have a view, such as data flows of a binary, the view says why.
+
+## Summary panel
+
+For an atom, this shows its language, version, and row counts for files, methods, calls, literals, namespaces, annotations, config files, and dependencies. Pressing Enter on a row runs a query for that type and displays the results in the output panel. The other analyses have no such panel, and `summary` shows their counts.
+
+## REPL panel
+
+A command-line input at the bottom of the screen. Enter queries here to run them. The REPL supports:
+
+- Command labels: `files`, `methods`, `calls`, `external methods`, `internal methods`, `namespaces`, `annotations`, `imports`, `literals`, `config files`
+- DSL expressions: any chen DSL expression such as `atom.method.name(".*Handler")` (atom mode only)
+- Tag queries: `atom.tag.name("crypto.*")` (atom mode only)
+- Views: `findings`, `summary`, `callgraph`, `endpoints`, `packages`, `signals` (see [views](#views))
+- Flow presets: `dataflows`, `reachables`, `cryptos`. Arguments such as `take=200` are for an atom only
+- Custom flow DSL: expressions containing `reachableByFlows` or `.df(` (atom mode only)
+- DSL prefix with `=`: forces raw eval mode (atom mode only)
+- BOM commands: `bom` or `bom <query>` for dependency display
+- Tool commands: `:<tool_name> key=value …` runs any agent tool directly (see [running tools directly](agent.md#running-tools-directly-tool))
+- Natural language: any free text is routed to the AI agent when the agent is enabled
+
+Tab completions are available with Ctrl+Space, including tool names and argument keys for `:tool` commands. Command history is accessible with Up and Down arrows.
+
+The tools of the other analyzers, such as `rusi_summary`, `rusi_query` and `rusi_flows`, can be run from the REPL as `:rusi_summary` and so on, or be chosen in the palette (see [running tools directly](agent.md#running-tools-directly-tool)). Their answer is shown in the output panel.
+
+## Output panel
+
+Shows the findings until there is another result. The other results have these display modes:
+
+Table view: Query results are shown as a scrollable, sortable table. Columns are sorted by pressing 1 through 9 or with a click on the heading. Filter rows with /. Press Enter to open a detail pane for a row. The detail pane shows node properties, a child table (arguments, parameters, locals), and source code side by side.
+
+Flow view: Data-flow paths are displayed as master-detail groups. Each group represents a source to sink path. Enter goes into the steps of a flow, where the arrow keys choose a step and Enter opens the steps on the same line. The code around the chosen step is shown with it. Sub-flows are shown with `s` and mitigated flows (passing through sanitizers or validators) can be hidden with `m`.
+
+Agent view: The answer of the AI agent appears as it is written, in a transcript with thinking blocks, tool calls, and results. Tool results that return flow data can be installed into the flow view for further exploration.
+
+Failures: When a query fails, the panel shows the whole message. A query without a result says so.
+
+## Themes
+
+`--theme` takes `dark`, `light`, `no-color` or `16-color`. Without it the theme is dark. A terminal that shows neither 256 nor true colors, which chennai reads from `COLORTERM` and `TERM`, gets 16 colors, and `NO_COLOR` turns colors off. What is chosen and where the keys go can be seen without color too.
+
+`chennai --theme light gui` passes the theme to the desktop interface, which knows `dark`, `light` and `system`.
+
+## Several projects and workflows
+
+![Three projects in the top line and the page of workflows](images/terminal-workflows.svg)
+
+`chennai a b c` opens several projects at once. A line at the top names each with what it does, and marks those that wait for you with `!` and those at work with `~`. Ctrl+T leads the keys for them and shows a list of these keys: a number goes to a project, `n` and `p` to the next and the previous, Ctrl+T back to the one before, `t` lists and searches them, `o` opens another and `w` closes this one. The others keep working in the meantime, each with its own sandbox and programs.
+
+When several projects were open the last time, `chennai` without a path offers them again, and Enter opens the current folder as always. The projects of earlier times are listed under Ctrl+T `o`.
+
+The keys after Ctrl+T:
+
+| After Ctrl+T | Action |
+| --- | --- |
+| `n` / `p` | Next or previous project |
+| `1` to `9` | Go to that project |
+| Ctrl+T | Back to the project before |
+| `t` | List and search the projects. Enter goes to one, Delete closes it, Esc leaves |
+| `o` | Open another project |
+| `w` | Close this project |
+| `s` | Start a scan |
+| `a` | Start an audit, after asking for an objective and budget |
+| `r` | Write a patch for the chosen finding |
+| `q` | Ask several agents a question |
+| `b` | Make an SBOM |
+| `j` | Open the workflows page |
+| `k` | Stop the workflows of this project |
+| Esc | Leave the list of keys |
+
+The first findings are those of the main language. The other languages follow and are added to the list, so that it ends with what `chennai scan` finds. Findings of earlier audits stay, marked "audit", while their code is unchanged. Questions and answers are kept in `.chen/conversations` with secrets removed: `:conversations` lists them, and `:conversations 2` takes the second up again with a short summary. `--no-conversations`, or `conversations = false` in the config file, turns this off.
+
+Longer work runs beside the interface: Ctrl+T and then `s` starts a scan, `a` an audit, `r` a patch for the chosen finding, `q` a question for several agents and `b` an SBOM. `:run` does the same from the REPL, as in `:run audit --budget 500000 command injection`. Ctrl+T `j` opens the page of these workflows with their stages, time, tokens and results, and there Enter opens a result, `l` its log, and `x` stops one. A scan or audit is `partial` when its report names something that it did not cover. Each writes to a folder of its own in `.chen/chennai-reports/runs`, and none changes your code.
+
+On the workflows page Enter opens a result, `l` the log, `x` stops a run, `r` starts it again, Delete removes it and Esc closes the page.
+
+## Limits
+
+How much runs at once is set in the `[limits]` table of `~/.config/chennai/config.toml`:
+
+| Setting                 | Default                    | Meaning                                                               |
+| ----------------------- | -------------------------- | --------------------------------------------------------------------- |
+| `engines`               | 4                          | Engines that stay open. The longest idle one ends, and starts again when it is needed |
+| `engine_memory_percent` | 25                         | The share of the memory that engines may take                         |
+| `analyzers`             | 1, and 2 from 32 GB on     | Analyzers at once                                                     |
+| `model_calls`           | 4                          | Calls to the model at once                                            |
+| `workflows`             | 2                          | Workflows at once. The others wait                                    |
+
+## Keys
+
+`?` lists the keys of the place you are in. In the REPL, `?` is a question mark when there is text before it.
+
+### Most used
+
+| Key                          | Action                                                      |
+| ---------------------------- | ----------------------------------------------------------- |
+| ?                            | Show all keys and the commands for the REPL                 |
+| Ctrl+P                       | Search all views, commands, tools and findings              |
+| f                            | Show the findings                                           |
+| v / V                        | Go to the next or the previous view                         |
+| n / p                        | Next or previous step of the path of a finding              |
+| e                            | Tell the finding in words                                   |
+| a / x / z                    | Accept, dismiss or postpone the finding                     |
+| u                            | Take the last decision back                                 |
+| w                            | Group the findings by file, call, CWE or severity           |
+| o                            | Open the place of the finding in your editor                |
+| [ / ] (or Alt+Left/Right)    | Go back or forward through the views                        |
+| Tab / Shift+Tab              | Cycle panels forward/backward                               |
+| Up/Down (or j/k)             | Navigate lists, scroll output                               |
+| PageUp/PageDown (or b/Space) | Page through lists                                          |
+| Enter                        | Open a row, or run the command in the REPL                  |
+| Esc                          | Stop what is running, or go back                            |
+| c                            | Stop a query or the agent                                   |
+| /                            | Filter the findings or the table                            |
+| 1-9                          | Sort table by column                                        |
+| s                            | Toggle sub-flows in flow view                               |
+| m                            | Toggle mitigated flows in flow view                         |
+| d / r                        | Run dataflows or reachables preset                          |
+| Ctrl+S                       | Save report to markdown file                                |
+| q                            | Quit, after asking when there is something to lose          |
+
+<details>
+<summary>Every key, by place</summary>
+
+| Place | Keys | Action |
+| --- | --- | --- |
+| Anywhere | Ctrl+P | Search views, commands and tools |
+| Anywhere | Ctrl+S | Save what is shown as a Markdown report |
+| Anywhere | Ctrl+C | Stop what is running, else leave as `q` does |
+| Anywhere | Alt+Left, Alt+Right | Go back or forward through the views, also while typing |
+| Panels | `?` | Overview of the keys |
+| Panels | `f`, `F` | Findings of the rules |
+| Panels | `v`, `V` | Next or previous view |
+| Panels | `d`, `D` | Data flows |
+| Panels | `r`, `R` | Data flows that have to do with a package |
+| Panels | `s` | Show or hide flows that are part of a longer one |
+| Panels | `m` | Show or hide flows with a check on the way |
+| Panels | Tab, Shift+Tab | Next or previous panel |
+| Panels | Up or `k`, Down or `j` | Move |
+| Panels | PageUp or `b`, PageDown or Space | Move by a page |
+| Panels | Home or `g`, End or `G` | First or last row |
+| Panels | Enter | Open the row, or run it when it is a question |
+| Panels | `c`, `C` | Stop a request that is still running |
+| Panels | `q`, `Q` | Leave. It asks once more while there is something to lose |
+| Panels | Esc | Stop what is running, or go one step back |
+| Panels | `[`, `]` | Go back or forward through the views |
+| Findings | Enter, Right, `l` | Go into the path, then the code |
+| Findings | Left, `h`, Esc (inside a finding) | Scroll back to the left, then go towards the list |
+| Findings | `n`, `p` | Next or previous step of the path |
+| Findings | `e` | Tell the finding in words |
+| Findings | `a`, `x`, `z`, `u` | Accept, dismiss, postpone for 30 days, undo |
+| Findings | `/` | Search the findings by words |
+| Findings | `w` | Group by file, call, CWE or severity |
+| Findings | `o` | Open the place in `$VISUAL` or `$EDITOR` |
+| Dismiss reason | Enter, Esc, Backspace | Dismiss, do not dismiss, delete a character |
+| Data flows | Enter, Right, `l` | Go into the steps |
+| Flow steps | Up, Down, PageUp, PageDown, Home, End | Choose a step |
+| Flow steps | Enter | Open or close the steps of one line |
+| Flow steps | Left, `h`, Esc | Back to the list of flows |
+| Tables | `/` | Filter the rows; Enter keeps the filter, Esc removes it |
+| Tables | `1` to `9` | Sort by that column, again to turn the order round |
+| Details | Right or `l`, Left or `h`, Esc | Enter the pane, return to the table, close |
+| Failure message | Up, Down, PageUp, PageDown, Esc | Scroll, close |
+| Agent | `c` | Stop the agent |
+| Agent | `t` | Show the thinking in full or shortened |
+| Agent | `e` | Remove the answer and show what was there before |
+| Agent | Up, Down, PageUp, PageDown, Home, End | Scroll; End follows new text |
+| Agent | Esc | Stop the agent, or remove a finished answer |
+| REPL | Enter | Run the command or ask the question |
+| REPL | Ctrl+Space | Complete |
+| REPL | Up, Down | Earlier or later command |
+| REPL | Left, Right, Home, End, Backspace, Delete | Edit the line |
+| REPL | Tab, Shift+Tab | Next or previous panel |
+| REPL | Esc | Stop what is running, clear the line, or go back to the result |
+| Completions | Up, Down, Tab or Enter, Esc | Choose, take, close |
+| Palette | Up, Down, PageUp, PageDown, Enter, Backspace, Esc or Ctrl+P | Choose, run, edit, close |
+| Key overview | Up, Down, PageUp, PageDown, Home, End, Esc, `?`, `q`, Enter | Scroll, close |
+
+</details>
+
+The mouse works too: the wheel scrolls and a click chooses.

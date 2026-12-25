@@ -245,7 +245,7 @@ fn code_of_row(s: &State, k: &Kit, shown: &TableShown) -> Option<El> {
             None => return Some(column(head(place, false), code::message(k, "code-reading", "Reading the file..."))),
             Some(doc) if doc.lines.is_ok() => {
                 let marks = spot.line.map(|line| Mark { line, kind: MarkKind::Chosen, label: String::new() });
-                let body = code::view(k, CODE, doc.clone(), marks.into_iter().collect());
+                let body = code::view(k, &s.scrolls, CODE, doc.clone(), marks.into_iter().collect());
                 return Some(column(head(place, true), body));
             }
             Some(doc) if engine_code.is_none() => {

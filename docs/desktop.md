@@ -1,13 +1,17 @@
 # The desktop interface
 
+The desktop interface is upcoming. It is for use on your own machine and for people who like to try things early: it is
+not signed and it is not in the npm package.
+
 `chennai gui [path]` opens a project in a window. It shows the same analysis, findings and decisions as the terminal
-interface, but more of them at once, and everything can be clicked, selected and copied.
+interface, but more of them at once, and everything can be clicked, selected and copied. The lesson
+[use the desktop interface](lessons/desktop.md) walks through it.
 
 ![A finding with its path and its code](images/desktop-findings.png)
 
 ## Installation
 
-Each release has an archive `chennai-gui-<platform>`. Unpack it into the folder that holds `chennai` and
+When a release has an archive `chennai-gui-<platform>`, unpack it into the folder that holds `chennai` and
 `chennai-engine`, or put `chennai-gui` on PATH. The npm package and the container image do not have it. `NOTICES.txt` in the archive
 lists the licences of what is built into the program.
 
@@ -17,46 +21,97 @@ lists the licences of what is built into the program.
   driver is used when there is one. There is no build for musl.
 - **Windows:** x64.
 
-To build it from source, run `cargo build --release --manifest-path gui/Cargo.toml`.
+To build it from source, run these in a clone of this repository. The program is `gui/target/release/chennai-gui`; put it
+beside `chennai` or on PATH.
+
+```bash
+git clone https://github.com/AppThreat/chennai
+cd chennai
+cargo build --release --manifest-path gui/Cargo.toml
+```
 
 Started from the Finder or a desktop entry, `chennai-gui` takes `PATH` from your login shell, and `JAVA_HOME` and the settings of the
 model too if it has none. `chennai gui` says by name when an option has no meaning in a window.
 
+A folder that is itself named `gui` is opened with `chennai ./gui`.
+
 `chennai-gui` can also be started by itself and takes the same options as `chennai gui`; `chennai-gui --help` lists them. Without a
 path it shows recent projects and a button to open a folder.
 
+## Several projects
+
+`chennai gui` can hold several projects at once. They are listed at the top of the sidebar with their name, what each
+is doing in words, and a mark when one has something new or needs an answer. Open one more with "Open another", with
+Cmd+O (Ctrl+O on Linux and Windows) or by dropping a folder on the window. Cmd or Ctrl with 1 to 9 goes to a project,
+and Ctrl+Tab and Ctrl+Shift+Tab to the next and the one before. Each project keeps its section, its choice, its filters,
+where it was scrolled to and what was typed but not sent. A question of a project that is not on screen waits there.
+Closing a project that is doing something asks first, and closing the window ends everything that runs for all of them.
+
+The same folder is one project: opening it again goes to it. The list of recent projects is the one of the terminal
+interface, and the first page offers to open again those that were open when either was last left.
+
+![The workflows of one project beside the list of several projects](images/desktop-projects.png)
+
 ## What it shows
 
-**Overview** has the open findings by severity and kind, the files with the most of them, what was left out or not
+### Overview
+
+Overview has the open findings by severity and kind, the files with the most of them, what was left out or not
 assessed with the reason, and what did the analysis. A click on a number lists those findings.
 
-**Findings** has the list, the path of the chosen finding and the whole file with all steps of the path marked. The list can be
-filtered by words and severity and grouped. Several findings can be ticked and accepted, dismissed or postponed
-together, and undone together. Other tabs explain the finding and show its evidence.
+### Findings
 
-**Files** is the tree of the project with the number and worst severity of the findings in each folder and file. What git
+Findings has the list, the path of the chosen finding and the whole file with all steps of the path marked. The list can be
+filtered by words and severity and grouped. Several findings can be ticked and accepted, dismissed or postponed
+together, and undone together. Other tabs explain the finding and show its evidence. Ticked findings can also be
+compared side by side (`v`, up to four) and patched at once (`p`), which asks first because each patch is a run of a model. The list says which languages are still being looked
+at or were not analyzed, and marks what an audit found and the rules did not.
+
+### Files
+
+Files is the tree of the project with the number and worst severity of the findings in each folder and file. What git
 ignores and the folders of dependencies are not listed.
 
-**Explore** runs the commands and views of the REPL. Tables can be filtered (`word` or `column:word`), sorted, resized and
+### Explore
+
+Explore runs the commands and views of the REPL. Tables can be filtered (`word` or `column:word`), sorted, resized and
 copied as CSV. Data flows are shown as steps beside the code. Back and forward return to earlier results.
 
 ![A data flow with its steps marked in the code](images/desktop-flows.png)
 
-**Components** lists the software bill of materials with licences, package URLs, the vulnerabilities that the BOM names and the
+### Components
+
+Components lists the software bill of materials with licences, package URLs, the vulnerabilities that the BOM names and the
 places in the code that use a component. The places are matched by package name, so an empty list does not
 show that a component is unused.
 
-**Agent** answers questions about the code while you watch. Tool calls can be opened, a `file:line` in an answer opens the
+### Workflows
+
+Workflows runs longer work beside the window: a scan, an audit with an objective and a token budget, patches for
+the ticked or chosen findings, a question for several agents and an SBOM. Running, queued, finished and earlier runs are
+listed with their stages on a timeline, time, tokens and result. A run can be stopped, removed from the queue or run
+again, and its log, result and folder opened. A run is `partial` when its report names something that it did not cover,
+and "What was not covered" shows that part of the report. A patch is shown as a diff file by file, to copy and apply
+yourself: the window changes no code. What is copied is the patch as it was written; the window says when it holds
+characters that are not seen, or when it cannot be copied. Audits, patches and questions need the key of a model. The runs are those of the
+`chennai` program, which has to be beside `chennai-gui` or on PATH. How many run at once is set in the `[limits]` table
+of `~/.config/chennai/config.toml`, as for the terminal interface. There are no desktop notifications.
+
+### Agent
+
+Agent answers questions about the code while you watch. Tool calls can be opened, a `file:line` in an answer opens the
 code, and a web link shows its full address and asks first. The keys of the model come from the environment, as for the
 terminal interface. The window never asks for a key.
 
 ## Keys
 
 `?` lists all keys. Cmd+K, or Ctrl+K on Linux and Windows, searches views, commands, findings and files. `/` goes to the filter of a
-section.
+section. Cmd+Option with 1 to 7 on macOS, or Alt on Linux and Windows, goes to a section; Cmd or Ctrl with a number goes to
+a project.
 
 ## What it keeps
 
-The theme, the size of the window, the section and the recent projects are kept in `~/.config/chennai/gui.json`. Decisions go to the
+The theme, the size of the window and the section are kept in `~/.config/chennai/gui.json`, the list of projects in
+`~/.config/chennai/sessions.json`. Decisions go to the
 same file in the project as those of `chennai triage`. The program contacts nothing by itself. The analyzers and the model
 that you configure do what they do for the terminal interface.

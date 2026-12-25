@@ -2,17 +2,19 @@
 
 mod cli;
 
-use chennai::config::Config;
+use chennai::config::{Config, Limits};
+use chennai::hub::{Hub, Template};
 use chennai::startup::{self, Options, Project, StartError};
 use chennai::ui::theme::Theme;
 use chennai::wake::Waker;
 use clap::Parser;
+use std::path::{Path, PathBuf};
 use cli::args::Args;
 use cli::{commands, exit_unreadable, headless, terminal, use_rules};
 
 /// Set up what every command needs: programs that are ended with chennai, however it ends.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args = Args::parse();
+    let mut args = Args::parse();
     let _process = startup::prepare_process(args.sandbox, terminal::restore)
         .unwrap_or_else(|e| exit_unreadable(&e));
 
@@ -20,9 +22,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(cli::gui::open(&args)?);
     }
 
+    if let Some(atom) = &args.atom_copy {
+        chennai::analysis::current::use_atom_copy(atom.clone());
+    }
+    if let Some(file) = &args.events {
+        report_to(file, &args)?;
+    }
     // Check for subcommands before anything else.
     if let Some(cmd) = &args.command {
-        return commands::run_subcommand(cmd);
+        return ended(commands::run_subcommand(cmd));
     }
     use_rules(&[]);
 
@@ -35,30 +43,112 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut config = Config::load_with_base_url(args.provider.as_deref(), args.model.as_deref(), args.api_key.as_deref(), args.base_url.as_deref(), args.no_thinking, args.effort.as_deref(), args.orchestrate, args.max_subagents, args.turn_budget, args.token_budget);
     config.debug = args.debug;
+    config.conversations &= !args.no_conversations;
     config.role_models = args.role_model.iter().cloned().collect();
     config.role_efforts = args.role_effort.iter().cloned().collect();
     let theme = Theme::choose(args.theme.as_deref(), |name| std::env::var(name).ok())
         .unwrap_or_else(|why| exit_unreadable(&why));
     let json = args.json.then_some(args.schema);
+    if !args.more.is_empty() {
+        let refused = several_projects_refused(&args.more, args.source.is_some(), args.reports_dir.is_some(), args.ask.is_some(), args.json);
+        if let Some(why) = refused {
+            exit_unreadable(&why);
+        }
+    }
 
-    let project = Project::open(Options {
-        path: args.path,
-        source: args.source,
-        engine: args.engine,
-        reports_dir: args.reports_dir,
-        system_prompt: args.system_prompt,
+    let plain = args.path.is_none() && args.more.is_empty() && args.ask.is_none();
+    if plain && args.source.is_none() && args.reports_dir.is_none() {
+        let mut chosen = terminal::offer_recent().into_iter();
+        args.path = chosen.next();
+        args.more = chosen.collect();
+    }
+
+    let template = Template {
         config,
+        engine: args.engine,
+        system_prompt: args.system_prompt,
         min_severity: args.min_severity,
         export: args.export,
-        waker: Waker::default(),
-    })
-    .map_err(failed)?;
+    };
+    let options = |waker| {
+        let path = args.path.clone().unwrap_or_default();
+        Options {
+            path: args.path.clone(),
+            source: args.source.clone(),
+            reports_dir: args.reports_dir.clone(),
+            ..template.options(&path, waker)
+        }
+    };
 
     if let Some(question) = args.ask {
-        return headless::ask(project, question, json);
+        let project = Project::open(options(Waker::default())).map_err(failed)?;
+        return ended(headless::ask(project, question, json));
     }
-    let driver = project.start(&terminal::Prompts).map_err(failed)?;
-    terminal::run(driver, &theme)
+    let mut hub = Hub::new(template.clone(), Limits::load(), Waker::default());
+    if let Ok(program) = std::env::current_exe() {
+        hub.set_program(program);
+    }
+    let first = hub.reserve(args.path.as_deref().unwrap_or(Path::new(".")));
+    let driver = first
+        .scope()
+        .run(|| Project::open(options(first.waker.clone()))?.start(&terminal::Prompts))
+        .map_err(failed)?;
+    // The folder that was opened, also when the path was left out.
+    let first = match args.path {
+        Some(_) => first,
+        None => first.at(std::env::current_dir()?),
+    };
+    hub.adopt(first, driver);
+    for path in &args.more {
+        hub.open(path);
+    }
+    terminal::run(hub, &theme)
+}
+
+/// Say in the events how a run ended.
+fn ended(outcome: Result<(), Box<dyn std::error::Error>>) -> Result<(), Box<dyn std::error::Error>> {
+    chennai::events::finished(i32::from(outcome.is_err()), outcome.as_ref().err().map(ToString::to_string));
+    outcome
+}
+
+/// Write the events of this run to `file`, and take what the program that reads them says on
+/// standard input: `stop`, or the end of the input, which is its own end.
+fn report_to(file: &Path, args: &Args) -> Result<(), Box<dyn std::error::Error>> {
+    use cli::args::CliCommand;
+    let workflow = match &args.command {
+        Some(CliCommand::Scan { .. }) => "scan",
+        Some(CliCommand::Audit { .. }) => "audit",
+        Some(CliCommand::Patch { .. }) => "patch",
+        Some(CliCommand::MakeBom { .. }) => "bom",
+        None if args.ask.is_some() => "question",
+        _ => "other",
+    };
+    chennai::events::start(file, workflow).map_err(|e| format!("{}: {e}", file.display()))?;
+    std::thread::spawn(|| {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match std::io::stdin().read_line(&mut line) {
+                Ok(0) | Err(_) => chennai::shared::run::exit(130),
+                Ok(_) if line.trim() == "stop" => chennai::shared::run::stop_now(),
+                Ok(_) => {}
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Why `more` projects cannot be opened with what else was asked for. A headless run answers for
+/// one project, and a source or reports folder that is named belongs to one.
+fn several_projects_refused(more: &[PathBuf], source: bool, reports: bool, ask: bool, json: bool) -> Option<String> {
+    let option = [(source, "--source"), (reports, "--reports-dir"), (ask, "--ask"), (json, "--json")]
+        .into_iter()
+        .find_map(|(given, name)| given.then_some(name));
+    if let Some(option) = option {
+        return Some(format!("{option} is about one project: open one project with it, or several without it"));
+    }
+    let missing = more.iter().find(|path| !path.exists())?;
+    Some(format!("there is no file or folder {}", missing.display()))
 }
 
 /// Report why there is no session, as every command does.

@@ -95,7 +95,15 @@ pub fn classify(parts: &[&str]) -> Class {
         [name] if name.strip_suffix(".seal") == Some(SESSION) => Class::Bookkeeping,
         ["triage.json" | "triage.json.seal"] => Class::Decision,
         ["facts-memory", name] if name.strip_suffix(".seal").unwrap_or(name).ends_with(".md") => Class::Decision,
-        ["agent-state", name] if STATE_FILES.contains(&name.strip_suffix(".seal").unwrap_or(name)) => Class::State,
+        ["agent-state", name] | ["agent-state", "runs", _, name]
+            if STATE_FILES.contains(&name.strip_suffix(".seal").unwrap_or(name)) =>
+        {
+            Class::State
+        }
+        ["agent-state", "last-audit" | "last-audit.seal"] => Class::State,
+        [crate::app::CONVERSATIONS, name] if name.strip_suffix(".seal").unwrap_or(name).ends_with(".json") => {
+            Class::State
+        }
         ["chennai-debug-logs", name] if is_tool_log(name) => Class::Cache,
         [REPORTS, ref rest @ ..] => in_reports(rest).unwrap_or(Class::Person),
         _ if is_cache(&settled) => Class::Cache,
@@ -136,6 +144,10 @@ fn in_reports(parts: &[&str]) -> Option<Class> {
     match parts {
         [name] => report_file(settled(name)),
         ["parts", _, rest @ ..] => in_reports(rest),
+        // The folder of a workflow holds what a reports folder does, and what the run said.
+        ["runs", _, "events.jsonl" | "output.log" | "chosen.json"] => Some(Class::Result),
+        ["runs", _, "session.atom" | "session.parse.json"] => Some(Class::Cache),
+        ["runs", _, rest @ ..] => in_reports(rest),
         ["patches", _, name] => {
             let name = settled(name);
             let number = name.strip_suffix(".patch").map(|n| {
@@ -153,7 +165,7 @@ fn report_file(name: &str) -> Option<Class> {
     let base = name.strip_suffix(".seal");
     // The files that are sealed, and the atom with what atom says about it.
     match base.unwrap_or(name) {
-        "scan-stamp" | "callsites.slices.json" => return Some(Class::Cache),
+        "scan-stamp" | "tls-records.json" | "callsites.slices.json" => return Some(Class::Cache),
         "report.json" => return Some(Class::Result),
         _ if base.is_some() => return None,
         n if Path::new(n) == atom || Path::new(n) == left_out => return Some(Class::Cache),
@@ -214,7 +226,7 @@ pub fn listed_class(parts: &[&str]) -> Class {
 }
 
 /// The folders of a reports folder outside `.chen` that only chennai writes into.
-pub const REPORT_FOLDERS: [&str; 3] = ["parts", "patches", "reproducers"];
+pub const REPORT_FOLDERS: [&str; 4] = ["parts", "patches", "reproducers", "runs"];
 
 const IGNORE_HEADER: &str = "# What chennai writes here. `chennai session` removes it.";
 /// The entries of the ignore file. The ignore file ignores itself, so that a project without one
@@ -318,6 +330,10 @@ mod tests {
             ("chennai-reports/parts/rust-a/app.atom", Class::Cache),
             ("chennai-reports/.chennai-tmp-x1/app.atom", Class::Cache),
             ("chennai-reports/report.json", Class::Result),
+            ("chennai-reports/runs/20260101-000000-audit-7-1/report.json", Class::Result),
+            ("chennai-reports/runs/20260101-000000-audit-7-1/events.jsonl", Class::Result),
+            ("chennai-reports/runs/20260101-000000-audit-7-1/output.log", Class::Result),
+            ("chennai-reports/runs/20260101-000000-audit-7-1/session.atom", Class::Cache),
             ("chennai-reports/report.json.seal", Class::Result),
             ("chennai-reports/.report.md.812.tmp", Class::Result),
             ("chennai-reports/report.html", Class::Result),
@@ -329,6 +345,8 @@ mod tests {
             ("chennai-reports/parts/go/golem-report.json", Class::Result),
             ("chennai-reports/patches/F-1/2.rejected.patch", Class::Result),
             ("agent-state/findings.json.seal", Class::State),
+            ("conversations/000001735000000-12.json", Class::State),
+            ("conversations/000001735000000-12.json.seal", Class::State),
             ("chennai-debug-logs/atom_query-20261224-101500123.json", Class::Cache),
             (&format!("{hash}.frag"), Class::Cache),
             (&format!("cache/{hash}.frag"), Class::Cache),

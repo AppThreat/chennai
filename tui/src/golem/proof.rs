@@ -152,7 +152,7 @@ mod tests {
 
     fn ctx(report: Value) -> GolemCtx {
         GolemCtx {
-            report: LoadedReport { report, report_path: String::new() },
+            report: LoadedReport { report: report.into(), report_path: String::new() },
             source_root: String::new(),
             callgraph_path: None,
             dataflow_path: None,

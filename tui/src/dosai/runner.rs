@@ -53,6 +53,7 @@ pub fn dosai_crypto_path(source_dir: &Path) -> PathBuf {
 /// Returns the list of output file paths that were successfully generated, with the
 /// dataflows report guaranteed to be first.
 pub fn run_dosai(source_dir: &Path, out_dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let _slot = crate::shared::slots::analyzer()?;
     let dosai_bin = find_dosai()?;
 
     std::fs::create_dir_all(out_dir)

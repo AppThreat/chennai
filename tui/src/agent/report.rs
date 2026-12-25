@@ -22,7 +22,7 @@ use std::io::Write;
 use super::seal;
 use super::triage::TriageState;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The only schema [`Report::parse`] reads.
 pub const SCHEMA: &str = "chennai.audit.v2";
@@ -100,16 +100,15 @@ pub struct ReportSettings {
     pub exports: Vec<ExportFormat>,
 }
 
-static SETTINGS: Mutex<ReportSettings> =
-    Mutex::new(ReportSettings { path: None, min_severity: None, exports: Vec::new() });
-
-/// Set once from the command line, before the run.
+/// Set how the reports of the project of this thread are written, once before the run.
 pub fn configure(settings: ReportSettings) {
-    *SETTINGS.lock().unwrap() = settings;
+    if let Some(context) = crate::shared::context::current() {
+        context.set_report_settings(settings);
+    }
 }
 
 pub fn settings() -> ReportSettings {
-    SETTINGS.lock().unwrap().clone()
+    crate::shared::context::current().map(|c| c.report_settings()).unwrap_or_default()
 }
 
 /// What a rendering leaves out.
@@ -593,6 +592,7 @@ pub fn write_files(
     view: &View,
     exports: &[ExportFormat],
 ) -> Vec<String> {
+    crate::events::covers_everything(document["coverage"]["complete"] != false);
     let mut messages = Vec::new();
     if let Err(e) = std::fs::create_dir_all(dir) {
         return vec![format!("No report was written: {}: {e}", dir.display())];
@@ -629,10 +629,10 @@ pub fn write_files(
     for (name, content) in &files {
         let path = dir.join(name);
         // Decisions about findings are taken from a report only when chennai wrote it.
-        let written = write_file(&path, content).and_then(|()| match name.as_str() {
-            "report.json" => seal::write_seal(&path, content),
-            _ => Ok(()),
-        });
+        let written = match name.as_str() {
+            "report.json" => seal::write_sealed(&path, content),
+            _ => write_file(&path, content),
+        };
         if let Err(e) = written {
             messages.push(format!("{name} was not written: {e}"));
         }
@@ -644,8 +644,11 @@ pub fn write_files(
 /// Write beside the target and rename, so that a link planted at the name in the analyzed
 /// project is replaced instead of followed.
 pub fn write_file(path: &Path, content: &str) -> std::io::Result<()> {
+    static WRITTEN: AtomicU64 = AtomicU64::new(0);
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let temporary = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    // One for each write, so that two threads do not write into the same file.
+    let number = WRITTEN.fetch_add(1, Ordering::Relaxed);
+    let temporary = path.with_file_name(format!(".{name}.{}x{number}.tmp", std::process::id()));
     let _ = std::fs::remove_file(&temporary);
     let result = std::fs::OpenOptions::new()
         .write(true)
@@ -769,6 +772,7 @@ pub mod tests {
                 proof,
                 sanitizers_checked: vec![],
                 grounded_by: None,
+                origin: None,
                 remediation: None,
                 review: None,
                 reproduction: None,

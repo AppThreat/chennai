@@ -38,7 +38,7 @@ fn a_job_that_stops_by_a_fault_is_said_in_the_window() {
     open(&mut rt, project(dir.path()));
     rt.state.jobs.run(|| panic!("out of paper"), |_, (): (), _| {});
     wait(&mut rt, |rt| rt.state.toasts.iter().any(|t| t.text.contains("out of paper")));
-    assert!(rt.state.project.is_some());
+    assert!(rt.state.ready());
 }
 
 #[test]
@@ -111,6 +111,9 @@ mod starting {
     /// Close the project, and wait for the thread that ends its programs.
     fn close(rt: &mut Runtime<State>) {
         choose(rt, "Close project");
+        if has(rt, "close-yes") {
+            click(rt, "close-yes");
+        }
         rt.state.ending.take().expect("nothing is ended").join().unwrap();
     }
 
@@ -159,7 +162,7 @@ mod starting {
     }
 
     #[test]
-    fn another_project_and_closing_end_the_engine_of_a_start_that_is_not_over() {
+    fn each_project_has_its_own_engine_and_closing_it_ends_only_that_one() {
         let slow = Slow::new();
         let (first, second) = (slow.project("first"), slow.project("second"));
         let mut rt = slow.window();
@@ -168,7 +171,24 @@ mod starting {
         assert!(runs(&one));
 
         let two = open_path(&mut rt, &slow, &second);
-        assert!(!runs(&one), "the engine of the first project still runs");
+        assert!(runs(&one) && runs(&two), "opening another project ended an engine");
+        assert_eq!(rt.state.hub.sessions().len(), 2);
+        assert_eq!(rt.state.start.path.as_deref(), Some(second.as_path()));
+        // The same folder again is the project that is open already.
+        rt.state.jobs.handle().unwrap().update({
+            let first = first.clone();
+            move |s, _| chennai_gui::bridge::open(s, first)
+        });
+        settle(&mut rt);
+        assert_eq!(rt.state.hub.sessions().len(), 2);
+        assert_eq!(rt.state.start.path.as_deref(), Some(first.as_path()));
+
+        // A project that is being opened is closed only after a question.
+        choose(&mut rt, "Close project");
+        assert!(runs(&one) && has(&rt, "close-yes"));
+        click(&mut rt, "close-yes");
+        rt.state.ending.take().expect("nothing is ended").join().unwrap();
+        assert!(!runs(&one), "the engine of the closed project still runs");
         assert!(runs(&two));
         assert_eq!(rt.state.start.path.as_deref(), Some(second.as_path()));
 
@@ -179,7 +199,7 @@ mod starting {
             settle(&mut rt);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert_eq!(rt.state.start.phase, Phase::Welcome);
+        assert!(rt.state.hub.sessions().is_empty() && has(&rt, "open-folder"));
         for project in [&first, &second] {
             assert!(files(project).contains(&"app.atom".to_string()), "{:?}", files(project));
         }

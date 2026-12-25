@@ -13,7 +13,7 @@ mod dotnet;
 mod facts;
 pub use facts::MEMORY_REPORT;
 pub use files::own_files;
-mod files;
+pub mod files;
 pub mod own;
 pub(crate) mod parts;
 pub mod rules;
@@ -643,6 +643,7 @@ fn finding(rule: &Rule, mut paths: Vec<Candidate>, analyzer: &Analyzer, root: Op
         proof: proof.limit_to(Some(rule.cwe)),
         sanitizers_checked: Vec::new(),
         grounded_by: Some(format!("the rule {} of chennai scan", rule.id)),
+        origin: None,
         remediation: Some(rule.remediation.to_string()),
         review: None,
         reproduction: None,

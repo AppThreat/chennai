@@ -153,7 +153,8 @@ fn the_scan_wakes_the_interface_when_it_is_done() {
     let mut driver = Driver::new(app, driver(reports.path()).config, None, reports.path().into());
     assert!(driver.tick());
     woken.recv_timeout(Duration::from_secs(60)).unwrap();
-    assert!(driver.tick());
+    // A fast scan can have ended within the first call, which then took its result.
+    driver.tick();
     assert!(!driver.app.scan_is_running());
 }
 

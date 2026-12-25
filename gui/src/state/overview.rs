@@ -1,7 +1,7 @@
 //! The state of the Overview section: what the core says about the project as a whole, and the
 //! ways from it to the other sections.
 
-use super::{Jobs, Project, Section, SectionState, State};
+use super::{Jobs, Open, Section, SectionState, State};
 use chennai::agent::finding::Severity;
 use chennai::overview::{Overview, of};
 use rune::{TextEdit, Tx};
@@ -13,22 +13,22 @@ pub struct OverviewState {
 }
 
 impl OverviewState {
-    fn update(&mut self, project: &Project) {
+    fn update(&mut self, project: &Open) {
         let root = project.driver.app.findings.root().map(Into::into).or_else(|| project.root());
         self.facts = of(&project.driver.app, root.as_deref());
     }
 }
 
 impl SectionState for OverviewState {
-    fn opened(&mut self, project: &mut Project, _jobs: &Jobs) {
+    fn opened(&mut self, project: &mut Open, _jobs: &Jobs) {
         self.update(project);
     }
 
-    fn refresh(&mut self, project: &mut Project, _jobs: &Jobs) {
+    fn refresh(&mut self, project: &mut Open, _jobs: &Jobs) {
         self.update(project);
     }
 
-    fn shown(&mut self, project: &mut Project, _jobs: &Jobs) {
+    fn shown(&mut self, project: &mut Open, _jobs: &Jobs) {
         self.update(project);
     }
 }

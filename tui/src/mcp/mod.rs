@@ -9,6 +9,7 @@ mod tools;
 
 use crate::shared::programs::RealPath;
 use project::Project;
+use crate::shared::context::ProjectContext;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -139,42 +140,36 @@ impl Server {
             return session(&self.options, self.project.as_ref(), input);
         }
         let project = self.project.as_ref().ok_or("no project is open; call open_project first")?;
-        tools::run(project, name, input)
-    }
-}
-
-/// Names the open project again when it is dropped.
-struct About(PathBuf);
-
-impl Drop for About {
-    fn drop(&mut self) {
-        crate::shared::run::about(&self.0);
+        project.context.run(|| tools::run(project, name, input))
     }
 }
 
 /// What chennai keeps for a project and what a removal would remove. Nothing is removed here:
 /// this calls no more than the listing and the planning.
 fn session(options: &Options, open: Option<&Project>, input: &Value) -> Result<String, String> {
-    use crate::session::{archive, plan, plan::Action};
+    use crate::session::plan;
     let path = match (input["path"].as_str(), open) {
         (Some(path), _) => PathBuf::from(path),
         (None, Some(open)) => open.source(),
         (None, None) => return Err("give a path, or call open_project first".into()),
     };
     let project = project::allowed(options, &plan::project_of(&path)?)?;
-    // git and safer-exec are taken from neither project.
-    crate::shared::run::about(&project);
-    let _again = open.map(|open| About(open.source()));
+    // git and safer-exec are taken from neither project, and the open one stays as it is.
+    ProjectContext::open(&project).run(|| listing(input, &project))
+}
+
+fn listing(input: &Value, project: &Path) -> Result<String, String> {
+    use crate::session::{archive, plan, plan::Action};
     let action = match input["action"].as_str().unwrap_or_default() {
         action @ ("list" | "show") => {
-            let listing = plan::list(&project, archive::directory().as_deref())?;
+            let listing = plan::list(project, archive::directory().as_deref())?;
             return Ok(listing.json(action == "show").to_string());
         }
         "preview_clear" => Action::Clear,
         "preview_archive" => Action::Archive,
         _ => Action::Delete { decisions: false },
     };
-    let mut preview = plan::plan(&project, action)?.json();
+    let mut preview = plan::plan(project, action)?.json();
     preview["note"] = "Nothing was removed. A person removes with `chennai session` in a terminal.".into();
     Ok(preview.to_string())
 }

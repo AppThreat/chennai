@@ -984,7 +984,7 @@ mod tests {
         let backend: Box<dyn crate::shared::backend::Backend> =
             Box::new(crate::blint::BlintCtx {
                 reports: crate::blint::BlintReports {
-                    metadata: crate::shared::LoadedReport { report: serde_json::json!({}), report_path: String::new() },
+                    metadata: crate::shared::LoadedReport { report: serde_json::json!({}).into(), report_path: String::new() },
                     findings: None, reviews: None, fuzzables: None, sbom: None,
                     callgraph_path: None, extra_callgraphs: Vec::new(), artifact_type: "apk".into(),
                 },

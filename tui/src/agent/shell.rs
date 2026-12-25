@@ -66,19 +66,33 @@ pub(crate) fn confine_path(root: &Path, path_str: &str) -> Result<PathBuf, Strin
     }
 }
 
-/// Read output from a child process, truncated to [`MAX_OUTPUT_BYTES`].
-fn read_output(child: &mut Running) -> Result<String, String> {
+/// The output of a child process, truncated to [`MAX_OUTPUT_BYTES`]. It is read while the child
+/// runs, since one that has much to say waits until it is read. `None` when the child did not end
+/// within [`TOOL_TIMEOUT`].
+fn read_output(child: &mut Running) -> Result<Option<String>, String> {
     let mut stdout = child.take_stdout().ok_or("no stdout")?;
-    let mut buf = Vec::new();
-    stdout.read_to_end(&mut buf).map_err(|e| format!("read error: {e}"))?;
-    let _ = child.wait();
-    if buf.len() > MAX_OUTPUT_BYTES {
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let kept = stdout.by_ref().take(MAX_OUTPUT_BYTES as u64 + 1).read_to_end(&mut buf);
+        kept.and_then(|_| std::io::copy(&mut stdout, &mut std::io::sink())).map(|_| buf)
+    });
+    let start = std::time::Instant::now();
+    while !matches!(child.try_wait(), Ok(Some(_))) {
+        if start.elapsed() > TOOL_TIMEOUT {
+            child.kill();
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let buf = reader.join().map_err(|_| "read error".to_string())?;
+    let mut buf = buf.map_err(|e| format!("read error: {e}"))?;
+    Ok(Some(if buf.len() > MAX_OUTPUT_BYTES {
         buf.truncate(MAX_OUTPUT_BYTES);
         let text = String::from_utf8_lossy(&buf).to_string();
-        Ok(format!("{text}\n--- OUTPUT TRUNCATED at {} KiB ---", MAX_OUTPUT_BYTES / 1024))
+        format!("{text}\n--- OUTPUT TRUNCATED at {} KiB ---", MAX_OUTPUT_BYTES / 1024)
     } else {
-        Ok(String::from_utf8_lossy(&buf).to_string())
-    }
+        String::from_utf8_lossy(&buf).to_string()
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -112,20 +126,7 @@ pub fn ripgrep(source_root: &Path, args: &serde_json::Value) -> Result<String, S
     cmd.stdout(Stdio::piped()).stderr(Errors::Null);
     let mut child = cmd.spawn().map_err(|e| format!("failed to spawn rg: {e}"))?;
 
-    // Timeout via a simple polling loop.
-    let start = std::time::Instant::now();
-    loop {
-        if start.elapsed() > TOOL_TIMEOUT {
-            child.kill();
-            return Err("ripgrep timed out after 30s".into());
-        }
-        if let Ok(Some(_)) = child.try_wait() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-
-    read_output(&mut child)
+    read_output(&mut child)?.ok_or_else(|| "ripgrep timed out after 30s".into())
 }
 
 // ---------------------------------------------------------------------------
@@ -248,19 +249,7 @@ fn run_git(source_root: &Path, args: &[&str]) -> Result<String, String> {
 
     let mut child = cmd.spawn().map_err(|e| format!("failed to spawn git: {e}"))?;
 
-    let start = std::time::Instant::now();
-    loop {
-        if start.elapsed() > TOOL_TIMEOUT {
-            child.kill();
-            return Err("git command timed out after 30s".into());
-        }
-        if let Ok(Some(_)) = child.try_wait() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-
-    read_output(&mut child)
+    read_output(&mut child)?.ok_or_else(|| "git command timed out after 30s".into())
 }
 
 /// The whole output of a git command that chennai itself runs. File names are taken as they are.
@@ -416,6 +405,19 @@ mod tests {
         let err = result.unwrap_err();
         // On macOS /tmp is a symlink to /private/tmp, so the path may resolve differently.
         assert!(err.contains("escapes") || err.contains("does not exist") || err.contains("inaccessible"));
+    }
+
+    #[test]
+    fn more_output_than_a_pipe_holds_is_read_while_the_search_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "password = secret\n".repeat(500);
+        for name in 0..40 {
+            std::fs::write(dir.path().join(format!("{name}.txt")), &text).unwrap();
+        }
+        let found = ripgrep(dir.path(), &serde_json::json!({"pattern": "password"}));
+        if crate::shared::programs::on_path("rg").is_some() {
+            assert!(found.unwrap().contains("OUTPUT TRUNCATED"));
+        }
     }
 
     #[test]

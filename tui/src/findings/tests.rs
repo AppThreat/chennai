@@ -1,7 +1,8 @@
 use super::code::{MAX_FILE, MAX_LINE, read_code};
 use super::*;
 use super::markdown_of;
-use crate::agent::finding::{Confidence, Location, Severity};
+use crate::agent::finding::{Confidence, Location, Origin, Severity};
+use crate::agent::record::{Review, Verdict};
 use crate::agent::fingerprint::fingerprint;
 use crate::agent::proof::{FlowPath, FlowStep, Proof, ProofKind, ProofState};
 use crate::agent::provider::AgentEvent;
@@ -44,6 +45,7 @@ pub fn finding(title: &str, sink: (&str, u32), severity: Severity, steps: &[(&st
         proof,
         sanitizers_checked: Vec::new(),
         grounded_by: None,
+        origin: None,
         remediation: None,
         review: None,
         reproduction: None,
@@ -660,4 +662,70 @@ fn a_title_for_a_list_begins_with_a_capital_and_has_no_arrow() {
     assert_eq!(plain_title("Untrusted input reaches the text of an SQL statement"), "The text of an SQL statement");
     assert_eq!(plain_title("a password is hashed"), "A password is hashed");
     assert_eq!(plain_title(""), "");
+}
+
+#[test]
+fn what_was_chosen_and_typed_stays_when_the_code_is_analyzed_again() {
+    let found = || {
+        vec![
+            finding("first", ("app.go", 5), Severity::High, &[("app.go", 2, "a")]),
+            finding("second", ("app.go", 9), Severity::High, &[("app.go", 3, "b")]),
+        ]
+    };
+    let (_dir, mut app) = app_with(found(), &[], true);
+    app.findings.list.selected = 1;
+    app.findings.sync();
+    let chosen = app.findings.selected().unwrap().id.clone();
+    app.findings.filter = "s".into();
+    app.findings.asking = Some("because".into());
+    app.findings.refreshing = true;
+    app.finish_scan(Ok(Outcome { findings: found(), complete: true, ..Default::default() }));
+    assert_eq!(app.findings.selected().unwrap().id, chosen);
+    assert_eq!((app.findings.filter.as_str(), app.findings.asking.as_deref()), ("s", Some("because")));
+
+    // A reason is not recorded for another finding than the one it was typed for.
+    app.findings.refreshing = true;
+    app.finish_scan(Ok(Outcome { findings: found()[..1].to_vec(), complete: true, ..Default::default() }));
+    assert_eq!(app.findings.asking, None);
+}
+
+#[test]
+fn one_flow_under_two_fingerprints_is_listed_once() {
+    let mut rules = finding("Command injection", ("app.go", 3), Severity::High, &[("app.go", 1, "a()")]);
+    rules.grounded_by = Some("the rule x of chennai scan".into());
+    let mut agents = finding("Input reaches a command", ("app.go", 3), Severity::Low, &[("app.go", 1, "a()")]);
+    agents.fingerprint = "v1:other".into();
+    agents.origin = Some(Origin::Agent);
+    agents.apply_review(Review { verdict: Verdict::Upheld, ground: None, reason: "r".into(), citations: Vec::new() });
+
+    let mut all = vec![rules.clone()];
+    assert_eq!(merge_into(&mut all, std::slice::from_ref(&agents)), (0, 1));
+    assert_eq!((all.len(), all[0].title.as_str()), (1, "Command injection"));
+    assert!(all[0].reviewed());
+
+    // And the rules' own record takes the place of an agent's that was there first.
+    let mut all = vec![agents];
+    merge_into(&mut all, std::slice::from_ref(&rules));
+    assert_eq!((all.len(), &all[0].fingerprint), (1, &rules.fingerprint));
+    assert!(all[0].reviewed());
+}
+
+#[test]
+fn nothing_is_complete_while_the_whole_project_is_still_to_be_looked_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(None, "x".into(), Summary::default(), None);
+    app.analysis.spec = Some(crate::analysis::current::Spec::of(dir.path(), None, None, Some("go"), None, None));
+    app.finish_scan(Ok(Outcome { complete: true, ..Default::default() }));
+    assert!(app.is_looking_at_more());
+    assert_eq!(app.findings.looking.as_deref(), Some("the rest of the project"));
+    assert!(!app.findings.complete);
+    assert!(app.status.starts_with("no findings yet"), "{}", app.status);
+    let text = screen(&mut app, 100, 20);
+    assert!(text.contains("none yet, looking at") && !text.contains("none reported"), "{text}");
+
+    // There is nothing more to look at after all, so the first answer stands.
+    app.analysis.spec.as_mut().unwrap().language = Some("binary".into());
+    app.poll_findings(dir.path().to_str(), dir.path());
+    assert!(!app.is_looking_at_more());
+    assert!(app.findings.looking.is_none() && app.findings.complete);
 }

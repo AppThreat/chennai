@@ -1,7 +1,9 @@
 //! The application: the window, its fonts and keys.
 
+use std::time::Duration;
 use crate::args::Args;
 use crate::state::settings::{Settings, Theme};
+use crate::state::projects::{self, Sessions};
 use crate::state::{Section, State};
 use crate::{bridge, environment, menu, views};
 use rune::{App, AppSpec, Chrome, Key, KeyEvent, Tx};
@@ -28,18 +30,35 @@ enum Chord {
     OpenFolder,
     Palette,
     Go(Section),
+    /// To the project at this place of the list.
+    Project(usize),
+    /// To the next project, or the one before.
+    Step(isize),
     Travel(bool),
     Sidebar,
 }
 
 fn chord(ev: &KeyEvent) -> Option<Chord> {
-    let section = Section::ALL.into_iter().enumerate().find(|(i, _)| ev.is_command(char::from(b'1' + *i as u8)));
+    if ev.key == Key::Tab && ev.mods.ctrl {
+        return Some(Chord::Step(if ev.mods.shift { -1 } else { 1 }));
+    }
+    let digit = |i: usize| char::from(b'1' + i as u8);
+    // The sections have the Option or Alt key with them; off macOS that types text.
+    let typed = |c: char| matches!(&ev.key, Key::Text(t) if t.chars().eq([c]));
+    let section = |c: char| ev.mods.alt && (ev.is_command(c) || (!cfg!(target_os = "macos") && typed(c)));
+    if let Some(at) = (0..Section::ALL.len()).find(|i| section(digit(*i))) {
+        return Some(Chord::Go(Section::ALL[at]));
+    }
+    if ev.mods.alt {
+        return None;
+    }
+    if let Some(at) = (0..9).find(|i| ev.is_command(digit(*i))) {
+        return Some(Chord::Project(at));
+    }
     if ev.is_command('o') {
         Some(Chord::OpenFolder)
     } else if ev.is_command('k') {
         Some(Chord::Palette)
-    } else if let Some((_, section)) = section {
-        Some(Chord::Go(section))
     } else if ev.is_command('[') || ev.is_command(']') {
         Some(Chord::Travel(ev.is_command(']')))
     } else {
@@ -58,10 +77,12 @@ fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if !s.ready() && chord != Chord::OpenFolder {
+    if !s.ready() && !matches!(chord, Chord::OpenFolder | Chord::Project(_) | Chord::Step(_)) {
         return false;
     }
     match chord {
+        Chord::Project(at) => s.switch_project(at, tx),
+        Chord::Step(by) => s.step_project(by, tx),
         Chord::OpenFolder => views::start::choose_folder(tx),
         Chord::Palette => s.open_palette(),
         Chord::Go(section) => s.go(section),
@@ -73,8 +94,16 @@ fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// Keys that nothing else took.
 fn unhandled(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if !s.ready() || s.modal() {
+    if s.modal() {
         return false;
+    }
+    if !s.ready() {
+        // The question of a start is part of its page.
+        let no = ev.key == Key::Escape && s.question().is_some();
+        if no {
+            s.answer(false, tx);
+        }
+        return no;
     }
     if ev.key == Key::Text("?".into()) {
         s.keys_shown = true;
@@ -106,18 +135,29 @@ pub fn app(state: State) -> App<State> {
     app_sized(state, SIZE)
 }
 
-/// The window is remembered as it was left, and everything that runs for it is ended.
+/// How long the window is waited for after it was closed. A workflow that is told to end writes
+/// what it has for some seconds.
+const TIME_TO_END: Duration = Duration::from_secs(30);
+
+/// The window is remembered as it was left.
 fn quit(s: &mut State, _: &mut Tx) {
     s.save_settings();
+    s.remember_projects();
+}
+
+/// Everything that runs for any project is ended, on a thread: the window is gone by then, and
+/// nothing draws or waits for it.
+fn end(s: &mut State, done: rune::QuitCleanup, _: &mut Tx) {
     // A question that waits is answered with no, and the agent and the driver stop.
-    s.start.answer(false);
-    if let Some(project) = &mut s.project {
-        project.driver.app.cancel_agent();
-        project.driver.app.cancel_flow();
-    }
-    s.close();
-    // The program leaves from here, so what it started is ended now.
-    chennai::shared::run::end_all();
+    let closing = s.end_projects();
+    std::thread::spawn(move || {
+        for thread in closing {
+            thread.join().ok();
+        }
+        // The program leaves after this, so what it started is ended now.
+        chennai::shared::run::end_all();
+        done.finish();
+    });
 }
 
 /// [`app`] with a window of another size, such as the smallest one.
@@ -126,6 +166,8 @@ pub fn app_sized(mut state: State, size: (f32, f32)) -> App<State> {
     state.sidebar = PaneState::new(SIDEBAR);
     let jobs = state.jobs.clone();
     state.waker = bridge::waker(jobs.clone());
+    // No project is open yet, and the hub is what their threads wake.
+    state.hub = Sessions::new(projects::template(&state.args), state.waker.clone());
     let spec = AppSpec { size, ..spec() };
     state.menu = menu::items(&state.settings.recent);
     let entries = state.menu.clone();
@@ -133,6 +175,8 @@ pub fn app_sized(mut state: State, size: (f32, f32)) -> App<State> {
         .with_state(state)
         // The command line is chennai's own and was read already.
         .args(Vec::<String>::new())
+        .on_quit(quit)
+        .on_quit_cleanup(TIME_TO_END, end)
         .chrome(Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true })
         .on_key_capture(keys);
     let app = entries.into_iter().fold(app, App::menu_item);
@@ -162,7 +206,7 @@ pub fn run(args: Args) -> Result<(), String> {
     state.shell = environment::ask_in_background();
     let (width, height) = (state.settings.width, state.settings.height);
     let size = if width >= MIN.0 && height >= MIN.1 { (width, height) } else { SIZE };
-    let app = app_sized(state, size).on_quit(quit);
+    let app = app_sized(state, size);
     let handle = app.handle();
     app.on_ready(move |_| {
         if let Some(path) = path.clone() {
@@ -181,13 +225,16 @@ mod tests {
         use crate::views::keys::{KEYS, name};
         let listed: Vec<&str> = KEYS.iter().filter(|l| l.section.is_none()).flat_map(|l| l.keys.iter().copied()).collect();
         let taken: Vec<String> = ('!'..='~')
-            .map(|c| {
+            .flat_map(|c| [false, true].map(|alt| (c, alt)))
+            .filter_map(|(c, alt)| {
                 let mut mods = rune::Mods::default();
                 (mods.cmd, mods.ctrl) = (cfg!(target_os = "macos"), !cfg!(target_os = "macos"));
-                KeyEvent { key: Key::Command(c), mods }
+                mods.alt = alt;
+                let ev = KeyEvent { key: Key::Command(c), mods };
+                chord(&ev)?;
+                let name = name(&ev.key)?;
+                Some(if alt { name.replace("mod+", "alt+") } else { name })
             })
-            .filter(|ev| chord(ev).is_some())
-            .filter_map(|ev| name(&ev.key))
             .collect();
         for chord in &taken {
             assert!(listed.contains(&chord.as_str()), "{chord} is not listed");

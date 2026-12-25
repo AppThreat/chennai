@@ -5,6 +5,7 @@
 //! chennai was killed, by the next run.
 
 use crate::agent::seal;
+use crate::shared::context::{self, ProjectContext};
 use crate::shared::sandbox;
 use serde_json::{json, Value};
 use std::ffi::OsStr;
@@ -36,7 +37,8 @@ struct Folder {
 }
 
 static FOLDER: Mutex<Option<Folder>> = Mutex::new(None);
-static PROJECT: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// The projects that this run was about, for the record of its temp folder.
+static PROJECTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static CHILDREN: Mutex<Vec<Tracked>> = Mutex::new(Vec::new());
 static BESIDES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static CLEANING: Mutex<()> = Mutex::new(());
@@ -66,16 +68,22 @@ pub fn stopping() -> bool {
 // The folder of the run
 // ---------------------------------------------------------------------------
 
-/// Name the project that this run is about, for the record of its temp folder.
-pub fn about(project: &Path) {
-    // Without links, as the session command names a project.
-    let real = || crate::shared::programs::RealPath::real_path(project).or_else(|_| std::path::absolute(project));
-    let project = crate::session::layout::project_around(&real().unwrap_or_else(|_| project.to_path_buf()));
-    sandbox::about(&project);
-    let changed = held(&PROJECT).replace(project.clone()).as_ref() != Some(&project);
-    if changed && let Some(folder) = held(&FOLDER).as_ref() {
-        let _ = write_record(&folder.path);
+/// Name the project that this thread works on from here on, which the record of the temp folder of
+/// the run names too.
+pub fn about(project: &Path) -> Arc<ProjectContext> {
+    let context = ProjectContext::open(project);
+    context.enter();
+    if let Some(root) = context.root() {
+        let mut projects = held(&PROJECTS);
+        if !projects.iter().any(|p| p == root) {
+            projects.push(root.to_path_buf());
+            drop(projects);
+            if let Some(folder) = held(&FOLDER).as_ref() {
+                let _ = write_record(&folder.path);
+            }
+        }
     }
+    context
 }
 
 /// The folder of this run, made on first use.
@@ -108,7 +116,7 @@ fn new_folder(parent: &Path) -> io::Result<Folder> {
 
 fn write_record(folder: &Path) -> io::Result<()> {
     let record = json!({
-        "project": held(&PROJECT).clone(),
+        "projects": held(&PROJECTS).clone(),
         "start": chrono::Utc::now().to_rfc3339(),
         "version": env!("CARGO_PKG_VERSION"),
     });
@@ -197,7 +205,7 @@ fn own_folder(path: &Path) -> bool {
 #[derive(Debug)]
 pub struct Leftover {
     pub path: PathBuf,
-    pub project: Option<PathBuf>,
+    pub projects: Vec<PathBuf>,
     pub bytes: u64,
 }
 
@@ -213,8 +221,10 @@ fn leftovers_in(temp: &Path) -> Vec<Leftover> {
         .filter_map(|e| {
             let path = e.path();
             let (_, record) = dead_run(&path)?;
-            let project = record["project"].as_str().map(PathBuf::from);
-            Some(Leftover { bytes: size(&path), project, path })
+            // A run of an earlier chennai named one project.
+            let projects = record["projects"].as_array().into_iter().flatten().chain([&record["project"]]);
+            let projects = projects.filter_map(Value::as_str).map(PathBuf::from).collect();
+            Some(Leftover { bytes: size(&path), projects, path })
         })
         .collect()
 }
@@ -434,6 +444,8 @@ pub enum Tool {
 /// Its standard input is empty unless one is given: it runs in a process group of its own, where
 /// reading from the terminal would stop it.
 pub struct Launch {
+    /// The project that the program is started for.
+    context: Option<Arc<ProjectContext>>,
     tool: Tool,
     command: Command,
     reads: Vec<PathBuf>,
@@ -446,6 +458,8 @@ pub struct Launch {
     stderr: Option<Errors>,
     /// Nothing is read from the result, so what a sandbox refused is not asked for.
     unchecked: bool,
+    /// Whether the program is chennai.
+    itself: bool,
 }
 
 /// Where the errors of a program go. chennai has to know, because it takes the messages of the
@@ -492,6 +506,7 @@ impl Launch {
             }
         }
         Launch {
+            context: context::current(),
             tool,
             command,
             reads: Vec::new(),
@@ -501,7 +516,16 @@ impl Launch {
             stdout: None,
             stderr: None,
             unchecked: false,
+            itself: false,
         }
+    }
+
+    /// chennai itself at `program`, which runs a command of its own. It applies the sandbox to what
+    /// it starts, so it is not wrapped, and it gets the environment as it is.
+    pub(crate) fn itself(program: &Path) -> Self {
+        let mut launch = Launch::new(Tool::Git, program);
+        launch.itself = true;
+        launch
     }
 
     pub fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self {
@@ -636,16 +660,24 @@ impl Launch {
     }
 
     pub fn spawn(&mut self) -> io::Result<Running> {
+        let Some(context) = self.context.clone().or_else(context::current) else {
+            return Err(io::Error::other("nothing was started, because this thread works on no project"));
+        };
+        context.run(|| self.spawn_here())
+    }
+
+    fn spawn_here(&mut self) -> io::Result<Running> {
         hold_if_stopping();
-        let mut wrapped = sandbox::wrap(&sandbox::Plain {
+        let plain = sandbox::Plain {
             tool: self.tool,
             command: &self.command,
             reads: &self.reads,
             writes: &self.writes,
             input: self.stdin.is_some(),
             check: !self.unchecked,
-        })?;
-        if wrapped.is_none() {
+        };
+        let mut wrapped = if self.itself { None } else { sandbox::wrap(&plain)? };
+        if wrapped.is_none() && !self.itself {
             self.keep_temp_files();
         }
         // What a program starts by name comes from outside of the project too, except in its tests.
@@ -703,6 +735,7 @@ impl Launch {
         let job = sys::job(&child);
         children.push(Tracked {
             id: child.id(),
+            itself: self.itself,
             unfinished: self.unfinished.clone(),
             scope,
             #[cfg(windows)]
@@ -832,6 +865,8 @@ fn note(command: &Command, group: u32, unfinished: &[PathBuf]) -> Option<PathBuf
 
 struct Tracked {
     id: u32,
+    /// A chennai, which starts programs in groups of their own.
+    itself: bool,
     unfinished: Vec<PathBuf>,
     scope: Option<Scope>,
     #[cfg(windows)]
@@ -853,9 +888,16 @@ pub struct Running {
 }
 
 impl Running {
-    #[cfg(all(test, unix))]
-    pub fn id(&self) -> u32 {
+    pub(crate) fn id(&self) -> u32 {
         self.child.id()
+    }
+
+    /// Let the program go on when the scope that it was started in ends. It still ends when this
+    /// is dropped.
+    pub(crate) fn outlive_scope(&self) {
+        if let Some(child) = held(&CHILDREN).iter_mut().find(|c| c.id == self.child.id()) {
+            child.scope = None;
+        }
     }
 
     pub fn take_stdin(&mut self) -> Option<ChildStdin> {
@@ -1013,6 +1055,15 @@ pub fn end_all() {
         }
         children.iter().flat_map(|c| &c.unfinished).for_each(|file| remove_part(file));
     }
+    // A chennai that was killed here could not end what it had started.
+    if held(&CHILDREN).iter().any(|c| c.itself) {
+        sweep();
+    }
+    // The atom that a session gave this run is of no use to anyone else.
+    if let Some(copy) = crate::analysis::current::atom_copy().filter(|c| c.ends_with("session.atom")) {
+        remove_part(copy);
+        remove_part(&crate::bom::atom_gen::left_out_path(copy));
+    }
     for beside in held(&BESIDES).iter() {
         remove_beside(beside);
     }
@@ -1044,6 +1095,18 @@ thread_local! {
 impl Scope {
     pub fn enter(&self) {
         SCOPE.set(Some(self.clone()));
+    }
+
+    /// Do `work` in the scope, and be where the thread was before after it.
+    pub fn run<T>(&self, work: impl FnOnce() -> T) -> T {
+        struct Back(Option<Scope>);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                SCOPE.set(self.0.take());
+            }
+        }
+        let _back = Back(SCOPE.replace(Some(self.clone())));
+        work()
     }
 
     fn current() -> Option<Scope> {
@@ -1078,12 +1141,21 @@ impl Scope {
     }
 }
 
-/// `work` for a new thread, which is then in the scope of the thread that asks.
+/// Whether the scope of this thread has been ended.
+pub(crate) fn scope_is_over() -> bool {
+    Scope::current().is_some_and(|scope| scope.is_over())
+}
+
+/// `work` for a new thread, which then works on the project of the thread that asks and is in its
+/// scope.
 pub fn scoped<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
-    let scope = Scope::current();
+    let (scope, context) = (Scope::current(), context::current());
     move || {
         if let Some(scope) = scope {
             scope.enter();
+        }
+        if let Some(context) = context {
+            context.enter();
         }
         work()
     }
@@ -1091,6 +1163,7 @@ pub fn scoped<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
 
 /// Leave the process with `code`, like `std::process::exit`, which drops nothing.
 pub fn exit(code: i32) -> ! {
+    crate::events::finished(code, None);
     end_all();
     std::process::exit(code)
 }
@@ -1098,6 +1171,19 @@ pub fn exit(code: i32) -> ! {
 struct Soft {
     cancel: Arc<AtomicBool>,
     first: Option<Instant>,
+}
+
+/// Stop as for a first Ctrl+C: a run that can stop in order does, and another one ends.
+pub fn stop_now() {
+    crate::events::stop_asked();
+    if let Some(soft) = held(&SOFT).as_mut()
+        && soft.first.is_none()
+    {
+        soft.first = Some(Instant::now());
+        soft.cancel.store(true, Ordering::SeqCst);
+        return;
+    }
+    exit(130);
 }
 
 /// Let the first signal set `cancel`, so that a run can stop in order. A second one ends the process.
@@ -1461,7 +1547,7 @@ mod tests {
         let found = &leftovers_in(temp.path())[0];
         assert!(found.bytes > 5, "{found:?}");
         for kept in [&live.path, &unsealed, &foreign, &other_name] {
-            let leftover = Leftover { path: kept.clone(), project: None, bytes: 0 };
+            let leftover = Leftover { path: kept.clone(), projects: Vec::new(), bytes: 0 };
             assert!(remove_leftover(&leftover).is_err(), "{}", kept.display());
             assert!(kept.is_dir());
         }
@@ -1493,7 +1579,7 @@ mod tests {
         let link = temp.path().join(dead.file_name().unwrap());
         std::os::unix::fs::symlink(&dead, &link).unwrap();
         assert!(paths(temp.path()).is_empty());
-        assert!(remove_leftover(&Leftover { path: link, project: None, bytes: 0 }).is_err());
+        assert!(remove_leftover(&Leftover { path: link, projects: Vec::new(), bytes: 0 }).is_err());
         assert!(dead.join("patch-x").join("copy").is_file());
 
         // A link inside of a leftover goes, and what it names stays.
@@ -1581,6 +1667,7 @@ mod tests {
         let scope = Scope::default();
         let inside = scope.clone();
         let (mine, other) = std::thread::spawn(move || {
+            ProjectContext::user().enter();
             let other = family(&theirs);
             inside.enter();
             (std::thread::spawn(scoped(move || family(&mine))).join().unwrap(), other)
@@ -1591,6 +1678,7 @@ mod tests {
         assert!(gone_soon(&mine.1) && gone_soon(&mine.0.id().to_string()));
         assert!(runs(&other.1));
         let refused = std::thread::spawn(move || {
+            ProjectContext::user().enter();
             scope.enter();
             Launch::new(Tool::Tests, Path::new("/bin/sh")).args(["-c", "true"]).spawn().map(drop)
         });

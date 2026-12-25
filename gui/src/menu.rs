@@ -2,7 +2,6 @@
 //! where the desktop does not. The Edit menu is the system's.
 
 use crate::state::settings::Theme;
-use crate::state::start::Phase;
 use crate::state::{Section, State};
 use crate::{bridge, views};
 use chennai::agent::markdown::visible;
@@ -42,20 +41,19 @@ pub fn items(recent: &[PathBuf]) -> Vec<MenuItem<State>> {
     let mut items = vec![
         file(key(MenuItem::new("Open folder...", |_, tx| views::start::choose_folder(tx)), "mod+o")),
         file(MenuItem::submenu("Open recent", projects).enabled(!recent.is_empty())),
-        file(MenuItem::new("Close project", |s: &mut State, _| {
-            if s.project.is_some() || s.start.phase != Phase::Welcome {
-                s.save_settings();
-                s.shut();
-            }
+        file(MenuItem::new("Close project", |s: &mut State, tx| {
+            s.save_settings();
+            s.shut(tx);
         })),
         file(MenuItem::new("Save a report", |s: &mut State, tx| {
-            let Some(reports) = s.project.as_ref().map(|p| p.driver.reports_dir().to_path_buf()) else { return };
+            let Some(reports) = s.driver().map(|d| d.reports_dir().to_path_buf()) else { return };
             s.command(tx, |app| app.save_report(&reports));
         })),
     ];
     for (i, section) in Section::ALL.into_iter().enumerate() {
         let item = open_only(section.title(), move |s, _| s.go(section));
-        items.push(view(key(item, &format!("mod+{}", i + 1))));
+        let chord = if cfg!(target_os = "macos") { "mod+alt" } else { "alt" };
+        items.push(view(key(item, &format!("{chord}+{}", i + 1))));
     }
     let themes = [("As the system", Theme::System), ("Light", Theme::Light), ("Dark", Theme::Dark)].map(|(name, theme)| {
         MenuItem::with_action(name, move |s: &mut State, tx: &mut Tx| {

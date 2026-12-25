@@ -2,7 +2,6 @@
 
 use chennai::app::{BgStatus, BgTaskInfo};
 use std::path::PathBuf;
-use std::sync::mpsc::Sender;
 
 /// Where the start is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,12 +28,6 @@ pub struct Step {
     pub state: StepState,
 }
 
-/// A question of the start that waits for an answer.
-pub struct Question {
-    pub text: String,
-    answer: Sender<bool>,
-}
-
 #[derive(Default)]
 pub struct Start {
     pub phase: Phase,
@@ -43,21 +36,12 @@ pub struct Start {
     pub steps: Vec<Step>,
     /// What can be done by hand, as the start says it.
     pub tips: Vec<String>,
-    pub question: Option<Question>,
-    /// Counts the starts, so that the answer of one that was given up is not taken.
-    pub generation: u64,
 }
 
 impl Start {
-    /// Begin to open `path`. A question of an earlier start is answered with no.
-    pub fn begin(&mut self, path: PathBuf) -> u64 {
-        *self = Start { phase: Phase::Starting, path: Some(path), generation: self.generation + 1, ..Default::default() };
-        self.generation
-    }
-
-    /// Back to the welcome page. A start that is running is given up.
-    pub fn shut(&mut self) {
-        *self = Start { generation: self.generation + 1, ..Default::default() };
+    /// Begin to open `path`.
+    pub fn begin(&mut self, path: PathBuf) {
+        *self = Start { phase: Phase::Starting, path: Some(path), ..Default::default() };
     }
 
     /// A step begins, and the one before it is done.
@@ -94,29 +78,16 @@ impl Start {
         }
     }
 
-    pub fn ask(&mut self, text: String, answer: Sender<bool>) {
-        self.question = Some(Question { text, answer });
-    }
-
-    pub fn answer(&mut self, yes: bool) {
-        if let Some(question) = self.question.take() {
-            // The start that asked may be gone.
-            let _ = question.answer.send(yes);
-        }
-    }
-
     pub fn failed(&mut self, why: String) {
         for step in &mut self.steps {
             if step.state == StepState::Running {
                 step.state = StepState::Failed(String::new());
             }
         }
-        self.question = None;
         self.phase = Phase::Failed(why);
     }
 
     pub fn done(&mut self) {
-        self.question = None;
         self.phase = Phase::Open;
     }
 }

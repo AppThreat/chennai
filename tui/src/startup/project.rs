@@ -46,6 +46,14 @@ pub fn default_reports_dir(source: &Path) -> PathBuf {
     project_root(source).join(".chen").join("chennai-reports")
 }
 
+/// The project of an atom that chennai made, which lies in the reports directory of the project.
+/// None for an atom of another place, which is taken to lie in its project.
+pub fn project_of_own_atom(atom: &Path) -> Option<&Path> {
+    let reports = atom.parent().filter(|dir| dir.ends_with(".chen/chennai-reports"))?;
+    let project = reports.parent()?.parent()?;
+    Some(if project.as_os_str().is_empty() { Path::new(".") } else { project })
+}
+
 /// The SBOM in the reports directory, or else in the project. It is empty when neither has one.
 pub fn existing_bom(source: &Path, reports_dir: &Path) -> BomStore {
     let store = find_existing_boms(reports_dir);
@@ -186,6 +194,10 @@ pub fn find_atom_file(path: &Path) -> Result<PathBuf, Box<dyn std::error::Error>
         return Ok(path.to_path_buf());
     }
 
+    // The one that chennai made, or the first one of the folder.
+    if let Some(atom) = crate::analysis::current::existing_atom(path, &default_reports_dir(path)) {
+        return Ok(atom);
+    }
     // The first atom of a folder, by name.
     let atom_of = |dir: &Path| -> Option<PathBuf> {
         let mut atoms: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -196,11 +208,6 @@ pub fn find_atom_file(path: &Path) -> Result<PathBuf, Box<dyn std::error::Error>
         atoms.sort();
         atoms.into_iter().next()
     };
-
-    // Fast path: there is an atom file inside the directory.
-    if let Some(atom) = atom_of(path) {
-        return Ok(atom);
-    }
 
     // Scan first-level subdirectories for .atom files.
     if let Ok(entries) = std::fs::read_dir(path) {
@@ -318,4 +325,19 @@ pub fn gather_evidence(
         .collect();
     eprintln!("[audit] BOM evidence: {}", if found.is_empty() { "none".into() } else { found.join(", ") });
     Ok(evidence)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_atom_in_the_reports_directory_belongs_to_the_folder_above() {
+        let project = |atom: &str| project_of_own_atom(Path::new(atom)).map(Path::to_path_buf);
+        assert_eq!(project("/work/shop/.chen/chennai-reports/app.atom"), Some("/work/shop".into()));
+        assert_eq!(project("./.chen/chennai-reports/app.atom"), Some(".".into()));
+        assert_eq!(project(".chen/chennai-reports/app.atom"), Some(".".into()));
+        assert_eq!(project("/work/shop/app.atom"), None);
+        assert_eq!(project("app.atom"), None);
+    }
 }

@@ -10,6 +10,7 @@ pub mod help;
 mod markdown;
 pub mod palette;
 mod repl;
+pub mod sessions;
 mod status;
 mod summary;
 mod table;
@@ -31,13 +32,19 @@ use ratatui::widgets::{Block, BorderType, Borders, Cell, Row, Scrollbar, Scrollb
 use ratatui::Frame;
 
 pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme) {
-    render_panels(frame, app, theme);
+    render_in(frame, app, theme, frame.area());
+}
+
+/// Draw a session into `area`, which is the screen or what a strip of sessions leaves of it. What
+/// lies over the session, such as the palette, may cover the whole screen.
+pub fn render_in(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
+    render_panels(frame, app, theme, area);
     // Drawn last, over the panels.
     palette::render(frame, app, theme);
     help::render(frame, app, theme);
 }
 
-fn render_panels(frame: &mut Frame, app: &mut App, theme: &Theme) {
+fn render_panels(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     app.panel_rects.clear();
 
     if app.non_atom {
@@ -49,7 +56,7 @@ fn render_panels(frame: &mut Frame, app: &mut App, theme: &Theme) {
                 Constraint::Length(4), // repl (agent panel) at the bottom
                 Constraint::Length(1), // status
             ])
-            .split(frame.area());
+            .split(area);
 
         app.panel_rects.push((Panel::Output, chunks[0]));
         app.panel_rects.push((Panel::Repl, chunks[1]));
@@ -79,7 +86,7 @@ fn render_panels(frame: &mut Frame, app: &mut App, theme: &Theme) {
             Constraint::Length(4), // repl at the bottom
             Constraint::Length(1), // status
         ])
-        .split(frame.area());
+        .split(area);
 
     app.panel_rects.push((Panel::Summary, chunks[0]));
     app.panel_rects.push((Panel::Output, chunks[1]));

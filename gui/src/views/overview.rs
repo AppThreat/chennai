@@ -3,6 +3,7 @@
 
 use super::common;
 use super::findings::severity_badge;
+use crate::state::scrolls::Watched;
 use crate::state::{Section, State};
 use chennai::agent::finding::Severity;
 use chennai::agent::markdown::visible;
@@ -96,6 +97,11 @@ fn tile(k: &Kit, severity: Severity, n: usize) -> El {
 /// What there is to say before the counts, when the scan is not done or not whole.
 fn state_of_scan(s: &State) -> Option<(&'static str, String)> {
     let facts = &s.overview.facts;
+    if let Some(said) = super::findings::unfinished(s)
+        && s.app().is_some_and(|a| a.findings.looking.is_some())
+    {
+        return Some(("Not all of the project was looked at yet", said));
+    }
     match &facts.progress {
         Progress::Waiting => Some(("Waiting for the analysis", "The rules start when the analysis of the code is there.".into())),
         Progress::Running => Some(("Applying the rules", "The counts appear when that is done.".into())),
@@ -111,8 +117,8 @@ fn state_of_scan(s: &State) -> Option<(&'static str, String)> {
 
 fn top(s: &State, k: &Kit) -> El {
     let facts = &s.overview.facts;
-    let name = s.project.as_ref().map_or_else(String::new, |p| visible(&p.name));
-    let path = s.project.as_ref().map_or_else(String::new, |p| visible(&p.path.display().to_string()));
+    let name = s.session().map_or_else(String::new, |p| visible(p.name()));
+    let path = s.session().map_or_else(String::new, |p| visible(&p.path.display().to_string()));
     let mut out = col()
         .w_full()
         .gap(8.0)
@@ -124,6 +130,7 @@ fn top(s: &State, k: &Kit) -> El {
                 .child(text(name).font(k.ty.body_medium).color(k.c.text_base))
                 .child(text(common::tail(&path, 60)).font(k.ty.small).color(k.c.text_muted).shrink().truncate()),
         );
+    out = out.children(common::older_analysis(s, k));
     if let Some((title, what)) = state_of_scan(s) {
         out = out.child(
             col()
@@ -312,7 +319,7 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .min_h(0.0)
-        .scroll(ScrollSpec::default())
+        .scroll(ScrollSpec::default()).watched(&s.scrolls, "overview")
         .child(col().w_full().padding(16.0).gap(12.0).child(top(s, k)).child(body))
 }
 

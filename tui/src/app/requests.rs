@@ -30,6 +30,16 @@ impl App {
             return;
         }
         self.view = Some(view);
+        if self.analysis_is_coming() {
+            match entry.filter(|&i| i < self.repl.entries.len()) {
+                Some(i) => {
+                    let typed = self.repl.entries.remove(i).input;
+                    self.wait_for_analysis(Waiting::Command(typed));
+                }
+                None => self.wait_for_analysis(Waiting::View(view)),
+            }
+            return;
+        }
         self.failure = None;
         self.asked = view.title().into();
         if self.engine.is_none() {
@@ -134,7 +144,7 @@ impl App {
         self.flow_cancel = Some(cancel.clone());
         self.result_rx = Some(rx);
         let waker = self.waker.clone();
-        thread::spawn(crate::shared::run::scoped(move || {
+        self.context.spawn(move || {
             // Also after a request that was given up: it may have held the engine.
             let _wake = waker.on_drop();
             let tx = tx;
@@ -142,7 +152,7 @@ impl App {
             if !cancel.load(AtomicOrdering::Relaxed) {
                 let _ = tx.send(outcome);
             }
-        }));
+        });
     }
 
     /// Take the result of the background thread when it is there. Returns whether it was.
@@ -223,7 +233,7 @@ impl App {
     /// Put a table into the Output panel, unfiltered and unsorted.
     pub(crate) fn install_table(&mut self, table: ResultTable, kind: Option<String>) {
         self.choose(Screen::Table);
-        self.output = Some(table);
+        self.output = Some(Arc::new(table));
         self.failure = None;
         self.flows = None;
         self.detail = None;

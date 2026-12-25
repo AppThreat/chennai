@@ -5,6 +5,7 @@
 
 mod code;
 mod decide;
+mod kept;
 pub mod editor;
 mod list;
 mod markdown;
@@ -15,11 +16,14 @@ mod text;
 
 pub use code::{has_path, read_code};
 pub use decide::{Choice, Undo, name_of};
+pub use kept::found_by_audit;
+pub(crate) use kept::{Looked, as_recorded, still_counts};
 pub use list::Grouping;
 pub use markdown::markdown_of;
+pub use scan::Whole;
 pub use text::{explained_lines, notes_lines, plain_title, severity_mark, severity_name, short_title, without_findings};
 
-use crate::agent::finding::{Finding, Severity};
+use crate::agent::finding::{Finding, Origin, Severity};
 use crate::agent::triage::Triage;
 use crate::app::ListState;
 use crate::scan::own;
@@ -85,6 +89,12 @@ pub struct Findings {
     pub all: Vec<Finding>,
     pub left_out: Vec<String>,
     pub complete: bool,
+    /// What is still being looked at, while the findings are not yet those of the whole project.
+    pub looking: Option<String>,
+    /// The parts of the project that could not be analyzed.
+    pub missed: Vec<String>,
+    /// The findings are those that `chennai scan` of the project has.
+    pub(crate) whole: bool,
     /// The name of the analyzer whose paths were looked at.
     pub analyzer: String,
     /// Whether the view is to be shown when no other result is.
@@ -143,7 +153,11 @@ pub struct Findings {
     /// The names of the tabs on the screen.
     pub tab_areas: Vec<(Rect, Pane)>,
     root: Option<PathBuf>,
+    /// Where the BOMs and reports of the project are.
+    reports: Option<PathBuf>,
     result: Option<mpsc::Receiver<Result<Outcome, String>>>,
+    /// The scan that runs is of an analysis that takes the place of the one shown.
+    pub(crate) refreshing: bool,
 }
 
 impl Findings {
@@ -196,6 +210,31 @@ impl Findings {
         kinds.into_iter().collect::<Vec<_>>().join(", ")
     }
 
+    /// [`Findings::accept`] for the findings of the same code analyzed again: what the person has
+    /// chosen and typed stays.
+    pub(crate) fn renew(&mut self, outcome: Outcome) {
+        let chosen = self.selected().map(|f| f.id.clone());
+        let filter = std::mem::take(&mut self.filter);
+        let severities = std::mem::take(&mut self.severities);
+        let undo = std::mem::take(&mut self.undo);
+        let asking = self.asking.take();
+        let (filtering, open, before_agent) = (self.filtering, self.open, self.before_agent);
+        let (pane, tab, list_top) = (self.pane, self.tab, self.list_top);
+        self.accept(outcome);
+        (self.filter, self.severities, self.undo, self.filtering) = (filter, severities, undo, filtering);
+        (self.open, self.before_agent, self.tab, self.list_top) = (open, before_agent, tab, list_top);
+        if let Some(id) = &chosen {
+            self.pick(id);
+        }
+        if pane != Pane::Explained {
+            self.pane = pane;
+        }
+        // A reason is not to be recorded for another finding than it was typed for.
+        if self.selected().map(|f| &f.id) == chosen.as_ref() {
+            self.asking = asking;
+        }
+    }
+
     fn accept(&mut self, outcome: Outcome) {
         let analyzer = std::mem::take(&mut self.analyzer);
         *self = Findings {
@@ -204,16 +243,58 @@ impl Findings {
             all: outcome.findings,
             left_out: outcome.left_out,
             complete: outcome.complete,
+            looking: self.looking.take(),
+            missed: std::mem::take(&mut self.missed),
+            whole: self.whole,
             analyzer,
             grouping: self.grouping,
             code_elsewhere: self.code_elsewhere,
             open: true,
             root: self.root.take(),
+            reports: self.reports.take(),
             ..Default::default()
         };
         self.arrange();
         self.sync();
     }
+}
+
+/// Put `found` into `all`. One that is there already, by fingerprint or as the same flow, is
+/// replaced unless it was reviewed and the new one was not, and keeps what was decided about it. An
+/// agent's record of a flow that is listed under another fingerprint only adds what was looked at.
+/// Returns how many were added and how many changed.
+pub fn merge_into(all: &mut Vec<Finding>, found: &[Finding]) -> (usize, usize) {
+    let (mut added, mut replaced) = (0, 0);
+    for new in found {
+        let at = all.iter().position(|old| old.fingerprint == new.fingerprint);
+        let Some(at) = at.or_else(|| all.iter().position(|old| old.is_same(new))) else {
+            all.push(new.clone());
+            added += 1;
+            continue;
+        };
+        let old = &mut all[at];
+        let of_the_rules = |f: &Finding| f.origin() == Origin::Rules;
+        if old.fingerprint != new.fingerprint && (of_the_rules(old) || !of_the_rules(new)) {
+            let takes = old.review.is_none() && new.review.is_some()
+                || old.reproduction.is_none() && new.reproduction.is_some();
+            old.review = old.review.take().or_else(|| new.review.clone());
+            old.reproduction = old.reproduction.take().or_else(|| new.reproduction.clone());
+            replaced += usize::from(takes);
+            continue;
+        }
+        let mut new = new.clone();
+        new.triage = old.triage.take().or(new.triage);
+        if old.review.is_some() && new.review.is_none() {
+            if old.fingerprint == new.fingerprint {
+                old.triage = new.triage;
+                continue;
+            }
+            new.review = old.review.take();
+        }
+        *old = new;
+        replaced += 1;
+    }
+    (added, replaced)
 }
 
 /// Whether two findings are about the same call.

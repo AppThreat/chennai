@@ -149,6 +149,7 @@ impl Drop for BuildFolder {
 /// Look at the unsafe code of a crate. With `build` the compiler does it, which runs the build scripts and
 /// macros of the project and of its dependencies.
 pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Result<(), String> {
+    let _slot = crate::shared::slots::analyzer()?;
     let out = out_dir.join(if build { COMPILED_MEMORY } else { SYNTAX_MEMORY });
     if out.symlink_metadata().is_ok() {
         std::fs::remove_file(&out).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -181,6 +182,7 @@ pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Resu
 
 /// Run rusi against `source_dir`, writing the report and graph sidecars into `out_dir`.
 pub fn run_rusi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
+    let _slot = crate::shared::slots::analyzer()?;
     let rusi_bin = find_rusi()?;
 
     std::fs::create_dir_all(out_dir)

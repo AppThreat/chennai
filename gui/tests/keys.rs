@@ -4,6 +4,9 @@ mod support;
 
 use chennai::app::Failure;
 use chennai::model::FlowSet;
+use chennai::hub::Past;
+use chennai::hub::workflow::Record;
+use chennai_gui::state::workflows::{Content, Item, Shown};
 use chennai_gui::state::findings::Tab;
 use chennai_gui::state::{Section, State};
 use chennai_gui::views::{self, keys};
@@ -17,7 +20,7 @@ fn decided(rt: &Runtime<State>) -> usize {
 
 #[test]
 fn no_key_acts_on_the_page_while_something_modal_is_open() {
-    for which in ["keys", "link", "more", "question", "palette", "reason"] {
+    for which in ["keys", "link", "more", "close", "palette", "reason"] {
         let dir = tempfile::tempdir().unwrap();
         let mut rt = start(State::default());
         open(&mut rt, scanned(dir.path()));
@@ -27,9 +30,9 @@ fn no_key_acts_on_the_page_while_something_modal_is_open() {
             "palette" => command(&mut rt, 'k'),
             "reason" => text(&mut rt, "x"),
             _ => {
-                let question = which == "question";
-                rt.state.jobs.handle().unwrap().update(move |s, _| match question {
-                    true => s.start.ask("Run the build?".into(), std::sync::mpsc::channel().0),
+                let close = which == "close";
+                rt.state.jobs.handle().unwrap().update(move |s, _| match close {
+                    true => s.closing = s.shown,
                     false => s.link = Some("https://example.com".into()),
                 });
                 settle(&mut rt);
@@ -42,8 +45,8 @@ fn no_key_acts_on_the_page_while_something_modal_is_open() {
             text(&mut rt, "axzujkg");
         }
         press(&mut rt, Key::Left, Mods::default());
-        command(&mut rt, '2');
-        command(&mut rt, '3');
+        section(&mut rt, '2');
+        section(&mut rt, '3');
         command(&mut rt, '[');
         command(&mut rt, 'b');
         let after = (rt.state.section, rt.state.sidebar.is_open(), rt.state.app().unwrap().findings.list.selected);
@@ -62,9 +65,9 @@ fn the_chord_of_the_palette_closes_it_and_the_keys_work_again() {
     command(&mut rt, 'k');
     command(&mut rt, 'k');
     assert!(!rt.state.modal());
-    command(&mut rt, '3');
+    section(&mut rt, '3');
     assert_eq!(rt.state.section, Section::Files);
-    command(&mut rt, '2');
+    section(&mut rt, '2');
     rt.state.jobs.handle().unwrap().update(|s, tx| s.show_tab(Tab::Path, tx));
     settle(&mut rt);
     text(&mut rt, "a");
@@ -81,7 +84,7 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
     wait(&mut rt, |rt| rt.state.files.tree.is_some());
     let mut candidates: Vec<Key> = (' '..='~').map(|c| Key::Text(c.to_string())).collect();
     candidates.extend([Key::Up, Key::Down, Key::Left, Key::Right, Key::Enter, Key::Escape]);
-    candidates.extend([Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::Tab, Key::Backspace]);
+    candidates.extend([Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::Tab, Key::Backspace, Key::Delete]);
     for section in Section::ALL {
         let (tx_taken, taken) = std::sync::mpsc::channel();
         let candidates = candidates.clone();
@@ -95,9 +98,19 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
                     Section::Explore => {
                         s.explore.add_flows("flows", FlowSet { title: "Flows".into(), total: 0, shown: 0, offset: 0, limit: 0, capped: false, next_offset: Default::default(), flows: Vec::new() });
                         let failure = Failure { what: "a command".into(), message: "it failed".into(), scroll: 0 };
-                        s.project.as_mut().unwrap().driver.app.failure = Some(failure);
+                        s.app_mut().unwrap().failure = Some(failure);
                     }
-                    Section::Agent => s.project.as_mut().unwrap().driver.app.agent_active = true,
+                    Section::Agent => s.app_mut().unwrap().agent_active = true,
+                    // A patch is open, whose files and lines have keys.
+                    // And an earlier run that was partial is chosen, for its coverage.
+                    Section::Workflows => {
+                        let record = Record { workflow: "scan".into(), result: Some("partial".into()), ..Default::default() };
+                        let folder = std::path::PathBuf::from("earlier");
+                        s.workflows.past = std::sync::Arc::new(vec![Past { name: "earlier".into(), folder: folder.clone(), record, running: false }]);
+                        s.workflows.chosen = Some(Item::Past(folder));
+                        let content = Some(std::sync::Arc::new(Content::Patch(Default::default())));
+                        s.workflows.shown = Some(Shown { title: "Result".into(), item: Item::Now(1), content, file: 0 });
+                    }
                     _ => {}
                 }
                 if s.findings.ticked.is_empty() && section == Section::Findings {

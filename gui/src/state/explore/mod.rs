@@ -9,7 +9,7 @@ mod flows;
 mod table;
 
 use super::source::CodePane;
-use super::{Jobs, Project, SectionState, State};
+use super::{Jobs, Open, SectionState, State};
 use chennai::model::{FlowSet, ResultTable};
 use chennai::present::{FileIndex, Spot};
 use chennai::views::View;
@@ -104,7 +104,7 @@ impl ExploreState {
 
     /// Keep the core's output or flows when they are a result that was not taken yet. Returns
     /// whether they were.
-    fn take(&mut self, project: &mut Project) -> bool {
+    fn take(&mut self, project: &mut Open) -> bool {
         let app = &project.driver.app;
         let number = app.result_number();
         if number == self.taken {
@@ -140,7 +140,7 @@ impl ExploreState {
     /// Keep a table that did not come from the core's screen, and show it.
     pub fn add_table(&mut self, asked: &str, table: ResultTable, kind: Option<&str>) {
         let number = self.next_own();
-        self.add(number, asked.into(), None, Data::Table(Box::new(TableShown::new(table, kind.map(String::from)))));
+        self.add(number, asked.into(), None, Data::Table(Box::new(TableShown::new(table.into(), kind.map(String::from)))));
     }
 
     /// Keep flows that did not come from the core's screen, and show them.
@@ -160,7 +160,7 @@ impl ExploreState {
     }
 
     /// Show the file of `spot` beside the result, read on a thread.
-    pub(super) fn show(&mut self, spot: Option<Spot>, project: &Project, jobs: &Jobs) {
+    pub(super) fn show(&mut self, spot: Option<Spot>, project: &Open, jobs: &Jobs) {
         self.spot = spot.map(|mut spot| {
             if let Some(file) = self.files.as_ref().and_then(|f| f.resolve(&spot.file)) {
                 spot.file = file.to_string();
@@ -176,7 +176,7 @@ impl ExploreState {
 }
 
 impl SectionState for ExploreState {
-    fn opened(&mut self, project: &mut Project, jobs: &Jobs) {
+    fn opened(&mut self, project: &mut Open, jobs: &Jobs) {
         let (Some(root), reports) = (project.root(), project.driver.reports_dir().to_path_buf()) else { return };
         jobs.run(
             move || FileIndex::new(&chennai::scan::own_files(&root, &reports).unwrap_or_default()),
@@ -184,7 +184,7 @@ impl SectionState for ExploreState {
         );
     }
 
-    fn refresh(&mut self, project: &mut Project, jobs: &Jobs) {
+    fn refresh(&mut self, project: &mut Open, jobs: &Jobs) {
         if self.take(project)
             && let Some(flows) = self.flows()
         {
@@ -234,10 +234,10 @@ impl State {
         }
         self.explore.at = next;
         self.explore.forget_place();
-        if let Some(project) = &mut self.project {
+        if let Some(project) = self.hub.project(self.shown) {
             project.driver.app.failure = None;
             let spot = self.explore.flows().map_or_else(|| self.explore.table().and_then(TableShown::spot), FlowsShown::spot);
-            self.explore.show(spot, project, &self.jobs);
+            self.explore.show(spot, &project, &self.jobs);
             self.explore.doc.center(tx);
         }
     }

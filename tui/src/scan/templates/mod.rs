@@ -648,6 +648,7 @@ fn finding(
         proof,
         sanitizers_checked: Vec::new(),
         grounded_by: Some(format!("the rule {} of chennai scan", rule.id)),
+        origin: None,
         remediation: Some(rule.remediation.to_string()),
         review: None,
         reproduction: None,

@@ -22,8 +22,10 @@ impl App {
         self.agent_auto_scroll = true;
         self.agent_report_saved = false;
         self.agent_history.clear();
+        self.conversation.end();
         self.agent_query_text.clear();
         self.repl.clear_scrollback();
+        self.waiting.clear();
         self.output = None;
         self.flows = None;
         self.detail = None;
@@ -65,6 +67,10 @@ impl App {
     /// A question for the agent is only recorded here; [`crate::driver::Driver::tick`] starts
     /// the run.
     pub fn execute(&mut self, text: &str) {
+        self.in_project(|app| app.execute_here(text));
+    }
+
+    fn execute_here(&mut self, text: &str) {
         let t = text.trim().to_string();
         if t.is_empty() {
             return;
@@ -75,8 +81,37 @@ impl App {
 
         // A previewed removal is confirmed by the next command or not at all.
         let previewed = self.session_plan.take();
+        if t == ":analyze" {
+            if self.has_to_wait(&t) {
+                self.wait_for_analysis(Waiting::Command(t));
+                return;
+            }
+            let status = match self.analyze_again() {
+                Ok(()) => "the code is being analyzed again".to_string(),
+                Err(why) => why,
+            };
+            self.repl.record(&t, status.clone(), true);
+            self.status = status;
+            return;
+        }
+        if t == ":conversations" || t.starts_with(":conversations ") {
+            self.conversations_command(&t);
+            return;
+        }
         if t == ":session" || t.starts_with(":session ") {
             self.session_command(&t, previewed);
+            return;
+        }
+        if let Some(asked) = crate::hub::parse_command(&t) {
+            let status = match asked {
+                Ok(request) => {
+                    self.requested = Some(request);
+                    "asked".to_string()
+                }
+                Err(why) => why,
+            };
+            self.repl.record(&t, status.clone(), true);
+            self.status = status;
             return;
         }
 
@@ -229,6 +264,16 @@ impl App {
             } else {
                 self.repl.record(&t, "agent already running".into(), false);
             }
+            return;
+        }
+
+        // Before the engine or the report is there, what would ask it is kept until it is.
+        let asks_the_analysis = t.starts_with(':') && !t.starts_with(":memory")
+            || !t.starts_with(['/', ':']) && (looks_like_dsl_or_command(&t) || !self.agent_enabled);
+        if (asks_the_analysis || t.eq_ignore_ascii_case("bom") || t.to_ascii_lowercase().starts_with("bom "))
+            && self.has_to_wait(&t)
+        {
+            self.wait_for_analysis(Waiting::Command(t));
             return;
         }
 
@@ -485,7 +530,7 @@ impl App {
     fn ask_agent(&mut self, t: &str) {
         // The query is shown in the agent transcript, not the REPL scrollback.
         self.status = "agent thinking...".into();
-        self.agent_query_text = t.to_string();
+        self.agent_query_text = self.conversation.with_summary(t);
         self.agent_active = true;
         self.agent_rx = None;
         self.clear_transcript();
@@ -580,6 +625,7 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
     }
     s.push_str("  /clear                       Clear the transcript & scrollback (keeps atom loaded)\n");
     s.push_str("  help                         Show this help\n");
+    s.push_str("  :analyze                     Analyze the code again\n");
 
     if backend_name.is_none() {
         s.push_str("\nQuery commands (chen DSL):\n");
@@ -605,6 +651,7 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
     s.push_str("  bom [filter]                 Show the CycloneDX SBOM components\n");
     s.push_str("  :memory list                 List per-project facts (also: show <n>, forget <n>, save [<n>], prune)\n");
     s.push_str("  :session                     What chennai keeps here (also: clear, archive, delete, then confirm)\n");
+    s.push_str("  :conversations               What was asked here before (:conversations N takes one up)\n");
 
     // Run a tool directly. These are the same tools the AI agent calls — humans can
     // invoke them too via `:tool key=value …` (or `:tool {json}`). Type `:` then
@@ -740,7 +787,7 @@ pub(crate) fn looks_like_dsl_or_command(t: &str) -> bool {
     if lower == ":memory" || lower.starts_with(":memory ") {
         return true;
     }
-    if t == ":session" || t.starts_with(":session ") {
+    if t == ":analyze" || t == ":session" || t.starts_with(":session ") || t.starts_with(":conversations") || crate::hub::parse_command(t).is_some() {
         return true;
     }
     // DSL prefix.

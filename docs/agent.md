@@ -1,0 +1,133 @@
+# The agent, its tools and MCP
+
+The agent is optional. It works with Anthropic and OpenAI compatible providers and takes its grounds from an atom, the static slices of a language analyzer or the metadata of a binary. It can run queries, follow data flows, run graph algorithms, read source files and search code, and each analyzer has its own tools and system prompt. It writes its answer in the output panel. To start one, set the key of a model as [configuration](configuration.md) describes and type a question into the REPL.
+
+When an API key is configured (via environment variable or config file), the slash commands activate. These are entered in the REPL panel like any other command.
+
+## Slash commands
+
+| Command            | Purpose                                                                                                                                             |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/security-review` | Reachability-grounded vulnerability analysis. Finds source-to-sink taint paths, ranks findings, and produces a markdown report. Uses `high` effort. |
+| `/code-review`     | Review code changes (diff or methods) for correctness and security. Uses `medium` effort.                                                           |
+| `/explain`         | Natural-language explanation of a method, data-flow, or code structure. Uses `medium` effort.                                                       |
+| `/trace`           | Prove or disprove a taint path between a given source and sink. Uses `high` effort.                                                                 |
+| `/help`            | List available slash commands.                                                                                                                      |
+
+Free text input (without a slash) is also routed to the agent for ad hoc questions.
+
+| Command | Purpose |
+| --- | --- |
+| `/audit [objective]`, `/orchestrate [objective]` | Run an [orchestrated audit](audit.md#orchestrated-audits) |
+| `/clear` | Clear the transcript, the token counts and the REPL history, keeping the analysis |
+
+## Agent tools
+
+The agent's available tools depend on the analysis mode. These are the same tools a human can run with `:tool` (see below).
+
+Atom mode (21 tools): atom_traversal_docs, atom_summary, atom_query, atom_dsl_eval, atom_flows, atom_flows_through, atom_callsites, atom_callgraph, atom_controlflow, atom_reaches, atom_detail, atom_algorithms, atom_package_uses, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
+
+Rust mode (15 tools): rusi_endpoints, rusi_summary, rusi_query, rusi_callgraph, rusi_flows, rusi_detail, rusi_crypto, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
+
+Go mode: golem_summary, golem_query, golem_callgraph, golem_flows, golem_sources, golem_sinks, golem_endpoints, golem_crypto, golem_detail, plus the shared tools (project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show).
+
+Kotlin mode: kosi_summary, kosi_query, kosi_callgraph, kosi_flows, kosi_sources, kosi_sinks, kosi_endpoints, kosi_crypto, kosi_detail, plus the shared tools.
+
+.NET mode: dosai_summary, dosai_query, dosai_callgraph, dosai_flows, dosai_endpoints, dosai_trace, dosai_detail, plus the shared tools.
+
+Binaries, APK and IPA (blint): blint_summary, blint_symbols, blint_strings, blint_capabilities, blint_behaviours, blint_findings, blint_components, blint_callgraph, blint_disassembly, plus the shared tools. When an atom is also present, blint tools are offered alongside the atom toolset.
+
+Agent only (a target without structured analysis): project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
+
+The agent uses the streaming API of the configured provider and renders thinking blocks, text deltas, and tool calls in real time. Tool results are truncated to 48 KiB to stay within model token limits. When the agent produces flow results they are automatically installed into the flow view for interactive exploration.
+
+Agent reports can be saved to markdown with Ctrl+S. Reports include the full transcript, token usage, and any generated data-flow paths or analysis results.
+
+## Running tools directly (`:tool`)
+
+Every agent tool can also be run by hand from the REPL, with no API key and no call to a model needed, by typing a colon, the tool name, and `key=value` arguments. This works in every mode and uses the same tools the agent calls:
+
+```
+:atom_summary
+:atom_query kind=tags pattern=crypto.*
+:atom_callsites name=executeQuery
+:atom_reaches name=executeQuery sourceTags=framework-input,cli-source
+:bom_query query=log4j
+:atom_package_uses package=lodash
+```
+
+Arguments are parsed as `key=value` pairs; values that parse as integers or booleans are coerced (`limit=20`, `deep=true`), everything else is a string. For a value that contains spaces, pass a JSON object instead:
+
+```
+:atom_dsl_eval {"expr": "atom.method.name(\".*Handler\").caller(using NoResolve).toJson"}
+```
+
+`atom_package_uses` shows where the project uses its third-party packages, from the `callsites` slice of atom 4. Without arguments it lists the packages with their number of uses and the members used most; `package=` takes a module, a package name or a purl, and `file=` one file. The slice is made when it is first asked for, from a copy of the open atom, and is kept in the reports directory until the atom changes. The standard library is left out unless you add `include_builtins=true`.
+
+Type `:` and press Ctrl+Space to autocomplete tool names; after a tool name and a space, Ctrl+Space completes that tool's argument keys. Only the tools for the current analysis mode are offered, so backend tools such as `:blint_strings`, `:rusi_flows`, `:golem_query`, `:kosi_flows`, and `:dosai_trace` appear automatically when their backend is loaded.
+
+### Regex and substring matching
+
+The atom traversal tools match with anchored regular expressions on their `name`/`code`/`fullName` arguments. Wrap partial matches in `.*`, and use `(?i)` for case-insensitivity:
+
+| Command                                                         | Meaning                                               |
+| --------------------------------------------------------------- | ----------------------------------------------------- |
+| `:atom_callsites name=system`                                   | call sites of a method named exactly `system`         |
+| `:atom_callsites name=(?i).*exec.*`                             | any call whose name contains `exec`, case-insensitive |
+| `:atom_callsites fullName=java\.sql\.Statement\.execute.*`      | match on the fully-qualified callee                   |
+| `:atom_callgraph name=(?i).*handler.* direction=callers`        | methods that call any `*handler*` method              |
+| `:atom_controlflow code=.*executeQuery.* relation=controlledBy` | guards that must hold to reach an `executeQuery` call |
+| `:atom_reaches name=(?i).*(system\|popen\|exec)`                | prove untrusted input reaches an exec-like sink       |
+| `:atom_query kind=tags pattern=framework.*`                     | tags matching the regex `framework.*`                 |
+
+The backend tools (`blint_*`, `rusi_*`, `golem_*`, `kosi_*`, `dosai_*`) instead filter with a case-insensitive substring `pattern` (not regex):
+
+| Command                                        | Meaning                                      |
+| ---------------------------------------------- | -------------------------------------------- |
+| `:blint_strings pattern=http`                  | strings containing `http`                    |
+| `:blint_symbols pattern=system`                | symbols whose name or type contains `system` |
+| `:rusi_query kind=usages pattern=Command::new` | Rust call usages mentioning `Command::new`   |
+| `:rusi_flows pattern=process-exec`             | rusi taint slices touching `process-exec`    |
+| `:golem_query kind=dataflow pattern=Getenv`    | Go data-flow entries mentioning `Getenv`     |
+| `:kosi_query kind=usages pattern=exec`         | Kotlin calls mentioning `exec`               |
+| `:dosai_trace pattern=sql`                     | .NET taint slices touching `sql`             |
+
+## Offline use
+
+When no API key is set, chennai operates as a fully offline code analysis tool with the findings, all views, and all query, data-flow, and algorithm features available through the keyboard, the palette and the REPL. The slash commands and free-text agent features only activate when a provider is configured.
+
+## `chennai mcp`
+
+Serves the analysis to another agent over the Model Context Protocol on stdio. That agent's own model does the thinking, so chennai needs no API key, and `report_finding` runs the same check as in an audit.
+
+```bash
+chennai mcp --allow-dir ~/work
+```
+
+The server opens projects below the working directory, or below each `--allow-dir`, and only reads. `--allow-analysis` lets the client start analyzers, which write into the project. `--allow-eval` lets it evaluate free expressions. Those can run any code on the machine, so leave it off for projects you do not trust.
+
+The [plugin](../agent-plugin/README.md) for Claude Code and other coding agents brings this server together with skills for audits, proofs, reviews, cryptography, hosts and binaries:
+
+```bash
+claude plugin marketplace add AppThreat/chennai
+claude plugin install chennai@chennai-plugins
+```
+
+## Prompts
+
+### `chennai dump-system-prompt`
+
+Build and print the full system prompt that would be sent to the LLM agent as a markdown document. This command detects the project language and generates the appropriate prompt (for an atom, or for the analyzer of that language). Optionally write it to a file with `-o`:
+
+```
+# Print to stdout (requires a project path for real analysis data)
+chennai dump-system-prompt /path/to/project
+
+# Write to a file
+chennai dump-system-prompt /path/to/project -o prompt.md
+
+# Template only (no project loaded, shows placeholder values)
+chennai dump-system-prompt
+```
+
+The prompts of the slash commands and of the sub-agents are Markdown files in `tui/agents/`. See [custom sub-agent roles](../tui/docs/CUSTOM_ROLES.md) and, for `--system-prompt`, [configuration](configuration.md#options).

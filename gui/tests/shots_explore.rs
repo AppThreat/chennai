@@ -136,11 +136,11 @@ fn write_the_screenshots_of_explore_and_agent() {
         let path = project.clone();
         act!(move |s, _| chennai_gui::bridge::open(s, path));
         until!(|rt: &mut Runtime<State>| {
-            rt.state.start.question.is_some() || matches!(rt.state.start.phase, Phase::Failed(_) | Phase::Open)
+            rt.state.question().is_some() || matches!(rt.state.start.phase, Phase::Failed(_) | Phase::Open)
         });
-        if let Some(question) = &stepper.runtime_mut().state.start.question {
-            let yes = !question.text.to_lowercase().contains("install");
-            act!(move |s, _| s.start.answer(yes));
+        if let Some(question) = stepper.runtime_mut().state.question().map(str::to_string) {
+            let yes = !question.to_lowercase().contains("install");
+            act!(move |s, tx| s.answer(yes, tx));
             until!(|rt: &mut Runtime<State>| matches!(rt.state.start.phase, Phase::Failed(_) | Phase::Open));
         }
         assert!(!matches!(stepper.runtime_mut().state.start.phase, Phase::Failed(_)), "the start failed");
@@ -218,8 +218,8 @@ fn write_the_screenshots_of_explore_and_agent() {
             .as_ref()
             .map_or_else(|| "README.md".to_string(), |s| s.file.clone());
         act!(|s, _| {
-            if let Some(project) = &mut s.project {
-                project.driver.app.enable_agent();
+            if let Some(driver) = s.app_mut() {
+                driver.enable_agent();
             }
         });
         shot!("agent-start");
@@ -227,14 +227,15 @@ fn write_the_screenshots_of_explore_and_agent() {
             s.agent.question.text = "/".into();
         });
         shot!("agent-commands");
+        let root = project.clone();
         act!(move |s, _| {
             s.agent.question.text.clear();
-            if let Some(project) = &mut s.project {
-                let app = &mut project.driver.app;
+            if let Some(driver) = s.app_mut() {
+                let app = driver;
                 app.agent_transcript = conversation(&file);
                 app.agent_total_in = 18_234;
                 app.agent_total_out = 1_204;
-                app.report_path = Some(project.path.join(".chen/chennai-reports/chennai_report_20261225_101500.md"));
+                app.report_path = Some(root.join(".chen/chennai-reports/chennai_report_20261225_101500.md"));
             }
             s.refresh();
         });

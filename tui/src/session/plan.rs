@@ -539,7 +539,7 @@ pub fn plan(path: &Path, action: Action) -> Result<Plan, String> {
         pack: Vec::new(),
         leftovers: run::leftovers()
             .into_iter()
-            .filter(|l| l.project.as_ref() == Some(&project))
+            .filter(|l| l.projects.contains(&project))
             .map(|l| (l.path, l.bytes))
             .collect(),
         notes,
@@ -725,7 +725,7 @@ pub fn apply(plan: &Plan, archives: Option<&Path>) -> Result<Done, String> {
     }
 
     for leftover in run::leftovers() {
-        if leftover.project.as_ref() == Some(&plan.project) {
+        if leftover.projects.contains(&plan.project) {
             remove_leftover(&leftover, &mut done);
         }
     }
@@ -1130,7 +1130,7 @@ pub fn list(path: &Path, archives: Option<&Path>) -> Result<Listing, String> {
         files: survey.files,
         leftovers: run::leftovers()
             .into_iter()
-            .filter(|l| l.project.as_ref() == Some(&project))
+            .filter(|l| l.projects.contains(&project))
             .map(|l| (l.path, l.bytes))
             .collect(),
         archives: archives.map(|a| archive::of_project(a, &project)).unwrap_or_default(),

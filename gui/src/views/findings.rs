@@ -1,12 +1,13 @@
 //! The Findings section: the list on the left, the chosen finding on the right.
 
 use super::{common, detail};
+use crate::state::scrolls::Watched;
 use crate::state::State;
 use crate::state::findings::{GROUPINGS, Row, SEVERITIES};
 use chennai::agent::finding::{Finding, Severity};
 use chennai::agent::markdown::visible;
 use chennai::agent::triage::Triage;
-use chennai::findings::{Choice, Grouping, Progress, plain_title, set_aside};
+use chennai::findings::{Choice, Grouping, Progress, found_by_audit, plain_title, set_aside};
 use rune::{Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Kit, TextInput};
 use std::borrow::Cow;
@@ -65,6 +66,16 @@ fn entry(s: &State, k: &Kit, row_: &Row) -> El {
     }
 }
 
+/// What the list does not cover: the parts that are still looked at, and those that could not be
+/// analyzed.
+pub fn unfinished(s: &State) -> Option<String> {
+    let findings = &s.app()?.findings;
+    let looking = findings.looking.as_ref().map(|part| format!("Still looking at {part}."));
+    let missed = (!findings.missed.is_empty()).then(|| format!("Not analyzed: {}.", findings.missed.join(", ")));
+    let said: Vec<String> = looking.into_iter().chain(missed).collect();
+    (!said.is_empty()).then(|| visible(&said.join(" ")))
+}
+
 fn finding_row(s: &State, k: &Kit, at: usize, id: &str) -> El {
     let Some(finding) = s.app().and_then(|a| a.findings.all.get(at)) else { return col().h(ROW) };
     let chosen = s.app().and_then(|a| a.selected_finding()).is_some_and(|f| f.id == finding.id);
@@ -75,7 +86,8 @@ fn finding_row(s: &State, k: &Kit, at: usize, id: &str) -> El {
     if let Some(cwe) = &finding.cwe {
         what = format!("{what}  \u{b7}  {}", visible(cwe));
     }
-    let state = finding.triage.as_ref().map(Triage::words).map(|w| visible(&w));
+    let audit = || found_by_audit(finding).then(|| "audit".to_string());
+    let state = finding.triage.as_ref().map(Triage::words).map(|w| visible(&w)).or_else(audit);
     let label = format!(
         "{:?} {title} {what}{}",
         finding.severity,
@@ -178,12 +190,19 @@ fn ticked_bar(s: &State, k: &Kit) -> El {
         .child(small("Accept  a").on_press(|s: &mut State, tx: &mut Tx| s.decide(Choice::Accept, tx)).build(k).key("ticked-accept"))
         .child(small("Dismiss  x").on_press(|s: &mut State, tx: &mut Tx| s.ask_reason(tx)).build(k).key("ticked-dismiss"))
         .child(small("Postpone  z").on_press(|s: &mut State, tx: &mut Tx| s.decide(Choice::Postpone, tx)).build(k).key("ticked-postpone"))
+        .children((s.findings.ticked.len() > 1).then(|| {
+            small("Compare  v").on_press(|s: &mut State, _: &mut Tx| s.compare = true).build(k).key("ticked-compare")
+        }))
+        .child(small("Patch  p").on_press(|s: &mut State, tx: &mut Tx| s.patch_findings(tx)).build(k).key("ticked-patch"))
         .child(small("Clear  Esc").on_press(|s: &mut State, _: &mut Tx| s.findings.ticked.clear()).build(k).key("ticked-clear"))
 }
 
 /// What the list says in the place of rows.
 fn nothing(s: &State, k: &Kit) -> El {
     let Some(app) = s.app() else { return col() };
+    if let (true, Some(said)) = (app.findings.all.is_empty(), unfinished(s)) {
+        return common::empty(k, "findings", "No findings yet", &said);
+    }
     let findings = &app.findings;
     let (title, what) = match &findings.progress {
         Progress::Waiting => ("Waiting for the analysis", "The rules start when the analysis of the code is there.".to_string()),
@@ -244,6 +263,7 @@ fn list(s: &State, k: &Kit, width: f32) -> El {
         .min_h(0.0)
         .padding(8.0)
         .gap(8.0)
+        .children(common::older_analysis(s, k))
         .child(filter)
         .child(row().w_full().gap(6.0).flex_wrap().children(chips))
         .child({
@@ -258,13 +278,16 @@ fn list(s: &State, k: &Kit, width: f32) -> El {
                 .label("Findings")
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(ScrollSpec::default())
+                .scroll(ScrollSpec::default()).watched(&s.scrolls, "findings")
                 .child(body),
         );
     if !s.findings.ticked.is_empty() {
         out = out.child(ticked_bar(s, k));
     }
     out.child(text(format!("{shown} of {all} findings")).key("count").font(k.ty.small).color(k.c.text_muted))
+        .children(unfinished(s).map(|said| {
+            text(said).key("unfinished").font(k.ty.small).color(k.c.text_muted).w_full().wrap().max_lines(3)
+        }))
 }
 
 pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
@@ -304,6 +327,9 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "i" => s.ask_agent(tx),
             "c" => s.copy_path(tx),
             "m" => s.copy_markdown(tx),
+            "p" => s.patch_findings(tx),
+            "v" if s.findings.ticked.len() > 1 => s.compare = true,
+            "v" => s.toast("Tick two findings or more to compare them", tx),
             "g" => {
                 let next = s.app().map(|a| a.findings.grouping.next()).unwrap_or_default();
                 s.group_findings(next, tx);

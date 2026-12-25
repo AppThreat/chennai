@@ -1,5 +1,6 @@
 pub mod backend;
 pub mod console;
+pub mod context;
 pub mod environment;
 pub mod facts;
 pub mod flow_proof;
@@ -8,6 +9,7 @@ pub mod programs;
 pub mod run;
 pub mod sandbox;
 pub mod slice_fmt;
+pub mod slots;
 
 use run::Errors;
 use std::sync::atomic::{AtomicBool, Ordering};

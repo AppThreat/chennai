@@ -213,8 +213,8 @@ fn failure(s: &State, k: &Kit) -> Option<El> {
                     )
                     .child(
                         button("Close  Esc", |s, _| {
-                            if let Some(project) = &mut s.project {
-                                project.driver.app.failure = None;
+                            if let Some(app) = s.app_mut() {
+                                app.failure = None;
                             }
                         })
                         .build(k)
@@ -292,8 +292,8 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.move_flow_step(if ev.key == Key::Left { -1 } else { 1 }, tx)
         }
         Key::Escape if s.app().is_some_and(|a| a.failure.is_some()) => {
-            if let Some(project) = &mut s.project {
-                project.driver.app.failure = None;
+            if let Some(app) = s.app_mut() {
+                app.failure = None;
             }
         }
         Key::Escape if s.app().is_some_and(|a| a.pending.is_some()) => s.cancel_running(tx),

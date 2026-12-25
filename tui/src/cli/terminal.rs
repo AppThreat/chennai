@@ -1,18 +1,20 @@
 //! The terminal: its screen and keys, and the questions that are asked before it is taken. Nothing
 //! of this is in the library, so that another interface never touches the terminal.
 
-use chennai::driver::Driver;
+use super::sessions::{self, View};
 use chennai::findings::editor::EditorCommand;
+use chennai::hub::Hub;
+use chennai::shared;
 use chennai::startup::{Host, Notice};
-use chennai::ui::{self, theme::Theme};
-use chennai::{keys, shared};
+use chennai::ui::theme::Theme;
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton, MouseEventKind},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::backend::CrosstermBackend;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
+use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -21,6 +23,11 @@ pub struct Prompts;
 
 impl Host for Prompts {
     fn confirm(&self, question: &str) -> bool {
+        // A run that an interface started has no person to ask.
+        if chennai::events::enabled() {
+            chennai::events::emit(chennai::events::Event::Question { text: question.to_string() });
+            return false;
+        }
         prompt_yes_no(question)
     }
 
@@ -55,6 +62,47 @@ fn prompt_yes_no(prompt: &str) -> bool {
     }
 }
 
+/// Ask which of the projects that were open the last time are to be opened, when there were several.
+/// None means the current folder.
+pub fn offer_recent() -> Vec<PathBuf> {
+    let open = chennai::hub::recent::load().open;
+    if !worth_asking(&open) || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        return Vec::new();
+    }
+    eprintln!("Open when chennai was last left:");
+    for (n, path) in open.iter().enumerate() {
+        eprintln!("  {}  {}", n + 1, chennai::views::one_line(&path.display().to_string()));
+    }
+    eprint!("Enter opens the current folder. Numbers such as 1 2 open those instead, a all of them, q leaves: ");
+    let _ = io::stderr().flush();
+    let mut answer = String::new();
+    if io::stdin().read_line(&mut answer).unwrap_or(0) == 0 || answer.trim() == "q" {
+        std::process::exit(0);
+    }
+    chosen(&answer, open)
+}
+
+/// One project is opened from its own folder as quickly as it is chosen from a list, so that whoever
+/// goes from folder to folder is not asked at every start.
+fn worth_asking(open: &[PathBuf]) -> bool {
+    open.len() > 1
+}
+
+/// The projects of `open` that `answer` names by their numbers, or all of them for `a`.
+fn chosen(answer: &str, open: Vec<PathBuf>) -> Vec<PathBuf> {
+    if answer.trim() == "a" {
+        return open;
+    }
+    let numbers = answer.split([' ', ',']).filter_map(|word| word.trim().parse::<usize>().ok());
+    let mut taken = Vec::new();
+    for path in numbers.filter_map(|n| open.get(n.checked_sub(1)?)) {
+        if !taken.contains(path) {
+            taken.push(path.clone());
+        }
+    }
+    taken
+}
+
 /// Give the terminal back, when the interface has it.
 pub fn restore() {
     if !crossterm::terminal::is_raw_mode_enabled().unwrap_or(false) {
@@ -66,8 +114,8 @@ pub fn restore() {
     let _ = execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::Show);
 }
 
-/// Take the screen, show the session until it is left, and give the screen back.
-pub fn run(mut driver: Driver, theme: &Theme) -> Result<(), Box<dyn std::error::Error>> {
+/// Take the screen, show the sessions until they are left, and give the screen back.
+pub fn run(mut hub: Hub, theme: &Theme) -> Result<(), Box<dyn std::error::Error>> {
     // The message of a panic is lost on the other screen, and the shell gets a raw terminal.
     let drawing = thread::current().id();
     let before = std::panic::take_hook();
@@ -83,34 +131,45 @@ pub fn run(mut driver: Driver, theme: &Theme) -> Result<(), Box<dyn std::error::
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = ratatui::Terminal::new(backend)?;
 
-    let result = run_app(&mut terminal, &mut driver, theme);
+    let result = run_app(&mut terminal, &mut hub, theme);
 
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
     terminal.show_cursor()?;
+    // Workflows that run write what they have to their folders before chennai is gone.
+    hub.end();
 
     result.map_err(|e| Box::new(e) as Box<dyn std::error::Error>)
 }
 
 fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     terminal: &mut ratatui::Terminal<B>,
-    driver: &mut Driver,
+    hub: &mut Hub,
     theme: &Theme,
 ) -> io::Result<()> {
-    let reports_dir = driver.reports_dir().to_path_buf();
+    let mut view = View::default();
+    // The projects that were written down last, to offer them when chennai is started again.
+    let mut remembered = Vec::new();
     let mut frames = Frames::new(Instant::now());
     loop {
         shared::run::hold_if_stopping();
-        frames.changed |= driver.tick();
-        if frames.due(Instant::now(), driver.app.animating()) {
-            driver.app.advance_spinner();
+        frames.changed |= hub.tick();
+        let animating = hub.current().and_then(|s| s.driver()).is_some_and(|d| d.app.animating());
+        if frames.due(Instant::now(), animating) {
+            hub.with_current(|driver| driver.app.advance_spinner());
             frames.changed = true;
         }
         if std::mem::take(&mut frames.changed) {
-            terminal.draw(|frame| ui::render(frame, &mut driver.app, theme))?;
+            terminal.draw(|frame| sessions::draw(frame, hub, &mut view, theme))?;
         }
 
-        if driver.app.should_quit { return Ok(()); }
+        let open = hub.paths();
+        if open != remembered {
+            chennai::hub::recent::save(&open);
+            remembered = open;
+        }
+
+        if view.quit { return Ok(()); }
 
         if !event::poll(Duration::from_millis(50))? {
             continue;
@@ -119,12 +178,15 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
         let event = event::read()?;
         frames.changed = changes_the_screen(&event);
         match event {
-            Event::Key(key) if key.kind == KeyEventKind::Press => keys::handle_key(&mut driver.app, key, &reports_dir),
-            Event::Mouse(m) => keys::handle_mouse(&mut driver.app, m),
+            Event::Key(key) if key.kind == KeyEventKind::Press => sessions::key(hub, &mut view, key),
+            Event::Mouse(m) => sessions::mouse(hub, &mut view, m),
             _ => {}
         }
-        if let Some(editor) = driver.app.editor_request.take() {
-            open_editor(terminal, &mut driver.app.status, &editor)?;
+        let edited = hub.with_current(|driver| driver.app.editor_request.take().map(|editor| {
+            open_editor(terminal, &mut driver.app.status, &editor)
+        }));
+        if let Some(Some(ran)) = edited {
+            ran?;
             frames.changed = true;
         }
     }
@@ -212,5 +274,25 @@ mod tests {
         assert!(!frames.due(start + SPIN / 2, true));
         assert!(frames.due(start + SPIN, true));
         assert!(!frames.due(start + SPIN + SPIN / 2, true));
+    }
+}
+
+#[cfg(test)]
+mod recent_tests {
+    use super::*;
+
+    #[test]
+    fn only_several_projects_are_asked_about() {
+        assert!(!worth_asking(&[]));
+        assert!(!worth_asking(&["/a".into()]));
+        assert!(worth_asking(&["/a".into(), "/b".into()]));
+    }
+
+    #[test]
+    fn the_projects_of_the_last_time_are_chosen_by_number() {
+        let open: Vec<PathBuf> = ["/a", "/b", "/c"].map(PathBuf::from).to_vec();
+        assert_eq!(chosen("\n", open.clone()), Vec::<PathBuf>::new());
+        assert_eq!(chosen("3, 1 9 1\n", open.clone()), ["/c", "/a"].map(PathBuf::from));
+        assert_eq!(chosen("a\n", open.clone()), open);
     }
 }

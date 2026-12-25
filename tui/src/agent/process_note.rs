@@ -112,21 +112,33 @@ impl ProcessNote {
     /// Load from `<source_root>/.chen/agent-state/process_note.json`.
     /// Returns an empty note when the file is missing, unreadable or not written by chennai.
     pub fn load(source_root: Option<&str>) -> Self {
-        let path = match source_root {
-            Some(s) => std::path::Path::new(s).join(".chen").join("agent-state").join("process_note.json"),
-            None => return Self::default(),
-        };
-        super::seal::read(&path).and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default()
+        match source_root {
+            Some(s) => Self::read(&std::path::Path::new(s).join(".chen").join("agent-state").join("process_note.json")),
+            None => Self::default(),
+        }
     }
 
-    /// Persist a FindingSet.
-    pub fn save_findings(source_root: Option<&str>, findings: &crate::agent::finding::FindingSet) -> Result<(), String> {
+    /// The note in the file at `path`.
+    pub(crate) fn read(path: &std::path::Path) -> Self {
+        super::seal::read(path).and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default()
+    }
+
+    /// Add the findings of a run to those of the project. `reports` is where the run has its BOMs.
+    pub fn save_findings(
+        source_root: Option<&str>,
+        reports: Option<&std::path::Path>,
+        findings: &crate::agent::finding::FindingSet,
+    ) -> Result<(), String> {
         let base = source_root.ok_or("no source root configured")?;
-        let dir = std::path::Path::new(base).join(".chen").join("agent-state");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("create agent-state dir: {e}"))?;
-        let json = serde_json::to_string_pretty(&findings.findings).map_err(|e| format!("serialize findings: {e}"))?;
-        super::seal::write(&dir.join("findings.json"), &json).map_err(|e| format!("write findings: {e}"))?;
-        Ok(())
+        // The digest says what a finding is about, for as long as it is shown again.
+        let mut looked = crate::findings::Looked::new(source_root, reports);
+        let records = findings
+            .findings
+            .iter()
+            .map(|finding| serde_json::to_value(crate::findings::as_recorded(finding, &mut looked)))
+            .collect::<Result<Vec<_>, _>>();
+        let records = records.map_err(|e| format!("serialize findings: {e}"))?;
+        super::state::merge_findings(std::path::Path::new(base), &records)
     }
 }
 

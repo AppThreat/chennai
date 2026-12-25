@@ -2,6 +2,53 @@
 
 use super::*;
 
+/// Whether `text` holds `needle`, which is in lower case. Plain ASCII, which most cells are, is
+/// compared as it is, without a copy in lower case.
+fn holds(text: &str, needle: &str) -> bool {
+    if !text.is_ascii() {
+        return text.to_lowercase().contains(needle);
+    }
+    let (text, needle) = (text.as_bytes(), needle.as_bytes());
+    let Some((first, rest)) = needle.split_first() else { return true };
+    let either = [*first, first.to_ascii_uppercase()];
+    let mut from = 0;
+    while let Some(at) = text[from..].iter().position(|b| either.contains(b)) {
+        from += at + 1;
+        if text.get(from..from + rest.len()).is_some_and(|t| t.eq_ignore_ascii_case(rest)) {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often a cell was read to be sorted by.
+    static KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// What a cell is sorted by: the number that it is, and its text in lower case.
+struct SortKey {
+    number: Option<f64>,
+    text: String,
+}
+
+impl SortKey {
+    fn of(cell: &str) -> SortKey {
+        #[cfg(test)]
+        KEYS.set(KEYS.get() + 1);
+        SortKey { number: cell.parse().ok(), text: cell.to_lowercase() }
+    }
+
+    /// By number when both cells are numbers, else by text without regard to case.
+    fn order(&self, other: &SortKey) -> std::cmp::Ordering {
+        match (self.number, other.number) {
+            (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+            _ => self.text.cmp(&other.text),
+        }
+    }
+}
+
 impl App {
     /// Rebuild the table's visible-row index vector from the current filter + sort.
     pub fn recompute_table_view(&mut self) {
@@ -11,23 +58,18 @@ impl App {
         };
         let needle = self.table_filter.to_lowercase();
         let mut idx: Vec<usize> = (0..t.rows.len())
-            .filter(|&i| {
-                needle.is_empty()
-                    || t.rows[i].iter().any(|c| c.v.to_lowercase().contains(&needle))
-            })
+            .filter(|&i| needle.is_empty() || t.rows[i].iter().any(|c| holds(&c.v, &needle)))
             .collect();
 
         if let Some((col, asc)) = self.table_sort {
-            idx.sort_by(|&a, &b| {
-                let va = t.rows[a].get(col).map(|c| c.v.as_str()).unwrap_or("");
-                let vb = t.rows[b].get(col).map(|c| c.v.as_str()).unwrap_or("");
-                // Numeric when both cells parse as numbers, else case-insensitive lexicographic.
-                let ord = match (va.parse::<f64>(), vb.parse::<f64>()) {
-                    (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
-                    _ => va.to_lowercase().cmp(&vb.to_lowercase()),
-                };
+            // Each cell is read once, and not again for every comparison.
+            let mut keyed: Vec<(SortKey, usize)> =
+                idx.into_iter().map(|i| (SortKey::of(t.rows[i].get(col).map_or("", |c| &c.v)), i)).collect();
+            keyed.sort_by(|a, b| {
+                let ord = a.0.order(&b.0);
                 if asc { ord } else { ord.reverse() }
             });
+            idx = keyed.into_iter().map(|(_, i)| i).collect();
         }
 
         self.table_visible = idx;
@@ -139,5 +181,33 @@ impl App {
         self.status = format!("BOM: {} components, {} dependencies, {} services",
             store.total_components, store.total_dependencies, store.total_services);
         self.focus = Panel::Output;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sorting_reads_each_cell_of_the_column_once() {
+        let rows = (0..1000).map(|i| vec![crate::model::Cell { v: format!("{}", i * 7919 % 1000), k: "num".into() }]);
+        let mut app = App::new(None, "x.atom".into(), crate::model::Summary::default(), None);
+        let table = ResultTable { columns: vec!["Line".into()], rows: rows.collect(), ..Default::default() };
+        app.install_table(table, None);
+        KEYS.set(0);
+        app.sort_by_column(0);
+        assert_eq!(KEYS.get(), 1000);
+        assert_eq!(app.table_visible.len(), 1000);
+    }
+
+    #[test]
+    fn a_needle_is_found_without_regard_to_case_as_a_copy_in_lower_case_would_find_it() {
+        let texts = ["", "Handler", "aaAB", "path/To/File.java:12", "ÄPFEL und Birnen", "K\u{212a}", "abab"];
+        let needles = ["", "handler", "aab", "file.java", "äpfel", "k", "bab", "babab", "x"];
+        for text in texts {
+            for needle in needles {
+                assert_eq!(holds(text, needle), text.to_lowercase().contains(needle), "{text:?} {needle:?}");
+            }
+        }
     }
 }

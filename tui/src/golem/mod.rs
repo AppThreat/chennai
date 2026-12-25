@@ -398,7 +398,7 @@ mod tests {
                     "summaries": []
                 },
                 "crypto": { "libraries": [], "materials": [], "findings": [] }
-            }),
+            }).into(),
             report_path: "/tmp/golem.json".to_string(),
         };
         GolemCtx {

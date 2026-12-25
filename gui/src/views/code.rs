@@ -2,6 +2,7 @@
 //! are built, so the size of the file does not matter.
 
 use crate::state::State;
+use crate::state::scrolls::Scrolls;
 use crate::state::source::Doc;
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
 use rune_kit::Kit;
@@ -101,21 +102,21 @@ fn one(k: &Kit, theme: &SyntaxTheme, doc: &Doc, marks: &[Mark], at: usize, layou
 }
 
 /// The code of `doc` in a box that scrolls both ways.
-pub fn view(k: &Kit, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>) -> El {
-    view_with(k, key, doc, marks, 0, None)
+pub fn view(k: &Kit, scrolls: &Scrolls, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>) -> El {
+    view_with(k, scrolls, key, doc, marks, 0, None)
 }
 
 /// [`view`] without up to `shift` bytes of the white space that each line begins with.
-pub fn view_shifted(k: &Kit, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>, shift: usize) -> El {
-    view_with(k, key, doc, marks, shift, None)
+pub fn view_shifted(k: &Kit, scrolls: &Scrolls, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>, shift: usize) -> El {
+    view_with(k, scrolls, key, doc, marks, shift, None)
 }
 
 /// [`view`] whose marked lines can be pressed.
-pub fn pressable(k: &Kit, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>, press: Option<Press>) -> El {
-    view_with(k, key, doc, marks, 0, press)
+pub fn pressable(k: &Kit, scrolls: &Scrolls, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>, press: Option<Press>) -> El {
+    view_with(k, scrolls, key, doc, marks, 0, press)
 }
 
-fn view_with(k: &Kit, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>, shift: usize, press: Option<Press>) -> El {
+fn view_with(k: &Kit, scrolls: &Scrolls, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>, shift: usize, press: Option<Press>) -> El {
     let count = match &doc.lines {
         Ok(lines) => lines.len(),
         Err(why) => return message(k, key, why),
@@ -134,6 +135,7 @@ fn view_with(k: &Kit, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>, shift:
     // One element cannot scroll both ways, so the lines scroll up and down inside a box that
     // scrolls sideways.
     let lines = col().key(key).w_full().min_w(width).h_full().min_h(0.0).scroll(ScrollSpec::default()).child(rows);
+    let lines = scrolls.watch(lines, key);
     col()
         .key(format!("{key}-box"))
         .role("group")

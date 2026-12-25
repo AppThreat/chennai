@@ -5,6 +5,7 @@ mod audit;
 pub mod commands;
 pub mod gui;
 pub mod headless;
+pub mod sessions;
 pub mod terminal;
 
 use std::path::{Path, PathBuf};
@@ -22,5 +23,6 @@ fn begin(path: &Path) {
 /// Leave with status 2 when a report cannot be read, apart from the 1 of `--fail-on`.
 pub fn exit_unreadable(error: &str) -> ! {
     eprintln!("error: {error}");
+    chennai::events::finished(2, Some(error.to_string()));
     chennai::shared::run::exit(2);
 }

@@ -252,7 +252,7 @@ pub(crate) mod tests {
     }
 
     pub fn ctx(report: Value) -> KosiCtx {
-        KosiCtx { report: LoadedReport { report, report_path: String::new() } }
+        KosiCtx { report: LoadedReport { report: report.into(), report_path: String::new() } }
     }
 
     #[track_caller]

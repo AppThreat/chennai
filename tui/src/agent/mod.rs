@@ -33,6 +33,7 @@ pub mod redact;
 pub mod markdown;
 pub mod rate;
 pub mod record;
+pub mod state;
 pub mod reproduce;
 pub mod review;
 pub mod threat_model;
@@ -313,12 +314,12 @@ pub fn create_provider(config: &Config) -> Result<Arc<dyn LlmProvider + Send + S
                 Some(base_url) => anthropic::AnthropicProvider::with_base_url(key.clone(), config.model.clone(), base_url.clone()),
                 None => anthropic::AnthropicProvider::new(key.clone(), config.model.clone()),
             };
-            Ok(Arc::new(provider.with_settings(settings)))
+            Ok(Arc::new(provider::Counted(provider.with_settings(settings))))
         }
-        ProviderKind::OpenAI => Ok(Arc::new(
+        ProviderKind::OpenAI => Ok(Arc::new(provider::Counted(
             openai::OpenAIProvider::new(key.clone(), config.model.clone(), config.base_url.clone())
                 .with_settings(settings),
-        )),
+        ))),
     }
 }
 
@@ -1829,14 +1830,8 @@ pub fn run_agent(
     };
     let ending = drive(ctx, &mut transcript, &turns, &mut ChannelSink(tx.clone()), &mut run);
     // Persist agent state for resumability.
-    {
-        let note = ctx.process_note.lock().unwrap();
-        let _ = note.save(ctx.source_root.as_deref());
-    }
-    {
-        let findings = ctx.findings.lock().unwrap();
-        let _ = ProcessNote::save_findings(ctx.source_root.as_deref(), &findings);
-    }
+    ctx.save_note();
+    ctx.save_findings();
 
     // Persist the conversation so the next prompt resumes with context. A prompt that was refused
     // before any work is dropped, so that it is not sent again with the next one.

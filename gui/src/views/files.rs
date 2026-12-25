@@ -3,6 +3,7 @@
 use super::code::{self, Mark, MarkKind};
 use super::common;
 use super::findings::severity_badge;
+use crate::state::scrolls::Watched;
 use crate::state::State;
 use crate::state::files::{CODE, Here};
 use chennai::agent::markdown::visible;
@@ -131,7 +132,7 @@ fn tree(s: &State, k: &Kit, width: f32) -> El {
                 .label("Files of the project")
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(ScrollSpec::default())
+                .scroll(ScrollSpec::default()).watched(&s.scrolls, "tree")
                 .child(body),
         );
     if let Some(tree) = s.files.tree.as_ref().filter(|t| !t.left_out.is_empty()) {
@@ -216,7 +217,7 @@ fn file(s: &State, k: &Kit, width: f32) -> El {
             .label(format!("{} findings in this file, n and p go through them", here.len()))
             .w_full()
             .h(here.len().min(HERE_ROWS) as f32 * ROW)
-            .scroll(ScrollSpec::default())
+            .scroll(ScrollSpec::default()).watched(&s.scrolls, "here")
             .children(here.iter().enumerate().map(|(i, h)| here_row(s, k, i + 1, h)))
     };
     let body = match s.files.doc.as_ref() {
@@ -236,7 +237,7 @@ fn file(s: &State, k: &Kit, width: f32) -> El {
                         .map(|line| Mark { line, kind: MarkKind::Chosen, label: String::new() }),
                 )
                 .collect();
-            code::pressable(k, CODE, doc.clone(), marks, Some(State::open_finding_at))
+            code::pressable(k, &s.scrolls, CODE, doc.clone(), marks, Some(State::open_finding_at))
         }
         None => code::message(k, CODE, "Reading the file"),
     };

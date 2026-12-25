@@ -2,6 +2,7 @@
 //! one.
 
 use super::common;
+use crate::state::scrolls::Watched;
 use crate::state::State;
 use chennai::agent::markdown::visible;
 use chennai::bom::rows::{Column, Package};
@@ -145,7 +146,7 @@ fn table(s: &State, k: &Kit, width: f32) -> El {
                 .label("Components")
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(ScrollSpec::default())
+                .scroll(ScrollSpec::default()).watched(&s.scrolls, "components")
                 .child(body),
         )
         .child(text(count).key("component-count").font(k.ty.small).color(k.c.text_muted))
@@ -222,7 +223,7 @@ fn uses(s: &State, k: &Kit, package: &Package) -> Vec<El> {
 }
 
 fn detail(s: &State, k: &Kit) -> El {
-    let out = col().key("component-detail").w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).role("region").label("Component");
+    let out = col().key("component-detail").w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).watched(&s.scrolls, "component-detail").role("region").label("Component");
     let Some(package) = s.components.chosen_package() else {
         return out.child(common::empty(k, "component", "Nothing is chosen", "Choose a component in the table."));
     };

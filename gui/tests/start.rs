@@ -19,20 +19,24 @@ fn the_welcome_page_lists_recent_projects_and_offers_a_folder() {
 }
 
 #[test]
-fn a_question_of_the_start_is_answered_in_a_dialog() {
+fn a_question_of_a_start_is_part_of_its_page_and_waits_there() {
+    let dir = tempfile::tempdir().unwrap();
     let mut rt = start(State::default());
-    let (tx, rx) = mpsc::channel();
-    let handle = rt.state.jobs.handle().unwrap();
-    handle.update(move |s, _| {
-        s.start.begin("/work/shop".into());
-        s.start.step("Prepare the analysis");
-        s.start.ask("Install atom with npm?".into(), tx);
+    let (answered, rx) = mpsc::channel();
+    let asking = dir.path().join("asking");
+    std::fs::create_dir(&asking).unwrap();
+    rt.state.jobs.handle().unwrap().update(move |s, tx| {
+        s.hub.open_with(&asking, move |_, host| {
+            answered.send(host.confirm("Install atom with npm?")).ok();
+            Err("given up".to_string())
+        });
+        s.switch_project(0, tx);
+        s.start.begin("asking".into());
     });
-    settle(&mut rt);
+    wait(&mut rt, |rt| has(rt, "answer-yes"));
     assert!(tree(&rt).contains("Install atom with npm?"));
     click(&mut rt, "answer-yes");
-    assert_eq!(rx.try_recv(), Ok(true));
-    assert!(rt.state.start.question.is_none());
+    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(true));
 }
 
 #[test]
@@ -44,7 +48,7 @@ fn a_folder_that_cannot_be_opened_says_why_and_offers_to_try_again() {
     handle.update(move |s, _| chennai_gui::bridge::open(s, missing));
     wait(&mut rt, |rt| matches!(rt.state.start.phase, Phase::Failed(_)));
     assert!(has(&rt, "retry") && has(&rt, "why"));
-    click(&mut rt, "back");
+    click(&mut rt, "start-back");
     assert_eq!(rt.state.start.phase, Phase::Welcome);
 }
 
@@ -85,7 +89,7 @@ fn the_menu_bar_has_the_recent_projects_and_does_what_its_entries_say() {
     });
     settle(&mut rt);
     assert_eq!(rt.state.start.phase, Phase::Welcome);
-    assert!(rt.state.project.is_none() && has(&rt, "open-folder"));
+    assert!(rt.state.hub.sessions().is_empty() && has(&rt, "open-folder"));
 }
 
 #[test]

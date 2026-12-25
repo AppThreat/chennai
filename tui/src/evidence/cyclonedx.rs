@@ -49,6 +49,8 @@ pub fn read(evidence: &mut Evidence, bom: &Value, from_project: bool) -> bool {
     if all_properties().any(|(n, _)| n.starts_with("cdx:crypto:")) {
         evidence.looked_for(Kind::Crypto, &producer);
     }
+    let references = components.iter().map(|c| text(c, "bom-ref")).filter(|r| !r.is_empty());
+    evidence.components.extend(references.map(String::from));
     for component in &components {
         let packages = text(component, "type") != "file";
         let Some(record) = component_record(component, &producer, from_project) else {

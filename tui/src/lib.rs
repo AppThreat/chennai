@@ -7,6 +7,8 @@
 pub mod agent;
 pub mod analysis;
 pub mod app;
+#[cfg(test)]
+mod bench;
 mod blint;
 pub mod bom;
 pub mod commands;
@@ -14,16 +16,22 @@ pub mod config;
 mod dosai;
 pub mod driver;
 pub mod engine;
+pub mod events;
 pub mod evidence;
 pub mod findings;
 pub mod highlight;
+pub mod hub;
 mod golem;
 pub mod keys;
 mod kosi;
+mod machine;
+#[cfg(test)]
+mod many_sessions_tests;
 pub mod mcp;
 pub mod model;
 pub mod overview;
 pub mod palette;
+mod pool;
 pub mod present;
 pub mod repl;
 mod rusi;
