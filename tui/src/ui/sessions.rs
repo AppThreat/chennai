@@ -41,7 +41,12 @@ pub fn read(files: &[std::path::PathBuf]) -> Vec<String> {
     let mut lines = Vec::new();
     for file in files {
         let mut bytes = Vec::new();
-        let opened = std::fs::File::open(file).and_then(|f| f.take(MAX_READ).read_to_end(&mut bytes));
+        // A link could lead out of the folder of the run, and a pipe might never end.
+        let plain = file.symlink_metadata().and_then(|m| match m.is_file() {
+            true => std::fs::File::open(file),
+            false => Err(std::io::Error::other("it is not a plain file")),
+        });
+        let opened = plain.and_then(|f| f.take(MAX_READ).read_to_end(&mut bytes));
         lines.push(format!("== {}", crate::views::one_line(&file.display().to_string())));
         match opened {
             Ok(_) => {
@@ -53,6 +58,13 @@ pub fn read(files: &[std::path::PathBuf]) -> Vec<String> {
         lines.push(String::new());
     }
     lines
+}
+
+/// The projects of `recent` that no session has, at most as many as the box lists.
+pub fn not_open(hub: &Hub, recent: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    let open = hub.paths();
+    let open: Vec<_> = open.iter().map(|path| std::path::absolute(path).unwrap_or_else(|_| path.clone())).collect();
+    recent.into_iter().filter(|path| !open.contains(path)).take(8).collect()
 }
 
 /// The sessions that the list shows for `search`, by their place in the hub.
@@ -224,10 +236,19 @@ pub fn render_over(frame: &mut Frame, hub: &Hub, theme: &Theme, over: &Over) {
             boxed(frame, theme, " Ctrl+T, then ", lines, 36);
         }
         Over::Open(typed) => {
-            let lines = vec![
+            let mut lines = vec![
                 Line::raw(format!("{}\u{2588}", crate::views::one_line(typed))),
                 Line::styled("A folder, an atom or a binary. Enter opens it, Esc does not.", muted),
             ];
+            let recent = not_open(hub, crate::hub::recent::load().recent);
+            if !recent.is_empty() {
+                lines.push(Line::styled("Recent projects, chosen with the arrows:", muted));
+            }
+            for path in &recent {
+                let chosen = path.display().to_string() == *typed;
+                let style = if chosen { Style::default().add_modifier(Modifier::REVERSED) } else { muted };
+                lines.push(Line::styled(cut(&format!("  {}", path.display()), 70), style));
+            }
             boxed(frame, theme, " Open a project ", lines, 72);
         }
         Over::List { search, chosen } => list(frame, hub, theme, search, *chosen),

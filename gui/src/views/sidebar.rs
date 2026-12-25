@@ -47,9 +47,10 @@ fn footer(s: &State, k: &Kit) -> El {
     col()
         .w_full()
         .gap(4.0)
-        .children(s.ready().then(|| row().gap(2.0).child(travel("Back", "[", false)).child(travel("Forward", "]", true))))
+        .children(s.ready().then(|| row().key("travel").gap(2.0).child(travel("Back", "[", false)).child(travel("Forward", "]", true))))
         .child(
             row()
+                .key("search-and-theme")
                 .gap(2.0)
                 .child(
                     small(format!("Search  {}", command_key("K")))
@@ -64,7 +65,7 @@ fn footer(s: &State, k: &Kit) -> El {
                         .key("theme"),
                 ),
         )
-        .child(text("? shows the keys").font(k.ty.small).color(k.c.text_faint).px(8.0))
+        .child(text("? shows the keys").key("keys-hint").font(k.ty.small).color(k.c.text_faint).px(8.0))
 }
 
 pub fn view(s: &State, k: &Kit) -> El {

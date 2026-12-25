@@ -119,6 +119,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_project_that_holds_the_home_folder_keeps_the_programs_of_the_user() {
+        let Some(home) = std::env::home_dir().and_then(|h| h.real_path().ok()) else { return };
+        let own = home.join(".local/bin");
+        for root in [home.as_path(), home.parent().unwrap_or(&home)] {
+            assert_eq!(outside([own.clone()].into_iter(), Some(root)), std::slice::from_ref(&own));
+        }
+    }
+
+    #[test]
     fn windows_starts_the_file_with_the_ending() {
         let dir = tempfile::tempdir().unwrap();
         for file in ["atom", "atom.cmd", "atom.ps1", "golem.exe", "golem.cmd", "kosi.jar", "only-unix"] {

@@ -7,8 +7,7 @@ use crate::analysis::{BackendCtx, current};
 use crate::app::{App, BgStatus, BgTaskInfo, InitPhase};
 use crate::bom::BomStore;
 use crate::engine::Engine;
-use crate::model::{OpenInfo, Summary};
-use serde_json::json;
+use crate::model::Summary;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
@@ -87,25 +86,11 @@ fn open_atom(
     wants_bom: bool,
     cdxgen: impl Fn(BgStatus),
 ) -> Result<OpenedAtom, String> {
-    let (engine, summary) = crate::pool::open(Path::new(&atom), source_root, || {
-        let command = Engine::resolve_command(engine_cmd.as_deref()).ok_or(
-            "engine binary not found; set CHENNAI_ENGINE or pass --engine, or build it with `sbt stage` in engine/",
-        )?;
-        let reads: Vec<&Path> = source_root.map(Path::new).into_iter().chain([reports_dir]).collect();
-        let mut engine = Engine::spawn(&command, Some(Path::new(&atom)), &reads)
-            .map_err(|e| format!("engine spawn failed: {e}"))?;
-        let open_args = match source_root {
-            Some(src) => json!({ "path": atom, "sourceRoot": src }),
-            None => json!({ "path": atom }),
-        };
-        engine.request::<OpenInfo>("open", open_args).map_err(|e| {
-            super::locked_or(&e.to_string(), &atom).unwrap_or_else(|| format!("engine open failed: {e}"))
-        })?;
-        let summary = engine
-            .request::<Summary>("summary", json!({}))
-            .map_err(|e| format!("engine summary failed: {e}"))?;
-        Ok((engine, summary))
-    })?;
+    let command = Engine::resolve_command(engine_cmd.as_deref()).ok_or(
+        "engine binary not found; set CHENNAI_ENGINE or pass --engine, or build it with `sbt stage` in engine/",
+    )?;
+    let reads: Vec<&Path> = source_root.map(Path::new).into_iter().chain([reports_dir]).collect();
+    let (engine, summary) = crate::pool::atom(Path::new(&atom), source_root, &command, &reads)?;
     // The project of the atom, for a session without `--source`.
     let project = source_root.map_or_else(|| Path::new(&atom).parent().unwrap_or(Path::new(".")), Path::new);
     let mut bom_store = existing_bom(project, reports_dir);

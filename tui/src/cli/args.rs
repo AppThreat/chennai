@@ -68,6 +68,10 @@ pub struct Args {
     /// dosai_*, blint_*) to timestamped JSON files under `.chen/chennai-debug-logs/`.
     #[arg(long, default_value_t = false)]
     pub debug: bool,
+    /// Do not keep the questions and answers of an interactive session below `.chen`.
+    /// `conversations = false` in the config file does the same.
+    #[arg(long)]
+    pub no_conversations: bool,
     /// Use the orchestrator loop: the agent delegates analysis to focused
     /// sub-agents with isolated contexts, then synthesizes their results.
     #[arg(long, default_value_t = false)]

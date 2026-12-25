@@ -35,11 +35,6 @@ enum Step {
 
 /// The work of the thread. `forced` analyzes again whatever the comparison says.
 fn check(spec: &Spec, forced: bool, say: &dyn Fn(Step)) {
-    let found = |state: &State| match state {
-        State::Current => None,
-        State::Older(why) => Some(format!("This analysis is older than the code: {why}.")),
-        State::Unknown(why) => Some(format!("This analysis could not be checked against the code: {why}.")),
-    };
     // A file that the user named elsewhere is not compared, which would read the folder around it.
     if let Some(note) = spec.named_elsewhere() {
         return say(Step::Note(Some(note)));
@@ -55,7 +50,7 @@ fn check(spec: &Spec, forced: bool, say: &dyn Fn(Step)) {
         if barrier.is_some() || matches!(state, State::Unknown(_)) {
             return say(Step::Note(current::sentence(&state, barrier.as_deref())));
         }
-        before = found(&state);
+        before = current::found(&state);
     } else if let Some(barrier) = subject.barrier() {
         return say(Step::Note(Some(format!("Nothing was analyzed, because {barrier}."))));
     }
@@ -134,7 +129,7 @@ impl App {
                 Err(mpsc::TryRecvError::Empty) => break,
             }
         }
-        let in_use = self.agent_active || self.scan_is_running() || self.result_rx.is_some() || self.pending.is_some();
+        let in_use = self.agent_active || self.scan_is_running() || self.whole.is_busy() || self.result_rx.is_some() || self.pending.is_some();
         if !in_use && let Some(fresh) = self.analysis.fresh.take() {
             match *fresh {
                 Fresh::Report(report) => self.backend = Some(report),

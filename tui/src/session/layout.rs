@@ -101,6 +101,9 @@ pub fn classify(parts: &[&str]) -> Class {
             Class::State
         }
         ["agent-state", "last-audit" | "last-audit.seal"] => Class::State,
+        [crate::app::CONVERSATIONS, name] if name.strip_suffix(".seal").unwrap_or(name).ends_with(".json") => {
+            Class::State
+        }
         ["chennai-debug-logs", name] if is_tool_log(name) => Class::Cache,
         [REPORTS, ref rest @ ..] => in_reports(rest).unwrap_or(Class::Person),
         _ if is_cache(&settled) => Class::Cache,
@@ -342,6 +345,8 @@ mod tests {
             ("chennai-reports/parts/go/golem-report.json", Class::Result),
             ("chennai-reports/patches/F-1/2.rejected.patch", Class::Result),
             ("agent-state/findings.json.seal", Class::State),
+            ("conversations/000001735000000-12.json", Class::State),
+            ("conversations/000001735000000-12.json.seal", Class::State),
             ("chennai-debug-logs/atom_query-20261224-101500123.json", Class::Cache),
             (&format!("{hash}.frag"), Class::Cache),
             (&format!("cache/{hash}.frag"), Class::Cache),

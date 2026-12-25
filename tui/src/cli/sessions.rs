@@ -150,17 +150,23 @@ fn requested(hub: &mut Hub, view: &mut View) {
         Some(Request::Open) => view.over = Over::Open(String::new()),
         Some(Request::List) => view.over = Over::List { search: String::new(), chosen: hub.current_index() },
         Some(Request::Close) => ask_to_close(hub, view, hub.current_index()),
-        Some(Request::Workflows) => view.over = Over::Workflows { chosen: 0 },
+        Some(Request::Workflows) => open_workflows(hub, view),
         _ => {}
     }
 }
 
+fn open_workflows(hub: &Hub, view: &mut View) {
+    hub.load_past(hub.current_index());
+    view.over = Over::Workflows { chosen: 0 };
+}
+
 /// Leave, after saying what still runs in other sessions.
 fn leave(hub: &Hub, view: &mut View) {
-    let current = hub.current().map(|s| s.name().to_string());
+    let current = hub.current().map(|s| s.id);
     // The question of a session itself does not know of its workflows.
     let workflows = hub.workflows().iter().any(|w| !w.status.is_over());
-    match workflows || hub.at_work().iter().any(|(name, _)| Some(name) != current.as_ref()) {
+    let others = hub.sessions().iter().map(|s| s.id).filter(|id| Some(*id) != current);
+    match workflows || others.into_iter().any(|id| hub.loses_work(id)) {
         true => view.over = Over::Quit,
         false => view.quit = true,
     }
@@ -168,7 +174,7 @@ fn leave(hub: &Hub, view: &mut View) {
 
 fn ask_to_close(hub: &mut Hub, view: &mut View, at: usize) {
     let Some(session) = hub.sessions().get(at) else { return };
-    if hub.at_work().iter().any(|(name, _)| name == session.name()) {
+    if hub.loses_work(session.id) {
         view.over = Over::Close(session.id);
     } else {
         close(hub, view, at);
@@ -199,7 +205,7 @@ fn after_leader(hub: &mut Hub, view: &mut View, key: KeyEvent) {
         'b' => start(hub, Start::Bom),
         'a' => view.over = Over::Ask { question: false, typed: String::new() },
         'q' => view.over = Over::Ask { question: true, typed: String::new() },
-        'j' => view.over = Over::Workflows { chosen: 0 },
+        'j' => open_workflows(hub, view),
         'k' => {
             let here = hub.current().map(|s| s.id);
             let going = hub.workflows().iter().filter(|w| Some(w.session) == here && !w.status.is_over());
@@ -210,38 +216,63 @@ fn after_leader(hub: &mut Hub, view: &mut View, key: KeyEvent) {
     }
 }
 
-fn in_list(hub: &mut Hub, view: &mut View, key: KeyEvent, mut search: String, mut chosen: usize) {
+/// What a key did to a line that is typed.
+enum Typed {
+    Changed,
+    Enter,
+    /// The line is given up.
+    Leave,
+    /// The key does nothing to the line.
+    Other,
+}
+
+fn edit(typed: &mut String, key: KeyEvent) -> Typed {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let found = sessions::found(hub, &search);
     match key.code {
-        KeyCode::Esc => return,
-        KeyCode::Char('c') if ctrl => return,
-        KeyCode::Up => chosen = chosen.saturating_sub(1),
-        KeyCode::Down => chosen = (chosen + 1).min(found.len().saturating_sub(1)),
-        KeyCode::Enter => {
+        KeyCode::Esc => Typed::Leave,
+        KeyCode::Char('c') if ctrl => Typed::Leave,
+        KeyCode::Char('u') if ctrl => {
+            typed.clear();
+            Typed::Changed
+        }
+        KeyCode::Char(c) if !ctrl => {
+            typed.push(c);
+            Typed::Changed
+        }
+        KeyCode::Backspace => {
+            typed.pop();
+            Typed::Changed
+        }
+        KeyCode::Enter => Typed::Enter,
+        _ => Typed::Other,
+    }
+}
+
+fn in_list(hub: &mut Hub, view: &mut View, key: KeyEvent, mut search: String, mut chosen: usize) {
+    let found = sessions::found(hub, &search);
+    match edit(&mut search, key) {
+        Typed::Leave => return,
+        Typed::Changed => chosen = 0,
+        Typed::Enter => {
             if let Some(&at) = found.get(chosen) {
                 hub.switch_to(at);
             }
             return;
         }
-        KeyCode::Delete => {
-            if let Some(&at) = found.get(chosen) {
-                ask_to_close(hub, view, at);
-                if view.over != Over::Nothing {
-                    return;
+        Typed::Other => match key.code {
+            KeyCode::Up => chosen = chosen.saturating_sub(1),
+            KeyCode::Down => chosen = (chosen + 1).min(found.len().saturating_sub(1)),
+            KeyCode::Delete => {
+                if let Some(&at) = found.get(chosen) {
+                    ask_to_close(hub, view, at);
+                    if view.over != Over::Nothing {
+                        return;
+                    }
+                    chosen = chosen.min(sessions::found(hub, &search).len().saturating_sub(1));
                 }
-                chosen = chosen.min(sessions::found(hub, &search).len().saturating_sub(1));
             }
-        }
-        KeyCode::Backspace => {
-            search.pop();
-            chosen = 0;
-        }
-        KeyCode::Char(c) if !ctrl => {
-            search.push(c);
-            chosen = 0;
-        }
-        _ => {}
+            _ => {}
+        },
     }
     view.over = Over::List { search, chosen };
 }
@@ -251,16 +282,9 @@ fn start(hub: &mut Hub, what: Start) {
 }
 
 fn typing_ask(hub: &mut Hub, view: &mut View, key: KeyEvent, question: bool, mut typed: String) {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    match key.code {
-        KeyCode::Esc => return,
-        KeyCode::Char('c') if ctrl => return,
-        KeyCode::Backspace => {
-            typed.pop();
-        }
-        KeyCode::Char('u') if ctrl => typed.clear(),
-        KeyCode::Char(c) if !ctrl => typed.push(c),
-        KeyCode::Enter => {
+    match edit(&mut typed, key) {
+        Typed::Leave => return,
+        Typed::Enter => {
             if question && typed.trim().is_empty() {
                 return;
             }
@@ -276,7 +300,7 @@ fn typing_ask(hub: &mut Hub, view: &mut View, key: KeyEvent, question: bool, mut
             }
             return;
         }
-        _ => {}
+        Typed::Changed | Typed::Other => {}
     }
     view.over = Over::Ask { question, typed };
 }
@@ -373,16 +397,10 @@ fn open_result(hub: &mut Hub, view: &mut View, number: u32) {
 }
 
 fn typing_path(hub: &mut Hub, view: &mut View, key: KeyEvent, mut typed: String) {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    match key.code {
-        KeyCode::Esc => return,
-        KeyCode::Char('c') if ctrl => return,
-        KeyCode::Backspace => {
-            typed.pop();
-        }
-        KeyCode::Char('u') if ctrl => typed.clear(),
-        KeyCode::Char(c) if !ctrl => typed.push(c),
-        KeyCode::Enter => {
+    match edit(&mut typed, key) {
+        Typed::Leave => return,
+        Typed::Changed => {}
+        Typed::Enter => {
             let path = typed_path(typed.trim());
             if typed.trim().is_empty() {
                 return;
@@ -396,7 +414,21 @@ fn typing_path(hub: &mut Hub, view: &mut View, key: KeyEvent, mut typed: String)
             hub.with_current(|driver| driver.app.status = format!("there is no file or folder {name}"));
             return;
         }
-        _ => {}
+        // The arrows choose among the projects of earlier times.
+        Typed::Other => {
+            if matches!(key.code, KeyCode::Up | KeyCode::Down) {
+                let recent = sessions::not_open(hub, chennai::hub::recent::load().recent);
+                let at = recent.iter().position(|path| path.display().to_string() == typed);
+                let at = match (key.code, at) {
+                    (KeyCode::Down, Some(at)) => (at + 1).min(recent.len() - 1),
+                    (KeyCode::Up, Some(at)) => at.saturating_sub(1),
+                    _ => 0,
+                };
+                if let Some(path) = recent.get(at) {
+                    typed = path.display().to_string();
+                }
+            }
+        }
     }
     view.over = Over::Open(typed);
 }

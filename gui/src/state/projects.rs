@@ -200,16 +200,16 @@ impl State {
     /// What the project at `at` still does that closing it would end.
     pub fn busy(&self, at: usize) -> Vec<&'static str> {
         let Some(session) = self.hub.sessions().get(at) else { return Vec::new() };
-        // Checking an analysis again loses nothing.
-        let own = session.working().filter(|what| *what != "checking the analysis");
+        // Looking at an analysis again loses nothing.
+        let looking = ["checking the analysis", "looking at the rest of the project"];
+        let own = session.working().filter(|what| !looking.contains(what));
         let workflows = self.hub.workflows().iter().filter(|w| w.session == session.id && !w.status.is_over());
         own.into_iter().chain(workflows.map(|w| w.kind.name())).collect()
     }
 
     /// Close the project `id`, after a question when something runs in it.
     pub fn close_project(&mut self, id: SessionId, tx: &mut Tx) {
-        let Some(at) = self.hub.index_of(id) else { return };
-        if self.busy(at).is_empty() {
+        if !self.hub.loses_work(id) {
             self.end_project(id);
             self.show_after_close(tx);
         } else {
@@ -238,10 +238,11 @@ impl State {
             self.jobs.set_project(0);
         }
         self.desks.remove(&id);
-        let closing = self.hub.close(at);
+        self.hub.close(at);
+        let closing = self.hub.take_closing();
         let before = self.ending.take();
         self.ending = Some(std::thread::spawn(move || {
-            for thread in [before, closing].into_iter().flatten() {
+            for thread in before.into_iter().chain(closing) {
                 thread.join().ok();
             }
         }));

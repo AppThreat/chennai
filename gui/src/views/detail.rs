@@ -10,7 +10,7 @@ use crate::state::findings::Tab;
 use chennai::agent::explain::Kind;
 use chennai::agent::finding::Finding;
 use chennai::agent::markdown::{review_words, visible};
-use chennai::findings::{Choice, Place};
+use chennai::findings::{Choice, Place, found_by_audit};
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Menu, MenuItem};
 
@@ -87,8 +87,9 @@ fn actions(s: &State, k: &Kit, short: bool) -> El {
 fn header(s: &State, k: &Kit, finding: &Finding, short: bool) -> El {
     let cwe = finding.cwe.as_deref().map(|c| format!("{}  \u{b7}  ", visible(c))).unwrap_or_default();
     let state = finding.triage.as_ref().map(|t| format!("  \u{b7}  {}", visible(&t.words()))).unwrap_or_default();
+    let audit = if found_by_audit(finding) { "  \u{b7}  found by an audit" } else { "" };
     let meta = format!(
-        "{cwe}{}  \u{b7}  {:?} confidence{state}",
+        "{cwe}{}  \u{b7}  {:?} confidence{audit}{state}",
         visible(&finding.id),
         finding.confidence
     );

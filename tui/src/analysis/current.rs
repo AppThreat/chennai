@@ -295,15 +295,8 @@ impl Subject<'_> {
             None => {
                 let atom = self.atom_path();
                 let source_text = source.to_string_lossy();
-                let (engine, summary) = crate::pool::open(&atom, Some(&source_text), || {
-                    let command =
-                        Engine::resolve_command(self.spec.engine.as_deref()).ok_or("the engine was not found")?;
-                    let mut engine = Engine::spawn(&command, Some(&atom), &[source]).map_err(|e| e.to_string())?;
-                    let place = serde_json::json!({"path": atom, "sourceRoot": source});
-                    engine.request::<serde_json::Value>("open", place).map_err(|e| e.to_string())?;
-                    let summary = engine.request("summary", serde_json::json!({})).map_err(|e| e.to_string())?;
-                    Ok((engine, summary))
-                })?;
+                let command = Engine::resolve_command(self.spec.engine.as_deref()).ok_or("the engine was not found")?;
+                let (engine, summary) = crate::pool::atom(&atom, Some(&source_text), &command, &[source])?;
                 Ok(Fresh::Atom(engine, summary, atom))
             }
         }
@@ -328,13 +321,18 @@ pub enum Fresh {
     Atom(std::sync::Arc<std::sync::Mutex<Engine>>, crate::model::Summary, PathBuf),
 }
 
+/// What is wrong with an analysis that is not current.
+pub(crate) fn found(state: &State) -> Option<String> {
+    match state {
+        State::Current => None,
+        State::Older(why) => Some(format!("This analysis is older than the code: {why}.")),
+        State::Unknown(why) => Some(format!("This analysis could not be checked against the code: {why}.")),
+    }
+}
+
 /// What to say about an analysis that stays as it is.
 pub fn sentence(state: &State, barrier: Option<&str>) -> Option<String> {
-    let found = match state {
-        State::Current => return None,
-        State::Older(why) => format!("This analysis is older than the code: {why}."),
-        State::Unknown(why) => format!("This analysis could not be checked against the code: {why}."),
-    };
+    let found = found(state)?;
     Some(match barrier {
         Some(barrier) => format!("{found} It was not made again, because {barrier}."),
         None => format!("{found} `:analyze` makes it again."),

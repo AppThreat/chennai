@@ -72,6 +72,7 @@ struct FileConfig {
     base_url: Option<String>,
     effort: Option<String>,
     compaction_tokens: Option<usize>,
+    conversations: Option<bool>,
 }
 
 /// The `[limits]` table of the config file: how much an interface with several sessions does at
@@ -164,6 +165,9 @@ pub struct Config {
     pub token_budget: u64,
     /// The budget the user chose with `--token-budget` or `CHENNAI_TOKEN_BUDGET`, if any.
     pub requested_token_budget: Option<u64>,
+    /// Whether an interface keeps its conversations below `.chen`; `conversations = false` in the
+    /// config file or `--no-conversations` turns it off.
+    pub conversations: bool,
 }
 
 impl Config {
@@ -251,7 +255,9 @@ impl Config {
         let compaction_tokens = file_cfg.compaction_tokens;
         let (role_models, role_efforts) = Default::default();
 
-        Config { provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, compaction_tokens, role_models, role_efforts, debug: false, orchestrate, max_subagents, turn_budget, token_budget, requested_token_budget }
+        let conversations = file_cfg.conversations.unwrap_or(true);
+
+        Config { conversations, provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, compaction_tokens, role_models, role_efforts, debug: false, orchestrate, max_subagents, turn_budget, token_budget, requested_token_budget }
     }
 
     /// Read the config file at `~/.config/chennai/config.toml`.

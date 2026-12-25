@@ -14,7 +14,7 @@ use cli::{commands, exit_unreadable, headless, terminal, use_rules};
 
 /// Set up what every command needs: programs that are ended with chennai, however it ends.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args = Args::parse();
+    let mut args = Args::parse();
     let _process = startup::prepare_process(args.sandbox, terminal::restore)
         .unwrap_or_else(|e| exit_unreadable(&e));
 
@@ -43,6 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut config = Config::load_with_base_url(args.provider.as_deref(), args.model.as_deref(), args.api_key.as_deref(), args.base_url.as_deref(), args.no_thinking, args.effort.as_deref(), args.orchestrate, args.max_subagents, args.turn_budget, args.token_budget);
     config.debug = args.debug;
+    config.conversations &= !args.no_conversations;
     config.role_models = args.role_model.iter().cloned().collect();
     config.role_efforts = args.role_effort.iter().cloned().collect();
     let theme = Theme::choose(args.theme.as_deref(), |name| std::env::var(name).ok())
@@ -53,6 +54,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(why) = refused {
             exit_unreadable(&why);
         }
+    }
+
+    let plain = args.path.is_none() && args.more.is_empty() && args.ask.is_none();
+    if plain && args.source.is_none() && args.reports_dir.is_none() {
+        let mut chosen = terminal::offer_recent().into_iter();
+        args.path = chosen.next();
+        args.more = chosen.collect();
     }
 
     let template = Template {

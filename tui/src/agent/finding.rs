@@ -240,7 +240,7 @@ impl Finding {
     }
 
     /// The same fingerprint, or the same CWE family at the same source and sink lines.
-    fn is_same(&self, other: &Finding) -> bool {
+    pub(crate) fn is_same(&self, other: &Finding) -> bool {
         let family = |f: &Finding| f.cwe.as_deref().map(cwe_family);
         self.fingerprint == other.fingerprint
             || (self.sink.line.is_some()

@@ -20,7 +20,10 @@ fn script(path: &Path, text: &str) -> PathBuf {
 }
 
 fn runs(pid: &str) -> bool {
-    Command::new("kill").args(["-0", pid]).output().unwrap().status.success()
+    // A program that was killed stays listed until it is reaped, which is as good as gone.
+    let said = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap().stdout;
+    let state = String::from_utf8_lossy(&said);
+    !state.trim().is_empty() && !state.trim().starts_with('Z')
 }
 
 fn pids(file: &Path) -> Vec<String> {

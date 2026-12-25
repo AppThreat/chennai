@@ -151,7 +151,8 @@ fn an_interface_starts_a_project_its_own_way_and_its_question_waits_in_the_sessi
         next(&mut hub);
     }
     assert!(hub.driver_mut(0).is_none());
-    assert!(hub.close(0).is_some_and(|ending| ending.join().is_ok()));
+    hub.close(0);
+    assert!(hub.take_closing().into_iter().all(|ending| ending.join().is_ok()));
 }
 
 #[test]
@@ -167,6 +168,41 @@ fn the_palette_finds_other_sessions() {
     assert_eq!(hub.act(Request::Switch(id)), None);
     assert_eq!(hub.current_index(), 1);
     assert_eq!(hub.act(Request::List), Some(Request::List));
+}
+
+#[test]
+fn an_engine_that_could_not_be_opened_again_is_tried_at_the_next_look() {
+    let (_dir, paths) = projects(&["a", "b"]);
+    let (mut hub, _woken) = hub(4);
+    add(&mut hub, &paths[0]);
+    add(&mut hub, &paths[1]);
+    let State::Open(driver) = &mut hub.sessions[1].state else { panic!() };
+    driver.app.engine_slept = true;
+    driver.app.init_phase = InitPhase::Ready;
+    let task = crate::app::BgStatus::Failed("made up".into());
+    driver.app.bg_progress.lock().unwrap().push(crate::app::BgTaskInfo { name: "engine".into(), status: task });
+    hub.switch_to(1);
+    let State::Open(driver) = &hub.sessions[1].state else { panic!() };
+    assert!(driver.app.init_phase == InitPhase::Starting && driver.app.bg_progress.lock().unwrap().is_empty());
+}
+
+#[test]
+fn names_of_sessions_are_told_apart_and_work_is_known_by_session() {
+    let (_dir, paths) = projects(&["x/app", "y/app", "q"]);
+    let (mut hub, _woken) = hub(4);
+    for path in [&paths[0], &paths[1], &paths[2], &paths[2], &paths[2]] {
+        add(&mut hub, path);
+    }
+    let names: Vec<&str> = hub.sessions().iter().map(Session::name).collect();
+    assert_eq!(names, ["app", "y/app", "q", "q#2", "q#3"]);
+    hub.close(3);
+    add(&mut hub, &paths[2]);
+    assert_eq!(hub.sessions().last().map(Session::name), Some("q#2"));
+    assert!(hub.sessions().iter().all(|s| !hub.loses_work(s.id)));
+    let State::Open(driver) = &mut hub.sessions[1].state else { panic!() };
+    driver.app.agent_active = true;
+    let busy: Vec<bool> = hub.sessions().iter().map(|s| hub.loses_work(s.id)).collect();
+    assert_eq!(busy, [false, true, false, false, false]);
 }
 
 #[test]
@@ -251,6 +287,26 @@ mod workflows {
     }
 
     #[test]
+    fn several_findings_get_a_patch_each() {
+        use crate::agent::finding::Severity;
+        let (_dir, mut hub, _woken) = scripted(&format!("{STARTED}\nread line\n{DONE}"), 1);
+        hub.template.config.enabled = true;
+        hub.template.system_prompt = Some("made-up.txt".into());
+        let found = [1, 2].map(|line| {
+            crate::findings::tests::finding("Input", ("a.go", line), Severity::High, &[("a.go", line, "run()")])
+        });
+        let State::Open(driver) = &mut hub.sessions[0].state else { panic!() };
+        driver.app.findings.all.extend(found.clone());
+        let ids = found.map(|f| f.id);
+        assert!(hub.patch(0, &["F-none".into(), ids[0].clone()]).unwrap_err().contains("F-none"));
+        assert!(hub.workflows().is_empty());
+        assert!(hub.patch(0, &ids).unwrap().starts_with("2 patches"));
+        assert_eq!(statuses(&hub), [Status::Running, Status::Queued]);
+        assert!(hub.patch(0, &ids[..1]).unwrap().ends_with("--system-prompt is not used by it"));
+        hub.end();
+    }
+
+    #[test]
     fn a_run_that_dies_says_how_and_can_be_run_again() {
         let (_dir, mut hub, woken) = scripted(&format!("{STARTED}\nexit 7"), 2);
         hub.start(0, Start::Scan).unwrap();
@@ -264,6 +320,8 @@ mod workflows {
         assert!(hub.remove(number));
         until(&mut hub, &woken, over);
         // The one that was removed is still found on disk.
+        hub.load_past(0);
+        until(&mut hub, &woken, |hub| !hub.past(0).is_empty());
         assert_eq!(hub.past(0).iter().map(|p| p.status()).collect::<Vec<_>>(), ["failed"]);
     }
 
@@ -275,8 +333,72 @@ mod workflows {
         let folder = hub.workflows()[0].folder.clone();
         let pid_file = folder.join("events.jsonl.pid");
         until(&mut hub, &woken, |_| std::fs::read_to_string(&pid_file).is_ok_and(|t| t.ends_with('\n')));
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
         hub.close(0);
         assert!(hub.workflows().is_empty());
+        hub.end();
+        let runs = || std::process::Command::new("/bin/kill").args(["-0", pid.trim()]).output().unwrap();
+        assert!(!runs().status.success(), "what the run started still runs");
+    }
+
+    #[test]
+    fn a_closed_session_makes_room_for_what_waits_and_a_run_that_cannot_start_takes_none() {
+        let (dir, mut hub, woken) = scripted(&format!("{STARTED}\nread line\n{DONE}"), 1);
+        add(&mut hub, &dir.path().join("a"));
+        hub.start(0, Start::Scan).unwrap();
+        hub.start(1, Start::Scan).unwrap();
+        assert_eq!(statuses(&hub), [Status::Running, Status::Queued]);
+        hub.close(0);
+        assert_eq!(statuses(&hub), [Status::Running]);
+        hub.end();
+
+        hub.set_program(dir.path().join("no-such-program"));
+        hub.start(0, Start::Scan).unwrap();
+        hub.start(0, Start::Scan).unwrap();
+        until(&mut hub, &woken, over);
+        assert!(statuses(&hub)[1..].iter().all(|s| *s == Status::Failed), "{:?}", statuses(&hub));
+    }
+
+    #[test]
+    fn a_command_of_a_hidden_session_that_waited_is_taken_by_the_tick() {
+        let (dir, mut hub, _woken) = scripted(&format!("{STARTED}\nread line\n{DONE}"), 2);
+        add(&mut hub, &dir.path().join("a"));
+        let State::Open(driver) = &mut hub.sessions[1].state else { panic!() };
+        driver.app.requested = Some(Request::Start(Start::Scan));
+        hub.tick();
+        assert_eq!(hub.workflows().iter().map(|w| w.session).collect::<Vec<_>>(), [hub.sessions()[1].id]);
+        hub.end();
+    }
+
+    #[test]
+    fn only_the_newest_runs_that_were_sealed_are_listed() {
+        let (dir, mut hub, woken) = scripted(&format!("{STARTED}\n{DONE}"), 2);
+        let State::Open(driver) = &hub.sessions()[0].state else { panic!() };
+        let runs = driver.reports_dir().join(workflow::RUNS);
+        hub.start(0, Start::Scan).unwrap();
+        until(&mut hub, &woken, over);
+        let ran = hub.workflows()[0].folder.clone();
+        hub.remove(hub.workflows()[0].number);
+        // Folders that a project can bring: events without a seal, a pipe, a huge file.
+        let planted = runs.join("99999999-planted");
+        std::fs::create_dir_all(&planted).unwrap();
+        std::fs::write(planted.join(workflow::EVENTS), DONE).unwrap();
+        std::fs::write(planted.join(workflow::RECORD), "{\"result\":\"done\"}").unwrap();
+        let pipe = runs.join("99999998-pipe");
+        std::fs::create_dir_all(&pipe).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(pipe.join(workflow::RECORD)).status().unwrap();
+        assert!(made.success());
+        std::os::unix::fs::symlink(&ran, runs.join("99999997-link")).unwrap();
+        hub.load_past(0);
+        until(&mut hub, &woken, |hub| !hub.past(0).is_empty());
+        assert_eq!(hub.past(0).iter().map(|p| p.folder.clone()).collect::<Vec<_>>(), std::slice::from_ref(&ran));
+
+        // A link in a run folder is not read.
+        std::fs::write(dir.path().join("outside"), "made up secret").unwrap();
+        std::fs::remove_file(ran.join(workflow::LOG)).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("outside"), ran.join(workflow::LOG)).unwrap();
+        let shown = crate::ui::sessions::read(&[ran.join(workflow::LOG)]).join("\n");
+        assert!(!shown.contains("secret") && shown.contains("not a plain file"), "{shown}");
     }
 }
 
@@ -357,4 +479,31 @@ mod engines {
         assert!(hub.sleep(first));
         assert!(engine(&hub, second).is_none());
     }
+}
+
+#[test]
+fn a_session_where_something_was_not_looked_at_says_that_it_failed() {
+    let (_dir, paths) = projects(&["a"]);
+    let (mut hub, _woken) = hub(4);
+    add(&mut hub, &paths[0]);
+    let state = |hub: &mut Hub, change: &dyn Fn(&mut App)| {
+        let State::Open(driver) = &mut hub.sessions[0].state else { panic!() };
+        change(&mut driver.app);
+        hub.sessions[0].look(true, &[]);
+        hub.sessions[0].row.state.clone()
+    };
+    assert_eq!(state(&mut hub, &|_| {}), "ready");
+    let unapplied = |app: &mut App| app.findings.progress = crate::findings::Progress::Failed("made up".into());
+    assert_eq!(state(&mut hub, &unapplied), "failed: the rules were not applied");
+    let missed = |app: &mut App| {
+        app.findings.progress = crate::findings::Progress::Done;
+        app.findings.missed = vec!["Python".into()];
+    };
+    assert_eq!(state(&mut hub, &missed), "failed: Python not analyzed");
+    let analyzer = |app: &mut App| {
+        app.findings.missed.clear();
+        let status = crate::app::BgStatus::Failed("made up".into());
+        app.bg_progress.lock().unwrap().push(crate::app::BgTaskInfo { name: "golem".into(), status });
+    };
+    assert_eq!(state(&mut hub, &analyzer), "failed: golem");
 }

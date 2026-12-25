@@ -1080,6 +1080,10 @@ Shows the findings until there is another result. The other results have these d
 
 `chennai a b c` opens several projects at once. A line at the top names each with what it does, and marks those that wait for you with `!` and those at work with `~`. Ctrl+T leads the keys for them and shows a list of these keys: a number goes to a project, `n` and `p` to the next and the previous, Ctrl+T back to the one before, `t` lists and searches them, `o` opens another and `w` closes this one. The others keep working in the meantime, each with its own sandbox and programs.
 
+When several projects were open the last time, `chennai` without a path offers them again, and Enter opens the current folder as always. The projects of earlier times are listed under Ctrl+T `o`.
+
+The first findings are those of the main language. The other languages follow and are added to the list, so that it ends with what `chennai scan` finds. Findings of earlier audits stay, marked "audit", while their code is unchanged. Questions and answers are kept in `.chen/conversations` with secrets removed: `:conversations` lists them, and `:conversations 2` takes the second up again with a short summary. `--no-conversations`, or `conversations = false` in the config file, turns this off.
+
 Longer work runs beside the interface: Ctrl+T and then `s` starts a scan, `a` an audit, `r` a patch for the chosen finding, `q` a question for several agents and `b` an SBOM. `:run` does the same from the REPL, as in `:run audit --budget 500000 command injection`. Ctrl+T `j` opens the page of these workflows with their stages, time, tokens and results, and there Enter opens a result, `l` its log, and `x` stops one. Each writes to a folder of its own in `.chen/chennai-reports/runs`, and none changes your code.
 
 How much runs at once is set in the `[limits]` table of `~/.config/chennai/config.toml`:

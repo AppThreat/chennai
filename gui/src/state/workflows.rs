@@ -5,7 +5,7 @@ use super::diff;
 use super::{Section, State};
 use chennai::findings::read_code;
 use chennai::hub::workflow::{self, Kind};
-use chennai::hub::{Past, Start, Workflow, past_in};
+use chennai::hub::{Hub, Past, Start, Workflow};
 use rune::{TextEdit, Tx};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -68,7 +68,6 @@ pub struct WorkflowsState {
     pub chosen: Option<Item>,
     /// The runs of earlier times.
     pub past: Arc<Vec<Past>>,
-    reading_past: bool,
     /// How many runs had ended when the earlier ones were listed.
     listed: Option<usize>,
     pub ask: Option<Ask>,
@@ -206,13 +205,19 @@ impl State {
 
     /// Queue a workflow of the project on screen. Returns whether it was taken.
     pub fn start_workflow(&mut self, what: Start, tx: &mut Tx) -> bool {
-        self.start_told(what, true, tx)
+        self.started(true, |hub, at| hub.start(at, what), tx)
     }
 
-    /// Start a run, and say that it started unless the caller says something of its own.
-    fn start_told(&mut self, what: Start, told: bool, tx: &mut Tx) -> bool {
+    /// Start what `start` asks of the hub, and say so unless the caller says something of its
+    /// own.
+    fn started(
+        &mut self,
+        told: bool,
+        start: impl FnOnce(&mut Hub, usize) -> Result<String, String>,
+        tx: &mut Tx,
+    ) -> bool {
         let Some(at) = self.index() else { return false };
-        match self.hub.start(at, what) {
+        match start(&mut self.hub, at) {
             Ok(_) => {
                 let newest = self.workflows_here().next_back().map(|w| (w.number, w.kind.name(), w.status));
                 if let Some((number, name, status)) = newest {
@@ -244,16 +249,9 @@ impl State {
             return;
         }
         let count = ids.len();
-        let mut taken = 0;
-        for id in ids {
-            if !self.start_told(Start::PatchOf(id), count == 1, tx) {
-                break;
-            }
-            taken += 1;
-        }
-        if taken > 0 {
+        if self.started(count == 1, |hub, at| hub.patch(at, &ids), tx) {
             if count > 1 {
-                self.toast(format!("{taken} patches were asked for, one for each finding"), tx);
+                self.toast(format!("{count} patches were asked for, one for each finding"), tx);
             }
             self.compare = false;
             self.go(Section::Workflows);
@@ -404,26 +402,24 @@ impl State {
         }
     }
 
-    /// List the earlier runs of the project beside the window, when more runs ended since.
+    /// Have the earlier runs of the project read again, when more runs ended since.
     pub fn list_past(&mut self) {
         let ended = self.workflows_here().filter(|w| w.status.is_over()).count();
-        if self.workflows.reading_past || self.workflows.listed == Some(ended) {
+        let Some(at) = self.index() else { return };
+        if self.workflows.listed == Some(ended) || self.driver().is_none() {
             return;
         }
-        let Some(driver) = self.driver() else { return };
-        let reports = driver.reports_dir().to_path_buf();
-        let now: Vec<PathBuf> = self.workflows_here().map(|w| w.folder.clone()).collect();
-        self.workflows.reading_past = true;
         self.workflows.listed = Some(ended);
-        self.jobs.run(
-            move || past_in(&reports, &now),
-            |s, past, _| {
-                s.workflows.reading_past = false;
-                s.workflows.past = Arc::new(past);
-                // More may have ended meanwhile.
-                s.list_past();
-            },
-        );
+        self.hub.load_past(at);
+    }
+
+    /// Show the earlier runs that have been read. A run of now is not one of them.
+    pub fn take_past(&mut self) {
+        let Some(at) = self.index() else { return };
+        let past = self.hub.past(at);
+        if *self.workflows.past != past {
+            self.workflows.past = Arc::new(past);
+        }
     }
 
     /// Draw the times of the running workflows again in a second, while they are looked at.

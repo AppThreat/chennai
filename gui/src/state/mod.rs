@@ -411,6 +411,7 @@ impl State {
             tx.wake_at(at);
         }
         self.follow_starts(tx);
+        self.take_past();
         if changed {
             self.refresh();
         }

@@ -1,14 +1,18 @@
 //! The workflows of a hub: how one is asked for, what command it becomes, the queue, and what a
 //! finished one puts into its session.
 
-use super::workflow::{self, Command, Kind, Record, Status, Workflow};
-use super::{Hub, Request, SessionId, State};
+use super::workflow::{self, Atom, Command, Kind, Record, Status, Workflow};
+use super::{Hub, Request, Session, SessionId, State};
+use crate::agent::finding::Finding;
 use crate::agent::report::Report;
 use crate::app::{App, InitPhase};
 use crate::config::{Config, ProviderKind};
 use crate::driver::Driver;
+use crate::shared::programs::RealPath;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 
 /// What kind of workflow is asked for. The finding of a patch is the chosen one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,7 +21,6 @@ pub enum Start {
     Audit { objective: Option<String>, token_budget: Option<u64> },
     Patch,
     /// A patch for the finding with this id, for an interface that can choose several.
-    PatchOf(String),
     Question(String),
     Bom,
 }
@@ -137,12 +140,36 @@ impl Hub {
     /// Queue a workflow for the session at `at` and start it when its turn has come. Returns what
     /// to say about it, or why there is none.
     pub fn start(&mut self, at: usize, what: Start) -> Result<String, String> {
+        self.queue(at, what, None)
+    }
+
+    /// [`Hub::start`] of a patch for each of the findings that `ids` name, of the session at `at`.
+    /// Each is a workflow of its own. None is queued when one of them is not a finding of the session.
+    pub fn patch(&mut self, at: usize, ids: &[String]) -> Result<String, String> {
+        let driver = self.sessions.get(at).and_then(Session::driver).ok_or("the session is not open yet")?;
+        let found = ids.iter().map(|id| {
+            let finding = driver.app.findings.all.iter().find(|f| f.id == *id);
+            finding.cloned().ok_or_else(|| format!("there is no finding {id}"))
+        });
+        let mut found = found.collect::<Result<Vec<_>, _>>()?.into_iter();
+        let mut said = self.queue(at, Start::Patch, Some(found.next().ok_or("no finding was named")?))?;
+        for finding in found {
+            self.queue(at, Start::Patch, Some(finding))?;
+        }
+        if ids.len() > 1 {
+            said = format!("{} patches asked for; Ctrl+T j shows them", ids.len());
+        }
+        Ok(said)
+    }
+
+    /// `of` is the finding of a patch, which otherwise is the chosen one.
+    fn queue(&mut self, at: usize, what: Start, of: Option<Finding>) -> Result<String, String> {
         let program = self.program.clone().ok_or("this interface cannot run workflows")?;
         let session = self.sessions.get(at).ok_or("no session is open")?;
         let State::Open(driver) = &session.state else { return Err("the session is not open yet".into()) };
         let app = &driver.app;
         let config = &self.template.config;
-        let needs_model = matches!(what, Start::Audit { .. } | Start::Patch | Start::PatchOf(_) | Start::Question(_));
+        let needs_model = matches!(what, Start::Audit { .. } | Start::Patch | Start::Question(_));
         if needs_model && !config.enabled {
             return Err("there is no key of a model; set ANTHROPIC_API_KEY or OPENAI_API_KEY".into());
         }
@@ -154,14 +181,8 @@ impl Hub {
             Start::Scan => Kind::Scan,
             Start::Audit { objective, token_budget } => Kind::Audit { objective, token_budget },
             Start::Patch => {
-                let finding = app.findings.selected().ok_or("choose a finding first (press f and move to it)")?;
-                if !root.is_dir() {
-                    return Err("a patch needs the source code of the project".into());
-                }
-                Kind::Patch(Box::new(finding.clone()))
-            }
-            Start::PatchOf(id) => {
-                let finding = app.findings.all.iter().find(|f| f.id == id).ok_or_else(|| format!("there is no finding {id}"))?;
+                let finding = of.as_ref().or_else(|| app.findings.selected());
+                let finding = finding.ok_or("choose a finding first (press f and move to it)")?;
                 if !root.is_dir() {
                     return Err("a patch needs the source code of the project".into());
                 }
@@ -182,10 +203,14 @@ impl Hub {
         self.workflows.push(workflow);
         self.start_queued();
         let queued = self.workflows.iter().any(|w| w.number == number && w.status == Status::Queued);
-        Ok(match queued {
+        let mut said = match queued {
             true => format!("{name} is queued; Ctrl+T j shows the workflows"),
             false => format!("{name} started; Ctrl+T j shows its progress"),
-        })
+        };
+        if self.template.system_prompt.is_some() && matches!(name, "audit" | "patch") {
+            said.push_str("; --system-prompt is not used by it");
+        }
+        Ok(said)
     }
 
     /// The command of chennai that does what `kind` says, with the options of the session.
@@ -266,7 +291,7 @@ impl Hub {
     }
 
     /// Start the queued workflows whose turn has come.
-    fn start_queued(&mut self) {
+    pub(super) fn start_queued(&mut self) {
         let mut going =
             self.workflows.iter().filter(|w| matches!(w.status, Status::Running | Status::Stopping)).count();
         for at in 0..self.workflows.len() {
@@ -278,12 +303,21 @@ impl Hub {
             }
             let driver = self.index_of(self.workflows[at].session).and_then(|i| self.sessions[i].driver());
             let atom = driver.and_then(|driver| match self.workflows[at].kind {
-                Kind::Scan | Kind::Audit { .. } => atom_of(&driver.app, true),
+                // The atom is compared with the code when the run starts.
+                Kind::Scan | Kind::Audit { .. } => {
+                    let mut check = driver.app.analysis.spec.clone();
+                    let path = atom_of(&driver.app, check.is_none())?;
+                    // The one that the session has open, which may not be the one that it began with.
+                    if let Some(spec) = &mut check {
+                        spec.atom = Some(path.real_path().unwrap_or_else(|_| path.clone()));
+                    }
+                    Some(Atom { path, check })
+                }
                 // A question is about the analysis that the session shows.
-                Kind::Question(_) => atom_of(&driver.app, false),
+                Kind::Question(_) => atom_of(&driver.app, false).map(|path| Atom { path, check: None }),
                 Kind::Patch(_) | Kind::Bom => None,
             });
-            self.workflows[at].start(atom.as_deref(), &self.waker);
+            self.workflows[at].start(atom, &self.waker);
             going += 1;
         }
     }
@@ -375,12 +409,26 @@ impl Hub {
         let (session, folder, kind) = (workflow.session, workflow.folder.clone(), workflow.kind.name());
         let words = format!("{kind} {}", workflow.status.words());
         let Some(i) = self.index_of(session) else { return };
+        // A link in the folder could bring in a file that the run did not make.
+        let entries = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+        if entries.into_iter().any(|e| e.file_type().is_ok_and(|t| t.is_symlink())) {
+            let said = format!("{words}; its folder holds a link, so nothing was taken from it");
+            self.with(i, |driver| driver.app.status = said);
+            return;
+        }
         let said = self.with(i, |driver| {
             let context = driver.app.context.clone();
             context.run(|| match kind {
                 "scan" | "audit" => match Report::read(&folder.join("report.json")) {
                     Ok((report, _)) => {
-                        let (added, updated) = driver.app.merge_findings(report.findings);
+                        let mut found = report.findings;
+                        // Those that the rules do not have are told apart in the list.
+                        if kind == "audit" {
+                            let known = &driver.app.findings.all;
+                            let new = found.iter_mut().filter(|f| !known.iter().any(|k| k.fingerprint == f.fingerprint));
+                            new.for_each(crate::findings::mark_as_from_audit);
+                        }
+                        let (added, updated) = driver.app.merge_findings(found);
                         format!("{words}: {added} new and {updated} updated findings")
                     }
                     Err(_) => words.clone(),
@@ -414,6 +462,10 @@ impl Hub {
     pub fn end(&mut self) {
         self.workflows.iter_mut().for_each(Workflow::end_now);
         self.workflows.iter_mut().for_each(Workflow::wait);
+        // Also what sessions that were closed a moment ago still end.
+        for closing in self.closing.drain(..) {
+            let _ = closing.join();
+        }
     }
 
     /// The entries of the palette that start a workflow.
@@ -435,33 +487,52 @@ impl Hub {
         ]
     }
 
-    /// The runs of earlier times of the project of the session at `at`, the latest first.
+    /// The runs of earlier times of the project of the session at `at`, the latest first, as
+    /// [`Hub::load_past`] found them.
     pub fn past(&self, at: usize) -> Vec<Past> {
-        let Some(driver) = self.sessions.get(at).and_then(|s| s.driver()) else { return Vec::new() };
-        let now: Vec<PathBuf> = self.workflows.iter().map(|w| w.folder.clone()).collect();
-        past_in(driver.reports_dir(), &now)
+        let Some(session) = self.sessions.get(at) else { return Vec::new() };
+        let past = self.past.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = past.get(&session.id).into_iter().flatten();
+        found.filter(|p| !self.workflows.iter().any(|w| w.folder == p.folder)).cloned().collect()
+    }
+
+    /// Read the runs of earlier times of the session at `at` on a thread. [`Hub::tick`] says when
+    /// they are there.
+    pub fn load_past(&self, at: usize) {
+        let Some(session) = self.sessions.get(at) else { return };
+        let Some(driver) = session.driver() else { return };
+        let (folder, id) = (driver.reports_dir().join(workflow::RUNS), session.id);
+        let (past, loaded, waker) = (self.past.clone(), self.past_loaded.clone(), self.waker.clone());
+        std::thread::spawn(move || {
+            let found = read_past(&folder);
+            past.lock().unwrap_or_else(PoisonError::into_inner).insert(id, found);
+            loaded.store(true, Ordering::SeqCst);
+            waker.wake();
+        });
     }
 }
 
-/// The runs below `reports_dir` but those of the folders in `skip`, the latest first. It reads
-/// files, so an interface that must not wait calls it on a thread.
-pub fn past_in(reports_dir: &Path, skip: &[PathBuf]) -> Vec<Past> {
-    let folder = reports_dir.join(workflow::RUNS);
-    let mut found: Vec<Past> = std::fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
+/// The most folders of earlier runs that are listed, and that are looked at.
+const PAST_LISTED: usize = 30;
+const PAST_LOOKED_AT: usize = 10_000;
+
+/// The sealed records of the newest run folders in `runs`.
+fn read_past(runs: &Path) -> Vec<Past> {
+    if !runs.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Vec::new();
+    }
+    let entries = std::fs::read_dir(runs).into_iter().flatten().flatten().take(PAST_LOOKED_AT);
+    let mut folders: Vec<_> = entries
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter(|e| !skip.contains(&e.path()))
-        .filter_map(|e| {
-            let record = Record::read(&e.path())?;
-            let name = crate::views::one_line(&e.file_name().to_string_lossy());
-            Some(Past { name, folder: e.path(), record })
-        })
+        .map(|e| (e.file_name(), e.path()))
         .collect();
-    found.sort_by(|a, b| b.name.cmp(&a.name));
-    found.truncate(30);
-    found
+    // A name begins with the time.
+    folders.sort_by(|a, b| b.0.cmp(&a.0));
+    let read = |(name, folder): (OsString, PathBuf)| {
+        let record = Record::read(&folder)?;
+        Some(Past { name: crate::views::one_line(&name.to_string_lossy()), folder, record })
+    };
+    folders.into_iter().take(PAST_LISTED).filter_map(read).collect()
 }
 
 /// A folder for a new run below the reports of the session.
