@@ -303,6 +303,7 @@ impl State {
         self.toasts.retain(|t| t.until > now);
         let mut changed = shown != self.toasts.len();
         changed |= self.centre_code(now, tx);
+        changed |= self.centre_explore(now, tx);
         if self.deadline.is_some_and(|at| now >= at) {
             self.deadline = None;
             self.tick(tx);
