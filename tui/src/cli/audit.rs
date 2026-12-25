@@ -77,9 +77,17 @@ fn open_atom(
     debug: bool,
     written: Option<std::time::SystemTime>,
 ) -> Result<AuditTarget, Box<dyn std::error::Error>> {
-    let found = find_atom_file(path);
     let mut source = source;
     let root: PathBuf;
+    let copy = current::atom_copy();
+    let found = match copy {
+        Some(copy) => Ok(copy.to_path_buf()),
+        None => find_atom_file(path),
+    };
+    let project = project_root(path).to_string_lossy().into_owned();
+    if copy.is_some() {
+        source = source.or(Some(project.as_str()));
+    }
     let atom_path = match found {
         Ok(atom) if !analysis::is_older(&atom, written) => atom,
         Err(e) if written.is_none() => return Err(e),
@@ -87,14 +95,14 @@ fn open_atom(
         found => {
             root = source.map_or_else(|| project_root(path).to_path_buf(), PathBuf::from);
             let reports = reports_dir.map_or_else(|| default_reports_dir(path), Path::to_path_buf);
-            let mut own = reports.join(bom::atom_gen::ATOM_FILENAME);
+            let own = reports.join(bom::atom_gen::ATOM_FILENAME);
             if analysis::is_older(&own, written) || !own.is_file() {
                 if let Ok(atom) = found {
                     eprintln!("[audit] {} is older than the change.", atom.display());
                 }
                 eprintln!("[audit] Making an atom of the changed code...");
-                let language = bom::atom_gen::language_for(&root);
-                own = bom::atom_gen::unless_refused(bom::generate_atom(&root, &own, language)?)?;
+                // With a stamp, so that an interface knows which code the atom is about.
+                current::Spec::of(&root, None, Some(&reports), None, None, engine_cmd).subject().analyze()?;
             }
             source = root.to_str();
             own
@@ -208,7 +216,7 @@ pub fn run_audit_subcommand(
         } else {
             let language = analysis::language_without_atom(path, &source_dir);
             // `--since` says itself which analysis is too old.
-            if written.is_none() && language.as_deref() != Some("binary") {
+            if written.is_none() && language.as_deref() != Some("binary") && current::atom_copy().is_none() {
                 let atom = language.is_none().then(|| find_atom_file(path).ok()).flatten();
                 if language.is_some() || atom.is_some() {
                     let spec = current::Spec::of(
@@ -294,6 +302,7 @@ pub fn run_audit_subcommand(
                     .map_err(|e| format!("serialize audit JSON: {e}"))?;
                 println!("{output}");
             }
+            chennai::events::findings(&ctx.findings.lock().unwrap().findings);
             eprintln!("[audit] Done. {} findings ({} confirmed).", outcome.total_findings, outcome.confirmed_findings);
             if ctx.cancel.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err("the audit was stopped; the reports cover what was done until then".into());

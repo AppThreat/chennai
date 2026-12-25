@@ -657,14 +657,15 @@ impl Launch {
 
     fn spawn_here(&mut self) -> io::Result<Running> {
         hold_if_stopping();
-        let mut wrapped = sandbox::wrap(&sandbox::Plain {
+        let plain = sandbox::Plain {
             tool: self.tool,
             command: &self.command,
             reads: &self.reads,
             writes: &self.writes,
             input: self.stdin.is_some(),
             check: !self.unchecked,
-        })?;
+        };
+        let mut wrapped = sandbox::wrap(&plain)?;
         if wrapped.is_none() {
             self.keep_temp_files();
         }
@@ -1131,6 +1132,7 @@ pub fn scoped<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
 
 /// Leave the process with `code`, like `std::process::exit`, which drops nothing.
 pub fn exit(code: i32) -> ! {
+    crate::events::finished(code, None);
     end_all();
     std::process::exit(code)
 }
@@ -1138,6 +1140,18 @@ pub fn exit(code: i32) -> ! {
 struct Soft {
     cancel: Arc<AtomicBool>,
     first: Option<Instant>,
+}
+
+/// Stop as for a first Ctrl+C: a run that can stop in order does, and another one ends.
+pub fn stop_now() {
+    if let Some(soft) = held(&SOFT).as_mut()
+        && soft.first.is_none()
+    {
+        soft.first = Some(Instant::now());
+        soft.cancel.store(true, Ordering::SeqCst);
+        return;
+    }
+    exit(130);
 }
 
 /// Let the first signal set `cancel`, so that a run can stop in order. A second one ends the process.

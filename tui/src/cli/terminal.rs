@@ -22,6 +22,11 @@ pub struct Prompts;
 
 impl Host for Prompts {
     fn confirm(&self, question: &str) -> bool {
+        // A run that an interface started has no person to ask.
+        if chennai::events::enabled() {
+            chennai::events::emit(chennai::events::Event::Question { text: question.to_string() });
+            return false;
+        }
         prompt_yes_no(question)
     }
 

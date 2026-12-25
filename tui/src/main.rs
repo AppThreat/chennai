@@ -22,9 +22,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(cli::gui::open(&args)?);
     }
 
+    if let Some(atom) = &args.atom_copy {
+        chennai::analysis::current::use_atom_copy(atom.clone());
+    }
+    if let Some(file) = &args.events {
+        report_to(file, &args)?;
+    }
     // Check for subcommands before anything else.
     if let Some(cmd) = &args.command {
-        return commands::run_subcommand(cmd);
+        return ended(commands::run_subcommand(cmd));
     }
     use_rules(&[]);
 
@@ -68,7 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(question) = args.ask {
         let project = Project::open(options(Waker::default())).map_err(failed)?;
-        return headless::ask(project, question, json);
+        return ended(headless::ask(project, question, json));
     }
     let mut hub = Hub::new(template.clone(), Limits::load(), Waker::default());
     let first = hub.reserve(args.path.as_deref().unwrap_or(Path::new(".")));
@@ -86,6 +92,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         hub.open(path);
     }
     terminal::run(hub, &theme)
+}
+
+/// Say in the events how a run ended.
+fn ended(outcome: Result<(), Box<dyn std::error::Error>>) -> Result<(), Box<dyn std::error::Error>> {
+    chennai::events::finished(i32::from(outcome.is_err()), outcome.as_ref().err().map(ToString::to_string));
+    outcome
+}
+
+/// Write the events of this run to `file`, and take what the program that reads them says on
+/// standard input: `stop`, or the end of the input, which is its own end.
+fn report_to(file: &Path, args: &Args) -> Result<(), Box<dyn std::error::Error>> {
+    use cli::args::CliCommand;
+    let workflow = match &args.command {
+        Some(CliCommand::Scan { .. }) => "scan",
+        Some(CliCommand::Audit { .. }) => "audit",
+        Some(CliCommand::Patch { .. }) => "patch",
+        Some(CliCommand::MakeBom { .. }) => "bom",
+        None if args.ask.is_some() => "question",
+        _ => "other",
+    };
+    chennai::events::start(file, workflow).map_err(|e| format!("{}: {e}", file.display()))?;
+    std::thread::spawn(|| {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match std::io::stdin().read_line(&mut line) {
+                Ok(0) | Err(_) => chennai::shared::run::exit(130),
+                Ok(_) if line.trim() == "stop" => chennai::shared::run::stop_now(),
+                Ok(_) => {}
+            }
+        }
+    });
+    Ok(())
 }
 
 /// Why `more` projects cannot be opened with what else was asked for. A headless run answers for

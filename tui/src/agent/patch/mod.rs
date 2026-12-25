@@ -126,6 +126,7 @@ pub fn run(
     let base = work.join("base");
     let copied = copy_project(&source, &base)?;
     eprintln!("[patch] Working on a copy of {} files.", copied.len());
+    crate::events::progress(|| format!("working on a copy of {} files", copied.len()));
     let analysis = analyze(&base, &work.join("base-analysis"))?;
     let baseline = Baseline::of(&analysis, &base, finding);
     eprintln!(
@@ -161,6 +162,7 @@ pub fn run(
     }
 
     eprintln!("[patch] Checking {} patch(es)...", candidates.len());
+    crate::events::progress(|| format!("checking {} patch(es)", candidates.len()));
     let left = total.saturating_sub(spent(ctx)) / candidates.len() as u64;
     let ctx = &*ctx;
     let check = |number: usize, candidate: Candidate| {

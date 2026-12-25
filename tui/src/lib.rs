@@ -16,6 +16,7 @@ pub mod config;
 mod dosai;
 pub mod driver;
 pub mod engine;
+pub mod events;
 pub mod evidence;
 pub mod findings;
 pub mod highlight;

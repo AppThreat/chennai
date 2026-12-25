@@ -100,6 +100,15 @@ pub struct Args {
     /// left out is printed, and report.json keeps all.
     #[arg(long, value_enum)]
     pub min_severity: Option<MinSeverity>,
+    /// For a program that runs chennai: append what the run does to this file, as one JSON object a
+    /// line. The schema is in the documentation of the events module. With it the run takes `stop`
+    /// on standard input as a first Ctrl+C, and ends when that input is closed.
+    #[arg(long, global = true, hide = true, value_name = "FILE")]
+    pub events: Option<PathBuf>,
+    /// For a program that runs chennai: an atom of the code as it is, to use in place of one that
+    /// this run would make, or that the program has open and locked.
+    #[arg(long, global = true, hide = true, value_name = "FILE")]
+    pub atom_copy: Option<PathBuf>,
     /// Subcommand to run instead of launching the TUI.
     #[command(subcommand)]
     pub command: Option<CliCommand>,
@@ -109,6 +118,14 @@ pub struct Args {
 #[derive(Parser, Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum CliCommand {
+    /// Make the SBOM of a project with cdxgen, for an interface that shows it.
+    #[command(name = "make-bom", hide = true)]
+    MakeBom {
+        #[arg()]
+        path: PathBuf,
+        #[arg(long)]
+        reports_dir: PathBuf,
+    },
     /// Open the desktop interface, chennai-gui. It is looked for next to this program and on PATH.
     Gui {
         /// Project path (directory, .atom file or binary). Without one the window shows the

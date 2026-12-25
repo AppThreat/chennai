@@ -246,7 +246,11 @@ impl<P: LlmProvider> LlmProvider for Counted<P> {
         let stopped = || req.cancel.load(Ordering::SeqCst);
         // A request that was given up is left to the provider, which says so in its own words.
         let _slot = crate::shared::slots::take(crate::shared::slots::Kind::Model, stopped);
-        self.0.stream_turn(req, sink)
+        let result = self.0.stream_turn(req, sink);
+        if let Ok(TurnResult { usage: Some((input, output)), .. }) = &result {
+            crate::events::used((*input).into(), (*output).into());
+        }
+        result
     }
 
     fn settings(&self) -> &ModelSettings {

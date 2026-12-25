@@ -373,8 +373,19 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
     for message in report::write_files(&document, &reports_dir, ctx.source_root.as_deref(), view, exports) {
         eprintln!("[scan] {message}");
     }
+    crate::events::findings(&ctx.findings.lock().unwrap().findings);
     let markdown = crate::agent::markdown::short(&Report::parse(document.clone())?, view);
     Ok(Outcome { document, markdown, failed, ctx })
+}
+
+/// Make the atom of this run from a copy of one, with what atom says it left out of it.
+fn take_copy(copy: &Path, own: &Path) -> Result<(), String> {
+    let left_out = |atom: &Path| bom::atom_gen::left_out_path(atom);
+    let files = [(left_out(copy), left_out(own)), (copy.to_path_buf(), own.to_path_buf())];
+    for (from, to) in files.into_iter().filter(|(from, _)| from.is_file()) {
+        std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+    }
+    Ok(())
 }
 
 /// Add what the rules find to the findings of the run. Returns whether all paths were read.
@@ -459,6 +470,7 @@ fn open_part(
         }
         let name = part.analyzer.map_or("atom", |a| a.name);
         eprintln!("[scan] Analyzing {} ({}) with {name}...", directory.display(), part.name);
+        crate::events::progress(|| format!("analyzing {} with {name}", part.name));
         match part.analyzer {
             Some(analyzer) => {
                 analyzer.run(&directory, reports_dir)?;
@@ -466,7 +478,10 @@ fn open_part(
                     crate::rusi::runner::forget_memory_safety(reports_dir);
                 }
             }
-            None => bom::generate_atom(source, &own, part.language).map(drop)?,
+            None => match crate::analysis::current::atom_copy().filter(|_| part.directory.is_empty()) {
+                Some(copy) => take_copy(copy, &own)?,
+                None => bom::generate_atom(source, &own, part.language).map(drop)?,
+            },
         }
         remember();
     }

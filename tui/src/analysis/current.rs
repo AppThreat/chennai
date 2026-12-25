@@ -310,6 +310,18 @@ impl Subject<'_> {
     }
 }
 
+static ATOM_COPY: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Use `atom`, a copy of an analysis of the code as it is, and analyze nothing that it holds. A run
+/// that an interface started gets one, since the interface has the atom itself open and locked.
+pub fn use_atom_copy(atom: PathBuf) {
+    let _ = ATOM_COPY.set(atom);
+}
+
+pub fn atom_copy() -> Option<&'static Path> {
+    ATOM_COPY.get().map(PathBuf::as_path)
+}
+
 /// A new analysis, open.
 pub enum Fresh {
     Report(BackendCtx),

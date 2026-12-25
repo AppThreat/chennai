@@ -352,6 +352,7 @@ pub fn run_audit_with(
 
         // On resume, skip stages that already completed.
         if resume && audit_progress.is_completed(role_name) {
+            crate::events::stage(role_name, crate::events::StageState::Skipped, None);
             eprintln!("\n[audit] ⏭ Stage '{role_name}' already completed, skipping (resume)");
             stages.push(StageResult {
                 role: role_name.clone(),
@@ -418,6 +419,7 @@ pub fn run_audit_with(
         let effective_turns =
             super::resolve_turn_budget(stage_turn_budget, role_name, role_def.max_turns);
         eprintln!("\n[audit] ▶ Stage '{role_name}' (max {effective_turns} turns)...");
+        crate::events::stage(role_name, crate::events::StageState::Started, None);
 
         let used = weighted_tokens(&ctx.token_ledger.lock().unwrap().snapshot());
         let limits = Limits {
@@ -461,6 +463,8 @@ pub fn run_audit_with(
             "[audit]   {role_name} — {findings_delta} findings, {tokens} tokens, {:.1}s — {status}",
             elapsed.as_secs_f64(),
         );
+        let done = (findings_delta, tokens, elapsed.as_secs_f64());
+        crate::events::stage(role_name, crate::events::StageState::Ended, Some(done));
         if let Some(error) = &result.error {
             eprintln!("[audit]   {role_name}: {error}");
         }
@@ -627,6 +631,7 @@ fn verification_stage(
     let before = ctx.token_ledger.lock().unwrap().snapshot();
     let start = Instant::now();
     eprintln!("\n[audit] ▶ Stage '{role}'...");
+    crate::events::stage(role, crate::events::StageState::Started, None);
     let outcome = run(budget.allowance(role, weighted_tokens(&before)));
     let delta = ctx.token_ledger.lock().unwrap().delta_since(&before);
     let elapsed = start.elapsed();
@@ -649,6 +654,8 @@ fn verification_stage(
         elapsed.as_secs_f64(),
         outcome.status.words()
     );
+    let done = (0, delta.total_tokens(), elapsed.as_secs_f64());
+    crate::events::stage(role, crate::events::StageState::Ended, Some(done));
     StageResult {
         role: role.to_string(),
         summary: outcome.summary,

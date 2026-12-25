@@ -15,10 +15,12 @@ use std::sync::{Arc, Mutex};
 
 /// Answer `question` about a project whose analysis is there, or can be made without asking.
 pub fn ask(project: Project, question: String, json: Option<SchemaVersion>) -> Result<(), Box<dyn std::error::Error>> {
-    project.bring_up_to_date();
+    if current::atom_copy().is_none() {
+        project.bring_up_to_date();
+    }
     match &project.language {
         Some(language) => ask_without_atom(&project, language, question, json),
-        None => match project.atom() {
+        None => match current::atom_copy().map(Path::to_path_buf).or_else(|| project.atom()) {
             Some(atom) => ask_atom(&project, &atom, question, json),
             None => Err(format!(
                 "no .atom file in {} — generate one first with: atom --with-data-deps <source_dir>",
