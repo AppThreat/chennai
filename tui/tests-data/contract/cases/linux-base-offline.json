@@ -1,0 +1,20 @@
+{
+  "name": "no name resolution files without a network",
+  "platform": "linux",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "disableNetwork": true
+  },
+  "effective": {
+    "readPaths": [
+      "/usr"
+    ]
+  },
+  "lacks": {
+    "readPaths": [
+      "/etc/hosts",
+      "/etc/resolv.conf"
+    ]
+  }
+}

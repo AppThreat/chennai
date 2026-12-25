@@ -1,0 +1,12 @@
+{
+  "description": "nothing after the exit record counts",
+  "level": "full",
+  "missing": [],
+  "dropped": [],
+  "exit": {
+    "by": "command",
+    "code": 1,
+    "signal": null,
+    "timedOut": false
+  }
+}

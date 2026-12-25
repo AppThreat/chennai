@@ -1,0 +1,12 @@
+{
+  "name": "a relative report file is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "reportFile": "report"
+  },
+  "error": {
+    "field": "reportFile"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "a report file below a write grant is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "reportFile": "${dir}/out/report",
+    "writePaths": [
+      "${dir}/out"
+    ]
+  },
+  "error": {
+    "field": "reportFile"
+  }
+}

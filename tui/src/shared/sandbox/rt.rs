@@ -455,10 +455,24 @@ pub struct Exit {
     pub timed_out: bool,
 }
 
+/// What the engine says that it applied.
+#[derive(Debug)]
+pub struct Isolation {
+    pub full: bool,
+    /// The protections that are missing, by their names in the contract.
+    pub missing: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+impl Isolation {
+    fn why(&self) -> String {
+        [&self.missing[..], &self.notes[..]].concat().join(", ")
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Report {
-    /// Whether the isolation that was applied is the full one, and what is missing.
-    pub isolation: Option<(bool, Vec<String>)>,
+    pub isolation: Option<Isolation>,
     /// Grants that were left out, each with its reason.
     pub dropped: Vec<(String, String)>,
     /// Messages of the engine, each with its level.
@@ -468,10 +482,13 @@ pub struct Report {
 }
 
 impl Report {
-    /// The records of a report, one object on each line. Anything that is not understood makes the
-    /// whole report unusable, since it can be what says that something is missing.
+    /// The records of a report, one object on each line, read as the contract asks: a line counts
+    /// when it was written to its end, a record that is not known is skipped, and nothing counts
+    /// after the exit record. A line that is no object, or a known record that is not as the contract
+    /// says, makes the whole report unusable, since it can be what says that something is missing.
     pub fn parse(text: &str) -> Result<Report, String> {
         let broken = |line: usize| format!("wrote a report that cannot be read (line {})", line + 1);
+        let text = &text[..text.rfind('\n').map_or(0, |end| end + 1)];
         let strings = |value: &Value| -> Vec<String> {
             value.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
         };
@@ -484,7 +501,7 @@ impl Report {
         for (number, line) in lines {
             let broken = || broken(number);
             if report.exit.is_some() {
-                return Err(broken());
+                break;
             }
             let record: Value = serde_json::from_str(line).map_err(|_| broken())?;
             let object = record.as_object().ok_or_else(broken)?;
@@ -494,9 +511,8 @@ impl Report {
                     Some("reduced") => false,
                     _ => return Err(broken()),
                 };
-                let mut why = strings(&isolation["missing"]);
-                why.extend(strings(&isolation["notes"]));
-                if report.isolation.replace((full, why)).is_some() {
+                let [missing, notes] = ["missing", "notes"].map(|key| strings(&isolation[key]));
+                if report.isolation.replace(Isolation { full, missing, notes }).is_some() {
                     return Err(broken());
                 }
             } else if let Some(dropped) = object.get("dropped") {
@@ -519,12 +535,8 @@ impl Report {
                     signalled: !exit["signal"].is_null(),
                     timed_out: exit["timedOut"].as_bool().ok_or_else(broken)?,
                 });
-            } else if let Some(result) = object.get("result") {
-                if result == "DENIALS" {
-                    report.denials = object.get("data").cloned();
-                }
-            } else if !object.contains_key("audit") {
-                return Err(broken());
+            } else if object.get("result").is_some_and(|result| result == "DENIALS") {
+                report.denials = object.get("data").cloned();
             }
         }
         Ok(report)
@@ -548,9 +560,11 @@ impl Report {
         if exit.by_engine {
             return Err(format!("did not run the program, or lost its result ({status}){}", because()));
         }
-        match self.isolation {
+        match &self.isolation {
             None => return Err("did not say how the program was isolated".into()),
-            Some((false, _)) if strict => return Err("ran the program with less than the full sandbox".into()),
+            Some(isolation) if strict && !isolation.full => {
+                return Err("ran the program with less than the full sandbox".into());
+            }
             _ => {}
         }
         let well = exit.code == 0 && !exit.signalled && !exit.timed_out;
@@ -567,7 +581,7 @@ impl Report {
 
 /// Run `program`, which does nothing, in a sandbox, and return what was applied or why it did not run.
 fn probe(engine: &Path, project: Option<&Path>, program: &Path, args: &[&str], reads: &[PathBuf], cwd: &Path, strict: bool)
--> Result<(bool, Vec<String>), String> {
+-> Result<Isolation, String> {
     let folder = Folder::new().map_err(|e| e.to_string())?;
     let mut config = Config::new(text(program)?, text(cwd)?, text(folder.report_path())?);
     config.args = args.iter().map(ToString::to_string).collect();
@@ -612,15 +626,15 @@ fn level(engine: &Path, project: Option<&Path>) -> Level {
     let nothing = if Path::new("/usr/bin/true").is_file() { "/usr/bin/true" } else { "/bin/true" };
     let run = |strict: bool| probe(engine, project, Path::new(nothing), &[], &[], cwd.path(), strict);
     let why = match run(true) {
-        Ok((true, _)) => return Level::Full,
-        Ok((false, missing)) => missing.join(", "),
+        Ok(applied) if applied.full => return Level::Full,
+        Ok(applied) => applied.why(),
         Err(why) => why,
     };
     match run(false) {
-        Ok((full, missing)) => {
-            let why = match full || missing.is_empty() {
+        Ok(applied) => {
+            let why = match applied.full || applied.missing.is_empty() {
                 true => why,
-                false => format!("missing: {}", missing.join(", ")),
+                false => format!("missing: {}", applied.why()),
             };
             Level::Reduced(format!("the sandbox is only partly there on this machine ({why})"))
         }
@@ -636,8 +650,8 @@ fn windows_level(engine: &Path, project: Option<&Path>) -> Level {
     let system = root.join("System32");
     let run = |program: &Path, args: &[&str], reads: &[PathBuf]| {
         match probe(engine, project, program, args, reads, &system, true) {
-            Ok((true, _)) => None,
-            Ok((false, missing)) => Some(format!("the sandbox is only partly there ({})", missing.join(", "))),
+            Ok(applied) if applied.full => None,
+            Ok(applied) => Some(format!("the sandbox is only partly there ({})", applied.why())),
             Err(why) if why.contains("STATUS_DLL_INIT_FAILED") => Some(
                 "this session has no desktop (SSH, or a service), and Windows cannot start Node.js, Java or git in \
                  a container there; run chennai in a terminal of a signed-in user"
@@ -673,7 +687,8 @@ mod tests {
     }
 
     fn checked(lines: &[&str], code: i32, strict: bool) -> Result<(), String> {
-        Report::parse(&lines.join("\n"))?.check(status(code), strict)
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        Report::parse(&text)?.check(status(code), strict)
     }
 
     #[test]
@@ -695,8 +710,6 @@ mod tests {
             (vec![OPENED, FULL], 0, "without saying how"),
             (vec![OPENED, FULL], 137, "without saying how"),
             (vec![OPENED, FULL, "garbage", &well], 0, "cannot be read"),
-            (vec![OPENED, FULL, r#"{"something":1}"#, &well], 0, "cannot be read"),
-            (vec![OPENED, FULL, &well, &well], 0, "cannot be read"),
             (vec![OPENED, FULL, FULL, &well], 0, "cannot be read"),
             (vec![OPENED, FULL, r#"{"exit":{"by":"command"}}"#], 0, "cannot be read"),
             (vec![OPENED, &well], 0, "how the program was isolated"),
@@ -707,8 +720,49 @@ mod tests {
             let why = checked(&lines, code, true).unwrap_err();
             assert!(why.contains(sign), "{lines:?}: {why}");
         }
-        let cut = format!("{OPENED}\n{FULL}\n{}", &well[..20]);
-        assert!(Report::parse(&cut).is_err());
+        // What the contract lets a later engine add, and what follows the end of the run.
+        assert_eq!(checked(&[OPENED, r#"{"later":1}"#, FULL, &well, "garbage"], 0, true), Ok(()));
+    }
+
+    /// The reports of the contract, as safer-exec has them, are read as it says.
+    #[test]
+    fn the_reports_of_the_contract_are_read_as_it_says() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests-data/contract/reports");
+        let mut read = 0;
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let file = entry.unwrap().path();
+            if file.extension() != Some(OsStr::new("jsonl")) {
+                continue;
+            }
+            let expected = std::fs::read(file.with_extension("json")).unwrap();
+            let expected: Value = serde_json::from_slice(&expected).unwrap();
+            let report = Report::parse(&std::fs::read_to_string(&file).unwrap());
+            read += 1;
+            if expected["error"] == true {
+                // A result without an isolation record is found when the run is judged.
+                let judged = report.and_then(|r| r.check(status(0), true));
+                assert!(judged.is_err(), "{}", file.display());
+                continue;
+            }
+            let report = report.unwrap_or_else(|why| panic!("{}: {why}", file.display()));
+            let isolation = report.isolation.as_ref();
+            let level = isolation.map(|i| if i.full { "full" } else { "reduced" });
+            let missing: Vec<&String> = isolation.into_iter().flat_map(|i| &i.missing).collect();
+            let dropped: Vec<Value> =
+                report.dropped.iter().map(|(path, reason)| serde_json::json!({"path": path, "reason": reason})).collect();
+            let exit = report.exit.as_ref();
+            let exit = exit.map(|e| (e.by_engine, e.code, e.signalled, e.timed_out));
+            let wanted = expected["exit"].as_object().map(|e| {
+                (e["by"] == "engine", e["code"].as_i64().unwrap(), !e["signal"].is_null(), e["timedOut"] == true)
+            });
+            assert_eq!(
+                (serde_json::json!(level), serde_json::json!(missing), Value::Array(dropped), exit),
+                (expected["level"].clone(), expected["missing"].clone(), expected["dropped"].clone(), wanted),
+                "{}",
+                file.display()
+            );
+        }
+        assert!(read > 10, "{read} reports");
     }
 
     #[test]
@@ -786,6 +840,33 @@ mod tests {
         ] {
             assert_eq!(json[name], value, "{name}");
         }
+    }
+
+    /// Every field that can be sent is one of the schema of the contract, with its type.
+    #[test]
+    fn the_configuration_is_one_of_the_schema_of_the_contract() {
+        let schema = include_str!("../../../tests-data/contract/config.schema.json");
+        let schema: Value = serde_json::from_str(schema).unwrap();
+        let mut config = Config::new("/bin/true".into(), "/".into(), "/r".into());
+        config.args = vec!["a".into()];
+        config.env = [("A".to_string(), "b".to_string())].into();
+        let sent = serde_json::to_value(&config).unwrap();
+        for (name, value) in sent.as_object().unwrap() {
+            let wanted = schema["properties"][name]["type"].as_str().unwrap_or_else(|| panic!("{name} is unknown"));
+            let is = match value {
+                Value::Bool(_) => "boolean",
+                Value::Number(_) => "integer",
+                Value::String(_) => "string",
+                Value::Array(_) => "array",
+                Value::Object(_) => "object",
+                Value::Null => "null",
+            };
+            assert_eq!(is, wanted, "{name}");
+        }
+        for name in schema["required"].as_array().unwrap() {
+            assert!(sent.get(name.as_str().unwrap()).is_some(), "{name}");
+        }
+        assert_eq!(schema["properties"]["stdin"]["enum"].as_array().map(|all| all.contains(&sent["stdin"])), Some(true));
     }
 
     #[cfg(unix)]

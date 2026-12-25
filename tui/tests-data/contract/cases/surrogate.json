@@ -1,0 +1,8 @@
+{
+  "name": "an escape that is not a character is refused",
+  "platform": "any",
+  "configText": "{\"contract\":2,\"cmd\":\"tool\",\"args\":[\"\\ud800\"]}",
+  "error": {
+    "field": ""
+  }
+}

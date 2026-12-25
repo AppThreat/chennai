@@ -1,0 +1,14 @@
+{
+  "name": "a protection that cannot be given up is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "acceptReduced": [
+      "landlock-filesystem"
+    ]
+  },
+  "error": {
+    "field": "acceptReduced[0]"
+  }
+}

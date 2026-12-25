@@ -1,0 +1,12 @@
+{
+  "name": "null for a list of grants is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "writePaths": null
+  },
+  "error": {
+    "field": "writePaths"
+  }
+}

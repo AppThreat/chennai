@@ -1,0 +1,12 @@
+{
+  "name": "an unknown protectSystem mode is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "protectSystem": "on"
+  },
+  "error": {
+    "field": "protectSystem"
+  }
+}

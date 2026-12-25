@@ -1,0 +1,17 @@
+{
+  "name": "an unknown field inside a list is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "lockFiles": [
+      {
+        "path": "${dir}/file",
+        "mode": 1
+      }
+    ]
+  },
+  "error": {
+    "field": "lockFiles[0].mode"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "a value of the wrong type is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "strict": "true"
+  },
+  "error": {
+    "field": "strict"
+  }
+}

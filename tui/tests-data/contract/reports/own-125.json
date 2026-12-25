@@ -1,0 +1,12 @@
+{
+  "description": "a command that itself exits 125",
+  "level": "full",
+  "missing": [],
+  "dropped": [],
+  "exit": {
+    "by": "command",
+    "code": 125,
+    "signal": null,
+    "timedOut": false
+  }
+}

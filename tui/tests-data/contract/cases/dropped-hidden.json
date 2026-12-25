@@ -1,0 +1,16 @@
+{
+  "name": "hidden grants are left out",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "readPaths": [
+      "${dir}/.hidden"
+    ]
+  },
+  "lacks": {
+    "readPaths": [
+      "${dir}/.hidden"
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "a relative command path is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "./tool"
+  },
+  "error": {
+    "field": "cmd"
+  }
+}

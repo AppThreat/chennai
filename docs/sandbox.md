@@ -157,6 +157,9 @@ Linux tests say that they are skipped. On Windows the command is that of macOS, 
 it leaves out atom, cdxgen and kosi. What a profile allows on purpose is in the table above. A script stands in
 for the engine in `cargo test --test sandbox_engine`, which needs no sandbox.
 
+The tests also read the schema and the example reports of the contract, of which `tui/tests-data/contract` is a
+copy. `python3 ci/check_contract.py <safer-exec checkout>` says whether the copy is still the same.
+
 ## Limits
 
 The sandbox narrows what a tool can do. It does not make a hostile project safe.

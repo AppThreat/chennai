@@ -1,0 +1,8 @@
+{
+  "name": "a field given twice is refused",
+  "platform": "any",
+  "configText": "{\"contract\":2,\"cmd\":\"tool\",\"strict\":true,\"strict\":false}",
+  "error": {
+    "field": "strict"
+  }
+}

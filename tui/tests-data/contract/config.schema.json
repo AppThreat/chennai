@@ -1,0 +1,468 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "safer-exec config, contract 2",
+  "description": "The config of contract 2. The engine also refuses a name in another case, a name given twice, data after the object and more than the rules that a schema can state; contract/README.md has them all.",
+  "type": "object",
+  "required": [
+    "contract",
+    "cmd"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "acceptReduced": {
+      "items": {
+        "type": "string",
+        "enum": [
+          "host-filtering",
+          "listen-address",
+          "url-rules"
+        ]
+      },
+      "type": "array"
+    },
+    "allowChrootFallback": {
+      "type": "boolean"
+    },
+    "allowCiphers": {
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\u0000]*$"
+      },
+      "type": "array"
+    },
+    "allowCrypto": {
+      "type": "boolean"
+    },
+    "allowEnvs": {
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\u0000]*$"
+      },
+      "type": "array"
+    },
+    "allowExec": {
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\u0000]*$"
+      },
+      "type": "array"
+    },
+    "allowGPU": {
+      "type": "boolean"
+    },
+    "allowHidden": {
+      "type": "boolean"
+    },
+    "allowHosts": {
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\u0000]*$"
+      },
+      "type": "array"
+    },
+    "allowIPs": {
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\u0000]*$"
+      },
+      "type": "array"
+    },
+    "allowListen": {
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\u0000]*$"
+      },
+      "type": "array"
+    },
+    "allowLoopback": {
+      "type": "boolean"
+    },
+    "allowPorts": {
+      "items": {
+        "minimum": 0,
+        "type": "integer",
+        "maximum": 65535
+      },
+      "type": "array"
+    },
+    "allowSecurityServices": {
+      "type": "boolean"
+    },
+    "allowURLRules": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$"
+          },
+          "methods": {
+            "items": {
+              "type": "string",
+              "pattern": "^[^\\u0000]*$"
+            },
+            "type": "array"
+          },
+          "pathPrefix": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$"
+          },
+          "port": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "protocol": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "allowUserns": {
+      "type": "boolean"
+    },
+    "allowWritableDylibLoad": {
+      "type": "boolean"
+    },
+    "args": {
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\u0000]*$"
+      },
+      "type": "array"
+    },
+    "bindFds": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "fd": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "readOnly": {
+            "type": "boolean"
+          },
+          "target": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "bindUseFd": {
+      "type": "boolean"
+    },
+    "blockCrypto": {
+      "type": "boolean"
+    },
+    "blockCryptoEntropy": {
+      "type": "boolean"
+    },
+    "blockExec": {
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\u0000]*$"
+      },
+      "type": "array"
+    },
+    "blockFork": {
+      "type": "boolean"
+    },
+    "blockInterpreters": {
+      "type": "boolean"
+    },
+    "blockJIT": {
+      "type": "boolean"
+    },
+    "blockTPM": {
+      "type": "boolean"
+    },
+    "cbomOutputPath": {
+      "type": "string",
+      "pattern": "^($|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+    },
+    "cmd": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^\\u0000]*$"
+    },
+    "contract": {
+      "const": 2,
+      "type": "integer"
+    },
+    "cryptoProbeMode": {
+      "type": "string",
+      "enum": [
+        "",
+        "tls-only",
+        "operations"
+      ]
+    },
+    "denyPersistenceWrites": {
+      "type": "boolean"
+    },
+    "detectFIPS": {
+      "type": "boolean"
+    },
+    "dieWithParent": {
+      "type": "boolean"
+    },
+    "disableNetwork": {
+      "type": "boolean"
+    },
+    "dumpProfile": {
+      "type": "boolean"
+    },
+    "enableAudit": {
+      "type": "boolean"
+    },
+    "enableDiff": {
+      "type": "boolean"
+    },
+    "enableDryRun": {
+      "type": "boolean"
+    },
+    "enableLearn": {
+      "type": "boolean"
+    },
+    "env": {
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[^\\u0000]*$"
+      },
+      "type": "object"
+    },
+    "fetchTLS13Chains": {
+      "type": "boolean"
+    },
+    "hiddenReadPaths": {
+      "items": {
+        "type": "string",
+        "pattern": "^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+      },
+      "type": "array"
+    },
+    "jsonStatusFd": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "lockFiles": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "exclusive": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "mapToTargetUid": {
+      "type": "boolean"
+    },
+    "maxCPUCores": {
+      "minimum": 0,
+      "type": "number"
+    },
+    "maxMemoryMB": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "maxProcesses": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "maxReadBps": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "maxReadIOPS": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "maxWriteBps": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "maxWriteIOPS": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "newSession": {
+      "type": "boolean"
+    },
+    "noDefaultTmp": {
+      "type": "boolean"
+    },
+    "policyFilePath": {
+      "type": "string",
+      "pattern": "^($|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+    },
+    "privateTmp": {
+      "type": "boolean"
+    },
+    "procHardening": {
+      "type": "boolean"
+    },
+    "protectHome": {
+      "type": "string",
+      "enum": [
+        "",
+        "off",
+        "read-only",
+        "tmpfs"
+      ]
+    },
+    "protectSystem": {
+      "type": "string",
+      "enum": [
+        "",
+        "off",
+        "strict",
+        "full"
+      ]
+    },
+    "proxyEgress": {
+      "type": "boolean"
+    },
+    "readPaths": {
+      "items": {
+        "type": "string",
+        "pattern": "^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+      },
+      "type": "array"
+    },
+    "reportDenials": {
+      "type": "boolean"
+    },
+    "reportFd": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "reportFile": {
+      "type": "string",
+      "pattern": "^($|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+    },
+    "seccompFilters": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$"
+          },
+          "policy": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$"
+          },
+          "program": {
+            "type": "string",
+            "pattern": "^[^\\u0000]*$"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "setUpDev": {
+      "type": "boolean"
+    },
+    "settingsEnvs": {
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\u0000]*$"
+      },
+      "type": "array"
+    },
+    "settingsPaths": {
+      "items": {
+        "type": "string",
+        "pattern": "^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+      },
+      "type": "array"
+    },
+    "spoofAntiVM": {
+      "type": "boolean"
+    },
+    "stdin": {
+      "type": "string",
+      "enum": [
+        "",
+        "null",
+        "inherit"
+      ]
+    },
+    "strict": {
+      "type": "boolean"
+    },
+    "strictFIPS": {
+      "type": "boolean"
+    },
+    "structuredOutputPath": {
+      "type": "string",
+      "pattern": "^($|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+    },
+    "submountEnforce": {
+      "type": "boolean"
+    },
+    "timeoutMs": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "tmpOverlayPaths": {
+      "items": {
+        "type": "string",
+        "pattern": "^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+      },
+      "type": "array"
+    },
+    "traceCrypto": {
+      "type": "boolean"
+    },
+    "traceExec": {
+      "type": "boolean"
+    },
+    "traceHTTPURLs": {
+      "type": "boolean"
+    },
+    "traceLibraries": {
+      "type": "boolean"
+    },
+    "traceTempDir": {
+      "type": "string",
+      "pattern": "^($|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+    },
+    "useReaper": {
+      "type": "boolean"
+    },
+    "validateProfile": {
+      "type": "boolean"
+    },
+    "windowsAllowDaclMutation": {
+      "type": "boolean"
+    },
+    "windowsBlockWin32k": {
+      "type": "boolean"
+    },
+    "workingDir": {
+      "type": "string",
+      "pattern": "^($|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+    },
+    "writePaths": {
+      "items": {
+        "type": "string",
+        "pattern": "^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+      },
+      "type": "array"
+    }
+  }
+}

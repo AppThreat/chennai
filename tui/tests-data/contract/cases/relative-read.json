@@ -1,0 +1,14 @@
+{
+  "name": "a relative read path is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "readPaths": [
+      "file"
+    ]
+  },
+  "error": {
+    "field": "readPaths[0]"
+  }
+}

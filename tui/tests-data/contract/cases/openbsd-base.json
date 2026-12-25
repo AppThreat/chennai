@@ -1,0 +1,14 @@
+{
+  "name": "OpenBSD base paths",
+  "platform": "openbsd",
+  "config": {
+    "contract": 2,
+    "cmd": "tool"
+  },
+  "effective": {
+    "readPaths": [
+      "/usr/bin",
+      "/dev/null"
+    ]
+  }
+}

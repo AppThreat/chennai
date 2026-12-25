@@ -1,0 +1,14 @@
+{
+  "name": "null in a list is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "allowHosts": [
+      null
+    ]
+  },
+  "error": {
+    "field": "allowHosts[0]"
+  }
+}

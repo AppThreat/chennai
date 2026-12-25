@@ -1,0 +1,12 @@
+{
+  "name": "an unknown field is refused",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "readPath": []
+  },
+  "error": {
+    "field": "readPath"
+  }
+}

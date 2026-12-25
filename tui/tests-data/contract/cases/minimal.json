@@ -1,0 +1,20 @@
+{
+  "name": "the working directory, the marker variable and no write grants",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool"
+  },
+  "effective": {
+    "cmd": "tool",
+    "contract": 2,
+    "workingDir": "${work}",
+    "readPaths": [
+      "${work}"
+    ],
+    "env": {
+      "RUNNING_IN_SAFER_EXEC_SANDBOX": "true"
+    },
+    "writePaths": []
+  }
+}

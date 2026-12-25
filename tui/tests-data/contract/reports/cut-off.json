@@ -1,0 +1,7 @@
+{
+  "description": "a record that was not written to its end does not count",
+  "level": "full",
+  "missing": [],
+  "dropped": [],
+  "exit": null
+}

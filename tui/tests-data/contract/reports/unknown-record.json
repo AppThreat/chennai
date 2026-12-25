@@ -1,0 +1,12 @@
+{
+  "description": "records that are not known are skipped",
+  "level": "full",
+  "missing": [],
+  "dropped": [],
+  "exit": {
+    "by": "command",
+    "code": 0,
+    "signal": null,
+    "timedOut": false
+  }
+}

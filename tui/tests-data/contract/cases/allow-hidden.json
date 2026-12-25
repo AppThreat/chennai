@@ -1,0 +1,17 @@
+{
+  "name": "allowHidden keeps hidden grants",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "readPaths": [
+      "${dir}/.hidden"
+    ],
+    "allowHidden": true
+  },
+  "effective": {
+    "readPaths": [
+      "${dir}/.hidden"
+    ]
+  }
+}

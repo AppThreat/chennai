@@ -1,0 +1,24 @@
+{
+  "name": "loader variables are removed unless allowed",
+  "platform": "any",
+  "config": {
+    "contract": 2,
+    "cmd": "tool",
+    "env": {
+      "LD_PRELOAD": "x",
+      "DYLD_INSERT_LIBRARIES": "x",
+      "KEPT": "1"
+    }
+  },
+  "effective": {
+    "env": {
+      "KEPT": "1"
+    }
+  },
+  "lacks": {
+    "env": [
+      "LD_PRELOAD",
+      "DYLD_INSERT_LIBRARIES"
+    ]
+  }
+}
