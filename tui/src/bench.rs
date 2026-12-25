@@ -387,3 +387,27 @@ fn a_source_file_of_two_mebibytes_with_long_lines() {
     frames("a frame with those details", &mut app, &mut screen, 50, |_, _| {});
     println!("  memory {} MB", resident());
 }
+
+/// The flows that the agent asked for stay in its transcript, and it goes on to call other tools.
+#[test]
+#[ignore = "a measurement, not a test"]
+fn an_agent_that_goes_on_after_a_large_flow_result() {
+    let step = r#"{"kind":"propagation","code":"value := transform(request.Parameter(name))","file":"f.go","line":1}"#;
+    let flow = format!(r#"{{"source":"a","sink":"b","steps":[{}]}}"#, [step; 8].join(","));
+    let result = format!(r#"{{"title":"Flows","total":3000,"flows":[{}]}}"#, vec![flow; 3000].join(","));
+    println!("a flow result of {} KB, then 50 other tool calls", result.len() / 1024);
+    let mut app = empty_app();
+    app.agent_active = true;
+    let call = |app: &mut App, id: String, name: &str, content: String| {
+        let (input, is_error) = (serde_json::json!({}), false);
+        app.apply_agent_event(AgentEvent::ToolCall { id: id.clone(), name: name.into(), input });
+        app.apply_agent_event(AgentEvent::ToolResult { id, content, is_error });
+    };
+    once("the flow result arrives", || call(&mut app, "flows".into(), "atom_flows", result));
+    once("50 other results arrive and the run ends", || {
+        for i in 0..50 {
+            call(&mut app, format!("call{i}"), "read_file", "text".into());
+        }
+        app.apply_agent_event(AgentEvent::Done);
+    });
+}

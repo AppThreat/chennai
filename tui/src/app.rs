@@ -360,6 +360,8 @@ pub struct App {
     pub agent_report_saved: bool,
     /// Where the last report was written.
     pub report_path: Option<std::path::PathBuf>,
+    /// The call of the agent whose flows are in the flow view.
+    agent_flows: Option<String>,
     /// How often the transcript was begun anew, which tells one question of the agent from the next.
     pub(crate) agent_turn: u64,
     /// Conversation history (LLM messages) carried across prompts so follow-up
@@ -528,6 +530,7 @@ impl App {
             agent_slash_effort: None,
             agent_report_saved: false,
             report_path: None,
+            agent_flows: None,
             agent_turn: 0,
             agent_history: Vec::new(),
             agent_thinking_expanded: false,
