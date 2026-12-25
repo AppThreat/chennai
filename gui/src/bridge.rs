@@ -77,6 +77,7 @@ fn start(options: Options, window: &Window) -> Result<chennai::driver::Driver, S
 /// Open `path` on a worker.
 pub fn open(s: &mut State, path: PathBuf) {
     let Some(handle) = s.jobs.handle() else { return };
+    let path = crate::args::absolute(&path);
     // The driver of the project that was open goes with it.
     s.close();
     let generation = s.start.begin(path.clone());

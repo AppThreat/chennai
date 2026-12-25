@@ -218,3 +218,12 @@ fn what_a_job_answers_after_another_project_was_opened_is_dropped() {
     assert_eq!(*rt.state.palette.files, ["only_in_b.go"]);
     assert!(rt.state.toasts.iter().all(|t| t.text != "late"));
 }
+
+#[test]
+fn a_project_that_is_named_from_the_current_folder_is_opened_by_its_full_path() {
+    let mut rt = start(State::default());
+    rt.state.jobs.handle().unwrap().update(|s, _| chennai_gui::bridge::open(s, "no-such-project".into()));
+    settle(&mut rt);
+    let wanted = std::env::current_dir().unwrap().join("no-such-project");
+    assert_eq!(rt.state.start.path.as_deref(), Some(wanted.as_path()));
+}
