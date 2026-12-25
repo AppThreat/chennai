@@ -3,7 +3,7 @@
 
 use crate::app::{App, Panel};
 use crate::commands::COMMANDS;
-use crate::findings::severity_name;
+use crate::findings::{severity_name, short_title};
 use crate::keys::{self, Action, BINDINGS, Context};
 use crate::shared::backend::backend_command;
 use crate::views::{View, one_line};
@@ -211,7 +211,7 @@ fn entries(app: &App) -> Vec<Entry> {
         let what = format!(
             "{} \u{b7} {} \u{b7} {}",
             severity_name(&finding.severity),
-            finding.title,
+            short_title(&finding.title),
             finding.sink.file
         );
         entries.push(Entry::new(one_line(&format!("{file}{line}")), what, Does::Finding(finding.id.clone())));
