@@ -6,6 +6,7 @@ use super::common;
 use super::findings::severity_badge;
 use crate::state::State;
 use crate::state::findings::Tab;
+use chennai::agent::explain::Kind;
 use chennai::agent::finding::Finding;
 use chennai::agent::markdown::{review_words, visible};
 use chennai::findings::{Choice, Place};
@@ -231,15 +232,19 @@ fn explanation(s: &State, k: &Kit, finding: &Finding) -> El {
     let Some((_, words)) = s.findings.explanation.as_ref().filter(|(id, _)| *id == finding.id) else {
         return common::empty(k, "explanation", "Reading the code...", "The finding is being put into words.");
     };
-    let lines = words.lines().enumerate().map(|(i, line)| {
-        let line = visible(line);
-        let indent = line.len() - line.trim_start().len();
-        let heading = indent == 0 && !line.is_empty() && i > 0;
-        let shown = if line.trim().is_empty() { " ".to_string() } else { line.trim_start().to_string() };
-        text(shown)
-            .font(if heading { k.ty.ui_medium } else { k.ty.ui })
-            .color(if heading { k.c.text_base } else { k.c.text_muted.mix(k.c.text_base, 0.5) })
-            .pl(indent as f32 * 7.0)
+    // The title and the severity are above the tabs.
+    let below = words.iter().skip_while(|l| matches!(l.kind, Kind::Title | Kind::Summary | Kind::Blank));
+    let lines = below.map(|line| {
+        let (font, color) = match line.kind {
+            Kind::Heading => (k.ty.ui_medium, k.c.text_base),
+            Kind::Code => (k.ty.mono, k.c.text_base),
+            _ => (k.ty.ui, k.c.text_muted.mix(k.c.text_base, 0.5)),
+        };
+        let shown = if line.kind == Kind::Blank { " " } else { line.text.as_str() };
+        text(shown.to_string())
+            .font(font)
+            .color(color)
+            .pl(line.indent as f32 * 7.0)
             .w_full()
             .max_w(760.0)
             .wrap()

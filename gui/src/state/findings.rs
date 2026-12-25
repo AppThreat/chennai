@@ -4,7 +4,7 @@
 use super::source::{self, Doc};
 use crate::views::code;
 use super::{Jobs, Project, SectionState, State};
-use chennai::agent::explain::explain_with;
+use chennai::agent::explain::{self, explanation};
 use chennai::agent::finding::{Finding, Severity};
 use chennai::app::App;
 use chennai::findings::{Choice, Grouping, markdown_of, set_aside, short_title};
@@ -51,7 +51,7 @@ pub struct FindingsState {
     /// When to scroll to the chosen step.
     recenter: Option<f64>,
     /// The finding in words, with the id it is about.
-    pub explanation: Option<(String, Arc<String>)>,
+    pub explanation: Option<(String, Arc<Vec<explain::Line>>)>,
     explaining: Option<String>,
     /// The reason for dismissing, while it is typed.
     pub reason: Option<TextEdit>,
@@ -189,7 +189,7 @@ impl FindingsState {
         jobs.run(
             move || {
                 let how = "Accept, Dismiss and Postpone above record your decision.";
-                (finding.id.clone(), explain_with(&finding, root.as_deref(), how))
+                (finding.id.clone(), explanation(&finding, root.as_deref(), how))
             },
             |s, (id, words), _| {
                 if s.findings.explaining.as_deref() == Some(&id) {
