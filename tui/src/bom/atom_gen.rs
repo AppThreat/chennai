@@ -170,7 +170,7 @@ pub fn find_npm() -> Option<PathBuf> {
 /// Automatically install the required npm packages globally.
 ///
 /// Runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.13
-/// @appthreat/atom-parsetools`.
+/// @appthreat/atom-parsetools`, and the package of the sandbox engine for this machine.
 pub fn auto_install_npm() -> Result<(), String> {
     let npm = find_npm().ok_or_else(|| "npm not found on PATH".to_string())?;
     let status = Launch::new(Tool::Npm, &npm)
@@ -182,11 +182,13 @@ pub fn auto_install_npm() -> Result<(), String> {
             "@appthreat/atom@^4.0.13",
             "@appthreat/atom-parsetools",
         ])
+        .args(crate::shared::sandbox::package_to_install())
         .stdout(std::process::Stdio::inherit())
         .stderr(Errors::Inherit)
         .status()
         .map_err(|e| format!("failed to run npm: {e}"))?;
     if status.success() {
+        crate::shared::sandbox::make_startable();
         Ok(())
     } else {
         Err(format!("npm install exited with {status}"))
@@ -265,7 +267,7 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
         .then(|| php_parser(&crate::shared::environment::var_os("PATH").unwrap_or_default(), source_dir))
         .flatten();
     let cache = cache_dir(source_dir, language);
-    // safer-exec can only grant what is there.
+    // The sandbox can only grant what is there.
     let _ = std::fs::create_dir(source_dir.join(".chen"));
     // The number of files that atom dropped, and of all that it left out.
     let run = |mut command: Launch, output: &Path| -> Result<(usize, usize), String> {
