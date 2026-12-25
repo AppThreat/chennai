@@ -98,7 +98,7 @@ fn tile(k: &Kit, severity: Severity, n: usize) -> El {
 fn state_of_scan(s: &State) -> Option<(&'static str, String)> {
     let facts = &s.overview.facts;
     if let Some(said) = super::findings::unfinished(s)
-        && s.app().is_some_and(|a| a.is_looking_at_more() || a.findings.looking.is_some())
+        && s.app().is_some_and(|a| a.findings.looking.is_some())
     {
         return Some(("Not all of the project was looked at yet", said));
     }

@@ -246,7 +246,8 @@ fn none_is_not_reported_while_parts_are_still_looked_at() {
         s.go(Section::Findings);
         let findings = &mut s.app_mut().unwrap().findings;
         (findings.all, findings.visible) = Default::default();
-        findings.looking = Some("python".into());
+        // As from when the scan of the whole project is due.
+        (findings.looking, findings.complete) = (Some("the rest of the project".into()), false);
         s.refresh();
     });
     let said = tree(&rt);

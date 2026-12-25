@@ -13,7 +13,7 @@ fn count(s: &State, section: Section) -> Option<String> {
     match section {
         // Without a result a count of none would say that nothing was found.
         Section::Findings => {
-            let more = app.is_looking_at_more() || app.findings.looking.is_some();
+            let more = app.findings.looking.is_some();
             let done = matches!(app.findings.progress, Progress::Done) && !(more && app.findings.open_count() == 0);
             done.then(|| app.findings.open_count().to_string())
         }

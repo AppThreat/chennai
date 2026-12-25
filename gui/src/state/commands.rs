@@ -9,23 +9,25 @@ impl State {
     /// Do what a command asked that is not a matter of the core alone.
     fn requested(&mut self, request: Request, tx: &mut Tx) {
         match request {
-            Request::Workflows => self.go(Section::Workflows),
             Request::Start(what) => {
                 if self.start_workflow(what, tx) {
                     self.go(Section::Workflows);
                 }
             }
-            Request::Open => crate::views::start::choose_folder(tx),
-            Request::Close => self.shut(tx),
-            Request::List => self.toast("The projects are listed at the top of the sidebar", tx),
-            Request::Switch(id) | Request::Finding(id, _) => {
+            // The window goes to the finding itself, which also changes the section.
+            Request::Finding(id, finding) => {
                 if let Some(at) = self.hub.index_of(id) {
                     self.switch_project(at, tx);
-                }
-                if let Request::Finding(_, finding) = request {
                     self.command(tx, |app| app.jump_to_finding(&finding));
                 }
             }
+            other => match self.hub.act(other) {
+                Some(Request::Workflows) => self.go(Section::Workflows),
+                Some(Request::Open) => crate::views::start::choose_folder(tx),
+                Some(Request::Close) => self.shut(tx),
+                Some(Request::List) => self.toast("The projects are listed at the top of the sidebar", tx),
+                _ => self.show_current(tx),
+            },
         }
     }
 

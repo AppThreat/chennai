@@ -70,10 +70,7 @@ fn entry(s: &State, k: &Kit, row_: &Row) -> El {
 /// analyzed.
 pub fn unfinished(s: &State) -> Option<String> {
     let findings = &s.app()?.findings;
-    let looking = match &findings.looking {
-        Some(part) => Some(format!("Still looking at {part}.")),
-        None => s.app()?.is_looking_at_more().then(|| "Other parts of the project are still to be looked at.".to_string()),
-    };
+    let looking = findings.looking.as_ref().map(|part| format!("Still looking at {part}."));
     let missed = (!findings.missed.is_empty()).then(|| format!("Not analyzed: {}.", findings.missed.join(", ")));
     let said: Vec<String> = looking.into_iter().chain(missed).collect();
     (!said.is_empty()).then(|| visible(&said.join(" ")))
