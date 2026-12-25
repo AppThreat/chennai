@@ -5,6 +5,11 @@
 //!
 //! A session that is not looked at keeps working, and is looked after only when one of its own
 //! threads has something for it.
+//!
+//! A [`Workflow`] is a command of chennai that runs beside the sessions, as a process of its own.
+
+mod jobs;
+pub mod workflow;
 
 use crate::app::{App, InitPhase};
 use crate::config::{Config, Limits};
@@ -13,6 +18,8 @@ use crate::engine::Engine;
 use crate::shared::run::Scope;
 use crate::startup::{Host, Notice, Options, Project};
 use crate::wake::Waker;
+pub use jobs::{Past, Start, parse_command};
+pub use workflow::{Kind, Status, Workflow};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -61,6 +68,10 @@ pub enum Request {
     List,
     /// Close the current session.
     Close,
+    /// Start a workflow for the current session.
+    Start(Start),
+    /// Show the workflows.
+    Workflows,
 }
 
 enum FromOpening {
@@ -138,8 +149,10 @@ impl Session {
 
     /// Bring [`Session::row`] up to date, and say whether it changed. `seen` is whether the
     /// session is the one that is looked at.
-    fn look(&mut self, seen: bool) -> bool {
+    fn look(&mut self, seen: bool, workflows: &[Workflow]) -> bool {
         let working = self.working();
+        let mine = || workflows.iter().filter(|w| w.session == self.id);
+        let running = mine().find(|w| matches!(w.status, Status::Running | Status::Stopping));
         let state = match &self.state {
             State::Opening => "opening".into(),
             State::Asking(..) => "asks a question".into(),
@@ -149,6 +162,7 @@ impl Session {
                     format!("agent: {}", driver.app.agent_last_tool.as_deref().unwrap_or("thinking"))
                 }
                 Some(what) => what.into(),
+                None if running.is_some() => running.map(Workflow::words).unwrap_or_default(),
                 None if self.asleep => "asleep".into(),
                 None => match driver.app.findings.all.len() {
                     0 => "ready".into(),
@@ -162,7 +176,7 @@ impl Session {
             id: self.id,
             name: self.row.name.clone(),
             state: crate::views::one_line(&state),
-            working,
+            working: working.or(running.map(|w| w.kind.name())),
             asks: matches!(self.state, State::Asking(..)),
             unread: !seen && (self.row.unread || ended),
         };
@@ -244,13 +258,29 @@ pub struct Hub {
     pub limits: Limits,
     waker: Waker,
     next: SessionId,
+    /// In the order in which they were asked for, which is the order in which queued ones start.
+    workflows: Vec<Workflow>,
+    next_workflow: u32,
+    /// The chennai that runs the workflows.
+    program: Option<PathBuf>,
 }
 
 impl Hub {
     /// A hub with no session. `waker` is called when any session has something to show.
     pub fn new(template: Template, limits: Limits, waker: Waker) -> Hub {
         crate::shared::slots::share(limits.analyzers, limits.model_calls);
-        Hub { sessions: Vec::new(), current: 0, before: None, template, limits, waker, next: 0 }
+        Hub {
+            sessions: Vec::new(),
+            current: 0,
+            before: None,
+            template,
+            limits,
+            waker,
+            next: 0,
+            workflows: Vec::new(),
+            next_workflow: 0,
+            program: None,
+        }
     }
 
     pub fn template(&self) -> &Template {
@@ -311,7 +341,7 @@ impl Hub {
             opening: None,
             used: Instant::now(),
         };
-        session.look(true);
+        session.look(true, &self.workflows);
         self.sessions.push(session);
         self.next
     }
@@ -361,7 +391,7 @@ impl Hub {
         if let State::Asking(_, reply) = std::mem::replace(&mut session.state, State::Opening) {
             let _ = reply.send(yes);
         }
-        session.look(true);
+        session.look(true, &self.workflows);
     }
 
     /// Do `work` with the driver of the current session, in its scope.
@@ -420,11 +450,14 @@ impl Hub {
         }
         let looked_at = self.current().map(|s| s.id);
         let mut session = self.sessions.remove(at);
+        let mut workflows = self.take_workflows(session.id);
         if let State::Open(driver) = &mut session.state {
             driver.app.cancel_agent();
             driver.app.cancel_flow();
         }
         std::thread::spawn(move || {
+            workflows.iter_mut().for_each(Workflow::end_now);
+            workflows.iter_mut().for_each(Workflow::wait);
             session.scope.end();
             drop(session);
         });
@@ -452,7 +485,7 @@ impl Hub {
             if let State::Open(driver) = &mut session.state {
                 driver.app.engine = None;
                 session.asleep = true;
-                session.look(false);
+                session.look(false, &self.workflows);
             }
         }
         // The engine takes a moment to end.
@@ -480,7 +513,7 @@ impl Hub {
         app.deferred_engine_cmd =
             app.deferred_engine_cmd.take().or_else(|| command.map(|c| c.to_string_lossy().into_owned()));
         app.deferred_reports_dir = Some(reports_dir);
-        session.look(true);
+        session.look(true, &self.workflows);
     }
 
     /// Put the sessions that were not used longest to sleep while there are too many engines or
@@ -559,9 +592,10 @@ impl Hub {
                 opened |= was_starting && driver.app.init_phase != InitPhase::Starting;
             }
             if news {
-                changed |= session.look(seen);
+                changed |= session.look(seen, &self.workflows);
             }
         }
+        changed |= self.tick_workflows();
         if opened {
             self.keep_within_limits();
         }
@@ -577,7 +611,10 @@ impl Hub {
     pub fn at_work(&self) -> Vec<(String, &'static str)> {
         let working = self.sessions.iter().filter_map(|s| Some((s.name().to_string(), s.working()?)));
         // Looking at an analysis again loses nothing.
-        working.filter(|(_, what)| *what != CHECKING).collect()
+        let mut all: Vec<_> = working.filter(|(_, what)| *what != CHECKING).collect();
+        let going = self.workflows.iter().filter(|w| !w.status.is_over());
+        all.extend(going.map(|w| (w.project.clone(), w.kind.name())));
+        all
     }
 
     /// What the palette of the current session finds beyond that session: the other sessions and
@@ -594,6 +631,7 @@ impl Hub {
             entries.push(("sessions".into(), "The list of open sessions (Ctrl+T t)".into(), Request::List));
             entries.push(("close this session".into(), "Ctrl+T w".into(), Request::Close));
         }
+        entries.extend(self.workflow_entries());
         for (at, session) in self.sessions.iter().enumerate() {
             if at == self.current {
                 continue;
@@ -629,6 +667,13 @@ impl Hub {
                     self.switch_to(at);
                     self.with(at, |driver| driver.app.jump_to_finding(&finding));
                 }
+            }
+            Request::Start(what) => {
+                let said = match self.start(self.current, what) {
+                    Ok(said) => said,
+                    Err(why) => why,
+                };
+                self.with_current(|driver| driver.app.status = said);
             }
             other => return Some(other),
         }

@@ -200,7 +200,7 @@ impl Findings {
 
     /// [`Findings::accept`] for the findings of the same code analyzed again: what the person has
     /// chosen and typed stays.
-    fn renew(&mut self, outcome: Outcome) {
+    pub(crate) fn renew(&mut self, outcome: Outcome) {
         let chosen = self.selected().map(|f| f.id.clone());
         let filter = std::mem::take(&mut self.filter);
         let severities = std::mem::take(&mut self.severities);
@@ -241,6 +241,29 @@ impl Findings {
         self.arrange();
         self.sync();
     }
+}
+
+/// Put `found` into `all`, by fingerprint: one that is there is replaced unless it was reviewed
+/// and the new one was not, and keeps what was decided about it. Returns how many were added and
+/// how many replaced.
+pub fn merge_into(all: &mut Vec<Finding>, found: &[Finding]) -> (usize, usize) {
+    let (mut added, mut replaced) = (0, 0);
+    for new in found {
+        match all.iter_mut().find(|old| old.fingerprint == new.fingerprint) {
+            Some(old) if old.review.is_some() && new.review.is_none() => {}
+            Some(old) => {
+                let mut new = new.clone();
+                new.triage = old.triage.take().or(new.triage);
+                *old = new;
+                replaced += 1;
+            }
+            None => {
+                all.push(new.clone());
+                added += 1;
+            }
+        }
+    }
+    (added, replaced)
 }
 
 /// Whether two findings are about the same call.

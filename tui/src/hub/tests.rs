@@ -119,7 +119,7 @@ fn a_question_of_a_hidden_session_waits_for_its_session() {
     add(&mut hub, &paths[1]);
     let (reply, answer) = mpsc::channel();
     hub.sessions[1].state = State::Asking("Make it?".into(), reply);
-    hub.sessions[1].look(false);
+    hub.sessions[1].look(false, &[]);
     assert!(hub.sessions()[1].row().asks);
     // The keys of the current session answer nothing here.
     hub.answer(true);
@@ -142,6 +142,117 @@ fn the_palette_finds_other_sessions() {
     assert_eq!(hub.act(Request::Switch(id)), None);
     assert_eq!(hub.current_index(), 1);
     assert_eq!(hub.act(Request::List), Some(Request::List));
+}
+
+#[test]
+fn a_line_of_the_repl_asks_for_a_workflow() {
+    let start = |line| parse_command(line).map(|r| r.map(|r| match r {
+        Request::Start(start) => format!("{start:?}"),
+        other => format!("{other:?}"),
+    }));
+    assert_eq!(start(":run scan"), Some(Ok("Scan".into())));
+    assert_eq!(start(":run ask where is it"), Some(Ok("Question(\"where is it\")".into())));
+    assert_eq!(
+        start(":run audit --budget 500 the login"),
+        Some(Ok("Audit { objective: Some(\"the login\"), token_budget: Some(500) }".into()))
+    );
+    assert_eq!(start(":workflows"), Some(Ok("Workflows".into())));
+    assert!(matches!(start(":run"), Some(Err(_))));
+    assert!(matches!(start(":run audit --budget many"), Some(Err(_))));
+    assert_eq!(start(":running"), None);
+    assert_eq!(start("run the scan for me"), None);
+}
+
+/// Workflows run a script here in place of chennai.
+#[cfg(unix)]
+mod workflows {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A hub of one session whose scans do what `script` says, with `$events` at hand.
+    fn scripted(script: &str, at_once: usize) -> (tempfile::TempDir, Hub, mpsc::Receiver<()>) {
+        let (dir, paths) = projects(&["a"]);
+        let (mut hub, woken) = hub(4);
+        add(&mut hub, &paths[0]);
+        let program = dir.path().join("run.sh");
+        let find = "while [ $# -gt 0 ]; do [ \"$1\" = --events ] && events=$2; shift; done\n\
+                    say() { echo \"$1\" >> \"$events\"; }";
+        std::fs::write(&program, format!("#!/bin/sh\n{find}\n{script}\n")).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        hub.set_program(program);
+        hub.limits.workflows = at_once;
+        (dir, hub, woken)
+    }
+
+    const STARTED: &str = r#"say '{"v":1,"event":"started","workflow":"scan","pid":1}'"#;
+    const DONE: &str = r#"say '{"v":1,"event":"result","status":"done","summary":""}'"#;
+
+    fn until(hub: &mut Hub, woken: &mpsc::Receiver<()>, done: impl Fn(&Hub) -> bool) {
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        while !done(hub) {
+            assert!(std::time::Instant::now() < end, "{:?}", statuses(hub));
+            let _ = woken.recv_timeout(Duration::from_millis(100));
+            hub.tick();
+        }
+    }
+
+    fn statuses(hub: &Hub) -> Vec<Status> {
+        hub.workflows().iter().map(|w| w.status).collect()
+    }
+
+    fn over(hub: &Hub) -> bool {
+        hub.workflows().iter().all(|w| w.status.is_over())
+    }
+
+    #[test]
+    fn workflows_wait_for_their_turn_and_keep_what_they_said() {
+        let stage = r#"say '{"v":1,"event":"stage","name":"rules","state":"started"}'"#;
+        let (_dir, mut hub, woken) = scripted(&format!("{STARTED}\n{stage}\nread line\n{DONE}"), 1);
+        hub.start(0, Start::Scan).unwrap();
+        assert!(hub.start(0, Start::Scan).unwrap().contains("queued"));
+        assert_eq!(statuses(&hub), [Status::Running, Status::Queued]);
+        until(&mut hub, &woken, |hub| hub.workflows()[0].record.now() == "rules");
+        assert_eq!(hub.sessions()[0].row().working, Some("scan"));
+        assert_eq!(hub.at_work().len(), 2);
+        // Told to stop, the script reads its line and ends well, which is a stop all the same.
+        let first = hub.workflows()[0].number;
+        hub.stop(first);
+        until(&mut hub, &woken, |hub| hub.workflows()[1].record.now() == "rules");
+        assert_eq!(statuses(&hub), [Status::Stopped, Status::Running]);
+        let folder = hub.workflows()[0].folder.clone();
+        assert_eq!(workflow::Record::read(&folder).unwrap().stages[0].name, "rules");
+        hub.end();
+        assert!(over(&hub));
+    }
+
+    #[test]
+    fn a_run_that_dies_says_how_and_can_be_run_again() {
+        let (_dir, mut hub, woken) = scripted(&format!("{STARTED}\nexit 7"), 2);
+        hub.start(0, Start::Scan).unwrap();
+        until(&mut hub, &woken, over);
+        assert_eq!(statuses(&hub), [Status::Failed]);
+        let why = hub.workflows()[0].record.error.clone().unwrap();
+        assert!(why.contains("status 7"), "{why}");
+        let number = hub.workflows()[0].number;
+        hub.again(number).unwrap();
+        assert_ne!(hub.workflows()[0].folder, hub.workflows()[1].folder);
+        assert!(hub.remove(number));
+        until(&mut hub, &woken, over);
+        // The one that was removed is still found on disk.
+        assert_eq!(hub.past(0).iter().map(|p| p.status()).collect::<Vec<_>>(), ["failed"]);
+    }
+
+    #[test]
+    fn closing_a_session_ends_its_workflows() {
+        let (dir, mut hub, woken) = scripted(&format!("{STARTED}\nsleep 60 &\necho $! > \"$events.pid\"\nwait"), 2);
+        add(&mut hub, &dir.path().join("a"));
+        hub.start(0, Start::Scan).unwrap();
+        let folder = hub.workflows()[0].folder.clone();
+        let pid_file = folder.join("events.jsonl.pid");
+        until(&mut hub, &woken, |_| std::fs::read_to_string(&pid_file).is_ok_and(|t| t.ends_with('\n')));
+        hub.close(0);
+        assert!(hub.workflows().is_empty());
+    }
 }
 
 #[cfg(unix)]

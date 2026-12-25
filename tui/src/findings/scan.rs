@@ -169,6 +169,11 @@ impl App {
             && self.pending.is_none()
             && !self.agent_active
             && self.agent_transcript.is_empty();
+        let from_workflows = self.from_workflows.clone();
+        let result = result.map(|mut outcome| {
+            crate::findings::merge_into(&mut outcome.findings, &from_workflows);
+            outcome
+        });
         if self.findings.refreshing {
             self.findings.refreshing = false;
             self.status = match result {
@@ -207,6 +212,25 @@ impl App {
         if idle && !self.touched && !(self.agent_enabled && self.focus == Panel::Repl) {
             self.focus = Panel::Output;
         }
+    }
+
+    /// Take the findings of a workflow into those of the session, with what was reviewed. Returns
+    /// how many are new and how many replaced one. What was decided about a finding stays.
+    pub fn merge_findings(&mut self, found: Vec<Finding>) -> (usize, usize) {
+        crate::findings::merge_into(&mut self.from_workflows, &found);
+        if self.scan_is_running() {
+            // They are added when the scan is there.
+            return (0, 0);
+        }
+        let mut all = std::mem::take(&mut self.findings.all);
+        let counts = crate::findings::merge_into(&mut all, &found);
+        let outcome = Outcome {
+            findings: all,
+            left_out: std::mem::take(&mut self.findings.left_out),
+            complete: self.findings.complete,
+        };
+        self.findings.renew(outcome);
+        counts
     }
 
     pub fn scan_is_running(&self) -> bool {

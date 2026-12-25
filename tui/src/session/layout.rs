@@ -141,6 +141,10 @@ fn in_reports(parts: &[&str]) -> Option<Class> {
     match parts {
         [name] => report_file(settled(name)),
         ["parts", _, rest @ ..] => in_reports(rest),
+        // The folder of a workflow holds what a reports folder does, and what the run said.
+        ["runs", _, "events.jsonl" | "output.log" | "chosen.json"] => Some(Class::Result),
+        ["runs", _, "session.atom" | "session.parse.json"] => Some(Class::Cache),
+        ["runs", _, rest @ ..] => in_reports(rest),
         ["patches", _, name] => {
             let name = settled(name);
             let number = name.strip_suffix(".patch").map(|n| {
@@ -219,7 +223,7 @@ pub fn listed_class(parts: &[&str]) -> Class {
 }
 
 /// The folders of a reports folder outside `.chen` that only chennai writes into.
-pub const REPORT_FOLDERS: [&str; 3] = ["parts", "patches", "reproducers"];
+pub const REPORT_FOLDERS: [&str; 4] = ["parts", "patches", "reproducers", "runs"];
 
 const IGNORE_HEADER: &str = "# What chennai writes here. `chennai session` removes it.";
 /// The entries of the ignore file. The ignore file ignores itself, so that a project without one
@@ -323,6 +327,10 @@ mod tests {
             ("chennai-reports/parts/rust-a/app.atom", Class::Cache),
             ("chennai-reports/.chennai-tmp-x1/app.atom", Class::Cache),
             ("chennai-reports/report.json", Class::Result),
+            ("chennai-reports/runs/20260101-000000-audit-7-1/report.json", Class::Result),
+            ("chennai-reports/runs/20260101-000000-audit-7-1/events.jsonl", Class::Result),
+            ("chennai-reports/runs/20260101-000000-audit-7-1/output.log", Class::Result),
+            ("chennai-reports/runs/20260101-000000-audit-7-1/session.atom", Class::Cache),
             ("chennai-reports/report.json.seal", Class::Result),
             ("chennai-reports/.report.md.812.tmp", Class::Result),
             ("chennai-reports/report.html", Class::Result),

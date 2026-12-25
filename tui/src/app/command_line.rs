@@ -92,6 +92,18 @@ impl App {
             self.session_command(&t, previewed);
             return;
         }
+        if let Some(asked) = crate::hub::parse_command(&t) {
+            let status = match asked {
+                Ok(request) => {
+                    self.requested = Some(request);
+                    "asked".to_string()
+                }
+                Err(why) => why,
+            };
+            self.repl.record(&t, status.clone(), true);
+            self.status = status;
+            return;
+        }
 
         // Help: list everything a human can type, plus the tools the AI agent calls.
         // Works whether or not the agent is enabled, and matches both `help` and `/help`.
@@ -754,7 +766,7 @@ pub(crate) fn looks_like_dsl_or_command(t: &str) -> bool {
     if lower == ":memory" || lower.starts_with(":memory ") {
         return true;
     }
-    if t == ":analyze" || t == ":session" || t.starts_with(":session ") {
+    if t == ":analyze" || t == ":session" || t.starts_with(":session ") || crate::hub::parse_command(t).is_some() {
         return true;
     }
     // DSL prefix.

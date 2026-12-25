@@ -450,6 +450,9 @@ pub struct App {
     pub context: Arc<ProjectContext>,
     /// Whether the analysis that is shown is still about the code.
     pub analysis: Checking,
+    /// The findings that workflows of this session reported, which stay when the rules are applied
+    /// again.
+    pub(crate) from_workflows: Vec<crate::agent::finding::Finding>,
     /// What was asked of the interface as a whole, which [`crate::hub::Hub::act`] takes.
     pub requested: Option<crate::hub::Request>,
     /// Whether leaving was asked for once while there is something to lose.
@@ -578,6 +581,7 @@ impl App {
             waker: Waker::default(),
             context: crate::shared::context::current_or_user(),
             analysis: Checking::default(),
+            from_workflows: Vec::new(),
             requested: None,
             quit_asked: false,
             editor_request: None,

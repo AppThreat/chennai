@@ -458,6 +458,8 @@ pub struct Launch {
     stderr: Option<Errors>,
     /// Nothing is read from the result, so what a sandbox refused is not asked for.
     unchecked: bool,
+    /// Whether the program is chennai.
+    itself: bool,
 }
 
 /// Where the errors of a program go. chennai has to know, because it takes the messages of the
@@ -514,7 +516,16 @@ impl Launch {
             stdout: None,
             stderr: None,
             unchecked: false,
+            itself: false,
         }
+    }
+
+    /// chennai itself at `program`, which runs a command of its own. It applies the sandbox to what
+    /// it starts, so it is not wrapped, and it gets the environment as it is.
+    pub(crate) fn itself(program: &Path) -> Self {
+        let mut launch = Launch::new(Tool::Git, program);
+        launch.itself = true;
+        launch
     }
 
     pub fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self {
@@ -665,12 +676,13 @@ impl Launch {
             input: self.stdin.is_some(),
             check: !self.unchecked,
         };
-        let mut wrapped = sandbox::wrap(&plain)?;
-        if wrapped.is_none() {
+        let mut wrapped = if self.itself { None } else { sandbox::wrap(&plain)? };
+        if wrapped.is_none() && !self.itself {
             self.keep_temp_files();
         }
         // What a program starts by name comes from outside of the project too, except in its tests.
         if self.tool != Tool::Tests
+            && !self.itself
             && !self.command.get_envs().any(|(name, _)| name.eq_ignore_ascii_case("PATH"))
             && let Some(path) = crate::shared::programs::path_outside(sandbox::project().as_deref())
         {

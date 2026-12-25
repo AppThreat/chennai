@@ -327,7 +327,12 @@ fn list_title(findings: &Findings) -> String {
         return format!(" Findings {shown} of {open} · /{}{caret}{listed_aside}{by} ", one_line(&findings.filter));
     }
     let paths = findings.all.iter().filter(|f| !set_aside(f)).all(has_path);
-    let mut title = format!(" Findings ({open}): {}not reviewed", if paths { "path found, " } else { "" });
+    let reviewed = findings.all.iter().filter(|f| !set_aside(f) && f.review.is_some()).count();
+    let review = match reviewed {
+        0 => "not reviewed".to_string(),
+        n => format!("{n} reviewed by an audit"),
+    };
+    let mut title = format!(" Findings ({open}): {}{review}", if paths { "path found, " } else { "" });
     if aside > 0 {
         title.push_str(&format!(" · {aside} set aside"));
     }

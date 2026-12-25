@@ -67,6 +67,17 @@ pub fn share(analyzers: usize, model_calls: usize) {
     let _ = LIMIT.set(limit);
 }
 
+/// What a run of chennai that is started by this one needs in its environment.
+pub(crate) fn environment() -> Vec<(&'static str, String)> {
+    let limit = limit();
+    let Some(folder) = &limit.folder else { return Vec::new() };
+    vec![
+        (FOLDER, folder.to_string_lossy().into_owned()),
+        (ANALYZERS, limit.analyzers.to_string()),
+        (MODEL_CALLS, limit.model_calls.to_string()),
+    ]
+}
+
 /// How many callers of this process wait for a place.
 pub fn waiting(kind: Kind) -> usize {
     WAITING[kind as usize].load(Ordering::Relaxed)
