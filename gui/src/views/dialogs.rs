@@ -39,9 +39,14 @@ fn reason_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 fn reason(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(reason) = &s.findings.reason else { return };
-    let count = s.app().map_or(0, |a| s.findings.subjects(a).len());
-    let title = if count == 1 { "Dismiss the finding".to_string() } else { format!("Dismiss {count} findings") };
-    let empty = reason.text.trim().is_empty();
+    let count = reason.about.len();
+    let hidden = s.app().map_or(0, |a| s.findings.hidden(a, &reason.about));
+    let title = match (count, hidden) {
+        (1, 0) => "Dismiss the finding".to_string(),
+        (_, 0) => format!("Dismiss {count} findings"),
+        _ => format!("Dismiss {count} findings, {hidden} hidden by the filter"),
+    };
+    let empty = reason.text.text.trim().is_empty();
     Dialog::new("dismiss", title)
         .open(true)
         .width(480.0)
@@ -50,10 +55,10 @@ fn reason(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .on_close(|s: &mut State| s.findings.reason = None)
         .child(text("Why is it not a problem? Others read this to follow the decision.").font(k.ty.ui).color(k.c.text_muted).w_full().wrap())
         .child(
-            TextInput::new(reason)
+            TextInput::new(&reason.text)
                 .label("Reason")
                 .placeholder("Such as: only used by tests")
-                .on_edit(|s: &mut State| s.findings.reason.get_or_insert_default())
+                .on_edit(|s: &mut State| &mut s.findings.reason.get_or_insert_default().text)
                 .on_key_preview(reason_keys)
                 .build(k)
                 .key("reason")

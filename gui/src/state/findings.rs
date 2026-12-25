@@ -35,6 +35,14 @@ pub enum Tab {
     Evidence,
 }
 
+/// Why findings are dismissed, while it is typed.
+#[derive(Default)]
+pub struct Reason {
+    pub text: TextEdit,
+    /// The findings that were meant when the question was opened.
+    pub about: Vec<String>,
+}
+
 #[derive(Default)]
 pub struct FindingsState {
     pub rows: Arc<Vec<Row>>,
@@ -53,8 +61,8 @@ pub struct FindingsState {
     /// The finding in words, with the id it is about.
     pub explanation: Option<(String, Arc<Vec<explain::Line>>)>,
     explaining: Option<String>,
-    /// The reason for dismissing, while it is typed.
-    pub reason: Option<TextEdit>,
+    /// The question for the reason of a dismissal, while it is open.
+    pub reason: Option<Reason>,
     /// How many findings of each of [`SEVERITIES`] are open.
     pub counts: [usize; 5],
 }
@@ -200,15 +208,27 @@ impl FindingsState {
         );
     }
 
-    /// The findings that a decision is about: the ticked ones, or else the chosen one.
+    /// The findings that a decision is about: the ticked ones, or else the chosen one. A ticked
+    /// finding that the filter hides is one of them.
     pub fn subjects(&self, app: &App) -> Vec<String> {
         if self.ticked.is_empty() {
             app.selected_finding().map(|f| f.id.clone()).into_iter().collect()
         } else {
-            // In the order of the list.
+            // In the order of the list, and after those the hidden ones.
             let listed = app.findings.visible.iter().filter_map(|i| app.findings.all.get(*i));
-            listed.filter(|f| self.ticked.contains(&f.id)).map(|f| f.id.clone()).collect()
+            let mut ids: Vec<String> = listed.filter(|f| self.ticked.contains(&f.id)).map(|f| f.id.clone()).collect();
+            let shown: BTreeSet<&String> = ids.iter().collect();
+            let hidden: Vec<String> = self.ticked.iter().filter(|id| !shown.contains(id)).cloned().collect();
+            ids.extend(hidden);
+            ids
         }
+    }
+
+    /// How many of the findings `ids` the list does not show.
+    pub fn hidden(&self, app: &App, ids: &[String]) -> usize {
+        let listed = app.findings.visible.iter().filter_map(|i| app.findings.all.get(*i));
+        let listed: BTreeSet<&str> = listed.map(|f| f.id.as_str()).collect();
+        ids.iter().filter(|id| !listed.contains(id.as_str())).count()
     }
 
     /// Tick or untick every finding between the chosen one and `id`.
@@ -333,11 +353,15 @@ impl State {
     pub fn decide(&mut self, choice: Choice, tx: &mut Tx) {
         let Some(app) = self.core() else { return };
         let ids = self.findings.subjects(app);
+        self.decide_about(&ids, choice, tx);
+    }
+
+    fn decide_about(&mut self, ids: &[String], choice: Choice, tx: &mut Tx) {
         if ids.is_empty() {
             return;
         }
-        self.command(tx, |app| app.decide_findings(&ids, choice));
-        self.findings.ticked.clear();
+        self.command(tx, |app| app.decide_findings(ids, choice));
+        self.findings.ticked.retain(|id| !ids.contains(id));
         self.findings.center(tx);
     }
 
@@ -348,12 +372,13 @@ impl State {
 
     /// Dismiss for the reason that was typed, when there is one.
     pub fn dismiss_with_reason(&mut self, tx: &mut Tx) {
-        let Some(reason) = self.findings.reason.as_ref().map(|r| r.text.trim().to_string()) else { return };
+        let Some(typed) = self.findings.reason.as_ref() else { return };
+        let (reason, about) = (typed.text.text.trim().to_string(), typed.about.clone());
         if reason.is_empty() {
             return;
         }
         self.findings.reason = None;
-        self.decide(Choice::Dismiss(reason), tx);
+        self.decide_about(&about, Choice::Dismiss(reason), tx);
     }
 
     pub fn show_tab(&mut self, tab: Tab, tx: &mut Tx) {

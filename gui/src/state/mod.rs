@@ -505,11 +505,12 @@ impl State {
 
     /// Ask why the ticked findings, or the chosen one, are dismissed.
     pub fn ask_reason(&mut self, tx: &mut Tx) {
-        if self.app().is_none_or(|a| self.findings.subjects(a).is_empty()) {
+        let about = self.app().map(|a| self.findings.subjects(a)).unwrap_or_default();
+        if about.is_empty() {
             return;
         }
-        let mut reason = rune::TextEdit::default();
-        reason.focused = true;
+        let mut reason = findings::Reason { about, ..Default::default() };
+        reason.text.focused = true;
         self.findings.reason = Some(reason);
         tx.focus("reason", false);
     }

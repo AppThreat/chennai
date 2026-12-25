@@ -155,6 +155,16 @@ fn chip(s: &State, k: &Kit, severity: &Severity, count: usize) -> El {
     out
 }
 
+/// How many findings are ticked, and how many of those the filter keeps out of sight.
+fn ticked_words(s: &State) -> String {
+    let count = s.findings.ticked.len();
+    let ticked: Vec<String> = s.findings.ticked.iter().cloned().collect();
+    match s.app().map_or(0, |a| s.findings.hidden(a, &ticked)) {
+        0 => format!("{count} ticked"),
+        hidden => format!("{count} ticked, {hidden} hidden by the filter"),
+    }
+}
+
 /// What can be done with the ticked findings.
 fn ticked_bar(s: &State, k: &Kit) -> El {
     let small = |label: &str| Button::new(label).variant(ButtonVariant::Outline).control_size(ControlSize::Small);
@@ -164,7 +174,7 @@ fn ticked_bar(s: &State, k: &Kit) -> El {
         .gap(6.0)
         .items_center()
         .flex_wrap()
-        .child(text(format!("{} ticked", s.findings.ticked.len())).font(k.ty.small_medium).color(k.c.text_base))
+        .child(text(ticked_words(s)).key("ticked-count").font(k.ty.small_medium).color(k.c.text_base))
         .child(small("Accept  a").on_press(|s: &mut State, tx: &mut Tx| s.decide(Choice::Accept, tx)).build(k).key("ticked-accept"))
         .child(small("Dismiss  x").on_press(|s: &mut State, tx: &mut Tx| s.ask_reason(tx)).build(k).key("ticked-dismiss"))
         .child(small("Postpone  z").on_press(|s: &mut State, tx: &mut Tx| s.decide(Choice::Postpone, tx)).build(k).key("ticked-postpone"))
