@@ -1,0 +1,23 @@
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/AlgoHandler.scala
+  s_afee9424f18f0a::t_4be7c7672409a1 12,14-15,21,30-36,66-89,100-105,110,251,254-313,315-316,319-328,331-348,351-421,426-449,453,457-494
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/QueryHandler.scala
+  s_afee9424f18f0a::t_3013c5f8a5c6a9 207
+engine/src/test/scala/io/appthreat/chennai/engine/AlgoHandlerTests.scala
+  s_afee9424f18f0a::t_027db2486e0729 1-157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "279b37e0aa9806c74d171792b18eff4e63653dff",
+  "prompts": {},
+  "sessions": {
+    "s_afee9424f18f0a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a530a4d1ceac1c662",
+        "model": "unknown"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
