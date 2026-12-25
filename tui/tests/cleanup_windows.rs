@@ -1,7 +1,8 @@
 //! A scan that is killed on Windows leaves no program behind, and the next run takes its folder.
 #![cfg(windows)]
 
-use std::path::Path;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -38,6 +39,11 @@ fn scan(root: &Path, project: &str) -> Command {
     command
 }
 
+fn files_below(folder: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path());
+    entries.flat_map(|path| [vec![path.clone()], files_below(&path)].concat()).collect()
+}
+
 #[test]
 fn the_next_run_removes_what_a_killed_scan_left() {
     let dir = tempfile::tempdir().unwrap();
@@ -64,7 +70,19 @@ fn the_next_run_removes_what_a_killed_scan_left() {
     std::thread::sleep(Duration::from_secs(10));
     assert!(!root.join("marks/late").exists(), "a program of the analyzer was still running");
 
-    scan(root, "empty").status().unwrap();
-    assert_eq!(left(), 0, "temp folders are left");
+    let files = || files_below(&root.join("tmp"));
+    let before = files();
+    let next = scan(root, "empty").stderr(Stdio::piped()).output().unwrap();
+    if left() != 0 {
+        let after = files();
+        let locks = after.iter().filter(|path| path.ends_with("lock"));
+        let locks: Vec<_> = locks.map(|path| File::options().write(true).open(path).map(|f| f.try_lock())).collect();
+        scan(root, "empty").status().unwrap();
+        panic!(
+            "temp folders are left: {after:?}\nbefore: {before:?}\nlocks: {locks:?}\nafter one more run: {:?}\nthe run said: {}",
+            files(),
+            String::from_utf8_lossy(&next.stderr),
+        );
+    }
     assert!(!report.exists(), "half a report is taken for a whole one");
 }
