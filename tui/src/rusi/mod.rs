@@ -424,7 +424,7 @@ mod tests {
                     "materials": [],
                     "findings": []
                 }
-            }),
+            }).into(),
             report_path: "/tmp/test.json".to_string(),
         };
         RusiCtx {

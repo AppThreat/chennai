@@ -39,11 +39,11 @@ pub struct BlintCtx {
 impl BlintCtx {
     /// Render a summary of the binary analysis.
     pub fn summary(&self) -> String {
-        let sbom_val = self.reports.sbom.as_ref().map(|r| &r.report);
+        let sbom_val = self.reports.sbom.as_ref().map(|r| &*r.report);
         query::extract_summary(
             &self.reports.metadata.report,
-            &self.reports.findings.as_ref().map(|r| &r.report).cloned(),
-            &self.reports.reviews.as_ref().map(|r| &r.report).cloned(),
+            &self.reports.findings.as_ref().map(|r| Value::clone(&r.report)),
+            &self.reports.reviews.as_ref().map(|r| Value::clone(&r.report)),
             sbom_val,
         )
     }
@@ -52,24 +52,24 @@ impl BlintCtx {
     pub fn query(&self, kind: &str, pattern: Option<&str>, limit: usize) -> String {
         match kind {
             "capabilities" => query::query_capabilities(
-                &self.reports.reviews.as_ref().map(|r| r.report.clone()),
+                &self.reports.reviews.as_ref().map(|r| Value::clone(&r.report)),
                 pattern,
                 limit,
             ),
             "findings" => query::query_findings(
-                &self.reports.findings.as_ref().map(|r| r.report.clone()),
+                &self.reports.findings.as_ref().map(|r| Value::clone(&r.report)),
                 pattern,
                 limit,
             ),
             "symbols" => query::query_symbols(&self.reports.metadata.report, pattern, limit),
             "strings" => query::query_strings(&self.reports.metadata.report, pattern, limit),
             "components" => query::query_components(
-                &self.reports.sbom.as_ref().map(|r| r.report.clone()),
+                &self.reports.sbom.as_ref().map(|r| Value::clone(&r.report)),
                 pattern,
                 limit,
             ),
             "behaviours" => query::query_behaviours(
-                &self.reports.sbom.as_ref().map(|r| r.report.clone()),
+                &self.reports.sbom.as_ref().map(|r| Value::clone(&r.report)),
                 pattern,
                 limit,
             ),
@@ -423,15 +423,15 @@ mod tests {
                     "functions": [{"index": 0, "name": "main", "address": "0x1000"}],
                     "strings": [{ "value": "https://example.com", "category": "url" }],
                     "security_properties": { "nx": true, "pie": true, "relro": "full" }
-                }),
+                }).into(),
                 report_path: "/tmp/blint-metadata.json".to_string(),
             },
             findings: Some(LoadedReport {
-                report: serde_json::json!({ "findings": [{ "id": "CHECK_PIE", "title": "No PIE", "severity": "medium" }] }),
+                report: serde_json::json!({ "findings": [{ "id": "CHECK_PIE", "title": "No PIE", "severity": "medium" }] }).into(),
                 report_path: "/tmp/blint-findings.json".to_string(),
             }),
             reviews: Some(LoadedReport {
-                report: serde_json::json!({ "reviews": [{ "id": "CMD_EXEC", "title": "Command Execution", "severity": "high", "summary": "Can exec commands", "evidence": [{"pattern": "system", "function": "exec"}] }] }),
+                report: serde_json::json!({ "reviews": [{ "id": "CMD_EXEC", "title": "Command Execution", "severity": "high", "summary": "Can exec commands", "evidence": [{"pattern": "system", "function": "exec"}] }] }).into(),
                 report_path: "/tmp/blint-reviews.json".to_string(),
             }),
             fuzzables: None,

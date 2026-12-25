@@ -169,8 +169,8 @@ mod tests {
     use serde_json::{Value, json};
 
     fn loaded(report: &str) -> Option<LoadedReport> {
-        let report = serde_json::from_str(report).unwrap();
-        Some(LoadedReport { report, report_path: String::new() })
+        let report: Value = serde_json::from_str(report).unwrap();
+        Some(LoadedReport { report: report.into(), report_path: String::new() })
     }
 
     /// Cut from blint 4.2.0 reports: the reviews, disassembly and SBOM of a small Mach-O
@@ -248,7 +248,7 @@ mod tests {
         let mut bare = ctx();
         bare.reports.findings = None;
         bare.reports.reviews = None;
-        bare.reports.metadata.report = json!({});
+        bare.reports.metadata.report = json!({}).into();
         for reference in ["finding:CHECK_CANARY", "review:PROCESS_EXECUTION", "function:_main"] {
             let proof = check(&bare, ("vuln", 0), ("vuln", 0), Some(reference));
             assert_eq!(proof.state, NotAssessed, "{reference}");
@@ -265,11 +265,11 @@ mod tests {
         ] {
             let mut broken = ctx();
             let report: Value = report;
-            let as_loaded = || Some(LoadedReport { report: report.clone(), report_path: String::new() });
+            let as_loaded = || Some(LoadedReport { report: report.clone().into(), report_path: String::new() });
             broken.reports.findings = as_loaded();
             broken.reports.reviews = as_loaded();
             broken.reports.sbom = as_loaded();
-            broken.reports.metadata.report = report.clone();
+            broken.reports.metadata.report = report.clone().into();
             for reference in ["finding:CHECK_CANARY", "review:R", "function:_main"] {
                 let proof = check(&broken, ("a", 1), ("a", 1), Some(reference));
                 assert_ne!(proof.state, Proven);

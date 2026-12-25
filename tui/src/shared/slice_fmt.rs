@@ -1,11 +1,14 @@
 use serde_json::Value;
 use std::path::Path;
+use std::sync::Arc;
 
 /// A generic loaded JSON report from any analysis tool backend.
 #[derive(Clone)]
 #[allow(dead_code)]
 pub struct LoadedReport {
-    pub report: Value,
+    /// Shared by the copies that the scan and each run of the agent make of a backend. A report
+    /// can be hundreds of megabytes once it is parsed, and nothing changes it.
+    pub report: Arc<Value>,
     pub report_path: String,
 }
 
@@ -17,7 +20,7 @@ impl LoadedReport {
         let report: Value = serde_json::from_str(&content)
             .map_err(|e| format!("failed to parse report '{}': {e}", path.display()))?;
         Ok(LoadedReport {
-            report,
+            report: report.into(),
             report_path: path.to_string_lossy().to_string(),
         })
     }

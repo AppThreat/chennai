@@ -126,7 +126,7 @@ mod tests {
 
     fn ctx(dataflows: Value) -> DosaiCtx {
         DosaiCtx {
-            dataflows: LoadedReport { report: dataflows, report_path: String::new() },
+            dataflows: LoadedReport { report: dataflows.into(), report_path: String::new() },
             methods: None,
             crypto: None,
             source_root: String::new(),
