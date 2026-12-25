@@ -9,6 +9,7 @@
 //! A [`Workflow`] is a command of chennai that runs beside the sessions, as a process of its own.
 
 mod jobs;
+pub mod recent;
 pub mod workflow;
 
 use crate::app::{App, InitPhase};
@@ -315,6 +316,11 @@ impl Hub {
 
     pub fn template(&self) -> &Template {
         &self.template
+    }
+
+    /// The projects of the sessions, in their order, as [`recent::save`] takes them.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.sessions.iter().map(|session| session.path.clone()).collect()
     }
 
     pub fn sessions(&self) -> &[Session] {

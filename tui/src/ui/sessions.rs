@@ -55,6 +55,13 @@ pub fn read(files: &[std::path::PathBuf]) -> Vec<String> {
     lines
 }
 
+/// The projects of `recent` that no session has, at most as many as the box lists.
+pub fn not_open(hub: &Hub, recent: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    let open = hub.paths();
+    let open: Vec<_> = open.iter().map(|path| std::path::absolute(path).unwrap_or_else(|_| path.clone())).collect();
+    recent.into_iter().filter(|path| !open.contains(path)).take(8).collect()
+}
+
 /// The sessions that the list shows for `search`, by their place in the hub.
 pub fn found(hub: &Hub, search: &str) -> Vec<usize> {
     let words: Vec<String> = search.to_lowercase().split_whitespace().map(String::from).collect();
@@ -224,10 +231,19 @@ pub fn render_over(frame: &mut Frame, hub: &Hub, theme: &Theme, over: &Over) {
             boxed(frame, theme, " Ctrl+T, then ", lines, 36);
         }
         Over::Open(typed) => {
-            let lines = vec![
+            let mut lines = vec![
                 Line::raw(format!("{}\u{2588}", crate::views::one_line(typed))),
                 Line::styled("A folder, an atom or a binary. Enter opens it, Esc does not.", muted),
             ];
+            let recent = not_open(hub, crate::hub::recent::load().recent);
+            if !recent.is_empty() {
+                lines.push(Line::styled("Recent projects, chosen with the arrows:", muted));
+            }
+            for path in &recent {
+                let chosen = path.display().to_string() == *typed;
+                let style = if chosen { Style::default().add_modifier(Modifier::REVERSED) } else { muted };
+                lines.push(Line::styled(cut(&format!("  {}", path.display()), 70), style));
+            }
             boxed(frame, theme, " Open a project ", lines, 72);
         }
         Over::List { search, chosen } => list(frame, hub, theme, search, *chosen),

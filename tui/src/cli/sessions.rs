@@ -382,6 +382,19 @@ fn typing_path(hub: &mut Hub, view: &mut View, key: KeyEvent, mut typed: String)
         }
         KeyCode::Char('u') if ctrl => typed.clear(),
         KeyCode::Char(c) if !ctrl => typed.push(c),
+        // The arrows choose among the projects of earlier times.
+        KeyCode::Up | KeyCode::Down => {
+            let recent = sessions::not_open(hub, chennai::hub::recent::load().recent);
+            let at = recent.iter().position(|path| path.display().to_string() == typed);
+            let at = match (key.code, at) {
+                (KeyCode::Down, Some(at)) => (at + 1).min(recent.len() - 1),
+                (KeyCode::Up, Some(at)) => at.saturating_sub(1),
+                _ => 0,
+            };
+            if let Some(path) = recent.get(at) {
+                typed = path.display().to_string();
+            }
+        }
         KeyCode::Enter => {
             let path = typed_path(typed.trim());
             if typed.trim().is_empty() {
