@@ -133,9 +133,8 @@ impl ProcessNote {
             .iter()
             .map(|finding| {
                 let mut finding = finding.clone();
-                let line = finding.sink.line.filter(|_| finding.code_digest.is_none());
-                if line.is_some_and(|l| !sources.exact_statement(&finding.sink.file, l).trim().is_empty()) {
-                    finding.code_digest = Some(super::triage::code_digest(&finding, &mut sources));
+                if finding.code_digest.is_none() {
+                    finding.code_digest = crate::findings::digest_of(&finding, &mut sources);
                 }
                 serde_json::to_value(finding)
             })

@@ -24,6 +24,19 @@ pub(crate) fn mark_as_from_audit(finding: &mut Finding) {
     }
 }
 
+/// The digest of the code on the path of `finding`, when its place can be read.
+pub(crate) fn digest_of(finding: &Finding, sources: &mut Sources) -> Option<String> {
+    let line = finding.sink.line?;
+    let read = !sources.exact_statement(&finding.sink.file, line).trim().is_empty();
+    read.then(|| triage::code_digest(finding, sources))
+}
+
+/// Whether a finding of an earlier run still counts: the code on its path is the code that the run
+/// looked at.
+pub(crate) fn still_counts(finding: &Finding, sources: &mut Sources) -> bool {
+    finding.code_digest.is_some() && finding.code_digest == digest_of(finding, sources)
+}
+
 /// Add what the runs of the project at `root` reported to `findings`, which the rules made.
 /// `out_of_scope` are those of the rules that are not listed, which no run brings back.
 pub(crate) fn add_of_runs(
@@ -50,7 +63,7 @@ pub(crate) fn add_of_runs(
         if rules.is_none() && kept.refuted() {
             continue;
         }
-        if kept.code_digest.as_deref() != Some(&triage::code_digest(&kept, &mut sources)) {
+        if !still_counts(&kept, &mut sources) {
             changed += usize::from(rules.is_none());
             continue;
         }
@@ -105,5 +118,17 @@ mod tests {
         add_of_runs(root, &mut shown, &[], &mut left_out);
         assert_eq!(shown.len(), 1);
         assert!(left_out[0].starts_with("1 finding(s) of earlier audits"), "{left_out:?}");
+    }
+
+    #[test]
+    fn what_a_workflow_found_counts_again_only_while_its_code_does() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.go"), "one()\n").unwrap();
+        let mut app = crate::app::App::new(None, "x".into(), crate::model::Summary::default(), None);
+        app.findings.set_root(dir.path().to_path_buf());
+        app.merge_findings(vec![finding("Input", ("a.go", 1), Severity::High, &[("a.go", 1, "one()")])]);
+        assert_eq!(app.found_earlier().len(), 1);
+        std::fs::write(dir.path().join("a.go"), "repaired()\n").unwrap();
+        assert_eq!(app.found_earlier().len(), 0);
     }
 }

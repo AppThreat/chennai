@@ -11,6 +11,7 @@ use crate::app::{App, BgStatus, Panel};
 use crate::evidence::Evidence;
 use crate::scan::{self, run};
 use crate::views::{View, one_line};
+use crate::scan::source::Sources;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
@@ -238,7 +239,7 @@ impl App {
                         finding.set_triage(old.triage.clone());
                     }
                 }
-                crate::findings::merge_into(&mut outcome.findings, &self.from_workflows);
+                crate::findings::merge_into(&mut outcome.findings, &self.found_earlier());
                 self.findings.whole = true;
                 self.analysis.note = None;
                 if matches!(self.findings.progress, Progress::Done) {
@@ -326,7 +327,7 @@ impl App {
             && self.agent_transcript.is_empty();
         // What the whole project has is found next, where there is more than this analysis.
         self.whole.due = self.whole_scan().is_some();
-        let from_workflows = self.from_workflows.clone();
+        let from_workflows = self.found_earlier();
         let result = result.map(|mut outcome| {
             crate::findings::merge_into(&mut outcome.findings, &from_workflows);
             outcome
@@ -373,7 +374,13 @@ impl App {
 
     /// Take the findings of a workflow into those of the session, with what was reviewed. Returns
     /// how many are new and how many replaced one. What was decided about a finding stays.
-    pub fn merge_findings(&mut self, found: Vec<Finding>) -> (usize, usize) {
+    pub fn merge_findings(&mut self, mut found: Vec<Finding>) -> (usize, usize) {
+        let mut sources = Sources::new(self.findings.root().and_then(Path::to_str));
+        for finding in &mut found {
+            if finding.code_digest.is_none() {
+                finding.code_digest = crate::findings::digest_of(finding, &mut sources);
+            }
+        }
         crate::findings::merge_into(&mut self.from_workflows, &found);
         if self.scan_is_running() {
             // They are added when the scan is there.
@@ -388,6 +395,14 @@ impl App {
         };
         self.findings.renew(outcome);
         counts
+    }
+
+    /// What workflows of this session reported about code that is still as it was.
+    pub(crate) fn found_earlier(&self) -> Vec<Finding> {
+        let mut sources = Sources::new(self.findings.root().and_then(Path::to_str));
+        let mut found = self.from_workflows.clone();
+        found.retain(|f| crate::findings::still_counts(f, &mut sources));
+        found
     }
 
     /// Whether the findings are still being completed with those of the whole project.
