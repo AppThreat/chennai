@@ -14,6 +14,7 @@ const FILES: usize = 20;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Own {
     OpenFolder,
+    Close,
     Theme,
     Keys,
     Sidebar,
@@ -56,10 +57,11 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
     let mut items: Vec<(Own, String, &'static str)> = Section::ALL
         .iter()
         .enumerate()
-        .map(|(i, s)| (Own::Go(*s), format!("Go to {} ({})", s.title(), super::command_key(&(i + 1).to_string())), "Show this section"))
+        .map(|(i, s)| (Own::Go(*s), format!("Go to {} ({})", s.title(), super::section_key(i + 1)), "Show this section"))
         .collect();
     items.extend([
-        (Own::OpenFolder, format!("Open folder ({})", super::command_key("O")), "Open another project"),
+        (Own::OpenFolder, format!("Open folder ({})", super::command_key("O")), "Open one more project"),
+        (Own::Close, "Close project".to_string(), "Close the project on screen"),
         (Own::Theme, "Change the theme".to_string(), "Light, dark or as the system"),
         (Own::Sidebar, format!("Show or hide the sidebar ({})", super::command_key("B")), "More room for the page"),
         (Own::Keys, "Keys of the window (?)".to_string(), "Every action has a key"),
@@ -185,7 +187,7 @@ impl State {
         if self.palette.listed {
             return;
         }
-        let Some(project) = &self.project else { return };
+        let Some(project) = self.hub.project(self.shown) else { return };
         let (Some(root), reports) = (project.root(), project.driver.reports_dir().to_path_buf()) else { return };
         self.palette.listed = true;
         self.jobs.run(

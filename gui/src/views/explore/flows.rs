@@ -2,6 +2,7 @@
 //! are marked in.
 
 use super::{CODE, button, open_in_files};
+use crate::state::scrolls::Watched;
 use crate::state::State;
 use crate::state::explore::FlowsShown;
 use crate::views::code::{self, Mark, MarkKind};
@@ -64,7 +65,7 @@ fn flow_row(k: &Kit, i: usize, flow: &Flow, chosen: bool, wide: usize) -> El {
 }
 
 /// The list of flows, where each row has room for `wide` characters of its places.
-fn list(k: &Kit, shown: &FlowsShown, wide: usize) -> El {
+fn list(s: &State, k: &Kit, shown: &FlowsShown, wide: usize) -> El {
     let set = shown.set.clone();
     let listed = shown.listed.clone();
     let chosen = shown.flow;
@@ -85,7 +86,7 @@ fn list(k: &Kit, shown: &FlowsShown, wide: usize) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .scroll(ScrollSpec::default())
+        .scroll(ScrollSpec::default()).watched(&s.scrolls, "explore-flows")
         .child(rows)
 }
 
@@ -134,7 +135,7 @@ fn step_row(k: &Kit, i: usize, step: &FlowStep, chosen: bool, inset: bool, more:
     out
 }
 
-fn steps(k: &Kit, shown: &FlowsShown) -> El {
+fn steps(s: &State, k: &Kit, shown: &FlowsShown) -> El {
     let steps = shown.chosen().map(|f| f.steps.as_slice()).unwrap_or_default();
     let rows = shown.rows().into_iter().filter_map(|r| match r {
         StepRow::Step(i, inset) => steps.get(i).map(|s| step_row(k, i, s, i == shown.step && inset == in_group(shown, i), inset, None)),
@@ -150,7 +151,7 @@ fn steps(k: &Kit, shown: &FlowsShown) -> El {
         .w_full()
         .min_h(0.0)
         .gap(2.0)
-        .scroll(ScrollSpec::default())
+        .scroll(ScrollSpec::default()).watched(&s.scrolls, "explore-steps")
         .children(rows)
 }
 
@@ -178,7 +179,7 @@ fn code_of_step(s: &State, k: &Kit, shown: &FlowsShown) -> El {
         .collect();
     let place = visible(&format!("{}:{}", spot.file, spot.line.unwrap_or_default()));
     let body = match s.explore.doc.as_ref().filter(|d| d.file == spot.file) {
-        Some(doc) => code::view(k, CODE, doc.clone(), marks),
+        Some(doc) => code::view(k, &s.scrolls, CODE, doc.clone(), marks),
         None => code::message(k, "code-reading", "Reading the file..."),
     };
     let head = row()
@@ -225,14 +226,14 @@ pub fn view(s: &State, k: &Kit, shown: &FlowsShown, narrow: bool, height: f32) -
     }
     let code = code_of_step(s, k, shown);
     let body = if narrow {
-        let top = col().w_full().h((height * 0.2).max(92.0)).min_h(0.0).child(list(k, shown, 70));
-        let chain = col().w(248.0).h_full().min_h(0.0).child(steps(k, shown).h_full());
+        let top = col().w_full().h((height * 0.2).max(92.0)).min_h(0.0).child(list(s, k, shown, 70));
+        let chain = col().w(248.0).h_full().min_h(0.0).child(steps(s, k, shown).h_full());
         col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(top).child(row().w_full().grow(1.0).min_h(0.0).gap(10.0).child(chain).child(code))
     } else {
         let left = col().w(330.0).h_full().min_h(0.0).gap(8.0).child(
-            col().w_full().h((height * 0.3).max(160.0)).min_h(0.0).child(list(k, shown, 34)),
+            col().w_full().h((height * 0.3).max(160.0)).min_h(0.0).child(list(s, k, shown, 34)),
         );
-        let left = left.child(steps(k, shown).grow(1.0));
+        let left = left.child(steps(s, k, shown).grow(1.0));
         row().w_full().grow(1.0).min_h(0.0).gap(10.0).child(left).child(code)
     };
     out.child(body.key("flows-body")).child(hint.key("flows-hint"))

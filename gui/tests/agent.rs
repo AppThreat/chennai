@@ -118,7 +118,7 @@ fn agent(address: Option<String>) -> (tempfile::TempDir, Runtime<State>) {
         project.driver = chennai::driver::Driver::new(core, config, Some(dir.path().display().to_string()), reports);
     }
     open(&mut rt, project);
-    command(&mut rt, '6');
+    section(&mut rt, '7');
     assert_eq!(rt.state.section, Section::Agent);
     (dir, rt)
 }
@@ -256,8 +256,7 @@ fn commands_are_offered_and_reasoning_is_a_row_that_opens() {
     assert_eq!(rt.state.agent.question.text, "/code-review ");
     let handle = rt.state.jobs.handle().unwrap();
     handle.update(|s, _| {
-        if let Some(project) = &mut s.project {
-            let app = &mut project.driver.app;
+        if let Some(app) = s.app_mut() {
             app.agent_transcript.push(AgentEntry::Thinking("First the sources.\nThen the sinks.".into()));
         }
         s.refresh();

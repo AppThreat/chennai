@@ -1,0 +1,157 @@
+//! Several projects in one window: the switcher, what each keeps, where late answers go and the
+//! question before one is closed.
+
+mod support;
+
+use chennai_gui::state::{Section, State};
+use rune::{Key, Mods, Runtime};
+use std::sync::mpsc;
+use support::*;
+
+/// A window with the projects `alpha` and `beta`, both with findings, on alpha.
+fn two() -> (tempfile::TempDir, Runtime<State>) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = start(State::default());
+    for name in ["alpha", "beta"] {
+        let root = dir.path().join(name);
+        std::fs::create_dir(&root).unwrap();
+        open(&mut rt, scanned(&root));
+    }
+    command(&mut rt, '1');
+    (dir, rt)
+}
+
+fn name(rt: &Runtime<State>) -> String {
+    rt.state.session().map(|s| s.name().to_string()).unwrap_or_default()
+}
+
+fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State, &mut rune::Tx) + Send + 'static) {
+    rt.state.jobs.handle().unwrap().update(change);
+    settle(rt);
+}
+
+fn next(rt: &mut Runtime<State>, back: bool) {
+    let mods = Mods { ctrl: true, shift: back, ..Mods::default() };
+    press(rt, Key::Tab, mods);
+}
+
+#[test]
+fn each_project_keeps_what_was_looked_at_in_it() {
+    let (_dir, mut rt) = two();
+    assert_eq!(name(&rt), "alpha");
+    assert!(has(&rt, "project-0") && has(&rt, "project-1"));
+    update(&mut rt, |s, _| {
+        s.go(Section::Findings);
+        s.findings.filter.text = "shell".into();
+        s.agent.question.text = "not sent yet".into();
+    });
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    command(&mut rt, '2');
+    assert_eq!(name(&rt), "beta");
+    assert!(rt.state.findings.filter.text.is_empty() && rt.state.findings.ticked.is_empty());
+    assert!(rt.state.agent.question.text.is_empty());
+    section(&mut rt, '3');
+    assert_eq!(rt.state.section, Section::Files);
+    next(&mut rt, false);
+    assert_eq!(name(&rt), "alpha");
+    assert_eq!(rt.state.section, Section::Findings);
+    assert_eq!(rt.state.findings.filter.text, "shell");
+    assert_eq!(rt.state.agent.question.text, "not sent yet");
+    next(&mut rt, true);
+    assert_eq!((name(&rt).as_str(), rt.state.section), ("beta", Section::Files));
+    click(&mut rt, "project-0");
+    assert_eq!(name(&rt), "alpha");
+}
+
+#[test]
+fn a_page_is_scrolled_to_where_it_was_left() {
+    let (_dir, mut rt) = two();
+    update(&mut rt, |s, _| s.go(Section::Findings));
+    let top = rect(&rt, "L1")[1];
+    update(&mut rt, |_, tx| tx.scroll_to_instant(chennai_gui::views::code::KEY, 0.0, 200.0));
+    let left = rect(&rt, "L12")[1];
+    command(&mut rt, '2');
+    update(&mut rt, |s, _| s.go(Section::Findings));
+    // Another project does not start where the first one was.
+    wait(&mut rt, |rt| has(rt, "L1") && rect(rt, "L1")[1] == top);
+    update(&mut rt, |_, tx| tx.scroll_to_instant(chennai_gui::views::code::KEY, 0.0, 40.0));
+    command(&mut rt, '1');
+    wait(&mut rt, |rt| has(rt, "L12") && rect(rt, "L12")[1] == left);
+}
+
+#[test]
+fn a_late_answer_goes_to_the_project_that_asked() {
+    let (_dir, mut rt) = two();
+    let (go, wait_for) = mpsc::channel::<()>();
+    rt.state.jobs.run(move || wait_for.recv().ok(), |s, _, tx| {
+        s.agent.question.text = "an answer for alpha".into();
+        s.toast("answered", tx);
+    });
+    command(&mut rt, '2');
+    go.send(()).unwrap();
+    wait(&mut rt, |rt| rt.state.toasts.iter().any(|t| t.text == "answered"));
+    assert_eq!(name(&rt), "beta");
+    assert!(rt.state.agent.question.text.is_empty());
+    command(&mut rt, '1');
+    assert_eq!(rt.state.agent.question.text, "an answer for alpha");
+}
+
+#[test]
+fn a_hidden_project_that_asks_waits_at_its_entry() {
+    let (dir, mut rt) = two();
+    let (answered, rx) = mpsc::channel();
+    let asking = dir.path().join("gamma");
+    std::fs::create_dir(&asking).unwrap();
+    update(&mut rt, move |s, tx| {
+        s.hub.open_with(&asking, move |_, host| {
+            answered.send(host.confirm("Make the analysis?")).ok();
+            Err("given up".to_string())
+        });
+        s.tick(tx);
+    });
+    wait(&mut rt, |rt| rt.state.hub.sessions()[2].row().asks);
+    assert_eq!(name(&rt), "alpha");
+    assert!(!rt.state.modal() && !has(&rt, "answer-yes"), "it took the focus");
+    assert!(tree(&rt).contains("Needs you: asks a question"));
+    update(&mut rt, |s, tx| {
+        s.switch_project(2, tx);
+        s.start.begin("gamma".into());
+    });
+    click(&mut rt, "answer-no");
+    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(false));
+}
+
+#[test]
+fn a_project_with_something_running_is_closed_after_a_question() {
+    let (_dir, mut rt) = two();
+    update(&mut rt, |s, tx| {
+        s.app_mut().unwrap().agent_active = true;
+        s.tick(tx);
+    });
+    update(&mut rt, |s, tx| s.shut(tx));
+    assert!(tree(&rt).contains("alpha still runs: agent"), "{}", tree(&rt));
+    click(&mut rt, "close-no");
+    assert_eq!(rt.state.hub.sessions().len(), 2);
+    update(&mut rt, |s, tx| s.shut(tx));
+    click(&mut rt, "close-yes");
+    assert_eq!((rt.state.hub.sessions().len(), name(&rt).as_str()), (1, "beta"));
+    assert!(rt.state.ready());
+    // Nothing runs here, so nothing is asked.
+    update(&mut rt, |s, tx| s.shut(tx));
+    assert!(rt.state.hub.sessions().is_empty() && has(&rt, "open-folder"));
+}
+
+#[test]
+fn several_findings_are_compared_beside_each_other() {
+    let (_dir, mut rt) = two();
+    update(&mut rt, |s, _| s.go(Section::Findings));
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    press(&mut rt, Key::Down, Mods::default());
+    press(&mut rt, Key::Text(" ".into()), Mods::default());
+    press(&mut rt, Key::Text("v".into()), Mods::default());
+    assert!(has(&rt, "compared-0") && has(&rt, "compared-1") && !has(&rt, "compared-2"));
+    assert!(tree(&rt).contains("Untrusted input reaches a redirect"));
+    press(&mut rt, Key::Escape, Mods::default());
+    // The dialog fades out.
+    wait(&mut rt, |rt| !has(rt, "compared-0"));
+}

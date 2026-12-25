@@ -1,7 +1,7 @@
 //! A table of a result: its filter and order, the chosen row with its details, and copying.
 
 use super::super::State;
-use super::{Data, ExploreState, Jobs, Project};
+use super::{Data, ExploreState, Jobs, Open};
 use chennai::model::{Cell, NodeDetail, ResultTable};
 use chennai::present::{Spot, csv, order_rows, place_of_row};
 use rune::{TextEdit, Tx};
@@ -123,7 +123,7 @@ impl ExploreState {
     }
 
     /// Take the details that the engine was asked for, when they are there.
-    pub(super) fn take_detail(&mut self, project: &mut Project, jobs: &Jobs) {
+    pub(super) fn take_detail(&mut self, project: &mut Open, jobs: &Jobs) {
         let app = &project.driver.app;
         if app.pending.is_some() {
             return;
@@ -169,11 +169,11 @@ impl State {
         if let Some(kind) = kind.filter(|_| free) {
             self.explore_command(tx, |app| asked = app.open_detail_of(&kind, &cells));
         }
-        let Some(project) = &self.project else { return };
+        let Some(project) = self.hub.project(self.shown) else { return };
         let Some(shown) = self.explore.table_mut() else { return };
         shown.waiting = asked;
         let spot = shown.spot();
-        self.explore.show(spot, project, &self.jobs);
+        self.explore.show(spot, &project, &self.jobs);
         self.explore.doc.center(tx);
     }
 

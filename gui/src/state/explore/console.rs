@@ -92,7 +92,7 @@ impl State {
 
     /// Bring back a line that was run, the one before with `back`.
     pub fn recall_line(&mut self, back: bool) {
-        let Some(project) = &mut self.project else { return };
+        let Some(project) = self.hub.project(self.shown) else { return };
         let repl = &mut project.driver.app.repl;
         match back {
             true => repl.recall_prev(),
@@ -111,7 +111,7 @@ impl State {
         }
         self.explore.suggestions = None;
         self.explore.line = edit("");
-        if let Some(project) = &mut self.project {
+        if let Some(project) = self.hub.project(self.shown) {
             project.driver.app.repl.clear();
         }
         self.explore_command(tx, |app| app.execute(&line));

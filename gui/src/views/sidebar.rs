@@ -1,5 +1,6 @@
-//! The sections, with what there is in each.
+//! The open projects, and the sections of the one on screen with what there is in each.
 
+use super::projects;
 use crate::state::{Section, State, command_key};
 use chennai::findings::Progress;
 use rune::{El, Tx, col, row, text};
@@ -13,13 +14,17 @@ fn count(s: &State, section: Section) -> Option<String> {
         Section::Findings => matches!(app.findings.progress, Progress::Done).then(|| app.findings.open_count().to_string()),
         Section::Components => app.bom_store.as_ref().filter(|b| b.loaded).map(|b| b.total_components.to_string()),
         Section::Agent => app.agent_active.then(|| "working".to_string()),
+        Section::Workflows => {
+            let running = s.workflows_here().filter(|w| !w.status.is_over()).count();
+            (running > 0).then(|| format!("{running} running"))
+        }
         _ => None,
     }
 }
 
 fn item(s: &State, k: &Kit, section: Section) -> El {
     let mut row = SidebarRow::new(section.title())
-        .height(30.0)
+        .height(28.0)
         .selected(s.section == section)
         .on_select(move |s: &mut State, _| s.go(section));
     if let Some(detail) = count(s, section) {
@@ -42,7 +47,7 @@ fn footer(s: &State, k: &Kit) -> El {
     col()
         .w_full()
         .gap(4.0)
-        .child(row().gap(2.0).child(travel("Back", "[", false)).child(travel("Forward", "]", true)))
+        .children(s.ready().then(|| row().gap(2.0).child(travel("Back", "[", false)).child(travel("Forward", "]", true))))
         .child(row().child(
             small(format!("Search  {}", command_key("K")))
                 .on_press(|s: &mut State, _: &mut Tx| s.open_palette())
@@ -59,13 +64,20 @@ fn footer(s: &State, k: &Kit) -> El {
 }
 
 pub fn view(s: &State, k: &Kit) -> El {
-    let name = s.project.as_ref().map_or("chennai", |p| p.name.as_str());
-    let name = chennai::agent::markdown::visible(name);
     let rows = |sections: &[Section]| sections.iter().map(|section| item(s, k, *section)).collect::<Vec<_>>();
-    Sidebar::new()
-        .label("Sections")
-        .section(SidebarSection::new(name).rows(rows(&Section::ALL[..5])))
-        .section(SidebarSection::new("Assistant").rows(rows(&Section::ALL[5..])))
-        .footer(footer(s, k))
+    let mut open = projects::rows(s, k);
+    let button = Button::new(format!("Open another  {}", command_key("O")))
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .on_press(|_: &mut State, tx: &mut Tx| super::start::choose_folder(tx))
         .build(k)
+        .key("open-project");
+    open.push(row().child(button));
+    let mut sidebar = Sidebar::new().label("Projects and sections").section(SidebarSection::new("Projects").rows(open));
+    if s.ready() {
+        sidebar = sidebar
+            .section(SidebarSection::new("Look").rows(rows(&Section::ALL[..5])))
+            .section(SidebarSection::new("Work").rows(rows(&Section::ALL[5..])));
+    }
+    sidebar.footer(footer(s, k)).build(k)
 }

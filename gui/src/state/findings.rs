@@ -3,7 +3,7 @@
 
 use super::source::CodePane;
 use crate::views::code;
-use super::{Jobs, Project, SectionState, State};
+use super::{Jobs, Open, SectionState, State};
 use chennai::agent::explain::{self, explanation};
 use chennai::agent::finding::{Finding, Severity};
 use chennai::agent::triage::Triage;
@@ -136,7 +136,7 @@ fn rows(app: &App) -> Vec<Row> {
 
 impl FindingsState {
     /// Bring the list, the code and the words in line with the core.
-    pub fn update(&mut self, project: &mut Project, jobs: &Jobs) {
+    pub fn update(&mut self, project: &mut Open, jobs: &Jobs) {
         let list = rows(&project.driver.app);
         self.counts = per_file::severities(&project.driver.app.findings.all);
         if *self.rows != list {
@@ -150,7 +150,7 @@ impl FindingsState {
     }
 
     /// Have the file of the chosen step read, when it is not the one that is shown.
-    fn read(&mut self, project: &mut Project, jobs: &Jobs) {
+    fn read(&mut self, project: &mut Open, jobs: &Jobs) {
         let Some(place) = project.driver.app.findings.place() else {
             self.doc = CodePane::default();
             return;
@@ -160,7 +160,7 @@ impl FindingsState {
     }
 
     /// Have the chosen finding put into words. It reads files of the project.
-    pub fn explain(&mut self, project: &mut Project, jobs: &Jobs) {
+    pub fn explain(&mut self, project: &mut Open, jobs: &Jobs) {
         let Some(finding) = project.driver.app.selected_finding() else { return };
         let about = About { id: finding.id.clone(), decision: finding.triage.clone() };
         if self.explained.as_ref() == Some(&about) {
@@ -227,14 +227,14 @@ impl FindingsState {
 }
 
 impl SectionState for FindingsState {
-    fn opened(&mut self, project: &mut Project, jobs: &Jobs) {
+    fn opened(&mut self, project: &mut Open, jobs: &Jobs) {
         let app = &mut project.driver.app;
         app.findings.code_elsewhere = true;
         app.findings.set_grouping(Grouping::Severity);
         self.update(project, jobs);
     }
 
-    fn refresh(&mut self, project: &mut Project, jobs: &Jobs) {
+    fn refresh(&mut self, project: &mut Open, jobs: &Jobs) {
         self.update(project, jobs);
     }
 }
@@ -261,9 +261,9 @@ impl State {
 
     /// Choose a finding of the list, which shows its path and code.
     pub fn select_finding(&mut self, id: &str, tx: &mut Tx) {
-        let Some(project) = &mut self.project else { return };
+        let Some(mut project) = self.hub.project(self.shown) else { return };
         project.driver.app.findings.pick(id);
-        self.findings.update(project, &self.jobs);
+        self.findings.update(&mut project, &self.jobs);
         self.visited();
         self.findings.doc.center(tx);
         tx.scroll_into_view_in("findings", id.to_string());
@@ -283,7 +283,7 @@ impl State {
 
     /// Choose a step of the path.
     pub fn select_step(&mut self, step: usize, tx: &mut Tx) {
-        let Some(project) = &mut self.project else { return };
+        let Some(mut project) = self.hub.project(self.shown) else { return };
         let findings = &mut project.driver.app.findings;
         let count = findings.places_of_selected().len();
         if count == 0 {
@@ -291,7 +291,7 @@ impl State {
         }
         findings.places.selected = step.min(count - 1);
         findings.sync();
-        self.findings.update(project, &self.jobs);
+        self.findings.update(&mut project, &self.jobs);
         self.findings.doc.center(tx);
     }
 
@@ -363,8 +363,8 @@ impl State {
 
     pub fn show_tab(&mut self, tab: Tab, tx: &mut Tx) {
         self.findings.tab = tab;
-        let Some(project) = &mut self.project else { return };
-        self.findings.update(project, &self.jobs);
+        let Some(mut project) = self.hub.project(self.shown) else { return };
+        self.findings.update(&mut project, &self.jobs);
         if tab == Tab::Path {
             self.findings.doc.center(tx);
         }

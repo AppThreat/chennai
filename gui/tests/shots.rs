@@ -82,13 +82,13 @@ fn write_the_screenshots() {
         until!(|rt: &mut Runtime<State>| !rt.state.start.steps.is_empty());
         shot!("starting");
         until!(|rt: &mut Runtime<State>| {
-            rt.state.start.question.is_some() || matches!(rt.state.start.phase, Phase::Failed(_) | Phase::Open)
+            rt.state.question().is_some() || matches!(rt.state.start.phase, Phase::Failed(_) | Phase::Open)
         });
-        if let Some(question) = &stepper.runtime_mut().state.start.question {
+        if let Some(question) = stepper.runtime_mut().state.question().map(str::to_string) {
             // Making the analysis is agreed to; installing anything is not.
-            let yes = !question.text.to_lowercase().contains("install");
+            let yes = !question.to_lowercase().contains("install");
             shot!("question");
-            act!(move |s, _| s.start.answer(yes));
+            act!(move |s, tx| s.answer(yes, tx));
             shot!("analyzing");
             until!(|rt: &mut Runtime<State>| matches!(rt.state.start.phase, Phase::Failed(_) | Phase::Open));
         }

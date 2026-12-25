@@ -179,3 +179,11 @@ pub fn command(rt: &mut Runtime<State>, c: char) {
     }
     press(rt, Key::Command(c), mods);
 }
+
+/// The chord of the section at `number`, from one: the command key with Option on macOS, Alt
+/// elsewhere.
+pub fn section(rt: &mut Runtime<State>, number: char) {
+    let mut mods = Mods { alt: true, ..Mods::default() };
+    mods.cmd = cfg!(target_os = "macos");
+    press(rt, Key::Command(number), mods);
+}

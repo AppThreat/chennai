@@ -79,7 +79,7 @@ fn explore() -> (tempfile::TempDir, Runtime<State>) {
     let dir = tempfile::tempdir().unwrap();
     let mut rt = start(State::default());
     open(&mut rt, scanned(dir.path()));
-    command(&mut rt, '4');
+    section(&mut rt, '4');
     assert_eq!(rt.state.section, Section::Explore);
     (dir, rt)
 }
@@ -216,9 +216,9 @@ fn earlier_results_are_reached_with_back_and_forward() {
 fn a_failure_is_shown_in_full_and_can_be_copied() {
     let (_dir, mut rt) = explore();
     add(&mut rt, |s| {
-        if let Some(project) = &mut s.project {
+        if let Some(driver) = s.app_mut() {
             let message = "eval failed: not a member\natom.method.nmae\n           ^".into();
-            project.driver.app.failure = Some(chennai::app::Failure { what: "atom.method.nmae".into(), message, scroll: 0 });
+            driver.failure = Some(chennai::app::Failure { what: "atom.method.nmae".into(), message, scroll: 0 });
         }
     });
     assert!(has(&rt, "failure") && tree(&rt).contains("not a member"));

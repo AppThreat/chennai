@@ -2,7 +2,7 @@
 //! the file that is shown with the findings in it.
 
 use super::source::CodePane;
-use super::{Jobs, Project, SectionState, State};
+use super::{Jobs, Open, SectionState, State};
 use chennai::agent::finding::Severity;
 use chennai::agent::markdown::visible;
 use chennai::findings::per_file::{self, Tally};
@@ -67,7 +67,7 @@ impl FilesState {
         self.reading_tree
     }
 
-    fn update(&mut self, project: &Project) {
+    fn update(&mut self, project: &Open) {
         let findings = &project.driver.app.findings;
         self.root = findings.root().map(Into::into).or_else(|| project.root());
         self.tallies = Arc::new(per_file::by_path(&findings.all, self.root.as_deref()));
@@ -75,7 +75,7 @@ impl FilesState {
         self.list();
     }
 
-    fn in_file(&mut self, project: &Project) {
+    fn in_file(&mut self, project: &Open) {
         let all = &project.driver.app.findings.all;
         let here = self.file.as_ref().map(|file| {
             per_file::in_file(all, self.root.as_deref(), file)
@@ -108,7 +108,7 @@ impl FilesState {
     }
 
     /// Read the tree when there is none, or when a file with findings is missing from it.
-    fn read_tree(&mut self, project: &Project, jobs: &Jobs) {
+    fn read_tree(&mut self, project: &Open, jobs: &Jobs) {
         let Some(root) = self.root.clone() else { return };
         let keep: BTreeSet<String> =
             per_file::by_file(&project.driver.app.findings.all, Some(&root)).into_keys().collect();
@@ -138,7 +138,7 @@ impl FilesState {
     }
 
     /// Read `file` to show it, unless it is shown.
-    fn read(&mut self, project: &Project, jobs: &Jobs, file: &str) {
+    fn read(&mut self, project: &Open, jobs: &Jobs, file: &str) {
         self.file = Some(file.to_string());
         self.in_file(project);
         self.doc.read(file, self.root.clone(), jobs, |s| &mut s.files.doc);
@@ -152,11 +152,11 @@ impl FilesState {
 }
 
 impl SectionState for FilesState {
-    fn opened(&mut self, project: &mut Project, _jobs: &Jobs) {
+    fn opened(&mut self, project: &mut Open, _jobs: &Jobs) {
         self.update(project);
     }
 
-    fn refresh(&mut self, project: &mut Project, jobs: &Jobs) {
+    fn refresh(&mut self, project: &mut Open, jobs: &Jobs) {
         self.update(project);
         // The tree is read once the section was looked at.
         if self.tree.is_some() {
@@ -164,7 +164,7 @@ impl SectionState for FilesState {
         }
     }
 
-    fn shown(&mut self, project: &mut Project, jobs: &Jobs) {
+    fn shown(&mut self, project: &mut Open, jobs: &Jobs) {
         self.update(project);
         self.read_tree(project, jobs);
         if let Some((file, line)) = self.wanted.take() {
@@ -216,11 +216,11 @@ impl State {
 
     /// Show a file of the tree, at its first finding when no line is named.
     pub fn show_file(&mut self, path: &str, line: Option<u32>, tx: &mut Tx) {
-        let Some(project) = &self.project else { return };
+        let Some(project) = self.hub.project(self.shown) else { return };
         let files = &mut self.files;
         files.cursor = Some(path.to_string());
         let changed = files.file.as_deref() != Some(path);
-        files.read(project, &self.jobs, path);
+        files.read(&project, &self.jobs, path);
         files.line = line.or_else(|| files.here.first().and_then(|h| h.line));
         if changed || line.is_some() {
             files.center(tx);
@@ -289,12 +289,12 @@ impl State {
 
     /// Read the tree again.
     pub fn reload_files(&mut self) {
-        let Some(project) = &self.project else { return };
+        let Some(project) = self.hub.project(self.shown) else { return };
         self.files.tree = None;
         self.files.doc = CodePane::default();
-        self.files.read_tree(project, &self.jobs);
+        self.files.read_tree(&project, &self.jobs);
         if let Some(file) = self.files.file.clone() {
-            self.files.read(project, &self.jobs, &file);
+            self.files.read(&project, &self.jobs, &file);
         }
     }
 

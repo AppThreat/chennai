@@ -100,6 +100,28 @@ fn steps(s: &State, k: &Kit) -> Vec<El> {
         out
     });
     parts.push(col().w_full().py(6.0).children(list));
+    // The question stays with its project, and another one can be looked at meanwhile.
+    if let Some(question) = s.question() {
+        let answer = |yes: bool| move |s: &mut State, tx: &mut Tx| s.answer(yes, tx);
+        parts.push(
+            col()
+                .key("question")
+                .w_full()
+                .padding(12.0)
+                .gap(10.0)
+                .radius(k.radius.md)
+                .border(1.0, k.c.border_base)
+                .role("group")
+                .label("A question before going on")
+                .child(text(visible(question)).font(k.ty.ui).color(k.c.text_base).w_full().wrap())
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(Button::new("Yes, do it").variant(ButtonVariant::Submit).on_press(answer(true)).build(k).key("answer-yes"))
+                        .child(Button::new("No").variant(ButtonVariant::Outline).on_press(answer(false)).build(k).key("answer-no")),
+                ),
+        );
+    }
     if let Phase::Failed(why) = &s.start.phase {
         parts.push(
             text(visible(why))
@@ -136,11 +158,9 @@ fn steps(s: &State, k: &Kit) -> Vec<El> {
         buttons = buttons.child(open_button(k, ButtonVariant::Outline)).child(
             Button::new("Back")
                 .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State, _: &mut Tx| {
-                    s.shut();
-                })
+                .on_press(|s: &mut State, tx: &mut Tx| s.shut(tx))
                 .build(k)
-                .key("back"),
+                .key("start-back"),
         );
         parts.push(buttons);
     }

@@ -1,7 +1,7 @@
 //! The state of the Components section: the packages of the BOM, how they are searched and
 //! sorted, and where the chosen one is used.
 
-use super::{Jobs, Project, SectionState, State};
+use super::{Jobs, Open, SectionState, State};
 use chennai::bom::rows::{self, Column, Package};
 use chennai::bom::uses::Use;
 use rune::{TextEdit, Tx};
@@ -30,7 +30,7 @@ pub struct ComponentsState {
 }
 
 impl ComponentsState {
-    fn update(&mut self, project: &Project) {
+    fn update(&mut self, project: &Open) {
         let store = project.driver.app.bom_store.as_ref().filter(|b| b.loaded);
         let made = store.map(|b| (b.total_components, b.total_vulnerabilities));
         if made == self.made {
@@ -71,7 +71,7 @@ impl ComponentsState {
         self.uses.is_some()
     }
 
-    fn read_uses(&mut self, project: &Project, jobs: &Jobs) {
+    fn read_uses(&mut self, project: &Open, jobs: &Jobs) {
         if self.read || self.reading || !self.loaded {
             return;
         }
@@ -89,11 +89,11 @@ impl ComponentsState {
 }
 
 impl SectionState for ComponentsState {
-    fn opened(&mut self, project: &mut Project, _jobs: &Jobs) {
+    fn opened(&mut self, project: &mut Open, _jobs: &Jobs) {
         self.update(project);
     }
 
-    fn refresh(&mut self, project: &mut Project, jobs: &Jobs) {
+    fn refresh(&mut self, project: &mut Open, jobs: &Jobs) {
         self.update(project);
         // A BOM that arrives while the section was looked at has its uses read too.
         if self.uses.is_some() {
@@ -101,7 +101,7 @@ impl SectionState for ComponentsState {
         }
     }
 
-    fn shown(&mut self, project: &mut Project, jobs: &Jobs) {
+    fn shown(&mut self, project: &mut Open, jobs: &Jobs) {
         self.update(project);
         self.read_uses(project, jobs);
     }

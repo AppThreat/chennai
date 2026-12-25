@@ -11,8 +11,11 @@ pub mod files;
 pub mod findings;
 pub mod keys;
 pub mod overview;
+mod projects;
 pub mod sidebar;
 pub mod start;
+pub mod compare;
+pub mod workflows;
 
 use crate::state::settings::Theme;
 use crate::state::{Section, State};
@@ -36,6 +39,7 @@ fn page(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
         Section::Files => files::view(s, k, cx),
         Section::Explore => explore::view(s, k, cx),
         Section::Components => components::view(s, k, cx),
+        Section::Workflows => workflows::view(s, k, cx),
         Section::Agent => agent::view(s, k, cx),
     }
 }
@@ -48,6 +52,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Section::Files => files::key(s, ev, tx),
         Section::Explore => explore::key(s, ev, tx),
         Section::Components => components::key(s, ev, tx),
+        Section::Workflows => workflows::key(s, ev, tx),
         Section::Agent => agent::key(s, ev, tx),
     }
 }
@@ -64,8 +69,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = kit(s, cx);
     s.window.set(cx.window_size());
     let mut layer = Vec::new();
-    let body = if s.ready() {
-        let main = col().key("main").w_full().h_full().min_h(0.0).min_w(0.0).child(page(s, &k, cx));
+    let body = if s.shown.is_some() {
+        let content = if s.ready() { page(s, &k, cx) } else { start::view(s, &k) };
+        // Keys of its own for each project, so that nothing of one is kept for another's.
+        let main = col().key(format!("main-{}", s.shown.unwrap_or_default())).w_full().h_full().min_h(0.0).min_w(0.0).child(content);
         SplitView::new(main)
             .sidebar(&s.sidebar, |s: &mut State| &mut s.sidebar, sidebar::view(s, &k))
             .titlebar_inset(cx.titlebar_inset())

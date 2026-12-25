@@ -1,6 +1,7 @@
 //! The Findings section: the list on the left, the chosen finding on the right.
 
 use super::{common, detail};
+use crate::state::scrolls::Watched;
 use crate::state::State;
 use crate::state::findings::{GROUPINGS, Row, SEVERITIES};
 use chennai::agent::finding::{Finding, Severity};
@@ -178,6 +179,10 @@ fn ticked_bar(s: &State, k: &Kit) -> El {
         .child(small("Accept  a").on_press(|s: &mut State, tx: &mut Tx| s.decide(Choice::Accept, tx)).build(k).key("ticked-accept"))
         .child(small("Dismiss  x").on_press(|s: &mut State, tx: &mut Tx| s.ask_reason(tx)).build(k).key("ticked-dismiss"))
         .child(small("Postpone  z").on_press(|s: &mut State, tx: &mut Tx| s.decide(Choice::Postpone, tx)).build(k).key("ticked-postpone"))
+        .children((s.findings.ticked.len() > 1).then(|| {
+            small("Compare  v").on_press(|s: &mut State, _: &mut Tx| s.compare = true).build(k).key("ticked-compare")
+        }))
+        .child(small("Patch  p").on_press(|s: &mut State, tx: &mut Tx| s.patch_findings(tx)).build(k).key("ticked-patch"))
         .child(small("Clear  Esc").on_press(|s: &mut State, _: &mut Tx| s.findings.ticked.clear()).build(k).key("ticked-clear"))
 }
 
@@ -259,7 +264,7 @@ fn list(s: &State, k: &Kit, width: f32) -> El {
                 .label("Findings")
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(ScrollSpec::default())
+                .scroll(ScrollSpec::default()).watched(&s.scrolls, "findings")
                 .child(body),
         );
     if !s.findings.ticked.is_empty() {
@@ -305,6 +310,9 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "i" => s.ask_agent(tx),
             "c" => s.copy_path(tx),
             "m" => s.copy_markdown(tx),
+            "p" => s.patch_findings(tx),
+            "v" if s.findings.ticked.len() > 1 => s.compare = true,
+            "v" => s.toast("Tick two findings or more to compare them", tx),
             "g" => {
                 let next = s.app().map(|a| a.findings.grouping.next()).unwrap_or_default();
                 s.group_findings(next, tx);

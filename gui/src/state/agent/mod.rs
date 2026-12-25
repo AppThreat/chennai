@@ -3,7 +3,7 @@
 
 mod transcript;
 
-use super::{Jobs, Project, SectionState, State};
+use super::{Jobs, Open, SectionState, State};
 use chennai::present::FileIndex;
 use rune::{TextEdit, Tx};
 
@@ -49,7 +49,7 @@ impl AgentState {
 }
 
 impl SectionState for AgentState {
-    fn refresh(&mut self, project: &mut Project, _jobs: &Jobs) {
+    fn refresh(&mut self, project: &mut Open, _jobs: &Jobs) {
         self.transcript.sync(&project.driver.app);
     }
 }

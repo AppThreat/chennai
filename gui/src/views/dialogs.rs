@@ -9,28 +9,6 @@ use chennai::keys::Action;
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput, Toast, ToastRegion};
 
-fn question(s: &State, k: &Kit, layer: &mut Vec<El>) {
-    let Some(question) = &s.start.question else { return };
-    let answer = |yes: bool| move |s: &mut State, _: &mut Tx| s.start.answer(yes);
-    Dialog::new("confirm", "Before going on")
-        .open(true)
-        .width(520.0)
-        .fit()
-        .body_padded(true)
-        .on_close(|s: &mut State| s.start.answer(false))
-        .child(text(visible(&question.text)).font(k.ty.ui).color(k.c.text_base).w_full().wrap())
-        .child(
-            row()
-                .w_full()
-                .pt(14.0)
-                .gap(8.0)
-                .justify_end()
-                .child(Button::new("No").variant(ButtonVariant::Outline).on_press(answer(false)).build(k).key("answer-no"))
-                .child(Button::new("Yes, do it").variant(ButtonVariant::Submit).on_press(answer(true)).build(k).key("answer-yes")),
-        )
-        .build(k, layer);
-}
-
 fn reason_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key != Key::Enter {
         return false;
@@ -165,6 +143,7 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
     match item.does {
         Does::Own(own) => match own {
             Own::OpenFolder => super::start::choose_folder(tx),
+            Own::Close => s.shut(tx),
             Own::Theme => s.next_theme(tx),
             Own::Keys => s.keys_shown = true,
             Own::Sidebar => s.sidebar.toggle(),
@@ -186,7 +165,7 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
                 _ => {}
             }
             let findings = entry.name.starts_with("Findings (");
-            let Some(reports) = s.project.as_ref().map(|p| p.driver.reports_dir().to_path_buf()) else { return };
+            let Some(reports) = s.driver().map(|d| d.reports_dir().to_path_buf()) else { return };
             s.command(tx, |app| entry.run(app, &reports));
             if findings {
                 s.go(crate::state::Section::Findings);
@@ -305,13 +284,15 @@ struct Floating {
 
 /// Everything that is modal, the last one on top. What is above the page is drawn from here only,
 /// so what the keys are told about is what is seen. [`super::view`] checks that in debug builds.
-const FLOATING: [Floating; 6] = [
+const FLOATING: [Floating; 8] = [
     Floating { open: more_open, draw: |s, k, layer| super::detail::more_menu(s).build_overlay(k, layer) },
     Floating { open: |s| s.findings.reason.is_some(), draw: reason },
     Floating { open: |s| s.link.is_some(), draw: link },
     Floating { open: |s| s.keys_shown, draw: keys },
     Floating { open: |s| s.palette.open.is_some(), draw: palette },
-    Floating { open: |s| s.start.question.is_some(), draw: question },
+    Floating { open: |s| s.compare, draw: super::compare::view },
+    Floating { open: |s| s.workflows.ask.is_some(), draw: super::workflows::ask },
+    Floating { open: |s| s.closing.is_some(), draw: super::projects::close_question },
 ];
 
 /// The menu of further actions belongs to a finding that is on screen.

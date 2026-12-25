@@ -92,9 +92,9 @@ impl FlowsShown {
 impl State {
     /// Read and centre the code of the chosen step.
     fn follow_step(&mut self, tx: &mut Tx) {
-        let Some(project) = &self.project else { return };
+        let Some(project) = self.hub.project(self.shown) else { return };
         let spot = self.explore.flows().and_then(FlowsShown::spot);
-        self.explore.show(spot, project, &self.jobs);
+        self.explore.show(spot, &project, &self.jobs);
         self.explore.doc.center(tx);
     }
 

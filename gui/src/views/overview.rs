@@ -3,6 +3,7 @@
 
 use super::common;
 use super::findings::severity_badge;
+use crate::state::scrolls::Watched;
 use crate::state::{Section, State};
 use chennai::agent::finding::Severity;
 use chennai::agent::markdown::visible;
@@ -111,8 +112,8 @@ fn state_of_scan(s: &State) -> Option<(&'static str, String)> {
 
 fn top(s: &State, k: &Kit) -> El {
     let facts = &s.overview.facts;
-    let name = s.project.as_ref().map_or_else(String::new, |p| visible(&p.name));
-    let path = s.project.as_ref().map_or_else(String::new, |p| visible(&p.path.display().to_string()));
+    let name = s.session().map_or_else(String::new, |p| visible(p.name()));
+    let path = s.session().map_or_else(String::new, |p| visible(&p.path.display().to_string()));
     let mut out = col()
         .w_full()
         .gap(8.0)
@@ -313,7 +314,7 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .min_h(0.0)
-        .scroll(ScrollSpec::default())
+        .scroll(ScrollSpec::default()).watched(&s.scrolls, "overview")
         .child(col().w_full().padding(16.0).gap(12.0).child(top(s, k)).child(body))
 }
 

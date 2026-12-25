@@ -4,6 +4,7 @@
 use super::code::{self, Mark, MarkKind};
 use super::common;
 use super::findings::severity_badge;
+use crate::state::scrolls::Watched;
 use crate::state::State;
 use crate::state::findings::Tab;
 use chennai::agent::explain::Kind;
@@ -181,7 +182,7 @@ fn path_and_code(s: &State, k: &Kit, space: Room) -> El {
         Some(doc) if doc.file == place.file => {
             // A narrow view does not spend its width on the indentation that the lines share.
             let shift = if space.compact() { doc.indentation_around(place.line) } else { 0 };
-            code::view_shifted(k, code::KEY, doc.clone(), marks, shift)
+            code::view_shifted(k, &s.scrolls, code::KEY, doc.clone(), marks, shift)
         }
         _ => code::message(k, "code-reading", "Reading the file..."),
     };
@@ -191,7 +192,7 @@ fn path_and_code(s: &State, k: &Kit, space: Room) -> El {
         .label("Path from the source to the sink")
         .min_h(0.0)
         .gap(2.0)
-        .scroll(ScrollSpec::default())
+        .scroll(ScrollSpec::default()).watched(&s.scrolls, "path")
         .children(steps);
     // Never more than a third of the window's height.
     let tall = if space.compact() { (height / 5.0).max(72.0) } else { (height * 0.22).max(120.0) };
@@ -215,14 +216,14 @@ fn path_and_code(s: &State, k: &Kit, space: Room) -> El {
     out.w_full().grow(1.0).min_h(0.0).gap(10.0).child(path).child(shown)
 }
 
-fn prose(k: &Kit, key: &str, parts: Vec<El>) -> El {
+fn prose(s: &State, k: &Kit, key: &str, parts: Vec<El>) -> El {
     col()
         .key(key.to_string())
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .gap(2.0)
-        .scroll(ScrollSpec::default())
+        .scroll(ScrollSpec::default()).watched(&s.scrolls, key)
         .children(parts)
         .label(key.to_string())
         .role("document")
@@ -250,7 +251,7 @@ fn explanation(s: &State, k: &Kit, finding: &Finding) -> El {
             .max_w(760.0)
             .wrap()
     });
-    prose(k, "Explanation", lines.collect())
+    prose(s, k, "Explanation", lines.collect())
 }
 
 fn fact(k: &Kit, name: &str, value: String) -> El {
@@ -262,7 +263,7 @@ fn fact(k: &Kit, name: &str, value: String) -> El {
         .child(text(visible(&value)).font(k.ty.ui).color(k.c.text_base).grow(1.0).min_w(0.0).wrap())
 }
 
-fn evidence(k: &Kit, finding: &Finding) -> El {
+fn evidence(s: &State, k: &Kit, finding: &Finding) -> El {
     let proof = &finding.proof;
     let mut facts = vec![
         fact(k, "Proof", format!("{:?} ({:?})", proof.state, proof.kind)),
@@ -288,7 +289,7 @@ fn evidence(k: &Kit, finding: &Finding) -> El {
         facts.push(fact(k, "How to fix", remediation.clone()));
     }
     facts.push(fact(k, "Fingerprint", finding.fingerprint.clone()));
-    prose(k, "Evidence", facts)
+    prose(s, k, "Evidence", facts)
 }
 
 pub fn view(s: &State, k: &Kit, space: Room) -> El {
@@ -312,7 +313,7 @@ pub fn view(s: &State, k: &Kit, space: Room) -> El {
     let body = match s.findings.tab {
         Tab::Path => path_and_code(s, k, space),
         Tab::Explanation => explanation(s, k, finding),
-        Tab::Evidence => evidence(k, finding),
+        Tab::Evidence => evidence(s, k, finding),
     };
     col()
         .key("detail")
