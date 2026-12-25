@@ -25,10 +25,13 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     let atom_str = existing_atom.to_string_lossy().to_string();
     let source_path = source_root.as_ref().map(PathBuf::from);
     let reports_dir = options.reports_dir.unwrap_or_else(|| {
-        let base = source_root.clone().unwrap_or_else(|| {
-            existing_atom.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| ".".into())
-        });
-        PathBuf::from(base).join(".chen").join("chennai-reports")
+        let beside = existing_atom.parent().unwrap_or(Path::new("."));
+        match &source_root {
+            Some(source) => PathBuf::from(source).join(".chen").join("chennai-reports"),
+            // The atom of a project that is opened by its folder lies in its reports directory.
+            None if beside.ends_with(".chen/chennai-reports") => beside.to_path_buf(),
+            None => beside.join(".chen").join("chennai-reports"),
+        }
     });
 
     let bom_store = find_existing_boms(reports_dir.as_path());
