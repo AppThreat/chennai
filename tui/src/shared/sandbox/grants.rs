@@ -366,6 +366,8 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
                 programs.extend(host.var_path("DOTNET_ROOT").filter(|p| !host.is_broad(&resolved(p))));
                 // Where its installers put it, which programs look into whatever `PATH` says.
                 programs.extend(["/usr/local/share/dotnet", "/usr/share/dotnet", "/usr/lib/dotnet"].map(PathBuf::from));
+                // Names the folder of the installation where it is another one, as on Fedora and RHEL.
+                reads.push("/etc/dotnet".into());
                 // Without the second one a .NET program ends at once on a system that has no ICU.
                 for name in ["DOTNET_ROOT", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT"] {
                     if host.vars.contains_key(name) {
