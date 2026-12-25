@@ -31,6 +31,10 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d6
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["devtools"] }
 tempfile = "3"
 
+[lints.rust]
+# The linker of macOS notes that a debug build has too many unwind tables for its compact form.
+linker_messages = "allow"
+
 [profile.release]
 opt-level = "s"
 lto = "thin"

@@ -11,7 +11,7 @@ use crate::views::View;
 use crate::ui::{render, theme::Theme};
 use ratatui::{Terminal, backend::TestBackend};
 use std::path::Path;
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -417,7 +417,7 @@ fn slow_engine() -> crate::engine::Engine {
 #[test]
 fn a_query_waits_for_the_scan_without_stopping_the_interface() {
     let dir = tempfile::tempdir().unwrap();
-    let engine = Arc::new(std::sync::Mutex::new(slow_engine()));
+    let engine = std::sync::Arc::new(std::sync::Mutex::new(slow_engine()));
     let mut app = App::new(Some(engine), "x".into(), Summary::default(), None);
     app.poll_findings(dir.path().to_str(), dir.path());
     assert!(app.engine_is_busy());
