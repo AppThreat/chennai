@@ -411,3 +411,54 @@ fn an_agent_that_goes_on_after_a_large_flow_result() {
         app.apply_agent_event(AgentEvent::Done);
     });
 }
+
+/// Switching between sessions that each hold a thousand findings, and what a session costs.
+#[test]
+#[ignore = "a measurement, not a test"]
+fn eight_sessions_and_the_switch_between_them() {
+    let dir = project();
+    let mut screen = Screen::new();
+    let mut config = crate::config::Config::load(None, None, None);
+    config.enabled = false;
+    config.debug = false;
+    let template = crate::hub::Template { config, engine: None, system_prompt: None, min_severity: None, export: Vec::new() };
+    let limits = crate::config::Limits { engines: 4, engine_memory_percent: 25, analyzers: 1, model_calls: 4, workflows: 2 };
+    let mut hub = crate::hub::Hub::new(template, limits, crate::wake::Waker::default());
+    println!("sessions of 1,000 findings (memory before {} MB)", resident());
+    for n in 0..8 {
+        let reserved = hub.reserve(dir.path());
+        let mut app = empty_app();
+        app.waker = reserved.waker.clone();
+        app.non_atom = true;
+        let findings: Vec<_> = (0..1000u32)
+            .map(|i| {
+                let file = format!("f{}.go", i % 10);
+                finding(&format!("Injection {i}"), (&file, i / 10 + 1), Severity::High, &[(&file, 1, "run(y)")])
+            })
+            .collect();
+        app.open_findings(dir.path(), findings);
+        let driver = crate::driver::Driver::new(app, hub.template().config.clone(), None, dir.path().join("reports"));
+        hub.adopt(reserved, driver);
+        if [0, 3, 7].contains(&n) {
+            println!("  memory with {} session(s) {} MB", n + 1, resident());
+        }
+    }
+    let theme = Theme::dark();
+    let mut took = Vec::new();
+    for i in 0..400 {
+        let start = Instant::now();
+        hub.switch_by(if i % 3 == 0 { -1 } else { 1 });
+        hub.tick();
+        screen
+            .terminal
+            .draw(|frame| {
+                let (strip, area) = ui::sessions::areas(frame.area(), &hub);
+                hub.with_current(|driver| ui::render_in(frame, &mut driver.app, &theme, area));
+                strip.map(|strip| ui::sessions::render_strip(frame, &hub, &theme, strip));
+            })
+            .unwrap();
+        took.push(start.elapsed());
+    }
+    took.sort();
+    println!("  switch and draw p50 {:.2} p99 {:.2} ms", ms(took[200]), ms(took[395]));
+}
