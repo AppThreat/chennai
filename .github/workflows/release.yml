@@ -604,7 +604,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers libxkbcommon0
       - name: Test
-        run: cargo test --locked --manifest-path gui/Cargo.toml --target "${TARGETS%% *}"
+        run: cargo test --no-fail-fast --locked --manifest-path gui/Cargo.toml --target "${TARGETS%% *}"
       # On every run, so that a new dependency without an allowed licence is seen before a tag.
       - name: Build and pack
         env:
