@@ -57,9 +57,10 @@ pub fn items(recent: &[PathBuf]) -> Vec<MenuItem<State>> {
         items.push(view(key(item, &format!("mod+{}", i + 1))));
     }
     let themes = [("As the system", Theme::System), ("Light", Theme::Light), ("Dark", Theme::Dark)].map(|(name, theme)| {
-        MenuItem::with_action(name, move |s: &mut State, _: &mut Tx| {
+        MenuItem::with_action(name, move |s: &mut State, tx: &mut Tx| {
             s.settings.theme = theme;
             s.save_settings();
+            s.say_unsaved(tx);
         })
         .id(format!("theme-{name}"))
     });

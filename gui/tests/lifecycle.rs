@@ -1,0 +1,145 @@
+//! What closing, opening another project and a fault leave behind.
+
+mod support;
+
+use chennai_gui::args::Args;
+use chennai_gui::menu;
+use chennai_gui::state::State;
+use chennai_gui::state::settings::Theme;
+use chennai_gui::state::start::Phase;
+use rune::{MenuItem, Runtime};
+use support::*;
+
+fn entry(title: &str) -> MenuItem<State> {
+    fn find(items: &[MenuItem<State>], title: &str) -> Option<MenuItem<State>> {
+        items.iter().find_map(|item| {
+            let below = || item.children().and_then(|children| find(children, title));
+            (item.title() == title).then(|| item.clone()).or_else(below)
+        })
+    }
+    find(&menu::items(&[]), title).unwrap_or_else(|| panic!("no entry {title}"))
+}
+
+/// Choose an entry of the menu bar.
+fn choose(rt: &mut Runtime<State>, title: &str) {
+    let item = entry(title);
+    rt.state.jobs.handle().unwrap().update(move |s, tx| {
+        item.invoke(s, tx);
+    });
+    settle(rt);
+}
+
+#[test]
+fn a_job_that_stops_by_a_fault_is_said_in_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = start(State::default());
+    open(&mut rt, project(dir.path()));
+    rt.state.jobs.run(|| panic!("out of paper"), |_, (): (), _| {});
+    wait(&mut rt, |rt| rt.state.toasts.iter().any(|t| t.text.contains("out of paper")));
+    assert!(rt.state.project.is_some());
+}
+
+#[test]
+fn settings_that_cannot_be_written_are_said_once_in_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("gui.json");
+    std::fs::write(&file, "{}").unwrap();
+    let mut permissions = file.metadata().unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&file, permissions).unwrap();
+    let mut state = State::default();
+    state.remember_in(file.clone());
+    let mut rt = start(state);
+    choose(&mut rt, "Dark");
+    assert!(rt.state.toasts.iter().any(|t| t.text.contains("were not saved")), "no message");
+    assert_eq!(rt.state.settings.theme, Theme::Dark);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}");
+}
+
+/// A project with an atom, and an engine that never answers: its start does not end.
+#[cfg(unix)]
+mod starting {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    struct Slow {
+        dir: tempfile::TempDir,
+        engine: PathBuf,
+    }
+
+    impl Slow {
+        fn new() -> Slow {
+            let dir = tempfile::tempdir().unwrap();
+            let engine = dir.path().join("engine");
+            // It adds which process it is to a file beside it.
+            std::fs::write(&engine, "#!/bin/sh\necho $$ >> \"$0.pids\"\nexec sleep 60\n").unwrap();
+            std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Slow { dir, engine }
+        }
+
+        fn project(&self, name: &str) -> PathBuf {
+            let project = self.dir.path().join(name);
+            std::fs::create_dir(&project).unwrap();
+            std::fs::write(project.join("app.atom"), "not read by this engine").unwrap();
+            project
+        }
+
+        fn window(&self) -> Runtime<State> {
+            let engine = Some(self.engine.display().to_string());
+            start(State::new(Args { engine, ..Default::default() }))
+        }
+    }
+
+    /// Open `project` from the menu and give the engine that its start runs.
+    fn open_path(rt: &mut Runtime<State>, slow: &Slow, project: &Path) -> String {
+        let pids = slow.engine.with_extension("pids");
+        let count = || std::fs::read_to_string(&pids).map_or(0, |p| p.lines().count());
+        let before = count();
+        let chosen = menu::items(&[project.to_path_buf()]);
+        let recent = chosen.iter().find_map(|i| i.children()).and_then(|c| c.first()).unwrap().clone();
+        rt.state.jobs.handle().unwrap().update(move |s, tx| {
+            recent.invoke(s, tx);
+        });
+        wait(rt, |_| count() > before);
+        std::fs::read_to_string(&pids).unwrap().lines().last().unwrap().to_string()
+    }
+
+    fn runs(pid: &str) -> bool {
+        Command::new("kill").args(["-0", pid]).output().unwrap().status.success()
+    }
+
+    fn files(project: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(project).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn another_project_and_closing_end_the_engine_of_a_start_that_is_not_over() {
+        let slow = Slow::new();
+        let (first, second) = (slow.project("first"), slow.project("second"));
+        let mut rt = slow.window();
+        let one = open_path(&mut rt, &slow, &first);
+        assert_eq!(rt.state.start.phase, Phase::Starting);
+        assert!(runs(&one));
+
+        let two = open_path(&mut rt, &slow, &second);
+        assert!(!runs(&one), "the engine of the first project still runs");
+        assert!(runs(&two));
+        assert_eq!(rt.state.start.path.as_deref(), Some(second.as_path()));
+
+        choose(&mut rt, "Close project");
+        assert!(!runs(&two), "the engine of the closed project still runs");
+        // The answer of a start that was given up changes nothing.
+        for _ in 0..20 {
+            settle(&mut rt);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(rt.state.start.phase, Phase::Welcome);
+        for project in [&first, &second] {
+            assert!(files(project).contains(&"app.atom".to_string()), "{:?}", files(project));
+        }
+    }
+}

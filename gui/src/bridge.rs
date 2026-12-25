@@ -1,10 +1,12 @@
 //! Between the core's threads and the window: opening a project on a worker, and waking the
 //! window when the core has something.
 
+use crate::state::jobs::panic_words;
 use crate::state::{Jobs, Project, State};
 use chennai::startup::{Host, Notice, Options, Project as Looked};
 use chennai::wake::Waker;
 use rune::AppHandle;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -82,7 +84,11 @@ pub fn open(s: &mut State, path: PathBuf) {
     let options = s.args.options(path.clone(), s.waker.clone());
     let window = Window { handle, generation };
     s.jobs.run(
-        move || start(options, &window),
+        move || {
+            // A fault in the core ends this start and not the window.
+            catch_unwind(AssertUnwindSafe(|| start(options, &window)))
+                .unwrap_or_else(|panic| Err(format!("chennai-gui stopped while it opened the project: {}", panic_words(&*panic))))
+        },
         move |s, started, tx| {
             if s.start.generation != generation {
                 return;
