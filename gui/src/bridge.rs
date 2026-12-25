@@ -83,8 +83,12 @@ pub fn open(s: &mut State, path: PathBuf) {
     s.start.step("Look at the project");
     let options = s.args.options(path.clone(), s.waker.clone());
     let window = Window { handle, generation };
+    let ending = s.ending.take();
     s.jobs.run(
         move || {
+            if let Some(ending) = ending {
+                ending.join().ok();
+            }
             // A fault in the core ends this start and not the window.
             catch_unwind(AssertUnwindSafe(|| start(options, &window)))
                 .unwrap_or_else(|panic| Err(format!("chennai-gui stopped while it opened the project: {}", panic_words(&*panic))))

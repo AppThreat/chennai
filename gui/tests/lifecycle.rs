@@ -106,6 +106,12 @@ mod starting {
         std::fs::read_to_string(&pids).unwrap().lines().last().unwrap().to_string()
     }
 
+    /// Close the project, and wait for the thread that ends its programs.
+    fn close(rt: &mut Runtime<State>) {
+        choose(rt, "Close project");
+        rt.state.ending.take().expect("nothing is ended").join().unwrap();
+    }
+
     fn runs(pid: &str) -> bool {
         Command::new("kill").args(["-0", pid]).output().unwrap().status.success()
     }
@@ -145,7 +151,7 @@ mod starting {
         }
         let running = children();
         assert!(!running.is_empty(), "no engine was started: {:?}", rt.state.start.phase);
-        choose(&mut rt, "Close project");
+        close(&mut rt);
         assert!(running.iter().all(|p| !runs(p)), "still running: {running:?}");
         assert!(children().is_empty());
     }
@@ -164,7 +170,7 @@ mod starting {
         assert!(runs(&two));
         assert_eq!(rt.state.start.path.as_deref(), Some(second.as_path()));
 
-        choose(&mut rt, "Close project");
+        close(&mut rt);
         assert!(!runs(&two), "the engine of the closed project still runs");
         // The answer of a start that was given up changes nothing.
         for _ in 0..20 {

@@ -118,6 +118,9 @@ pub struct State {
     pub jobs: Jobs,
     /// The programs of the project that is open or opening.
     pub scope: Scope,
+    /// Ends the programs of the projects that were closed. The next start waits for it, because
+    /// it may be about the same project.
+    pub ending: Option<std::thread::JoinHandle<()>>,
     pub section: Section,
     /// Welcome, the steps of a start, or why it failed. Over when a project is open.
     pub start: start::Start,
@@ -192,10 +195,18 @@ impl State {
             project.driver.app.cancel_agent();
             project.driver.app.cancel_flow();
         }
-        // The analyzers, the engine and the tools of the project end with it.
-        self.scope.end();
-        self.scope = Scope::default();
+        // The analyzers, the engine and the tools of the project end with it. They may take a few
+        // seconds, which the window does not wait for.
+        let (scope, project) = (std::mem::take(&mut self.scope), self.project.take());
         self.scope.enter();
+        let before = self.ending.take();
+        self.ending = Some(std::thread::spawn(move || {
+            if let Some(before) = before {
+                before.join().ok();
+            }
+            scope.end();
+            drop(project);
+        }));
         self.reset();
     }
 
