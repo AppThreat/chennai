@@ -46,7 +46,9 @@ pub(super) fn render_status(frame: &mut Frame, app: &App, theme: &Theme, area: R
 
     // Background task indicators (mini icon-based progress).
     if let Ok(tasks) = app.bg_progress.lock() {
-        for task in tasks.iter() {
+        // What went well is no news once everything is done.
+        let starting = tasks.iter().any(|t| t.status == BgStatus::Running);
+        for task in tasks.iter().filter(|t| starting || t.status != BgStatus::Done) {
             let (color, icon) = match &task.status {
                 BgStatus::Running => (theme.accent, "\u{2026}"), // …
                 BgStatus::Done => (theme.num, "\u{2713}"),       // ✓

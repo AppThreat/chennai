@@ -445,6 +445,10 @@ pub fn hints(app: &App) -> (&'static str, Vec<(String, &'static str)>) {
             let what = [(Enter, "open"), (NextPanel, "next panel"), (NextView, "next view")];
             (place, what.map(|(a, w)| (Context::Panels, a, w)))
         }
+        Context::Findings if app.findings.all.is_empty() => {
+            let what = [(Context::Panels, Down, "scroll"), (Context::Panels, NextView, "next view"), (Context::Panels, NextPanel, "next panel")];
+            ("Findings", what)
+        }
         Context::Findings => (
             "Findings",
             [(context, Into, "path"), (context, Explain, "explain"), (context, Filter, "search")],

@@ -569,3 +569,15 @@ fn a_table_says_how_many_rows_its_filter_lets_through() {
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.status, "these rows have no details");
 }
+
+#[test]
+fn with_no_finding_the_last_line_names_keys_that_do_something() {
+    let mut app = plain();
+    app.findings.open = true;
+    app.bg_progress.lock().unwrap().push(crate::app::BgTaskInfo { name: "atom".into(), status: crate::app::BgStatus::Done });
+    for (width, height) in [(80, 24), (120, 40), (200, 60)] {
+        let text = screen(&mut app, width, height);
+        let last = text.lines().last().unwrap();
+        assert!(last.contains("v next view") && !last.contains("explain") && !last.contains("atom"), "{last}");
+    }
+}
