@@ -33,6 +33,18 @@ pub fn beside_or_on_path(name: &str, own: Option<&Path>, project: &Path) -> Opti
     beside.or_else(|| in_folders(&path_outside(project.as_deref())?, name, cfg!(windows)))
 }
 
+/// The folder of the program `exe`, and for one inside a macOS application also the folder that
+/// holds the application, where the other programs of a release are.
+pub fn own_folders(exe: &Path) -> Vec<PathBuf> {
+    let Some(own) = exe.parent() else { return Vec::new() };
+    let mut out = vec![own.to_path_buf()];
+    if own.ends_with("Contents/MacOS") {
+        let application = own.ancestors().nth(2).filter(|a| a.extension().is_some_and(|e| e == "app"));
+        out.extend(application.and_then(Path::parent).map(Path::to_path_buf));
+    }
+    out
+}
+
 /// `PATH` without the folders that are relative or lie in the project, whose programs are not the
 /// user's. `node_modules/.bin` of a project is often on it.
 pub fn path_outside(project: Option<&Path>) -> Option<OsString> {
@@ -140,6 +152,13 @@ mod tests {
         // The programs of the user can lie in the home folder that is analyzed.
         let home = std::env::home_dir().unwrap();
         assert_eq!(outside([home.join("bin")].into_iter(), Some(&home)), [home.join("bin")]);
+    }
+
+    #[test]
+    fn a_program_in_an_application_has_the_folder_of_the_application_too() {
+        let inside = Path::new("/opt/chennai/chennai.app/Contents/MacOS/chennai-gui");
+        assert_eq!(own_folders(inside), [inside.parent().unwrap(), Path::new("/opt/chennai")]);
+        assert_eq!(own_folders(Path::new("/opt/chennai/chennai-gui")), [Path::new("/opt/chennai")]);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use super::{Jobs, Project, SectionState, State};
 use chennai::agent::explain::{self, explanation};
 use chennai::agent::finding::{Finding, Severity};
 use chennai::app::App;
-use chennai::findings::{Choice, Grouping, markdown_of, set_aside, short_title};
+use chennai::findings::{Choice, Grouping, markdown_of, set_aside, plain_title};
 use rune::{TextEdit, Tx};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -71,8 +71,8 @@ fn heading(finding: &Finding, grouping: Grouping) -> String {
         Grouping::Call => place(finding),
         Grouping::File => finding.sink.file.clone(),
         Grouping::Cwe => match &finding.cwe {
-            Some(cwe) => format!("{cwe} {}", short_title(&finding.title)),
-            None => short_title(&finding.title),
+            Some(cwe) => format!("{cwe} {}", plain_title(&finding.title)),
+            None => plain_title(&finding.title),
         },
         Grouping::Severity => format!("{:?}", finding.severity),
     }

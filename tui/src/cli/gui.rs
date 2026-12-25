@@ -57,6 +57,16 @@ fn desktop() -> bool {
             .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()))
 }
 
+/// chennai-gui next to chennai, in the macOS application next to it, or else on `PATH`.
+fn find(own: Option<&Path>, project: &Path) -> Option<std::path::PathBuf> {
+    let bundle = |dir: &Path| dir.join("chennai.app/Contents/MacOS");
+    let beside = own.and_then(|dir| {
+        programs::startable(&dir.join(NAME))
+            .or_else(|| cfg!(target_os = "macos").then(|| programs::startable(&bundle(dir).join(NAME))).flatten())
+    });
+    beside.or_else(|| programs::beside_or_on_path(NAME, None, project))
+}
+
 /// Start chennai-gui. Returns the status to leave with.
 pub fn open(args: &Args) -> Result<i32, Box<dyn std::error::Error>> {
     let project = match &args.command {
@@ -64,7 +74,7 @@ pub fn open(args: &Args) -> Result<i32, Box<dyn std::error::Error>> {
         _ => args.path.clone().map_or_else(std::env::current_dir, Ok)?,
     };
     let beside = std::env::current_exe().ok();
-    let found = programs::beside_or_on_path(NAME, beside.as_deref().and_then(Path::parent), &project);
+    let found = find(beside.as_deref().and_then(Path::parent), &project);
     let Some(program) = found else {
         eprintln!("{MISSING}");
         return Ok(2);
@@ -80,4 +90,24 @@ pub fn open(args: &Args) -> Result<i32, Box<dyn std::error::Error>> {
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     command.spawn().map_err(|e| format!("{} did not start: {e}", program.display()))?;
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_program_beside_chennai_comes_first_and_then_the_one_in_the_application() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) { "chennai-gui.exe" } else { NAME };
+        let bundled = dir.path().join("chennai.app/Contents/MacOS");
+        std::fs::create_dir_all(&bundled).unwrap();
+        std::fs::write(bundled.join(name), "").unwrap();
+        let found = || find(Some(dir.path()), &dir.path().join("project"));
+        if cfg!(target_os = "macos") {
+            assert_eq!(found(), Some(bundled.join(name)));
+        }
+        std::fs::write(dir.path().join(name), "").unwrap();
+        assert_eq!(found(), Some(dir.path().join(name)));
+    }
 }

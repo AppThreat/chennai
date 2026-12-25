@@ -3,7 +3,7 @@
 
 use crate::state::State;
 use crate::state::source::Doc;
-use rune::{El, GrowthSpec, ScrollSpec, col, row, text};
+use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
 use rune_kit::Kit;
 use rune_kit::syntax::SyntaxTheme;
 use std::borrow::Cow;
@@ -32,6 +32,9 @@ pub struct Mark {
     pub label: String,
 }
 
+/// What pressing a marked line does, with the number of the line.
+pub type Press = fn(&mut State, u32, &mut Tx);
+
 pub fn line_key(line: u32) -> String {
     format!("L{line}")
 }
@@ -44,10 +47,12 @@ struct Layout {
     width: f32,
     /// The most white space that is left out at the start of a line, in bytes.
     shift: usize,
+    /// What pressing a marked line does.
+    press: Option<Press>,
 }
 
 fn one(k: &Kit, theme: &SyntaxTheme, doc: &Doc, marks: &[Mark], at: usize, layout: Layout) -> El {
-    let Layout { digits, width, shift } = layout;
+    let Layout { digits, width, shift, press } = layout;
     let number = at as u32 + 1;
     let mark = marks
         .iter()
@@ -84,16 +89,33 @@ fn one(k: &Kit, theme: &SyntaxTheme, doc: &Doc, marks: &[Mark], at: usize, layou
     if let Some(accent) = accent {
         out = out.fill(accent.alpha(if mark.is_some_and(|m| m.kind == MarkKind::Chosen) { 0.18 } else { 0.09 }));
     }
+    if let (Some(press), Some(mark)) = (press, mark) {
+        out = out
+            .role("button")
+            .label(format!("Line {number}, mark {}: {}", mark.label, chennai::agent::markdown::visible(content)))
+            .focusable(true)
+            .press_on_return()
+            .on_press(move |s: &mut State, tx: &mut Tx| press(s, number, tx));
+    }
     out
 }
 
 /// The code of `doc` in a box that scrolls both ways.
 pub fn view(k: &Kit, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>) -> El {
-    view_shifted(k, key, doc, marks, 0)
+    view_with(k, key, doc, marks, 0, None)
 }
 
 /// [`view`] without up to `shift` bytes of the white space that each line begins with.
 pub fn view_shifted(k: &Kit, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>, shift: usize) -> El {
+    view_with(k, key, doc, marks, shift, None)
+}
+
+/// [`view`] whose marked lines can be pressed.
+pub fn pressable(k: &Kit, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>, press: Option<Press>) -> El {
+    view_with(k, key, doc, marks, 0, press)
+}
+
+fn view_with(k: &Kit, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>, shift: usize, press: Option<Press>) -> El {
     let count = match &doc.lines {
         Ok(lines) => lines.len(),
         Err(why) => return message(k, key, why),
@@ -107,7 +129,7 @@ pub fn view_shifted(k: &Kit, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>,
         count,
         LINE,
         |_: &State, i| Cow::Owned(line_key(i as u32 + 1)),
-        move |_: &State, i| one(&kit, &theme, &doc, &marks, i, Layout { digits, width, shift }),
+        move |_: &State, i| one(&kit, &theme, &doc, &marks, i, Layout { digits, width, shift, press }),
     );
     // One element cannot scroll both ways, so the lines scroll up and down inside a box that
     // scrolls sideways.
