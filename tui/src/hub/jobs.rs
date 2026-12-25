@@ -20,7 +20,6 @@ pub enum Start {
     Scan,
     Audit { objective: Option<String>, token_budget: Option<u64> },
     Patch,
-    /// A patch for the finding with this id, for an interface that can choose several.
     Question(String),
     Bom,
 }
