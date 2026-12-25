@@ -457,6 +457,8 @@ pub struct App {
     pub context: Arc<ProjectContext>,
     /// Whether the analysis that is shown is still about the code.
     pub analysis: Checking,
+    /// The scan of the whole project that follows the one of the open analysis.
+    pub(crate) whole: crate::findings::Whole,
     /// The findings that workflows of this session reported, which stay when the rules are applied
     /// again.
     pub(crate) from_workflows: Vec<crate::agent::finding::Finding>,
@@ -590,6 +592,7 @@ impl App {
             waker: Waker::default(),
             context: crate::shared::context::current_or_user(),
             analysis: Checking::default(),
+            whole: Default::default(),
             from_workflows: Vec::new(),
             requested: None,
             quit_asked: false,

@@ -333,3 +333,30 @@ mod engines {
         assert!(engine(&hub, second).is_none());
     }
 }
+
+#[test]
+fn a_session_where_something_was_not_looked_at_says_that_it_failed() {
+    let (_dir, paths) = projects(&["a"]);
+    let (mut hub, _woken) = hub(4);
+    add(&mut hub, &paths[0]);
+    let state = |hub: &mut Hub, change: &dyn Fn(&mut App)| {
+        let State::Open(driver) = &mut hub.sessions[0].state else { panic!() };
+        change(&mut driver.app);
+        hub.sessions[0].look(true, &[]);
+        hub.sessions[0].row.state.clone()
+    };
+    assert_eq!(state(&mut hub, &|_| {}), "ready");
+    let unapplied = |app: &mut App| app.findings.progress = crate::findings::Progress::Failed("made up".into());
+    assert_eq!(state(&mut hub, &unapplied), "failed: the rules were not applied");
+    let missed = |app: &mut App| {
+        app.findings.progress = crate::findings::Progress::Done;
+        app.findings.missed = vec!["Python".into()];
+    };
+    assert_eq!(state(&mut hub, &missed), "failed: Python not analyzed");
+    let analyzer = |app: &mut App| {
+        app.findings.missed.clear();
+        let status = crate::app::BgStatus::Failed("made up".into());
+        app.bg_progress.lock().unwrap().push(crate::app::BgTaskInfo { name: "golem".into(), status });
+    };
+    assert_eq!(state(&mut hub, &analyzer), "failed: golem");
+}

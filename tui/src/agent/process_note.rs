@@ -126,7 +126,20 @@ impl ProcessNote {
     /// Add the findings of a run to those of the project.
     pub fn save_findings(source_root: Option<&str>, findings: &crate::agent::finding::FindingSet) -> Result<(), String> {
         let base = source_root.ok_or("no source root configured")?;
-        let records = findings.findings.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>();
+        // The digest says which code a finding is about, for as long as it is shown again.
+        let mut sources = crate::scan::source::Sources::new(source_root);
+        let records = findings
+            .findings
+            .iter()
+            .map(|finding| {
+                let mut finding = finding.clone();
+                let line = finding.sink.line.filter(|_| finding.code_digest.is_none());
+                if line.is_some_and(|l| !sources.exact_statement(&finding.sink.file, l).trim().is_empty()) {
+                    finding.code_digest = Some(super::triage::code_digest(&finding, &mut sources));
+                }
+                serde_json::to_value(finding)
+            })
+            .collect::<Result<Vec<_>, _>>();
         let records = records.map_err(|e| format!("serialize findings: {e}"))?;
         super::state::merge_findings(std::path::Path::new(base), &records)
     }

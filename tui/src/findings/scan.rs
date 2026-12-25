@@ -1,7 +1,7 @@
 //! The scan of the rules in the background, and what its result does to the screen.
 
 use super::{Outcome, Progress};
-use crate::agent::finding::Finding;
+use crate::agent::finding::{Finding, FindingSet};
 use crate::agent::fingerprint::relative_file;
 use crate::agent::record::RunRecord;
 use crate::agent::threat_model::ThreatModel;
@@ -9,10 +9,49 @@ use crate::agent::triage;
 use crate::agent::{AgentCtx, rate, review};
 use crate::app::{App, BgStatus, Panel};
 use crate::evidence::Evidence;
-use crate::scan;
+use crate::scan::{self, run};
 use crate::views::{View, one_line};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
+
+/// The scan of the whole project that follows the one of the analysis that is open.
+#[derive(Default)]
+pub struct Whole {
+    due: bool,
+    job: Option<mpsc::Receiver<Step>>,
+    /// The thread asks the engine of the session.
+    holds_engine: bool,
+}
+
+impl Whole {
+    /// Whether its thread reads the analysis.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub(crate) fn is_running(&self) -> bool {
+        self.due || self.job.is_some()
+    }
+}
+
+enum Step {
+    Looking(run::Looking),
+    /// With the parts of the project that could not be analyzed.
+    Done(Result<(Outcome, Vec<String>), String>),
+}
+
+/// The findings of a scan as they are shown: without those that are out of scope.
+fn shown(findings: FindingSet, mut left_out: Vec<String>, root: Option<&str>) -> (Vec<Finding>, Vec<String>) {
+    let (refuted, shown): (Vec<_>, Vec<_>) = findings.findings.into_iter().partition(Finding::refuted);
+    if !refuted.is_empty() {
+        left_out.push(format!("{} finding(s) are out of scope by the project's threat model.", refuted.len()));
+    }
+    let mut shown = shown;
+    if let Some(root) = root {
+        crate::findings::kept::add_of_runs(Path::new(root), &mut shown, &mut left_out);
+    }
+    (shown.into_iter().map(|finding| relative_steps(finding, root)).collect(), left_out)
+}
 
 /// Apply the rules, and what the threat model of the project says about their findings.
 fn run(ctx: &AgentCtx) -> Result<Outcome, String> {
@@ -26,13 +65,9 @@ fn run(ctx: &AgentCtx) -> Result<Outcome, String> {
     triage::apply_to(ctx);
     let mut findings = std::mem::take(&mut *ctx.findings.lock().unwrap());
     rate::rate(&mut findings, threat_model.as_ref());
-    let (refuted, shown): (Vec<_>, Vec<_>) = findings.findings.into_iter().partition(Finding::refuted);
-    let mut left_out = std::mem::take(&mut ctx.run.lock().unwrap().scan_notes);
-    if !refuted.is_empty() {
-        left_out.push(format!("{} finding(s) are out of scope by the project's threat model.", refuted.len()));
-    }
-    let shown = shown.into_iter().map(|finding| relative_steps(finding, root.as_deref())).collect();
-    Ok(Outcome { findings: shown, left_out, complete })
+    let left_out = std::mem::take(&mut ctx.run.lock().unwrap().scan_notes);
+    let (findings, left_out) = shown(findings, left_out, root.as_deref());
+    Ok(Outcome { findings, left_out, complete })
 }
 
 /// Name the files on the path as the finding does, relative to the project.
@@ -107,11 +142,125 @@ impl App {
                 Err("the scan stopped unexpectedly".into())
             }
             // A scan that was started just now, or one that had no analysis to start with.
-            _ => return waiting,
+            _ => return waiting | self.poll_whole(),
         };
         self.findings.result = None;
         self.finish_scan(result);
+        self.poll_whole();
         true
+    }
+
+    /// What `chennai scan` would be asked to look at for this session, when there is such a thing.
+    fn whole_scan(&self) -> Option<run::Options> {
+        let spec = self.analysis.spec.as_ref()?;
+        // A binary has one analysis, which blint would make again.
+        if spec.language.as_deref() == Some("binary") {
+            return None;
+        }
+        let path = match &spec.atom {
+            Some(atom) if spec.named_atom => atom.clone(),
+            _ => spec.source.clone(),
+        };
+        Some(run::Options {
+            path,
+            source: Some(spec.source.clone()),
+            engine: spec.engine.clone(),
+            reports_dir: spec.named_reports.then(|| spec.reports_dir.clone()),
+            ..Default::default()
+        })
+    }
+
+    /// Start the scan of the whole project when its turn has come, and take what it says. Returns
+    /// whether something changed.
+    fn poll_whole(&mut self) -> bool {
+        let mut changed = false;
+        let settled = self.findings.result.is_none()
+            && !self.analysis.is_running()
+            && self.init_phase == crate::app::InitPhase::Ready
+            && !self.bg_progress.lock().is_ok_and(|tasks| tasks.iter().any(|t| t.status == BgStatus::Running));
+        if self.whole.due && self.whole.job.is_none() && settled {
+            self.whole.due = false;
+            if let Some(options) = self.whole_scan() {
+                self.start_whole(options);
+                changed = true;
+            }
+        }
+        while let Some(job) = &self.whole.job {
+            match job.try_recv() {
+                Ok(Step::Looking(run::Looking::At(part))) => self.findings.looking = Some(one_line(&part)),
+                Ok(Step::Looking(run::Looking::EngineFree)) => self.whole.holds_engine = false,
+                Ok(Step::Done(result)) => self.finish_whole(result),
+                Err(mpsc::TryRecvError::Disconnected) => self.finish_whole(Err("the scan stopped unexpectedly".into())),
+                Err(mpsc::TryRecvError::Empty) => break,
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    fn start_whole(&mut self, options: run::Options) {
+        let held = self.engine.clone().map(|engine| run::Held { atom: PathBuf::from(&self.atom_path), engine });
+        self.whole.holds_engine = held.is_some();
+        self.findings.looking = Some("the rest of the project".into());
+        // What this session could not open is left as it is: another chennai may have it.
+        let failed = (self.engine.is_none() && self.backend.is_none()).then(|| match &self.findings.progress {
+            Progress::Failed(why) => why.clone(),
+            _ => "it could not be opened".into(),
+        });
+        let (tx, rx) = mpsc::channel();
+        self.whole.job = Some(rx);
+        let waker = self.waker.clone();
+        self.context.spawn(move || {
+            let _wake = waker.on_drop();
+            let tx = tx;
+            let say = |step| {
+                let _ = tx.send(Step::Looking(step));
+                waker.wake();
+            };
+            let found = run::for_interface(&options, held, failed.as_deref(), &say).map(|looked| {
+                let root = options.source.as_deref().map(|s| s.to_string_lossy().into_owned());
+                let (findings, left_out) = shown(looked.findings, looked.left_out, root.as_deref());
+                (Outcome { findings, left_out, complete: looked.complete }, looked.missed)
+            });
+            let _ = tx.send(Step::Done(found));
+        });
+    }
+
+    fn finish_whole(&mut self, result: Result<(Outcome, Vec<String>), String>) {
+        self.whole.job = None;
+        self.whole.holds_engine = false;
+        self.findings.looking = None;
+        match result {
+            Ok((mut outcome, missed)) => {
+                // What was decided while the scan ran stays.
+                for finding in &mut outcome.findings {
+                    if let Some(old) = self.findings.all.iter().find(|f| f.fingerprint == finding.fingerprint) {
+                        finding.set_triage(old.triage.clone());
+                    }
+                }
+                crate::findings::merge_into(&mut outcome.findings, &self.from_workflows);
+                self.findings.whole = true;
+                self.analysis.note = None;
+                if matches!(self.findings.progress, Progress::Done) {
+                    self.findings.renew(outcome);
+                } else {
+                    self.findings.accept(outcome);
+                }
+                self.findings.missed = missed;
+                self.status = self.findings_status();
+            }
+            // What the session says already is about all there is.
+            Err(_) if matches!(self.findings.progress, Progress::Failed(_)) => {}
+            Err(why) => {
+                let note = format!("The rest of the project was not analyzed: {}", one_line(&why));
+                self.findings.missed.push("the rest of the project".into());
+                self.findings.complete = false;
+                if !self.findings.left_out.contains(&note) {
+                    self.findings.left_out.push(note.clone());
+                }
+                self.status = note;
+            }
+        }
     }
 
     /// Why there is no analysis although all tasks of the start are done.
@@ -133,6 +282,12 @@ impl App {
     }
 
     pub(crate) fn start_scan(&mut self, source_root: Option<&str>, reports_dir: &Path) {
+        // What is shown is of the whole project, so the new analysis is looked at as part of it.
+        if self.findings.refreshing && self.findings.whole && self.whole_scan().is_some() {
+            self.findings.refreshing = false;
+            self.whole.due = true;
+            return;
+        }
         let root = source_root.map(String::from).or_else(|| self.source_root.clone());
         let engine = self.engine.clone();
         let backend = self.backend.as_ref().map(|b| b.clone_box());
@@ -169,6 +324,8 @@ impl App {
             && self.pending.is_none()
             && !self.agent_active
             && self.agent_transcript.is_empty();
+        // What the whole project has is found next, where there is more than this analysis.
+        self.whole.due = self.whole_scan().is_some();
         let from_workflows = self.from_workflows.clone();
         let result = result.map(|mut outcome| {
             crate::findings::merge_into(&mut outcome.findings, &from_workflows);
@@ -233,12 +390,17 @@ impl App {
         counts
     }
 
+    /// Whether the findings are still being completed with those of the whole project.
+    pub fn is_looking_at_more(&self) -> bool {
+        self.whole.is_running()
+    }
+
     pub fn scan_is_running(&self) -> bool {
         self.findings.progress == Progress::Running || self.findings.result.is_some()
     }
 
     /// Whether a request to the engine would have to wait.
     pub fn engine_is_busy(&self) -> bool {
-        self.engine.as_ref().is_some_and(|e| self.scan_is_running() || e.try_lock().is_err())
+        self.engine.as_ref().is_some_and(|e| self.scan_is_running() || self.whole.holds_engine || e.try_lock().is_err())
     }
 }

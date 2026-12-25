@@ -161,12 +161,18 @@ impl Session {
                 Some("agent") => {
                     format!("agent: {}", driver.app.agent_last_tool.as_deref().unwrap_or("thinking"))
                 }
+                // What is there is said while the other parts of the project are looked at.
+                Some(LOOKING) => match &driver.app.findings.looking {
+                    Some(part) => format!("{} findings, looking at {part}", driver.app.findings.open_count()),
+                    None => LOOKING.into(),
+                },
                 Some(what) => what.into(),
                 None if running.is_some() => running.map(Workflow::words).unwrap_or_default(),
                 None if self.asleep => "asleep".into(),
-                None => match driver.app.findings.all.len() {
-                    0 => "ready".into(),
-                    _ => format!("{} findings", driver.app.findings.open_count()),
+                None => match failure_of(&driver.app) {
+                    Some(failure) => failure,
+                    None if driver.app.findings.all.is_empty() => "ready".into(),
+                    None => format!("{} findings", driver.app.findings.open_count()),
                 },
             },
         };
@@ -187,6 +193,28 @@ impl Session {
 }
 
 const CHECKING: &str = "checking the analysis";
+const LOOKING: &str = "looking at the rest of the project";
+
+/// What to say about a session where something that was to be looked at was not. It begins with
+/// "failed", which is what is left of it where there is little room.
+fn failure_of(app: &App) -> Option<String> {
+    let findings = &app.findings;
+    let analyzer = app.bg_progress.lock().ok().and_then(|tasks| {
+        let failed = |t: &&crate::app::BgTaskInfo| t.name != "cdxgen" && matches!(t.status, crate::app::BgStatus::Failed(_));
+        tasks.iter().rev().find(failed).map(|t| t.name.clone())
+    });
+    let why = if matches!(findings.progress, crate::findings::Progress::Failed(_)) {
+        "the rules were not applied".to_string()
+    } else if !findings.missed.is_empty() {
+        format!("{} not analyzed", findings.missed.join(", "))
+    } else {
+        analyzer.clone()?
+    };
+    Some(match findings.open_count() {
+        0 => format!("failed: {why}"),
+        n => format!("failed: {why}, {n} findings"),
+    })
+}
 
 /// What `app` works on now, in the words of a list of sessions.
 fn work_of(app: &App) -> Option<&'static str> {
@@ -203,6 +231,8 @@ fn work_of(app: &App) -> Option<&'static str> {
         Some("running a query")
     } else if app.analysis.is_running() {
         Some(CHECKING)
+    } else if app.whole.is_running() {
+        Some(LOOKING)
     } else {
         None
     }
@@ -611,7 +641,7 @@ impl Hub {
     pub fn at_work(&self) -> Vec<(String, &'static str)> {
         let working = self.sessions.iter().filter_map(|s| Some((s.name().to_string(), s.working()?)));
         // Looking at an analysis again loses nothing.
-        let mut all: Vec<_> = working.filter(|(_, what)| *what != CHECKING).collect();
+        let mut all: Vec<_> = working.filter(|(_, what)| *what != CHECKING && *what != LOOKING).collect();
         let going = self.workflows.iter().filter(|w| !w.status.is_over());
         all.extend(going.map(|w| (w.project.clone(), w.kind.name())));
         all

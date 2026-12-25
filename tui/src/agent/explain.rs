@@ -275,6 +275,9 @@ pub fn explanation(finding: &Finding, root: Option<&str>, how: &str) -> Vec<Line
     out.push(Kind::Title, 0, format!("{}: {}", f.id, f.title));
     let class = if cwe.is_empty() { String::new() } else { format!("{cwe}, ") };
     out.push(Kind::Summary, 0, format!("{class}severity {:?}, confidence {:?}", f.severity, f.confidence));
+    if crate::findings::found_by_audit(f) {
+        out.push(Kind::Summary, 0, "An audit found this. The rules do not report it.");
+    }
     out.blank();
 
     let steps = f.proof.witness.as_ref().map(|w| w.steps.as_slice()).unwrap_or(&[]);

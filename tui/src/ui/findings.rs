@@ -61,7 +61,9 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     };
 
     if findings.all.is_empty() {
+        let looking = findings.looking.as_deref().map(|part| format!("Findings: none yet, looking at {}", one_line(part)));
         let state = match &findings.progress {
+            _ if looking.is_some() => looking.as_deref().unwrap_or_default(),
             Progress::Waiting | Progress::Running => "Findings: the rules are being applied",
             Progress::Failed(_) => "Findings: the rules were not applied",
             Progress::Done if findings.complete => "Findings: none reported",
@@ -284,6 +286,7 @@ fn finding_line(finding: &Finding, grouping: Grouping, theme: &Theme, width: usi
     // The reason of a decision is in the text that explains the finding.
     let state = match &finding.triage {
         Some(t) => format!("  {}{}", t.state.words(), t.until.map(|d| format!(" until {d}")).unwrap_or_default()),
+        None if crate::findings::found_by_audit(finding) => "  audit".into(),
         None if !finding.asserted => "  uncertain".into(),
         None => String::new(),
     };
@@ -333,6 +336,9 @@ fn list_title(findings: &Findings) -> String {
         n => format!("{n} reviewed by an audit"),
     };
     let mut title = format!(" Findings ({open}): {}{review}", if paths { "path found, " } else { "" });
+    if let Some(part) = &findings.looking {
+        title.push_str(&format!(" · looking at {}", one_line(part)));
+    }
     if aside > 0 {
         title.push_str(&format!(" · {aside} set aside"));
     }

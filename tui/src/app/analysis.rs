@@ -134,7 +134,7 @@ impl App {
                 Err(mpsc::TryRecvError::Empty) => break,
             }
         }
-        let in_use = self.agent_active || self.scan_is_running() || self.result_rx.is_some() || self.pending.is_some();
+        let in_use = self.agent_active || self.scan_is_running() || self.whole.is_busy() || self.result_rx.is_some() || self.pending.is_some();
         if !in_use && let Some(fresh) = self.analysis.fresh.take() {
             match *fresh {
                 Fresh::Report(report) => self.backend = Some(report),

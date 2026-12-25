@@ -14,7 +14,8 @@ pub fn markdown_of(finding: &Finding) -> String {
     };
     let mut out = vec![format!("### {}", inline(&finding.title)), String::new()];
     let cwe = finding.cwe.as_deref().map(|c| format!(", {}", inline(c))).unwrap_or_default();
-    out.push(format!("{:?}{cwe}, {}", finding.severity, inline(&finding.id)));
+    let from = if super::found_by_audit(finding) { ", found by an audit" } else { "" };
+    out.push(format!("{:?}{cwe}, {}{from}", finding.severity, inline(&finding.id)));
     out.push(String::new());
     out.push(format!("At {}", at(&finding.sink.file, finding.sink.line)));
     if let Some(path) = finding.proof.witness.as_ref().filter(|w| !w.steps.is_empty()) {

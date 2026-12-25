@@ -129,7 +129,8 @@ fn tick_until(driver: &mut Driver, what: &str, done: impl Fn(&Driver) -> bool) {
 /// The findings are those of the flow that golem reports.
 fn has_the_flow(driver: &Driver) -> bool {
     let findings = &driver.app.findings;
-    findings.progress == Progress::Done && findings.all.iter().any(|f| f.cwe.as_deref() == Some("CWE-78"))
+    let done = findings.progress == Progress::Done && !driver.app.is_looking_at_more();
+    done && findings.all.iter().any(|f| f.cwe.as_deref() == Some("CWE-78"))
 }
 
 fn runs(home: &Path) -> usize {
@@ -144,7 +145,9 @@ fn analyzed(home: &Path, code: &str) -> PathBuf {
     std::fs::write(project.join("main.go"), code).unwrap();
     std::fs::write(project.join("sbom.cdx.json"), SBOM).unwrap();
     let mut driver = first_screen(home, &project);
-    tick_until(&mut driver, "the first analysis", |d| d.app.findings.progress == Progress::Done);
+    // To the end, so that nothing of this session reads the reports that a test changes next.
+    let done = |d: &Driver| d.app.findings.progress == Progress::Done && !d.app.is_looking_at_more();
+    tick_until(&mut driver, "the first analysis", done);
     assert_eq!(runs(home), 1);
     project
 }

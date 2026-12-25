@@ -96,6 +96,12 @@ fn remove_old_runs(root: &Path, own: &str) {
     }
 }
 
+/// The findings of all runs of the project, when this user's chennai wrote the file.
+pub(crate) fn all_findings(root: &Path) -> Vec<Value> {
+    let path = folder(root).join("findings.json");
+    seal::read(&path).and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default()
+}
+
 /// Add `findings` to the file of all runs. One with the same fingerprint takes the place of the
 /// older one, and none is removed.
 pub(crate) fn merge_findings(root: &Path, findings: &[Value]) -> Result<(), String> {

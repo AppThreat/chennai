@@ -5,6 +5,7 @@
 
 mod code;
 mod decide;
+mod kept;
 pub mod editor;
 mod list;
 mod markdown;
@@ -15,8 +16,11 @@ mod text;
 
 pub use code::{has_path, read_code};
 pub use decide::{Choice, Undo, name_of};
+pub use kept::found_by_audit;
+pub(crate) use kept::mark_as_from_audit;
 pub use list::Grouping;
 pub use markdown::markdown_of;
+pub use scan::Whole;
 pub use text::{explained_lines, notes_lines, plain_title, severity_mark, severity_name, short_title, without_findings};
 
 use crate::agent::finding::{Finding, Severity};
@@ -85,6 +89,12 @@ pub struct Findings {
     pub all: Vec<Finding>,
     pub left_out: Vec<String>,
     pub complete: bool,
+    /// What is still being looked at, while the findings are not yet those of the whole project.
+    pub looking: Option<String>,
+    /// The parts of the project that could not be analyzed.
+    pub missed: Vec<String>,
+    /// The findings are those that `chennai scan` of the project has.
+    pub(crate) whole: bool,
     /// The name of the analyzer whose paths were looked at.
     pub analyzer: String,
     /// Whether the view is to be shown when no other result is.
@@ -231,6 +241,9 @@ impl Findings {
             all: outcome.findings,
             left_out: outcome.left_out,
             complete: outcome.complete,
+            looking: self.looking.take(),
+            missed: std::mem::take(&mut self.missed),
+            whole: self.whole,
             analyzer,
             grouping: self.grouping,
             code_elsewhere: self.code_elsewhere,
