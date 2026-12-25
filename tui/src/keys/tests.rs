@@ -250,7 +250,7 @@ fn a_search_takes_every_letter_as_text() {
     press(&mut app, KeyCode::Char('w'));
     press(&mut app, KeyCode::Enter);
     assert_eq!((app.findings.visible.len(), app.findings.filtering), (1, false));
-    assert_eq!(app.status, "1 of 2 findings listed; Esc lists all");
+    assert_eq!(app.status, "1 of 2 listed (Esc: all)");
     // The letters are commands again, and Esc lists all.
     press(&mut app, KeyCode::Char('w'));
     assert_eq!(app.findings.grouping, crate::findings::Grouping::File);
@@ -280,7 +280,7 @@ fn decisions_are_kept_and_seen_at_once() {
     assert_eq!(saved(), [Some("accepted".into()), None]);
     let text = screen(&mut app, 80, 24);
     assert!(text.contains("Findings (2)") && text.contains("  accepted"), "{text}");
-    assert_eq!(app.status, "accepted: One (a.go:3); u undoes");
+    assert_eq!(app.status, "accepted (u undoes): a.go:3 One");
 
     // The letters of a reason are text, also those that are keys elsewhere.
     press(&mut app, KeyCode::Char('x'));
@@ -310,7 +310,7 @@ fn decisions_are_kept_and_seen_at_once() {
     // The last decision is undone, wherever the choice is, and then the ones before it.
     press(&mut app, KeyCode::Char('u'));
     assert_eq!(app.selected_finding().unwrap().title, "Two");
-    assert_eq!(app.status, "undone, open again: Two (b.go:9)");
+    assert_eq!(app.status, "undone, open again: b.go:9 Two");
     assert_eq!((app.findings.open_count(), saved()[1].clone()), (1, None));
     press(&mut app, KeyCode::Char('u'));
     assert_eq!((app.findings.open_count(), saved()[0].clone()), (2, Some("accepted".into())));
@@ -481,7 +481,7 @@ fn what_a_key_did_is_said_on_the_screen_at_every_size() {
     app.open_findings(dir.path(), found);
     for (width, height) in [(80, 24), (120, 40), (200, 60)] {
         press(&mut app, KeyCode::Char('a'));
-        assert!(screen(&mut app, width, height).contains("accepted: "), "{}", app.status);
+        assert!(screen(&mut app, width, height).contains("accepted (u undoes): "), "{}", app.status);
         press(&mut app, KeyCode::Char('u'));
         assert!(screen(&mut app, width, height).contains("undone, open again"), "{}", app.status);
         press(&mut app, KeyCode::Char('x'));

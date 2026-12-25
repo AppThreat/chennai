@@ -11,7 +11,7 @@ use ratatui::widgets::{Paragraph};
 use ratatui::Frame;
 
 /// The columns that a message gets before the hints for keys take them.
-const MESSAGE: usize = 24;
+const MESSAGE: usize = 40;
 
 /// Where the keys go and the three most useful keys there, then what is going on.
 pub(super) fn render_status(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {

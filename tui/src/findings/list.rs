@@ -236,7 +236,7 @@ impl App {
             "" => "all findings are listed".into(),
             _ => {
                 let (shown, open) = (self.findings.visible_open(), self.findings.open_count());
-                format!("{shown} of {open} findings listed; Esc lists all")
+                format!("{shown} of {open} listed (Esc: all)")
             }
         }
     }
