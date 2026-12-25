@@ -19,7 +19,8 @@ fn key(item: MenuItem<State>, shortcut: &str) -> MenuItem<State> {
 /// An entry that only means something while a project is open.
 fn open_only(title: impl Into<String>, act: impl Fn(&mut State, &mut Tx) + Send + Sync + 'static) -> MenuItem<State> {
     MenuItem::with_action(title, move |s: &mut State, tx: &mut Tx| {
-        if s.ready() {
+        // A chord of an entry can come here without passing the window.
+        if s.ready() && !s.dialog_open() {
             act(s, tx);
         }
     })

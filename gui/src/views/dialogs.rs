@@ -2,7 +2,7 @@
 //! messages that go away by themselves.
 
 use crate::state::palette::{Does, Own};
-use crate::state::{State, command_key};
+use crate::state::{Section, State, command_key};
 use chennai::agent::markdown::visible;
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput, Toast, ToastRegion};
@@ -278,7 +278,8 @@ fn palette(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-fn toasts(s: &State, k: &Kit, layer: &mut Vec<El>) {
+/// The messages that go away by themselves. They take no keys.
+pub fn toasts(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if s.toasts.is_empty() {
         return;
     }
@@ -293,11 +294,42 @@ fn toasts(s: &State, k: &Kit, layer: &mut Vec<El>) {
     layer.push(region.build(k));
 }
 
+/// Something that floats above the page and takes the keys for itself while it is open.
+struct Floating {
+    open: fn(&State) -> bool,
+    draw: fn(&State, &Kit, &mut Vec<El>),
+}
+
+/// Everything that is modal, the last one on top. What is above the page is drawn from here only,
+/// so what the keys are told about is what is seen. [`super::view`] checks that in debug builds.
+const FLOATING: [Floating; 6] = [
+    Floating { open: more_open, draw: |s, k, layer| super::detail::more_menu(s).build_overlay(k, layer) },
+    Floating { open: |s| s.findings.reason.is_some(), draw: reason },
+    Floating { open: |s| s.link.is_some(), draw: link },
+    Floating { open: |s| s.keys_shown, draw: keys },
+    Floating { open: |s| s.palette.open.is_some(), draw: palette },
+    Floating { open: |s| s.start.question.is_some(), draw: question },
+];
+
+/// The menu of further actions belongs to a finding that is on screen.
+fn more_open(s: &State) -> bool {
+    s.findings.more && s.section == Section::Findings && s.ready()
+}
+
+impl State {
+    /// Whether a dialog or a menu of the page is open. No key acts on what is behind it.
+    pub fn dialog_open(&self) -> bool {
+        FLOATING.iter().any(|f| (f.open)(self))
+    }
+
+    /// [`State::dialog_open`], or a menu of the menu bar that the window draws.
+    pub fn modal(&self) -> bool {
+        self.dialog_open() || self.menubar.is_open()
+    }
+}
+
 pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
-    reason(s, k, layer);
-    link(s, k, layer);
-    keys(s, k, layer);
-    palette(s, k, layer);
-    question(s, k, layer);
-    toasts(s, k, layer);
+    for floating in FLOATING.iter().filter(|f| (f.open)(s)) {
+        (floating.draw)(s, k, layer);
+    }
 }

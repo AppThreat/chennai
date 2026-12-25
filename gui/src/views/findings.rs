@@ -309,7 +309,3 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     true
 }
-
-pub fn overlays(s: &State, k: &Kit, _cx: &mut Cx<State>, layer: &mut Vec<El>) {
-    detail::more_menu(s).build_overlay(k, layer);
-}

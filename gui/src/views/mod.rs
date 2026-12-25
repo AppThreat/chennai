@@ -65,14 +65,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     let body = if s.ready() {
         let main = col().key("main").w_full().h_full().min_h(0.0).min_w(0.0).child(page(s, &k, cx));
-        match s.section {
-            Section::Overview => overview::overlays(s, &k, cx, &mut layer),
-            Section::Findings => findings::overlays(s, &k, cx, &mut layer),
-            Section::Files => files::overlays(s, &k, cx, &mut layer),
-            Section::Explore => explore::overlays(s, &k, cx, &mut layer),
-            Section::Components => components::overlays(s, &k, cx, &mut layer),
-            Section::Agent => agent::overlays(s, &k, cx, &mut layer),
-        }
         SplitView::new(main)
             .sidebar(&s.sidebar, |s: &mut State| &mut s.sidebar, sidebar::view(s, &k))
             .titlebar_inset(cx.titlebar_inset())
@@ -82,12 +74,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         start::view(s, &k)
     };
     dialogs::view(s, &k, &mut layer);
+    let menu = window_menu(s, &k, cx, &mut layer);
+    debug_assert!(layer.is_empty() || s.modal(), "something floats above the page that the keys do not know of");
+    dialogs::toasts(s, &k, &mut layer);
     let body = col()
         .key("window")
         .w_full()
         .h_full()
         .fill(k.c.bg_base)
-        .children(window_menu(s, &k, cx, &mut layer))
+        .children(menu)
         .on_drop_files(|s: &mut State, paths: &[std::path::PathBuf], _| {
             if let Some(path) = paths.first() {
                 s.save_settings();

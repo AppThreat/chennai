@@ -22,42 +22,57 @@ const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/IBMPlexMono-Regular.ttf"),
 ];
 
-/// The chords of the window, which work wherever the focus is.
-fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+/// What a chord of the window asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Chord {
+    OpenFolder,
+    Palette,
+    Go(Section),
+    Travel(bool),
+    Sidebar,
+}
+
+fn chord(ev: &KeyEvent) -> Option<Chord> {
+    let section = Section::ALL.into_iter().enumerate().find(|(i, _)| ev.is_command(char::from(b'1' + *i as u8)));
     if ev.is_command('o') {
-        views::start::choose_folder(tx);
+        Some(Chord::OpenFolder)
+    } else if ev.is_command('k') {
+        Some(Chord::Palette)
+    } else if let Some((_, section)) = section {
+        Some(Chord::Go(section))
+    } else if ev.is_command('[') || ev.is_command(']') {
+        Some(Chord::Travel(ev.is_command(']')))
+    } else {
+        rune_kit::shell::is_sidebar_toggle(ev).then_some(Chord::Sidebar)
+    }
+}
+
+/// The chords of the window, which work wherever the focus is. While something modal is open they
+/// do nothing, except that the one of the palette also closes it.
+fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(chord) = chord(ev) else { return false };
+    if s.modal() {
+        if chord == Chord::Palette {
+            s.palette.open = None;
+        }
         return true;
     }
-    if !s.ready() {
+    if !s.ready() && chord != Chord::OpenFolder {
         return false;
     }
-    if ev.is_command('k') {
-        match s.palette.open {
-            Some(_) => s.palette.open = None,
-            None => s.open_palette(),
-        }
-        return true;
+    match chord {
+        Chord::OpenFolder => views::start::choose_folder(tx),
+        Chord::Palette => s.open_palette(),
+        Chord::Go(section) => s.go(section),
+        Chord::Travel(forward) => s.travel(forward, tx),
+        Chord::Sidebar => s.sidebar.toggle(),
     }
-    for (i, section) in Section::ALL.into_iter().enumerate() {
-        if ev.is_command(char::from(b'1' + i as u8)) {
-            s.go(section);
-            return true;
-        }
-    }
-    if ev.is_command('[') || ev.is_command(']') {
-        s.travel(ev.is_command(']'), tx);
-        return true;
-    }
-    if rune_kit::shell::is_sidebar_toggle(ev) {
-        s.sidebar.toggle();
-        return true;
-    }
-    false
+    true
 }
 
 /// Keys that nothing else took.
 fn unhandled(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if !s.ready() || s.palette.open.is_some() || s.findings.reason.is_some() {
+    if !s.ready() || s.modal() {
         return false;
     }
     if ev.key == Key::Text("?".into()) {
