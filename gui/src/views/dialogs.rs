@@ -205,6 +205,8 @@ fn palette_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Up => open.at = open.at.saturating_sub(1),
         Key::PageDown => open.at = (open.at + 8).min(last),
         Key::PageUp => open.at = open.at.saturating_sub(8),
+        // What Enter is meant for may be a file that is not listed yet.
+        Key::Enter if open.items.is_empty() && open.searching => {}
         Key::Enter => {
             let at = open.at;
             run_item(s, at, tx);
@@ -228,10 +230,8 @@ fn palette(s: &State, k: &Kit, layer: &mut Vec<El>) {
             None => &mut s.findings.filter,
         })
         .on_change(|s: &mut State, tx| {
-            if let Some(open) = &mut s.palette.open {
-                open.search(&s.palette.files);
-                tx.scroll_to_instant("palette-list", 0.0, 0.0);
-            }
+            s.search_palette();
+            tx.scroll_to_instant("palette-list", 0.0, 0.0);
         })
         .on_key_preview(palette_keys)
         .build(k)
@@ -268,7 +268,7 @@ fn palette(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .gap(1.0)
         .scroll(ScrollSpec::default())
         .children(rows);
-    if open.items.is_empty() {
+    if open.items.is_empty() && !open.searching {
         list = list.child(text("Nothing fits these words.").font(k.ty.ui).color(k.c.text_muted).px(10.0));
     }
     Dialog::new("palette", "Command palette")

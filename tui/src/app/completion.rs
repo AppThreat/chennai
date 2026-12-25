@@ -1,55 +1,88 @@
 //! Completion of what is typed in the REPL.
 
 use super::*;
+use crate::engine::Engine;
+use std::sync::{Arc, Mutex};
+
+/// What completes a line: known at once, or a question for the engine, which takes a while.
+pub enum Completing {
+    Known(Vec<String>),
+    Ask(Question),
+}
+
+/// The question for the engine. It can be asked on another thread.
+pub struct Question {
+    engine: Arc<Mutex<Engine>>,
+    line: String,
+    cursor: usize,
+}
+
+impl Question {
+    /// Ask the engine. An error says in words why there is no answer.
+    pub fn ask(self) -> Result<Vec<String>, String> {
+        // Completions are for what is typed now, so they do not wait for the engine.
+        let Ok(mut engine) = self.engine.try_lock() else {
+            return Err(BUSY.into());
+        };
+        let ask = serde_json::json!({ "line": self.line, "cursor": self.cursor });
+        let answer = engine.request::<crate::model::Completions>("complete", ask);
+        answer.map(|resp| resp.completions).map_err(|e| format!("complete failed: {e}"))
+    }
+}
+
+const BUSY: &str = "no completions while the engine is busy";
+
+/// What is said of an answer with `count` completions.
+pub fn completion_words(count: usize) -> String {
+    match count {
+        0 => "no completions".into(),
+        n => format!("{n} completion(s)"),
+    }
+}
 
 impl App {
-    /// Request compiler-driven completions for the current REPL line at the cursor, and open the
-    /// popup if any are returned. The token being completed starts after the last non-identifier
-    /// character before the cursor.
-    pub fn request_completions(&mut self) {
-        let chars = self.repl.chars().to_vec();
-        let cursor = self.repl.cursor().min(chars.len());
+    /// What completes `line` before `cursor`, and where the token begins that a completion takes
+    /// the place of: after the last non-identifier character before the cursor.
+    pub fn completing(&self, line: &str, cursor: usize) -> Result<(usize, Completing), String> {
+        let chars: Vec<char> = line.chars().collect();
+        let cursor = cursor.min(chars.len());
         let start = chars[..cursor]
             .iter()
             .rposition(|c| !(c.is_alphanumeric() || *c == '_'))
             .map(|i| i + 1)
             .unwrap_or(0);
-        let line: String = chars.iter().collect();
 
-        // Local completion for `:tool` commands — no engine round-trip needed.
+        // Local completion for `:tool` commands, with no engine round-trip.
         if let Some(items) = self.tool_completions(&chars, cursor) {
-            let n = items.len();
-            self.repl.open_completion(items, start);
-            self.status = if n == 0 { "no completions".into() } else { format!("{n} completion(s)") };
-            return;
+            return Ok((start, Completing::Known(items)));
         }
 
         let Some(ref engine) = self.engine else {
-            self.status = "engine not available".into();
-            return;
+            return Err("engine not available".into());
         };
-        // Completions are for what is typed now, so they do not wait for the engine.
-        let mut engine = match engine.try_lock() {
-            Ok(engine) if !self.scan_is_running() => engine,
-            _ => {
-                self.status = "no completions while the engine is busy".into();
-                return;
+        if self.scan_is_running() {
+            return Err(BUSY.into());
+        }
+        Ok((start, Completing::Ask(Question { engine: engine.clone(), line: line.into(), cursor })))
+    }
+
+    /// Request compiler-driven completions for the current REPL line at the cursor, and open the
+    /// popup if any are returned.
+    pub fn request_completions(&mut self) {
+        let line: String = self.repl.chars().iter().collect();
+        let answer = self.completing(&line, self.repl.cursor()).and_then(|(start, completing)| {
+            let items = match completing {
+                Completing::Known(items) => items,
+                Completing::Ask(question) => question.ask()?,
+            };
+            Ok((start, items))
+        });
+        match answer {
+            Ok((start, items)) => {
+                self.status = completion_words(items.len());
+                self.repl.open_completion(items, start);
             }
-        };
-        match engine.request::<crate::model::Completions>(
-            "complete",
-            serde_json::json!({ "line": line, "cursor": cursor }),
-        ) {
-            Ok(resp) => {
-                let n = resp.completions.len();
-                self.repl.open_completion(resp.completions, start);
-                self.status = if n == 0 {
-                    "no completions".into()
-                } else {
-                    format!("{n} completion(s)")
-                };
-            }
-            Err(e) => self.status = format!("complete failed: {e}"),
+            Err(why) => self.status = why,
         }
     }
 

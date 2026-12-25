@@ -40,6 +40,8 @@ pub struct Open {
     core: Option<Palette>,
     pub items: Arc<Vec<Item>>,
     pub at: usize,
+    /// Whether the files that fit the query are still being looked for.
+    pub searching: bool,
 }
 
 #[derive(Default)]
@@ -84,25 +86,44 @@ fn name_in_window(entry: &Entry) -> Option<String> {
     Some(format!("{} ({key})", entry.title()))
 }
 
+fn words_of(query: &str) -> Vec<String> {
+    query.to_lowercase().split_whitespace().map(String::from).collect()
+}
+
+/// Whether `text` has all of the `words`.
+fn fits(text: &str, words: &[String]) -> bool {
+    let text = text.to_lowercase();
+    words.iter().all(|w| text.contains(w))
+}
+
+/// The entries of the first files that fit `query`.
+fn matching(files: &[String], query: &str) -> Vec<Item> {
+    let words = words_of(query);
+    let found = files.iter().filter(|f| fits(f, &words)).take(FILES);
+    found
+        .map(|file| Item {
+            name: chennai::agent::markdown::visible(file),
+            what: "Show the file".into(),
+            does: Does::File(file.clone()),
+        })
+        .collect()
+}
+
 impl Open {
-    pub fn new(core: Option<Palette>, files: &[String]) -> Self {
-        let mut open = Open { query: TextEdit::default(), core, items: Arc::default(), at: 0 };
+    pub fn new(core: Option<Palette>) -> Self {
+        let mut open = Open { query: TextEdit::default(), core, items: Arc::default(), at: 0, searching: false };
         open.query.focused = true;
-        open.search(files);
+        open.search();
         open
     }
 
-    /// List what fits the query.
-    pub fn search(&mut self, files: &[String]) {
+    /// List what fits the query, without the files, which [`State::search_palette`] looks for.
+    fn search(&mut self) {
         let query = self.query.text.clone();
-        let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
-        let fits = |text: &str| {
-            let text = text.to_lowercase();
-            words.iter().all(|w| text.contains(w))
-        };
+        let words = words_of(&query);
         let mut items: Vec<Item> = own_items()
             .into_iter()
-            .filter(|(_, name, what)| !words.is_empty() && fits(&format!("{name} {what}")))
+            .filter(|(_, name, what)| !words.is_empty() && fits(&format!("{name} {what}"), &words))
             .map(|(own, name, what)| Item { name, what: what.into(), does: Does::Own(own) })
             .collect();
         if let Some(core) = &mut self.core {
@@ -114,12 +135,6 @@ impl Open {
         }
         if words.is_empty() {
             items.extend(own_items().into_iter().map(|(own, name, what)| Item { name, what: what.into(), does: Does::Own(own) }));
-        } else {
-            items.extend(files.iter().filter(|f| fits(f)).take(FILES).map(|file| Item {
-                name: chennai::agent::markdown::visible(file),
-                what: "Show the file".into(),
-                does: Does::File(file.clone()),
-            }));
         }
         self.items = Arc::new(items);
         self.at = 0;
@@ -136,8 +151,33 @@ impl Open {
 impl State {
     pub fn open_palette(&mut self) {
         let core = self.app().map(Palette::new);
-        self.palette.open = Some(Open::new(core, &self.palette.files));
+        self.palette.open = Some(Open::new(core));
         self.list_files();
+    }
+
+    /// List what fits the query of the palette. The files are searched beside the window, and
+    /// added when the query is still the same.
+    pub fn search_palette(&mut self) {
+        let Some(open) = &mut self.palette.open else { return };
+        open.search();
+        let query = open.query.text.clone();
+        open.searching = !words_of(&query).is_empty() && !self.palette.files.is_empty();
+        if !open.searching {
+            return;
+        }
+        let (files, asked) = (self.palette.files.clone(), query.clone());
+        self.jobs.run(
+            move || matching(&files, &asked),
+            move |s, found, _| {
+                if let Some(open) = &mut s.palette.open
+                    && open.query.text == query
+                    // The same words may have been searched for twice.
+                    && std::mem::take(&mut open.searching)
+                {
+                    Arc::make_mut(&mut open.items).extend(found);
+                }
+            },
+        );
     }
 
     /// List the files of the project on a thread, once.
@@ -152,9 +192,7 @@ impl State {
             move || chennai::scan::own_files(&root, &reports).unwrap_or_default(),
             |s, files, _| {
                 s.palette.files = Arc::new(files);
-                if let Some(open) = &mut s.palette.open {
-                    open.search(&s.palette.files);
-                }
+                s.search_palette();
             },
         );
     }

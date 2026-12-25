@@ -104,7 +104,10 @@ fn the_palette_finds_a_finding_and_a_file() {
     command(&mut rt, 'k');
     wait(&mut rt, |rt| !rt.state.palette.files.is_empty());
     text(&mut rt, "app.go");
-    assert!(rt.state.palette.open.as_ref().unwrap().items.iter().any(|i| i.what == "Show the file"));
+    wait(&mut rt, |rt| rt.state.palette.open.as_ref().unwrap().items.iter().any(|i| i.what == "Show the file"));
+    // Each file is listed once, however many searches were started while it was typed.
+    let files = rt.state.palette.open.as_ref().unwrap().items.iter().filter(|i| i.what == "Show the file").count();
+    assert_eq!(files, 1);
     press(&mut rt, Key::Escape, Mods::default());
     assert!(rt.state.palette.open.is_none());
 }
