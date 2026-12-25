@@ -69,7 +69,7 @@ chennai triage dismiss F-5579 --reason "the host comes from our own table"
 A dismissed finding stays away until the code on its path changes.
 
 Start `chennai` in the project to look at the same findings in the terminal interface, with the code beside the
-path.
+path, or `chennai gui` for [the same in a window](desktop.md).
 
 ## In a pull request
 

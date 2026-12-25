@@ -84,6 +84,10 @@ chennai [path-to-project-or-atom-file] [options]
 
 The path is optional; when omitted, chennai analyses the current working directory (resolved to an absolute path).
 
+### Desktop interface
+
+`chennai gui [path]` opens the same analysis in a window. The program for it, `chennai-gui`, is not part of the npm package. Each release has it as `chennai-gui-<platform>`: unpack that archive into the folder that holds `chennai` and `chennai-engine`. [The desktop interface](docs/desktop.md) describes what it shows. A folder that is itself named `gui` is opened with `chennai ./gui`.
+
 ### Container image
 
 A multi-arch (amd64/arm64) image is published to GitHub Container Registry. It bundles everything chennai needs across all modes -- the atom toolchains (Java, Scala, Node, PHP, Ruby), the Android SDK, the chennai engine and TUI, the standalone non-atom backends (`rusi`, `golem`, `kosi`, `dosai`), and `blint` (with LLVM) for binary / APK / IPA analysis. This is the simplest way to get every language and binary backend without installing toolchains locally.
@@ -887,7 +891,7 @@ to decide which findings to act on.
 | Option                 | Default               | Description                                                         |
 | ---------------------- | --------------------- | ------------------------------------------------------------------- |
 | `--engine PATH`        | auto                  | Path to the chennai-engine binary (atom mode only)                  |
-| `--theme dark/light`   | dark                  | Color theme                                                         |
+| `--theme NAME`         | by the terminal       | `dark`, `light`, `no-color` or `16-color` ([see below](#themes))     |
 | `--source PATH`        | project dir           | Project source root for file resolution                             |
 | `--ask TEXT`           | --                    | Headless mode: ask a question and print the answer                  |
 | `--json`               | false                 | Print a JSON document on stdout (with `--ask`/`--orchestrate`)      |
@@ -935,6 +939,8 @@ a security question; chennai then says so instead of reporting an empty result.
 - `CDX_AUDIT_CMD`: Path to the cdx-audit binary, which comes with cdxgen.
 - `ATOM_CMD`: Path to the atom CLI binary (e.g. `/path/to/atom/atom.sh`).
 - `RUSI_CMD`, `GOLEM_CMD`, `KOSI_CMD`, `DOSAI_CMD`, `BLINT_CMD`: Path to the binary of that analyzer. Overrides PATH lookup. `KOSI_CMD` may also name a jar.
+- `VISUAL`, `EDITOR`: The editor that opens the place of a finding.
+- `NO_COLOR`: Set to any value for a terminal interface without colors.
 - `CHENNAI_SANDBOX`: `off`, `auto` or `require`. Same as `--sandbox`.
 - `SAFER_EXEC_CMD`: Path to safer-exec, when it is not the one on PATH.
 - `CHENNAI_DEBUG`: Set to any value to enable resolver diagnostics.
@@ -953,6 +959,8 @@ a security question; chennai then says so instead of reporting an empty result.
 | macOS    | Apple Silicon     | native        | native        |
 | Windows  | x64               | native        | native        |
 
+The [desktop interface](docs/desktop.md) is a program of its own for Linux with glibc 2.35 or newer, macOS and Windows.
+
 Other platforms fall back to the JAR distribution for the engine while the TUI runs natively where available. Rusi-based Rust analysis does not require the Scala engine.
 
 ## Architecture
@@ -967,6 +975,8 @@ Two processes communicate over NDJSON on stdin/stdout.
 
 A native image cannot run the Scala compiler, so the native engine carries its own jars. The first free-form REPL query, completion or data-flow expression unpacks them into the cache, starts them on a Java 23+ runtime it finds on the machine, and hands the open atom to that process, which answers every request from then on. Without a Java runtime those commands report what is missing and the rest of the engine keeps working.
 
+**Desktop interface (chennai-gui):** The crate in `gui/` draws a window with [Rune](https://github.com/anomalyco/rune), pinned to one revision. It uses the library in `tui/` for everything else, so both interfaces start, analyze and decide in the same way. `chennai` itself does not depend on Rune.
+
 **TUI (chennai):** The TUI is a Rust application using ratatui and crossterm. It spawns the engine as a child process, opens the atom file, and presents the findings of its rules first, with a summary panel, a REPL panel for input, and an output panel for results. The TUI auto-detects the engine binary location -- by default it looks for chennai-engine in the same directory, then checks the standard development build paths.
 
 ### Rust mode (rusi)
@@ -979,15 +989,19 @@ The agent has access to six rusi tools: `rusi_summary`, `rusi_query`, `rusi_call
 
 The first screen shows findings. When the analysis of a project is open, the rules of `chennai scan` are applied to it in the background, without a model and without a key, and their findings appear in the output panel. Everything else can be used in the meantime. A query to an atom that is entered while the rules use the engine runs as soon as they are done.
 
-`?` shows all keys, and Ctrl+P opens a palette in which you can search all views, commands and tools by what they do, so you do not have to know their names.
+`?` shows all keys, and Ctrl+P opens a palette in which you can search all views, commands, tools and findings by what they do or say, so you do not have to know their names.
 
-The TUI has an output panel, a REPL below it and, for an atom, a summary panel above it. Tab and Shift+Tab go from one to the next.
+The project summary of an atom is at the top, the result is in the middle, and the input line is below it. The last line says where the keys go now and which three are most useful there. Tab and Shift+Tab go from one panel to the next. Esc stops what is running or goes back one step, and never quits. `q` and Ctrl+C ask a second time while an analysis is open or something runs. `[` and `]`, or Alt+Left and Alt+Right, go back and forward through the views, each as it was left.
+
+There is also a [desktop interface](docs/desktop.md).
 
 ### Findings
 
-The list is grouped by the dangerous call. Each call has its file, line and code, and below it the rules that apply with their severity, CWE and title and with the number of places that input comes from. Next to each other below the list, or beside it when the terminal has 150 columns or more, are the path of the chosen finding and the code around the chosen step.
+From 100 columns on, the list is on the left, with the path of the chosen finding above the code on the right. A narrower terminal shows the list above, with Path, Code and In words as tabs below it. Each finding is one line with its severity, title, line and CWE, under the name of its file. `w` groups the list by call, CWE or severity instead.
 
-Enter or the right arrow goes from the list into the path and then into the code, and Esc or the left arrow goes back. `n` and `p` go through the steps without leaving the list. Code is read from the project folder only, and only from files up to 2 MiB.
+`/` lists only the findings that have all the words you type, in their severity, CWE, title, file, method or code. Esc lists all again.
+
+Enter or the right arrow goes from the list into the path and then into the code, and Esc or the left arrow goes back. `n` and `p` go through the steps without leaving the list. `o` opens the chosen place in the editor that `VISUAL` or `EDITOR` names, at its line for vi, vim, nvim, nano, emacs, micro, hx, VS Code, Sublime Text and IntelliJ IDEA. Code is read from the project folder only, and only from files up to 2 MiB.
 
 Most findings say that a path was found. Others are about a single call or a record of the analyzer, and have one place and no path. Nobody has reviewed them. The last entry of the list says what was left out, for example paths with a check that the rules cannot judge or files that the analyzer could not read, and the title says when the scan is not complete. When there are no findings, the screen says what was looked at. blint does not follow values through a binary, so for binaries the findings are the weaknesses that blint reports, and when there are none the first screen shows its other records.
 
@@ -997,7 +1011,7 @@ You can decide about the chosen finding, as [`chennai triage`](#triage) does, an
 - `a` accepts it. It is real and stays in the list.
 - `x` dismisses it. The reason is asked for, because others have to be able to follow the decision.
 - `z` postpones it for 30 days.
-- `u` takes the decision back.
+- `u` takes the last decision back, also when another finding is chosen by now, and then the ones before it.
 
 Findings that are dismissed, postponed or in a baseline are at the end of the list, under a line of their own. The decisions are the same ones that the commands use, so the next `chennai scan` applies them. Your rules in `~/.config/chennai/rules.toml` are used here too.
 
@@ -1047,11 +1061,17 @@ The tools of the other analyzers, such as `rusi_summary`, `rusi_query` and `rusi
 
 Shows the findings until there is another result. The other results have these display modes:
 
-**Table view**: Query results are shown as a scrollable, sortable table. Columns are sorted by pressing 1 through 9. Filter rows with /. Press Enter to open a detail pane for a row. The detail pane shows node properties, a child table (arguments, parameters, locals), and source code side by side.
+**Table view**: Query results are shown as a scrollable, sortable table. Columns are sorted by pressing 1 through 9 or with a click on the heading. Filter rows with /. Press Enter to open a detail pane for a row. The detail pane shows node properties, a child table (arguments, parameters, locals), and source code side by side.
 
-**Flow view**: Data-flow paths are displayed as master-detail groups. Each group represents a source to sink path. Groups can be collapsed. Sub-flows are shown with `s` and mitigated flows (passing through sanitizers or validators) can be hidden with `m`.
+**Flow view**: Data-flow paths are displayed as master-detail groups. Each group represents a source to sink path. Enter goes into the steps of a flow, where the arrow keys choose a step and Enter opens the steps on the same line. The code around the chosen step is shown with it. Sub-flows are shown with `s` and mitigated flows (passing through sanitizers or validators) can be hidden with `m`.
 
-**Agent view**: The AI agent output is rendered as a streaming transcript with thinking blocks, tool calls, and results. Tools results that return flow data can be installed into the flow view for further exploration.
+**Agent view**: The answer of the AI agent appears as it is written, in a transcript with thinking blocks, tool calls, and results. Tools results that return flow data can be installed into the flow view for further exploration.
+
+**Failures**: When a query fails, the panel shows the whole message. A query without a result says so.
+
+### Themes
+
+`--theme` takes `dark`, `light`, `no-color` or `16-color`. Without it the theme is dark. A terminal that shows neither 256 nor true colors, which chennai reads from `COLORTERM` and `TERM`, gets 16 colors, and `NO_COLOR` turns colors off. What is chosen and where the keys go can be seen without color too.
 
 ### Keybindings
 
@@ -1060,26 +1080,29 @@ These are the most important keys. `?` lists all of them, also those that only a
 | Key                          | Action                                                      |
 | ---------------------------- | ----------------------------------------------------------- |
 | ?                            | Show all keys and the commands for the REPL                 |
-| Ctrl+P                       | Search all views, commands and tools                        |
+| Ctrl+P                       | Search all views, commands, tools and findings              |
 | f                            | Show the findings                                           |
 | v / V                        | Go to the next or the previous view                         |
 | n / p                        | Next or previous step of the path of a finding              |
 | e                            | Tell the finding in words                                   |
 | a / x / z                    | Accept, dismiss or postpone the finding                     |
-| u                            | Take the decision about the finding back                    |
+| u                            | Take the last decision back                                 |
+| w                            | Group the findings by file, call, CWE or severity           |
+| o                            | Open the place of the finding in your editor                |
+| [ / ] (or Alt+Left/Right)    | Go back or forward through the views                        |
 | Tab / Shift+Tab              | Cycle panels forward/backward                               |
 | Up/Down (or j/k)             | Navigate lists, scroll output                               |
 | PageUp/PageDown (or b/Space) | Page through lists                                          |
 | Enter                        | Open a row, or run the command in the REPL                  |
-| Esc                          | Go back or stop what is running, and quit when nothing is   |
+| Esc                          | Stop what is running, or go back                            |
 | c                            | Stop a query or the agent                                   |
-| /                            | Filter table in output panel                                |
+| /                            | Filter the findings or the table                            |
 | 1-9                          | Sort table by column                                        |
 | s                            | Toggle sub-flows in flow view                               |
 | m                            | Toggle mitigated flows in flow view                         |
 | d / r                        | Run dataflows or reachables preset                          |
 | Ctrl+S                       | Save report to markdown file                                |
-| q                            | Quit                                                        |
+| q                            | Quit, after asking when there is something to lose          |
 
 ## DSL queries and traversals (atom mode)
 
@@ -1253,6 +1276,9 @@ bash ci/native-image.sh
 
 # TUI (required for all modes)
 (cd tui && cargo build --release)
+
+# Desktop interface (optional)
+(cd gui && cargo build --release)
 
 # Rusi (for Rust mode development, optional)
 (cd /path/to/rusi && cargo build --release -p rusi-cli)
