@@ -1,8 +1,9 @@
 //! Which findings the list shows, in which order and groups, and which of them is chosen.
 
-use super::{Findings, severity_name, set_aside, same_call};
+use super::{Findings, severity_name, set_aside};
 use crate::agent::finding::{Finding, Severity};
 use crate::app::{App, Panel};
+use std::collections::HashMap;
 
 /// What the findings under one heading have in common.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -38,14 +39,42 @@ impl Grouping {
 
     /// Whether two findings stand under the same heading.
     pub fn same(self, a: &Finding, b: &Finding) -> bool {
+        self.key(a) == self.key(b)
+    }
+
+    /// What the findings under one heading have in common.
+    fn key(self, f: &Finding) -> Key<'_> {
         match self {
-            Grouping::Call => same_call(a, b),
-            Grouping::File => a.sink.file == b.sink.file,
+            Grouping::Call => Key::Call(&f.sink.file, f.sink.line),
+            Grouping::File => Key::File(&f.sink.file),
             // The heading names the weakness in words too, so those have to agree.
-            Grouping::Cwe => a.cwe == b.cwe && a.title == b.title,
-            Grouping::Severity => a.severity == b.severity,
+            Grouping::Cwe => Key::Cwe(f.cwe.as_deref(), &f.title),
+            Grouping::Severity => Key::Severity(rank(&f.severity)),
         }
     }
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum Key<'a> {
+    Call(&'a str, Option<u32>),
+    File(&'a str),
+    Cwe(Option<&'a str>, &'a str),
+    Severity(u8),
+}
+
+/// `items` with those of one key next to each other, each group where its first one is. It looks
+/// at every item once, however many groups there are.
+fn by_key<T, K: std::hash::Hash + Eq>(items: impl IntoIterator<Item = T>, key: impl Fn(&T) -> K) -> Vec<Vec<T>> {
+    let mut groups: Vec<Vec<T>> = Vec::new();
+    let mut at = HashMap::new();
+    for item in items {
+        let group = *at.entry(key(&item)).or_insert(groups.len());
+        match groups.get_mut(group) {
+            Some(group) => group.push(item),
+            None => groups.push(vec![item]),
+        }
+    }
+    groups
 }
 
 fn rank(severity: &Severity) -> u8 {
@@ -82,16 +111,13 @@ impl Findings {
     /// The findings at `indexes`, group by group. A group stands where its first finding is, except
     /// that the groups of severities follow the severity.
     fn grouped(&self, indexes: Vec<usize>) -> Vec<usize> {
-        let mut groups: Vec<Vec<usize>> = Vec::new();
-        for i in indexes {
-            match groups.iter_mut().find(|g| self.grouping.same(&self.all[g[0]], &self.all[i])) {
-                Some(group) => group.push(i),
-                None => groups.push(vec![i]),
-            }
-        }
+        let mut groups = by_key(indexes, |i| self.grouping.key(&self.all[*i]));
         if self.grouping == Grouping::Cwe {
-            let first: Vec<_> = groups.iter().map(|g| self.all[g[0]].cwe.clone()).collect();
-            groups.sort_by_key(|g| first.iter().position(|cwe| *cwe == self.all[g[0]].cwe));
+            let mut first = HashMap::new();
+            for (at, group) in groups.iter().enumerate() {
+                first.entry(self.all[group[0]].cwe.as_deref()).or_insert(at);
+            }
+            groups.sort_by_key(|g| first[&self.all[g[0]].cwe.as_deref()]);
         }
         if self.grouping == Grouping::Severity {
             groups.sort_by_key(|g| rank(&self.all[g[0]].severity));
@@ -152,7 +178,12 @@ impl Findings {
     pub(super) fn arrange(&mut self) {
         let now = self.selected().map(|f| f.id.clone());
         let mut all = std::mem::take(&mut self.all);
-        all.sort_by_key(|f| self.order.iter().position(|id| *id == f.id));
+        // The first place of an id, as a search of `order` would find it.
+        let mut order = HashMap::new();
+        for (at, id) in self.order.iter().enumerate() {
+            order.entry(id.as_str()).or_insert(at);
+        }
+        all.sort_by_key(|f| order.get(f.id.as_str()).copied());
         let (aside, open): (Vec<_>, Vec<_>) = all.into_iter().partition(set_aside);
         self.all = by_call(open);
         self.all.extend(by_call(aside));
@@ -206,13 +237,8 @@ impl Findings {
 
 /// Findings at the same call next to each other, in the order of the most important of each call.
 fn by_call(findings: Vec<Finding>) -> Vec<Finding> {
-    let mut groups: Vec<Vec<Finding>> = Vec::new();
-    for finding in findings {
-        match groups.iter_mut().find(|g| same_call(&g[0], &finding)) {
-            Some(group) => group.push(finding),
-            None => groups.push(vec![finding]),
-        }
-    }
+    // The key borrows from the finding, which the groups take over, so it is owned here.
+    let groups = by_key(findings, |f| (f.sink.file.clone(), f.sink.line));
     groups.into_iter().flatten().collect()
 }
 
@@ -277,5 +303,22 @@ impl App {
         self.findings.set_filter("");
         self.findings.choose(id);
         self.findings.sync();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn grouping_looks_at_each_item_once_however_many_groups_there_are() {
+        let looked = Cell::new(0);
+        let groups = by_key(0..10_000, |i| {
+            looked.set(looked.get() + 1);
+            i % 5_000
+        });
+        assert_eq!((looked.get(), groups.len()), (10_000, 5_000));
+        assert_eq!(groups[7], [7, 5_007]);
     }
 }

@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use super::*;
 use crate::blint::BlintReports;
 use crate::shared::LoadedReport;
@@ -8,7 +9,7 @@ fn parsed(report: &str) -> Value {
 }
 
 fn loaded(report: &str) -> LoadedReport {
-    LoadedReport { report: parsed(report), report_path: String::new() }
+    LoadedReport { report: parsed(report).into(), report_path: String::new() }
 }
 
 /// One backend of each kind, from the reports that the analyzers wrote for small samples.
@@ -141,7 +142,7 @@ fn calls_name_both_functions() {
     graph.reports.metadata.report = json!({"callgraph": {
         "nodes": [{"id": 0, "name": "main"}, {"id": 1, "name": "run"}],
         "edges": [{"src": 0, "dst": 1}],
-    }});
+    }}).into();
     assert_eq!(rows(blint(&graph, View::Calls)), ["main | run"]);
     let go = json!({
         "rootModules": [{"dir": "/p"}],
@@ -172,13 +173,13 @@ fn endpoints_have_a_method_a_path_and_a_handler() {
     );
     has(of_backend(all[3].as_ref(), View::Endpoints, None), "GET | /run | RunController.Get | Program.cs | 10");
     let mut marked = binary();
-    marked.reports.metadata.report["symtab_symbols"] =
+    Arc::make_mut(&mut marked.reports.metadata.report)["symtab_symbols"] =
         json!([{"name": "_run", "address": "0x1", "is_exported": true}, {"name": "_system", "is_imported": true}]);
     assert_eq!(rows(blint(&marked, View::Endpoints)), ["_run | 0x1"]);
     has(blint(&marked, View::Summary), "Imports | 1");
     // Functions that a binary exports are not HTTP endpoints, and the title says so.
     let mut exporting = binary();
-    exporting.reports.metadata.report["exports"] = json!([{"name": "run", "address": "0x10"}]);
+    Arc::make_mut(&mut exporting.reports.metadata.report)["exports"] = json!([{"name": "run", "address": "0x10"}]);
     let Shown::Table(table) = blint(&exporting, View::Endpoints) else { panic!() };
     assert!(table.title.contains("no HTTP routes"), "{}", table.title);
 }

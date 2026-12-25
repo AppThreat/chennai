@@ -149,6 +149,7 @@ impl App {
         self.agent_streaming = false;
         self.agent_scroll = 0;
         self.agent_lines = Default::default();
+        self.agent_flows = None;
         self.agent_turn += 1;
     }
 
@@ -172,12 +173,19 @@ impl App {
     /// result in `self.flows`, switching the output panel to the flow master/detail view.
     pub(crate) fn install_pending_flows(&mut self) {
         for entry in self.agent_transcript.iter().rev() {
-            if let AgentEntry::ToolCall { name, result, is_error, .. } = entry {
+            if let AgentEntry::ToolCall { _id, name, result, is_error, .. } = entry {
                 if *is_error { continue; }
                 // Atom engine flow result — deserialize into FlowSet.
                 if name == "atom_flows" || name == "atom_flows_through" {
-                    if let Some(res) = result
+                    // Every later result and the end of the run come here again, and the flows
+                    // that are shown already are not parsed a second time.
+                    let shown = self.agent_flows.as_ref() == Some(_id)
+                        && self.flows.is_some()
+                        && self.chosen == Some(Screen::Flows);
+                    if !shown
+                        && let Some(res) = result
                         && let Ok(fs) = serde_json::from_str::<FlowSet>(res) {
+                            self.agent_flows = Some(_id.clone());
                             self.flows = Some(fs);
                             self.output = None;
                             self.new_flows();
@@ -221,5 +229,32 @@ impl App {
     pub fn agent_page_down(&mut self) {
         let page = self.agent_viewport.saturating_sub(1).max(1) as isize;
         self.agent_scroll_lines(page);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Summary;
+
+    #[test]
+    fn the_flows_of_the_agent_are_parsed_once_and_again_when_something_took_their_place() {
+        let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
+        app.agent_active = true;
+        let call = |app: &mut App, id: &str, name: &str, content: &str| {
+            let (input, content) = (serde_json::json!({}), content.to_string());
+            app.apply_agent_event(AgentEvent::ToolCall { id: id.into(), name: name.into(), input });
+            app.apply_agent_event(AgentEvent::ToolResult { id: id.into(), content, is_error: false });
+        };
+        call(&mut app, "1", "atom_flows", r#"{"title":"first","flows":[]}"#);
+        let shown = app.result_number();
+        call(&mut app, "2", "read_file", "text");
+        assert_eq!(app.result_number(), shown, "the same flows are not installed again");
+        app.install_table(ResultTable::default(), None);
+        call(&mut app, "3", "read_file", "text");
+        assert_eq!(app.screen(), Screen::Agent);
+        assert!(app.output.is_none() && app.flows.is_some(), "the flows come back as before");
+        call(&mut app, "4", "atom_flows", r#"{"title":"second","flows":[]}"#);
+        assert_eq!(app.flows.as_ref().map(|f| f.title.as_str()), Some("second"));
     }
 }

@@ -7,6 +7,8 @@
 pub mod agent;
 pub mod analysis;
 pub mod app;
+#[cfg(test)]
+mod bench;
 mod blint;
 pub mod bom;
 pub mod commands;

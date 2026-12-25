@@ -118,6 +118,15 @@ pub(crate) struct Lines {
 struct Entry {
     stamp: Stamp,
     lines: Vec<Line<'static>>,
+    /// The start of a text that is still growing, whose lines do not change any more.
+    head: Head,
+}
+
+/// The text that the first lines of an entry were made of.
+#[derive(Default)]
+struct Head {
+    text: String,
+    lines: usize,
 }
 
 /// What tells whether the lines of an entry are still right: where its text is, how long it is,
@@ -149,20 +158,69 @@ fn update_lines(app: &mut App, theme: &Theme, width: usize) {
     cache.entries.truncate(app.agent_transcript.len());
     let spinner = app.agent_spinner % SPINNER_FRAMES.len();
     for (i, entry) in app.agent_transcript.iter().enumerate() {
+        let grows = app.agent_streaming && i + 1 == app.agent_transcript.len();
+        if !grows && let Some(kept) = cache.entries.get_mut(i) {
+            kept.head.text = String::new();
+        }
         let stamp = stamp_of(entry, spinner);
         if cache.entries.get(i).is_some_and(|e| e.stamp == stamp) {
             continue;
         }
-        let lines = entry_lines(entry, theme, width, app.agent_thinking_expanded, spinner);
+        if i == cache.entries.len() {
+            cache.entries.push(Entry { stamp, lines: Vec::new(), head: Head::default() });
+        }
+        let kept = &mut cache.entries[i];
+        kept.stamp = stamp;
+        match entry {
+            AgentEntry::Text(text) if grows => grow_lines(kept, text, theme, width),
+            _ => {
+                kept.lines = entry_lines(entry, theme, width, app.agent_thinking_expanded, spinner);
+                kept.head = Head::default();
+            }
+        }
         #[cfg(test)]
         {
             cache.made += 1;
         }
-        match cache.entries.get_mut(i) {
-            Some(kept) => *kept = Entry { stamp, lines },
-            None => cache.entries.push(Entry { stamp, lines }),
+    }
+}
+
+/// Make the lines of a text of the model that is still growing. Those of its settled start are
+/// kept, so that a long answer costs no more for each piece that arrives than a short one.
+fn grow_lines(entry: &mut Entry, text: &str, theme: &Theme, width: usize) {
+    if entry.head.text.is_empty() || !text.starts_with(&entry.head.text) {
+        entry.head = Head::default();
+    }
+    entry.lines.truncate(entry.head.lines);
+    let rest = &text[entry.head.text.len()..];
+    let (settled, open) = rest.split_at(settled(rest));
+    if let Some(lines) = settled.strip_suffix('\n') {
+        markdown_lines(&mut entry.lines, &visible(lines), theme, width);
+        entry.head.text.push_str(settled);
+        entry.head.lines = entry.lines.len();
+    }
+    markdown_lines(&mut entry.lines, &visible(open), theme, width);
+    entry.lines.push(Line::from(""));
+}
+
+/// How much of `text`, which starts outside a code block, reads the same whatever follows: up to
+/// the last whole line after which no code block and no table is open.
+fn settled(text: &str) -> usize {
+    let (mut at, mut settled, mut in_block) = (0, 0, false);
+    for line in text.split_inclusive('\n') {
+        at += line.len();
+        let Some(line) = line.strip_suffix('\n') else { break };
+        let mut table = false;
+        for shown in visible(line).split('\n') {
+            let fence = shown.trim_start().starts_with("```");
+            in_block ^= fence;
+            table = !fence && !in_block && is_table_line(shown);
+        }
+        if !in_block && !table {
+            settled = at;
         }
     }
+    settled
 }
 
 /// The lines of one entry, with the empty line after it.
@@ -459,6 +517,38 @@ mod tests {
         app.clear_transcript();
         app.agent_transcript.push(AgentEntry::Text("new".into()));
         assert!(text_of(&drawn(&mut app, &Theme::dark(), 120, 40)).contains("new"));
+    }
+
+    #[test]
+    fn a_growing_answer_looks_as_it_does_when_it_is_made_at_once() {
+        let answer = "# Head\nsome **text** that is long enough to be wrapped, twice over, at this width\n\n\
+                      ```java\nint a = 1; /* b\n*/\n```\n| a | b |\n|---|---|\n| 1 | 2 |\nafter\u{2028}```\ncode\n```\n\n- end\n\
+                      | x | y |\n";
+        let chars: Vec<char> = answer.chars().collect();
+        for step in [1, 3, 7, 40] {
+            let mut app = running();
+            let mut text = String::new();
+            for piece in chars.chunks(step) {
+                text.extend(piece);
+                app.apply_agent_event(AgentEvent::TextDelta(piece.iter().collect()));
+                update_lines(&mut app, &Theme::dark(), 40);
+                let whole = entry_lines(&AgentEntry::Text(text.clone()), &Theme::dark(), 40, false, 0);
+                assert_eq!(app.agent_lines.entries.last().unwrap().lines, whole, "{step}: {text:?}");
+            }
+            app.apply_agent_event(AgentEvent::Done);
+            update_lines(&mut app, &Theme::dark(), 40);
+            assert!(app.agent_lines.entries.iter().all(|e| e.head.text.is_empty()));
+        }
+    }
+
+    #[test]
+    fn only_the_open_end_of_a_growing_answer_is_read_again() {
+        let mut app = running();
+        app.apply_agent_event(AgentEvent::TextDelta("a line of the answer\n".repeat(1000)));
+        app.apply_agent_event(AgentEvent::TextDelta("and the end".into()));
+        update_lines(&mut app, &Theme::dark(), 80);
+        let head = &app.agent_lines.entries.last().unwrap().head;
+        assert_eq!((head.text.len(), head.lines), (21_000, 1000));
     }
 
     #[test]

@@ -204,7 +204,7 @@ mod tests {
 
     fn ctx(report: Value) -> RusiCtx {
         RusiCtx {
-            report: LoadedReport { report, report_path: String::new() },
+            report: LoadedReport { report: report.into(), report_path: String::new() },
             source_root: String::new(),
             callgraph_path: None,
             dataflow_path: None, memory: Vec::new(),
@@ -254,7 +254,7 @@ mod tests {
         assert_ne!(check(&ctx, ("src/main.rs", 7), ("src/run.rs", 12), None).state, Proven);
 
         // When both arguments end in one place, that place is certain and the way there is not.
-        let mut report = ctx.report.report;
+        let mut report = Value::clone(&ctx.report.report);
         let slices = report["data_flow"]["slices"].as_array_mut().unwrap();
         let of_two = |s: &&mut Value| s["source_function"] == "rj::run::two";
         let shell = slices.iter_mut().filter(of_two).find(|s| s["source_category"] == "param-1");

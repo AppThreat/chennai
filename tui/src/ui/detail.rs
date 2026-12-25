@@ -11,10 +11,8 @@ use ratatui::Frame;
 
 pub(super) fn render_node_detail(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let focused = app.focus == Panel::Output && app.detail_focused;
-    let detail = match app.detail.as_ref() {
-        Some(d) => d.clone(),
-        None => return,
-    };
+    // Borrowed, not copied: the rows and the code of a large method are megabytes.
+    let Some(detail) = &app.detail else { return };
 
     let title = if detail.child_title.is_empty() {
         " Detail ".to_string()

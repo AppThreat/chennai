@@ -153,7 +153,7 @@ fn report_file(name: &str) -> Option<Class> {
     let base = name.strip_suffix(".seal");
     // The files that are sealed, and the atom with what atom says about it.
     match base.unwrap_or(name) {
-        "scan-stamp" | "callsites.slices.json" => return Some(Class::Cache),
+        "scan-stamp" | "tls-records.json" | "callsites.slices.json" => return Some(Class::Cache),
         "report.json" => return Some(Class::Result),
         _ if base.is_some() => return None,
         n if Path::new(n) == atom || Path::new(n) == left_out => return Some(Class::Cache),
