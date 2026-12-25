@@ -25,6 +25,17 @@ model too if it has none. `chennai gui` says by name when an option has no meani
 `chennai-gui` can also be started by itself and takes the same options as `chennai gui`; `chennai-gui --help` lists them. Without a
 path it shows recent projects and a button to open a folder.
 
+## Several projects
+
+`chennai gui` can hold several projects at once. They are listed at the top of the sidebar with their name, what each
+is doing in words, and a mark when one has something new or needs an answer. Open one more with "Open another", with
+Cmd+O (Ctrl+O on Linux and Windows) or by dropping a folder on the window. Cmd or Ctrl with 1 to 9 goes to a project,
+and Ctrl+Tab and Ctrl+Shift+Tab to the next and the one before. Each project keeps its section, its choice, its filters,
+where it was scrolled to and what was typed but not sent. A question of a project that is not on screen waits there.
+Closing a project that is doing something asks first, and closing the window ends everything that runs for all of them.
+
+The same folder is one project: opening it again goes to it.
+
 ## What it shows
 
 **Overview** has the open findings by severity and kind, the files with the most of them, what was left out or not
@@ -32,7 +43,9 @@ assessed with the reason, and what did the analysis. A click on a number lists t
 
 **Findings** has the list, the path of the chosen finding and the whole file with all steps of the path marked. The list can be
 filtered by words and severity and grouped. Several findings can be ticked and accepted, dismissed or postponed
-together, and undone together. Other tabs explain the finding and show its evidence.
+together, and undone together. Other tabs explain the finding and show its evidence. Ticked findings can also be
+compared side by side (`v`, up to four) and patched at once (`p`). The list says which languages are still being looked
+at or were not analyzed, and marks what an audit found and the rules did not.
 
 **Files** is the tree of the project with the number and worst severity of the findings in each folder and file. What git
 ignores and the folders of dependencies are not listed.
@@ -46,6 +59,15 @@ copied as CSV. Data flows are shown as steps beside the code. Back and forward r
 places in the code that use a component. The places are matched by package name, so an empty list does not
 show that a component is unused.
 
+**Workflows** runs longer work beside the window: a scan, an audit with an objective and a token budget, patches for
+the ticked or chosen findings, a question for several agents and an SBOM. Running, queued, finished and earlier runs are
+listed with their stages on a timeline, time, tokens and result. A run can be stopped, removed from the queue or run
+again, and its log, result and folder opened. A run is `partial` when its report names something that it did not cover,
+and "What was not covered" shows that part of the report. A patch is shown as a diff file by file, to copy and apply
+yourself: the window changes no code. Audits, patches and questions need the key of a model. The runs are those of the
+`chennai` program, which has to be beside `chennai-gui` or on PATH. How many run at once is set in the `[limits]` table
+of `~/.config/chennai/config.toml`, as for the terminal interface. There are no desktop notifications.
+
 **Agent** answers questions about the code while you watch. Tool calls can be opened, a `file:line` in an answer opens the
 code, and a web link shows its full address and asks first. The keys of the model come from the environment, as for the
 terminal interface. The window never asks for a key.
@@ -53,7 +75,8 @@ terminal interface. The window never asks for a key.
 ## Keys
 
 `?` lists all keys. Cmd+K, or Ctrl+K on Linux and Windows, searches views, commands, findings and files. `/` goes to the filter of a
-section.
+section. Option with 1 to 7 on macOS, or Alt on Linux and Windows, goes to a section; Cmd or Ctrl with a number goes to
+a project.
 
 ## What it keeps
 
