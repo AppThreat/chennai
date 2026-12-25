@@ -45,13 +45,15 @@ Contract 2 fails closed. A config is refused, and nothing is started, when it ha
 A client gives the grants that its command needs, and the engine adds what every client would have to add:
 
 * The working directory of the config, or of the engine when the config names none, is readable. `/` is not granted.
-* On Linux, the paths that a program needs to start are readable: `/bin`, `/sbin`, `/usr`, `/lib`, `/lib64`, the dynamic linker's configuration, the public certificates, a few files of `/etc` and the standard devices. `/etc/resolv.conf` and `/etc/hosts` are added when the network is not disabled. OpenBSD has its own list.
+* On Linux, the paths that a program needs to start are readable: `/bin`, `/sbin`, `/usr`, `/lib`, `/lib64`, the dynamic linker's configuration, the public certificates, the system's cryptographic policy, a few files of `/etc` and the standard devices. `/etc/resolv.conf` and `/etc/hosts` are added when the network is not disabled. OpenBSD has its own list.
 * Grants of paths that do not exist are left out. Hidden paths (with a component that starts with a dot) are left out unless `allowHidden` is set, the path is listed in `hiddenReadPaths`, or it is one of the `settingsPaths`.
 * The command cannot start `safer-exec`, `safer-exec-rt` or the engine itself, by name or by path. Windows has no such rule, because a container cannot make another one.
 * Variables that control the dynamic loader or an interpreter, and variables that look like credentials, are removed from `env` unless `allowEnvs` or `settingsEnvs` names them.
 * `RUNNING_IN_SAFER_EXEC_SANDBOX=true` is set.
 
 The folders of a Node.js installation or of another runtime are not added. A client that needs them grants them.
+
+On Linux in full isolation the command is the first process of its PID namespace, and the kernel ignores the default action of a signal that such a process sends to itself. A program that aborts can then run on forever, as those of .NET do. `useReaper` keeps a process of the engine as the first one, so that the command ends as it does elsewhere. It cannot be combined with `blockFork`.
 
 ## The report
 
