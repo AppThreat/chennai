@@ -1,0 +1,47 @@
+tui/src/shared/sandbox/rt.rs
+  s_a473f3fa4e8177::t_7a0bc6f94a7b1e 1-815
+tui/src/mcp/mod.rs
+  s_a473f3fa4e8177::t_ad262de56463ed 157
+tui/src/rusi/runner.rs
+  s_a473f3fa4e8177::t_b8911bacada805 87
+tui/src/scan/doctor.rs
+  s_a473f3fa4e8177::t_74ad18ceb1e78e 212-215,217-219,297,363-364,366,370
+tui/src/shared/context.rs
+  s_a473f3fa4e8177::t_5b2df6e8be01fd 1,87
+tui/src/shared/run.rs
+  s_a473f3fa4e8177::t_703697f6d95e33 465-466,708,747,752,888-889,923,932,938,943-946,950-955,957,982
+tui/src/shared/sandbox/grants.rs
+  s_a473f3fa4e8177::t_bbe72a40df39d5 420
+tui/src/shared/sandbox/hostile.rs
+  s_a473f3fa4e8177::t_c36cd6345e567a 5,325,349,351-352
+tui/src/shared/sandbox/hostile_windows.rs
+  s_a473f3fa4e8177::t_98caa1c4aa59ea 5,215,217-218
+tui/src/shared/sandbox/mod.rs
+  s_a473f3fa4e8177::t_366684378aa6c3 1-2,11,19,155,169,178,197-199,299-301,304,313,316,320,328,334-343
+tui/src/shared/sandbox/tests.rs
+  s_a473f3fa4e8177::t_563ef71e2e9a47 3,7,244-247,251,253-267,272-285,342,373
+tui/src/shared/sandbox/toolchains.rs
+  s_a473f3fa4e8177::t_7d5d4586d77e8a 3,107,109-110
+tui/src/shared/sandbox/wrap.rs
+  s_a473f3fa4e8177::t_a1eb537d4c3d1f 6,13,15,20-21,85-91,101,111,118-120,122,132,134-138,148-155,158-163,167,172-173,179-185,190-228,271,291-337,347-348,351-356,360-362,365-385,388-390,405-416,418-421,424,428,440-443,449-462,468,472,476,515-526,529-531,535,548,571
+tui/tests/sandbox_engine.rs
+  s_a473f3fa4e8177::t_67988df2576670 1-162
+tui/tests/sandbox_linux.rs
+  s_a473f3fa4e8177::t_b32c313e82c0ca 4-5,150-151,153,158-170,377-378,445-446
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "43cf27acf4433ad533bfebbcf446c139a11b1471",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
