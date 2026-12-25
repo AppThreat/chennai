@@ -159,17 +159,12 @@ fn write_the_screenshots_of_several_projects() {
             });
         }
         let script = program.clone();
-        let asked = asking.clone();
         act!(move |s, tx| {
             s.hub.set_program(script);
             let mut template = s.hub.template().clone();
             (template.config.enabled, template.config.api_key) = (true, None);
             s.hub.set_template(template);
             s.hub.limits.workflows = 2;
-            s.hub.open_with(&asked, |_, host| {
-                host.confirm("The analysis of this project is missing. Make it now?");
-                Err("given up".to_string())
-            });
             s.switch_project(0, tx);
         });
         // An earlier scan, then an audit, a scan behind it and a patch that waits.
@@ -196,6 +191,12 @@ fn write_the_screenshots_of_several_projects() {
         act!(|s, tx| {
             s.compare = false;
             s.patch_findings(tx);
+        });
+        shot!("patches-question");
+        act!(|s, tx| {
+            s.start_patches(tx);
+            let audit = s.workflows_here().find(|w| w.record.stages.len() == 3).unwrap().number;
+            s.choose_workflow(Item::Now(audit));
         });
         shot!("workflows");
         act!(|s, tx| {
@@ -243,7 +244,23 @@ fn write_the_screenshots_of_several_projects() {
             s.go(Section::Overview);
         });
         shot!("other-project");
-        act!(|s, tx| s.switch_project(4, tx));
+        // A project whose start asks something, first seen at its entry and then on its page.
+        let asked = asking.clone();
+        act!(move |s, tx| {
+            s.hub.open_with(&asked, |_, host| {
+                host.confirm("The analysis of this project is missing. Make it now?");
+                Err("given up".to_string())
+            });
+            s.tick(tx);
+        });
+        until!(|rt: &mut Runtime<State>| rt.state.hub.sessions()[4].row().asks);
+        shot!("asking-elsewhere");
+        let asked = asking.clone();
+        act!(move |s, tx| {
+            s.switch_project(4, tx);
+            s.start.begin(asked);
+            s.start.step("Look at the project");
+        });
         shot!("asking");
         act!(|s, tx| s.answer(false, tx));
         stepper.runtime_mut().state.jobs.handle().unwrap().update(|s, _| s.hub.end());

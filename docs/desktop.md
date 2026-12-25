@@ -37,6 +37,8 @@ Closing a project that is doing something asks first, and closing the window end
 The same folder is one project: opening it again goes to it. The list of recent projects is the one of the terminal
 interface, and the first page offers to open again those that were open when either was last left.
 
+![The workflows of one project beside the list of several projects](images/desktop-projects.png)
+
 ## What it shows
 
 **Overview** has the open findings by severity and kind, the files with the most of them, what was left out or not
