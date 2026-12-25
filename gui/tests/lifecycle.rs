@@ -183,3 +183,38 @@ mod starting {
         }
     }
 }
+
+#[test]
+fn what_a_job_answers_after_another_project_was_opened_is_dropped() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(a.path().join("only_in_a.go"), "x").unwrap();
+    std::fs::write(b.path().join("only_in_b.go"), "x").unwrap();
+    let mut rt = start(State::default());
+    open(&mut rt, project(a.path()));
+    let (go, wait_for) = std::sync::mpsc::channel::<()>();
+    rt.state.jobs.run(move || wait_for.recv().ok(), |s, _, tx| s.toast("late", tx));
+    rt.state.jobs.run(|| std::thread::sleep(std::time::Duration::from_millis(200)), |_, (), _| panic!("answered"));
+    // The tree of the first project is being read when the second one is opened.
+    let second = project(b.path());
+    rt.state.jobs.handle().unwrap().update(move |s, tx| {
+        s.go(chennai_gui::state::Section::Files);
+        s.open_palette();
+        s.palette.open = None;
+        s.close();
+        s.opened(second, tx);
+    });
+    go.send(()).unwrap();
+    for _ in 0..40 {
+        settle(&mut rt);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    rt.state.jobs.handle().unwrap().update(|s, _| {
+        s.go(chennai_gui::state::Section::Files);
+        s.open_palette();
+    });
+    wait(&mut rt, |rt| rt.state.files.tree.is_some() && !rt.state.palette.files.is_empty());
+    let tree: Vec<_> = rt.state.files.tree.as_ref().unwrap().nodes.iter().map(|n| n.path.clone()).collect();
+    assert_eq!(tree, ["only_in_b.go"]);
+    assert_eq!(*rt.state.palette.files, ["only_in_b.go"]);
+    assert!(rt.state.toasts.iter().all(|t| t.text != "late"));
+}

@@ -212,6 +212,8 @@ impl State {
 
     /// Forget what is shown of a project.
     fn reset(&mut self) {
+        // What still runs for the project that was shown is not answered.
+        self.jobs.next_project();
         self.project = None;
         self.overview = Default::default();
         self.findings = Default::default();
