@@ -7,6 +7,8 @@ mod support;
 
 use chennai::hub::Start;
 use chennai_gui::args::Args;
+use rune::QuitReason;
+use std::time::{Duration, Instant};
 use chennai_gui::state::{Section, State};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -60,8 +62,14 @@ fn closing_the_window_ends_the_engines_and_workflows_of_all_projects() {
     all.extend(pids(&dir.path().join("chennai.pids")));
     assert_eq!(all.len(), 3);
     assert!(all.iter().all(|p| runs(p)), "{all:?}");
-    rt.state.jobs.handle().unwrap().update(chennai_gui::app::quit);
-    settle(&mut rt);
+    let left = Instant::now();
+    rt.request_quit(QuitReason::User);
+    rt.frame(1.0 / 60.0);
+    // The window is gone at once: what runs is ended beside it.
+    assert!(left.elapsed() < Duration::from_secs(3), "leaving took {:?}", left.elapsed());
     assert!(rt.state.hub.sessions().is_empty());
-    assert!(all.iter().all(|p| !runs(p)), "still running: {all:?}");
+    while all.iter().any(|p| runs(p)) {
+        assert!(left.elapsed() < Duration::from_secs(30), "still running: {all:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

@@ -92,6 +92,7 @@ pub struct Desk {
     visit: usize,
     link: Option<String>,
     compare: bool,
+    patching: Option<(Vec<String>, usize)>,
     scrolls: scrolls::Scrolls,
 }
 
@@ -119,6 +120,7 @@ impl State {
         swap(&mut self.visit, &mut desk.visit);
         swap(&mut self.link, &mut desk.link);
         swap(&mut self.compare, &mut desk.compare);
+        swap(&mut self.patching, &mut desk.patching);
         swap(&mut self.scrolls, &mut desk.scrolls);
     }
 
@@ -185,6 +187,10 @@ impl State {
         let keys = self.scrolls.keys();
         self.bring(id);
         self.scrolls.restore(keys, tx);
+        // A short list of projects may have its row out of sight.
+        if let Some(at) = self.index() {
+            tx.scroll_into_view(format!("project-{at}"));
+        }
         self.tick(tx);
         self.refresh();
         if self.ready() {
@@ -239,6 +245,7 @@ impl State {
         }
         self.desks.remove(&id);
         self.hub.close(at);
+        self.remember_projects();
         let closing = self.hub.take_closing();
         let before = self.ending.take();
         self.ending = Some(std::thread::spawn(move || {
@@ -249,6 +256,16 @@ impl State {
         if self.shown.is_none() {
             self.bring(self.hub.current().map(|s| s.id));
         }
+    }
+
+    /// Close every project, because the window is left. The threads that end what they ran are
+    /// given back.
+    pub fn end_projects(&mut self) -> Vec<std::thread::JoinHandle<()>> {
+        self.shown = None;
+        self.desks.clear();
+        let mut closing = self.hub.close_all();
+        closing.extend(self.ending.take());
+        closing
     }
 
     /// The session that already has `path` open.

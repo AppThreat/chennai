@@ -19,7 +19,7 @@ use crate::engine::Engine;
 use crate::shared::run::Scope;
 use crate::startup::{Host, Notice, Options, Project};
 use crate::wake::Waker;
-pub use jobs::{Past, Start, parse_command};
+pub use jobs::{Past, Start, parse_command, when};
 pub use workflow::{Kind, Status, Workflow};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -724,6 +724,17 @@ impl Hub {
     /// itself. [`Hub::end`] does not wait for those that were taken.
     pub fn take_closing(&mut self) -> Vec<std::thread::JoinHandle<()>> {
         std::mem::take(&mut self.closing)
+    }
+
+    /// Close every session and start nothing more, for an interface that leaves without waiting
+    /// on its own thread. The returned threads end what the sessions ran.
+    pub fn close_all(&mut self) -> Vec<std::thread::JoinHandle<()>> {
+        // First those that wait, so that none of them starts when a running one is closed.
+        self.workflows.iter_mut().for_each(Workflow::end_now);
+        while !self.sessions.is_empty() {
+            self.close(self.sessions.len() - 1);
+        }
+        self.take_closing()
     }
 
     /// When [`Hub::tick`] is to be called although nothing woke the interface.

@@ -3,6 +3,7 @@
 
 use super::diff;
 use super::{Section, State};
+use chennai::agent::markdown::visible;
 use chennai::findings::read_code;
 use chennai::hub::workflow::{self, Kind};
 use chennai::hub::{Hub, Past, Start, Workflow};
@@ -12,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The most of a patch or a report that is read.
-const MOST: u64 = 2 << 20;
+/// The largest patch file that is read, and can be copied.
+const MOST: u64 = 16 << 20;
 /// The end of a log that is read.
 const TAIL: u64 = 256 << 10;
 
@@ -48,8 +50,21 @@ impl Ask {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
     Text(Vec<String>),
-    /// The files that a patch changes, and what was found out about them.
-    Patch(Vec<diff::File>, Vec<String>),
+    Patch(Patch),
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Patch {
+    /// The files that it changes, as they are drawn.
+    pub files: Vec<diff::File>,
+    /// What was found out about it.
+    pub notes: Vec<String>,
+    /// The patch as its files are written.
+    all: String,
+    /// Why it cannot be copied as it is, if it cannot.
+    pub refused: Option<String>,
+    /// Whether it holds characters that are not seen as what they are.
+    pub odd: bool,
 }
 
 /// A log or a result that is shown.
@@ -105,7 +120,7 @@ fn log(folder: &Path) -> Content {
             let mut out: Vec<String> = cut.then(|| "(the beginning of the log is left out)".to_string()).into_iter().collect();
             out.extend(text.lines().skip(usize::from(cut)).map(|l| {
                 let line: String = l.chars().take(1000).collect();
-                chennai::agent::markdown::visible(&line.replace('\t', "    "))
+                visible(&line.replace('\t', "    "))
             }));
             if out.is_empty() {
                 out.push("Nothing was printed.".into());
@@ -128,18 +143,48 @@ fn result(folder: &Path) -> Content {
             None => Content::Text(vec!["The run left no result. Its log says what happened.".into()]),
         };
     }
+    let read: Vec<_> = patches.iter().filter_map(|path| inside(folder, path)).map(|path| whole(&path)).collect();
+    let mut refused = None;
+    let mut all = String::new();
     let mut diffs = Vec::new();
-    for path in patches {
-        let Some(real) = inside(folder, path) else { continue };
-        let mut bytes = Vec::new();
-        if std::fs::File::open(real).and_then(|f| f.take(MOST).read_to_end(&mut bytes)).is_err() {
-            continue;
+    for bytes in read {
+        let text = match bytes {
+            Ok(bytes) => String::from_utf8(bytes).unwrap_or_else(|e| {
+                refused = Some("It is not UTF-8 text, so the clipboard cannot hold it as it is.".to_string());
+                String::from_utf8_lossy(e.as_bytes()).into_owned()
+            }),
+            Err(why) => {
+                refused = Some(why);
+                continue;
+            }
+        };
+        if !all.is_empty() && !all.ends_with('\n') {
+            all.push('\n');
         }
-        let text = chennai::agent::markdown::visible(&String::from_utf8_lossy(&bytes).replace("\r\n", "\n"));
+        all.push_str(&text);
         diffs.extend(diff::parse(&text));
     }
+    let odd = holds_hidden(&all);
     let notes = files.iter().filter(|p| p.ends_with("patches.md")).flat_map(|p| lines(folder, p)).flat_map(|l| wrapped(&l, 80)).collect();
-    Content::Patch(diffs, notes)
+    Content::Patch(Patch { files: diffs, notes, all, refused, odd })
+}
+
+/// All of a patch file, which is copied as it is or not at all.
+fn whole(path: &Path) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(path).and_then(|f| f.take(MOST + 1).read_to_end(&mut bytes));
+    read.map_err(|e| format!("The patch could not be read: {e}."))?;
+    if bytes.len() as u64 > MOST {
+        return Err(format!("A file of the patch is larger than {} MiB.", MOST / 1024 / 1024));
+    }
+    Ok(bytes)
+}
+
+/// Whether `text` holds characters that change how it reads without being seen, beside the line
+/// ends and the mark at the start of a file that editors write.
+fn holds_hidden(text: &str) -> bool {
+    let plain = text.replace("\r\n", "\n").replace('\u{feff}', "");
+    visible(&plain) != plain
 }
 
 /// A line of words as lines of at most `width` characters, broken between words where it can be.
@@ -238,7 +283,8 @@ impl State {
                         chennai::hub::Status::Queued => "is queued",
                         _ => "started",
                     };
-                    if told {
+                    // The list of this section shows it already.
+                    if told && self.section != Section::Workflows {
                         self.toast(format!("The {name} {how}"), tx);
                     }
                 }
@@ -259,12 +305,27 @@ impl State {
             self.toast("Choose or tick a finding first", tx);
             return;
         }
-        let count = ids.len();
-        if self.started(count == 1, |hub, at| hub.patch(at, &ids), tx) {
-            if count > 1 {
-                self.toast(format!("{count} patches were asked for, one for each finding"), tx);
-            }
-            self.compare = false;
+        self.compare = false;
+        // Each is a run of a model, so several are asked about first. Without a model the hub says
+        // why none starts.
+        if ids.len() > 1 && self.hub.template().config.enabled {
+            let hidden = self.app().map_or(0, |a| self.findings.hidden(a, &ids));
+            self.patching = Some((ids, hidden));
+            return;
+        }
+        self.patch(ids, tx);
+    }
+
+    /// Start the patches that were asked about.
+    pub fn start_patches(&mut self, tx: &mut Tx) {
+        if let Some((ids, _)) = self.patching.take() {
+            self.patch(ids, tx);
+        }
+    }
+
+    fn patch(&mut self, ids: Vec<String>, tx: &mut Tx) {
+        // The runs are listed where this goes to.
+        if self.started(false, |hub, at| hub.patch(at, &ids), tx) {
             self.go(Section::Workflows);
         }
     }
@@ -404,11 +465,10 @@ impl State {
         let Some(shown) = &self.workflows.shown else { return };
         let Some(content) = &shown.content else { return };
         let (text, words) = match content.as_ref() {
-            Content::Patch(files, _) if all => {
-                (files.iter().map(|f| f.text.as_str()).collect::<String>(), "Copied the whole patch")
-            }
-            Content::Patch(files, _) => {
-                (files.get(shown.file).map(|f| f.text.clone()).unwrap_or_default(), "Copied the diff of the file")
+            Content::Patch(patch) if patch.refused.is_some() => return,
+            Content::Patch(patch) if all => (patch.all.clone(), "Copied the whole patch"),
+            Content::Patch(patch) => {
+                (patch.files.get(shown.file).map(|f| f.text.clone()).unwrap_or_default(), "Copied the diff of the file")
             }
             Content::Text(lines) => (lines.join("\n"), "Copied the text"),
         };

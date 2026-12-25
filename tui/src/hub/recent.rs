@@ -33,7 +33,8 @@ pub fn save(open: &[PathBuf]) {
     save_to(&file(), open);
 }
 
-fn load_from(file: &Path) -> Recent {
+/// [`load`] from another file than the user's, for an interface that is tried out.
+pub fn load_from(file: &Path) -> Recent {
     let read = std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str::<Recent>(&text).ok());
     let mut read = read.unwrap_or_default();
     read.open.retain(|path| path.exists());
@@ -41,7 +42,8 @@ fn load_from(file: &Path) -> Recent {
     read
 }
 
-fn save_to(file: &Path, open: &[PathBuf]) {
+/// [`save`] to another file than the user's.
+pub fn save_to(file: &Path, open: &[PathBuf]) {
     let mut seen = Vec::new();
     for path in open {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.clone());

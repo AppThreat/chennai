@@ -72,6 +72,20 @@ fn start(options: Options, window: &Window) -> Result<Driver, String> {
     project.start(window).map_err(|e| e.to_string())
 }
 
+/// Open the projects of the last time, and show the first of them.
+pub fn open_all(s: &mut State, paths: Vec<PathBuf>) {
+    let Some(handle) = s.jobs.handle() else { return };
+    let first = s.hub.sessions().len();
+    for path in paths {
+        open(s, path);
+    }
+    handle.update(move |s, tx| {
+        if first < s.hub.sessions().len() {
+            s.switch_project(first, tx);
+        }
+    });
+}
+
 /// Open `path` beside the projects that are open, or show it when it is one of them.
 pub fn open(s: &mut State, path: PathBuf) {
     let Some(handle) = s.jobs.handle() else { return };

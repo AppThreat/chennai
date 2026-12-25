@@ -67,11 +67,38 @@ pub struct Past {
     pub name: String,
     pub folder: PathBuf,
     pub record: Record,
+    /// Whether another interface still follows it.
+    pub running: bool,
+}
+
+/// When the run of the folder `name` started, in the words of a list: the time, with `today` or
+/// the day. A name without a time is given back.
+pub fn when(name: &str, today: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    let time = name.get(..15).and_then(|t| chrono::NaiveDateTime::parse_from_str(t, "%Y%m%d-%H%M%S").ok());
+    let Some(time) = time else { return name.to_string() };
+    let day = match time.date() {
+        day if day == today => "today".to_string(),
+        day if day.year() == today.year() => day.format("%-d %b").to_string(),
+        day => day.format("%-d %b %Y").to_string(),
+    };
+    format!("{day} {}", time.format("%H:%M"))
 }
 
 impl Past {
     pub fn kind(&self) -> &str {
-        &self.record.workflow
+        // Records of before the kind was kept have what the run said.
+        if self.record.kind.is_empty() { &self.record.workflow } else { &self.record.kind }
+    }
+
+    /// When it started, in local time.
+    pub fn when(&self) -> String {
+        when(&self.name, chrono::Local::now().date_naive())
+    }
+
+    /// What it was asked about, if anything.
+    pub fn about(&self) -> String {
+        crate::views::one_line(&self.record.about)
     }
 
     pub fn status(&self) -> &'static str {
@@ -80,7 +107,8 @@ impl Past {
             (Some("partial"), _) => "partial",
             (Some(_), _) => "stopped",
             (None, Some(_)) => "failed",
-            (None, None) => "not ended",
+            (None, None) if self.running => "running elsewhere",
+            (None, None) => "ended without a result",
         }
     }
 
@@ -530,7 +558,8 @@ fn read_past(runs: &Path) -> Vec<Past> {
     folders.sort_by(|a, b| b.0.cmp(&a.0));
     let read = |(name, folder): (OsString, PathBuf)| {
         let record = Record::read(&folder)?;
-        Some(Past { name: crate::views::one_line(&name.to_string_lossy()), folder, record })
+        let running = workflow::is_followed(&folder);
+        Some(Past { name: crate::views::one_line(&name.to_string_lossy()), folder, record, running })
     };
     folders.into_iter().take(PAST_LISTED).filter_map(read).collect()
 }

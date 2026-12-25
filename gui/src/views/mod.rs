@@ -82,10 +82,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         start::view(s, &k)
     };
+    // What is modal is drawn over the messages, which would else cover its buttons.
+    dialogs::toasts(s, &k, &mut layer);
+    let messages = layer.len();
     dialogs::view(s, &k, &mut layer);
     let menu = window_menu(s, &k, cx, &mut layer);
-    debug_assert!(layer.is_empty() || s.modal(), "something floats above the page that the keys do not know of");
-    dialogs::toasts(s, &k, &mut layer);
+    debug_assert!(layer.len() == messages || s.modal(), "something floats above the page that the keys do not know of");
     let body = col()
         .key("window")
         .w_full()

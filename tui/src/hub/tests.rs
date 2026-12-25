@@ -321,6 +321,39 @@ mod workflows {
     }
 
     #[test]
+    fn an_earlier_run_is_told_by_its_time_and_what_it_was_asked() {
+        let (_dir, mut hub, woken) = scripted(&format!("{STARTED}\nread line"), 1);
+        let mut template = hub.template().clone();
+        template.config.enabled = true;
+        hub.set_template(template);
+        let objective = Some("how is a\nlogin checked?".to_string());
+        hub.start(0, Start::Audit { objective, token_budget: None }).unwrap();
+        until(&mut hub, &woken, |hub| hub.workflows()[0].record.pid != 0);
+        let folder = hub.workflows()[0].folder.clone();
+        // While it is followed, another interface is told so.
+        assert!(super::workflow::is_followed(&folder));
+        hub.stop(hub.workflows()[0].number);
+        until(&mut hub, &woken, over);
+        assert!(!super::workflow::is_followed(&folder));
+        hub.remove(hub.workflows()[0].number);
+        hub.load_past(0);
+        until(&mut hub, &woken, |hub| !hub.past(0).is_empty());
+        let past = hub.past(0).remove(0);
+        assert_eq!((past.kind(), past.about().as_str()), ("audit", "how is a login checked?"));
+        assert!(past.when().starts_with("today "), "{}", past.when());
+    }
+
+    #[test]
+    fn a_time_is_said_in_words() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        let said = |name| super::when(name, today);
+        assert_eq!(said("20261225-041205-patch-1-2"), "today 04:12");
+        assert_eq!(said("20261224-041205-patch-1-2"), "24 Dec 04:12");
+        assert_eq!(said("20251231-235900-scan-1-1"), "31 Dec 2025 23:59");
+        assert_eq!(said("something"), "something");
+    }
+
+    #[test]
     fn a_run_that_dies_says_how_and_can_be_run_again() {
         let (_dir, mut hub, woken) = scripted(&format!("{STARTED}\nexit 7"), 2);
         hub.start(0, Start::Scan).unwrap();

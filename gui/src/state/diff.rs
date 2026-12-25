@@ -1,5 +1,7 @@
 //! A patch as it is read: the files that it changes, each with its lines.
 
+use chennai::agent::markdown::visible;
+
 /// What a line of a diff is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
@@ -16,12 +18,16 @@ pub struct File {
     pub lines: Vec<(Change, String)>,
     pub added: usize,
     pub removed: usize,
-    /// The diff of this file as it was written, which can be applied.
+    /// The diff of this file as it was written, byte for byte, which can be applied.
     pub text: String,
+    /// Whether some of it is not drawn.
+    pub cut: bool,
 }
 
-/// The most lines of one file that are drawn. All of them are copied.
+/// The most lines of one file that are drawn, and the most characters of one of them. All of them
+/// are copied.
 pub const DRAWN: usize = 4000;
+const WIDE: usize = 1000;
 
 /// The name that a `---` or `+++` line gives, without the `a/` or `b/` of git.
 fn named(line: &str) -> Option<&str> {
@@ -30,14 +36,17 @@ fn named(line: &str) -> Option<&str> {
     (name != "/dev/null" && !name.is_empty()).then_some(name)
 }
 
-/// The files of the unified diff `text`, whose control characters were made visible.
+/// The files of the unified diff `text`. Their texts together are `text`; what is drawn of them
+/// has its control characters made visible.
 pub fn parse(text: &str) -> Vec<File> {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let mut files: Vec<File> = Vec::new();
+    // What comes before the first file, such as a message, goes with it.
+    let mut before = String::new();
     // What is left of the piece that is read, which tells a removed `--` line from a file.
     let (mut old, mut new) = (0usize, 0usize);
     for (at, whole) in lines.iter().enumerate() {
-        let line = whole.trim_end_matches(['\n', '\r']);
+        let line = whole.trim_start_matches('\u{feff}').trim_end_matches(['\n', '\r']);
         let outside = old == 0 && new == 0;
         let next_is_new = lines.get(at + 1).is_some_and(|l| l.starts_with("+++ "));
         let starts = outside
@@ -45,15 +54,19 @@ pub fn parse(text: &str) -> Vec<File> {
                 || (line.starts_with("--- ") && next_is_new && !files.last().is_some_and(|f| f.unnamed())));
         if starts {
             let name = line.rsplit(" b/").next().filter(|_| line.starts_with("diff ")).unwrap_or_default();
-            files.push(File { name: name.into(), lines: Vec::new(), added: 0, removed: 0, text: String::new() });
+            let (lines, text) = (Vec::new(), std::mem::take(&mut before));
+            files.push(File { name: visible(name), lines, added: 0, removed: 0, text, cut: false });
         }
-        let Some(file) = files.last_mut() else { continue };
+        let Some(file) = files.last_mut() else {
+            before.push_str(whole);
+            continue;
+        };
         file.text.push_str(whole);
         let change = if outside {
             if (line.starts_with("--- ") || line.starts_with("+++ "))
                 && let Some(name) = named(line)
             {
-                file.name = name.into();
+                file.name = visible(name);
             }
             if let Some(counts) = line.strip_prefix("@@ -") {
                 (old, new) = piece(counts);
@@ -78,9 +91,11 @@ pub fn parse(text: &str) -> Vec<File> {
                 }
             }
         };
+        let wide = line.chars().nth(WIDE).is_some();
+        file.cut |= wide || file.lines.len() >= DRAWN;
         if file.lines.len() < DRAWN {
-            let shown: String = line.replace('\t', "    ").chars().take(1000).collect();
-            file.lines.push((change, shown));
+            let shown: String = line.replace('\t', "    ").chars().take(WIDE).collect();
+            file.lines.push((change, visible(&shown)));
         }
     }
     files
@@ -89,7 +104,7 @@ pub fn parse(text: &str) -> Vec<File> {
 impl File {
     /// Whether it began with its `diff` line and has no `---` line yet.
     fn unnamed(&self) -> bool {
-        self.text.starts_with("diff --git ") && !self.text.contains("\n--- ")
+        self.text.contains("diff --git ") && !self.text.contains("\n--- ")
     }
 }
 
@@ -116,6 +131,17 @@ mod tests {
         assert_eq!((files[0].added, files[0].removed), (1, 1));
         assert_eq!((files[1].added, files[1].removed), (1, 0));
         assert_eq!(files.iter().map(|f| f.text.as_str()).collect::<String>(), text);
+    }
+
+    #[test]
+    fn what_is_copied_is_what_was_written_and_what_is_drawn_is_cleaned() {
+        let text = "\u{feff}diff --git a/a b/a\r\n--- a/a\r\n+++ b/a\r\n@@ -1 +1 @@\r\n-x\u{c}\r\n+y\u{202e}\r\n";
+        let files = parse(text);
+        assert_eq!((files[0].name.as_str(), files[0].text.as_str(), files[0].cut), ("a", text, false));
+        assert!(files[0].lines.iter().all(|(_, l)| !l.contains(['\r', '\u{c}', '\u{202e}'])));
+        let long = format!("--- a\n+++ a\n@@ -0,0 +1,{} @@\n{}", DRAWN, "+z\n".repeat(DRAWN));
+        let files = parse(&long);
+        assert!(files[0].cut && files[0].text == long);
     }
 
     #[test]

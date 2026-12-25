@@ -17,15 +17,29 @@ pub fn words(row: &Row) -> String {
     }
 }
 
-/// One row for each open project.
-pub fn rows(s: &State, k: &Kit) -> Vec<El> {
+/// The height of a row, with a second line or without.
+pub const ROW: f32 = 38.0;
+pub const SHORT_ROW: f32 = 26.0;
+
+/// One word for what a row without a second line says, if anything.
+fn mark(row: &Row) -> Option<&'static str> {
+    match (row.asks, row.unread, row.working) {
+        (true, ..) => Some("asks"),
+        (_, true, _) => Some("new"),
+        (_, _, Some(_)) => Some("running"),
+        _ => None,
+    }
+}
+
+/// One row for each open project. A `short` one has one line, and says in full what it does when
+/// asked.
+pub fn rows(s: &State, k: &Kit, short: bool) -> Vec<El> {
     let sessions = s.hub.sessions().iter().enumerate();
     sessions
         .map(|(at, session)| {
             let (row, id) = (session.row(), session.id);
             let mut out = SidebarRow::new(visible(&row.name))
-                .subtitle(visible(&words(row)))
-                .height(38.0)
+                .height(if short { SHORT_ROW } else { ROW })
                 .selected(s.shown == Some(id))
                 .on_select(move |s: &mut State, tx: &mut Tx| {
                     if let Some(at) = s.hub.index_of(id) {
@@ -36,10 +50,20 @@ pub fn rows(s: &State, k: &Kit) -> Vec<El> {
             if row.needs_you() {
                 out = out.status(RowStatus::Attention);
             }
-            if at < 9 {
-                out = out.detail(command_key(&(at + 1).to_string()));
+            let chord = (at < 9).then(|| command_key(&(at + 1).to_string()));
+            let detail = mark(row).filter(|_| short).map(String::from).or(chord);
+            if let Some(detail) = detail {
+                out = out.detail(detail);
             }
-            out.build(k).key(format!("project-{at}"))
+            let said = visible(&words(row));
+            if !short {
+                out = out.subtitle(said.clone());
+            }
+            let mut out = out.build(k).key(format!("project-{at}"));
+            if short {
+                out = out.label(format!("{}, {said}", visible(&row.name))).help(said);
+            }
+            out
         })
         .collect()
 }

@@ -126,3 +126,43 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
         )
         .build(k, layer);
 }
+
+/// The question before several patches are started, each of which asks a model.
+pub fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some((ids, hidden)) = &s.patching else { return };
+    let count = ids.len();
+    let mut said = format!("This starts {count} runs of the model, one for each ticked finding.");
+    if *hidden > 0 {
+        let are = if *hidden == 1 { "is" } else { "are" };
+        said = format!("{said} {hidden} of them {are} hidden by the filter.");
+    }
+    Dialog::new("patches", format!("Start {count} patches?"))
+        .open(true)
+        .width(440.0)
+        .fit()
+        .body_padded(true)
+        .on_close(|s: &mut State| s.patching = None)
+        .child(col().w_full().child(text(said).key("patches-said").font(k.ty.ui).color(k.c.text_base).w_full().wrap()))
+        .child(
+            row()
+                .w_full()
+                .pt(14.0)
+                .gap(8.0)
+                .justify_end()
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(|s: &mut State, _: &mut Tx| s.patching = None)
+                        .build(k)
+                        .key("patches-cancel"),
+                )
+                .child(
+                    Button::new(format!("Start {count} patches"))
+                        .variant(ButtonVariant::Submit)
+                        .on_press(|s: &mut State, tx: &mut Tx| s.start_patches(tx))
+                        .build(k)
+                        .key("patches-start"),
+                ),
+        )
+        .build(k, layer);
+}

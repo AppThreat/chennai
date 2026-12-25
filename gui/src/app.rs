@@ -1,5 +1,6 @@
 //! The application: the window, its fonts and keys.
 
+use std::time::Duration;
 use crate::args::Args;
 use crate::state::settings::{Settings, Theme};
 use crate::state::projects::{self, Sessions};
@@ -134,19 +135,29 @@ pub fn app(state: State) -> App<State> {
     app_sized(state, SIZE)
 }
 
-/// The window is remembered as it was left, and everything that runs for any of its projects is
-/// ended.
-pub fn quit(s: &mut State, _: &mut Tx) {
+/// How long the window is waited for after it was closed. A workflow that is told to end writes
+/// what it has for some seconds.
+const TIME_TO_END: Duration = Duration::from_secs(30);
+
+/// The window is remembered as it was left.
+fn quit(s: &mut State, _: &mut Tx) {
     s.save_settings();
+    s.remember_projects();
+}
+
+/// Everything that runs for any project is ended, on a thread: the window is gone by then, and
+/// nothing draws or waits for it.
+fn end(s: &mut State, done: rune::QuitCleanup, _: &mut Tx) {
     // A question that waits is answered with no, and the agent and the driver stop.
-    let ids: Vec<_> = s.hub.sessions().iter().map(|session| session.id).collect();
-    // The workflows are told to end first and waited for, then each project is closed.
-    s.hub.end();
-    for id in ids {
-        s.end_project(id);
-    }
-    // The program leaves from here, so what it started is ended now.
-    chennai::shared::run::end_all();
+    let closing = s.end_projects();
+    std::thread::spawn(move || {
+        for thread in closing {
+            thread.join().ok();
+        }
+        // The program leaves after this, so what it started is ended now.
+        chennai::shared::run::end_all();
+        done.finish();
+    });
 }
 
 /// [`app`] with a window of another size, such as the smallest one.
@@ -164,6 +175,8 @@ pub fn app_sized(mut state: State, size: (f32, f32)) -> App<State> {
         .with_state(state)
         // The command line is chennai's own and was read already.
         .args(Vec::<String>::new())
+        .on_quit(quit)
+        .on_quit_cleanup(TIME_TO_END, end)
         .chrome(Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true })
         .on_key_capture(keys);
     let app = entries.into_iter().fold(app, App::menu_item);
@@ -193,7 +206,7 @@ pub fn run(args: Args) -> Result<(), String> {
     state.shell = environment::ask_in_background();
     let (width, height) = (state.settings.width, state.settings.height);
     let size = if width >= MIN.0 && height >= MIN.1 { (width, height) } else { SIZE };
-    let app = app_sized(state, size).on_quit(quit);
+    let app = app_sized(state, size);
     let handle = app.handle();
     app.on_ready(move |_| {
         if let Some(path) = path.clone() {

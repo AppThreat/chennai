@@ -171,3 +171,87 @@ fn the_list_says_what_it_does_not_cover_and_what_an_audit_found() {
     assert!(said.contains("Still looking at python. Not analyzed: go."), "{said}");
     assert!(said.contains(", audit") && said.contains("found by an audit"), "{said}");
 }
+
+#[test]
+fn a_short_window_keeps_the_sections_in_view_beside_many_projects() {
+    let dir = tempfile::tempdir().unwrap();
+    let size = (860.0, 560.0);
+    let mut rt = start_sized(size);
+    for name in ["one", "two", "three", "four", "five", "six", "seven", "eight"] {
+        let root = dir.path().join(name);
+        std::fs::create_dir(&root).unwrap();
+        open(&mut rt, scanned(&root));
+    }
+    for key in ["nav-overview", "nav-workflows", "nav-agent", "open-project"] {
+        let [_, y, _, h] = rect(&rt, key);
+        assert!(y >= 0.0 && y + h <= size.1, "{key} ends at {}", y + h);
+    }
+    // One line for each project, which still says what it does.
+    assert!(rect(&rt, "project-7")[3] < 30.0);
+    assert!(tree(&rt).contains("eight, "), "{}", tree(&rt));
+    // The one that is gone to is brought into sight.
+    command(&mut rt, '1');
+    command(&mut rt, '8');
+    let (list, row) = (rect(&rt, "project-list"), rect(&rt, "project-7"));
+    assert!(row[1] + 1.0 >= list[1] && row[1] + row[3] <= list[1] + list[3] + 1.0, "{row:?} in {list:?}");
+}
+
+#[test]
+fn the_projects_of_the_last_time_are_offered_from_the_shared_list() {
+    let dir = tempfile::tempdir().unwrap();
+    // A project is known by its real path.
+    let base = dir.path().canonicalize().unwrap();
+    let file = dir.path().join("gui.json");
+    let roots = ["alpha", "beta"].map(|n| base.join(n));
+    for root in &roots {
+        std::fs::create_dir(root).unwrap();
+    }
+    chennai::hub::recent::save_to(&dir.path().join("sessions.json"), &roots);
+    let mut state = State::default();
+    state.remember_in(file.clone());
+    assert_eq!((state.last_open.len(), state.settings.recent.len()), (2, 2));
+    let mut rt = start(state);
+    assert!(has(&rt, "open-last"), "{}", tree(&rt));
+    for root in roots.iter().rev() {
+        open(&mut rt, scanned(root));
+    }
+    wait(&mut rt, |rt| rt.state.hub.sessions().len() == 2);
+    update(&mut rt, |s, _| s.save_settings());
+    let shared = chennai::hub::recent::load_from(&dir.path().join("sessions.json"));
+    assert_eq!(shared.open, [roots[1].clone(), roots[0].clone()]);
+    // The window's own file does not keep a second list.
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("alpha"));
+}
+
+#[test]
+fn a_message_replaces_the_one_before_of_its_kind_and_two_are_the_most() {
+    let (_dir, mut rt) = two();
+    update(&mut rt, |s, tx| {
+        for n in 0..3 {
+            s.toast(format!("The same place, {n}"), tx);
+        }
+        s.toast("Copied the path", tx);
+        s.toast("Copied as Markdown", tx);
+    });
+    let said: Vec<_> = rt.state.toasts.iter().map(|t| t.text.as_str()).collect();
+    assert_eq!(said, ["The same place, 2", "Copied as Markdown"]);
+    update(&mut rt, |s, tx| s.toast("A third place", tx));
+    assert_eq!(rt.state.toasts.len(), 2);
+}
+
+#[test]
+fn none_is_not_reported_while_parts_are_still_looked_at() {
+    let (_dir, mut rt) = two();
+    update(&mut rt, |s, _| {
+        s.go(Section::Findings);
+        let findings = &mut s.app_mut().unwrap().findings;
+        (findings.all, findings.visible) = Default::default();
+        findings.looking = Some("python".into());
+        s.refresh();
+    });
+    let said = tree(&rt);
+    assert!(said.contains("No findings yet") && !said.contains("reported nothing"), "{said}");
+    update(&mut rt, |s, _| s.go(Section::Overview));
+    let said = tree(&rt);
+    assert!(said.contains("Not all of the project was looked at yet"), "{said}");
+}

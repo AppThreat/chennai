@@ -10,6 +10,7 @@ use chennai::hub::workflow::{Record, Stage};
 use chennai::hub::{Kind, Past, Start, Status, Workflow};
 use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, TextInput};
+use std::path::Path;
 
 const LIST: f32 = 300.0;
 /// The width of the bar of a stage.
@@ -60,6 +61,8 @@ struct Run<'a> {
     about: String,
     status: String,
     seconds: f64,
+    /// When an earlier run started.
+    when: String,
     record: &'a Record,
 }
 
@@ -70,6 +73,7 @@ impl<'a> Run<'a> {
             about: visible(&about(&w.kind)),
             status: w.status.words().into(),
             seconds: w.time().as_secs_f64(),
+            when: String::new(),
             record: &w.record,
         }
     }
@@ -77,10 +81,10 @@ impl<'a> Run<'a> {
     fn past(p: &'a Past) -> Run<'a> {
         Run {
             kind: visible(p.kind()),
-            // The name of its folder begins with the time.
-            about: visible(&p.name.chars().take(15).collect::<String>()),
+            about: visible(&p.about()),
             status: p.status().into(),
             seconds: p.seconds(),
+            when: visible(&p.when()),
             record: &p.record,
         }
     }
@@ -92,7 +96,8 @@ impl<'a> Run<'a> {
     }
 
     fn summary(&self, queued: bool) -> String {
-        let mut parts = vec![self.status.clone()];
+        let when = (!self.when.is_empty()).then(|| self.when.clone());
+        let mut parts: Vec<String> = when.into_iter().chain([self.status.clone()]).collect();
         if !queued {
             parts.push(duration(self.seconds));
         }
@@ -317,7 +322,7 @@ fn detail(s: &State, k: &Kit, item: &Item) -> El {
                 .child(text(run.title()).font(k.ty.body_medium).color(k.c.text_base))
                 .child(text(run.status.clone()).key("run-status").font(k.ty.ui_medium).color(k.c.text_muted)),
         );
-    if workflow.is_some() && !run.about.is_empty() {
+    if !run.about.is_empty() {
         out = out.child(text(run.about.clone()).font(k.ty.ui).color(k.c.text_base).w_full().wrap().max_lines(4));
     }
     let partial = run.status == Status::Partial.words();
@@ -336,6 +341,9 @@ fn detail(s: &State, k: &Kit, item: &Item) -> El {
         out = out.child(text(said).key(format!("asked-{i}")).font(k.ty.ui).color(k.c.warning.fg).w_full().wrap().max_lines(4));
     }
     let mut facts = col().w_full();
+    if !run.when.is_empty() {
+        facts = facts.child(fact("Started", run.when.clone()));
+    }
     if !queued {
         facts = facts.child(fact("Time", duration(run.seconds)));
     }
@@ -347,7 +355,10 @@ fn detail(s: &State, k: &Kit, item: &Item) -> El {
         facts = facts.child(fact("Findings", record.findings.to_string()));
     }
     if let Some(folder) = s.folder_of(item) {
-        facts = facts.child(fact("Folder", super::common::tail(&visible(&folder.display().to_string()), 70)));
+        // Its place in the project says enough, and is short.
+        let root = s.session().map(|session| session.path.clone());
+        let shown = root.and_then(|root| folder.strip_prefix(root).ok().map(Path::to_path_buf)).unwrap_or(folder);
+        facts = facts.child(fact("Folder", super::common::tail(&visible(&shown.display().to_string()), 70)));
     }
     out = out.child(facts);
     if !record.stages.is_empty() {
@@ -483,7 +494,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Down => s.move_workflow(1, tx),
         Key::Left | Key::Right if shown => {
             let count = match s.workflows.shown.as_ref().and_then(|s| s.content.as_deref()) {
-                Some(Content::Patch(files, _)) => files.len(),
+                Some(Content::Patch(patch)) => patch.files.len(),
                 _ => 0,
             };
             if let Some(open) = &mut s.workflows.shown

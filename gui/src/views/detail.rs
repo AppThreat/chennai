@@ -214,7 +214,7 @@ fn path_and_code(s: &State, k: &Kit, space: Room) -> El {
         .child(code);
     let out = if stacked { col() } else { row() };
     let shown = if stacked { shown.w_full() } else { shown.h_full() };
-    out.w_full().grow(1.0).min_h(0.0).gap(10.0).child(path).child(shown)
+    out.key("path-and-code").w_full().grow(1.0).min_h(0.0).gap(10.0).child(path).child(shown)
 }
 
 fn prose(s: &State, k: &Kit, key: &str, parts: Vec<El>) -> El {
@@ -324,7 +324,7 @@ pub fn view(s: &State, k: &Kit, space: Room) -> El {
         .min_h(0.0)
         .padding(12.0)
         .gap(8.0)
-        .child(header(s, k, finding, space.short_names()))
-        .child(row().child(switch))
+        .child(header(s, k, finding, space.short_names()).key("finding-header"))
+        .child(row().key("finding-tabs").child(switch))
         .child(body)
 }

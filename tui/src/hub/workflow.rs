@@ -23,6 +23,10 @@ pub const EVENTS: &str = "events.jsonl";
 /// The sealed file of a run folder with what its events added up to. Only a run that has one is
 /// listed later, because a project can bring a folder with made up events.
 pub const RECORD: &str = "record.json";
+/// Locked while the interface that started a run follows it.
+pub(super) const RUNNING: &str = "running.lock";
+/// The most characters of what a run was asked about that its record keeps.
+const ABOUT: usize = 200;
 /// The most of a record that is read.
 const MAX_RECORD: u64 = 1 << 20;
 /// The most stages and questions that a record holds.
@@ -70,6 +74,21 @@ impl Kind {
             Kind::Question(question) => question.clone(),
             _ => String::new(),
         }
+    }
+
+    /// What it was asked about, for a list that is read later: without the id of a finding.
+    pub fn subject(&self) -> String {
+        let subject = match self {
+            Kind::Patch(finding) => finding.title.clone(),
+            other => other.about(),
+        };
+        crate::views::one_line(&subject).chars().take(ABOUT).collect()
+    }
+
+    /// The record of a run of this kind before it has said anything.
+    fn record(&self) -> Record {
+        let name = self.name().to_string();
+        Record { workflow: name.clone(), kind: name, about: self.subject(), ..Default::default() }
     }
 }
 
@@ -133,6 +152,10 @@ pub struct Record {
     pub error: Option<String>,
     /// The status that the run gave as its result.
     pub result: Option<String>,
+    /// The kind of run as it was asked for, and what it was asked about: the objective, the title
+    /// of the finding or the question, on one line and cut.
+    pub kind: String,
+    pub about: String,
 }
 
 impl Record {
@@ -229,6 +252,24 @@ struct Going {
     messages: mpsc::Receiver<Message>,
     /// What the run is asked to do, which its thread passes on.
     asked: Arc<AtomicU8>,
+    /// The lock that tells others that the run is followed. It goes when this does.
+    _running: Option<std::fs::File>,
+}
+
+/// A lock in `folder` for as long as the file is held. A run without one is only listed as ended
+/// while it still runs.
+fn running_lock(folder: &Path) -> Option<std::fs::File> {
+    let file = std::fs::File::create_new(folder.join(RUNNING)).ok()?;
+    file.try_lock().ok()?;
+    Some(file)
+}
+
+/// Whether an interface still follows the run of `folder`.
+pub(super) fn is_followed(folder: &Path) -> bool {
+    let lock = folder.join(RUNNING);
+    // Only a file is opened: a pipe would hold the reading back.
+    lock.symlink_metadata().is_ok_and(|m| m.is_file())
+        && std::fs::File::open(lock).is_ok_and(|f| matches!(f.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
 pub struct Workflow {
@@ -260,6 +301,7 @@ impl Workflow {
         folder: PathBuf,
         command: Command,
     ) -> Workflow {
+        let record = kind.record();
         Workflow {
             number,
             session,
@@ -267,7 +309,7 @@ impl Workflow {
             kind,
             status: Status::Queued,
             folder,
-            record: Record::default(),
+            record,
             taken: false,
             started: None,
             took: None,
@@ -309,14 +351,15 @@ impl Workflow {
         let (tx, messages) = mpsc::channel();
         let asked = Arc::new(AtomicU8::new(0));
         let run = Run { command: self.command.clone(), folder: self.folder.clone(), scope: self.scope.clone() };
-        let (kind, asking, waker) = (self.kind.name(), asked.clone(), waker.clone());
-        Record { workflow: kind.into(), ..Default::default() }.write_new(&self.folder);
+        let (asking, waker) = (asked.clone(), waker.clone());
+        self.record.write_new(&self.folder);
+        let running = running_lock(&self.folder);
         std::thread::spawn(move || {
             let ended = run.go(atom, &asking, &tx, &waker);
             let _ = tx.send(Message::Ended(ended));
             waker.wake();
         });
-        self.going = Some(Going { messages, asked });
+        self.going = Some(Going { messages, asked, _running: running });
         self.status = Status::Running;
     }
 

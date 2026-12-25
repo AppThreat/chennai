@@ -284,13 +284,14 @@ struct Floating {
 
 /// Everything that is modal, the last one on top. What is above the page is drawn from here only,
 /// so what the keys are told about is what is seen. [`super::view`] checks that in debug builds.
-const FLOATING: [Floating; 8] = [
+const FLOATING: [Floating; 9] = [
     Floating { open: more_open, draw: |s, k, layer| super::detail::more_menu(s).build_overlay(k, layer) },
     Floating { open: |s| s.findings.reason.is_some(), draw: reason },
     Floating { open: |s| s.link.is_some(), draw: link },
     Floating { open: |s| s.keys_shown, draw: keys },
     Floating { open: |s| s.palette.open.is_some(), draw: palette },
     Floating { open: |s| s.compare, draw: super::compare::view },
+    Floating { open: |s| s.patching.is_some(), draw: super::compare::confirm },
     Floating { open: |s| s.workflows.ask.is_some(), draw: super::workflows::ask },
     Floating { open: |s| s.closing.is_some(), draw: super::projects::close_question },
 ];

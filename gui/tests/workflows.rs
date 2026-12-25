@@ -28,6 +28,7 @@ if [ "$what" = patch ]; then
   mkdir -p "$out/patches/F"
   printf 'diff --git a/app.go b/app.go\n--- a/app.go\n+++ b/app.go\n@@ -1 +1 @@\n-old line\n+new\tline\n' > "$out/patches/F/fix.patch"
   printf 'The fix was checked.\n' > "$out/patches/F/patches.md"
+  [ -e "$0.odd" ] && cp "$0.odd" "$out/patches/F/fix.patch"
 else
   say '{"v":1,"event":"stage","name":"recon","state":"started"}'
   say '{"v":1,"event":"stage","name":"recon","state":"ended","seconds":3,"tokens":1200,"findings":2}'
@@ -132,7 +133,18 @@ fn a_patch_for_each_ticked_finding_is_read_as_a_diff_and_changes_no_code() {
         (template.config.enabled, template.config.api_key) = (true, None);
         s.hub.set_template(template);
     });
+    // Several are several runs of a model, so they are asked about, also how many are not seen.
+    update(&mut rt, |s, tx| {
+        s.findings.filter.text = "nothing has these words".into();
+        s.filter_findings(tx);
+    });
     letter(&mut rt, "p");
+    assert!(statuses(&rt).is_empty());
+    assert!(tree(&rt).contains("2 runs of the model") && tree(&rt).contains("2 of them are hidden"), "{}", tree(&rt));
+    click(&mut rt, "patches-cancel");
+    assert!(statuses(&rt).is_empty() && rt.state.section == Section::Findings);
+    letter(&mut rt, "p");
+    click(&mut rt, "patches-start");
     assert_eq!(rt.state.section, Section::Workflows);
     wait(&mut rt, |rt| statuses(rt) == [Status::Done, Status::Done]);
     click(&mut rt, "open-result");
@@ -143,7 +155,7 @@ fn a_patch_for_each_ticked_finding_is_read_as_a_diff_and_changes_no_code() {
     let copied = rt.take_copy_request().as_deref().map(String::from).unwrap_or_default();
     assert!(copied.ends_with("-old line\n+new\tline\n"), "{copied:?}");
     let shown = rt.state.workflows.shown.as_ref().and_then(|s| s.content.clone()).unwrap();
-    assert!(matches!(shown.as_ref(), Content::Patch(files, _) if files.len() == 1));
+    assert!(matches!(shown.as_ref(), Content::Patch(patch) if patch.files.len() == 1));
     assert_eq!(std::fs::read_to_string(dir.path().join("shop/app.go")).unwrap(), code);
 }
 
@@ -221,4 +233,57 @@ fn a_partial_run_is_told_apart_from_a_done_one_and_shows_what_it_did_not_cover()
     wait(&mut rt, |rt| !rt.state.workflows.past.is_empty());
     assert_eq!(rt.state.workflows.past[0].status(), "partial");
     assert!(has(&rt, "open-coverage"), "{}", tree(&rt));
+}
+
+/// A window on the result of a patch whose file is `patch`, byte for byte.
+fn patched(dir: &Path, patch: &[u8]) -> Runtime<State> {
+    let mut rt = window(dir);
+    std::fs::write(dir.join("run.sh.odd"), patch).unwrap();
+    update(&mut rt, |s, tx| {
+        let mut template = s.hub.template().clone();
+        template.config.enabled = true;
+        s.hub.set_template(template);
+        s.go(Section::Findings);
+        s.patch_findings(tx);
+    });
+    wait(&mut rt, |rt| statuses(rt) == [Status::Done]);
+    click(&mut rt, "open-result");
+    wait(&mut rt, |rt| has(rt, "shown-back") && !has(rt, "reading"));
+    rt
+}
+
+#[test]
+fn a_patch_is_copied_byte_for_byte_and_hidden_characters_are_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let patch = "\u{feff}diff --git a/a b/a\r\n--- a/a\r\n+++ b/a\r\n@@ -1 +1 @@\r\n-x\u{c}\r\n+y\u{202e}\r\n\
+                 diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1 +1 @@\n-1\n+2";
+    let mut rt = patched(dir.path(), patch.as_bytes());
+    assert!(has(&rt, "hidden-characters"), "{}", tree(&rt));
+    click(&mut rt, "copy-all");
+    assert_eq!(rt.take_copy_request().as_deref().map(String::from).unwrap_or_default(), patch);
+    click(&mut rt, "copy-file");
+    let file = rt.take_copy_request().as_deref().map(String::from).unwrap_or_default();
+    assert_eq!(file, patch[..patch.find("diff --git a/b").unwrap()]);
+}
+
+#[test]
+fn a_patch_that_cannot_be_copied_as_it_is_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = patched(dir.path(), b"--- a/a\n+++ b/a\n@@ -1 +1 @@\n-\xff\n+y\n");
+    assert!(tree(&rt).contains("cannot be copied. It is not UTF-8"), "{}", tree(&rt));
+    assert!(!has(&rt, "copy-all") && !has(&rt, "copy-file"));
+    letter(&mut rt, "C");
+    assert!(rt.take_copy_request().is_none());
+}
+
+#[test]
+fn a_typed_command_for_the_workflows_goes_to_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = window(dir.path());
+    update(&mut rt, |s, tx| {
+        s.go(Section::Explore);
+        s.command(tx, |app| app.execute(":workflows"));
+    });
+    assert_eq!(rt.state.section, Section::Workflows);
+    assert!(rt.state.app().unwrap().requested.is_none());
 }

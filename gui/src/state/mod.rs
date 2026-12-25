@@ -38,10 +38,13 @@ use std::time::Instant;
 
 pub use section::{Section, command_key, section_key};
 use crate::args::Args;
+use chennai::hub::{Request, recent};
 
 /// A message that goes away by itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Toast {
+    /// A newer one of the same kind replaces it.
+    kind: String,
     pub id: u64,
     pub text: String,
     until: f64,
@@ -106,6 +109,10 @@ pub struct State {
     /// Ends the programs of the projects that were closed. The next start waits for it, because
     /// it may be about the same project.
     pub ending: Option<std::thread::JoinHandle<()>>,
+    /// The file of the projects that the interfaces share.
+    shared: Option<PathBuf>,
+    /// The projects that were open when an interface was last left.
+    pub last_open: Vec<PathBuf>,
     /// The project that is to be closed once the question about it is answered.
     pub closing: Option<SessionId>,
     pub section: Section,
@@ -120,6 +127,8 @@ pub struct State {
     pub workflows: workflows::WorkflowsState,
     /// Whether the ticked findings are shown beside each other.
     pub compare: bool,
+    /// The findings whose patches are asked about, and how many of them the list does not show.
+    pub patching: Option<(Vec<String>, usize)>,
     /// Where the pages of the project were scrolled to.
     pub scrolls: scrolls::Scrolls,
     pub sidebar: PaneState,
@@ -160,6 +169,8 @@ impl Default for State {
             shown: None,
             desks: HashMap::new(),
             ending: None,
+            shared: None,
+            last_open: Vec::new(),
             closing: None,
             section: Section::default(),
             start: Default::default(),
@@ -171,6 +182,7 @@ impl Default for State {
             agent: Default::default(),
             workflows: Default::default(),
             compare: false,
+            patching: None,
             scrolls: Default::default(),
             sidebar: PaneState::default(),
             waker: Waker::default(),
@@ -201,6 +213,15 @@ impl State {
     /// Read what was remembered, and remember from now on.
     pub fn remember_in(&mut self, file: PathBuf) {
         self.settings = settings::Settings::load(&file);
+        // The projects are listed in the file that the terminal interface writes too.
+        let shared = file.with_file_name("sessions.json");
+        let known = recent::load_from(&shared);
+        self.last_open = known.open;
+        let own = std::mem::take(&mut self.settings.recent);
+        for path in known.recent.iter().chain(&own).rev().filter(|p| p.exists()) {
+            self.settings.opened(path);
+        }
+        self.shared = Some(shared);
         self.settings_file = Some(file);
     }
 
@@ -213,7 +234,12 @@ impl State {
             self.settings.section = self.section.title().to_string();
         }
         if let Some(file) = &self.settings_file {
-            self.unsaved = self.settings.save(file).err();
+            let mut settings = self.settings.clone();
+            // The list of projects is in the shared file.
+            if self.shared.is_some() {
+                settings.recent.clear();
+            }
+            self.unsaved = settings.save(file).err();
             if let Some(why) = &self.unsaved {
                 eprintln!("chennai-gui: {why}");
             }
@@ -243,6 +269,13 @@ impl State {
     pub fn close(&mut self) {
         if let Some(id) = self.shown {
             self.end_project(id);
+        }
+    }
+
+    /// Write down which projects are open, for this and the terminal interface to offer.
+    pub fn remember_projects(&self) {
+        if let Some(file) = &self.shared {
+            recent::save_to(file, &self.hub.paths());
         }
     }
 
@@ -308,6 +341,7 @@ impl State {
         let path = self.hub.sessions()[at].path.clone();
         self.settings.opened(&path);
         self.list_recent();
+        self.remember_projects();
         self.each_section(|section, project, jobs| section.opened(project, jobs));
         let wanted = Section::ALL.into_iter().find(|s| s.title() == self.settings.section);
         self.section = wanted.unwrap_or_default();
@@ -396,14 +430,21 @@ impl State {
         self.say_unsaved(tx);
     }
 
-    /// Show a short message.
+    /// Show a short message. It takes the place of the one that the same line of the program, or
+    /// another copy, said before, so that messages do not pile up.
+    #[track_caller]
     pub fn toast(&mut self, text: impl Into<String>, tx: &mut Tx) {
+        let from = std::panic::Location::caller();
         let text = chennai::agent::markdown::visible(&text.into());
         self.next_toast += 1;
         let until = tx.clock() + TOAST_SECONDS;
-        self.toasts.retain(|t| t.text != text);
-        self.toasts.push(Toast { id: self.next_toast, text, until });
-        self.toasts.drain(..self.toasts.len().saturating_sub(3));
+        let kind = match text.starts_with("Copied") {
+            true => "copied".to_string(),
+            false => format!("{}:{}", from.file(), from.line()),
+        };
+        self.toasts.retain(|t| t.text != text && t.kind != kind);
+        self.toasts.push(Toast { id: self.next_toast, kind, text, until });
+        self.toasts.drain(..self.toasts.len().saturating_sub(2));
         tx.wake_at(until);
     }
 
@@ -507,6 +548,29 @@ impl State {
         self.findings.doc.center(tx);
     }
 
+    /// Do what a command asked that is not a matter of the core alone.
+    fn requested(&mut self, request: Request, tx: &mut Tx) {
+        match request {
+            Request::Workflows => self.go(Section::Workflows),
+            Request::Start(what) => {
+                if self.start_workflow(what, tx) {
+                    self.go(Section::Workflows);
+                }
+            }
+            Request::Open => crate::views::start::choose_folder(tx),
+            Request::Close => self.shut(tx),
+            Request::List => self.toast("The projects are listed at the top of the sidebar", tx),
+            Request::Switch(id) | Request::Finding(id, _) => {
+                if let Some(at) = self.hub.index_of(id) {
+                    self.switch_project(at, tx);
+                }
+                if let Request::Finding(_, finding) = request {
+                    self.command(tx, |app| app.jump_to_finding(&finding));
+                }
+            }
+        }
+    }
+
     /// Change the core's state, such as by submitting a command or a question, then drive the
     /// session and switch to the section that shows what came of it.
     pub fn command(&mut self, tx: &mut Tx, change: impl FnOnce(&mut App)) {
@@ -526,6 +590,8 @@ impl State {
             None
         };
         let quit = std::mem::take(&mut app.should_quit);
+        // What a typed command asked of the window, such as `:workflows`.
+        let asked = app.requested.take();
         // What the core says about a command is shown once.
         let says = (app.status != said).then(|| app.status.clone());
         if std::mem::take(&mut app.help).is_some() {
@@ -539,11 +605,16 @@ impl State {
         }
         self.tick(tx);
         self.refresh();
+        // The word of the core for it says nothing here.
+        let says = says.filter(|_| asked.is_none());
         if let Some(says) = says {
             self.toast(says, tx);
         }
         if let Some(section) = led_to {
             self.go(section);
+        }
+        if let Some(request) = asked {
+            self.requested(request, tx);
         }
         if filtering {
             self.go(Section::Findings);

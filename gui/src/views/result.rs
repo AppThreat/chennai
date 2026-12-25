@@ -4,7 +4,7 @@
 use crate::state::State;
 use crate::state::diff::{Change, File};
 use crate::state::scrolls::Watched;
-use crate::state::workflows::{Content, Shown};
+use crate::state::workflows::{Content, Patch, Shown};
 use chennai::agent::markdown::visible;
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
@@ -22,7 +22,7 @@ fn lines(s: &State, k: &Kit, key: &'static str, content: Arc<Content>, file: usi
     fn line_of(content: &Content, file: usize, i: usize) -> (Change, &str) {
         match content {
             Content::Text(lines) => (Change::Kept, &lines[i]),
-            Content::Patch(files, notes) => match files.get(file) {
+            Content::Patch(Patch { files, notes, .. }) => match files.get(file) {
                 Some(file) if i < file.lines.len() => (file.lines[i].0, &file.lines[i].1),
                 // What was found out about the patch follows its lines.
                 file => (Change::Kept, &notes[i - file.map_or(0, |f| f.lines.len())]),
@@ -31,7 +31,7 @@ fn lines(s: &State, k: &Kit, key: &'static str, content: Arc<Content>, file: usi
     }
     let count = match content.as_ref() {
         Content::Text(lines) => lines.len(),
-        Content::Patch(files, notes) => files.get(file).map_or(0, |f| f.lines.len()) + notes.len(),
+        Content::Patch(Patch { files, notes, .. }) => files.get(file).map_or(0, |f| f.lines.len()) + notes.len(),
     };
     let kit = k.clone();
     let rows = col().key(format!("{key}-rows")).w_full().growth(GrowthSpec::default()).virtual_rows(
@@ -104,13 +104,17 @@ pub fn view(s: &State, k: &Kit, shown: &Shown, title: String) -> El {
         .flex_wrap()
         .child(text(format!("{title}: {}", shown.title)).font(k.ty.ui_medium).color(k.c.text_base))
         .child(col().grow(1.0));
-    let patch = matches!(shown.content.as_deref(), Some(Content::Patch(files, _)) if !files.is_empty());
+    let patch = match shown.content.as_deref() {
+        Some(Content::Patch(patch)) => Some(patch),
+        _ => None,
+    };
+    let copyable = patch.is_some_and(|p| !p.files.is_empty() && p.refused.is_none());
     let copy = |label: &str, key: &str, all: bool| {
         small(label).on_press(move |s: &mut State, tx: &mut Tx| s.copy_patch(all, tx)).build(k).key(key.to_string())
     };
-    if patch {
+    if copyable {
         bar = bar.child(copy("Copy this file  c", "copy-file", false)).child(copy("Copy all  C", "copy-all", true));
-    } else if shown.content.is_some() {
+    } else if shown.content.is_some() && patch.is_none() {
         bar = bar.child(copy("Copy  c", "copy-all", true));
     }
     bar = bar.child(
@@ -127,7 +131,20 @@ pub fn view(s: &State, k: &Kit, shown: &Shown, title: String) -> El {
         Content::Patch(..) => "patch-lines",
         Content::Text(_) => "shown-lines",
     };
-    if let Content::Patch(files, _) = content.as_ref() {
+    if let Content::Patch(patch) = content.as_ref() {
+        let files = &patch.files;
+        let warn = |said: String, key: &str| text(said).key(key.to_string()).font(k.ty.small).color(k.c.warning.fg).w_full().wrap();
+        if let Some(why) = &patch.refused {
+            let said = format!("This patch cannot be copied. {why} Its file is in the folder of the run.");
+            out = out.child(warn(visible(&said), "not-copied"));
+        } else if patch.odd {
+            let said = "The patch holds control or bidirectional characters. What is copied keeps them; here they are made visible.";
+            out = out.child(warn(said.into(), "hidden-characters"));
+        }
+        if files.get(shown.file).is_some_and(|f| f.cut) {
+            let said = "Only a part of this file is shown. Copying takes all of it.";
+            out = out.child(warn(said.into(), "part-shown"));
+        }
         if files.is_empty() {
             out = out.child(text("The patch changes no file.").font(k.ty.ui).color(k.c.text_muted));
         } else {

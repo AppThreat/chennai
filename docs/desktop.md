@@ -34,7 +34,8 @@ and Ctrl+Tab and Ctrl+Shift+Tab to the next and the one before. Each project kee
 where it was scrolled to and what was typed but not sent. A question of a project that is not on screen waits there.
 Closing a project that is doing something asks first, and closing the window ends everything that runs for all of them.
 
-The same folder is one project: opening it again goes to it.
+The same folder is one project: opening it again goes to it. The list of recent projects is the one of the terminal
+interface, and the first page offers to open again those that were open when either was last left.
 
 ## What it shows
 
@@ -44,7 +45,7 @@ assessed with the reason, and what did the analysis. A click on a number lists t
 **Findings** has the list, the path of the chosen finding and the whole file with all steps of the path marked. The list can be
 filtered by words and severity and grouped. Several findings can be ticked and accepted, dismissed or postponed
 together, and undone together. Other tabs explain the finding and show its evidence. Ticked findings can also be
-compared side by side (`v`, up to four) and patched at once (`p`). The list says which languages are still being looked
+compared side by side (`v`, up to four) and patched at once (`p`), which asks first because each patch is a run of a model. The list says which languages are still being looked
 at or were not analyzed, and marks what an audit found and the rules did not.
 
 **Files** is the tree of the project with the number and worst severity of the findings in each folder and file. What git
@@ -64,7 +65,8 @@ the ticked or chosen findings, a question for several agents and an SBOM. Runnin
 listed with their stages on a timeline, time, tokens and result. A run can be stopped, removed from the queue or run
 again, and its log, result and folder opened. A run is `partial` when its report names something that it did not cover,
 and "What was not covered" shows that part of the report. A patch is shown as a diff file by file, to copy and apply
-yourself: the window changes no code. Audits, patches and questions need the key of a model. The runs are those of the
+yourself: the window changes no code. What is copied is the patch as it was written; the window says when it holds
+characters that are not seen, or when it cannot be copied. Audits, patches and questions need the key of a model. The runs are those of the
 `chennai` program, which has to be beside `chennai-gui` or on PATH. How many run at once is set in the `[limits]` table
 of `~/.config/chennai/config.toml`, as for the terminal interface. There are no desktop notifications.
 
@@ -75,11 +77,12 @@ terminal interface. The window never asks for a key.
 ## Keys
 
 `?` lists all keys. Cmd+K, or Ctrl+K on Linux and Windows, searches views, commands, findings and files. `/` goes to the filter of a
-section. Option with 1 to 7 on macOS, or Alt on Linux and Windows, goes to a section; Cmd or Ctrl with a number goes to
+section. Cmd+Option with 1 to 7 on macOS, or Alt on Linux and Windows, goes to a section; Cmd or Ctrl with a number goes to
 a project.
 
 ## What it keeps
 
-The theme, the size of the window, the section and the recent projects are kept in `~/.config/chennai/gui.json`. Decisions go to the
+The theme, the size of the window and the section are kept in `~/.config/chennai/gui.json`, the list of projects in
+`~/.config/chennai/sessions.json`. Decisions go to the
 same file in the project as those of `chennai triage`. The program contacts nothing by itself. The analyzers and the model
 that you configure do what they do for the terminal interface.

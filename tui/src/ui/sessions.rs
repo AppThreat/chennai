@@ -382,10 +382,12 @@ fn workflows(frame: &mut Frame, hub: &Hub, theme: &Theme, chosen: usize) {
                 if !std::mem::replace(&mut earlier, true) {
                     lines.push(Line::styled("Earlier runs of this project", muted));
                 }
+                let about = past.about();
+                let what = if about.is_empty() { past.kind().to_string() } else { format!("{} {about}", past.kind()) };
                 let text = row(
                     "".into(),
-                    &past.name,
-                    past.kind(),
+                    &past.when(),
+                    &what,
                     past.status(),
                     time(past.seconds() as u64),
                     past.record.weighted_tokens,
