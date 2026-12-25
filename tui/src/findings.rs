@@ -12,6 +12,7 @@ mod scan;
 mod text;
 
 pub use code::has_path;
+pub(crate) use code::read_code;
 pub use decide::{Undo, name_of};
 pub use list::Grouping;
 pub use text::{explained_lines, notes_lines, severity_mark, severity_name, short_title, without_findings};

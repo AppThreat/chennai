@@ -5,9 +5,10 @@
 //! On a wide terminal the list is on the left, with the path above the code on the right. On a
 //! narrow one the list is above, and one of path, code and explanation is below it, as tabs.
 
-use super::{panel_block, render_scrollbar, row_style, theme::Theme, truncate};
+use super::{code, panel_block, render_scrollbar, row_style, theme::Theme, truncate};
 use crate::agent::finding::{Finding, Severity};
 use crate::app::{App, Panel};
+use crate::highlight::Cache;
 use crate::findings::{
     Findings, Grouping, Pane, Place, Progress, explained_lines, has_path, name_of, notes_lines, set_aside,
     severity_mark, short_title, without_findings,
@@ -25,6 +26,7 @@ const WIDE: u16 = 100;
 pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let focused = app.focus == Panel::Output;
     let findings = &mut app.findings;
+    let marks = &mut app.highlights;
     findings.list_rows.clear();
     findings.path_rows.clear();
     findings.tab_areas.clear();
@@ -60,13 +62,13 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     if area.width >= WIDE {
         let [list, right] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(area);
         render_list(frame, findings, theme, list, focused && findings.pane == Pane::List);
-        render_beside(frame, findings, theme, right, focused);
+        render_beside(frame, findings, marks, theme, right, focused);
     } else {
         // The list takes what it needs, up to half of the height.
         let wanted = (findings.entries() * 2 + 2).min(area.height as usize / 2).max(5) as u16;
         let [list, below] = Layout::vertical([Constraint::Length(wanted), Constraint::Min(4)]).areas(area);
         render_list(frame, findings, theme, list, focused && findings.pane == Pane::List);
-        render_tabbed(frame, findings, theme, below, focused);
+        render_tabbed(frame, findings, marks, theme, below, focused);
     }
 }
 
@@ -75,7 +77,7 @@ fn titled<'a>(title: &str, focused: bool, theme: &Theme) -> Block<'a> {
 }
 
 /// The path above the code, or what is said in words.
-fn render_beside(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: Rect, focused: bool) {
+fn render_beside(frame: &mut Frame, findings: &mut Findings, marks: &mut Cache, theme: &Theme, area: Rect, focused: bool) {
     if findings.pane == Pane::Explained && findings.selected().is_some() {
         findings.code_area = Some(area);
         let block = titled("In words (e closes)", focused, theme);
@@ -103,11 +105,11 @@ fn render_beside(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area
     let inner = block.inner(code);
     frame.render_widget(block, code);
     findings.code_area = Some(code);
-    render_code(frame, findings, &place, theme, inner, code);
+    render_code(frame, findings, marks, &place, theme, inner, code);
 }
 
 /// One of path, code and explanation, with the names of all three above it.
-fn render_tabbed(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: Rect, focused: bool) {
+fn render_tabbed(frame: &mut Frame, findings: &mut Findings, marks: &mut Cache, theme: &Theme, area: Rect, focused: bool) {
     let Some(place) = findings.selected().and(findings.place()) else {
         render_no_finding(frame, findings, theme, area, focused);
         return;
@@ -150,7 +152,7 @@ fn render_tabbed(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area
         _ => {
             frame.render_widget(block, area);
             findings.code_area = Some(area);
-            render_code(frame, findings, &place, theme, inner, area);
+            render_code(frame, findings, marks, &place, theme, inner, area);
         }
     }
 }
@@ -424,12 +426,6 @@ fn render_path(frame: &mut Frame, findings: &mut Findings, theme: &Theme, inner:
     render_scrollbar(frame, area, theme, places.len(), first, fits);
 }
 
-/// The colours of one line of code. Highlighting goes here: it gives the spans of the whole line,
-/// and [`scrolled`] then cuts off what is left of the pane.
-fn code_spans(line: &str, theme: &Theme) -> Vec<Span<'static>> {
-    vec![Span::styled(line.to_string(), Style::default().fg(theme.code))]
-}
-
 /// `spans` without their first `columns` characters.
 fn scrolled(spans: Vec<Span<'static>>, mut columns: usize) -> impl Iterator<Item = Span<'static>> {
     spans.into_iter().filter_map(move |span| {
@@ -443,7 +439,15 @@ fn scrolled(spans: Vec<Span<'static>>, mut columns: usize) -> impl Iterator<Item
     })
 }
 
-fn render_code(frame: &mut Frame, findings: &mut Findings, place: &Place, theme: &Theme, inner: Rect, area: Rect) {
+fn render_code(
+    frame: &mut Frame,
+    findings: &mut Findings,
+    highlights: &mut Cache,
+    place: &Place,
+    theme: &Theme,
+    inner: Rect,
+    area: Rect,
+) {
     let Some(code) = findings.code.as_ref().filter(|c| c.file == place.file) else { return };
     let lines = match &code.lines {
         Ok(lines) => lines,
@@ -453,6 +457,7 @@ fn render_code(frame: &mut Frame, findings: &mut Findings, place: &Place, theme:
             return;
         }
     };
+    let marks = highlights.of(&code.file, lines);
     let viewport = inner.height as usize;
     let step = place.line.map_or(0, |l| (l as usize).saturating_sub(1));
     let start = step.saturating_sub(viewport / 2) as isize;
@@ -474,13 +479,42 @@ fn render_code(frame: &mut Frame, findings: &mut Findings, place: &Place, theme:
             let number = top + i;
             let here = number == step && place.line.is_some();
             let mark = if here { ">" } else { " " };
-            let style = if here { Style::default().bg(theme.muted_selection_bg) } else { Style::default() };
+            let style = if here { theme.chosen_line() } else { Style::default() };
             let mut spans =
                 vec![Span::styled(format!("{mark}{:digits$} ", number + 1), Style::default().fg(theme.muted))];
-            spans.extend(scrolled(code_spans(line, theme), column));
+            let marked = marks.get(number).map(Vec::as_slice).unwrap_or_default();
+            spans.extend(scrolled(code::spans(line, marked, 0, theme), column));
             Line::from(spans).style(style)
         })
         .collect();
     frame.render_widget(Paragraph::new(text), inner);
     render_scrollbar(frame, area, theme, lines.len(), top, viewport);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::App;
+    use crate::findings::tests::finding;
+    use crate::agent::finding::Severity;
+    use crate::model::Summary;
+    use crate::ui::testing::{SIZES, drawn, lines_of};
+    use crate::ui::theme::Theme;
+
+    #[test]
+    fn the_code_of_a_finding_is_highlighted() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.go"), "package a\n\treturn run(1)\n").unwrap();
+        let theme = Theme::dark();
+        for (width, height) in SIZES {
+            let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
+            app.open_findings(dir.path(), vec![finding("One", ("a.go", 2), Severity::High, &[("a.go", 2, "run(1)")])]);
+            let screen = drawn(&mut app, &theme, width, height);
+            let lines = lines_of(&screen);
+            let row = lines.iter().position(|l| l.contains(">2     return run(1)")).unwrap_or_else(|| {
+                panic!("{width}x{height}:\n{}", lines.join("\n"))
+            });
+            let column = lines[row].find("return").map(|at| lines[row][..at].chars().count()).unwrap();
+            assert_eq!(screen[(column as u16, row as u16)].fg, theme.keyword);
+        }
+    }
 }

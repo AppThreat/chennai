@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::FlowPane;
 use crate::app::AgentEntry;
 use crate::agent::triage::Decisions;
 use crate::findings::tests::{finding, screen};
@@ -62,7 +63,12 @@ fn app_in(context: Context) -> App {
                 app.detail_focused = context == Context::InsideDetail;
             }
         }
+        Context::Flows | Context::FlowSteps => {
+            app.flows = Some(FlowSet::default());
+            app.flow_pane = if context == Context::Flows { FlowPane::List } else { FlowPane::Steps };
+        }
         Context::Agent => app.agent_transcript.push(AgentEntry::Text("answer".into())),
+        Context::Failure => app.failure = Some(crate::app::Failure { what: String::new(), message: "no".into(), scroll: 0 }),
         Context::Repl | Context::EmptyRepl => app.focus = Panel::Repl,
         Context::Completion => {
             app.focus = Panel::Repl;
@@ -81,7 +87,10 @@ fn every_key_of_the_table_does_what_the_table_says() {
         assert!(contexts(&app).contains(&context), "{context:?} never holds");
         for binding in BINDINGS.iter().filter(|b| b.context == context) {
             for key in binding.keys {
-                let modifiers = if key.1 { KeyModifiers::CONTROL } else { KeyModifiers::NONE };
+                let mut modifiers = if key.1 { KeyModifiers::CONTROL } else { KeyModifiers::NONE };
+                if key.2 {
+                    modifiers |= KeyModifiers::ALT;
+                }
                 let event = KeyEvent::new(key.0, modifiers);
                 let found = find(&app, &event);
                 assert_eq!(found, Some((context, binding.action)), "{} in {context:?}", key.name());
