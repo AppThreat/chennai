@@ -1,0 +1,21 @@
+README.md
+  s_a473f3fa4e8177::t_66a2f224821646 1083-1086
+tui/src/cli/terminal.rs
+  s_a473f3fa4e8177::t_c85735f52e33c6 65-66,69,85-90,284-290
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e300c5a90c42329285f5472f3fb06ed09eb22b7b",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "unknown"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
