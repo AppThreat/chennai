@@ -62,10 +62,11 @@ pub fn is_credential(name: &str) -> bool {
 
 impl Host {
     pub fn here(project: Option<PathBuf>) -> Host {
-        let vars: BTreeMap<String, String> = std::env::vars_os()
+        let vars: BTreeMap<String, String> = crate::shared::environment::vars_os()
+            .into_iter()
             .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
             .collect();
-        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = crate::shared::environment::var_os("PATH").unwrap_or_default();
         Host {
             home: std::env::home_dir().map(|h| resolved(&h)),
             path: programs::outside(std::env::split_paths(&path), project.as_deref()),
@@ -196,7 +197,9 @@ fn is_hidden(path: &Path) -> bool {
 /// What the toolchain of Go uses, which its own settings can move.
 fn go_env(go: &Path) -> BTreeMap<&'static str, String> {
     const NAMES: [&str; 4] = ["GOROOT", "GOPATH", "GOMODCACHE", "GOFLAGS"];
-    let output = std::process::Command::new(go)
+    let mut command = std::process::Command::new(go);
+    crate::shared::console::without_window(&mut command);
+    let output = command
         .arg("env")
         .args(NAMES)
         .env("GOTOOLCHAIN", "local")

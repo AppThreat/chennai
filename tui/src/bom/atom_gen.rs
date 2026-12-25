@@ -259,8 +259,8 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
     let bom = super::uses::sbom(source_dir).or_else(|| super::uses::sbom(&reports));
     // The npm launcher of atom names a php-parse that its packages do not hold, which gives an
     // atom without code. The one of atom-parsetools works.
-    let parser = (language == "php" && std::env::var_os("PHP_PARSER_BIN").is_none())
-        .then(|| php_parser(&std::env::var_os("PATH").unwrap_or_default(), source_dir))
+    let parser = (language == "php" && crate::shared::environment::var_os("PHP_PARSER_BIN").is_none())
+        .then(|| php_parser(&crate::shared::environment::var_os("PATH").unwrap_or_default(), source_dir))
         .flatten();
     let cache = cache_dir(source_dir, language);
     // safer-exec can only grant what is there.
@@ -435,8 +435,8 @@ fn jvm_atom(atom: &Path, project: &Path) -> Option<Launch> {
         real.parent()?.join("../@appthreat/atom-jar"),
     ];
     let lib = packages.iter().find_map(|p| p.join("plugins").join("lib").real_path().ok())?;
-    let java = std::env::var_os("ATOM_JAVA_HOME")
-        .or_else(|| std::env::var_os("JAVA_HOME"))
+    let java = crate::shared::environment::var_os("ATOM_JAVA_HOME")
+        .or_else(|| crate::shared::environment::var_os("JAVA_HOME"))
         .map(|home| PathBuf::from(home).join("bin").join("java"))
         .and_then(|java| programs::startable(&java))
         .or_else(|| programs::on_path("java"))?;

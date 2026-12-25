@@ -81,7 +81,8 @@ pub fn open(s: &mut State, path: PathBuf) {
     s.close();
     let generation = s.start.begin(path.clone());
     s.start.step("Look at the project");
-    let options = s.args.options(path.clone(), s.waker.clone());
+    let (args, waker, shell) = (s.args.clone(), s.waker.clone(), s.shell.clone());
+    let wanted = path.clone();
     let window = Window { handle, generation };
     let ending = s.ending.take();
     s.jobs.run(
@@ -89,6 +90,11 @@ pub fn open(s: &mut State, path: PathBuf) {
             if let Some(ending) = ending {
                 ending.join().ok();
             }
+            // The settings of the model and the programs depend on what the shell says.
+            if let Some(shell) = shell {
+                shell.wait();
+            }
+            let options = args.options(wanted, waker);
             // A fault in the core ends this start and not the window.
             catch_unwind(AssertUnwindSafe(|| start(options, &window)))
                 .unwrap_or_else(|panic| Err(format!("chennai-gui stopped while it opened the project: {}", panic_words(&*panic))))

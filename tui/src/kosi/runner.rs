@@ -19,7 +19,7 @@ pub fn command(kosi: &Path) -> Launch {
     if kosi.extension().is_none_or(|e| e != "jar") {
         return Launch::new(Tool::Kosi, kosi);
     }
-    let java = std::env::var_os("JAVA_HOME")
+    let java = crate::shared::environment::var_os("JAVA_HOME")
         .map(|home| {
             PathBuf::from(home).join("bin").join(format!("java{}", std::env::consts::EXE_SUFFIX))
         })

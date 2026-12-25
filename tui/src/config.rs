@@ -228,7 +228,7 @@ impl Config {
 
 /// Read an environment variable, treating an empty value as unset.
 fn env_var(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|s| !s.is_empty())
+    crate::shared::environment::var(name).filter(|s| !s.is_empty())
 }
 
 fn default_model() -> String {

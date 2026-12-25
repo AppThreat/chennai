@@ -9,14 +9,14 @@ const WINDOWS_ENDINGS: [&str; 3] = ["exe", "cmd", "bat"];
 
 /// The program that the environment variable `variable` names, if there is such a file.
 pub fn given(variable: &str) -> Option<PathBuf> {
-    startable(Path::new(&std::env::var_os(variable)?))
+    startable(Path::new(&super::environment::var_os(variable)?))
 }
 
 /// The program `name` in a folder of `PATH` outside of the analyzed project.
 pub fn on_path(name: &str) -> Option<PathBuf> {
     let project = super::sandbox::project();
     let found = in_folders(&path_outside(project.as_deref())?, name, cfg!(windows));
-    if let Some(first) = std::env::var_os("PATH").and_then(|path| in_folders(&path, name, cfg!(windows)))
+    if let Some(first) = super::environment::var_os("PATH").and_then(|path| in_folders(&path, name, cfg!(windows)))
         && Some(&first) != found.as_ref()
     {
         let shown = crate::agent::markdown::visible(&first.display().to_string());
@@ -48,7 +48,7 @@ pub fn own_folders(exe: &Path) -> Vec<PathBuf> {
 /// `PATH` without the folders that are relative or lie in the project, whose programs are not the
 /// user's. `node_modules/.bin` of a project is often on it.
 pub fn path_outside(project: Option<&Path>) -> Option<OsString> {
-    let path = std::env::var_os("PATH")?;
+    let path = super::environment::var_os("PATH")?;
     std::env::join_paths(outside(std::env::split_paths(&path), project)).ok()
 }
 

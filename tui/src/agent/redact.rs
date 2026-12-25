@@ -68,7 +68,8 @@ fn load_secret_env_values() -> Vec<String> {
         "token", "tokens", "key", "keys", "api_key_secret", "apikey", "pass", "password",
         "passwd", "secret", "secrets", "cred", "creds", "credential", "credentials",
     ];
-    std::env::vars_os()
+    crate::shared::environment::vars_os()
+        .into_iter()
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
         .filter(|(name, value)| {
             let lower = name.to_ascii_lowercase();
