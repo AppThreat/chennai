@@ -339,6 +339,10 @@ fn try_all(case: &Case, mode: &str) -> Option<(BTreeMap<String, bool>, Vec<Strin
     }
     let source = case.files.last().map_or("", |f| f.0);
     let program = bench.program(case.tool, &HOSTILE.replace("@SOURCE@", source));
+    if case.tool == "cdxgen" {
+        // An atom that is installed here would do the work, and cdxgen would not be started.
+        bench.program("atom", "raise SystemExit(1)\n");
+    }
     // Sockets that a program of the user might listen on, such as that of an agent or of Docker.
     let _file = UnixListener::bind(bench.path("other/socket")).unwrap();
     let name = SocketAddr::from_abstract_name(format!("chennai-{}", bench.nonce)).unwrap();
