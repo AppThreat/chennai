@@ -1,0 +1,71 @@
+tui/src/kosi/runner.rs
+  s_a473f3fa4e8177::t_182b88f5022043 22
+tui/src/findings/editor.rs
+  s_a473f3fa4e8177::t_182b88f5022043 27-30
+tui/Cargo.toml
+  s_a473f3fa4e8177::t_182b88f5022043 49
+tui/src/shared/programs.rs
+  s_a473f3fa4e8177::t_182b88f5022043 12,19,50
+tui/src/shared/run.rs
+  s_a473f3fa4e8177::t_182b88f5022043 376,484,489,686-689,1400-1402
+tui/src/shared/sandbox/grants.rs
+  s_a473f3fa4e8177::t_182b88f5022043 65-66,69,200-202
+docs/desktop.md
+  s_a473f3fa4e8177::t_2f891821b616d1 22-24
+gui/src/app.rs
+  s_a473f3fa4e8177::t_182b88f5022043 6,162
+tui/src/config.rs
+  s_a473f3fa4e8177::t_182b88f5022043 237
+tui/src/shared/environment.rs
+  s_a473f3fa4e8177::t_182b88f5022043 1-62
+gui/src/environment.rs
+  s_a473f3fa4e8177::t_182b88f5022043 1-193
+gui/src/bridge.rs
+  s_a473f3fa4e8177::t_182b88f5022043 85-86,94-98
+gui/tests/findings.rs
+  s_a473f3fa4e8177::t_182b88f5022043 168-169,246-250
+  s_a473f3fa4e8177::t_d11949c274665d 244-245
+  s_a473f3fa4e8177::t_a6aecd30e94d9e 251
+gui/src/state/mod.rs
+  s_a473f3fa4e8177::t_182b88f5022043 119-120
+tui/src/shared/sandbox/safer.rs
+  s_a473f3fa4e8177::t_182b88f5022043 179-180
+gui/src/views/mod.rs
+  s_a473f3fa4e8177::t_182b88f5022043 93-94
+gui/tests/drawn.rs
+  s_a473f3fa4e8177::t_182b88f5022043 67-83,85-109
+gui/tests/start.rs
+  s_a473f3fa4e8177::t_182b88f5022043 90-107
+tui/src/agent/reproduce.rs
+  s_a473f3fa4e8177::t_182b88f5022043 139
+tui/src/shared/console.rs
+  s_a473f3fa4e8177::t_182b88f5022043 1-29
+gui/src/lib.rs
+  s_a473f3fa4e8177::t_182b88f5022043 9
+tui/src/bom/atom_gen.rs
+  s_a473f3fa4e8177::t_182b88f5022043 262-263,438-439
+tui/src/shared/mod.rs
+  s_a473f3fa4e8177::t_182b88f5022043 2-3
+tui/src/agent/patch/mod.rs
+  s_a473f3fa4e8177::t_182b88f5022043 529
+gui/src/main.rs
+  s_a473f3fa4e8177::t_182b88f5022043 3-5,9-10
+tui/src/agent/redact.rs
+  s_a473f3fa4e8177::t_182b88f5022043 71-72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "afb0dbe1f9a020ff248ba930b9d0702d2bec41f5",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
