@@ -42,7 +42,7 @@ mod table;
 use requests::ask;
 
 pub use failure::Failure;
-pub use flows::{FlowPane, StepRow};
+pub use flows::{FlowPane, StepRow, step_rows_of};
 pub use history::History;
 pub use screen::Screen;
 pub use source::SourceText;
@@ -358,6 +358,10 @@ pub struct App {
     pub agent_slash_effort: Option<String>,
     /// Whether the report has been saved for the current agent run.
     pub agent_report_saved: bool,
+    /// Where the last report was written.
+    pub report_path: Option<std::path::PathBuf>,
+    /// How often the transcript was begun anew, which tells one question of the agent from the next.
+    pub(crate) agent_turn: u64,
     /// Conversation history (LLM messages) carried across prompts so follow-up
     /// questions retain context from earlier turns. Seeded into each new agent
     /// run and refreshed when the run completes. Cleared by `clear_session`.
@@ -523,6 +527,8 @@ impl App {
             agent_slash_tools: None,
             agent_slash_effort: None,
             agent_report_saved: false,
+            report_path: None,
+            agent_turn: 0,
             agent_history: Vec::new(),
             agent_thinking_expanded: false,
             agent_total_in: 0,

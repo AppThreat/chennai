@@ -411,24 +411,7 @@ impl App {
         // Free-text routing: when the agent is enabled and input doesn't look like a DSL command
         // or a flow expression, route to the agent.
         if self.agent_enabled && !self.agent_active && !looks_like_dsl_or_command(&t) {
-            // The query is shown in the agent transcript, not the REPL scrollback.
-            self.status = "agent thinking...".into();
-            self.agent_query_text = t.clone();
-            self.agent_active = true;
-            self.agent_rx = None;
-            self.clear_transcript();
-            self.agent_transcript.push(AgentEntry::UserQuery(t.clone()));
-                    self.choose(Screen::Agent);
-            self.agent_total_in = 0;
-            self.agent_total_out = 0;
-            self.agent_last_tool = None;
-            self.agent_scroll = 0;
-            self.agent_auto_scroll = true;
-            self.agent_report_saved = false;
-            self.output = None;
-            self.flows = None;
-            self.detail = None;
-            if let Some(c) = self.agent_cancel.as_ref() { c.store(false, AtomicOrdering::SeqCst) }
+            self.ask_agent(&t);
             return;
         }
 
@@ -484,6 +467,40 @@ impl App {
         self.request(&t, Some(entry), false, move |engine, cancel| {
             ask(engine, cancel, cmd, args).map_or_else(Outcome::Error, |table| Outcome::Table(table, kind))
         });
+    }
+
+    /// Put a question to the agent as it is, also one that reads like a command, such as `files`.
+    /// A line that begins with `/` is a command of the agent.
+    pub fn question(&mut self, text: &str) {
+        let t = text.trim();
+        if t.starts_with('/') {
+            self.execute(t);
+        } else if !t.is_empty() && self.agent_enabled && !self.agent_active {
+            self.failure = None;
+            self.asked = t.to_string();
+            self.ask_agent(t);
+        }
+    }
+
+    fn ask_agent(&mut self, t: &str) {
+        // The query is shown in the agent transcript, not the REPL scrollback.
+        self.status = "agent thinking...".into();
+        self.agent_query_text = t.to_string();
+        self.agent_active = true;
+        self.agent_rx = None;
+        self.clear_transcript();
+        self.agent_transcript.push(AgentEntry::UserQuery(t.to_string()));
+        self.choose(Screen::Agent);
+        self.agent_total_in = 0;
+        self.agent_total_out = 0;
+        self.agent_last_tool = None;
+        self.agent_scroll = 0;
+        self.agent_auto_scroll = true;
+        self.agent_report_saved = false;
+        self.output = None;
+        self.flows = None;
+        self.detail = None;
+        if let Some(c) = self.agent_cancel.as_ref() { c.store(false, AtomicOrdering::SeqCst) }
     }
 
     /// `:session`, which shows what chennai keeps for the project and removes it. A removal is

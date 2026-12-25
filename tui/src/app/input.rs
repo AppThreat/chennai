@@ -143,9 +143,14 @@ impl App {
         let Some(&row_idx) = self.table_visible.get(sel) else {
             return;
         };
-        let row = &table.rows[row_idx];
+        let row = table.rows[row_idx].clone();
+        self.open_detail_of(&kind, &row);
+    }
 
-        let (key, file, line): (String, Option<String>, Option<i64>) = match kind.as_str() {
+    /// Ask the engine for the details of a row of a table of `kind`. Returns whether it was asked:
+    /// rows of some kinds have none.
+    pub fn open_detail_of(&mut self, kind: &str, row: &[crate::model::Cell]) -> bool {
+        let (key, file, line): (String, Option<String>, Option<i64>) = match kind {
             "files" => {
                 let key = row.first().map(|c| c.v.clone()).unwrap_or_default();
                 (key, None, None)
@@ -160,11 +165,11 @@ impl App {
                 let line = row.get(3).and_then(|c| c.v.parse::<i64>().ok());
                 (key, file, line)
             }
-            _ => return,
+            _ => return false,
         };
 
         if key.is_empty() {
-            return;
+            return false;
         }
 
         let mut args = serde_json::json!({ "kind": kind, "key": key });
@@ -178,6 +183,7 @@ impl App {
         self.request("details", None, false, |engine, cancel| {
             ask(engine, cancel, "detail", args).map_or_else(Outcome::Error, Outcome::Detail)
         });
+        true
     }
 
     pub fn close_detail(&mut self) {

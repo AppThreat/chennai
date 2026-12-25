@@ -141,6 +141,13 @@ impl App {
         self.agent_streaming = false;
         self.agent_scroll = 0;
         self.agent_lines = Default::default();
+        self.agent_turn += 1;
+    }
+
+    /// Which question of the agent the transcript belongs to. Another number means that the
+    /// transcript was begun anew.
+    pub fn agent_turn(&self) -> u64 {
+        self.agent_turn
     }
 
     /// Whether something that is drawn moves without anything happening: the spinner of a run.
