@@ -31,7 +31,7 @@ Perform a thorough, tool-grounded security review of this codebase. Every findin
 2. **Find reachable taint paths.** Start from the `reachables` preset:
    - Call `atom_flows { preset: "reachables" }` to find flows attributable to known libraries. This is bounded by `take` (default 100) and the highest-value flows (untrusted input → SQL/command-execution/file-io/deserialization sinks) come first.
    - If the result is `capped` or reports `nextOffset`, keep going: raise `take`, page with `offset`, or scope with `sourceTags`/`sinkTags` (e.g. `sinkTags: "sql|code-execution"`) to focus on a vulnerability class.
-   - Optionally call `atom_algorithms { name: "pagerank" }` to identify hot methods that handle tainted input.
+   - Optionally call `atom_algorithms { name: "pagerank" }` to find the methods that much of the code calls.
 
 3. **Drill into candidate flows.** For each promising flow:
    - Use `atom_detail` to inspect methods along the path (source code + call tree).

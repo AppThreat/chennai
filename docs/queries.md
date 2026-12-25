@@ -38,12 +38,35 @@ Data-flow analysis in Rust mode is provided by rusi's security data-flow engine.
 
 | Name | What it does |
 | --- | --- |
-| `pagerank` | Ranks methods by PageRank score and in-degree centrality on the call graph |
-| `scc` | Finds recursion clusters (strongly connected components) in the call graph |
-| `toposort` | Orders methods callee before caller, grouped by component |
-| `dominators` | Computes immediate dominators on the call graph |
-| `shortest-path` | Finds a shortest call chain (breadth-first, with a limit) between `from=` and `to=`, two full method names |
+| `pagerank` | Ranks methods by their PageRank score on the call graph |
+| `scc` | Finds groups of two or more methods that call each other in a cycle |
+| `toposort` | Orders methods caller before callee; it fails when the calls form a cycle |
+| `dominators` | Finds the functions that every call chain from an entry point passes |
+| `shortest-path` | Finds a shortest call chain from the methods matching `from=` to those matching `to=` |
 | `reachable-by` | Reachability between `sourceTag=` and `sinkTag=` through the data-flow engine |
+
+`pagerank`, `scc` and `toposort` take all methods of the atom, operators of the language included;
+`scope=internal` or `scope=external` narrows them.
+
+`from=` and `to=` are a full method name or a regular expression for the whole name, and the signature
+after the name can be left out, as in `from=org.example.Login.check`.
+
+`shortest-path` follows calls from caller to callee, breadth-first, from every match of `from=` to any
+match of `to=`. When there are several matches, the title names the pair that was found. `maxDepth=`
+is the most calls a chain may have (20 by default), and the answer says whether no chain exists or the
+shortest one is longer than that.
+
+`dominators` starts from the entry points: methods tagged `framework-input` or `framework-route`, and
+top-level code such as `main`. `from=` starts from other methods instead. With `to=` it lists, for each
+match, the functions that every call chain to it passes, nearest to the entry point first. Without `to=`
+it lists the immediate dominator of each method that an entry point reaches. "no single function is on
+every path" means the chains to a method have no function in common before it. The answer is about the
+call graph only: a check that a function calls and then returns from, before it calls the sink itself,
+is not on the chain. `:atom_controlflow` answers that question within a function.
+
+Both follow the call edges of the atom. A function that is only passed on, such as a callback or a
+lambda, has no call edge from the function that passes it, so a chain does not continue into it that
+way. It can still be given as `from=`.
 
 ## Call graphs in Rust mode
 
