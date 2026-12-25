@@ -2,10 +2,12 @@
 
 mod support;
 
+#[cfg(unix)]
 use chennai_gui::args::Args;
 use chennai_gui::menu;
 use chennai_gui::state::State;
 use chennai_gui::state::settings::Theme;
+#[cfg(unix)]
 use chennai_gui::state::start::Phase;
 use rune::{MenuItem, Runtime};
 use support::*;

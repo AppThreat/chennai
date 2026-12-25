@@ -6,7 +6,15 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+
+/// One test at a time. Linux does not start a file that is open for writing, and a program that
+/// another test starts in that moment has inherited the open file.
+fn alone() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// A program that writes its arguments into `said`, one per line.
 fn program(folder: &Path, said: &Path) {
@@ -40,6 +48,7 @@ fn said(file: &Path) -> String {
 
 #[test]
 fn the_desktop_program_on_path_gets_the_project_and_the_options() {
+    let _alone = alone();
     let dir = tempfile::tempdir().unwrap();
     let (home, project, out) = (dir.path().join("home"), dir.path().join("project"), dir.path().join("said"));
     std::fs::create_dir_all(&home).unwrap();
@@ -61,6 +70,7 @@ fn the_desktop_program_on_path_gets_the_project_and_the_options() {
 
 #[test]
 fn a_desktop_program_in_the_analyzed_project_is_not_started() {
+    let _alone = alone();
     let dir = tempfile::tempdir().unwrap();
     let (home, project, out) = (dir.path().join("home"), dir.path().join("project"), dir.path().join("said"));
     std::fs::create_dir_all(&home).unwrap();
@@ -80,6 +90,7 @@ fn a_desktop_program_in_the_analyzed_project_is_not_started() {
 
 #[test]
 fn the_key_of_the_model_is_given_in_the_environment_and_not_as_an_argument() {
+    let _alone = alone();
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("said");
     let tools = dir.path().join("tools");
@@ -99,6 +110,7 @@ fn the_key_of_the_model_is_given_in_the_environment_and_not_as_an_argument() {
 
 #[test]
 fn an_option_without_meaning_for_a_window_is_refused() {
+    let _alone = alone();
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("said");
     let tools = dir.path().join("tools");
@@ -111,6 +123,7 @@ fn an_option_without_meaning_for_a_window_is_refused() {
 
 #[test]
 fn a_desktop_program_in_the_current_folder_or_beside_what_is_opened_is_not_started() {
+    let _alone = alone();
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("said");
     let chennai = chennai(dir.path());
@@ -140,6 +153,7 @@ fn a_desktop_program_in_the_current_folder_or_beside_what_is_opened_is_not_start
 /// The folder of chennai holds its own programs, also when a command is run from it.
 #[test]
 fn the_desktop_program_beside_chennai_is_started_from_its_own_folder() {
+    let _alone = alone();
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("said");
     program(dir.path(), &out);
