@@ -25,12 +25,11 @@ pub fn on_path(name: &str) -> Option<PathBuf> {
     found
 }
 
-/// The program `name` in `own`, the folder of the program that runs, or else on `PATH` outside of
-/// `project`. A program of the analyzed project is not taken from either.
-pub fn beside_or_on_path(name: &str, own: Option<&Path>, project: &Path) -> Option<PathBuf> {
-    let project = project.real_path().ok();
-    let beside = own.and_then(|dir| startable(&dir.join(name)));
-    beside.or_else(|| in_folders(&path_outside(project.as_deref())?, name, cfg!(windows)))
+/// The program `name` in a folder of `PATH` that lies in none of the folders `kept_out`.
+pub fn on_path_outside(name: &str, kept_out: &[PathBuf]) -> Option<PathBuf> {
+    let folders = std::env::split_paths(&std::env::var_os("PATH")?).collect();
+    let folders = kept_out.iter().fold(folders, |left: Vec<PathBuf>, root| outside(left.into_iter(), Some(root)));
+    in_folders(&std::env::join_paths(folders).ok()?, name, cfg!(windows))
 }
 
 /// The folder of the program `exe`, and for one inside a macOS application also the folder that

@@ -104,7 +104,10 @@ fn the_palette_finds_a_finding_and_a_file() {
     command(&mut rt, 'k');
     wait(&mut rt, |rt| !rt.state.palette.files.is_empty());
     text(&mut rt, "app.go");
-    assert!(rt.state.palette.open.as_ref().unwrap().items.iter().any(|i| i.what == "Show the file"));
+    wait(&mut rt, |rt| rt.state.palette.open.as_ref().unwrap().items.iter().any(|i| i.what == "Show the file"));
+    // Each file is listed once, however many searches were started while it was typed.
+    let files = rt.state.palette.open.as_ref().unwrap().items.iter().filter(|i| i.what == "Show the file").count();
+    assert_eq!(files, 1);
     press(&mut rt, Key::Escape, Mods::default());
     assert!(rt.state.palette.open.is_none());
 }
@@ -176,4 +179,53 @@ fn escape_and_a_click_elsewhere_close_the_menu_of_further_actions() {
     click(&mut rt, "more-button");
     click(&mut rt, "count");
     assert!(!rt.state.findings.more, "a click elsewhere");
+}
+
+#[test]
+fn ticked_findings_that_the_filter_hides_are_decided_about_and_said() {
+    let (_dir, mut rt) = opened();
+    text(&mut rt, " j j ");
+    assert_eq!(rt.state.findings.ticked.len(), 3);
+    text(&mut rt, "/redirect");
+    assert!(tree(&rt).contains("3 ticked, 2 hidden by the filter"));
+    click(&mut rt, "ticked-dismiss");
+    assert!(tree(&rt).contains("Dismiss 3 findings, 2 hidden by the filter"));
+    text(&mut rt, "only tests");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(set_aside(&rt), 3);
+    assert!(rt.state.findings.ticked.is_empty());
+}
+
+#[test]
+fn a_reason_dismisses_the_finding_that_it_was_asked_about() {
+    let (_dir, mut rt) = opened();
+    text(&mut rt, "j");
+    let asked = chosen(&rt);
+    text(&mut rt, "x");
+    text(&mut rt, "only tests");
+    command(&mut rt, '[');
+    // Also when something other than a key chooses another finding meanwhile.
+    let other = rt.state.app().unwrap().findings.all.iter().find(|f| f.title != asked).map(|f| f.id.clone()).unwrap();
+    rt.state.jobs.handle().unwrap().update(move |s, tx| s.select_finding(&other, tx));
+    settle(&mut rt);
+    assert_ne!(chosen(&rt), asked);
+    rt.state.jobs.handle().unwrap().update(|s, tx| s.dismiss_with_reason(tx));
+    settle(&mut rt);
+    let decided: Vec<_> = rt.state.app().unwrap().findings.all.iter().filter(|f| f.triage.is_some()).map(|f| f.title.clone()).collect();
+    assert_eq!(decided, [asked]);
+}
+
+#[test]
+fn the_finding_in_words_follows_a_decision_and_its_undo() {
+    let (_dir, mut rt) = opened();
+    rt.state.jobs.handle().unwrap().update(|s, tx| s.show_tab(Tab::Explanation, tx));
+    let says = |rt: &Runtime<State>| {
+        rt.state.findings.explanation.as_ref().is_some_and(|(_, lines)| lines.iter().any(|l| l.text.starts_with("Decision:")))
+    };
+    wait(&mut rt, |rt| rt.state.findings.explanation.is_some());
+    assert!(!says(&rt));
+    text(&mut rt, "a");
+    wait(&mut rt, says);
+    text(&mut rt, "u");
+    wait(&mut rt, |rt| !says(rt));
 }

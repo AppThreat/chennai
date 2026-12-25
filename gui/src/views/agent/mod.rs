@@ -361,6 +361,3 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     true
 }
-
-/// Dialogs and popups of this section.
-pub fn overlays(_s: &State, _k: &Kit, _cx: &mut Cx<State>, _layer: &mut Vec<El>) {}

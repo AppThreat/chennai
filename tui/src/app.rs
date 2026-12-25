@@ -41,6 +41,7 @@ mod table;
 
 use requests::ask;
 
+pub use completion::{Completing, Question, completion_words};
 pub use failure::Failure;
 pub use flows::{FlowPane, StepRow, step_rows_of};
 pub use history::History;

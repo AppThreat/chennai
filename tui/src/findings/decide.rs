@@ -46,22 +46,46 @@ pub fn name_of(finding: &Finding) -> String {
     one_line(&format!("{file}{line} {}", short_title(&finding.title)))
 }
 
-/// Keep a decision about `finding`, or take it back without one.
-fn record(root: Option<&Path>, finding: &Finding, triage: Option<Triage>) -> Result<(), String> {
+/// Keep the decisions of `changes`, or take them back where there is none, and write the file
+/// once. Returns how many of them were kept from the first on, and why the next one was not. An
+/// error says that nothing was written. With `undoing`, taking back a decision that a finding does
+/// not have anyway is no fault.
+fn record(
+    root: Option<&Path>,
+    changes: &[(&Finding, Option<Triage>)],
+    undoing: bool,
+) -> Result<(usize, Option<String>), String> {
     let root = root.ok_or("the folder with the source code is not known")?;
     let root = root.real_path().map_err(|e| e.to_string())?;
-    // Another run may have decided about something else in the meantime.
-    let change = || {
-        let mut decisions = Decisions::load(&root)?;
-        match triage {
-            Some(triage) => decisions.decide(finding, triage)?,
-            None if decisions.clear(finding) => {}
-            None => return Err("there is no decision of yours about this finding".into()),
-        }
-        decisions.save(&root)
-    };
     // The status has one line, and the folder is known.
-    change().map_err(|e: String| e.replace(&format!("{}{MAIN_SEPARATOR}", root.display()), ""))
+    let short = |e: String| e.replace(&format!("{}{MAIN_SEPARATOR}", root.display()), "");
+    // Another run may have decided about something else in the meantime.
+    let mut decisions = Decisions::load(&root).map_err(short)?;
+    let (mut kept, mut changed, mut why) = (0, false, None);
+    for (finding, triage) in changes {
+        match triage {
+            Some(triage) => match decisions.decide(finding, triage.clone()) {
+                Ok(()) => changed = true,
+                Err(e) => why = Some(e),
+            },
+            None if decisions.clear(finding) => changed = true,
+            None if undoing && finding.triage.is_none() => {}
+            None => why = Some("there is no decision of yours about this finding".into()),
+        }
+        if why.is_some() {
+            break;
+        }
+        kept += 1;
+    }
+    if changed {
+        decisions.save(&root).map_err(short)?;
+    }
+    Ok((kept, why.map(short)))
+}
+
+/// [`record`] for one finding.
+fn record_one(root: Option<&Path>, finding: &Finding, triage: Option<Triage>) -> Result<(), String> {
+    record(root, &[(finding, triage)], false)?.1.map_or(Ok(()), Err)
 }
 
 impl App {
@@ -129,17 +153,17 @@ impl App {
         let words = triage.words();
         let at = self.findings.list.selected;
         let chosen = self.findings.selected().map(|f| f.id.clone());
-        let (mut done, mut failed) = (0usize, None);
-        for id in ids {
-            let Some(finding) = self.findings.all.iter_mut().find(|f| f.id == *id) else { continue };
-            if let Err(why) = record(self.findings.root.as_deref(), finding, Some(triage.clone())) {
-                failed = Some(why);
-                break;
-            }
+        let found: Vec<usize> = ids.iter().filter_map(|id| self.findings.all.iter().position(|f| f.id == *id)).collect();
+        let changes: Vec<_> = found.iter().map(|&i| (&self.findings.all[i], Some(triage.clone()))).collect();
+        let (done, failed) = match record(self.findings.root.as_deref(), &changes, false) {
+            Ok(said) => said,
+            Err(why) => (0, Some(why)),
+        };
+        for (number, &i) in found.iter().take(done).enumerate() {
+            let finding = &mut self.findings.all[i];
             let before = finding.triage.clone();
             finding.set_triage(Some(triage.clone()));
-            self.findings.undo.push(Undo { id: id.clone(), before, together: done > 0 });
-            done += 1;
+            self.findings.undo.push(Undo { id: finding.id.clone(), before, together: number > 0 });
         }
         let over = self.findings.undo.len().saturating_sub(MAX_UNDO.max(done));
         self.findings.undo.drain(..over);
@@ -163,53 +187,56 @@ impl App {
         });
     }
 
-    /// Take back the last decision of this session, or without one the decision about the chosen
-    /// finding.
+    /// Take back the last decision of this session, with those that were made in one step with it,
+    /// or without one the decision about the chosen finding.
     pub fn undo_decision(&mut self) {
-        let mut taken_back = 0;
-        loop {
-            let together = self.findings.undo.last().is_some_and(|u| u.together);
-            let steps = self.findings.undo.len();
-            self.undo_one();
-            let undone = steps > self.findings.undo.len();
-            taken_back += usize::from(undone);
-            if !(together && undone) {
+        if self.findings.undo.is_empty() {
+            self.decide(None);
+            return;
+        }
+        // The last one comes first.
+        let mut step = Vec::new();
+        for last in self.findings.undo.iter().rev() {
+            let Some(at) = self.findings.all.iter().position(|f| f.id == last.id) else { break };
+            step.push((at, last.before.clone()));
+            if !last.together {
                 break;
             }
         }
-        if taken_back > 1 {
-            self.status = format!("undone: {taken_back} findings");
+        let changes: Vec<_> = step
+            .iter()
+            // What a baseline file says is not a decision to write down.
+            .map(|(at, before)| (&self.findings.all[*at], before.clone().filter(|t| t.state != TriageState::Baseline)))
+            .collect();
+        let (undone, failed) = match record(self.findings.root.as_deref(), &changes, true) {
+            Ok(said) => said,
+            Err(why) => (0, Some(why)),
+        };
+        let mut last = None;
+        for (at, before) in step.into_iter().take(undone) {
+            self.findings.undo.pop();
+            self.findings.all[at].set_triage(before);
+            last = Some(at);
         }
-    }
-
-    fn undo_one(&mut self) {
-        let Some(last) = self.findings.undo.last() else {
-            self.decide(None);
+        let Some(at) = last else {
+            if let Some(why) = failed {
+                self.status = one_line(&format!("not undone: {why}"));
+            }
             return;
         };
-        let (id, before) = (last.id.clone(), last.before.clone());
-        let Some(at) = self.findings.all.iter().position(|f| f.id == id) else { return };
-        // What a baseline file says is not a decision to write down.
-        let own = before.clone().filter(|t| t.state != TriageState::Baseline);
-        let cleared = own.is_none();
         let finding = &self.findings.all[at];
-        if let Err(why) = record(self.findings.root.as_deref(), finding, own)
-            && !(cleared && finding.triage.is_none())
-        {
-            self.status = one_line(&format!("not undone: {why}"));
-            return;
-        }
-        self.findings.undo.pop();
-        let finding = &mut self.findings.all[at];
-        finding.set_triage(before);
         let words = finding.triage.as_ref().map_or("open again".into(), Triage::words);
-        let name = name_of(finding);
+        let (id, name) = (finding.id.clone(), name_of(finding));
         self.findings.arrange();
         self.findings.choose(&id);
         self.findings.set_pane(Pane::List);
         self.findings.sync();
         self.focus = Panel::Output;
-        self.status = one_line(&format!("undone, {words}: {name}"));
+        self.status = one_line(&match failed {
+            Some(why) => format!("{undone} undone, then: {why}"),
+            None if undone > 1 => format!("undone: {undone} findings"),
+            None => format!("undone, {words}: {name}"),
+        });
     }
 
     /// Ask why the chosen finding is dismissed.
@@ -247,7 +274,7 @@ impl App {
         let finding = &mut self.findings.all[index];
         let id = finding.id.clone();
         let words = triage.as_ref().map_or("open again".into(), Triage::words);
-        if let Err(why) = record(self.findings.root.as_deref(), finding, triage.clone()) {
+        if let Err(why) = record_one(self.findings.root.as_deref(), finding, triage.clone()) {
             self.status = one_line(&format!("not recorded: {why}"));
             return;
         }

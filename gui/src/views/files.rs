@@ -219,7 +219,7 @@ fn file(s: &State, k: &Kit, width: f32) -> El {
             .scroll(ScrollSpec::default())
             .children(here.iter().enumerate().map(|(i, h)| here_row(s, k, i + 1, h)))
     };
-    let body = match &s.files.doc {
+    let body = match s.files.doc.as_ref() {
         Some(doc) => {
             let marks = here
                 .iter()
@@ -300,6 +300,3 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     true
 }
-
-/// Dialogs and popups of this section.
-pub fn overlays(_s: &State, _k: &Kit, _cx: &mut Cx<State>, _layer: &mut Vec<El>) {}

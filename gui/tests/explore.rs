@@ -227,3 +227,45 @@ fn a_failure_is_shown_in_full_and_can_be_copied() {
     press(&mut rt, Key::Escape, Mods::default());
     wait(&mut rt, |rt| !has(rt, "failure"));
 }
+
+/// An engine that takes its time to complete a line.
+#[cfg(unix)]
+#[test]
+fn a_completion_is_waited_for_beside_the_window_and_dropped_when_the_line_changed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("engine");
+    let answers = "#!/bin/sh\nwhile read -r line; do sleep 0.3; id=${line#*\\\"id\\\":}; id=${id%%[,\\}]*}; \
+                   echo \"{\\\"id\\\":$id,\\\"ok\\\":true,\\\"data\\\":{\\\"completions\\\":[\\\"method\\\"]}}\"; done\n";
+    std::fs::write(&script, answers).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let engine = chennai::engine::Engine::spawn(&script, None, &[]).unwrap();
+    let mut asked = project(dir.path());
+    asked.driver.app.engine = Some(std::sync::Arc::new(std::sync::Mutex::new(engine)));
+    // While the rules are applied the engine is busy.
+    let nothing = chennai::findings::Outcome { findings: vec![], left_out: vec![], complete: true };
+    asked.driver.app.finish_scan(Ok(nothing));
+    let mut rt = start(State::default());
+    open(&mut rt, asked);
+    rt.state.jobs.handle().unwrap().update(|s, _| s.go(Section::Explore));
+    settle(&mut rt);
+    let complete = |rt: &mut Runtime<State>, typed: &str, then: &str| {
+        let (typed, then) = (typed.to_string(), then.to_string());
+        rt.state.jobs.handle().unwrap().update(move |s, tx| {
+            s.explore.line = rune::TextEdit::new(typed);
+            s.complete_line(tx);
+            s.explore.line = rune::TextEdit::new(then);
+        });
+        settle(rt);
+        // The window did not wait for the answer.
+        assert!(rt.state.explore.suggestions.is_none());
+    };
+    complete(&mut rt, "atom.me", "atom.other");
+    for _ in 0..60 {
+        settle(&mut rt);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(rt.state.explore.suggestions.is_none(), "an answer for another line");
+    complete(&mut rt, "atom.me", "atom.me");
+    wait(&mut rt, |rt| rt.state.explore.suggestions.as_ref().is_some_and(|s| s.items == ["method"] && s.start == 5));
+}

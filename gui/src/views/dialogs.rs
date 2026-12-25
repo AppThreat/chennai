@@ -2,7 +2,7 @@
 //! messages that go away by themselves.
 
 use crate::state::palette::{Does, Own};
-use crate::state::{State, command_key};
+use crate::state::{Section, State};
 use chennai::agent::markdown::visible;
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput, Toast, ToastRegion};
@@ -39,9 +39,14 @@ fn reason_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 fn reason(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(reason) = &s.findings.reason else { return };
-    let count = s.app().map_or(0, |a| s.findings.subjects(a).len());
-    let title = if count == 1 { "Dismiss the finding".to_string() } else { format!("Dismiss {count} findings") };
-    let empty = reason.text.trim().is_empty();
+    let count = reason.about.len();
+    let hidden = s.app().map_or(0, |a| s.findings.hidden(a, &reason.about));
+    let title = match (count, hidden) {
+        (1, 0) => "Dismiss the finding".to_string(),
+        (_, 0) => format!("Dismiss {count} findings"),
+        _ => format!("Dismiss {count} findings, {hidden} hidden by the filter"),
+    };
+    let empty = reason.text.text.trim().is_empty();
     Dialog::new("dismiss", title)
         .open(true)
         .width(480.0)
@@ -50,10 +55,10 @@ fn reason(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .on_close(|s: &mut State| s.findings.reason = None)
         .child(text("Why is it not a problem? Others read this to follow the decision.").font(k.ty.ui).color(k.c.text_muted).w_full().wrap())
         .child(
-            TextInput::new(reason)
+            TextInput::new(&reason.text)
                 .label("Reason")
                 .placeholder("Such as: only used by tests")
-                .on_edit(|s: &mut State| s.findings.reason.get_or_insert_default())
+                .on_edit(|s: &mut State| &mut s.findings.reason.get_or_insert_default().text)
                 .on_key_preview(reason_keys)
                 .build(k)
                 .key("reason")
@@ -124,42 +129,30 @@ fn keys(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !s.keys_shown {
         return;
     }
-    let list: [(String, &str); 19] = [
-        (command_key("K"), "Search everything that can be done"),
-        (command_key("O"), "Open a folder"),
-        (format!("{} to 6", command_key("1")), "Go to a section"),
-        (format!("{}  {}", command_key("["), command_key("]")), "Back and forward"),
-        (command_key("B"), "Show or hide the sidebar"),
-        ("Up, Down, j, k".into(), "Choose a finding"),
-        ("Left, Right".into(), "Choose a step of the path"),
-        ("Space".into(), "Tick a finding"),
-        ("a".into(), "Accept"),
-        ("x".into(), "Dismiss, with a reason"),
-        ("z".into(), "Postpone"),
-        ("u".into(), "Undo"),
-        ("e".into(), "Open in the editor"),
-        ("i  c  m".into(), "Ask the agent, copy the path, copy as Markdown"),
-        ("g".into(), "Group by the next thing"),
-        ("/".into(), "Filter the findings"),
-        ("Esc".into(), "Close, or untick all"),
-        ("c  C  [  ]".into(), "Explore: copy a row or all, go through results"),
-        ("s  m".into(), "Explore: parts of flows, flows with a check"),
-    ];
-    let rows = list.into_iter().map(|(key, what)| {
+    let row_of = |line: &super::keys::Line| {
         row()
             .w_full()
             .py(3.0)
             .gap(12.0)
-            .child(text(key).font(k.ty.mono).color(k.c.text_base).w(150.0))
-            .child(text(what).font(k.ty.ui).color(k.c.text_muted))
+            .child(text(line.shown()).font(k.ty.mono).color(k.c.text_base).w(200.0))
+            .child(text(line.what).font(k.ty.ui).color(k.c.text_muted).grow(1.0).min_w(0.0).wrap())
+    };
+    // The keys of the whole window, then those of the open section, then the others.
+    let sections = [None, Some(s.section)].into_iter().chain(Section::ALL.into_iter().filter(|o| *o != s.section).map(Some));
+    let parts = sections.map(|section| {
+        let title = section.map_or("Everywhere", Section::title);
+        let heading = text(title).font(k.ty.ui_medium).color(k.c.text_base).pt(8.0).pb(2.0).role("heading");
+        col().w_full().child(heading).children(super::keys::KEYS.iter().filter(|l| l.section == section).map(row_of))
     });
+    let height = (s.window.get().1 - 200.0).max(240.0);
+    let list = col().key("key-list").w_full().max_h(height).min_h(0.0).scroll(ScrollSpec::default()).children(parts);
     Dialog::new("keys", "Keys")
         .open(true)
-        .width(460.0)
+        .width(560.0)
         .fit()
         .body_padded(true)
         .on_close(|s: &mut State| s.keys_shown = false)
-        .child(col().w_full().children(rows))
+        .child(list)
         .build(k, layer);
 }
 
@@ -200,6 +193,8 @@ fn palette_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Up => open.at = open.at.saturating_sub(1),
         Key::PageDown => open.at = (open.at + 8).min(last),
         Key::PageUp => open.at = open.at.saturating_sub(8),
+        // What Enter is meant for may be a file that is not listed yet.
+        Key::Enter if open.items.is_empty() && open.searching => {}
         Key::Enter => {
             let at = open.at;
             run_item(s, at, tx);
@@ -223,10 +218,8 @@ fn palette(s: &State, k: &Kit, layer: &mut Vec<El>) {
             None => &mut s.findings.filter,
         })
         .on_change(|s: &mut State, tx| {
-            if let Some(open) = &mut s.palette.open {
-                open.search(&s.palette.files);
-                tx.scroll_to_instant("palette-list", 0.0, 0.0);
-            }
+            s.search_palette();
+            tx.scroll_to_instant("palette-list", 0.0, 0.0);
         })
         .on_key_preview(palette_keys)
         .build(k)
@@ -263,7 +256,7 @@ fn palette(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .gap(1.0)
         .scroll(ScrollSpec::default())
         .children(rows);
-    if open.items.is_empty() {
+    if open.items.is_empty() && !open.searching {
         list = list.child(text("Nothing fits these words.").font(k.ty.ui).color(k.c.text_muted).px(10.0));
     }
     Dialog::new("palette", "Command palette")
@@ -278,7 +271,8 @@ fn palette(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-fn toasts(s: &State, k: &Kit, layer: &mut Vec<El>) {
+/// The messages that go away by themselves. They take no keys.
+pub fn toasts(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if s.toasts.is_empty() {
         return;
     }
@@ -293,11 +287,42 @@ fn toasts(s: &State, k: &Kit, layer: &mut Vec<El>) {
     layer.push(region.build(k));
 }
 
+/// Something that floats above the page and takes the keys for itself while it is open.
+struct Floating {
+    open: fn(&State) -> bool,
+    draw: fn(&State, &Kit, &mut Vec<El>),
+}
+
+/// Everything that is modal, the last one on top. What is above the page is drawn from here only,
+/// so what the keys are told about is what is seen. [`super::view`] checks that in debug builds.
+const FLOATING: [Floating; 6] = [
+    Floating { open: more_open, draw: |s, k, layer| super::detail::more_menu(s).build_overlay(k, layer) },
+    Floating { open: |s| s.findings.reason.is_some(), draw: reason },
+    Floating { open: |s| s.link.is_some(), draw: link },
+    Floating { open: |s| s.keys_shown, draw: keys },
+    Floating { open: |s| s.palette.open.is_some(), draw: palette },
+    Floating { open: |s| s.start.question.is_some(), draw: question },
+];
+
+/// The menu of further actions belongs to a finding that is on screen.
+fn more_open(s: &State) -> bool {
+    s.findings.more && s.section == Section::Findings && s.ready()
+}
+
+impl State {
+    /// Whether a dialog or a menu of the page is open. No key acts on what is behind it.
+    pub fn dialog_open(&self) -> bool {
+        FLOATING.iter().any(|f| (f.open)(self))
+    }
+
+    /// [`State::dialog_open`], or a menu of the menu bar that the window draws.
+    pub fn modal(&self) -> bool {
+        self.dialog_open() || self.menubar.is_open()
+    }
+}
+
 pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
-    reason(s, k, layer);
-    link(s, k, layer);
-    keys(s, k, layer);
-    palette(s, k, layer);
-    question(s, k, layer);
-    toasts(s, k, layer);
+    for floating in FLOATING.iter().filter(|f| (f.open)(s)) {
+        (floating.draw)(s, k, layer);
+    }
 }

@@ -77,6 +77,7 @@ fn start(options: Options, window: &Window) -> Result<chennai::driver::Driver, S
 /// Open `path` on a worker.
 pub fn open(s: &mut State, path: PathBuf) {
     let Some(handle) = s.jobs.handle() else { return };
+    let path = crate::args::absolute(&path);
     // The driver of the project that was open goes with it.
     s.close();
     let generation = s.start.begin(path.clone());
@@ -93,17 +94,12 @@ pub fn open(s: &mut State, path: PathBuf) {
             catch_unwind(AssertUnwindSafe(|| start(options, &window)))
                 .unwrap_or_else(|panic| Err(format!("chennai-gui stopped while it opened the project: {}", panic_words(&*panic))))
         },
-        move |s, started, tx| {
-            if s.start.generation != generation {
-                return;
+        move |s, started, tx| match started {
+            Ok(driver) => {
+                let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+                s.opened(Project { driver, name, path }, tx);
             }
-            match started {
-                Ok(driver) => {
-                    let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-                    s.opened(Project { driver, name, path }, tx);
-                }
-                Err(why) => s.start.failed(why),
-            }
+            Err(why) => s.start.failed(why),
         },
     );
 }

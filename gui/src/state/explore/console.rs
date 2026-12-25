@@ -1,7 +1,7 @@
 //! The command line of Explore: what it completes, what it recalls and what runs.
 
 use super::super::State;
-use chennai::app::App;
+use chennai::app::{App, Completing, completion_words};
 use chennai::commands::COMMANDS;
 use chennai::views::View;
 use rune::{TextEdit, Tx};
@@ -47,23 +47,33 @@ impl State {
         self.explore.suggestions = (!items.is_empty()).then_some(Suggestions { items, at: 0, start });
     }
 
-    /// Ask the core what can follow, which for an atom asks the engine.
+    /// Ask the core what can follow. For an atom the engine is asked, beside the window, and its
+    /// answer is dropped when the line has changed meanwhile.
     pub fn complete_line(&mut self, tx: &mut Tx) {
-        let Some(project) = &mut self.project else { return };
-        let app = &mut project.driver.app;
-        app.repl.set_text(&self.explore.line.text);
-        app.request_completions();
-        let said = app.status.clone();
-        let found = app.repl.completion.take();
-        app.repl.clear();
-        match found {
-            Some(found) => {
-                self.explore.suggestions =
-                    Some(Suggestions { items: found.items.into_iter().take(40).collect(), at: 0, start: found.start });
-                tx.scroll_to_instant("explore-suggestions", 0.0, 0.0);
-            }
-            None => self.toast(said, tx),
+        let Some(app) = self.app() else { return };
+        let line = self.explore.line.text.clone();
+        match app.completing(&line, line.chars().count()) {
+            Err(why) => self.toast(why, tx),
+            Ok((start, Completing::Known(items))) => self.suggest(start, items, tx),
+            Ok((start, Completing::Ask(question))) => self.jobs.run(
+                move || question.ask(),
+                move |s, answer, tx| match answer {
+                    _ if s.explore.line.text != line => {}
+                    Ok(items) => s.suggest(start, items, tx),
+                    Err(why) => s.toast(why, tx),
+                },
+            ),
         }
+    }
+
+    fn suggest(&mut self, start: usize, items: Vec<String>, tx: &mut Tx) {
+        if items.is_empty() {
+            self.toast(completion_words(0), tx);
+            return;
+        }
+        let items = items.into_iter().take(40).collect();
+        self.explore.suggestions = Some(Suggestions { items, at: 0, start });
+        tx.scroll_to_instant("explore-suggestions", 0.0, 0.0);
     }
 
     pub fn accept_suggestion(&mut self, at: usize) {

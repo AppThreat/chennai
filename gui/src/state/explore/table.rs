@@ -174,7 +174,7 @@ impl State {
         shown.waiting = asked;
         let spot = shown.spot();
         self.explore.show(spot, project, &self.jobs);
-        self.explore.center(tx);
+        self.explore.doc.center(tx);
     }
 
     /// Put the value of a column of the chosen row on the clipboard.

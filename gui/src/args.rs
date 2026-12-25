@@ -2,11 +2,21 @@
 
 use chennai::agent::report::{ExportFormat, MinSeverity};
 use chennai::config::{Config, role_effort, role_model};
+use chennai::shared::programs::RealPath;
 use chennai::shared::sandbox::Mode;
 use chennai::startup::Options;
 use chennai::wake::Waker;
 use clap::Parser;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
+
+/// `path` as it is remembered and shown: absolute, so that `.` names its folder and means the
+/// same project from anywhere.
+pub fn absolute(path: &Path) -> PathBuf {
+    // What a `..` leads to depends on links, so the file system is asked.
+    let climbs = path.components().any(|c| c == Component::ParentDir);
+    let real = climbs.then(|| path.real_path().ok()).flatten();
+    real.or_else(|| std::path::absolute(path).ok()).unwrap_or_else(|| path.to_path_buf())
+}
 
 #[derive(Parser, Debug, Clone, Default)]
 #[command(name = "chennai-gui", version, about = "Desktop interface of chennai")]
@@ -94,7 +104,7 @@ impl Args {
     /// How to open `path`. Every start reads the settings again.
     pub fn options(&self, path: PathBuf, waker: Waker) -> Options {
         // `--source` and `--reports-dir` belong to the project that was named on the command line.
-        let named = self.path.as_ref() == Some(&path);
+        let named = self.path.as_deref().map(absolute) == Some(absolute(&path));
         Options {
             path: Some(path),
             source: self.source.clone().filter(|_| named),
@@ -106,5 +116,45 @@ impl Args {
             waker,
             ..Options::new(self.config())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The options that `chennai gui` passes on, as `tui/src/cli/gui.rs` writes them.
+    #[test]
+    fn what_chennai_gui_passes_on_is_taken() {
+        let valued = [
+            "source", "engine", "reports-dir", "theme", "provider", "model", "base-url", "effort",
+            "system-prompt", "max-subagents", "turn-budget", "token-budget", "min-severity",
+            "export", "sandbox", "role-model", "role-effort",
+        ];
+        let value = |name: &str| match name {
+            "theme" => "light",
+            "min-severity" => "high",
+            "export" => "sarif,vdr",
+            "sandbox" => "auto",
+            "role-model" => "reporter=m",
+            "role-effort" => "reporter=high",
+            _ => "7",
+        };
+        let mut line = vec!["chennai-gui".to_string()];
+        line.extend(valued.into_iter().flat_map(|name| [format!("--{name}"), value(name).into()]));
+        line.extend(["--no-thinking", "--orchestrate", "--debug", "--", "p"].map(String::from));
+        let args = Args::try_parse_from(&line).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(args.token_budget, Some(7));
+        assert_eq!(args.export.len(), 2);
+    }
+
+    #[test]
+    fn the_source_is_that_of_the_project_on_the_command_line_however_it_was_written() {
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(absolute(Path::new(".")), here);
+        assert_eq!(absolute(Path::new("src/..")), here.real_path().unwrap());
+        let args = Args { path: Some(".".into()), source: Some("code".into()), ..Default::default() };
+        assert_eq!(args.options(here.clone(), Waker::default()).source.as_deref(), Some("code"));
+        assert_eq!(args.options(here.join("src"), Waker::default()).source, None);
     }
 }

@@ -212,6 +212,8 @@ impl State {
 
     /// Forget what is shown of a project.
     fn reset(&mut self) {
+        // What still runs for the project that was shown is not answered.
+        self.jobs.next_project();
         self.project = None;
         self.overview = Default::default();
         self.findings = Default::default();
@@ -295,7 +297,6 @@ impl State {
         }
     }
 
-    /// Have the core do what is due, and tell the sections when something changed.
     /// Say once that the settings could not be written.
     pub fn say_unsaved(&mut self, tx: &mut Tx) {
         if let Some(why) = self.unsaved.take() {
@@ -303,11 +304,9 @@ impl State {
         }
     }
 
+    /// Have the core do what is due, and tell the sections when something changed.
     pub fn tick(&mut self, tx: &mut Tx) {
         self.say_unsaved(tx);
-        if self.project.is_none() {
-            return;
-        }
         let Some(project) = &mut self.project else { return };
         let changed = project.driver.tick();
         let deadline = project.driver.next_deadline();
@@ -412,7 +411,7 @@ impl State {
         }
         self.switch(visit.section);
         self.refresh();
-        self.findings.center(tx);
+        self.findings.doc.center(tx);
     }
 
     /// Switch to `section`.
@@ -446,7 +445,7 @@ impl State {
         let id = id.to_string();
         self.command(tx, |app| app.jump_to_finding(&id));
         self.go(Section::Findings);
-        self.findings.center(tx);
+        self.findings.doc.center(tx);
     }
 
     /// Change the core's state, such as by submitting a command or a question, then drive the
@@ -503,11 +502,12 @@ impl State {
 
     /// Ask why the ticked findings, or the chosen one, are dismissed.
     pub fn ask_reason(&mut self, tx: &mut Tx) {
-        if self.app().is_none_or(|a| self.findings.subjects(a).is_empty()) {
+        let about = self.app().map(|a| self.findings.subjects(a)).unwrap_or_default();
+        if about.is_empty() {
             return;
         }
-        let mut reason = rune::TextEdit::default();
-        reason.focused = true;
+        let mut reason = findings::Reason { about, ..Default::default() };
+        reason.text.focused = true;
         self.findings.reason = Some(reason);
         tx.focus("reason", false);
     }

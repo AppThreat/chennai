@@ -321,6 +321,3 @@ pub(super) fn open_in_files(s: &mut State) {
 pub(super) fn keys_of_table() -> String {
     format!("c copies the row, C all rows, [ ] go through results, {} opens the palette", command_key("K"))
 }
-
-/// Dialogs and popups of this section.
-pub fn overlays(_s: &State, _k: &Kit, _cx: &mut Cx<State>, _layer: &mut Vec<El>) {}
