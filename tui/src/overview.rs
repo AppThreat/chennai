@@ -30,6 +30,24 @@ pub struct Overview {
     pub tasks: Vec<BgTaskInfo>,
 }
 
+/// The name of a language, from what an analyzer or the engine calls it.
+fn language_name(id: &str) -> &str {
+    match id.to_ascii_lowercase().as_str() {
+        "c" | "cpp" | "newc" => "C and C++",
+        "dotnet" | "csharpsrc" => "C# and Visual Basic",
+        "go" | "golang" => "Go",
+        "java" | "javasrc" | "jimple" => "Java",
+        "js" | "jssrc" | "ts" | "javascript" => "JavaScript and TypeScript",
+        "kotlin" => "Kotlin",
+        "php" => "PHP",
+        "py" | "pythonsrc" | "python" => "Python",
+        "rb" | "ruby" | "rubysrc" => "Ruby",
+        "rust" => "Rust",
+        "scala" => "Scala",
+        _ => id,
+    }
+}
+
 /// What `app` knows about the project below `root`.
 pub fn of(app: &App, root: Option<&Path>) -> Overview {
     let findings = &app.findings;
@@ -64,7 +82,7 @@ pub fn of(app: &App, root: Option<&Path>) -> Overview {
         files: busiest(&findings.all, root),
         left_out: findings.left_out.iter().map(|s| visible(s)).collect(),
         complete: done && findings.complete,
-        language: visible(&language),
+        language: visible(language_name(&language)),
         analyzer: visible(&findings.analyzer),
         version: version.map(|v| visible(&v)),
         components: app.bom_store.as_ref().filter(|b| b.loaded).map(|b| b.total_components),

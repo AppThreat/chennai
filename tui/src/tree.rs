@@ -13,7 +13,7 @@ const MAX_ENTRIES: usize = 50_000;
 /// Folders of tools and of installed packages, which hold nothing that the project wrote.
 const SKIPPED: [&str; 6] = [".git", ".chen", ".hg", ".svn", "__pycache__", "venv"];
 
-/// A file or a folder.
+/// A file or a folder. Folders that hold nothing but one folder are listed as one with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     /// Relative to the project, with `/`.
@@ -49,6 +49,15 @@ fn count(n: usize, one: &str, many: &str) -> String {
 /// they are in a folder that is not walked.
 pub fn read(root: &Path, keep: &BTreeSet<String>) -> Tree {
     walk(root, &ignored(root), keep, MAX_ENTRIES)
+}
+
+/// The name of the folder that is all there is in `folder`.
+fn only_folder<'a>(inside: &'a BTreeMap<String, BTreeSet<(bool, String, String)>>, folder: &str) -> Option<&'a str> {
+    let children = inside.get(folder)?;
+    match children.first() {
+        Some((false, _, name)) if children.len() == 1 => Some(name),
+        _ => None,
+    }
 }
 
 fn walk(root: &Path, ignored: &BTreeSet<String>, keep: &BTreeSet<String>, limit: usize) -> Tree {
@@ -112,11 +121,14 @@ fn walk(root: &Path, ignored: &BTreeSet<String>, keep: &BTreeSet<String>, limit:
     let mut stack: Vec<Node> = Vec::new();
     let push = |folder: &str, depth: usize, stack: &mut Vec<Node>| {
         let children = inside.get(folder).into_iter().flatten().rev();
-        stack.extend(children.map(|(file, _, name)| Node {
-            path: if folder.is_empty() { name.clone() } else { format!("{folder}/{name}") },
-            name: name.clone(),
-            depth,
-            folder: !file,
+        stack.extend(children.map(|(file, _, name)| {
+            let mut path = if folder.is_empty() { name.clone() } else { format!("{folder}/{name}") };
+            let mut name = name.clone();
+            while !file && let Some(only) = only_folder(&inside, &path) {
+                path = format!("{path}/{only}");
+                name = format!("{name}/{only}");
+            }
+            Node { path, name, depth, folder: !file }
         }));
     };
     push("", 0, &mut stack);
@@ -256,6 +268,14 @@ mod tests {
         let tree = read(dir.path(), &BTreeSet::from(["secret".to_string()]));
         assert_eq!(all(&tree), ["a.go", "b.go"]);
         assert_eq!(tree.left_out, ["2 links to a folder or out of the project."]);
+    }
+
+    #[test]
+    fn folders_with_nothing_but_a_folder_are_listed_as_one() {
+        let dir = made(&["src/main/java/A.java", "src/main/java/B.java", "z"]);
+        let tree = read(dir.path(), &BTreeSet::new());
+        assert_eq!(all(&tree), ["src/main/java", "src/main/java/A.java", "src/main/java/B.java", "z"]);
+        assert_eq!((tree.nodes[0].name.as_str(), tree.nodes[1].depth), ("src/main/java", 1));
     }
 
     #[test]
