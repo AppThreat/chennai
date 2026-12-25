@@ -94,6 +94,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 crate::bridge::open(s, path.clone());
             }
         })
-        .child(body);
+        // Under a menu bar of the window the page has the rest of the height, not all of it.
+        .child(col().key("below-menu").w_full().grow(1.0).min_h(0.0).child(body));
     root(body, layer)
 }
