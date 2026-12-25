@@ -1,11 +1,13 @@
 //! What the command line takes.
 
 use chennai::agent::report::{ExportFormat, MinSeverity, ReportFormat, SchemaVersion};
-use chennai::{agent, shared};
+use chennai::shared;
 use clap::Parser;
 use std::path::PathBuf;
 
 /// Interactive terminal UI for exploring chen atoms, with optional AI agent.
+pub use chennai::config::{role_effort, role_model};
+
 #[derive(Parser, Debug)]
 #[command(name = "chennai", version)]
 pub struct Args {
@@ -96,25 +98,6 @@ pub struct Args {
     /// Subcommand to run instead of launching the TUI.
     #[command(subcommand)]
     pub command: Option<CliCommand>,
-}
-
-/// Parse the value of `--role-model`.
-pub fn role_model(value: &str) -> Result<(String, String), String> {
-    match value.split_once('=') {
-        Some((role, setting)) if agent::roles::is_valid_role_name(role) && !setting.is_empty() => {
-            Ok((role.into(), setting.into()))
-        }
-        _ => Err("expected role=value, for example reporter=claude-sonnet-5-6".into()),
-    }
-}
-
-/// Parse the value of `--role-effort`.
-pub fn role_effort(value: &str) -> Result<(String, String), String> {
-    let (role, effort) = role_model(value)?;
-    if !["low", "medium", "high", "xhigh", "max"].contains(&effort.as_str()) {
-        return Err("effort is one of low, medium, high, xhigh, max".into());
-    }
-    Ok((role, effort))
 }
 
 /// Subcommands for auxiliary operations.
