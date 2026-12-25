@@ -59,8 +59,8 @@ Go to `shop` with Ctrl+T `1`. Press Ctrl+T `s` to start a scan and Ctrl+T `b` to
 keep reading findings. Then press Ctrl+T `j` for the workflows page:
 
 ```
-#1  sample  done  1s  0 tok  6 found  scan done
-#2  sample  done  ...                 bom done
+#1  shop  done  1s  0 tok  6 found  scan done
+#2  shop  done  ...                 bom done
 ```
 
 The line below the chosen run names its folder, under `.chen/chennai-reports/runs/`. Press `l` to read its log, Esc

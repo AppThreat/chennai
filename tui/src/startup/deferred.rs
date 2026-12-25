@@ -2,7 +2,7 @@
 //! and the driver puts it into the session when it is there.
 
 use super::atom::{holds_bom, make_bom};
-use super::existing_bom;
+use super::{existing_bom, project_of_own_atom};
 use crate::analysis::{BackendCtx, current};
 use crate::app::{App, BgStatus, BgTaskInfo, InitPhase};
 use crate::bom::BomStore;
@@ -92,7 +92,9 @@ fn open_atom(
     let reads: Vec<&Path> = source_root.map(Path::new).into_iter().chain([reports_dir]).collect();
     let (engine, summary) = crate::pool::atom(Path::new(&atom), source_root, &command, &reads)?;
     // The project of the atom, for a session without `--source`.
-    let project = source_root.map_or_else(|| Path::new(&atom).parent().unwrap_or(Path::new(".")), Path::new);
+    let atom_path = Path::new(&atom);
+    let project = source_root.map(Path::new).or_else(|| project_of_own_atom(atom_path));
+    let project = project.unwrap_or_else(|| atom_path.parent().unwrap_or(Path::new(".")));
     let mut bom_store = existing_bom(project, reports_dir);
     let mut bom_tip = None;
     if !bom_store.loaded && wants_bom {

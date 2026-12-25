@@ -11,7 +11,7 @@ use chennai::model::{OpenInfo, Summary};
 use chennai::shared::programs::RealPath;
 use chennai::startup::{
     configure_reports, default_reports_dir, fetch_atom_tags, find_atom_file, gather_evidence, load_or_generate_bom,
-    memory_index, memory_section, non_atom_prompt, project_root,
+    memory_index, memory_section, non_atom_prompt, project_of_own_atom, project_root,
 };
 use chennai::{evidence, session, shared};
 use serde_json::json;
@@ -108,6 +108,8 @@ fn open_atom(
             own
         }
     };
+    let own_project = project_of_own_atom(&atom_path).map(|p| p.to_string_lossy().into_owned());
+    let source = source.or(own_project.as_deref());
     let atom_str = atom_path.to_string_lossy().to_string();
 
     let command = Engine::resolve_command(engine_cmd).ok_or(

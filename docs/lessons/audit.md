@@ -18,7 +18,7 @@ For another provider set `OPENAI_API_KEY`, `CHENNAI_BASE_URL` and `CHENNAI_MODEL
 ## Audit
 
 ```bash
-chennai audit . --source . --token-budget 200000
+chennai audit . --token-budget 200000
 ```
 
 chennai prints what it does, in an order that the code sets. It starts with the findings of the rules, which cost
@@ -49,7 +49,7 @@ Open `.chen/chennai-reports/report.md`. Check three things:
 If a run stopped, `--resume` skips the stages that were completed:
 
 ```bash
-chennai audit . --source . --resume
+chennai audit . --resume
 ```
 
 ## Ask for a patch

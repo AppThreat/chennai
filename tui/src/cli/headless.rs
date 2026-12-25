@@ -8,7 +8,7 @@ use chennai::config::Config;
 use chennai::shared;
 use chennai::startup::{
     default_reports_dir, existing_bom, load_or_generate_bom, memory_index, non_atom_prompt,
-    open_atom_engine, project_root, OpenAtom, Project,
+    open_atom_engine, project_of_own_atom, project_root, OpenAtom, Project,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -38,7 +38,8 @@ fn ask_atom(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let options = &project.options;
     let config = &options.config;
-    let source_root = options.source.clone();
+    let own_project = || project_of_own_atom(atom).map(|p| p.to_string_lossy().into_owned());
+    let source_root = options.source.clone().or_else(own_project);
     let OpenAtom { engine, summary, tags } =
         open_atom_engine(atom, source_root.as_deref(), options.engine.as_deref(), config)
             .map_err(|e| e as Box<dyn std::error::Error>)?;

@@ -2,7 +2,7 @@
 
 use super::agent::provider;
 use super::reading::Read;
-use super::{existing_bom, Host, Notice, Project, StartError};
+use super::{existing_bom, project_of_own_atom, Host, Notice, Project, StartError};
 use crate::analysis::BackendCtx;
 use crate::app::{App, BgStatus, BgTaskInfo, InitPhase};
 use crate::blint::{BlintCtx, BlintReports};
@@ -28,8 +28,7 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
         let beside = existing_atom.parent().unwrap_or(Path::new("."));
         match &source_root {
             Some(source) => PathBuf::from(source).join(".chen").join("chennai-reports"),
-            // The atom of a project that is opened by its folder lies in its reports directory.
-            None if beside.ends_with(".chen/chennai-reports") => beside.to_path_buf(),
+            None if project_of_own_atom(&existing_atom).is_some() => beside.to_path_buf(),
             None => beside.join(".chen").join("chennai-reports"),
         }
     });
