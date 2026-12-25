@@ -24,6 +24,10 @@ impl EditorCommand {
     pub fn run(&self) -> Result<(), String> {
         let mut command = std::process::Command::new(&self.program);
         command.args(&self.args);
+        crate::shared::environment::apply(&mut command);
+        if !self.in_terminal {
+            crate::shared::console::without_window(&mut command);
+        }
         let failed = |e: std::io::Error| format!("{} did not start: {e}", self.program.display());
         if self.in_terminal {
             let status = command.status().map_err(failed)?;

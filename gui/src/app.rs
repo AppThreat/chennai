@@ -3,7 +3,7 @@
 use crate::args::Args;
 use crate::state::settings::{Settings, Theme};
 use crate::state::{Section, State};
-use crate::{bridge, menu, views};
+use crate::{bridge, environment, menu, views};
 use rune::{App, AppSpec, Chrome, Key, KeyEvent, Tx};
 use rune_kit::PaneState;
 
@@ -159,6 +159,7 @@ pub fn run(args: Args) -> Result<(), String> {
     let mut state = State::new(args);
     state.remember_in(Settings::file());
     state.settings.theme = theme.unwrap_or(state.settings.theme);
+    state.shell = environment::ask_in_background();
     let (width, height) = (state.settings.width, state.settings.height);
     let size = if width >= MIN.0 && height >= MIN.1 { (width, height) } else { SIZE };
     let app = app_sized(state, size).on_quit(quit);

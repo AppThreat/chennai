@@ -6,6 +6,7 @@
 pub mod app;
 pub mod args;
 pub mod bridge;
+pub mod environment;
 pub mod menu;
 pub mod state;
 pub mod views;

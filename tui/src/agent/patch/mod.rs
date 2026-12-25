@@ -526,7 +526,7 @@ pub(crate) fn run_tests(
     run.writes(&root);
     run.current_dir(&root).stdin(Stdio::null()).stdout(output).stderr(Errors::File(errors));
     // The project's code has no use for the keys of the model provider.
-    for (name, _) in std::env::vars_os() {
+    for (name, _) in crate::shared::environment::vars_os() {
         let name = name.to_string_lossy().into_owned();
         if name.starts_with("ANTHROPIC_") || name.starts_with("OPENAI_") || name.starts_with("CHENNAI_") {
             run.env_remove(name);

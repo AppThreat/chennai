@@ -116,6 +116,8 @@ pub trait SectionState: Default {
 pub struct State {
     pub args: Args,
     pub jobs: Jobs,
+    /// Set while the login shell is asked for its `PATH`; a project is opened after that.
+    pub shell: Option<crate::environment::Ready>,
     /// The programs of the project that is open or opening.
     pub scope: Scope,
     /// Ends the programs of the projects that were closed. The next start waits for it, because

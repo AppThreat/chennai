@@ -373,6 +373,7 @@ fn remove_containers(runtime: &Path, folder: &Path) -> io::Result<()> {
 fn quietly(program: &Path, args: &[&str]) -> io::Result<String> {
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    crate::shared::console::without_window(&mut command);
     let mut child = command.spawn()?;
     let mut stdout = child.stdout.take();
     let reader = std::thread::spawn(move || {
@@ -480,11 +481,12 @@ fn locale_without_utf8(values: &[Option<String>; 3]) -> Option<&'static str> {
 impl Launch {
     pub fn new(tool: Tool, program: &Path) -> Self {
         let mut command = Command::new(program);
+        crate::shared::environment::apply(&mut command);
         // cdxgen asks dotnet for its version in CI, and .NET 11 sends usage data even then.
         command.env("DOTNET_CLI_TELEMETRY_OPTOUT", "1");
         // These run on the JVM or are built from it.
         if cfg!(target_os = "linux") && matches!(tool, Tool::Engine | Tool::Atom | Tool::Kosi) {
-            let locale = ["LC_ALL", "LC_CTYPE", "LANG"].map(|name| std::env::var(name).ok());
+            let locale = ["LC_ALL", "LC_CTYPE", "LANG"].map(crate::shared::environment::var);
             if let Some(name) = locale_without_utf8(&locale) {
                 command.env(name, "C.UTF-8");
             }
@@ -681,7 +683,10 @@ impl Launch {
         std::os::unix::process::CommandExt::process_group(command, 0);
         // A group of its own does not get Ctrl-C from the console, so chennai decides when it ends.
         #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(command, sys::CREATE_NEW_PROCESS_GROUP);
+        std::os::windows::process::CommandExt::creation_flags(
+            command,
+            sys::CREATE_NEW_PROCESS_GROUP | crate::shared::console::window_flags(),
+        );
         let mut children = held(&CHILDREN);
         // The process can have begun to end while this thread waited.
         if stopping() {
@@ -1392,7 +1397,9 @@ mod sys {
     }
 
     pub fn taskkill(process: u32) {
-        let _ = Command::new("taskkill")
+        let mut command = Command::new("taskkill");
+        crate::shared::console::without_window(&mut command);
+        let _ = command
             .args(["/T", "/F", "/PID", &process.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

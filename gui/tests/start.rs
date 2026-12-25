@@ -87,3 +87,21 @@ fn the_menu_bar_has_the_recent_projects_and_does_what_its_entries_say() {
     assert_eq!(rt.state.start.phase, Phase::Welcome);
     assert!(rt.state.project.is_none() && has(&rt, "open-folder"));
 }
+
+#[test]
+fn a_project_is_opened_when_the_shell_has_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let ready = chennai_gui::environment::Ready::default();
+    let mut state = State::default();
+    state.shell = Some(ready.clone());
+    let mut rt = start(state);
+    let project = dir.path().join("gone");
+    rt.state.jobs.handle().unwrap().update(move |s, _| chennai_gui::bridge::open(s, project));
+    for _ in 0..20 {
+        settle(&mut rt);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(rt.state.start.phase, Phase::Starting);
+    ready.set(()).unwrap();
+    wait(&mut rt, |rt| matches!(rt.state.start.phase, Phase::Failed(_)));
+}

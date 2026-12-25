@@ -19,6 +19,9 @@ lists the licences of what is built into the program.
 
 To build it from source, run `cargo build --release --manifest-path gui/Cargo.toml`.
 
+Started from the Finder or a desktop entry, `chennai-gui` takes `PATH` from your login shell, and `JAVA_HOME` and the settings of the
+model too if it has none. `chennai gui` says by name when an option has no meaning in a window.
+
 `chennai-gui` can also be started by itself and takes the same options as `chennai gui`; `chennai-gui --help` lists them. Without a
 path it shows recent projects and a button to open a folder.
 

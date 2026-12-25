@@ -165,7 +165,8 @@ fn the_palette_names_the_keys_of_the_window_and_leaves_out_what_it_does_not_have
     let (_dir, mut rt) = opened();
     command(&mut rt, 'k');
     let names: Vec<String> = rt.state.palette.open.as_ref().unwrap().items.iter().map(|i| i.name.clone()).collect();
-    assert!(names.iter().all(|n| !n.contains("Ctrl+") && !n.starts_with("Quit") && !n.starts_with("Next view")), "{names:?}");
+    // Ctrl+S saves in the terminal, not here. Elsewhere than on macOS the window has Ctrl keys too.
+    assert!(names.iter().all(|n| !n.contains("Ctrl+S)") && !n.starts_with("Quit") && !n.starts_with("Next view")), "{names:?}");
     assert!(names.iter().any(|n| n == "Save a report"), "{names:?}");
 }
 
@@ -239,4 +240,12 @@ fn the_finding_in_words_follows_a_decision_and_its_undo() {
     wait(&mut rt, says);
     text(&mut rt, "u");
     wait(&mut rt, |rt| !says(rt));
+}
+
+#[test]
+fn nothing_of_the_page_is_cut_off_at_the_bottom() {
+    let (_dir, rt) = opened();
+    // Also where the window draws the menu bar itself, above the page.
+    let [_, y, _, h] = rect(&rt, "count");
+    assert!(y + h <= SIZE.1, "the count ends at {}", y + h);
 }

@@ -64,8 +64,48 @@ fn what_was_scrolled_and_changed_is_drawn_as_a_fresh_window_draws_it() {
         });
         settle(rt);
     });
-    if let (Some(stepped), Some(at_once)) = (stepped, at_once) {
-        let differing = stepped.chunks(4).zip(at_once.chunks(4)).filter(|(a, b)| a != b).count();
+    // The same window a step behind: what it would show if it kept what it had drawn.
+    let stale = draw(&|rt| {
+        let handle = rt.state.jobs.handle().unwrap();
+        handle.update(|s, tx| {
+            for _ in 0..4 {
+                s.move_finding(1, tx);
+            }
+        });
+        settle(rt);
+    });
+    if let (Some(stepped), Some(at_once), Some(stale)) = (stepped, at_once, stale) {
+        let differing = differing(&stepped, &at_once);
+        if differing != 0
+            && let Some(folder) = std::env::var_os("CHENNAI_GUI_SHOTS")
+        {
+            save(std::path::Path::new(&folder), &stepped, &at_once);
+        }
         assert_eq!(differing, 0, "pixels differ");
+        let seen = self::differing(&stale, &at_once);
+        assert!(seen > 1000, "a window that is a step behind is told apart by {seen} pixels only");
+    }
+}
+
+/// The pixels that show something else.
+///
+/// One level of 255 in a channel is not counted. With Mesa's software renderer on Linux, the glyphs
+/// of a window that has drawn other frames before differ by that much from the same glyphs of a
+/// window that has not, while two windows with the same history are alike to the last bit. What was
+/// drawn and is out of date differs by far more, as the check on a window a step behind shows.
+fn differing(a: &[u8], b: &[u8]) -> usize {
+    a.chunks(4).zip(b.chunks(4)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 1)).count()
+}
+
+/// Both pictures, and where they differ at all, for someone to look at.
+fn save(folder: &std::path::Path, stepped: &[u8], at_once: &[u8]) {
+    let marked: Vec<u8> = stepped
+        .chunks(4)
+        .zip(at_once.chunks(4))
+        .flat_map(|(a, b)| if a == b { [a[0] / 3, a[1] / 3, a[2] / 3, 255] } else { [255, 0, 255, 255] })
+        .collect();
+    for (name, bytes) in [("stepped", stepped), ("at-once", at_once), ("difference", &marked[..])] {
+        let png = rune::encode_png_rgba8(SIZE.0 as u32, SIZE.1 as u32, bytes).unwrap();
+        std::fs::write(folder.join(format!("drawn-{name}.png")), png).unwrap();
     }
 }

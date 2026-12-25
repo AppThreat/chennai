@@ -136,7 +136,7 @@ impl Runtime {
     /// Docker, else podman. Only programs in absolute directories of `PATH` are considered, and
     /// none inside the analyzed project.
     fn find(source: &Path) -> Option<Runtime> {
-        let path = std::env::var_os("PATH")?;
+        let path = crate::shared::environment::var_os("PATH")?;
         for name in ["docker", "podman"] {
             let found = std::env::split_paths(&path)
                 .filter(|dir| dir.is_absolute() && !dir.starts_with(source))
