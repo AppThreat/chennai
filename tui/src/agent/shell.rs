@@ -77,7 +77,7 @@ fn read_output(child: &mut Running) -> Result<Option<String>, String> {
         kept.and_then(|_| std::io::copy(&mut stdout, &mut std::io::sink())).map(|_| buf)
     });
     let start = std::time::Instant::now();
-    while !matches!(child.try_wait(), Ok(Some(_))) {
+    while child.try_wait().map_err(|e| e.to_string())?.is_none() {
         if start.elapsed() > TOOL_TIMEOUT {
             child.kill();
             return Ok(None);
