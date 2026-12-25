@@ -151,6 +151,13 @@ pub(crate) fn stop_asked() {
     STOP_ASKED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+static PARTIAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the reports of the run, as they were last written, cover all that it was to look at.
+pub fn covers_everything(complete: bool) {
+    PARTIAL.store(!complete, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Say how the run ended, once: with `error` or a status other than 0 and 130 it failed.
 pub fn finished(code: i32, error: Option<String>) {
     static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -161,7 +168,10 @@ pub fn finished(code: i32, error: Option<String>) {
     emit(match (code, error) {
         (_, message) if stopped => Event::Result { status: "stopped".into(), summary: message.unwrap_or_default() },
         (_, Some(message)) => Event::Error { message },
-        (0, None) => Event::Result { status: "done".into(), summary: String::new() },
+        (0, None) => {
+            let partial = PARTIAL.load(std::sync::atomic::Ordering::SeqCst);
+            Event::Result { status: if partial { "partial" } else { "done" }.into(), summary: String::new() }
+        }
         (130, None) => Event::Result { status: "stopped".into(), summary: String::new() },
         (code, None) => Event::Error { message: format!("the run ended with status {code}; its log says why") },
     });

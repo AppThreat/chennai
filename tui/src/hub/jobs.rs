@@ -78,6 +78,7 @@ impl Past {
     pub fn status(&self) -> &'static str {
         match (self.record.result.as_deref(), &self.record.error) {
             (Some("done"), _) => "done",
+            (Some("partial"), _) => "partial",
             (Some(_), _) => "stopped",
             (None, Some(_)) => "failed",
             (None, None) => "not ended",

@@ -592,6 +592,7 @@ pub fn write_files(
     view: &View,
     exports: &[ExportFormat],
 ) -> Vec<String> {
+    crate::events::covers_everything(document["coverage"]["complete"] != false);
     let mut messages = Vec::new();
     if let Err(e) = std::fs::create_dir_all(dir) {
         return vec![format!("No report was written: {}: {e}", dir.display())];
