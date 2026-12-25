@@ -48,7 +48,7 @@ fn shown(findings: FindingSet, mut left_out: Vec<String>, root: Option<&str>) ->
     }
     let mut shown = shown;
     if let Some(root) = root {
-        crate::findings::kept::add_of_runs(Path::new(root), &mut shown, &mut left_out);
+        crate::findings::kept::add_of_runs(Path::new(root), &mut shown, &refuted, &mut left_out);
     }
     (shown.into_iter().map(|finding| relative_steps(finding, root)).collect(), left_out)
 }

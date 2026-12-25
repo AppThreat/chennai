@@ -25,7 +25,13 @@ pub(crate) fn mark_as_from_audit(finding: &mut Finding) {
 }
 
 /// Add what the runs of the project at `root` reported to `findings`, which the rules made.
-pub(crate) fn add_of_runs(root: &Path, findings: &mut Vec<Finding>, left_out: &mut Vec<String>) {
+/// `out_of_scope` are those of the rules that are not listed, which no run brings back.
+pub(crate) fn add_of_runs(
+    root: &Path,
+    findings: &mut Vec<Finding>,
+    out_of_scope: &[Finding],
+    left_out: &mut Vec<String>,
+) {
     let records = crate::agent::state::all_findings(root);
     if records.is_empty() {
         return;
@@ -35,7 +41,11 @@ pub(crate) fn add_of_runs(root: &Path, findings: &mut Vec<Finding>, left_out: &m
     let mut own = FindingSet::default();
     for record in records {
         let Ok(mut kept) = serde_json::from_value::<Finding>(record) else { continue };
-        let rules = findings.iter_mut().find(|f| f.fingerprint == kept.fingerprint || f.is_same(&kept));
+        let same = |f: &Finding| f.fingerprint == kept.fingerprint || f.is_same(&kept);
+        if out_of_scope.iter().any(same) {
+            continue;
+        }
+        let rules = findings.iter_mut().find(|f| same(f));
         // What was reviewed or reproduced is about the code, so it ends with it.
         if rules.is_none() && kept.refuted() {
             continue;
@@ -86,13 +96,13 @@ mod tests {
         // The rules have the first, so only the second is added.
         let mut shown = vec![at(1, "one()")];
         let mut left_out = Vec::new();
-        add_of_runs(root, &mut shown, &mut left_out);
+        add_of_runs(root, &mut shown, &[], &mut left_out);
         assert_eq!(shown.iter().map(found_by_audit).collect::<Vec<_>>(), [false, true]);
         assert_eq!(left_out, Vec::<String>::new());
 
         std::fs::write(root.join("a.go"), "one()\nchanged()\nthree()\n").unwrap();
         let mut shown = vec![at(1, "one()")];
-        add_of_runs(root, &mut shown, &mut left_out);
+        add_of_runs(root, &mut shown, &[], &mut left_out);
         assert_eq!(shown.len(), 1);
         assert!(left_out[0].starts_with("1 finding(s) of earlier audits"), "{left_out:?}");
     }
