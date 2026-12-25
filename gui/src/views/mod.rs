@@ -9,6 +9,7 @@ pub mod dialogs;
 pub mod explore;
 pub mod files;
 pub mod findings;
+pub mod keys;
 pub mod overview;
 pub mod sidebar;
 pub mod start;

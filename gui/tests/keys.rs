@@ -2,9 +2,13 @@
 
 mod support;
 
+use chennai::app::Failure;
+use chennai::model::FlowSet;
 use chennai_gui::state::findings::Tab;
 use chennai_gui::state::{Section, State};
-use rune::{Key, Mods, Runtime};
+use chennai_gui::views::{self, keys};
+use rune::{Key, KeyEvent, Mods, Runtime};
+use std::collections::BTreeSet;
 use support::*;
 
 fn decided(rt: &Runtime<State>) -> usize {
@@ -65,4 +69,54 @@ fn the_chord_of_the_palette_closes_it_and_the_keys_work_again() {
     settle(&mut rt);
     text(&mut rt, "a");
     assert_eq!(decided(&rt), 1);
+}
+
+/// Each key that a section takes is in the list that `?` shows, and each listed one is taken.
+#[test]
+fn the_list_of_keys_and_what_the_sections_take_agree() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = start(State::default());
+    open(&mut rt, scanned(dir.path()));
+    rt.state.jobs.handle().unwrap().update(|s, _| s.go(Section::Files));
+    wait(&mut rt, |rt| rt.state.files.tree.is_some());
+    let mut candidates: Vec<Key> = (' '..='~').map(|c| Key::Text(c.to_string())).collect();
+    candidates.extend([Key::Up, Key::Down, Key::Left, Key::Right, Key::Enter, Key::Escape]);
+    candidates.extend([Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::Tab, Key::Backspace]);
+    for section in Section::ALL {
+        let (tx_taken, taken) = std::sync::mpsc::channel();
+        let candidates = candidates.clone();
+        rt.state.jobs.handle().unwrap().update(move |s, tx| {
+            s.go(section);
+            for key in candidates {
+                // What a key needs in order to do something.
+                match section {
+                    Section::Findings => s.tick_finding("some"),
+                    Section::Files => s.files.cursor = Some("app.go".into()),
+                    Section::Explore => {
+                        s.explore.add_flows("flows", FlowSet { title: "Flows".into(), total: 0, shown: 0, offset: 0, limit: 0, capped: false, next_offset: Default::default(), flows: Vec::new() });
+                        let failure = Failure { what: "a command".into(), message: "it failed".into(), scroll: 0 };
+                        s.project.as_mut().unwrap().driver.app.failure = Some(failure);
+                    }
+                    Section::Agent => s.project.as_mut().unwrap().driver.app.agent_active = true,
+                    _ => {}
+                }
+                if s.findings.ticked.is_empty() && section == Section::Findings {
+                    s.tick_finding("some");
+                }
+                s.go(section);
+                let name = keys::name(&key);
+                if views::key(s, &KeyEvent { key, mods: Mods::default() }, tx) {
+                    tx_taken.send(name.expect("a key with a name")).unwrap();
+                }
+            }
+        });
+        settle(&mut rt);
+        let taken: BTreeSet<String> = taken.try_iter().collect();
+        let listed: BTreeSet<String> = keys::KEYS
+            .iter()
+            .filter(|l| l.section == Some(section))
+            .flat_map(|l| l.keys.iter().map(|k| k.to_string()))
+            .collect();
+        assert_eq!(taken, listed, "{}", section.title());
+    }
 }

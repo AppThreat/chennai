@@ -43,7 +43,8 @@ fn chord(ev: &KeyEvent) -> Option<Chord> {
     } else if ev.is_command('[') || ev.is_command(']') {
         Some(Chord::Travel(ev.is_command(']')))
     } else {
-        rune_kit::shell::is_sidebar_toggle(ev).then_some(Chord::Sidebar)
+        // Rune's own chord has Shift with it.
+        (ev.is_command('b') || rune_kit::shell::is_sidebar_toggle(ev)).then_some(Chord::Sidebar)
     }
 }
 
@@ -173,6 +174,27 @@ pub fn run(args: Args) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_chord_of_the_window_is_in_the_list_of_keys() {
+        use crate::views::keys::{KEYS, name};
+        let listed: Vec<&str> = KEYS.iter().filter(|l| l.section.is_none()).flat_map(|l| l.keys.iter().copied()).collect();
+        let taken: Vec<String> = ('!'..='~')
+            .map(|c| {
+                let mut mods = rune::Mods::default();
+                (mods.cmd, mods.ctrl) = (cfg!(target_os = "macos"), !cfg!(target_os = "macos"));
+                KeyEvent { key: Key::Command(c), mods }
+            })
+            .filter(|ev| chord(ev).is_some())
+            .filter_map(|ev| name(&ev.key))
+            .collect();
+        for chord in &taken {
+            assert!(listed.contains(&chord.as_str()), "{chord} is not listed");
+        }
+        for chord in listed {
+            assert!(taken.iter().any(|t| t == chord), "{chord} is listed and does nothing");
+        }
+    }
 
     #[test]
     fn a_display_is_one_of_x_or_wayland() {

@@ -2,7 +2,7 @@
 //! messages that go away by themselves.
 
 use crate::state::palette::{Does, Own};
-use crate::state::{Section, State, command_key};
+use crate::state::{Section, State};
 use chennai::agent::markdown::visible;
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput, Toast, ToastRegion};
@@ -129,42 +129,30 @@ fn keys(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !s.keys_shown {
         return;
     }
-    let list: [(String, &str); 19] = [
-        (command_key("K"), "Search everything that can be done"),
-        (command_key("O"), "Open a folder"),
-        (format!("{} to 6", command_key("1")), "Go to a section"),
-        (format!("{}  {}", command_key("["), command_key("]")), "Back and forward"),
-        (command_key("B"), "Show or hide the sidebar"),
-        ("Up, Down, j, k".into(), "Choose a finding"),
-        ("Left, Right".into(), "Choose a step of the path"),
-        ("Space".into(), "Tick a finding"),
-        ("a".into(), "Accept"),
-        ("x".into(), "Dismiss, with a reason"),
-        ("z".into(), "Postpone"),
-        ("u".into(), "Undo"),
-        ("e".into(), "Open in the editor"),
-        ("i  c  m".into(), "Ask the agent, copy the path, copy as Markdown"),
-        ("g".into(), "Group by the next thing"),
-        ("/".into(), "Filter the findings"),
-        ("Esc".into(), "Close, or untick all"),
-        ("c  C  [  ]".into(), "Explore: copy a row or all, go through results"),
-        ("s  m".into(), "Explore: parts of flows, flows with a check"),
-    ];
-    let rows = list.into_iter().map(|(key, what)| {
+    let row_of = |line: &super::keys::Line| {
         row()
             .w_full()
             .py(3.0)
             .gap(12.0)
-            .child(text(key).font(k.ty.mono).color(k.c.text_base).w(150.0))
-            .child(text(what).font(k.ty.ui).color(k.c.text_muted))
+            .child(text(line.shown()).font(k.ty.mono).color(k.c.text_base).w(200.0))
+            .child(text(line.what).font(k.ty.ui).color(k.c.text_muted).grow(1.0).min_w(0.0).wrap())
+    };
+    // The keys of the whole window, then those of the open section, then the others.
+    let sections = [None, Some(s.section)].into_iter().chain(Section::ALL.into_iter().filter(|o| *o != s.section).map(Some));
+    let parts = sections.map(|section| {
+        let title = section.map_or("Everywhere", Section::title);
+        let heading = text(title).font(k.ty.ui_medium).color(k.c.text_base).pt(8.0).pb(2.0).role("heading");
+        col().w_full().child(heading).children(super::keys::KEYS.iter().filter(|l| l.section == section).map(row_of))
     });
+    let height = (s.window.get().1 - 200.0).max(240.0);
+    let list = col().key("key-list").w_full().max_h(height).min_h(0.0).scroll(ScrollSpec::default()).children(parts);
     Dialog::new("keys", "Keys")
         .open(true)
-        .width(460.0)
+        .width(560.0)
         .fit()
         .body_padded(true)
         .on_close(|s: &mut State| s.keys_shown = false)
-        .child(col().w_full().children(rows))
+        .child(list)
         .build(k, layer);
 }
 
