@@ -2,8 +2,10 @@
 
 use crate::agent::report::{self, ReportSettings};
 use crate::agent::review::tests::{ctx, finding, project, Reply};
+use crate::agent::finding::FindingSet;
 use crate::agent::proof::ProofState;
 use crate::agent::seal;
+use crate::agent::state::RunState;
 use crate::agent::triage::{Decisions, Triage, TriageState};
 use crate::shared::context::ProjectContext;
 use crate::shared::run::{Launch, Scope, Tool};
@@ -236,4 +238,42 @@ fn two_sessions_that_save_at_once_leave_two_reports() {
         app.save_report(dir.path());
     }
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2, "one answer was written over the other");
+}
+
+#[test]
+fn a_question_keeps_the_findings_that_an_audit_left() {
+    let dir = project();
+    let (audit, _) = ctx(Some(dir.path()), Box::new(|_| Reply::Say("")));
+    finding(&audit, "src/live.py", "CWE-78", ProofState::Proven);
+    audit.save_findings();
+    let (question, _) = ctx(Some(dir.path()), Box::new(|_| Reply::Say("done")));
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::agent::run_agent(&question, "what is this?", Vec::new(), tx);
+    drop(rx);
+    let root = dir.path().to_str();
+    assert_eq!(FindingSet::load(root).findings.len(), 1, "the question wrote its empty set over them");
+}
+
+#[test]
+fn two_runs_keep_their_own_state_and_resume_finds_the_last_audit() {
+    let dir = project();
+    let root = dir.path();
+    let run = || ctx(Some(root), Box::new(|_| Reply::Say(""))).0;
+    let (audit, other) = (run(), run());
+    audit.run_state().is_an_audit();
+    finding(&audit, "src/live.py", "CWE-78", ProofState::Proven);
+    audit.process_note.lock().unwrap().next_steps.push("of the audit".into());
+    audit.save_note();
+    audit.save_findings();
+    finding(&other, "src/admin.py", "CWE-78", ProofState::Proven);
+    other.process_note.lock().unwrap().next_steps.push("of the other".into());
+    other.save_note();
+    other.save_findings();
+
+    let at = RunState::last_audit(root).unwrap();
+    let note = std::fs::read_to_string(at.file(root, "process_note.json")).unwrap();
+    assert!(note.contains("of the audit") && !note.contains("of the other"), "{note}");
+    let own = FindingSet::read(&at.file(root, "findings.json"), root.to_str());
+    assert_eq!(own.findings.len(), 1);
+    assert_eq!(FindingSet::load(root.to_str()).findings.len(), 2, "the file of all runs has both");
 }

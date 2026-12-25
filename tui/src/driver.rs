@@ -6,6 +6,7 @@
 //! [`Driver::app`], and at [`Driver::next_deadline`]. `tick` says whether to draw again. Nothing
 //! else needs to be asked for, only the spinner of a running agent needs a timer of its own.
 
+use crate::agent::state::RunState;
 use crate::agent::provider::{AgentEvent, LlmProvider};
 use crate::agent::{self, AgentCtx, DebugLogger};
 use crate::app::{AgentEntry, App, BgTaskInfo, InitPhase};
@@ -42,6 +43,8 @@ pub struct Driver {
     /// What a thread opens at the end of a start in the background.
     finishing: Option<mpsc::Receiver<startup::Opened>>,
     /// The context of the next run of the agent, which a thread is making.
+    /// Where the conversation keeps its state.
+    run_state: RunState,
     preparing: Option<mpsc::Receiver<AgentCtx>>,
     /// The background tasks as the last tick saw them.
     tasks: Vec<BgTaskInfo>,
@@ -67,6 +70,7 @@ impl Driver {
             provider: None,
             debug_logger,
             finishing: None,
+            run_state: RunState::default(),
             preparing: None,
             tasks,
             _recording: None,
@@ -314,6 +318,11 @@ impl Driver {
             debug_logger: self.debug_logger.clone(),
             ..AgentCtx::new(provider, &self.config)
         };
+        // One conversation is one run.
+        if app.agent_history.is_empty() {
+            self.run_state = RunState::default();
+        }
+        ctx.run.lock().unwrap().state = self.run_state.clone();
         let waker = app.waker.clone();
         let (tx, rx) = mpsc::channel();
         self.preparing = Some(rx);

@@ -168,4 +168,6 @@ pub struct RunRecord {
     pub scanned: Vec<(super::proof::Analyzer, Option<String>)>,
     /// Findings that were known before, from a file that the user named.
     pub baseline: Option<std::sync::Arc<super::triage::Decisions>>,
+    /// Where the run keeps its state.
+    pub state: super::state::RunState,
 }
