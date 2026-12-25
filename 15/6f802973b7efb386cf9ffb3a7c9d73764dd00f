@@ -1,0 +1,37 @@
+tui/tests-data/contract/README.md
+  s_a473f3fa4e8177::t_5c73cd6e33dada 14,17-18,43-44,53,62-85,103-104,109-113,121,125-128
+tui/tests-data/contract/cases/accept-namespaces.json
+  s_a473f3fa4e8177::t_05c5af2c134041 1-17
+tui/tests-data/contract/cases/denied-missing.json
+  s_a473f3fa4e8177::t_11e63273126485 1-14
+tui/tests-data/contract/cases/hidden-below-other.json
+  s_a473f3fa4e8177::t_e92c99487a9c81 1-19
+tui/tests-data/contract/cases/hidden-below.json
+  s_a473f3fa4e8177::t_97bf864d150860 1-25
+tui/tests-data/contract/cases/proxy-ports-alone.json
+  s_a473f3fa4e8177::t_1ab5d377030ff1 1-14
+tui/tests-data/contract/cases/proxy-ports-range.json
+  s_a473f3fa4e8177::t_be1ccb1842e569 1-15
+tui/tests-data/contract/cases/read-only-missing.json
+  s_a473f3fa4e8177::t_a4208b12f882d8 1-14
+tui/tests-data/contract/cases/unix-socket-file.json
+  s_a473f3fa4e8177::t_8adb7e08a1c688 1-14
+tui/tests-data/contract/config.schema.json
+  s_a473f3fa4e8177::t_cb17f5dd0b0b20 18-26,64-70,220-226,359-373,481-487
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "156f802973b7efb386cf9ffb3a7c9d73764dd00f",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
