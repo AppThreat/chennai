@@ -142,28 +142,29 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, fo
     render_scrollbar(frame, area, theme, len, scroll, viewport);
 }
 
-/// The file and line of a step in at most `room` characters, with the file name kept.
-fn place(step: &FlowStep, room: usize) -> String {
-    let line = format!(":{}", step.line);
-    format!("{}{line}", shorten(&step.file, room.saturating_sub(line.len()).max(8)))
+/// The file name and line of a step. The code beside the steps has the whole path in its title.
+fn place(step: &FlowStep) -> String {
+    let name = step.file.rsplit(['/', '\\']).next().unwrap_or(&step.file);
+    format!("{}:{}", shorten(name, 32), step.line)
 }
 
 /// Span list for a single flow step (optionally indented under an expanded group header).
-fn step_spans(step: &FlowStep, theme: &Theme, indent: bool, width: usize) -> Vec<Span<'static>> {
+fn step_spans(step: &FlowStep, theme: &Theme, indent: bool) -> Vec<Span<'static>> {
     let (icon, icon_style) = step_decoration(&step.kind, theme);
     let lead = if indent { "    " } else { "  " };
     let mut spans = vec![
         Span::styled(format!("{lead}{icon} "), icon_style),
-        Span::styled(format!("{} ", place(step, (width / 2).min(36))), Style::default().fg(theme.link)),
-        Span::styled(format!("{} ", shorten(&step.method, 16)), Style::default().fg(theme.muted)),
+        Span::styled(format!("{} ", place(step)), Style::default().fg(theme.link)),
+        Span::styled(shorten(&step.code, 56), Style::default().fg(theme.code)),
     ];
+    // What a narrow pane cuts off is what matters least.
     if !step.symbol.is_empty() {
         spans.push(Span::styled(
-            format!("{} ", step.symbol),
+            format!("  {}", step.symbol),
             Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
         ));
     }
-    spans.push(Span::styled(shorten(&step.code, 56), Style::default().fg(theme.code)));
+    spans.push(Span::styled(format!(" in {}", shorten(&step.method, 24)), Style::default().fg(theme.muted)));
     if !step.tags.is_empty() {
         spans.push(Span::styled(format!("  [{}]", step.tags.join(",")), Style::default().fg(theme.num)));
     }
@@ -174,8 +175,6 @@ fn render_steps(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, foc
     app.flow_detail_area = Some(area);
     let rows = app.step_rows();
     let Some(flow) = app.selected_flow() else { return };
-    let width = area.width as usize;
-
     let tag_str = |tags: &[String]| {
         if tags.is_empty() { String::new() } else { format!("  [{}]", tags.join(", ")) }
     };
@@ -203,7 +202,7 @@ fn render_steps(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, foc
     let chosen = app.flow_row.min(rows.len().saturating_sub(1));
     for (at, row) in rows.iter().enumerate() {
         let line = match row {
-            StepRow::Step(i, indent) => Line::from(step_spans(&flow.steps[*i], theme, *indent, width)),
+            StepRow::Step(i, indent) => Line::from(step_spans(&flow.steps[*i], theme, *indent)),
             StepRow::Group { count, chosen, open, .. } => {
                 let step = &flow.steps[*chosen];
                 let (icon, icon_style) = step_decoration(&step.kind, theme);
@@ -211,7 +210,7 @@ fn render_steps(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, foc
                 Line::from(vec![
                     Span::styled(format!("{caret} "), Style::default().fg(theme.muted)),
                     Span::styled(format!("{icon} "), icon_style),
-                    Span::styled(format!("{} ", place(step, (width / 2).min(36))), Style::default().fg(theme.link)),
+                    Span::styled(format!("{} ", place(step)), Style::default().fg(theme.link)),
                     Span::styled(format!("({count}) "), Style::default().fg(theme.muted)),
                     Span::styled(shorten(&step.code, 50), Style::default().fg(theme.code)),
                 ])
