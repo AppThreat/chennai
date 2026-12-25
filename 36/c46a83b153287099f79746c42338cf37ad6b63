@@ -1,0 +1,19 @@
+tui/src/ui/status.rs
+  s_a473f3fa4e8177::t_9b0ca0fd3bf4c3 13-15,18-37,79-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "36c46a83b153287099f79746c42338cf37ad6b63",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
