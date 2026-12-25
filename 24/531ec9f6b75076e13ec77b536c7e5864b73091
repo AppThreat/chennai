@@ -1,0 +1,21 @@
+tui/src/blint/runner.rs
+  s_a473f3fa4e8177::t_f3ab189a4cc33e 55-62,66,86
+tui/src/bom/generator.rs
+  s_a473f3fa4e8177::t_49768b184bf6a9 275,279
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "24531ec9f6b75076e13ec77b536c7e5864b73091",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
