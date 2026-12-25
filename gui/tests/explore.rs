@@ -170,9 +170,10 @@ fn the_chosen_row_is_shown_with_its_code_and_each_value_can_be_copied() {
 fn a_large_table_is_ordered_away_from_the_window() {
     let (_dir, mut rt) = explore();
     add(&mut rt, |s| s.explore.add_table("atom.method", table(50_000), None));
-    let asked = std::time::Instant::now();
-    add(&mut rt, |s| s.sort_table("c0", rune_kit::SortDir::Descending));
-    assert!(asked.elapsed() < std::time::Duration::from_millis(1500), "{:?}", asked.elapsed());
+    add(&mut rt, |s| {
+        s.sort_table("c0", rune_kit::SortDir::Descending);
+        assert!(s.explore.table().unwrap().ordering, "the window waited for the order");
+    });
     wait(&mut rt, |rt| !rt.state.explore.table().unwrap().ordering);
     assert_eq!(order(&rt)[0], 49_999);
     assert!(rt.elements().len() < 2000, "only the rows on screen are built");

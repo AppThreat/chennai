@@ -28,8 +28,8 @@ pub enum Over {
     Ask { question: bool, typed: String },
     /// The workflows of now and of earlier times, with the chosen line.
     Workflows { chosen: usize },
-    /// A file of a run, such as a patch or a log.
-    Read { title: String, lines: Vec<String>, top: usize },
+    /// A file of a run, such as a patch or a log, and the line of the workflows to go back to.
+    Read { title: String, lines: Vec<String>, top: usize, back: usize },
 }
 
 /// The most of a file that is read.
@@ -272,7 +272,7 @@ pub fn render_over(frame: &mut Frame, hub: &Hub, theme: &Theme, over: &Over) {
             boxed(frame, theme, title, lines, 90);
         }
         Over::Workflows { chosen } => workflows(frame, hub, theme, *chosen),
-        Over::Read { title, lines, top } => reader(frame, theme, title, lines, *top),
+        Over::Read { title, lines, top, .. } => reader(frame, theme, title, lines, *top),
         Over::Quit => {
             let mut lines: Vec<Line> =
                 hub.at_work().into_iter().map(|(name, what)| Line::raw(format!("{name}: {what}"))).collect();

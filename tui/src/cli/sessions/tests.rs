@@ -88,3 +88,15 @@ fn leaving_says_what_runs_in_another_session() {
     press(&mut hub, &mut view, KeyCode::Char('q'));
     assert!(view.quit);
 }
+
+#[test]
+fn the_workflows_open_on_the_one_that_runs_and_a_log_leads_back_to_its_line() {
+    let at = |statuses: &[Status]| first_chosen(statuses.iter().copied());
+    assert_eq!(at(&[]), 0);
+    assert_eq!(at(&[Status::Done, Status::Running, Status::Queued]), 1);
+    assert_eq!(at(&[Status::Done, Status::Failed]), 1);
+    let (_dir, mut hub) = hub(&["alpha"]);
+    let mut view = View { over: read("log", &[], 2), ..View::default() };
+    press(&mut hub, &mut view, KeyCode::Esc);
+    assert_eq!(view.over, Over::Workflows { chosen: 2 });
+}

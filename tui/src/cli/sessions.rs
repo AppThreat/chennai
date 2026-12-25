@@ -3,6 +3,7 @@
 //! terminal does not take it and tmux passes it on.
 
 use chennai::hub::{Hub, Kind, Request, Start, parse_command};
+use chennai::hub::workflow::Status;
 use chennai::keys;
 use chennai::ui::sessions::{self, Job, Named, Over};
 use chennai::ui::{self, theme::Theme};
@@ -71,10 +72,10 @@ pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
         Over::Open(typed) => return typing_path(hub, view, key, typed),
         Over::Ask { question, typed } => return typing_ask(hub, view, key, question, typed),
         Over::Workflows { chosen } => return in_workflows(hub, view, key, chosen),
-        Over::Read { title, lines, top } => {
+        Over::Read { title, lines, top, back } => {
             let last = lines.len().saturating_sub(1);
             let top = match key.code {
-                KeyCode::Esc | KeyCode::Char('q') => return view.over = Over::Workflows { chosen: 0 },
+                KeyCode::Esc | KeyCode::Char('q') => return view.over = Over::Workflows { chosen: back },
                 KeyCode::Up | KeyCode::Char('k') => top.saturating_sub(1),
                 KeyCode::Down | KeyCode::Char('j') => (top + 1).min(last),
                 KeyCode::PageUp => top.saturating_sub(20),
@@ -83,7 +84,7 @@ pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
                 KeyCode::End => lines.len().saturating_sub(20),
                 _ => top,
             };
-            view.over = Over::Read { title, lines, top };
+            view.over = Over::Read { title, lines, top, back };
             return;
         }
         Over::Close(id) => {
@@ -157,7 +158,14 @@ fn requested(hub: &mut Hub, view: &mut View) {
 
 fn open_workflows(hub: &Hub, view: &mut View) {
     hub.load_past(hub.current_index());
-    view.over = Over::Workflows { chosen: 0 };
+    view.over = Over::Workflows { chosen: first_chosen(hub.workflows().iter().map(|w| w.status)) };
+}
+
+/// The line to begin with: the first workflow that has not ended, or else the latest one. The keys
+/// that stop one or open its result are mostly for these.
+fn first_chosen(statuses: impl ExactSizeIterator<Item = Status> + Clone) -> usize {
+    let latest = statuses.len().saturating_sub(1);
+    statuses.clone().position(|status| !status.is_over()).unwrap_or(latest)
 }
 
 /// Leave, after saying what still runs in other sessions.
@@ -340,18 +348,18 @@ fn in_workflows(hub: &mut Hub, view: &mut View, key: KeyEvent, mut chosen: usize
             };
             if let Some(folder) = folder {
                 let log = folder.join(chennai::hub::workflow::LOG);
-                view.over = read("log", &[log]);
+                view.over = read("log", &[log], chosen);
                 return;
             }
         }
         KeyCode::Enter => match job {
             Some(Job::Past(past)) => {
-                view.over = read(past.kind(), &first(chennai::hub::workflow::results(&past.folder)));
+                view.over = read(past.kind(), &first(chennai::hub::workflow::results(&past.folder)), chosen);
                 return;
             }
             _ => {
                 if let Some(workflow) = now.filter(|w| w.status.is_over()) {
-                    open_result(hub, view, workflow.number);
+                    open_result(hub, view, workflow.number, chosen);
                     return;
                 }
             }
@@ -361,8 +369,8 @@ fn in_workflows(hub: &mut Hub, view: &mut View, key: KeyEvent, mut chosen: usize
     view.over = Over::Workflows { chosen };
 }
 
-fn read(title: &str, files: &[PathBuf]) -> Over {
-    Over::Read { title: title.to_string(), lines: sessions::read(files), top: 0 }
+fn read(title: &str, files: &[PathBuf], back: usize) -> Over {
+    Over::Read { title: title.to_string(), lines: sessions::read(files), top: 0, back }
 }
 
 fn first(files: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -370,7 +378,7 @@ fn first(files: Vec<PathBuf>) -> Vec<PathBuf> {
 }
 
 /// Open what an ended workflow made: findings and the SBOM in its session, and the rest as text.
-fn open_result(hub: &mut Hub, view: &mut View, number: u32) {
+fn open_result(hub: &mut Hub, view: &mut View, number: u32, back: usize) {
     let Some(workflow) = hub.workflows().iter().find(|w| w.number == number) else { return };
     let (kind, session, taken) = (workflow.kind.clone(), workflow.session, workflow.taken);
     let files = workflow.results();
@@ -393,7 +401,7 @@ fn open_result(hub: &mut Hub, view: &mut View, number: u32) {
         Kind::Patch(_) => files.into_iter().filter(|f| !f.ends_with(chennai::hub::workflow::LOG)).collect(),
         _ => first(files),
     };
-    view.over = read(kind.name(), &files);
+    view.over = read(kind.name(), &files, back);
 }
 
 fn typing_path(hub: &mut Hub, view: &mut View, key: KeyEvent, mut typed: String) {
