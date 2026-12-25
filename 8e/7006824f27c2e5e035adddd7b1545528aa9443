@@ -1,0 +1,21 @@
+gui/tests/projects.rs
+  s_a473f3fa4e8177::t_51ce90320c7bba 70-74,76-77,84
+tui/src/driver/tests.rs
+  s_a473f3fa4e8177::t_51ce90320c7bba 156-157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8e7006824f27c2e5e035adddd7b1545528aa9443",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
