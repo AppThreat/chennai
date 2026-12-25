@@ -1,0 +1,24 @@
+docs/first-finding.md
+  s_a473f3fa4e8177::t_e2c658f999c935 72
+docs/desktop.md
+  s_a473f3fa4e8177::t_e2c658f999c935 1-59
+README.md
+  s_a473f3fa4e8177::t_e2c658f999c935 87-90,894,942-943,962-963,978-979,992-994,996,1000,1002-1004,1014,1064-1068,1070,1072-1074,1083,1089-1092,1097,1099,1105,1280-1281
+  s_a473f3fa4e8177::t_aa16cc7550b039 1282
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d7acedb0cc834f4ffd5f5ec947296660a81516a8",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
