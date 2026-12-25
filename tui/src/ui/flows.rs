@@ -152,7 +152,11 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, fo
 /// The file name and line of a step. The code beside the steps has the whole path in its title.
 fn place(step: &FlowStep) -> String {
     let name = step.file.rsplit(['/', '\\']).next().unwrap_or(&step.file);
-    format!("{}:{}", shorten(name, 32), step.line)
+    // Line 0 is how an analyzer says that it knows none.
+    match step.line {
+        0 => shorten(name, 32),
+        line => format!("{}:{line}", shorten(name, 32)),
+    }
 }
 
 /// Span list for a single flow step (optionally indented under an expanded group header).
