@@ -133,6 +133,9 @@ pub struct State {
     /// Where the settings are written. Without one nothing is remembered, as in tests.
     pub settings_file: Option<PathBuf>,
     pub toasts: Vec<Toast>,
+    /// The entries of the menu bar, and which of them is open in the one of the window.
+    pub menu: Vec<rune::MenuItem<State>>,
+    pub menubar: rune_kit::MenubarState,
     next_toast: u64,
     /// The size of the window as it was last drawn.
     pub window: Cell<(f32, f32)>,
@@ -190,6 +193,22 @@ impl State {
         self.deadline = None;
     }
 
+    /// Show the recent projects in the menu bar.
+    fn list_recent(&mut self) {
+        let items = crate::menu::items(&self.settings.recent);
+        if let Some(handle) = self.jobs.handle() {
+            // A desktop without a menu bar is given the one that the window draws.
+            let _ = handle.set_menu(items.clone());
+        }
+        self.menu = items;
+    }
+
+    /// Close the project and go back to the welcome page.
+    pub fn shut(&mut self) {
+        self.close();
+        self.start.shut();
+    }
+
     /// A session was made for a project. It may still be making its analysis, and is shown when
     /// that is done.
     pub fn opened(&mut self, project: Project, tx: &mut Tx) {
@@ -220,6 +239,7 @@ impl State {
         self.start.done();
         let path = project.path.clone();
         self.settings.opened(&path);
+        self.list_recent();
         self.each_section(|section, project, jobs| section.opened(project, jobs));
         let wanted = Section::ALL.into_iter().find(|s| s.title() == self.settings.section);
         self.section = wanted.unwrap_or_default();

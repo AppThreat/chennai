@@ -36,7 +36,18 @@ pub fn line_key(line: u32) -> String {
     format!("L{line}")
 }
 
-fn one(k: &Kit, theme: &SyntaxTheme, doc: &Doc, marks: &[Mark], at: usize, digits: usize, width: f32, shift: usize) -> El {
+/// What all lines of a view share.
+#[derive(Clone, Copy)]
+struct Layout {
+    /// Of the largest line number.
+    digits: usize,
+    width: f32,
+    /// The most white space that is left out at the start of a line, in bytes.
+    shift: usize,
+}
+
+fn one(k: &Kit, theme: &SyntaxTheme, doc: &Doc, marks: &[Mark], at: usize, layout: Layout) -> El {
+    let Layout { digits, width, shift } = layout;
     let number = at as u32 + 1;
     let mark = marks
         .iter()
@@ -96,7 +107,7 @@ pub fn view_shifted(k: &Kit, key: &'static str, doc: Arc<Doc>, marks: Vec<Mark>,
         count,
         LINE,
         |_: &State, i| Cow::Owned(line_key(i as u32 + 1)),
-        move |_: &State, i| one(&kit, &theme, &doc, &marks, i, digits, width, shift),
+        move |_: &State, i| one(&kit, &theme, &doc, &marks, i, Layout { digits, width, shift }),
     );
     // One element cannot scroll both ways, so the lines scroll up and down inside a box that
     // scrolls sideways.

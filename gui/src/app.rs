@@ -3,7 +3,7 @@
 use crate::args::Args;
 use crate::state::settings::{Settings, Theme};
 use crate::state::{Section, State};
-use crate::{bridge, views};
+use crate::{bridge, menu, views};
 use rune::{App, AppSpec, Chrome, Key, KeyEvent, Tx};
 use rune_kit::PaneState;
 
@@ -111,12 +111,15 @@ pub fn app_sized(mut state: State, size: (f32, f32)) -> App<State> {
     let jobs = state.jobs.clone();
     state.waker = bridge::waker(jobs.clone());
     let spec = AppSpec { size, ..spec() };
+    state.menu = menu::items(&state.settings.recent);
+    let entries = state.menu.clone();
     let app = App::new(spec)
         .with_state(state)
         // The command line is chennai's own and was read already.
         .args(Vec::<String>::new())
         .chrome(Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true })
         .on_key_capture(keys);
+    let app = entries.into_iter().fold(app, App::menu_item);
     jobs.connect(app.handle());
     app
 }

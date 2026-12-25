@@ -2,7 +2,8 @@
 //! itself.
 
 use super::{Section, State};
-use chennai::palette::Palette;
+use chennai::keys::Action;
+use chennai::palette::{Entry, Palette};
 use rune::TextEdit;
 use std::sync::Arc;
 
@@ -64,9 +65,23 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
     items
 }
 
-/// The entries of the core that only mean something in a terminal.
-fn terminal_only(name: &str) -> bool {
-    ["Next view", "Previous view", "Keys (", "Quit"].iter().any(|start| name.starts_with(start))
+/// The name of an entry of the core as the window lists it, or nothing for one that the window
+/// does not have. A key that is shown is one of the window.
+fn name_in_window(entry: &Entry) -> Option<String> {
+    let key = match entry.action() {
+        // The window has its own keys, menu and way to leave.
+        Some(Action::Help | Action::Quit | Action::NextView | Action::PreviousView) => return None,
+        Some(Action::Accept) => "a",
+        Some(Action::Dismiss) => "x",
+        Some(Action::Postpone) => "z",
+        Some(Action::Undo) => "u",
+        Some(Action::Editor) => "e",
+        Some(Action::Group) => "g",
+        Some(Action::Filter) => "/",
+        Some(_) => return Some(entry.title().to_string()),
+        None => return Some(entry.name.clone()),
+    };
+    Some(format!("{} ({key})", entry.title()))
 }
 
 impl Open {
@@ -93,10 +108,8 @@ impl Open {
         if let Some(core) = &mut self.core {
             core.set_search(&query);
             let entries = core.shown();
-            items.extend(entries.iter().enumerate().filter(|(_, e)| !terminal_only(&e.name)).map(|(i, e)| Item {
-                name: e.name.clone(),
-                what: e.what.clone(),
-                does: Does::Core(i),
+            items.extend(entries.iter().enumerate().filter_map(|(i, e)| {
+                Some(Item { name: name_in_window(e)?, what: e.what.clone(), does: Does::Core(i) })
             }));
         }
         if words.is_empty() {
@@ -113,7 +126,7 @@ impl Open {
     }
 
     /// The core's entry at `index` of its shown entries.
-    pub fn entry(self, index: usize) -> Option<chennai::palette::Entry> {
+    pub fn entry(self, index: usize) -> Option<Entry> {
         let mut core = self.core?;
         core.choose(index);
         core.chosen()

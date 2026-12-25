@@ -156,3 +156,12 @@ fn the_menu_of_further_actions_has_the_copies() {
     let tree = tree(&rt);
     assert!(tree.contains("Copy path") && tree.contains("Copy as Markdown"), "{tree}");
 }
+
+#[test]
+fn the_palette_names_the_keys_of_the_window_and_leaves_out_what_it_does_not_have() {
+    let (_dir, mut rt) = opened();
+    command(&mut rt, 'k');
+    let names: Vec<String> = rt.state.palette.open.as_ref().unwrap().items.iter().map(|i| i.name.clone()).collect();
+    assert!(names.iter().all(|n| !n.contains("Ctrl+") && !n.starts_with("Quit") && !n.starts_with("Next view")), "{names:?}");
+    assert!(names.iter().any(|n| n == "Save a report"), "{names:?}");
+}

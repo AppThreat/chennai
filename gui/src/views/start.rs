@@ -137,8 +137,7 @@ fn steps(s: &State, k: &Kit) -> Vec<El> {
             Button::new("Back")
                 .variant(ButtonVariant::Ghost)
                 .on_press(|s: &mut State, _: &mut Tx| {
-                    s.close();
-                    s.start.phase = Phase::Welcome;
+                    s.shut();
                 })
                 .build(k)
                 .key("back"),
