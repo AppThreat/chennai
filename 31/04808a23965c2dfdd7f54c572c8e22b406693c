@@ -1,0 +1,23 @@
+tui/src/hub/jobs.rs
+  s_a473f3fa4e8177::t_72fb88ccb06d4d 19-20,145,163-169,441-442,446-466
+tui/src/hub/mod.rs
+  s_a473f3fa4e8177::t_39cae2f1484075 21,290-295,368-383,395-396,403-429,491-492,494,503,516
+tui/src/hub/tests.rs
+  s_a473f3fa4e8177::t_27e2d61dda8096 132-156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3104808a23965c2dfdd7f54c572c8e22b406693c",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
