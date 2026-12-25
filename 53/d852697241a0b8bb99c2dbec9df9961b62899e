@@ -1,0 +1,23 @@
+tui/src/cli/gui.rs
+  s_a473f3fa4e8177::t_3c3bdd0d5bf2e7 55-64,72,89-108
+tui/src/engine.rs
+  s_a473f3fa4e8177::t_942d3fb0659706 48-49,51-52
+tui/src/shared/programs.rs
+  s_a473f3fa4e8177::t_f475c4f5bbda9e 36-47,157-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "53d852697241a0b8bb99c2dbec9df9961b62899e",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
