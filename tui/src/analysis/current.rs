@@ -363,7 +363,7 @@ pub fn bring_up_to_date(spec: &Spec) -> Option<String> {
     if !exists && (subject.analyzer.is_none() || subject.barrier().is_some()) {
         return None;
     }
-    let _one = seal::lock_analysis(subject.reports_dir());
+    let _one = seal::lock_analysis(subject.reports_dir()).ok()?;
     let state = if exists { subject.state() } else { State::Older("there is none yet") };
     if state == State::Current {
         return None;
@@ -379,11 +379,11 @@ pub fn bring_up_to_date(spec: &Spec) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A Go project with a report of golem that this chennai made for it.
-    fn analyzed(root: &Path) -> Spec {
+    pub(crate) fn analyzed(root: &Path) -> Spec {
         std::fs::write(root.join("go.mod"), "module m\n").unwrap();
         std::fs::write(root.join("main.go"), "package main\n").unwrap();
         let spec = Spec::of(root, None, None, Some("go"), None, None);

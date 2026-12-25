@@ -554,7 +554,7 @@ fn open_part(
         }
     };
     // An interface that analyzes the project just now is waited for, and its analysis is used.
-    let _one = crate::agent::seal::lock_analysis(reports_dir);
+    let _one = crate::agent::seal::lock_analysis(reports_dir)?;
     // The interface that holds the atom has compared it with the code, and made it again where it
     // could. It is not removed from under it.
     let current = made.as_ref().is_some_and(|made| files::compare(made, reports_dir, &results()) == files::Verdict::Current);

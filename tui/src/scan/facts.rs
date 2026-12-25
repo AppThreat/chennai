@@ -317,6 +317,7 @@ impl<'a> Collector<'a> {
             proof,
             sanitizers_checked: Vec::new(),
             grounded_by: Some(format!("the rule {} of {}", fact.rule, analyzer.name)),
+            origin: None,
             remediation: fact.advice.map(|a| clip(&visible(&a), 400)),
             review: None,
             reproduction: None,

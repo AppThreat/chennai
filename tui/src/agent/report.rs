@@ -772,6 +772,7 @@ pub mod tests {
                 proof,
                 sanitizers_checked: vec![],
                 grounded_by: None,
+                origin: None,
                 remediation: None,
                 review: None,
                 reproduction: None,

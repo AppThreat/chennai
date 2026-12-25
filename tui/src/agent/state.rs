@@ -140,7 +140,7 @@ impl AgentCtx {
     }
 
     pub(crate) fn keep_findings(&self, findings: &FindingSet) {
-        let _ = super::process_note::ProcessNote::save_findings(self.source_root.as_deref(), findings);
+        let _ = super::process_note::ProcessNote::save_findings(self.source_root.as_deref(), self.reports_dir.as_deref(), findings);
         self.keep("findings.json", serde_json::to_string_pretty(&findings.findings));
     }
 

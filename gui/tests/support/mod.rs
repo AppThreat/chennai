@@ -125,6 +125,7 @@ pub fn finding(title: &str, severity: Severity, sink: u32, steps: &[(u32, &str)]
         proof,
         sanitizers_checked: Vec::new(),
         grounded_by: None,
+        origin: None,
         remediation: Some("Pass the value as an argument, not as part of a command line.".into()),
         review: None,
         reproduction: None,

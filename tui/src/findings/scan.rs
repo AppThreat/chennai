@@ -1,7 +1,7 @@
 //! The scan of the rules in the background, and what its result does to the screen.
 
-use super::{Outcome, Progress};
-use crate::agent::finding::{Finding, FindingSet};
+use super::{Looked, Outcome, Progress};
+use crate::agent::finding::{Finding, FindingSet, Origin};
 use crate::agent::fingerprint::relative_file;
 use crate::agent::record::RunRecord;
 use crate::agent::threat_model::ThreatModel;
@@ -11,14 +11,18 @@ use crate::app::{App, BgStatus, Panel};
 use crate::evidence::Evidence;
 use crate::scan::{self, run};
 use crate::views::{View, one_line};
-use crate::scan::source::Sources;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
+
+/// What [`Findings::looking`] says from when the scan of the whole project is due.
+const REST: &str = "the rest of the project";
 
 /// The scan of the whole project that follows the one of the analysis that is open.
 #[derive(Default)]
 pub struct Whole {
     due: bool,
+    /// Whether what is shown was complete by itself, which it is not said to be while this is due.
+    was_complete: bool,
     job: Option<mpsc::Receiver<Step>>,
     /// The thread asks the engine of the session.
     holds_engine: bool,
@@ -42,14 +46,19 @@ enum Step {
 }
 
 /// The findings of a scan as they are shown: without those that are out of scope.
-fn shown(findings: FindingSet, mut left_out: Vec<String>, root: Option<&str>) -> (Vec<Finding>, Vec<String>) {
+fn shown(
+    findings: FindingSet,
+    mut left_out: Vec<String>,
+    root: Option<&str>,
+    reports: Option<&Path>,
+) -> (Vec<Finding>, Vec<String>) {
     let (refuted, shown): (Vec<_>, Vec<_>) = findings.findings.into_iter().partition(Finding::refuted);
     if !refuted.is_empty() {
         left_out.push(format!("{} finding(s) are out of scope by the project's threat model.", refuted.len()));
     }
     let mut shown = shown;
     if let Some(root) = root {
-        crate::findings::kept::add_of_runs(Path::new(root), &mut shown, &refuted, &mut left_out);
+        crate::findings::kept::add_of_runs(Path::new(root), reports, &mut shown, &refuted, &mut left_out);
     }
     (shown.into_iter().map(|finding| relative_steps(finding, root)).collect(), left_out)
 }
@@ -67,7 +76,7 @@ fn run(ctx: &AgentCtx) -> Result<Outcome, String> {
     let mut findings = std::mem::take(&mut *ctx.findings.lock().unwrap());
     rate::rate(&mut findings, threat_model.as_ref());
     let left_out = std::mem::take(&mut ctx.run.lock().unwrap().scan_notes);
-    let (findings, left_out) = shown(findings, left_out, root.as_deref());
+    let (findings, left_out) = shown(findings, left_out, root.as_deref(), ctx.reports_dir.as_deref());
     Ok(Outcome { findings, left_out, complete })
 }
 
@@ -109,6 +118,9 @@ impl App {
     fn findings_status(&self) -> String {
         match (&self.findings.progress, self.findings.open_count()) {
             (Progress::Done, 0) if !self.findings.all.is_empty() => "all findings are set aside".into(),
+            (Progress::Done, 0) if self.findings.looking.is_some() => {
+                "no findings yet, the rest of the project is still to be looked at".into()
+            }
             (Progress::Done, 0) if !self.findings.complete => "no findings, but the scan is not complete".into(),
             (Progress::Done, 0) => "no findings".into(),
             (Progress::Done, n) => format!("{n} finding(s), not reviewed"),
@@ -181,10 +193,14 @@ impl App {
             && !self.bg_progress.lock().is_ok_and(|tasks| tasks.iter().any(|t| t.status == BgStatus::Running));
         if self.whole.due && self.whole.job.is_none() && settled {
             self.whole.due = false;
-            if let Some(options) = self.whole_scan() {
-                self.start_whole(options);
-                changed = true;
+            match self.whole_scan() {
+                Some(options) => self.start_whole(options),
+                None => {
+                    self.findings.looking = None;
+                    self.findings.complete = self.whole.was_complete;
+                }
             }
+            changed = true;
         }
         while let Some(job) = &self.whole.job {
             match job.try_recv() {
@@ -202,7 +218,11 @@ impl App {
     fn start_whole(&mut self, options: run::Options) {
         let held = self.engine.clone().map(|engine| run::Held { atom: PathBuf::from(&self.atom_path), engine });
         self.whole.holds_engine = held.is_some();
-        self.findings.looking = Some("the rest of the project".into());
+        self.findings.looking = Some(REST.into());
+        // Where the analyzers write when no folder is named.
+        let reports = options.reports_dir.clone().or_else(|| {
+            options.source.as_deref().map(|source| source.join(".chen").join("chennai-reports"))
+        });
         // What this session could not open is left as it is: another chennai may have it.
         let failed = (self.engine.is_none() && self.backend.is_none()).then(|| match &self.findings.progress {
             Progress::Failed(why) => why.clone(),
@@ -220,7 +240,7 @@ impl App {
             };
             let found = run::for_interface(&options, held, failed.as_deref(), &say).map(|looked| {
                 let root = options.source.as_deref().map(|s| s.to_string_lossy().into_owned());
-                let (findings, left_out) = shown(looked.findings, looked.left_out, root.as_deref());
+                let (findings, left_out) = shown(looked.findings, looked.left_out, root.as_deref(), reports.as_deref());
                 (Outcome { findings, left_out, complete: looked.complete }, looked.missed)
             });
             let _ = tx.send(Step::Done(found));
@@ -239,7 +259,13 @@ impl App {
                         finding.set_triage(old.triage.clone());
                     }
                 }
-                crate::findings::merge_into(&mut outcome.findings, &self.found_earlier());
+                let mut earlier = self.found_earlier();
+                // What the rules said in a workflow and do not say of the whole project now was
+                // repaired, unless this scan did not look everywhere.
+                if outcome.complete {
+                    earlier.retain(|f| f.origin() == Origin::Agent || outcome.findings.iter().any(|o| o.is_same(f)));
+                }
+                crate::findings::merge_into(&mut outcome.findings, &earlier);
                 self.findings.whole = true;
                 self.analysis.note = None;
                 if matches!(self.findings.progress, Progress::Done) {
@@ -261,6 +287,10 @@ impl App {
                 }
                 self.status = note;
             }
+        }
+        // Another analysis came while the scan ran, so it is not over.
+        if self.whole.due {
+            self.still_to_be_looked_at();
         }
     }
 
@@ -286,7 +316,7 @@ impl App {
         // What is shown is of the whole project, so the new analysis is looked at as part of it.
         if self.findings.refreshing && self.findings.whole && self.whole_scan().is_some() {
             self.findings.refreshing = false;
-            self.whole.due = true;
+            self.still_to_be_looked_at();
             return;
         }
         let root = source_root.map(String::from).or_else(|| self.source_root.clone());
@@ -297,6 +327,7 @@ impl App {
             _ => "atom".into(),
         };
         self.findings.root = root.as_deref().map(PathBuf::from);
+        self.findings.reports = Some(reports_dir.to_path_buf());
         // While an analysis takes the place of another, the findings of the old one stay.
         if !self.findings.refreshing {
             self.findings.progress = Progress::Running;
@@ -319,6 +350,14 @@ impl App {
         });
     }
 
+    /// The whole project is still to be looked at, so what is shown is not said to be all.
+    fn still_to_be_looked_at(&mut self) {
+        self.whole.due = true;
+        self.whole.was_complete = self.findings.complete;
+        self.findings.complete = false;
+        self.findings.looking = Some(REST.into());
+    }
+
     pub fn finish_scan(&mut self, result: Result<Outcome, String>) {
         let idle = self.output.is_none()
             && self.flows.is_none()
@@ -326,7 +365,7 @@ impl App {
             && !self.agent_active
             && self.agent_transcript.is_empty();
         // What the whole project has is found next, where there is more than this analysis.
-        self.whole.due = self.whole_scan().is_some();
+        let more = self.whole_scan().is_some();
         let from_workflows = self.found_earlier();
         let result = result.map(|mut outcome| {
             crate::findings::merge_into(&mut outcome.findings, &from_workflows);
@@ -337,11 +376,17 @@ impl App {
             self.status = match result {
                 Ok(outcome) => {
                     self.findings.renew(outcome);
+                    if more {
+                        self.still_to_be_looked_at();
+                    }
                     format!("analyzed again: {}", self.findings_status())
                 }
                 Err(why) => {
                     let note = format!("The rules could not be applied to the new analysis: {why}. These findings are from before.");
                     self.analysis.note = Some(note.clone());
+                    if more {
+                        self.still_to_be_looked_at();
+                    }
                     note
                 }
             };
@@ -350,12 +395,15 @@ impl App {
         match result {
             Ok(outcome) => {
                 self.findings.accept(outcome);
+                if more {
+                    self.still_to_be_looked_at();
+                }
                 self.status = self.findings_status();
                 if !self.showing_findings() {
                     self.status.push_str("; press f to see them");
                 }
                 // The screen of blint is more useful than one without findings.
-                if idle && self.findings.analyzer == "blint" && self.findings.all.is_empty() {
+                if idle && !more && self.findings.analyzer == "blint" && self.findings.all.is_empty() {
                     self.show_view(View::Signals);
                     self.status = "the rules have no findings, so this is what blint reports".into();
                 }
@@ -364,6 +412,9 @@ impl App {
                 self.findings.open = true;
                 self.findings.progress = Progress::Failed(why);
                 self.status = "the rules were not applied; f shows why".into();
+                if more {
+                    self.still_to_be_looked_at();
+                }
             }
         }
         // Without an agent the first key goes to the result. Whoever has pressed a key stays put.
@@ -375,13 +426,16 @@ impl App {
     /// Take the findings of a workflow into those of the session, with what was reviewed. Returns
     /// how many are new and how many replaced one. What was decided about a finding stays.
     pub fn merge_findings(&mut self, mut found: Vec<Finding>) -> (usize, usize) {
-        let mut sources = Sources::new(self.findings.root().and_then(Path::to_str));
+        let mut looked = Looked::new(self.findings.root().and_then(Path::to_str), self.findings.reports.as_deref());
+        // Kept with the digest that says later whether it still counts. In the list it has the one
+        // that decisions are recorded with.
+        let recorded: Vec<Finding> = found.iter().map(|f| crate::findings::as_recorded(f, &mut looked)).collect();
         for finding in &mut found {
             if finding.code_digest.is_none() {
-                finding.code_digest = crate::findings::digest_of(finding, &mut sources);
+                finding.code_digest = Some(triage::code_digest(finding, &mut looked.sources));
             }
         }
-        crate::findings::merge_into(&mut self.from_workflows, &found);
+        crate::findings::merge_into(&mut self.from_workflows, &recorded);
         if self.scan_is_running() {
             // They are added when the scan is there.
             return (0, 0);
@@ -399,9 +453,12 @@ impl App {
 
     /// What workflows of this session reported about code that is still as it was.
     pub(crate) fn found_earlier(&self) -> Vec<Finding> {
-        let mut sources = Sources::new(self.findings.root().and_then(Path::to_str));
+        let mut looked = Looked::new(self.findings.root().and_then(Path::to_str), self.findings.reports.as_deref());
         let mut found = self.from_workflows.clone();
-        found.retain(|f| crate::findings::still_counts(f, &mut sources));
+        found.retain(|f| crate::findings::still_counts(f, &mut looked));
+        for finding in found.iter_mut().filter(|f| f.sink.line.is_none()) {
+            finding.code_digest = Some(triage::code_digest(finding, &mut looked.sources));
+        }
         found
     }
 

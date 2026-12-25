@@ -19,7 +19,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -119,6 +119,8 @@ pub struct Evidence {
     assessed: BTreeMap<Kind, Vec<String>>,
     /// Files that could not be read.
     pub problems: Vec<String>,
+    /// The `bom-ref` of every component.
+    components: BTreeSet<String>,
 }
 
 impl Evidence {
@@ -282,6 +284,12 @@ impl Evidence {
 
     pub fn find(&self, id: &str) -> Option<&Record> {
         self.records.iter().find(|r| r.id == id)
+    }
+
+    /// Whether the package of `record` is still a component in the BOMs. A record that names none,
+    /// and BOMs without components, say nothing against it.
+    pub fn still_has_package(&self, record: &Record) -> bool {
+        !record.reference.starts_with("pkg:") || self.components.is_empty() || self.components.contains(&record.reference)
     }
 
     pub fn leads(&self, kind: Kind) -> impl Iterator<Item = &Record> {

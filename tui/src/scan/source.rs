@@ -65,6 +65,11 @@ impl<'a> Sources<'a> {
         Sources { root, files: HashMap::new(), digests: HashMap::new(), project: Default::default() }
     }
 
+    /// The folder that the files are read in.
+    pub fn root(&self) -> Option<&'a str> {
+        self.root
+    }
+
     /// The statement on one line of a file, as one text. Empty when the file cannot be read.
     pub fn statement_at(&mut self, file: &str, line: u32) -> String {
         let lines = self.lines(file);

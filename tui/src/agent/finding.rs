@@ -50,6 +50,15 @@ pub struct Location {
     pub tag: Option<String>,
 }
 
+/// Who found a finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    Rules,
+    /// An audit or another agent, and the rules do not have it.
+    Agent,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Finding {
     /// `F-` and the start of the fingerprint.
@@ -79,6 +88,10 @@ pub struct Finding {
     /// The analysis tool(s) that produced the evidence, e.g. "atom_flows, atom_callsites".
     #[serde(default)]
     pub grounded_by: Option<String>,
+    /// Who found it. Agents write it with their findings, and a finding without it is of the rules.
+    /// See [`Finding::origin`] for a record that was kept without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
     pub remediation: Option<String>,
     /// What the refuter made of it. `None` when no refuter ran.
     #[serde(default)]
@@ -133,6 +146,16 @@ fn proof_rank(state: ProofState) -> u8 {
 }
 
 impl Finding {
+    /// Who found it. A record from before findings said so shows it by the evidence of the rules.
+    pub fn origin(&self) -> Origin {
+        self.origin.unwrap_or_else(|| {
+            let by = self.grounded_by.as_deref().unwrap_or("");
+            // Lists used to put `audit, ` before what an agent's finding, or one they took for it, said.
+            let by = by.strip_prefix("audit, ").unwrap_or(by);
+            if by.starts_with("the rule ") { Origin::Rules } else { Origin::Agent }
+        })
+    }
+
     /// Whether the refuter, or a rule of the threat model, refuted the finding.
     pub fn refuted(&self) -> bool {
         self.review.as_ref().is_some_and(|r| r.verdict == Verdict::Refuted)
@@ -276,6 +299,10 @@ impl Finding {
     /// to `self`. A refutation stays with the finding however it is reported again. Only a place
     /// that the review did not see opens it again.
     fn inherit(&mut self, other: &Finding) {
+        // What the rules have too is theirs, whichever of the two records is kept.
+        if self.origin() != other.origin() {
+            self.origin = Some(Origin::Rules);
+        }
         let strength = |f: &Finding| match f.review.as_ref().map(|r| r.verdict) {
             Some(Verdict::Refuted) => 3,
             Some(Verdict::Upheld) => 2,
@@ -894,6 +921,7 @@ mod tests {
             proof: proof(state),
             sanitizers_checked: vec!["escapeHtml".into()],
             grounded_by: Some("atom_reaches".into()),
+            origin: None,
             remediation: Some("Use safe API".into()),
             review: None,
             reproduction: None,
@@ -1404,7 +1432,7 @@ mod tests {
         let mut set = FindingSet::new();
         set.add(proven("exec.rs", 42));
         set.add(finding(Severity::Medium, Confidence::Plausible, "CWE-79", "render.rs", 15, ProofState::Mismatch));
-        ProcessNote::save_findings(dir.path().to_str(), &set).unwrap();
+        ProcessNote::save_findings(dir.path().to_str(), None, &set).unwrap();
 
         let loaded = FindingSet::load(dir.path().to_str());
         assert_eq!(loaded.render_json(), set.render_json());

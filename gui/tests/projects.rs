@@ -164,7 +164,7 @@ fn the_list_says_what_it_does_not_cover_and_what_an_audit_found() {
         let app = s.app_mut().unwrap();
         app.findings.missed = vec!["go".into()];
         app.findings.looking = Some("python".into());
-        app.findings.all[0].grounded_by = Some("audit".into());
+        app.findings.all[0].origin = Some(chennai::agent::finding::Origin::Agent);
         s.refresh();
     });
     let said = tree(&rt);

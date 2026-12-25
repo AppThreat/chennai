@@ -235,6 +235,8 @@ pub(super) struct Command {
 
 enum Message {
     Said(Event),
+    /// The project was analyzed again before the run, into the folder that its session reads.
+    Analyzed,
     /// The exit status, or why there is none.
     Ended(Result<Option<i32>, String>),
 }
@@ -285,6 +287,8 @@ pub struct Workflow {
     pub record: Record,
     /// Whether what it made has been taken into its session.
     pub taken: bool,
+    /// Whether the analysis that its session reads was made again for it.
+    pub(super) analyzed: bool,
     started: Option<Instant>,
     took: Option<Duration>,
     command: Command,
@@ -311,6 +315,7 @@ impl Workflow {
             folder,
             record,
             taken: false,
+            analyzed: false,
             started: None,
             took: None,
             command,
@@ -371,6 +376,7 @@ impl Workflow {
         loop {
             match going.messages.try_recv() {
                 Ok(Message::Said(event)) => self.record.apply(event),
+                Ok(Message::Analyzed) => self.analyzed = true,
                 Ok(Message::Ended(status)) => ended = Some(status),
                 Err(mpsc::TryRecvError::Disconnected) if ended.is_none() => {
                     ended = Some(Err("it was lost".into()));
@@ -493,7 +499,7 @@ pub fn results(folder: &Path) -> Vec<PathBuf> {
 
 /// The atom to give a run: the session's when it is about the code as it is, else one that is made
 /// now, and none where neither can be had, so that the run analyzes for itself.
-fn atom_to_give(atom: Atom) -> Option<PathBuf> {
+fn atom_to_give(atom: Atom, analyzed: &dyn Fn()) -> Option<PathBuf> {
     let Some(spec) = atom.check else { return Some(atom.path) };
     if spec.named_elsewhere().is_some() {
         return Some(atom.path);
@@ -504,11 +510,12 @@ fn atom_to_give(atom: Atom) -> Option<PathBuf> {
         current::State::Unknown(_) => Some(atom.path),
         current::State::Older(_) if subject.barrier().is_some() => None,
         current::State::Older(_) => {
-            let _one = seal::lock_analysis(subject.reports_dir());
+            let _one = seal::lock_analysis(subject.reports_dir()).ok()?;
             // Another may have analyzed it while this one waited.
             if subject.state() != current::State::Current {
                 subject.analyze().ok()?;
             }
+            analyzed();
             Some(subject.reports_dir().join(crate::bom::atom_gen::ATOM_FILENAME))
         }
     }
@@ -550,7 +557,9 @@ impl Run {
         // An analysis that is made for the run is ended with it.
         let preparing = Arc::new(AtomicBool::new(true));
         end_with(self.scope.clone(), asked.clone(), preparing.clone());
-        let atom = context.run(|| self.scope.run(|| atom.and_then(atom_to_give)));
+        let atom = context.run(|| self.scope.run(|| {
+            atom.and_then(|atom| atom_to_give(atom, &|| drop(to.send(Message::Analyzed))))
+        }));
         preparing.store(false, Ordering::SeqCst);
         if asked.load(Ordering::SeqCst) > 0 {
             return Ok(Some(130));

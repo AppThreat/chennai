@@ -133,6 +133,7 @@ mod tests {
             proof: Proof::without_witness(ProofKind::Dataflow, ProofState::Proven, "", "", None),
             sanitizers_checked: Vec::new(),
             grounded_by: None,
+            origin: None,
             remediation: None,
             review: None,
             reproduction: None,

@@ -6,7 +6,7 @@ use crate::analysis::current::{self, Fresh, Spec, State, Subject};
 use crate::agent::markdown::visible;
 use crate::agent::seal;
 use crate::findings::Progress;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 #[derive(Default)]
 pub struct Checking {
@@ -16,6 +16,8 @@ pub struct Checking {
     pub note: Option<String>,
     /// The analysis was there at the start and is still to be compared with the code.
     pub due: bool,
+    /// The analysis was made again beside this session, which opens it with the check that is due.
+    pub(crate) reopen: bool,
     job: Option<mpsc::Receiver<Step>>,
     /// A new analysis that waits until nothing uses the old one.
     fresh: Option<Box<Fresh>>,
@@ -34,7 +36,7 @@ enum Step {
 }
 
 /// The work of the thread. `forced` analyzes again whatever the comparison says.
-fn check(spec: &Spec, forced: bool, say: &dyn Fn(Step)) {
+fn check(spec: &Spec, forced: bool, reopen: bool, say: &dyn Fn(Step)) {
     // A file that the user named elsewhere is not compared, which would read the folder around it.
     if let Some(note) = spec.named_elsewhere() {
         return say(Step::Note(Some(note)));
@@ -44,7 +46,14 @@ fn check(spec: &Spec, forced: bool, say: &dyn Fn(Step)) {
     if !forced {
         let state = subject.state();
         if state == State::Current {
-            return say(Step::Note(None));
+            return match reopen.then(|| subject.open()) {
+                Some(Ok(fresh)) => say(Step::Fresh(Box::new(fresh))),
+                Some(Err(why)) => say(Step::Note(Some(format!(
+                    "The new analysis could not be opened: {}. What is shown is from before.",
+                    visible(&why).trim_end_matches('.')
+                )))),
+                None => say(Step::Note(None)),
+            };
         }
         let barrier = subject.barrier();
         if barrier.is_some() || matches!(state, State::Unknown(_)) {
@@ -66,7 +75,7 @@ fn check(spec: &Spec, forced: bool, say: &dyn Fn(Step)) {
 }
 
 fn renew(subject: &Subject, forced: bool) -> Result<Fresh, String> {
-    let _one = seal::lock_analysis(subject.reports_dir());
+    let _one = seal::lock_analysis(subject.reports_dir())?;
     // Another chennai may have analyzed it while this one waited.
     if forced || subject.state() != State::Current {
         subject.analyze()?;
@@ -79,11 +88,12 @@ impl App {
     fn check_analysis(&mut self, spec: Spec, forced: bool) {
         let (tx, rx) = mpsc::channel();
         self.analysis.job = Some(rx);
+        let reopen = std::mem::take(&mut self.analysis.reopen);
         let waker = self.waker.clone();
         self.context.spawn(move || {
             let _wake = waker.on_drop();
             let tx = tx;
-            check(&spec, forced, &|step| {
+            check(&spec, forced, reopen, &|step| {
                 let _ = tx.send(step);
                 waker.wake();
             });
@@ -108,12 +118,6 @@ impl App {
     /// Start the check of the start, and take what the thread has found. Returns whether something
     /// changed on the screen.
     pub(crate) fn poll_analysis(&mut self, source_root: Option<&str>, reports_dir: &std::path::Path) -> bool {
-        if self.analysis.due {
-            self.analysis.due = false;
-            if let Some(spec) = self.analysis.spec.clone() {
-                self.check_analysis(spec, false);
-            }
-        }
         let mut changed = false;
         while let Some(job) = &self.analysis.job {
             match job.try_recv() {
@@ -130,6 +134,19 @@ impl App {
             }
         }
         let in_use = self.agent_active || self.scan_is_running() || self.whole.is_busy() || self.result_rx.is_some() || self.pending.is_some();
+        // A check that runs may have looked before the new analysis was there.
+        if self.analysis.due && self.analysis.job.is_none() {
+            self.analysis.due = false;
+            if let Some(spec) = self.analysis.spec.clone() {
+                self.check_analysis(spec, false);
+            }
+        }
+        // The same engine as before means that the atom is the file that is open.
+        if let Some(Fresh::Atom(engine, ..)) = self.analysis.fresh.as_deref()
+            && self.engine.as_ref().is_some_and(|open| Arc::ptr_eq(open, engine))
+        {
+            self.analysis.fresh = None;
+        }
         if !in_use && let Some(fresh) = self.analysis.fresh.take() {
             match *fresh {
                 Fresh::Report(report) => self.backend = Some(report),
@@ -155,5 +172,24 @@ impl App {
             changed = true;
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_current_analysis_made_beside_the_session_is_opened_when_it_is_due() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = crate::analysis::current::tests::analyzed(dir.path());
+
+        let opened = |reopen| {
+            let fresh = std::cell::Cell::new(false);
+            check(&spec, false, reopen, &|step| fresh.set(fresh.get() || matches!(step, Step::Fresh(_))));
+            fresh.get()
+        };
+        assert!(!opened(false));
+        assert!(opened(true));
     }
 }

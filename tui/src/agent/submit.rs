@@ -74,6 +74,7 @@ pub fn report_finding(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
         proof,
         sanitizers_checked,
         grounded_by: given("grounded_by").map(String::from),
+        origin: Some(finding::Origin::Agent),
         remediation: given("remediation").map(String::from),
         review: None,
         reproduction: None,
