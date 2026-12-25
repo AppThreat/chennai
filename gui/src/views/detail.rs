@@ -53,7 +53,8 @@ pub fn more_menu(s: &State) -> Menu {
     };
     let mut menu = Menu::new("more")
         .open(s.findings.more)
-        .on_toggle(|s: &mut State| s.findings.more = !s.findings.more);
+        .on_toggle(|s: &mut State| s.findings.more = !s.findings.more)
+        .on_close(|s: &mut State| s.findings.more = false);
     if s.app().is_some_and(|a| a.findings.undo_steps() > 0) {
         menu = menu.item(item("Undo the decision", "u", State::undo)).separator();
     }

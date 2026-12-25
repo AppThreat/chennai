@@ -236,7 +236,11 @@ fn list(s: &State, k: &Kit, width: f32) -> El {
         .gap(8.0)
         .child(filter)
         .child(row().w_full().gap(6.0).flex_wrap().children(chips))
-        .child(row().w_full().gap(8.0).items_center().child(text("Group").font(k.ty.small).color(k.c.text_muted)).child(grouping))
+        .child({
+            // The smallest list has room for the four groupings only.
+            let word = (width > 248.0).then(|| text("Group").font(k.ty.small).color(k.c.text_muted));
+            row().w_full().gap(8.0).items_center().children(word).child(grouping)
+        })
         .child(
             col()
                 .key("findings")

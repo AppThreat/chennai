@@ -24,6 +24,8 @@ fn write_the_screenshots() {
     let project = PathBuf::from(std::env::var_os("CHENNAI_GUI_PROJECT").expect("CHENNAI_GUI_PROJECT"));
     let shots = PathBuf::from(std::env::var_os("CHENNAI_GUI_SHOTS").expect("CHENNAI_GUI_SHOTS"));
     let engine = std::env::var("CHENNAI_GUI_ENGINE").ok();
+    // Added to the names, so that the pictures of an earlier run stay.
+    let suffix = std::env::var("CHENNAI_GUI_SUFFIX").unwrap_or_default();
     std::fs::create_dir_all(&shots).unwrap();
     let name = project.file_name().unwrap().to_string_lossy().into_owned();
     let _process = chennai::startup::prepare_process(None, || {}).unwrap();
@@ -60,7 +62,7 @@ fn write_the_screenshots() {
                 }
                 let picture = stepper.read_rgba_buffer().unwrap();
                 let png = rune::encode_png_rgba8(picture.width, picture.height, &picture.bytes).unwrap();
-                std::fs::write(shots.join(format!("{name}-{}-{tag}.png", $what)), png).unwrap();
+                std::fs::write(shots.join(format!("{name}-{}-{tag}{suffix}.png", $what)), png).unwrap();
             }};
         }
         macro_rules! act {
@@ -103,6 +105,14 @@ fn write_the_screenshots() {
         act!(|s, _| s.toasts.clear());
         act!(|s, tx| s.select_step(usize::MAX, tx));
         shot!("findings");
+        if let Some([x, y, w, h]) = stepper.runtime_mut().elements().iter().find(|e| e.key.as_deref() == Some("more-button")).map(|e| e.rect) {
+            let rt = stepper.runtime_mut();
+            rt.pointer_move(x + w / 2.0, y + h / 2.0);
+            rt.pointer_down(x + w / 2.0, y + h / 2.0);
+            rt.pointer_up(x + w / 2.0, y + h / 2.0);
+            shot!("more");
+            stepper.runtime_mut().key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        }
         use chennai_gui::state::findings::Tab;
         act!(|s, tx| s.show_tab(Tab::Explanation, tx));
         until!(|rt: &mut Runtime<State>| rt.state.findings.explanation.is_some() || rt.state.app().is_none_or(|a| a.findings.all.is_empty()));

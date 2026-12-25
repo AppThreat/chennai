@@ -165,3 +165,15 @@ fn the_palette_names_the_keys_of_the_window_and_leaves_out_what_it_does_not_have
     assert!(names.iter().all(|n| !n.contains("Ctrl+") && !n.starts_with("Quit") && !n.starts_with("Next view")), "{names:?}");
     assert!(names.iter().any(|n| n == "Save a report"), "{names:?}");
 }
+
+#[test]
+fn escape_and_a_click_elsewhere_close_the_menu_of_further_actions() {
+    let (_dir, mut rt) = opened();
+    click(&mut rt, "more-button");
+    assert!(rt.state.findings.more);
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.findings.more, "Escape");
+    click(&mut rt, "more-button");
+    click(&mut rt, "count");
+    assert!(!rt.state.findings.more, "a click elsewhere");
+}
