@@ -1,4 +1,4 @@
-//! The project that work is done for: its folder, the sandbox mode that it asks for, the safer-exec
+//! The project that work is done for: its folder, the sandbox mode that it asks for, the sandbox engine
 //! found for it, what the sandbox refused and how its reports are written.
 //!
 //! A command of the command line makes one at its start and enters it. A session of an interface
@@ -84,7 +84,7 @@ impl ProjectContext {
         sandbox::with_project(sandbox::mode_of_user(), self.asked.as_deref())
     }
 
-    /// safer-exec and what it can do, asked once. The error says why it cannot be used.
+    /// The sandbox engine and what it can do, asked once. The error says why it cannot be used.
     pub(crate) fn safer_exec(self: &Arc<Self>) -> Arc<Result<SaferExec, String>> {
         self.safer.get_or_init(|| self.run(|| Arc::new(sandbox::find_safer(self.root())))).clone()
     }

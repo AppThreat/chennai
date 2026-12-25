@@ -1,6 +1,6 @@
 //! The test command of a patch, run as `chennai patch` runs it, with and without the sandbox.
 //!
-//! These tests need safer-exec, named by `SAFER_EXEC_CMD`, and the toolchains of the projects:
+//! These tests need safer-exec-rt, named by `SAFER_EXEC_RT_CMD`, and the toolchains of the projects:
 //! `cargo test toolchains -- --ignored --nocapture`.
 
 use super::{Mode, configure};
@@ -104,10 +104,10 @@ fn one_test_command_is_run_for_the_toolchain_test() {
 }
 
 #[test]
-#[ignore = "needs safer-exec and the toolchains"]
+#[ignore = "needs safer-exec-rt and the toolchains"]
 fn the_tests_of_a_project_give_the_same_result_in_the_sandbox() {
-    if std::env::var_os(super::safer::VARIABLE).is_none() {
-        eprintln!("skipped: {} is not set", super::safer::VARIABLE);
+    if std::env::var_os(super::rt::VARIABLE).is_none() {
+        eprintln!("skipped: {} is not set", super::rt::VARIABLE);
         return;
     }
     let mut wrong = Vec::new();

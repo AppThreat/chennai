@@ -154,7 +154,7 @@ fn session(options: &Options, open: Option<&Project>, input: &Value) -> Result<S
         (None, None) => return Err("give a path, or call open_project first".into()),
     };
     let project = project::allowed(options, &plan::project_of(&path)?)?;
-    // git and safer-exec are taken from neither project, and the open one stays as it is.
+    // git and safer-exec-rt are taken from neither project, and the open one stays as it is.
     ProjectContext::open(&project).run(|| listing(input, &project))
 }
 

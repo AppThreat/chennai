@@ -462,8 +462,8 @@ pub struct Launch {
     itself: bool,
 }
 
-/// Where the errors of a program go. chennai has to know, because it takes the messages of the
-/// sandbox out of them.
+/// Where the errors of a program go. chennai has to know, because it looks at those of a program in a
+/// sandbox.
 pub enum Errors {
     Null,
     Piped,
@@ -705,7 +705,7 @@ impl Launch {
             Errors::Inherit if quiet => Errors::Null,
             errors => errors,
         };
-        // In a sandbox the errors come through chennai, which takes the sandbox's messages out.
+        // In a sandbox the errors come through chennai, which looks in them for refusals.
         let (errors, forward) = match after {
             Some(_) => (Stdio::piped(), (!matches!(errors, Errors::Piped)).then_some(errors)),
             None => (errors.into(), None),
@@ -744,12 +744,12 @@ impl Launch {
         drop(children);
         let note = note(command, child.id(), &self.unfinished);
         let mut errors: Option<Box<dyn Read + Send>> = match (child.stderr.take(), &after) {
-            (Some(pipe), Some(after)) => Some(until_ended(after.filter(pipe), child.id())),
+            (Some(pipe), Some(after)) => Some(until_ended(after.observe(pipe), child.id())),
             (Some(pipe), None) => Some(Box::new(pipe)),
             (None, _) => None,
         };
         let forwarding = forward.and_then(|to| errors.take().map(|from| forward_errors(from, to)));
-        Ok(Running { child, ended: false, note, errors, forwarding, after: after.map(Box::new) })
+        Ok(Running { child, ended: false, note, errors, forwarding, after: after.map(Box::new), failed: None })
     }
 }
 
@@ -885,6 +885,8 @@ pub struct Running {
     forwarding: Option<std::thread::JoinHandle<()>>,
     /// What to look at when a program in a sandbox has ended.
     after: Option<Box<sandbox::After>>,
+    /// Why the run of a program in a sandbox has no result, which every wait says again.
+    failed: Option<String>,
 }
 
 impl Running {
@@ -918,7 +920,7 @@ impl Running {
             hold_if_stopping();
         }
         if let Ok(Some(status)) = &status {
-            self.done(status.success());
+            self.done(*status)?;
         }
         status
     }
@@ -927,26 +929,32 @@ impl Running {
         let status = self.child.wait();
         hold_if_stopping();
         if let Ok(status) = &status {
-            self.done(status.success());
+            self.done(*status)?;
         }
         status
     }
 
     /// The program has ended by itself, and what it wrote is for the caller to judge.
-    fn done(&mut self, success: bool) {
+    fn done(&mut self, status: ExitStatus) -> io::Result<()> {
         self.ended = true;
         // What it left behind goes at once, while the number of the group cannot belong to another.
         #[cfg(unix)]
         sys::kill_group(self.child.id());
-        if let Some(child) = held(&CHILDREN).iter_mut().find(|c| c.id == self.child.id()) {
-            child.unfinished.clear();
-        }
+        let unfinished = held(&CHILDREN)
+            .iter_mut()
+            .find(|c| c.id == self.child.id())
+            .map_or_else(Vec::new, |child| std::mem::take(&mut child.unfinished));
         if let Some(forwarding) = self.forwarding.take() {
             let _ = forwarding.join();
         }
-        if let Some(after) = self.after.take() {
-            after.finish(success);
+        if let Some(after) = self.after.take()
+            && let Err(why) = after.finish(status)
+        {
+            // What the program wrote can be cut short, and a later run must not read it.
+            unfinished.iter().for_each(|file| remove_part(file));
+            self.failed = Some(why.to_string());
         }
+        self.failed.as_ref().map_or(Ok(()), |why| Err(io::Error::other(why.clone())))
     }
 
     pub fn wait_with_output(mut self) -> io::Result<Output> {
@@ -971,7 +979,7 @@ impl Running {
 
     /// End the program now, with all that it has started.
     pub fn kill(&mut self) {
-        // safer-exec is asked first, so that it ends what runs in its sandbox, which is a group of
+        // The engine is asked first, so that it ends what runs in its sandbox, which can be a group of
         // its own.
         #[cfg(unix)]
         if self.after.is_some() {

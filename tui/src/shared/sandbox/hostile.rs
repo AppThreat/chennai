@@ -2,7 +2,7 @@
 //!
 //! `hostile_windows.rs` does the same on Windows.
 //!
-//! These tests need safer-exec, named by `SAFER_EXEC_CMD`, and `rustc`:
+//! These tests need safer-exec-rt, named by `SAFER_EXEC_RT_CMD`, and `rustc`:
 //! `cargo test hostile -- --ignored --nocapture`.
 //!
 //! Each tool is run in a process of its own, with a home folder that holds planted secrets, so that
@@ -322,7 +322,7 @@ fn try_tool(probe: &Path, name: &str, variable: Option<&str>, mode: Mode) -> See
     seen
 }
 
-/// What is not held, inside the sandbox or outside of it: safer-exec does not end what a program left
+/// What is not held, inside the sandbox or outside of it: the engine does not end what a program left
 /// running when it ended by itself, and a program that makes a session of its own leaves the group by
 /// which chennai ends it. Both stay in the sandbox for as long as they run.
 #[cfg(target_os = "macos")]
@@ -346,10 +346,10 @@ fn meant(tool: Tool, what: &str) -> bool {
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "needs safer-exec"]
+#[ignore = "needs safer-exec-rt"]
 fn every_profile_refuses_what_a_hostile_program_tries() {
-    if std::env::var_os(super::safer::VARIABLE).is_none() {
-        eprintln!("skipped: {} is not set", super::safer::VARIABLE);
+    if std::env::var_os(super::rt::VARIABLE).is_none() {
+        eprintln!("skipped: {} is not set", super::rt::VARIABLE);
         return;
     }
     let build = tempfile::tempdir().unwrap();

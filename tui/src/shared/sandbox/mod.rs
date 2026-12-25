@@ -1,4 +1,5 @@
-//! The optional sandbox around the programs that chennai starts, made with safer-exec.
+//! The optional sandbox around the programs that chennai starts, made with safer-exec-rt, the engine of
+//! safer-exec.
 //!
 //! It is off unless the person who runs chennai asks for it. With `auto` a program runs without it
 //! when it cannot be had, which is said once. With `require` the program does not run then.
@@ -7,7 +8,7 @@ mod grants;
 #[cfg(all(test, any(target_os = "macos", windows)))]
 mod hostile;
 mod profiles;
-mod safer;
+mod rt;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -15,7 +16,7 @@ mod toolchains;
 mod wrap;
 
 pub use profiles::profile;
-pub use safer::{Level, SaferExec};
+pub use rt::{Level, SaferExec, make_startable, package_to_install};
 pub use wrap::{After, Plain, wrap};
 
 use crate::shared::context::{self, ProjectContext};
@@ -151,7 +152,7 @@ pub(crate) fn asked_by(root: &Path) -> Option<String> {
 }
 
 /// Name the project that this thread works on from here on. It may ask for a stricter mode, and no
-/// program that lies in it is taken for safer-exec.
+/// program that lies in it is taken for safer-exec-rt.
 pub fn about(project: &Path) {
     ProjectContext::open(project).enter();
 }
@@ -165,7 +166,7 @@ pub(super) fn project() -> Option<PathBuf> {
     context::current().and_then(|c| c.root().map(Path::to_path_buf))
 }
 
-/// safer-exec for the project of this thread and what it can do. The error says why it cannot be used.
+/// The engine for the project of this thread and what it can do. The error says why it cannot be used.
 pub fn safer_exec() -> Arc<Result<SaferExec, String>> {
     match context::current() {
         Some(context) => context.safer_exec(),
@@ -174,7 +175,7 @@ pub fn safer_exec() -> Arc<Result<SaferExec, String>> {
 }
 
 pub(crate) fn find_safer(project: Option<&Path>) -> Result<SaferExec, String> {
-    safer::find(project)
+    rt::find(project)
 }
 
 /// Whether the program of `tool` is started in a sandbox here.
@@ -193,10 +194,9 @@ pub fn ready() -> Result<(), String> {
     let found = safer_exec();
     let why = match found.as_ref() {
         Err(why) => why.clone(),
-        Ok(safer) => match (&safer.level, safer.missing_for_all()) {
-            (Level::Full, None) => return Ok(()),
-            (Level::Full, Some(missing)) => missing,
-            (Level::Reduced(why) | Level::None(why), _) => why.clone(),
+        Ok(safer) => match &safer.level {
+            Level::Full => return Ok(()),
+            Level::Reduced(why) | Level::None(why) => why.clone(),
         },
     };
     Err(format!("--sandbox require: nothing was run, because {why}"))
@@ -296,9 +296,12 @@ pub fn sentences(refusals: &[Refusal]) -> Vec<String> {
 pub struct Summary {
     pub mode: Mode,
     pub version: Option<String>,
+    pub engine: Option<PathBuf>,
+    /// The contract that the engine is spoken to with.
+    pub contract: Option<u64>,
     /// `full`, `reduced` or `none`.
     pub level: &'static str,
-    /// Why the level is not full, or what safer-exec cannot do.
+    /// Why the level is not full, or what the sandbox cannot do here.
     pub notes: Vec<String>,
     /// The tools that run without a sandbox under `auto`, and do not run under `require`.
     pub without: Vec<(&'static str, String)>,
@@ -307,14 +310,14 @@ pub struct Summary {
 pub fn summary() -> Summary {
     let found = safer_exec();
     let mut notes = Vec::new();
-    let (version, level) = match found.as_ref() {
+    let level = match found.as_ref() {
         Err(why) => {
             notes.push(why.clone());
-            (None, "none")
+            "none"
         }
         Ok(safer) => {
             notes.extend(safer.notes());
-            (Some(safer.version.clone()), safer.level.name())
+            safer.level.name()
         }
     };
     let without = profiles::ALL
@@ -322,11 +325,20 @@ pub fn summary() -> Summary {
         .filter_map(|p| {
             let why = match found.as_ref() {
                 _ if p.never.is_some() => p.never.map(str::to_string),
-                Err(_) => Some("safer-exec is not usable".to_string()),
+                Err(_) => Some(format!("{} is not usable", rt::NAME)),
                 Ok(safer) => safer.cannot_hold(p),
             };
             why.map(|why| (p.name, why))
         })
         .collect();
-    Summary { mode: mode(), version, level, notes, without }
+    let found = found.as_ref().as_ref().ok();
+    Summary {
+        mode: mode(),
+        version: found.map(|s| s.version.clone()),
+        engine: found.map(|s| s.program.clone()),
+        contract: found.map(|_| rt::CONTRACT),
+        level,
+        notes,
+        without,
+    }
 }

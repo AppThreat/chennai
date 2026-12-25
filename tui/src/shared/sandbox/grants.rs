@@ -417,7 +417,7 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
     }
     grants.writes.insert(resolved(request.work));
     match profile.starts {
-        // Windows has no list of the programs that may start, and safer-exec refuses a run that asks for
+        // Windows has no list of the programs that may start, and the engine refuses a run that asks for
         // one. What is left is what the program can read.
         Starts::Listed if cfg!(windows) => {}
         Starts::Listed => {

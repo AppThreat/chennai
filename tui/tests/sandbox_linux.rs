@@ -1,8 +1,8 @@
 //! The sandbox on Linux against a program that stands in the place of an analyzer and tries what it
 //! must not do, and what a scan leaves behind when it is stopped.
 //!
-//! The tests need Python 3 and safer-exec in `SAFER_EXEC_CMD`, and do nothing without it. Run them
-//! with `--nocapture` to see what each stand-in could do.
+//! The tests need Python 3 and safer-exec-rt in `SAFER_EXEC_RT_CMD`. Without it they are skipped,
+//! which they say. Run them with `--nocapture` to see what each stand-in could do.
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeMap;
@@ -147,17 +147,27 @@ done
 wait
 "#;
 
-fn safer_exec() -> Option<PathBuf> {
-    let found = std::env::var_os("SAFER_EXEC_CMD").map(PathBuf::from).filter(|p| p.is_file());
+fn engine() -> Option<PathBuf> {
+    let found = std::env::var_os("SAFER_EXEC_RT_CMD").map(PathBuf::from).filter(|p| p.is_file());
     if found.is_none() {
-        eprintln!("SAFER_EXEC_CMD names no program, so nothing is tested");
+        eprintln!("skipped: SAFER_EXEC_RT_CMD names no program, so the sandbox on Linux is not tested");
     }
     found
 }
 
-fn full_isolation(safer: &Path) -> bool {
-    Command::new(safer)
-        .args(["--strict", "--disable-network", "--cwd=/", "--", "/bin/true"])
+/// Whether the engine runs a program with the full sandbox here.
+fn full_isolation(engine: &Path) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    let [config, report] = ["config.json", "report.jsonl"].map(|name| folder.join(name));
+    std::fs::write(&report, "").unwrap();
+    let asked = serde_json::json!({
+        "contract": 2, "cmd": "/bin/true", "args": [], "workingDir": "/", "strict": true,
+        "disableNetwork": true, "reportFile": report,
+    });
+    std::fs::write(&config, asked.to_string()).unwrap();
+    Command::new(engine)
+        .arg(format!("--config-file={}", config.display()))
         .output()
         .is_ok_and(|o| o.status.success())
 }
@@ -364,8 +374,8 @@ fn row(found: &BTreeMap<String, bool>) -> String {
 
 #[test]
 fn a_hostile_program_in_the_place_of_a_tool_is_held() {
-    let Some(safer) = safer_exec() else { return };
-    let full = full_isolation(&safer);
+    let Some(engine) = engine() else { return };
+    let full = full_isolation(&engine);
     let mode = if full { "require" } else { "auto" };
     eprintln!("isolation: {}", if full { "full" } else { "reduced" });
     let mut held = true;
@@ -432,8 +442,8 @@ fn started(bench: &Bench, mode: &str) -> Child {
 
 #[test]
 fn a_scan_that_is_stopped_or_killed_leaves_nothing_with_and_without_the_sandbox() {
-    let Some(safer) = safer_exec() else { return };
-    let sandboxed = if full_isolation(&safer) { "require" } else { "auto" };
+    let Some(engine) = engine() else { return };
+    let sandboxed = if full_isolation(&engine) { "require" } else { "auto" };
     let mut left = Vec::new();
     for mode in ["off", sandboxed] {
         for signal in ["INT", "TERM", "KILL"] {

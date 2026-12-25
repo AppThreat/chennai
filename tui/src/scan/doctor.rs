@@ -209,8 +209,14 @@ fn version(name: &str, path: &Path) -> State {
 }
 
 fn sandbox_text(summary: &sandbox::Summary) -> String {
-    let version = summary.version.as_ref().map_or("safer-exec not usable".to_string(), |v| format!("safer-exec {}", visible(v)));
+    let version = match (&summary.version, summary.contract) {
+        (Some(version), Some(contract)) => format!("safer-exec-rt {} (contract {contract})", visible(version)),
+        _ => "safer-exec-rt not usable".to_string(),
+    };
     let mut out = format!("\nSandbox\n  mode {}, {version}, level {}\n", summary.mode.name(), summary.level);
+    if let Some(engine) = &summary.engine {
+        out.push_str(&format!("  engine {}\n", visible(&engine.display().to_string())));
+    }
     for note in &summary.notes {
         out.push_str(&format!("  - {}\n", visible(note)));
     }
@@ -288,6 +294,7 @@ impl Report {
         let without: BTreeMap<&str, &str> = self.sandbox.without.iter().map(|(t, why)| (*t, why.as_str())).collect();
         let sandbox = json!({
             "mode": self.sandbox.mode.name(), "safer_exec": self.sandbox.version, "level": self.sandbox.level,
+            "engine": self.sandbox.engine, "contract": self.sandbox.contract,
             "notes": self.sandbox.notes, "without": without,
         });
         json!({"schema": "chennai.doctor.v1", "path": self.path, "ready": self.is_ready(), "languages": languages,
@@ -353,12 +360,14 @@ mod tests {
         let sandbox = sandbox::Summary {
             mode: sandbox::Mode::Auto,
             version: None,
+            engine: None,
+            contract: None,
             level: "none",
-            notes: vec!["safer-exec was not found".into()],
+            notes: vec!["safer-exec-rt was not found".into()],
             without: vec![("atom", "why".into()), ("git", "why".into())],
         };
         let report = Report { path: "/p".into(), languages: vec![], tools: vec![], sandbox };
-        assert!(report.text().contains("mode auto, safer-exec not usable, level none"));
+        assert!(report.text().contains("mode auto, safer-exec-rt not usable, level none"));
         assert!(report.text().contains("without a sandbox: atom, git (why)"));
         assert_eq!(report.json()["sandbox"]["without"]["atom"], "why");
         assert!(!report.is_ready() && report.text().contains("no source file"));
