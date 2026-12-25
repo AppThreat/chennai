@@ -42,7 +42,7 @@ impl Findings {
     pub fn sync(&mut self) {
         self.follow();
         let Some(place) = self.place() else { return };
-        if self.code.as_ref().is_none_or(|c| c.file != place.file) {
+        if !self.code_elsewhere && self.code.as_ref().is_none_or(|c| c.file != place.file) {
             let lines = match &self.root {
                 Some(root) => read_code(root, &place.file),
                 None => Err("The folder with the source code is not known. Give it with --source.".into()),
@@ -102,8 +102,9 @@ fn places(finding: &Finding) -> Vec<Place> {
     places
 }
 
-/// The lines of a file inside `root`, without control characters.
-pub(crate) fn read_code(root: &Path, file: &str) -> Result<Vec<String>, String> {
+/// The lines of a file inside `root`, without control characters, or why it is not shown. Large
+/// files and files outside of `root` are not read.
+pub fn read_code(root: &Path, file: &str) -> Result<Vec<String>, String> {
     if file.is_empty() {
         return Err("The analyzer names no file for this step.".into());
     }

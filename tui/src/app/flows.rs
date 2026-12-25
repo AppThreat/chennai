@@ -35,6 +35,28 @@ fn rank(step: &FlowStep) -> (u8, i64) {
     (kind, -(step.code.chars().count() as i64))
 }
 
+/// The rows of `steps`, with the groups of the lines in `open` opened.
+pub fn step_rows_of(steps: &[FlowStep], open: &HashSet<(String, i64)>) -> Vec<StepRow> {
+    let mut rows = Vec::new();
+    let mut first = 0;
+    while first < steps.len() {
+        let at = &steps[first];
+        let count = steps[first..].iter().take_while(|s| s.file == at.file && s.line == at.line).count();
+        if count == 1 {
+            rows.push(StepRow::Step(first, false));
+        } else {
+            let open = open.contains(&(at.file.clone(), at.line));
+            let chosen = (first..first + count).min_by_key(|&i| rank(&steps[i])).unwrap_or(first);
+            rows.push(StepRow::Group { first, count, chosen, open });
+            if open {
+                rows.extend((first..first + count).map(|i| StepRow::Step(i, true)));
+            }
+        }
+        first += count;
+    }
+    rows
+}
+
 impl App {
     /// Convenience entry point for the data-flows preset (bound to `d`): all flows.
     pub fn run_dataflows(&mut self) {
@@ -105,26 +127,7 @@ impl App {
 
     /// The rows of the steps of the chosen flow.
     pub fn step_rows(&self) -> Vec<StepRow> {
-        let Some(flow) = self.selected_flow() else { return Vec::new() };
-        let steps = &flow.steps;
-        let mut rows = Vec::new();
-        let mut first = 0;
-        while first < steps.len() {
-            let at = &steps[first];
-            let count = steps[first..].iter().take_while(|s| s.file == at.file && s.line == at.line).count();
-            if count == 1 {
-                rows.push(StepRow::Step(first, false));
-            } else {
-                let open = self.expanded_lines.contains(&(at.file.clone(), at.line));
-                let chosen = (first..first + count).min_by_key(|&i| rank(&steps[i])).unwrap_or(first);
-                rows.push(StepRow::Group { first, count, chosen, open });
-                if open {
-                    rows.extend((first..first + count).map(|i| StepRow::Step(i, true)));
-                }
-            }
-            first += count;
-        }
-        rows
+        self.selected_flow().map_or_else(Vec::new, |flow| step_rows_of(&flow.steps, &self.expanded_lines))
     }
 
     /// The step that the chosen row stands for.

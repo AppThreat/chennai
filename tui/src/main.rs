@@ -16,6 +16,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _process = startup::prepare_process(args.sandbox, terminal::restore)
         .unwrap_or_else(|e| exit_unreadable(&e));
 
+    if let Some(cli::args::CliCommand::Gui { .. }) = &args.command {
+        std::process::exit(cli::gui::open(&args)?);
+    }
+
     // Check for subcommands before anything else.
     if let Some(cmd) = &args.command {
         return commands::run_subcommand(cmd);

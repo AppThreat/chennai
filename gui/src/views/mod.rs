@@ -1,0 +1,90 @@
+//! The window: the start, or the sidebar with the chosen section, and what floats above them.
+
+pub mod agent;
+pub mod common;
+pub mod code;
+pub mod components;
+mod detail;
+pub mod dialogs;
+pub mod explore;
+pub mod files;
+pub mod findings;
+pub mod overview;
+pub mod sidebar;
+pub mod start;
+
+use crate::state::settings::Theme;
+use crate::state::{Section, State};
+use rune::{Cx, El, KeyEvent, Tx, col};
+use rune_kit::shell::SplitView;
+use rune_kit::{Kit, root};
+
+/// The kit of this frame, which follows the system's light or dark unless one was chosen.
+pub fn kit(s: &State, cx: &mut Cx<State>) -> Kit {
+    Kit::neutral(match s.settings.theme {
+        Theme::System => cx.system_dark(),
+        Theme::Light => false,
+        Theme::Dark => true,
+    })
+}
+
+fn page(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
+    match s.section {
+        Section::Overview => overview::view(s, k, cx),
+        Section::Findings => findings::view(s, k, cx),
+        Section::Files => files::view(s, k, cx),
+        Section::Explore => explore::view(s, k, cx),
+        Section::Components => components::view(s, k, cx),
+        Section::Agent => agent::view(s, k, cx),
+    }
+}
+
+/// A key that nothing else took goes to the open section.
+pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    match s.section {
+        Section::Overview => overview::key(s, ev, tx),
+        Section::Findings => findings::key(s, ev, tx),
+        Section::Files => files::key(s, ev, tx),
+        Section::Explore => explore::key(s, ev, tx),
+        Section::Components => components::key(s, ev, tx),
+        Section::Agent => agent::key(s, ev, tx),
+    }
+}
+
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let k = kit(s, cx);
+    s.window.set(cx.window_size());
+    let mut layer = Vec::new();
+    let body = if s.ready() {
+        let main = col().key("main").w_full().h_full().min_h(0.0).min_w(0.0).child(page(s, &k, cx));
+        match s.section {
+            Section::Overview => overview::overlays(s, &k, cx, &mut layer),
+            Section::Findings => findings::overlays(s, &k, cx, &mut layer),
+            Section::Files => files::overlays(s, &k, cx, &mut layer),
+            Section::Explore => explore::overlays(s, &k, cx, &mut layer),
+            Section::Components => components::overlays(s, &k, cx, &mut layer),
+            Section::Agent => agent::overlays(s, &k, cx, &mut layer),
+        }
+        SplitView::new(main)
+            .sidebar(&s.sidebar, |s: &mut State| &mut s.sidebar, sidebar::view(s, &k))
+            .titlebar_inset(cx.titlebar_inset())
+            .frame_inset(8.0)
+            .build(&k)
+    } else {
+        start::view(s, &k)
+    };
+    dialogs::view(s, &k, &mut layer);
+    let body = col()
+        .key("window")
+        .w_full()
+        .h_full()
+        .fill(k.c.bg_base)
+        .on_drop_files(|s: &mut State, paths: &[std::path::PathBuf], _| {
+            if let Some(path) = paths.first() {
+                s.save_settings();
+                crate::bridge::open(s, path.clone());
+            }
+        })
+        .child(body);
+    root(body, layer)
+}

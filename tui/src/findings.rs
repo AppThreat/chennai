@@ -7,17 +7,18 @@ mod code;
 mod decide;
 pub mod editor;
 mod list;
+mod markdown;
 mod nav;
 mod scan;
 mod text;
 
-pub use code::has_path;
-pub(crate) use code::read_code;
-pub use decide::{Undo, name_of};
+pub use code::{has_path, read_code};
+pub use decide::{Choice, Undo, name_of};
 pub use list::Grouping;
+pub use markdown::markdown_of;
 pub use text::{explained_lines, notes_lines, severity_mark, severity_name, short_title, without_findings};
 
-use crate::agent::finding::Finding;
+use crate::agent::finding::{Finding, Severity};
 use crate::agent::triage::Triage;
 use crate::app::ListState;
 use crate::scan::own;
@@ -97,6 +98,11 @@ pub struct Findings {
     pub visible: Vec<usize>,
     /// The words that a finding has to have to be listed.
     pub filter: String,
+    /// Only findings of these severities are listed, or all of them when there is none.
+    pub severities: Vec<Severity>,
+    /// The interface reads the code of the places itself, away from its own thread, so
+    /// [`Findings::sync`] reads no file.
+    pub code_elsewhere: bool,
     /// Whether the filter is being typed.
     pub filtering: bool,
     pub grouping: Grouping,
@@ -142,7 +148,8 @@ pub struct Findings {
 impl Findings {
     /// Whether the last entry of the list is about what was left out.
     pub fn has_notes(&self) -> bool {
-        !self.all.is_empty() && self.filter.is_empty() && !(self.left_out.is_empty() && self.complete)
+        let whole = self.filter.is_empty() && self.severities.is_empty();
+        !self.all.is_empty() && whole && !(self.left_out.is_empty() && self.complete)
     }
 
     pub fn entries(&self) -> usize {
@@ -152,6 +159,17 @@ impl Findings {
     /// Whether the arrow keys scroll text: the code, or what is said when there are no findings.
     pub fn scrolls_text(&self) -> bool {
         matches!(self.pane, Pane::Code | Pane::Explained) || self.all.is_empty()
+    }
+
+    /// The folder that the places of the findings are in.
+    pub fn root(&self) -> Option<&std::path::Path> {
+        self.root.as_deref()
+    }
+
+    /// Say which folder the places are in, for a session that was not made by a start, such as
+    /// one of a test.
+    pub fn set_root(&mut self, root: PathBuf) {
+        self.root = Some(root);
     }
 
     pub fn selected(&self) -> Option<&Finding> {
@@ -187,6 +205,7 @@ impl Findings {
             complete: outcome.complete,
             analyzer,
             grouping: self.grouping,
+            code_elsewhere: self.code_elsewhere,
             open: true,
             root: self.root.take(),
             ..Default::default()

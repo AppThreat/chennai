@@ -19,6 +19,17 @@ const MAX_UNDO: usize = 100;
 pub struct Undo {
     pub(super) id: String,
     pub(super) before: Option<Triage>,
+    /// Decided in one step with the decision before it, so both are taken back together.
+    together: bool,
+}
+
+/// One decision about several findings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice {
+    Accept,
+    /// With the reason.
+    Dismiss(String),
+    Postpone,
 }
 
 impl Findings {
@@ -97,9 +108,81 @@ impl App {
         self.decide(Some(Triage { state: TriageState::Postponed, reason: None, until }));
     }
 
+    /// Decide the same about each of the findings `ids`. One undo takes all of it back.
+    pub fn decide_findings(&mut self, ids: &[String], choice: Choice) {
+        let triage = match choice {
+            Choice::Accept => Triage { state: TriageState::Accepted, reason: None, until: None },
+            Choice::Dismiss(reason) => {
+                let reason: String = reason.trim().chars().take(MAX_REASON).collect();
+                if reason.is_empty() {
+                    self.status = "a reason is needed, so that others can follow the decision".into();
+                    return;
+                }
+                Triage { state: TriageState::Dismissed, reason: Some(reason), until: None }
+            }
+            Choice::Postpone => {
+                let today = chrono::Local::now().date_naive();
+                let until = today.checked_add_days(chrono::Days::new(POSTPONE_DAYS));
+                Triage { state: TriageState::Postponed, reason: None, until }
+            }
+        };
+        let words = triage.words();
+        let at = self.findings.list.selected;
+        let chosen = self.findings.selected().map(|f| f.id.clone());
+        let (mut done, mut failed) = (0usize, None);
+        for id in ids {
+            let Some(finding) = self.findings.all.iter_mut().find(|f| f.id == *id) else { continue };
+            if let Err(why) = record(self.findings.root.as_deref(), finding, Some(triage.clone())) {
+                failed = Some(why);
+                break;
+            }
+            let before = finding.triage.clone();
+            finding.set_triage(Some(triage.clone()));
+            self.findings.undo.push(Undo { id: id.clone(), before, together: done > 0 });
+            done += 1;
+        }
+        let over = self.findings.undo.len().saturating_sub(MAX_UNDO.max(done));
+        self.findings.undo.drain(..over);
+        if done > 0 {
+            self.findings.arrange();
+            let aside = chosen.as_ref().is_some_and(|id| {
+                self.findings.all.iter().any(|f| f.id == *id && set_aside(f))
+            });
+            if aside {
+                // The next open finding is where the chosen one was.
+                let open = self.findings.visible_open();
+                self.findings.list.selected = at.min(open.saturating_sub(1));
+                self.findings.landed();
+            }
+            self.findings.code_offset = 0;
+            self.findings.sync();
+        }
+        self.status = one_line(&match failed {
+            Some(why) => format!("{done} of {} recorded: {why}", ids.len()),
+            None => format!("{words}: {done} finding(s); u undoes"),
+        });
+    }
+
     /// Take back the last decision of this session, or without one the decision about the chosen
     /// finding.
     pub fn undo_decision(&mut self) {
+        let mut taken_back = 0;
+        loop {
+            let together = self.findings.undo.last().is_some_and(|u| u.together);
+            let steps = self.findings.undo.len();
+            self.undo_one();
+            let undone = steps > self.findings.undo.len();
+            taken_back += usize::from(undone);
+            if !(together && undone) {
+                break;
+            }
+        }
+        if taken_back > 1 {
+            self.status = format!("undone: {taken_back} findings");
+        }
+    }
+
+    fn undo_one(&mut self) {
         let Some(last) = self.findings.undo.last() else {
             self.decide(None);
             return;
@@ -173,7 +256,7 @@ impl App {
         finding.set_triage(triage);
         let aside = set_aside(finding);
         let name = name_of(finding);
-        self.findings.undo.push(Undo { id: id.clone(), before });
+        self.findings.undo.push(Undo { id: id.clone(), before, together: false });
         if self.findings.undo.len() > MAX_UNDO {
             self.findings.undo.remove(0);
         }

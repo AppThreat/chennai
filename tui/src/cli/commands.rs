@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 /// Dispatch a subcommand and exit.
 pub fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
+        // `main` opens the window, because it takes the options that come before the command.
+        CliCommand::Gui { .. } => unreachable!("handled before the other commands"),
         CliCommand::Setup => {
             let npm = bom::find_npm()
                 .ok_or_else::<Box<dyn std::error::Error>, _>(|| "npm not found on PATH. Install Node.js first.".into())?;

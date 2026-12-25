@@ -1,0 +1,49 @@
+//! Before a project is open: the welcome page, the questions of a start and a start that fails.
+
+mod support;
+
+use chennai_gui::state::State;
+use chennai_gui::state::settings::Settings;
+use chennai_gui::state::start::Phase;
+use std::sync::mpsc;
+use support::*;
+
+#[test]
+fn the_welcome_page_lists_recent_projects_and_offers_a_folder() {
+    let settings = Settings { recent: vec!["/work/shop".into()], ..Default::default() };
+    let mut state = State::default();
+    state.settings = settings;
+    let rt = start(state);
+    assert!(has(&rt, "open-folder") && has(&rt, "recent-0"));
+    assert!(tree(&rt).contains("Open /work/shop"));
+}
+
+#[test]
+fn a_question_of_the_start_is_answered_in_a_dialog() {
+    let mut rt = start(State::default());
+    let (tx, rx) = mpsc::channel();
+    let handle = rt.state.jobs.handle().unwrap();
+    handle.update(move |s, _| {
+        s.start.begin("/work/shop".into());
+        s.start.step("Prepare the analysis");
+        s.start.ask("Install atom with npm?".into(), tx);
+    });
+    settle(&mut rt);
+    assert!(tree(&rt).contains("Install atom with npm?"));
+    click(&mut rt, "answer-yes");
+    assert_eq!(rx.try_recv(), Ok(true));
+    assert!(rt.state.start.question.is_none());
+}
+
+#[test]
+fn a_folder_that_cannot_be_opened_says_why_and_offers_to_try_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = start(State::default());
+    let handle = rt.state.jobs.handle().unwrap();
+    let missing = dir.path().join("not-there");
+    handle.update(move |s, _| chennai_gui::bridge::open(s, missing));
+    wait(&mut rt, |rt| matches!(rt.state.start.phase, Phase::Failed(_)));
+    assert!(has(&rt, "retry") && has(&rt, "why"));
+    click(&mut rt, "back");
+    assert_eq!(rt.state.start.phase, Phase::Welcome);
+}

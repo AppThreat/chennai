@@ -122,3 +122,16 @@ fn a_finding_is_found_by_title_or_file_and_jumped_to() {
         assert!(text.contains("out.go:8") && text.contains("A redirect"), "{text}");
     }
 }
+
+#[test]
+fn a_window_searches_with_the_whole_text_and_chooses_by_place() {
+    let app = app(1);
+    let mut palette = Palette::new(&app);
+    palette.set_search("call");
+    assert_eq!(palette.shown()[0].name, "Call graph");
+    palette.set_search("");
+    palette.choose(2);
+    let third = palette.shown()[2].name.clone();
+    assert!(palette.shown()[2].finding().is_none());
+    assert_eq!(palette.chosen().map(|e| e.name), Some(third));
+}

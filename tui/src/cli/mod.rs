@@ -3,6 +3,7 @@
 pub mod args;
 mod audit;
 pub mod commands;
+pub mod gui;
 pub mod headless;
 pub mod terminal;
 

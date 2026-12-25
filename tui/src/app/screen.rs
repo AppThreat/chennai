@@ -43,6 +43,11 @@ impl App {
         }
     }
 
+    /// The number of the table or the flows that are shown. Another number means another result.
+    pub fn result_number(&self) -> u64 {
+        self.result
+    }
+
     /// Show a new result of `screen`, which the history tells apart from the one before.
     pub(crate) fn choose(&mut self, screen: Screen) {
         self.chosen = Some(screen);

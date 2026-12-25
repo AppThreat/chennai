@@ -1,0 +1,303 @@
+//! What floats above the pages: the questions, the palette, the keys of the window and the
+//! messages that go away by themselves.
+
+use crate::state::palette::{Does, Own};
+use crate::state::{State, command_key};
+use chennai::agent::markdown::visible;
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput, Toast, ToastRegion};
+
+fn question(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(question) = &s.start.question else { return };
+    let answer = |yes: bool| move |s: &mut State, _: &mut Tx| s.start.answer(yes);
+    Dialog::new("confirm", "Before going on")
+        .open(true)
+        .width(520.0)
+        .fit()
+        .body_padded(true)
+        .on_close(|s: &mut State| s.start.answer(false))
+        .child(text(visible(&question.text)).font(k.ty.ui).color(k.c.text_base).w_full().wrap())
+        .child(
+            row()
+                .w_full()
+                .pt(14.0)
+                .gap(8.0)
+                .justify_end()
+                .child(Button::new("No").variant(ButtonVariant::Outline).on_press(answer(false)).build(k).key("answer-no"))
+                .child(Button::new("Yes, do it").variant(ButtonVariant::Submit).on_press(answer(true)).build(k).key("answer-yes")),
+        )
+        .build(k, layer);
+}
+
+fn reason_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.key != Key::Enter {
+        return false;
+    }
+    s.dismiss_with_reason(tx);
+    true
+}
+
+fn reason(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(reason) = &s.findings.reason else { return };
+    let count = s.app().map_or(0, |a| s.findings.subjects(a).len());
+    let title = if count == 1 { "Dismiss the finding".to_string() } else { format!("Dismiss {count} findings") };
+    let empty = reason.text.trim().is_empty();
+    Dialog::new("dismiss", title)
+        .open(true)
+        .width(480.0)
+        .fit()
+        .body_padded(true)
+        .on_close(|s: &mut State| s.findings.reason = None)
+        .child(text("Why is it not a problem? Others read this to follow the decision.").font(k.ty.ui).color(k.c.text_muted).w_full().wrap())
+        .child(
+            TextInput::new(reason)
+                .label("Reason")
+                .placeholder("Such as: only used by tests")
+                .on_edit(|s: &mut State| s.findings.reason.get_or_insert_default())
+                .on_key_preview(reason_keys)
+                .build(k)
+                .key("reason")
+                .w_full()
+                .mt(10.0)
+                .autofocus(),
+        )
+        .child(
+            row()
+                .w_full()
+                .pt(14.0)
+                .gap(8.0)
+                .justify_end()
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(|s: &mut State, _: &mut Tx| s.findings.reason = None)
+                        .build(k)
+                        .key("reason-cancel"),
+                )
+                .child(
+                    Button::new("Dismiss")
+                        .variant(ButtonVariant::Submit)
+                        .disabled(empty)
+                        .on_press(|s: &mut State, tx: &mut Tx| s.dismiss_with_reason(tx))
+                        .build(k)
+                        .key("reason-ok"),
+                ),
+        )
+        .build(k, layer);
+}
+
+fn link(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(url) = &s.link else { return };
+    let shown = visible(url);
+    let open = url.clone();
+    Dialog::new("link", "Open this address in the browser?")
+        .open(true)
+        .width(520.0)
+        .fit()
+        .body_padded(true)
+        .on_close(|s: &mut State| s.link = None)
+        .child(text(shown).font(k.ty.mono).color(k.c.text_base).w_full().wrap().selectable(true))
+        .child(
+            row()
+                .w_full()
+                .pt(14.0)
+                .gap(8.0)
+                .justify_end()
+                .child(Button::new("Cancel").variant(ButtonVariant::Outline).on_press(|s: &mut State, _: &mut Tx| s.link = None).build(k).key("link-cancel"))
+                .child(
+                    Button::new("Open")
+                        .variant(ButtonVariant::Submit)
+                        .on_press(move |s: &mut State, tx: &mut Tx| {
+                            s.link = None;
+                            if let Err(e) = tx.open_url(&open) {
+                                s.toast(e.to_string(), tx);
+                            }
+                        })
+                        .build(k)
+                        .key("link-open"),
+                ),
+        )
+        .build(k, layer);
+}
+
+fn keys(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    if !s.keys_shown {
+        return;
+    }
+    let list: [(String, &str); 19] = [
+        (command_key("K"), "Search everything that can be done"),
+        (command_key("O"), "Open a folder"),
+        (format!("{} to 6", command_key("1")), "Go to a section"),
+        (format!("{}  {}", command_key("["), command_key("]")), "Back and forward"),
+        (command_key("B"), "Show or hide the sidebar"),
+        ("Up, Down, j, k".into(), "Choose a finding"),
+        ("Left, Right".into(), "Choose a step of the path"),
+        ("Space".into(), "Tick a finding"),
+        ("a".into(), "Accept"),
+        ("x".into(), "Dismiss, with a reason"),
+        ("z".into(), "Postpone"),
+        ("u".into(), "Undo"),
+        ("e".into(), "Open in the editor"),
+        ("i  c  m".into(), "Ask the agent, copy the path, copy as Markdown"),
+        ("g".into(), "Group by the next thing"),
+        ("/".into(), "Filter the findings"),
+        ("Esc".into(), "Close, or untick all"),
+        ("c  C  [  ]".into(), "Explore: copy a row or all, go through results"),
+        ("s  m".into(), "Explore: parts of flows, flows with a check"),
+    ];
+    let rows = list.into_iter().map(|(key, what)| {
+        row()
+            .w_full()
+            .py(3.0)
+            .gap(12.0)
+            .child(text(key).font(k.ty.mono).color(k.c.text_base).w(150.0))
+            .child(text(what).font(k.ty.ui).color(k.c.text_muted))
+    });
+    Dialog::new("keys", "Keys")
+        .open(true)
+        .width(460.0)
+        .fit()
+        .body_padded(true)
+        .on_close(|s: &mut State| s.keys_shown = false)
+        .child(col().w_full().children(rows))
+        .build(k, layer);
+}
+
+/// Run the entry of the palette at `at`.
+pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
+    let Some(open) = s.palette.open.take() else { return };
+    let Some(item) = open.items.get(at).cloned() else { return };
+    match item.does {
+        Does::Own(own) => match own {
+            Own::OpenFolder => super::start::choose_folder(tx),
+            Own::Theme => s.next_theme(tx),
+            Own::Keys => s.keys_shown = true,
+            Own::Sidebar => s.sidebar.toggle(),
+            Own::Go(section) => s.go(section),
+        },
+        Does::File(file) => s.open_code(&file, None),
+        Does::Core(index) => {
+            let Some(entry) = open.entry(index) else { return };
+            if let Some(id) = entry.finding().map(String::from) {
+                s.show_finding(&id, tx);
+                return;
+            }
+            let findings = entry.name.starts_with("Findings (");
+            let Some(reports) = s.project.as_ref().map(|p| p.driver.reports_dir().to_path_buf()) else { return };
+            s.command(tx, |app| entry.run(app, &reports));
+            if findings {
+                s.go(crate::state::Section::Findings);
+            }
+        }
+    }
+}
+
+fn palette_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(open) = &mut s.palette.open else { return false };
+    let last = open.items.len().saturating_sub(1);
+    match ev.key {
+        Key::Down => open.at = (open.at + 1).min(last),
+        Key::Up => open.at = open.at.saturating_sub(1),
+        Key::PageDown => open.at = (open.at + 8).min(last),
+        Key::PageUp => open.at = open.at.saturating_sub(8),
+        Key::Enter => {
+            let at = open.at;
+            run_item(s, at, tx);
+            return true;
+        }
+        _ => return false,
+    }
+    tx.scroll_into_view_in("palette-list", format!("item-{}", open.at));
+    true
+}
+
+fn palette(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(open) = &s.palette.open else { return };
+    let query = TextInput::new(&open.query)
+        .label("Search actions, findings and files")
+        .placeholder("Search actions, findings and files")
+        .leading_icon(k.glyph.search)
+        .on_edit(|s: &mut State| match &mut s.palette.open {
+            Some(open) => &mut open.query,
+            // The field is only drawn while the palette is open.
+            None => &mut s.findings.filter,
+        })
+        .on_change(|s: &mut State, tx| {
+            if let Some(open) = &mut s.palette.open {
+                open.search(&s.palette.files);
+                tx.scroll_to_instant("palette-list", 0.0, 0.0);
+            }
+        })
+        .on_key_preview(palette_keys)
+        .build(k)
+        .key("palette-query")
+        .w_full()
+        .autofocus();
+    let rows = open.items.iter().take(60).enumerate().map(|(i, item)| {
+        let mut out = col()
+            .key(format!("item-{i}"))
+            .w_full()
+            .px(10.0)
+            .py(5.0)
+            .gap(1.0)
+            .radius(k.radius.md)
+            .role("option")
+            .a11y_selected(i == open.at)
+            .label(format!("{}. {}", item.name, item.what))
+            .on_press(move |s: &mut State, tx: &mut Tx| run_item(s, i, tx))
+            .hover_fill(k.c.hover)
+            .child(text(item.name.clone()).font(k.ty.ui_medium).color(k.c.text_base).w_full().truncate())
+            .child(text(item.what.clone()).font(k.ty.small).color(k.c.text_muted).w_full().truncate());
+        if i == open.at {
+            out = out.fill(k.selection());
+        }
+        out
+    });
+    let mut list = col()
+        .key("palette-list")
+        .role("listbox")
+        .label("Results")
+        .w_full()
+        .h(360.0)
+        .mt(8.0)
+        .gap(1.0)
+        .scroll(ScrollSpec::default())
+        .children(rows);
+    if open.items.is_empty() {
+        list = list.child(text("Nothing fits these words.").font(k.ty.ui).color(k.c.text_muted).px(10.0));
+    }
+    Dialog::new("palette", "Command palette")
+        .open(true)
+        .header(false)
+        .width(560.0)
+        .fit()
+        .body_padded(true)
+        .on_close(|s: &mut State| s.palette.open = None)
+        .child(query)
+        .child(list)
+        .build(k, layer);
+}
+
+fn toasts(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    if s.toasts.is_empty() {
+        return;
+    }
+    let region = s.toasts.iter().fold(ToastRegion::new(), |region, toast| {
+        let id = toast.id;
+        region.toast(
+            Toast::new(format!("toast-{id}"), toast.text.clone())
+                .on_close(move |s: &mut State| s.toasts.retain(|t| t.id != id))
+                .build(k),
+        )
+    });
+    layer.push(region.build(k));
+}
+
+pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    reason(s, k, layer);
+    link(s, k, layer);
+    keys(s, k, layer);
+    palette(s, k, layer);
+    question(s, k, layer);
+    toasts(s, k, layer);
+}

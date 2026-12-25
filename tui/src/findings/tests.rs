@@ -1,5 +1,6 @@
 use super::code::{MAX_FILE, MAX_LINE, read_code};
 use super::*;
+use super::markdown_of;
 use crate::agent::finding::{Confidence, Location, Severity};
 use crate::agent::fingerprint::fingerprint;
 use crate::agent::proof::{FlowPath, FlowStep, Proof, ProofKind, ProofState};
@@ -575,4 +576,52 @@ fn only_a_file_of_the_project_is_opened_in_the_editor() {
     app.open_in_editor();
     assert!(app.editor_request.is_none());
     assert!(app.status.contains("not in the project folder"), "{}", app.status);
+}
+
+#[test]
+fn several_findings_are_decided_together_and_taken_back_in_one_step() {
+    let findings: Vec<Finding> = [10, 20, 30]
+        .into_iter()
+        .map(|line| {
+            let mut f = finding("Untrusted input reaches a shell command", ("app.go", line), Severity::High, &[]);
+            // A scan names each finding and its code, which a decision needs.
+            f.fingerprint = format!("v1:{line:032}");
+            f.id = format!("F-{line:016}");
+            f.code_digest = Some("code".into());
+            f
+        })
+        .collect();
+    let (_dir, mut app) = app_with(findings, &[], true);
+    let ids = [app.findings.all[0].id.clone(), app.findings.all[2].id.clone()];
+    app.decide_findings(&ids, Choice::Dismiss("  ".into()));
+    assert!(app.status.contains("a reason is needed"));
+    app.decide_findings(&ids, Choice::Dismiss("test fixtures".into()));
+    assert_eq!(app.findings.open_count(), 1, "{}", app.status);
+    assert_eq!(app.findings.undo_steps(), 2);
+    assert!(!set_aside(app.findings.selected().unwrap()));
+    app.undo_decision();
+    assert_eq!(app.findings.open_count(), 3);
+    assert_eq!(app.findings.undo_steps(), 0);
+    assert_eq!(app.status, "undone: 2 findings");
+}
+
+#[test]
+fn the_list_can_show_only_some_severities() {
+    let (_dir, mut app) = app_with(three(), &["a file was left out"], false);
+    let wanted = app.findings.all[0].severity.clone();
+    let count = app.findings.all.iter().filter(|f| f.severity == wanted).count();
+    app.findings.set_severities(vec![wanted]);
+    assert_eq!(app.findings.visible.len(), count);
+    assert!(!app.findings.has_notes());
+    app.findings.set_severities(Vec::new());
+    assert_eq!(app.findings.visible.len(), 3);
+}
+
+#[test]
+fn a_finding_as_markdown_keeps_the_code_in_its_block_and_hides_nothing() {
+    let steps = [("a.go", 1, "x := r.FormValue(\"q\") ~~~~~~ \u{202e}[x](http://e)")];
+    let text = markdown_of(&finding("Input <b> reaches *exec*", ("a.go", 2), Severity::High, &steps));
+    assert!(text.starts_with("### Input \\<b\\> reaches \\*exec\\*\n"), "{text}");
+    assert!(text.contains("a.go:1  x := r.FormValue(\"q\") ~~~~~~ U+202E[x](http://e)"), "{text}");
+    assert_eq!(text.lines().filter(|l| l.starts_with("~~~~~~")).count(), 2);
 }

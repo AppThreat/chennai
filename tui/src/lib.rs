@@ -23,6 +23,7 @@ mod kosi;
 pub mod mcp;
 pub mod model;
 pub mod palette;
+pub mod present;
 pub mod repl;
 mod rusi;
 pub mod scan;

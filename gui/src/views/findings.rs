@@ -1,0 +1,305 @@
+//! The Findings section: the list on the left, the chosen finding on the right.
+
+use super::{common, detail};
+use crate::state::State;
+use crate::state::findings::{GROUPINGS, Row, SEVERITIES};
+use chennai::agent::finding::{Finding, Severity};
+use chennai::agent::markdown::visible;
+use chennai::agent::triage::Triage;
+use chennai::findings::{Choice, Progress, set_aside, short_title};
+use rune::{Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Kit, TextInput};
+use std::borrow::Cow;
+
+const ROW: f32 = 52.0;
+/// The window below which the list gets narrower.
+const NARROW: f32 = 1320.0;
+const SMALL: f32 = 1000.0;
+/// The width of the finding below which its path goes above its code.
+const SIDE_BY_SIDE: f32 = 760.0;
+/// The width of the sidebar and what frames the page.
+const FRAME: f32 = 256.0;
+
+/// A severity as a word on its colour, so that the colour is never the only sign.
+pub fn severity_badge(k: &Kit, severity: &Severity) -> El {
+    let tone = common::tone(k, severity);
+    text(format!("{severity:?}"))
+        .font(k.ty.small_medium)
+        .color(tone)
+        .px(6.0)
+        .radius(k.radius.sm)
+        .fill(tone.alpha(0.14))
+}
+
+fn short_place(finding: &Finding) -> String {
+    let mut parts: Vec<&str> = finding.sink.file.rsplit(['/', '\\']).take(2).collect();
+    parts.reverse();
+    let line = finding.sink.line.map(|l| format!(":{l}")).unwrap_or_default();
+    visible(&format!("{}{line}", parts.join("/")))
+}
+
+fn entry(s: &State, k: &Kit, row_: &Row) -> El {
+    match row_ {
+        Row::Heading { title, count, .. } => row()
+            .w_full()
+            .h(ROW)
+            .px(10.0)
+            .pb(6.0)
+            .gap(6.0)
+            .items_end()
+            .role("heading")
+            .label(format!("{}, {count}", visible(title)))
+            .child(text(common::tail(&visible(title), 40)).font(k.ty.small_medium).color(k.c.text_muted).shrink().truncate())
+            .child(text(count.to_string()).font(k.ty.small).color(k.c.text_faint)),
+        Row::Note { text: note, .. } => col()
+            .w_full()
+            .h(ROW)
+            .px(10.0)
+            .justify_center()
+            .label(visible(note))
+            .help(visible(note))
+            .child(text(visible(note)).font(k.ty.small).color(k.c.text_muted).wrap().max_lines(3)),
+        Row::Finding { at, id } => finding_row(s, k, *at, id),
+    }
+}
+
+fn finding_row(s: &State, k: &Kit, at: usize, id: &str) -> El {
+    let Some(finding) = s.app().and_then(|a| a.findings.all.get(at)) else { return col().h(ROW) };
+    let chosen = s.app().and_then(|a| a.selected_finding()).is_some_and(|f| f.id == finding.id);
+    let ticked = s.findings.ticked.contains(id);
+    let title = visible(&short_title(&finding.title));
+    let mut what = short_place(finding);
+    if let Some(cwe) = &finding.cwe {
+        what = format!("{what}  \u{b7}  {}", visible(cwe));
+    }
+    let state = finding.triage.as_ref().map(Triage::words).map(|w| visible(&w));
+    let label = format!(
+        "{:?} {title} {what}{}",
+        finding.severity,
+        state.as_ref().map(|w| format!(", {w}")).unwrap_or_default()
+    );
+    let (tick, choose) = (id.to_string(), id.to_string());
+    let dim = if set_aside(finding) { k.c.text_muted } else { k.c.text_base };
+    let mut lines = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(3.0)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(severity_badge(k, &finding.severity))
+                .child(text(title).font(k.ty.ui_medium).color(dim).shrink().truncate()),
+        );
+    let mut under = row().w_full().gap(8.0).child(text(what).font(k.ty.small).color(k.c.text_muted).shrink().truncate());
+    if let Some(state) = state {
+        under = under.child(text(state).font(k.ty.small_medium).color(k.c.text_muted).truncate());
+    }
+    lines = lines.child(under);
+    let mut out = row()
+        .w_full()
+        .h(ROW - 2.0)
+        .pl(8.0)
+        .pr(10.0)
+        .gap(8.0)
+        .items_center()
+        .radius(k.radius.md)
+        .role("row")
+        .a11y_selected(chosen)
+        .label(label)
+        .focusable(true)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.select_finding(&choose, tx))
+        .child(
+            Checkbox::new(ticked)
+                .label(format!("Tick {}", visible(&finding.title)))
+                .hide_label()
+                .on_toggle(move |s: &mut State| s.tick_finding(&tick))
+                .build(k)
+                .key(format!("tick-{id}")),
+        )
+        .child(lines);
+    if chosen {
+        out = out.fill(k.selection());
+    }
+    col().w_full().h(ROW).justify_center().child(out.key(format!("row-{id}")))
+}
+
+/// A switch for one severity, with how many open findings have it.
+fn chip(s: &State, k: &Kit, severity: &Severity, count: usize) -> El {
+    let on = s.app().is_some_and(|a| a.findings.severities.contains(severity));
+    let tone = common::tone(k, severity);
+    let wanted = severity.clone();
+    let mut out = row()
+        .key(format!("chip-{severity:?}"))
+        .h(24.0)
+        .px(8.0)
+        .gap(5.0)
+        .items_center()
+        .radius(12.0)
+        .border(1.0, if on { tone } else { k.c.border_weak })
+        .role("button")
+        .a11y_selected(on)
+        .label(format!("Only {severity:?} findings, {count}"))
+        .focusable(true)
+        .press_on_return()
+        .on_press(move |s: &mut State, tx: &mut Tx| s.toggle_severity(wanted.clone(), tx))
+        .child(text(format!("{severity:?}")).font(k.ty.small_medium).color(tone))
+        .child(text(count.to_string()).font(k.ty.small).color(k.c.text_muted));
+    if on {
+        out = out.fill(tone.alpha(0.16));
+    }
+    out
+}
+
+/// What can be done with the ticked findings.
+fn ticked_bar(s: &State, k: &Kit) -> El {
+    let small = |label: &str| Button::new(label).variant(ButtonVariant::Outline).control_size(ControlSize::Small);
+    row()
+        .key("ticked")
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .flex_wrap()
+        .child(text(format!("{} ticked", s.findings.ticked.len())).font(k.ty.small_medium).color(k.c.text_base))
+        .child(small("Accept  a").on_press(|s: &mut State, tx: &mut Tx| s.decide(Choice::Accept, tx)).build(k).key("ticked-accept"))
+        .child(small("Dismiss  x").on_press(|s: &mut State, tx: &mut Tx| s.ask_reason(tx)).build(k).key("ticked-dismiss"))
+        .child(small("Postpone  z").on_press(|s: &mut State, tx: &mut Tx| s.decide(Choice::Postpone, tx)).build(k).key("ticked-postpone"))
+        .child(small("Clear  Esc").on_press(|s: &mut State, _: &mut Tx| s.findings.ticked.clear()).build(k).key("ticked-clear"))
+}
+
+/// What the list says in the place of rows.
+fn nothing(s: &State, k: &Kit) -> El {
+    let Some(app) = s.app() else { return col() };
+    let findings = &app.findings;
+    let (title, what) = match &findings.progress {
+        Progress::Waiting => ("Waiting for the analysis", "The rules start when the analysis of the code is there.".to_string()),
+        Progress::Running => ("Applying the rules", "The other sections can be used meanwhile.".to_string()),
+        Progress::Failed(why) => ("The rules were not applied", format!("{}. So nothing is known about findings.", visible(why))),
+        Progress::Done if !findings.all.is_empty() => ("Nothing matches", "No finding has all of these words and severities.".to_string()),
+        Progress::Done if !findings.complete => ("No findings, but the scan is not complete", "That does not show that the code is safe.".to_string()),
+        Progress::Done => ("No findings", "The rules reported nothing. That does not show that the code is safe.".to_string()),
+    };
+    common::empty(k, "findings", title, &what)
+}
+
+fn list(s: &State, k: &Kit, width: f32) -> El {
+    let filter = TextInput::new(&s.findings.filter)
+        .label("Filter findings")
+        .placeholder("Filter by words  ( / )")
+        .leading_icon(k.glyph.search)
+        .clear_button()
+        .on_edit(|s: &mut State| &mut s.findings.filter)
+        .on_change(|s: &mut State, tx| s.filter_findings(tx))
+        .build(k)
+        .key("filter")
+        .w_full();
+    let grouping = s.app().map(|a| a.findings.grouping).unwrap_or_default();
+    let chosen = GROUPINGS.iter().position(|g| *g == grouping).unwrap_or(0);
+    let grouping = common::tabs(k, "grouping", "Group by", &["Severity", "File", "CWE", "Call"], chosen, |s, i, tx| {
+        s.group_findings(GROUPINGS[i], tx)
+    });
+    let chips = SEVERITIES
+        .iter()
+        .zip(s.findings.counts)
+        .filter(|(severity, count)| {
+            *count > 0 || s.app().is_some_and(|a| a.findings.severities.contains(severity))
+        })
+        .map(|(severity, count)| chip(s, k, severity, count));
+    let rows = s.findings.rows.clone();
+    let (keys, built) = (rows.clone(), rows.clone());
+    let kit = k.clone();
+    let body = if rows.is_empty() {
+        nothing(s, k)
+    } else {
+        col().key("finding-rows").w_full().growth(GrowthSpec::default()).virtual_rows(
+            rows.len(),
+            ROW,
+            move |_: &State, i| match &keys[i] {
+                Row::Heading { key, .. } | Row::Note { key, .. } => Cow::Owned(key.clone()),
+                Row::Finding { id, .. } => Cow::Owned(id.clone()),
+            },
+            move |s: &State, i| entry(s, &kit, &built[i]),
+        )
+    };
+    let shown = s.app().map_or(0, |a| a.findings.visible.len());
+    let all = s.app().map_or(0, |a| a.findings.all.len());
+    let mut out = col()
+        .key("list-pane")
+        .w(width)
+        .h_full()
+        .min_h(0.0)
+        .padding(8.0)
+        .gap(8.0)
+        .child(filter)
+        .child(row().w_full().gap(6.0).flex_wrap().children(chips))
+        .child(row().w_full().gap(8.0).items_center().child(text("Group").font(k.ty.small).color(k.c.text_muted)).child(grouping))
+        .child(
+            col()
+                .key("findings")
+                .role("grid")
+                .label("Findings")
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(body),
+        );
+    if !s.findings.ticked.is_empty() {
+        out = out.child(ticked_bar(s, k));
+    }
+    out.child(text(format!("{shown} of {all} findings")).key("count").font(k.ty.small).color(k.c.text_muted))
+}
+
+pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
+    let (window, height) = cx.window_size();
+    let width = if window < SMALL { 272.0 } else if window < NARROW { 320.0 } else { 380.0 };
+    let detail_width = window - width - if s.sidebar.is_open() { FRAME } else { 16.0 };
+    row()
+        .key("findings-page")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(list(s, k, width))
+        .child(col().w(1.0).h_full().fill(k.c.border_weak))
+        .child(detail::view(s, k, detail::Room { width: detail_width, height, stacked: detail_width < SIDE_BY_SIDE }))
+}
+
+/// The keys of the findings, which are those of the terminal.
+pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
+        return false;
+    }
+    match &ev.key {
+        Key::Up => s.move_finding(-1, tx),
+        Key::Down => s.move_finding(1, tx),
+        Key::Left => s.move_step(-1, tx),
+        Key::Right => s.move_step(1, tx),
+        Key::Escape if !s.findings.ticked.is_empty() => s.findings.ticked.clear(),
+        Key::Text(t) => match t.as_str() {
+            "k" => s.move_finding(-1, tx),
+            "j" => s.move_finding(1, tx),
+            "a" => s.decide(Choice::Accept, tx),
+            "x" => s.ask_reason(tx),
+            "z" => s.decide(Choice::Postpone, tx),
+            "u" => s.undo(tx),
+            "e" => s.open_editor(tx),
+            "i" => s.ask_agent(tx),
+            "c" => s.copy_path(tx),
+            "m" => s.copy_markdown(tx),
+            "g" => {
+                let next = s.app().map(|a| a.findings.grouping.next()).unwrap_or_default();
+                s.group_findings(next, tx);
+            }
+            "/" => s.focus_filter(tx),
+            " " => {
+                let Some(id) = s.app().and_then(|a| a.selected_finding()).map(|f| f.id.clone()) else { return true };
+                s.tick_finding(&id);
+            }
+            _ => return false,
+        },
+        _ => return false,
+    }
+    true
+}
+
+pub fn overlays(_s: &State, _k: &Kit, _cx: &mut Cx<State>, _layer: &mut Vec<El>) {}
