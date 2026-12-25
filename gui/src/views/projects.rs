@@ -10,9 +10,10 @@ use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 /// What a project does, in words that do not need the colour of its mark.
 pub fn words(row: &Row) -> String {
     let state = if row.state.is_empty() { "starting" } else { &row.state };
-    match row.needs_you() {
-        true => format!("Needs you: {state}"),
-        false => state.to_string(),
+    match (row.asks, row.unread) {
+        (true, _) => format!("Needs you: {state}"),
+        (false, true) => format!("New: {state}"),
+        _ => state.to_string(),
     }
 }
 

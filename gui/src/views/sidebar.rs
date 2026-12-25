@@ -48,18 +48,22 @@ fn footer(s: &State, k: &Kit) -> El {
         .w_full()
         .gap(4.0)
         .children(s.ready().then(|| row().gap(2.0).child(travel("Back", "[", false)).child(travel("Forward", "]", true))))
-        .child(row().child(
-            small(format!("Search  {}", command_key("K")))
-                .on_press(|s: &mut State, _: &mut Tx| s.open_palette())
-                .build(k)
-                .key("search"),
-        ))
-        .child(row().child(
-            small(format!("Theme: {}", s.settings.theme.words()))
-                .on_press(|s: &mut State, tx: &mut Tx| s.next_theme(tx))
-                .build(k)
-                .key("theme"),
-        ))
+        .child(
+            row()
+                .gap(2.0)
+                .child(
+                    small(format!("Search  {}", command_key("K")))
+                        .on_press(|s: &mut State, _: &mut Tx| s.open_palette())
+                        .build(k)
+                        .key("search"),
+                )
+                .child(
+                    small(format!("Theme: {}", s.settings.theme.words()))
+                        .on_press(|s: &mut State, tx: &mut Tx| s.next_theme(tx))
+                        .build(k)
+                        .key("theme"),
+                ),
+        )
         .child(text("? shows the keys").font(k.ty.small).color(k.c.text_faint).px(8.0))
 }
 

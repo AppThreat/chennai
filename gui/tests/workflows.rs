@@ -187,7 +187,7 @@ fn a_run_that_ends_while_another_project_is_looked_at_asks_for_attention() {
     assert_eq!(rt.state.workflows_here().count(), 0);
     update(&mut rt, |s, tx| s.stop_workflow(1, tx));
     wait(&mut rt, |rt| rt.state.hub.sessions()[0].row().needs_you());
-    assert!(tree(&rt).contains("Needs you:"));
+    assert!(tree(&rt).contains("New: "), "{}", tree(&rt));
     command(&mut rt, '1');
     assert!(!rt.state.hub.sessions()[0].row().needs_you());
     assert_eq!(rt.state.workflows_here().count(), 1);

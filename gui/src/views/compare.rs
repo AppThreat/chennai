@@ -21,7 +21,22 @@ pub fn compared(s: &State) -> Vec<&Finding> {
 
 fn place(location: &chennai::agent::finding::Location) -> String {
     let line = location.line.map(|l| format!(":{l}")).unwrap_or_default();
-    format!("{}{line}", location.file)
+    broken(&format!("{}{line}", location.file))
+}
+
+/// A path on as many lines as a column needs, broken after its folders: a path has no spaces to
+/// wrap at.
+fn broken(path: &str) -> String {
+    let (mut out, mut width) = (String::new(), 0);
+    for part in path.split_inclusive('/') {
+        if width > 0 && width + part.chars().count() > 30 {
+            out.push('\n');
+            width = 0;
+        }
+        width += part.chars().count();
+        out.push_str(part);
+    }
+    out
 }
 
 /// What is told of each finding, with the name of each fact.

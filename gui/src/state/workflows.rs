@@ -139,8 +139,24 @@ fn result(folder: &Path) -> Content {
         let text = chennai::agent::markdown::visible(&String::from_utf8_lossy(&bytes).replace("\r\n", "\n"));
         diffs.extend(diff::parse(&text));
     }
-    let notes = files.iter().filter(|p| p.ends_with("patches.md")).flat_map(|p| lines(folder, p)).collect();
+    let notes = files.iter().filter(|p| p.ends_with("patches.md")).flat_map(|p| lines(folder, p)).flat_map(|l| wrapped(&l, 80)).collect();
     Content::Patch(diffs, notes)
+}
+
+/// A line of words as lines of at most `width` characters, broken between words where it can be.
+fn wrapped(line: &str, width: usize) -> Vec<String> {
+    let (mut out, mut last) = (Vec::new(), String::new());
+    for word in line.split(' ') {
+        if !last.is_empty() && last.chars().count() + word.chars().count() >= width {
+            out.push(std::mem::take(&mut last));
+        }
+        if !last.is_empty() {
+            last.push(' ');
+        }
+        last.push_str(word);
+    }
+    out.push(last);
+    out
 }
 
 /// Show `folder` in the file manager of the system.
@@ -190,6 +206,11 @@ impl State {
 
     /// Queue a workflow of the project on screen. Returns whether it was taken.
     pub fn start_workflow(&mut self, what: Start, tx: &mut Tx) -> bool {
+        self.start_told(what, true, tx)
+    }
+
+    /// Start a run, and say that it started unless the caller says something of its own.
+    fn start_told(&mut self, what: Start, told: bool, tx: &mut Tx) -> bool {
         let Some(at) = self.index() else { return false };
         match self.hub.start(at, what) {
             Ok(_) => {
@@ -201,7 +222,9 @@ impl State {
                         chennai::hub::Status::Queued => "is queued",
                         _ => "started",
                     };
-                    self.toast(format!("The {name} {how}"), tx);
+                    if told {
+                        self.toast(format!("The {name} {how}"), tx);
+                    }
                 }
                 self.tick(tx);
                 true
@@ -223,7 +246,7 @@ impl State {
         let count = ids.len();
         let mut taken = 0;
         for id in ids {
-            if !self.start_workflow(Start::PatchOf(id), tx) {
+            if !self.start_told(Start::PatchOf(id), count == 1, tx) {
                 break;
             }
             taken += 1;

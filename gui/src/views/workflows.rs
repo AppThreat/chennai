@@ -7,7 +7,7 @@ use crate::state::scrolls::Watched;
 use crate::state::workflows::{Content, Item, Shown};
 use chennai::agent::markdown::visible;
 use chennai::hub::workflow::{Record, Stage};
-use chennai::hub::{Past, Start, Status, Workflow};
+use chennai::hub::{Kind, Past, Start, Status, Workflow};
 use rune::{Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, TextInput};
 use std::borrow::Cow;
@@ -49,6 +49,14 @@ pub fn number(value: u64) -> String {
     out
 }
 
+/// What a run is about. A patch is told by its finding, whose id comes after the title.
+fn about(kind: &Kind) -> String {
+    match kind {
+        Kind::Patch(finding) => format!("{} ({})", finding.title, finding.id),
+        other => other.about(),
+    }
+}
+
 /// What the list and the detail say about a run of either kind.
 struct Run<'a> {
     kind: String,
@@ -62,7 +70,7 @@ impl<'a> Run<'a> {
     fn now(w: &'a Workflow) -> Run<'a> {
         Run {
             kind: w.kind.name().into(),
-            about: visible(&w.kind.about()),
+            about: visible(&about(&w.kind)),
             status: w.status.words().into(),
             seconds: w.time().as_secs_f64(),
             record: &w.record,

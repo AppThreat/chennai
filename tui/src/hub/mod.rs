@@ -166,7 +166,10 @@ impl Session {
                 None if self.asleep => "asleep".into(),
                 None => match driver.app.findings.all.len() {
                     0 => "ready".into(),
-                    _ => format!("{} findings", driver.app.findings.open_count()),
+                    _ => match driver.app.findings.open_count() {
+                        1 => "1 finding".to_string(),
+                        n => format!("{n} findings"),
+                    },
                 },
             },
         };
