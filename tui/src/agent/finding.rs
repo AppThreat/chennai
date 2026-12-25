@@ -522,7 +522,6 @@ impl TokenLedger {
     }
 
     /// Total tokens (input + output + cache read).
-    #[allow(dead_code)]
     pub fn total_tokens(&self) -> u64 {
         self.input + self.output + self.cache_read
     }
@@ -551,14 +550,6 @@ pub struct LedgerDelta {
     pub output: u64,
     pub cache_read: u64,
     pub turns: u64,
-}
-
-impl LedgerSnapshot {
-    /// Total tokens (input + output + cache read), counted as the ledger and its deltas count.
-    #[allow(dead_code)]
-    pub fn total_tokens(&self) -> u64 {
-        self.input + self.output + self.cache_read
-    }
 }
 
 impl LedgerDelta {
@@ -782,7 +773,7 @@ pub struct AuditProgress {
 
 impl AuditProgress {
     /// Create a new empty progress record.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
     }

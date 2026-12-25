@@ -8,12 +8,20 @@
 name = "chennai"
 version = "2.0.0"
 edition = "2024"
+rust-version = "1.101"
 description = "Interactive terminal UI for exploring AppThreat atom files"
 license = "MIT"
+
+# The library is what the command line and the desktop interface in ../gui share.
+[lib]
+name = "chennai"
+path = "src/lib.rs"
 
 [[bin]]
 name = "chennai"
 path = "src/main.rs"
+# The library has the same name, and its documentation is the one to keep.
+doc = false
 
 [dependencies]
 ratatui = "0.30"
@@ -38,7 +46,7 @@ flate2 = "1"
 # Job objects, which end what chennai started when it ends, and the identity of a file, which the
 # removal of a session needs. ctrlc brings the crate in already.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 jsonschema = { version = "0.67", default-features = false }

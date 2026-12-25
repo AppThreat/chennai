@@ -23,7 +23,7 @@ pub fn golem_report_path(source_dir: &Path) -> PathBuf {
     source_dir.join(GOLEM_REPORT_FILENAME)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn golem_dataflow_path(source_dir: &Path) -> PathBuf {
     source_dir.join(GOLEM_DATAFLOW_FILENAME)
 }

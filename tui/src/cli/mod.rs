@@ -1,0 +1,26 @@
+//! The parts of the command line.
+
+pub mod args;
+mod audit;
+pub mod commands;
+pub mod gui;
+pub mod headless;
+pub mod terminal;
+
+use std::path::{Path, PathBuf};
+
+/// Add the user's own rule file and `files` to the built-in rules.
+pub fn use_rules(files: &[PathBuf]) {
+    chennai::startup::use_rules(files).unwrap_or_else(|e| exit_unreadable(&e));
+}
+
+/// A command that analyzes begins: name its project, and remove what runs that are over left.
+fn begin(path: &Path) {
+    chennai::startup::begin_analysis(path).unwrap_or_else(|e| exit_unreadable(&e));
+}
+
+/// Leave with status 2 when a report cannot be read, apart from the 1 of `--fail-on`.
+pub fn exit_unreadable(error: &str) -> ! {
+    eprintln!("error: {error}");
+    chennai::shared::run::exit(2);
+}

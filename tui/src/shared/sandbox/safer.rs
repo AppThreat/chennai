@@ -176,7 +176,8 @@ pub(super) fn start(program: &Path, project: Option<&Path>) -> Command {
         None => Command::new(program),
     };
     command.stdin(Stdio::null()).current_dir(std::env::temp_dir());
-    for (name, _) in std::env::vars_os() {
+    crate::shared::environment::apply(&mut command);
+    for (name, _) in crate::shared::environment::vars_os() {
         if name.to_str().is_some_and(super::grants::is_credential) {
             command.env_remove(&name);
         }

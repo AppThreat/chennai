@@ -50,24 +50,9 @@ impl RusiCtx {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn detail(&self, name: &str) -> String {
         query::detail_declaration(&self.report.report, name)
-    }
-
-    #[allow(dead_code)]
-    pub fn callgraph(&self, pattern: Option<&str>, limit: usize) -> String {
-        query::query_callgraph(&self.report.report, pattern, limit)
-    }
-
-    #[allow(dead_code)]
-    pub fn dataflow(&self, pattern: Option<&str>, limit: usize) -> String {
-        query::query_dataflow(&self.report.report, pattern, limit)
-    }
-
-    #[allow(dead_code)]
-    pub fn crypto(&self, pattern: Option<&str>) -> String {
-        query::query_crypto(&self.report.report, pattern)
     }
 }
 

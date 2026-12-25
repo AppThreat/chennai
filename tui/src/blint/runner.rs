@@ -12,8 +12,6 @@ pub const BLINT_REVIEWS_SUFFIX: &str = "-reviews.json";
 pub const BLINT_FUZZABLES_SUFFIX: &str = "-fuzzables.json";
 #[allow(dead_code)]
 pub const BLINT_SBOM_FILENAME: &str = "sbom.cdx.json";
-#[allow(dead_code)]
-pub const BLINT_CALLGRAPH_FILENAME: &str = "callgraph.graphml";
 
 /// Locate the `blint` binary. Checks, in order:
 /// 1. `BLINT_CMD` environment variable
@@ -53,18 +51,19 @@ pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<
         scan_args.push("--disassemble");
         scan_args.push("--export-callgraph-graphml");
     }
-    let status = Launch::new(Tool::Blint, &blint_bin)
+    let (status, complaint) = Launch::new(Tool::Blint, &blint_bin)
         .reads(artifact_path)
         .writes(output_dir)
         .args(&scan_args)
         // Stdout belongs to the JSON document of a run.
         .stdout(crate::shared::messages())
         .stderr(crate::shared::messages())
-        .status()
+        .status_and_complaint()
         .map_err(|e| format!("failed to execute blint scan: {e}"))?;
 
     if !status.success() {
-        return Err(format!("blint scan exited with {status}"));
+        let why = complaint.map(|c| format!(": {c}")).unwrap_or_default();
+        return Err(format!("blint scan exited with {status}{why}"));
     }
 
     // blint names the metadata file after the full input file name *including* its

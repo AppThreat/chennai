@@ -1,4 +1,6 @@
 pub mod backend;
+pub mod console;
+pub mod environment;
 pub mod facts;
 pub mod flow_proof;
 pub mod offline;
@@ -26,6 +28,44 @@ pub fn screen_in_use() -> bool {
 /// drawn, because they would be written across it.
 pub fn messages() -> Errors {
     if screen_in_use() { Errors::Null } else { Errors::Inherit }
+}
+
+/// Say `line` about a program or a file of the project, unless an interface is open.
+pub fn remark(line: &str) {
+    if !screen_in_use() {
+        eprintln!("{line}");
+    }
+}
+
+/// Whether a line that a program printed names what went wrong.
+pub fn names_an_error(line: &str) -> bool {
+    ["Error", "Exception", "error:", "Failure", "OutOfMemory"].iter().any(|word| line.contains(word))
+}
+
+/// The line of what a program printed that says why it failed: the first one that names an error,
+/// or else the last one. Colors and other control characters are taken out or made visible.
+pub fn complaint(said: &str) -> Option<String> {
+    let lines: Vec<String> = said.lines().map(without_colors).collect();
+    // Indented lines are those of a stack trace.
+    let named = lines.iter().find(|l| {
+        !l.starts_with(char::is_whitespace) && !l.starts_with("WARNING") && !l.starts_with("at ") && names_an_error(l)
+    });
+    let line = named.or_else(|| lines.iter().rev().find(|l| !l.trim().is_empty()))?;
+    let line: String = line.trim().chars().take(200).collect();
+    Some(crate::agent::markdown::visible(&line).to_string())
+}
+
+fn without_colors(line: &str) -> String {
+    let mut chars = line.chars().peekable();
+    let mut plain = String::new();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.next_if_eq(&'[').is_some() {
+            chars.by_ref().find(|c| c.is_ascii_alphabetic());
+        } else if c != '\r' {
+            plain.push(c);
+        }
+    }
+    plain
 }
 
 pub use slice_fmt::{

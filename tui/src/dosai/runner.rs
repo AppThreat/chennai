@@ -21,19 +21,19 @@ pub fn find_dosai() -> Result<PathBuf, String> {
 }
 
 /// Path to the dosai dataflows JSON report inside `source_dir`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn dosai_dataflows_path(source_dir: &Path) -> PathBuf {
     source_dir.join(DOSAI_DATAFLOWS_FILENAME)
 }
 
 /// Path to the dosai methods JSON report inside `source_dir`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn dosai_methods_path(source_dir: &Path) -> PathBuf {
     source_dir.join(DOSAI_METHODS_FILENAME)
 }
 
 /// Path to the dosai crypto JSON report inside `source_dir`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn dosai_crypto_path(source_dir: &Path) -> PathBuf {
     source_dir.join(DOSAI_CRYPTO_FILENAME)
 }
@@ -70,7 +70,7 @@ pub fn run_dosai(source_dir: &Path, out_dir: &Path) -> Result<Vec<PathBuf>, Stri
     std::fs::write(&patterns, PATTERNS).map_err(|e| format!("{}: {e}", patterns.display()))?;
 
     // 1. Dataflows (required).
-    let status = Launch::new(Tool::Dosai, &dosai_bin)
+    let (status, complaint) = Launch::new(Tool::Dosai, &dosai_bin)
         .reads(source_dir)
         .reads(work.path())
         .writes(out_dir)
@@ -88,11 +88,12 @@ pub fn run_dosai(source_dir: &Path, out_dir: &Path) -> Result<Vec<PathBuf>, Stri
         ])
         .stdout(std::process::Stdio::null())
         .stderr(crate::shared::messages())
-        .status()
+        .status_and_complaint()
         .map_err(|e| format!("failed to execute dosai dataflows: {e}"))?;
 
     if !status.success() {
-        return Err(format!("dosai dataflows exited with {status}"));
+        let why = complaint.map(|c| format!(": {c}")).unwrap_or_default();
+        return Err(format!("dosai dataflows exited with {status}{why}"));
     }
     if !df_path.is_file() {
         return Err(format!(
@@ -127,10 +128,10 @@ fn run_optional(bin: &Path, source_dir: &Path, args: &[&str], out_path: &Path, l
             outputs.push(out_path.to_path_buf());
         }
         Ok(status) => {
-            eprintln!("dosai {label} did not produce usable output (exit {status}); continuing with dataflows only.");
+            crate::shared::remark(&format!("dosai {label} did not produce usable output (exit {status}); continuing with dataflows only."));
         }
         Err(e) => {
-            eprintln!("dosai {label} could not be executed ({e}); continuing with dataflows only.");
+            crate::shared::remark(&format!("dosai {label} could not be executed ({e}); continuing with dataflows only."));
         }
     }
 }

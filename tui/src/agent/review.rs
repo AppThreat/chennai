@@ -185,7 +185,7 @@ pub fn run(
     };
     std::thread::scope(|scope| {
         for _ in 1..jobs.clamp(1, pending.len()) {
-            scope.spawn(work);
+            scope.spawn(crate::shared::run::scoped(work));
         }
         work();
     });

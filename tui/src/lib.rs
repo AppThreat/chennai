@@ -1,0 +1,48 @@
+//! Everything of chennai but its command line, for the interfaces that show it.
+//!
+//! [`startup::start`] opens a project and gives a [`driver::Driver`], which holds the state
+//! ([`app::App`]) and does the work that goes on beside the keys. The terminal interface draws that
+//! state with [`ui::render`]; another interface draws it in its own way.
+
+pub mod agent;
+pub mod analysis;
+pub mod app;
+mod blint;
+pub mod bom;
+pub mod commands;
+pub mod config;
+mod dosai;
+pub mod driver;
+pub mod engine;
+pub mod evidence;
+pub mod findings;
+pub mod highlight;
+mod golem;
+pub mod keys;
+mod kosi;
+pub mod mcp;
+pub mod model;
+pub mod overview;
+pub mod palette;
+pub mod present;
+pub mod repl;
+mod rusi;
+pub mod scan;
+pub mod session;
+pub mod shared;
+pub mod startup;
+pub mod tree;
+pub mod ui;
+pub mod views;
+pub mod wake;
+
+/// Print to stderr only when debug mode is active.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! debug_eprintln {
+    ($cond:expr, $($arg:tt)*) => {
+        if $cond {
+            eprintln!($($arg)*);
+        }
+    };
+}

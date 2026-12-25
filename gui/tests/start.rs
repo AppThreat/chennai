@@ -1,0 +1,107 @@
+//! Before a project is open: the welcome page, the questions of a start and a start that fails.
+
+mod support;
+
+use chennai_gui::state::State;
+use chennai_gui::state::settings::Settings;
+use chennai_gui::state::start::Phase;
+use std::sync::mpsc;
+use support::*;
+
+#[test]
+fn the_welcome_page_lists_recent_projects_and_offers_a_folder() {
+    let settings = Settings { recent: vec!["/work/shop".into()], ..Default::default() };
+    let mut state = State::default();
+    state.settings = settings;
+    let rt = start(state);
+    assert!(has(&rt, "open-folder") && has(&rt, "recent-0"));
+    assert!(tree(&rt).contains("Open /work/shop"));
+}
+
+#[test]
+fn a_question_of_the_start_is_answered_in_a_dialog() {
+    let mut rt = start(State::default());
+    let (tx, rx) = mpsc::channel();
+    let handle = rt.state.jobs.handle().unwrap();
+    handle.update(move |s, _| {
+        s.start.begin("/work/shop".into());
+        s.start.step("Prepare the analysis");
+        s.start.ask("Install atom with npm?".into(), tx);
+    });
+    settle(&mut rt);
+    assert!(tree(&rt).contains("Install atom with npm?"));
+    click(&mut rt, "answer-yes");
+    assert_eq!(rx.try_recv(), Ok(true));
+    assert!(rt.state.start.question.is_none());
+}
+
+#[test]
+fn a_folder_that_cannot_be_opened_says_why_and_offers_to_try_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = start(State::default());
+    let handle = rt.state.jobs.handle().unwrap();
+    let missing = dir.path().join("not-there");
+    handle.update(move |s, _| chennai_gui::bridge::open(s, missing));
+    wait(&mut rt, |rt| matches!(rt.state.start.phase, Phase::Failed(_)));
+    assert!(has(&rt, "retry") && has(&rt, "why"));
+    click(&mut rt, "back");
+    assert_eq!(rt.state.start.phase, Phase::Welcome);
+}
+
+#[test]
+fn the_menu_bar_has_the_recent_projects_and_does_what_its_entries_say() {
+    use chennai_gui::menu;
+    use chennai_gui::state::Section;
+    use chennai_gui::state::settings::Theme;
+    use rune::MenuItem;
+
+    fn find(items: &[MenuItem<State>], title: &str) -> Option<MenuItem<State>> {
+        items.iter().find_map(|item| {
+            let below = || item.children().and_then(|children| find(children, title));
+            (item.title() == title).then(|| item.clone()).or_else(below)
+        })
+    }
+    let items = menu::items(&["/work/shop".into()]);
+    for title in ["Open folder...", "/work/shop", "Close project", "Findings", "Command palette", "Dark", "Back", "Keys of the window"] {
+        assert!(find(&items, title).is_some(), "no {title}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = start(State::default());
+    open(&mut rt, project(dir.path()));
+    let handle = rt.state.jobs.handle().unwrap();
+    for title in ["Components", "Dark", "Back", "Command palette"] {
+        let item = find(&items, title).unwrap();
+        handle.update(move |s, tx| {
+            item.invoke(s, tx);
+        });
+        settle(&mut rt);
+    }
+    assert_eq!(rt.state.settings.theme, Theme::Dark);
+    assert_eq!(rt.state.section, Section::Findings);
+    assert!(rt.state.palette.open.is_some());
+    let close = find(&items, "Close project").unwrap();
+    handle.update(move |s, tx| {
+        close.invoke(s, tx);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.start.phase, Phase::Welcome);
+    assert!(rt.state.project.is_none() && has(&rt, "open-folder"));
+}
+
+#[test]
+fn a_project_is_opened_when_the_shell_has_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let ready = chennai_gui::environment::Ready::default();
+    let mut state = State::default();
+    state.shell = Some(ready.clone());
+    let mut rt = start(state);
+    let project = dir.path().join("gone");
+    rt.state.jobs.handle().unwrap().update(move |s, _| chennai_gui::bridge::open(s, project));
+    for _ in 0..20 {
+        settle(&mut rt);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(rt.state.start.phase, Phase::Starting);
+    ready.set(()).unwrap();
+    wait(&mut rt, |rt| matches!(rt.state.start.phase, Phase::Failed(_)));
+}

@@ -1,0 +1,658 @@
+//! What the command line takes.
+
+use chennai::agent::report::{ExportFormat, MinSeverity, ReportFormat, SchemaVersion};
+use chennai::shared;
+use clap::Parser;
+use std::path::PathBuf;
+
+pub use chennai::config::{role_effort, role_model};
+
+/// Find weaknesses in a project and explore its code, data flows and dependencies.
+#[derive(Parser, Debug)]
+#[command(name = "chennai", version)]
+pub struct Args {
+    /// Project path (directory, .atom file or binary) to analyse.
+    /// Omit this to run a subcommand (e.g. `chennai setup`).
+    #[arg()]
+    pub path: Option<PathBuf>,
+    #[arg(long)]
+    pub engine: Option<String>,
+    /// Run the analyzers and other programs in a sandbox made with safer-exec: off (the default),
+    /// auto (where it can be had) or require (else nothing runs). Also `sandbox` in
+    /// ~/.config/chennai/config.toml and CHENNAI_SANDBOX.
+    #[arg(long, global = true, value_enum)]
+    pub sandbox: Option<shared::sandbox::Mode>,
+    /// The colors: dark, light, no-color or 16-color. Without it dark, or no colors when
+    /// NO_COLOR is set.
+    #[arg(long)]
+    pub theme: Option<String>,
+    #[arg(long)]
+    pub source: Option<String>,
+    #[arg(long)]
+    pub ask: Option<String>,
+    #[arg(long)]
+    pub provider: Option<String>,
+    #[arg(long)]
+    pub model: Option<String>,
+    #[arg(long)]
+    pub api_key: Option<String>,
+    /// Base URL for the LLM API (e.g., https://api.deepseek.com for OpenAI-compatible,
+    /// or https://api.deepseek.com/anthropic for Anthropic-compatible).
+    #[arg(long)]
+    pub base_url: Option<String>,
+    /// Directory to write markdown reports into. Defaults to `.chen/chennai-reports/`
+    /// under the source root (or atom directory when --source is not set).
+    #[arg(long)]
+    pub reports_dir: Option<PathBuf>,
+    /// Omit the `thinking` block from the LLM request body. Use with Anthropic-compatible
+    /// endpoints (e.g. DeepSeek) that may not support the Anthropic-specific thinking parameter.
+    #[arg(long, default_value_t = false)]
+    pub no_thinking: bool,
+    /// Reasoning/output effort for Anthropic models (low|medium|high|xhigh|max).
+    /// Defaults to `medium`. Ignored by providers that don't support it.
+    #[arg(long)]
+    pub effort: Option<String>,
+    /// Model of one role in orchestrated mode, as role=model. May be repeated.
+    #[arg(long, value_name = "ROLE=MODEL", value_parser = role_model)]
+    pub role_model: Vec<(String, String)>,
+    /// Effort of one role in orchestrated mode, as role=effort. May be repeated.
+    #[arg(long, value_name = "ROLE=EFFORT", value_parser = role_effort)]
+    pub role_effort: Vec<(String, String)>,
+    /// Path to a custom system prompt file. Overrides the built-in system prompt entirely.
+    #[arg(long)]
+    pub system_prompt: Option<PathBuf>,
+    /// Enable debug logging of custom tool calls (atom_*, bom_*, rusi_*, golem_*, kosi_*,
+    /// dosai_*, blint_*) to timestamped JSON files under `.chen/chennai-debug-logs/`.
+    #[arg(long, default_value_t = false)]
+    pub debug: bool,
+    /// Use the orchestrator loop: the agent delegates analysis to focused
+    /// sub-agents with isolated contexts, then synthesizes their results.
+    #[arg(long, default_value_t = false)]
+    pub orchestrate: bool,
+    /// Maximum number of sub-agents the orchestrator may spawn (default 8).
+    /// This is a hard cap — the one guaranteed termination backstop.
+    #[arg(long)]
+    pub max_subagents: Option<usize>,
+    /// Advisory global turn budget. When exceeded, a warning is surfaced to
+    /// the orchestrator but sub-agents are still spawned (default 80).
+    #[arg(long)]
+    pub turn_budget: Option<u64>,
+    /// Advisory global token budget in weighted tokens (input, cache writes and output
+    /// count 1, cache reads 0.1). When exceeded, a warning is surfaced to the orchestrator
+    /// but sub-agents are still spawned (default 256,000).
+    #[arg(long)]
+    pub token_budget: Option<u64>,
+    /// Emit structured JSON on stdout (schema: chennai.audit.v2, see --schema).
+    /// Applies to --ask (headless) and --orchestrate (headless) modes.
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+    /// Shape of the --json document: v2, or v1 for consumers of the old shape.
+    #[arg(long, value_enum, default_value_t = SchemaVersion::V2)]
+    pub schema: SchemaVersion,
+    /// Also write these exports into the reports directory in headless runs: sarif, vdr
+    /// (CycloneDX) and advisory (a draft per confirmed finding, for a person to send).
+    #[arg(long, value_enum, value_delimiter = ',')]
+    pub export: Vec<ExportFormat>,
+    /// Leave findings below this severity out of the Markdown reports and the exports. The number
+    /// left out is printed, and report.json keeps all.
+    #[arg(long, value_enum)]
+    pub min_severity: Option<MinSeverity>,
+    /// Subcommand to run instead of launching the TUI.
+    #[command(subcommand)]
+    pub command: Option<CliCommand>,
+}
+
+/// Subcommands for auxiliary operations.
+#[derive(Parser, Debug)]
+#[allow(clippy::large_enum_variant)]
+pub enum CliCommand {
+    /// Open the desktop interface, chennai-gui. It is looked for next to this program and on PATH.
+    Gui {
+        /// Project path (directory, .atom file or binary). Without one the window shows the
+        /// recent projects.
+        path: Option<PathBuf>,
+        /// Source root directory.
+        #[arg(long)]
+        source: Option<String>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Directory for the reports (default: .chen/chennai-reports in the project).
+        #[arg(long)]
+        reports_dir: Option<PathBuf>,
+    },
+    /// Install or reinstall the analysis tools (cdxgen, atom, atom-parsetools) via npm.
+    Setup,
+    /// Dump the full system prompt as markdown and exit. Optionally write to a file with `-o`.
+    #[command(name = "dump-system-prompt")]
+    DumpSystemPrompt {
+        /// Project path (directory or .atom file) to build the prompt for.
+        #[arg()]
+        path: Option<PathBuf>,
+        /// Source root directory.
+        #[arg(long)]
+        source: Option<String>,
+        /// Override engine binary path.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Output file path (defaults to stdout).
+        #[arg(short = 'o', long)]
+        output: Option<PathBuf>,
+    },
+    /// Deterministic audit: run a fixed pipeline of sub-agents in a fixed order.
+    ///
+    /// Unlike `--orchestrate` (which lets an LLM decide which roles to spawn),
+    /// `audit` runs a code-driven pipeline so the orchestration shape is
+    /// deterministic and the run is scriptable in CI.
+    ///
+    /// Default fixed pipeline: recon → sink-hunter → taint-prover → auth-boundary → supply-chain → reporter
+    ///
+    /// Only the pipeline shape and cost envelope are deterministic; the LLM's
+    /// per-stage text is not. Recommend `--effort high` (or `--effort max`) and
+    /// temperature 0 where supported for maximum reproducibility.
+    Audit {
+        /// Leave out the findings that this file lists, written with `chennai triage baseline`.
+        #[arg(long, value_name = "FILE")]
+        baseline: Option<PathBuf>,
+        /// Also use the scan rules of this TOML file. Can be given more than once.
+        #[arg(long, value_name = "FILE")]
+        rules: Vec<PathBuf>,
+        /// Project path (directory, .atom file or binary) to analyse.
+        #[arg()]
+        path: Option<PathBuf>,
+        /// Source root directory.
+        #[arg(long)]
+        source: Option<String>,
+        /// Override engine binary path.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Analysis objective (free text). Defaults to a full security audit.
+        #[arg(long)]
+        objective: Option<String>,
+        /// Audit only what changed since this revision, such as origin/main: everything between the
+        /// merge base and the files on disk. One role reviews the change instead of the full
+        /// pipeline, and findings that do not touch a changed function are set aside.
+        #[arg(long, value_name = "REVISION")]
+        since: Option<String>,
+        /// Override the default pipeline with a comma-separated list of role names.
+        /// Reporter must be last. Example: --pipeline recon,sink-hunter,reporter
+        #[arg(long, value_delimiter = ',')]
+        pipeline: Option<Vec<String>>,
+        /// Directory to write markdown/JSON reports into.
+        #[arg(long)]
+        reports_dir: Option<PathBuf>,
+        /// Advisory per-stage turn budget (default: role-dependent).
+        #[arg(long)]
+        turn_budget: Option<u64>,
+        /// Token budget of the run in weighted tokens (input, cache writes and output count 1,
+        /// cache reads 0.1). Each stage keeps a share, and a stage that uses up its allowance
+        /// gets one last turn (default 2,000,000).
+        #[arg(long)]
+        token_budget: Option<u64>,
+        /// LLM provider (anthropic|openai).
+        #[arg(long)]
+        provider: Option<String>,
+        /// LLM model name.
+        #[arg(long)]
+        model: Option<String>,
+        /// API key for the LLM provider.
+        #[arg(long)]
+        api_key: Option<String>,
+        /// Base URL for the LLM API.
+        #[arg(long)]
+        base_url: Option<String>,
+        /// Reasoning/output effort for Anthropic models (low|medium|high|xhigh|max).
+        #[arg(long)]
+        effort: Option<String>,
+        /// Model of one role, as role=model, for example reporter=claude-sonnet-5-6.
+        /// May be repeated.
+        #[arg(long, value_name = "ROLE=MODEL", value_parser = role_model)]
+        role_model: Vec<(String, String)>,
+        /// Effort of one role, as role=effort. May be repeated.
+        #[arg(long, value_name = "ROLE=EFFORT", value_parser = role_effort)]
+        role_effort: Vec<(String, String)>,
+        /// Omit the thinking block from the LLM request body.
+        #[arg(long, default_value_t = false)]
+        no_thinking: bool,
+        /// Emit structured JSON on stdout (schema: chennai.audit.v2, see --schema).
+        #[arg(long, default_value_t = false)]
+        json: bool,
+        /// Shape of the --json document: v2, or v1 for consumers of the old shape.
+        #[arg(long, value_enum, default_value_t = SchemaVersion::V2)]
+        schema: SchemaVersion,
+        /// Enable debug logging of tool calls.
+        #[arg(long, default_value_t = false)]
+        debug: bool,
+        /// Skip unknown roles in the pipeline instead of erroring.
+        #[arg(long, default_value_t = false)]
+        skip_missing_roles: bool,
+        /// Resume a previously interrupted audit: skip stages that already completed
+        /// and restore prior findings/notes from .chen/agent-state/.
+        #[arg(long, default_value_t = false)]
+        resume: bool,
+        /// Include findings that are not asserted (refuted, mismatched, or unchecked with low
+        /// confidence) in the Markdown report. report.json always includes all.
+        #[arg(long, default_value_t = false)]
+        include_low_value: bool,
+        /// A saved BOM, or a directory with BOMs or the results of a dep-scan scan, to use as
+        /// evidence. May be repeated.
+        #[arg(long, value_name = "PATH")]
+        evidence: Vec<PathBuf>,
+        /// Also write these exports into the reports directory: sarif, vdr (CycloneDX) and
+        /// advisory (a draft per confirmed finding, for a person to send).
+        #[arg(long, value_enum, value_delimiter = ',')]
+        export: Vec<ExportFormat>,
+        /// Leave findings below this severity out of the Markdown reports and the exports. The
+        /// number left out is printed, and report.json keeps all.
+        #[arg(long, value_enum)]
+        min_severity: Option<MinSeverity>,
+        /// Do not run the refuter, which otherwise tries to disprove each asserted finding. The
+        /// rules of a threat model still apply.
+        #[arg(long, default_value_t = false)]
+        no_refute: bool,
+        /// How many findings the refuter reviews at the same time. Use 1 when the provider limits
+        /// parallel requests.
+        #[arg(long, value_name = "N", default_value_t = 4,
+              value_parser = clap::value_parser!(u64).range(1..=16))]
+        refute_jobs: u64,
+        /// Let the model write tests for the findings and run them in a container without a
+        /// network. Needs docker or podman.
+        #[arg(long, default_value_t = false)]
+        reproduce: bool,
+        /// The only image the tests may use; it is pulled when it is not present. Without this, an
+        /// official image that is already present is used.
+        #[arg(long, requires = "reproduce")]
+        reproduce_image: Option<String>,
+        /// Seconds one test may run.
+        #[arg(long, requires = "reproduce", default_value_t = 120,
+              value_parser = clap::value_parser!(u64).range(1..=3600))]
+        reproduce_timeout: u64,
+    },
+    /// Find weaknesses with a fixed set of rules, without a model, a key or a network.
+    ///
+    /// The project is analyzed first, and that analysis is used again until a file changes. The rules then look
+    /// at the paths from input to dangerous calls. A finding says that such a path exists. Nobody
+    /// has reviewed it, and the report lists the paths that the rules left out. Exit status: 0 when the
+    /// scan ran, 1 when --fail-on applies, 2 when nothing could be assessed.
+    Scan {
+        /// Project directory, or an .atom file (default: the current directory).
+        #[arg()]
+        path: Option<PathBuf>,
+        /// Source root directory.
+        #[arg(long)]
+        source: Option<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Report only what changed since this revision, such as origin/main.
+        #[arg(long, value_name = "REVISION")]
+        since: Option<String>,
+        /// Directory for the reports (default: .chen/chennai-reports in the project).
+        #[arg(long)]
+        reports_dir: Option<PathBuf>,
+        /// Print the report as JSON instead of Markdown (schema: chennai.audit.v2).
+        #[arg(long, default_value_t = false)]
+        json: bool,
+        /// Also write these exports into the reports directory: sarif, vdr (CycloneDX) and
+        /// advisory.
+        #[arg(long, value_enum, value_delimiter = ',')]
+        export: Vec<ExportFormat>,
+        /// Leave findings below this severity out of the Markdown reports and the exports.
+        #[arg(long, value_enum)]
+        min_severity: Option<MinSeverity>,
+        /// Exit with status 1 when there is a finding of at least this severity.
+        #[arg(long, value_enum, value_name = "SEVERITY")]
+        fail_on: Option<MinSeverity>,
+        /// Leave out the findings that this file lists, written with `chennai triage baseline`.
+        #[arg(long, value_name = "FILE")]
+        baseline: Option<PathBuf>,
+        /// Use this threat model instead of the one in the project. An empty file stands for none.
+        #[arg(long, value_name = "FILE")]
+        threat_model: Option<PathBuf>,
+        /// Also use the rules of this TOML file. Can be given more than once. The file
+        /// ~/.config/chennai/rules.toml is always used.
+        #[arg(long, value_name = "FILE")]
+        rules: Vec<PathBuf>,
+        /// Let analyzers build the project where they find more that way. This runs its build scripts and
+        /// macros, so use it only for code that you would build yourself. Now used for unsafe Rust code.
+        #[arg(long, default_value_t = false)]
+        allow_build: bool,
+        /// Print the rules and exit.
+        #[arg(long, default_value_t = false)]
+        list_rules: bool,
+    },
+    /// Show where input enters a project and which dangerous calls it reaches.
+    ///
+    /// Lists the entry points with the calls each one reaches, and the functions that most paths go
+    /// through. It uses the analysis of `chennai scan` and no model.
+    Surface {
+        /// The project, or an `.atom` file (default: the current directory).
+        path: Option<PathBuf>,
+        /// The source of an `.atom` file or a binary.
+        #[arg(long)]
+        source: Option<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Directory for the analysis (default: .chen/chennai-reports in the project).
+        #[arg(long)]
+        reports_dir: Option<PathBuf>,
+        /// Print the lists as JSON.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+        /// Also follow the sources and calls of this rule file. Can be given more than once.
+        #[arg(long, value_name = "FILE")]
+        rules: Vec<PathBuf>,
+    },
+    /// Explain a finding of the last scan or audit in words.
+    ///
+    /// Uses templates and no model. It says how the value gets to the dangerous call, why that is
+    /// dangerous, how it is usually fixed, and what is left to check.
+    Explain {
+        /// The id of the finding, or its start.
+        id: String,
+        /// The project.
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        /// The report with the finding (default: .chen/chennai-reports/report.json in the project).
+        #[arg(long, value_name = "FILE")]
+        report: Option<PathBuf>,
+    },
+    /// Decide about the findings of the last scan or audit.
+    ///
+    /// Without a command it lists the findings with the decisions about them. A decision holds
+    /// until the code of the finding changes.
+    Triage {
+        #[command(subcommand)]
+        action: Option<TriageCommand>,
+        /// The project.
+        #[arg(long, global = true, default_value = ".")]
+        path: PathBuf,
+        /// The report to decide about (default: .chen/chennai-reports/report.json in the project).
+        #[arg(long, global = true, value_name = "FILE")]
+        report: Option<PathBuf>,
+    },
+    /// Check rules of your own against samples.
+    ///
+    /// Scans a copy of a directory and compares the findings with its marks. A comment
+    /// `scan: <rule>` marks the line of a call that has to be found. With --rules, only the rules of
+    /// those files are compared.
+    #[command(name = "test-rules")]
+    TestRules {
+        /// The directory with the samples of one language.
+        samples: PathBuf,
+        /// The rule file to test. Can be given more than once.
+        #[arg(long, value_name = "FILE")]
+        rules: Vec<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+    },
+    /// Write patches for one finding of a saved report, each checked on a copy of the project.
+    ///
+    /// One agent writes the fixes, code checks them with a new analysis, and a second agent tries to
+    /// reject them. The result is patch files; nothing in the project is changed.
+    Patch {
+        /// The id of the finding, its beginning, or its fingerprint.
+        finding: String,
+        /// Project directory (default: cwd).
+        path: Option<PathBuf>,
+        /// The report.json with the finding (default: the one in the reports directory).
+        #[arg(long)]
+        report: Option<PathBuf>,
+        /// How many different fixes to ask for.
+        #[arg(long, value_name = "N", default_value_t = 3, value_parser = clap::value_parser!(u64).range(1..=3))]
+        max_patches: u64,
+        /// A command that runs the project's tests, such as "npm test". It runs with a shell, in copies
+        /// of the project, and it runs the project's own code. Without it no code of the project runs.
+        #[arg(long, value_name = "COMMAND")]
+        test_command: Option<String>,
+        /// Seconds the test command may run.
+        #[arg(long, requires = "test_command", default_value_t = 600,
+              value_parser = clap::value_parser!(u64).range(1..=7200))]
+        test_timeout: u64,
+        /// Directory for the patches and, without --report, of the report.
+        #[arg(long)]
+        reports_dir: Option<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+        /// The most weighted tokens the run may use.
+        #[arg(long, default_value_t = 400_000)]
+        token_budget: u64,
+        /// LLM provider to use (anthropic or openai).
+        #[arg(long)]
+        provider: Option<String>,
+        /// LLM model name.
+        #[arg(long)]
+        model: Option<String>,
+        /// API key for the LLM provider.
+        #[arg(long)]
+        api_key: Option<String>,
+        /// Custom API base URL.
+        #[arg(long)]
+        base_url: Option<String>,
+        /// Reasoning effort: low, medium, high, xhigh or max.
+        #[arg(long)]
+        effort: Option<String>,
+        /// Model of one role (patcher or patch-reviewer), as role=model. May be repeated.
+        #[arg(long, value_name = "ROLE=MODEL", value_parser = role_model)]
+        role_model: Vec<(String, String)>,
+        /// Effort of one role, as role=effort. May be repeated.
+        #[arg(long, value_name = "ROLE=EFFORT", value_parser = role_effort)]
+        role_effort: Vec<(String, String)>,
+        /// Omit the thinking block from the LLM request body.
+        #[arg(long, default_value_t = false)]
+        no_thinking: bool,
+        /// Print patches.json on stdout.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Serve the analysis tools to another agent over the Model Context Protocol on stdio.
+    ///
+    /// No model and no API key is used. Without the --allow options the server only reads.
+    Mcp {
+        /// A directory whose projects may be opened (repeatable). The default is the working directory.
+        #[arg(long)]
+        allow_dir: Vec<PathBuf>,
+        /// Let the client start analyzers and BOM tools, which write into the project.
+        #[arg(long, default_value_t = false)]
+        allow_analysis: bool,
+        /// Let the client evaluate free expressions. They can run any code on this machine.
+        #[arg(long, default_value_t = false)]
+        allow_eval: bool,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+    },
+    /// Analyze a project for later use, without a model: the atom or the report of its analyzer, the
+    /// SBOM and what the BOM rules say about it. An analysis that exists is kept.
+    Analyze {
+        /// Project directory, or a binary that has a blint report.
+        #[arg()]
+        path: Option<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+    },
+    /// Show and remove what chennai has written for a project.
+    ///
+    /// Atoms, caches, reports, audit state and decisions lie in the `.chen` folder of the project.
+    /// Files of the project itself, `.chennai/` and `.chen/agents/` are never removed, and a file
+    /// that chennai does not know is kept and named.
+    Session {
+        #[command(subcommand)]
+        action: SessionCommand,
+    },
+    /// Say what a scan of a project needs and which of it is missing here.
+    ///
+    /// Looks at the languages of the project, the analyzers, the programs that they start and the build
+    /// files. Runs nothing of the project. The exit status is 1 when a language cannot be analyzed.
+    Doctor {
+        /// Project directory (default: the current directory).
+        #[arg()]
+        path: Option<PathBuf>,
+        /// Path to the chennai-engine binary.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Print the result as JSON.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Work with the project's threat model.
+    #[command(name = "threat-model")]
+    ThreatModel {
+        #[command(subcommand)]
+        action: ThreatModelCommand,
+    },
+    /// Render a report.json again, without a model.
+    Report {
+        /// The report.json of a run.
+        #[arg()]
+        report: PathBuf,
+        #[arg(long, value_enum, default_value_t = ReportFormat::Short)]
+        format: ReportFormat,
+        /// The project, for the code in the html form (default: the project that the report is in).
+        #[arg(long, value_name = "DIR")]
+        source: Option<PathBuf>,
+        /// A file, or a directory to write into. Without it the result goes to stdout.
+        #[arg(short = 'o', long)]
+        output: Option<PathBuf>,
+        /// Leave findings below this severity out.
+        #[arg(long, value_enum)]
+        min_severity: Option<MinSeverity>,
+        /// Show findings that are not asserted in the short form too.
+        #[arg(long, default_value_t = false)]
+        include_low_value: bool,
+    },
+    /// Compare two report.json files by fingerprint.
+    Diff {
+        old: PathBuf,
+        new: PathBuf,
+        /// Print the difference as JSON.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+        /// Exit with status 1 when the new report asserts a finding that the old one did not.
+        #[arg(long, value_enum)]
+        fail_on: Option<FailOn>,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum SessionCommand {
+    /// What the project holds, by folder, with size, age and owner.
+    List {
+        /// The project (default: the current directory).
+        path: Option<PathBuf>,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Every file that chennai keeps for the project, with its class.
+    Show {
+        /// The project (default: the current directory).
+        path: Option<PathBuf>,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove atoms, slices, caches, tool logs and leftovers of ended runs.
+    Clear {
+        #[command(flatten)]
+        options: RemovalOptions,
+        /// Remove the caches that all projects share and the leftovers of all runs instead.
+        #[arg(long, conflicts_with = "path")]
+        all_projects: bool,
+    },
+    /// Pack reports, audit state, decisions and notes into one file outside the project, then
+    /// remove them and what `clear` removes. Decisions and notes stay.
+    Archive {
+        #[command(flatten)]
+        options: RemovalOptions,
+    },
+    /// Remove everything that chennai made for the project, except decisions and notes.
+    Delete {
+        #[command(flatten)]
+        options: RemovalOptions,
+        /// Remove decisions about findings and remembered facts as well.
+        #[arg(long)]
+        with_decisions: bool,
+    },
+}
+
+#[derive(clap::Args, Debug)]
+pub struct RemovalOptions {
+    /// The project (default: the current directory).
+    pub path: Option<PathBuf>,
+    /// Say what would be removed and kept, and change nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Do not ask. `delete` needs this without a terminal.
+    #[arg(long)]
+    pub yes: bool,
+    /// Print the result as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum TriageCommand {
+    /// The finding is real. It stays in the reports.
+    Accept {
+        /// The id of the finding, or its start.
+        id: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// The finding is not a problem. Reports leave it out and give the reason.
+    Dismiss {
+        /// The id of the finding, or its start.
+        id: String,
+        #[arg(long)]
+        reason: String,
+    },
+    /// Leave the finding out until a date.
+    Postpone {
+        /// The id of the finding, or its start.
+        id: String,
+        /// The day on which it is back, such as 2027-03-31 (default: in 30 days).
+        #[arg(long)]
+        until: Option<chrono::NaiveDate>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Take a decision back.
+    Clear {
+        /// The id of the finding, or its start.
+        id: String,
+    },
+    /// Record all findings without a decision as known, so that later runs show only new ones.
+    Baseline {
+        /// Write them to a file for --baseline, instead of storing them for this user.
+        #[arg(long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum ThreatModelCommand {
+    /// Write a draft of .chennai/threat-model.md from what the analyzer reports, for a person to
+    /// edit. Uses no model and never overwrites a file.
+    Init {
+        /// Project path (directory, .atom file or binary).
+        #[arg()]
+        path: Option<PathBuf>,
+        /// Source root directory.
+        #[arg(long)]
+        source: Option<String>,
+        /// Override engine binary path.
+        #[arg(long)]
+        engine: Option<String>,
+    },
+}
+
+/// What makes `chennai diff` fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum FailOn {
+    New,
+}

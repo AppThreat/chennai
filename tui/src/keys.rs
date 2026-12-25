@@ -1,9 +1,9 @@
 //! What each key does. One table is behind the key handler, the key overview and the actions of
 //! the palette, so that they cannot say different things.
 
-use crate::app::{App, Panel};
+use crate::app::{App, FlowPane, InitPhase, Panel, Screen};
 use crate::findings::Pane;
-use crate::ui::palette::Palette;
+use crate::palette::Palette;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::path::Path;
 
@@ -17,6 +17,12 @@ pub enum Context {
     Findings,
     /// The path or the code of the findings view.
     InsideFinding,
+    /// Over the message of something that failed.
+    Failure,
+    /// The list of data flows.
+    Flows,
+    /// The steps of the chosen flow.
+    FlowSteps,
     /// While the reason for dismissing a finding is typed.
     Reason,
     Panels,
@@ -34,12 +40,15 @@ pub enum Context {
 
 impl Context {
     /// In the order of the key overview.
-    pub const ALL: [Context; 15] = [
+    pub const ALL: [Context; 18] = [
         Context::Anywhere,
         Context::Panels,
         Context::Findings,
         Context::InsideFinding,
         Context::Reason,
+        Context::Failure,
+        Context::Flows,
+        Context::FlowSteps,
         Context::Table,
         Context::Filter,
         Context::Detail,
@@ -58,9 +67,12 @@ impl Context {
             Context::Panels => "In the panels, outside the REPL",
             Context::Findings => "Findings",
             Context::InsideFinding => "Findings, below the list",
+            Context::Flows => "Data flows",
+            Context::FlowSteps => "Data flows, in the steps of a flow",
+            Context::Failure => "Over the message of something that failed",
             Context::Reason => "While the reason for dismissing a finding is typed",
             Context::Table => "Tables",
-            Context::Filter => "While a table filter is typed",
+            Context::Filter => "While a filter is typed",
             Context::Detail => "Next to an open detail pane",
             Context::InsideDetail => "In the detail pane",
             Context::Agent => "Answer of the agent",
@@ -79,10 +91,14 @@ pub enum Action {
     Save,
     Help,
     Quit,
+    /// Ctrl+C.
+    Interrupt,
     Leave,
     Cancel,
     NextPanel,
     PreviousPanel,
+    HistoryBack,
+    HistoryForward,
     Up,
     Down,
     PageUp,
@@ -105,8 +121,10 @@ pub enum Action {
     Accept,
     Dismiss,
     Postpone,
-    Reopen,
+    Undo,
     Filter,
+    Group,
+    Editor,
     Sort,
     Erase,
     Thinking,
@@ -119,38 +137,44 @@ pub enum Action {
     LineEnd,
 }
 
-/// A key, and whether Ctrl is held with it.
+/// A key, and whether Ctrl and whether Alt is held with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Key(pub KeyCode, pub bool);
+pub struct Key(pub KeyCode, pub bool, pub bool);
 
 const fn on(c: char) -> Key {
-    Key(KeyCode::Char(c), false)
+    Key(KeyCode::Char(c), false, false)
 }
 
 const fn ctrl(c: char) -> Key {
-    Key(KeyCode::Char(c), true)
+    Key(KeyCode::Char(c), true, false)
 }
 
-const UP: Key = Key(KeyCode::Up, false);
-const DOWN: Key = Key(KeyCode::Down, false);
-const LEFT: Key = Key(KeyCode::Left, false);
-const RIGHT: Key = Key(KeyCode::Right, false);
-const PAGE_UP: Key = Key(KeyCode::PageUp, false);
-const PAGE_DOWN: Key = Key(KeyCode::PageDown, false);
-const HOME: Key = Key(KeyCode::Home, false);
-const END: Key = Key(KeyCode::End, false);
-const ENTER: Key = Key(KeyCode::Enter, false);
-const ESC: Key = Key(KeyCode::Esc, false);
-const TAB: Key = Key(KeyCode::Tab, false);
-const BACK_TAB: Key = Key(KeyCode::BackTab, false);
-const BACKSPACE: Key = Key(KeyCode::Backspace, false);
-const DELETE: Key = Key(KeyCode::Delete, false);
+const UP: Key = Key(KeyCode::Up, false, false);
+const DOWN: Key = Key(KeyCode::Down, false, false);
+const LEFT: Key = Key(KeyCode::Left, false, false);
+const RIGHT: Key = Key(KeyCode::Right, false, false);
+const PAGE_UP: Key = Key(KeyCode::PageUp, false, false);
+const PAGE_DOWN: Key = Key(KeyCode::PageDown, false, false);
+const HOME: Key = Key(KeyCode::Home, false, false);
+const END: Key = Key(KeyCode::End, false, false);
+const ENTER: Key = Key(KeyCode::Enter, false, false);
+const ESC: Key = Key(KeyCode::Esc, false, false);
+const TAB: Key = Key(KeyCode::Tab, false, false);
+const BACK_TAB: Key = Key(KeyCode::BackTab, false, false);
+const BACKSPACE: Key = Key(KeyCode::Backspace, false, false);
+const DELETE: Key = Key(KeyCode::Delete, false, false);
+const ALT_LEFT: Key = Key(KeyCode::Left, false, true);
+const ALT_RIGHT: Key = Key(KeyCode::Right, false, true);
 /// Some terminals send this for Ctrl+Space.
-const NULL: Key = Key(KeyCode::Null, false);
+const NULL: Key = Key(KeyCode::Null, false, false);
 
 impl Key {
+    /// A key with Ctrl or Alt held is another key, so it matches only where that is named.
     fn is(self, event: &KeyEvent) -> bool {
-        self.0 == event.code && (!self.1 || event.modifiers.contains(KeyModifiers::CONTROL))
+        let held = event.modifiers;
+        self.0 == event.code
+            && (self.0 == KeyCode::Null
+                || self.1 == held.contains(KeyModifiers::CONTROL) && self.2 == held.contains(KeyModifiers::ALT))
     }
 
     /// How the key is written in the overview.
@@ -168,7 +192,11 @@ impl Key {
             KeyCode::BackTab => "Shift+Tab".into(),
             other => format!("{other:?}"),
         };
-        if self.1 { format!("Ctrl+{name}") } else { name }
+        match (self.1, self.2) {
+            (true, _) => format!("Ctrl+{name}"),
+            (_, true) => format!("Alt+{name}"),
+            _ => name,
+        }
     }
 }
 
@@ -189,8 +217,8 @@ impl Binding {
             return "1 to 9".into();
         }
         let same = |key: &Key| match key {
-            Key(KeyCode::Null, _) | Key(KeyCode::Char('@'), true) => true,
-            Key(KeyCode::Char(c), false) if c.is_uppercase() => self.keys.contains(&on(c.to_ascii_lowercase())),
+            Key(KeyCode::Null, ..) | Key(KeyCode::Char('@'), true, _) => true,
+            Key(KeyCode::Char(c), false, false) if c.is_uppercase() => self.keys.contains(&on(c.to_ascii_lowercase())),
             _ => false,
         };
         self.keys.iter().filter(|k| !same(k)).map(|k| k.name()).collect::<Vec<_>>().join(" ")
@@ -209,6 +237,7 @@ const fn offer(context: Context, keys: &'static [Key], action: Action, what: &'s
 pub const BINDINGS: &[Binding] = &[
     bind(Context::Anywhere, &[ctrl('p')], Action::Palette, "Search all views, commands and tools"),
     offer(Context::Anywhere, &[ctrl('s')], Action::Save, "Save what is shown as a Markdown report"),
+    bind(Context::Anywhere, &[ctrl('c')], Action::Interrupt, "Stop what is running, else leave chennai as q does"),
     // Panels
     offer(Context::Panels, &[on('?')], Action::Help, "Show this overview of the keys"),
     offer(Context::Panels, &[on('f'), on('F')], Action::Findings, "Show the findings of the rules"),
@@ -228,21 +257,45 @@ pub const BINDINGS: &[Binding] = &[
     bind(Context::Panels, &[END, on('G')], Action::Bottom, "Go to the last row"),
     bind(Context::Panels, &[ENTER], Action::Enter, "Open the row, or run it when it is a question"),
     offer(Context::Panels, &[on('c'), on('C')], Action::Cancel, "Stop a request that is still running"),
-    offer(Context::Panels, &[on('q'), on('Q')], Action::Quit, "Leave chennai"),
-    bind(Context::Panels, &[ESC], Action::Leave, "Stop what is running, or leave chennai when nothing is"),
+    offer(Context::Panels, &[on('q'), on('Q')], Action::Quit, "Leave chennai. It asks once more while there is something to lose"),
+    bind(Context::Panels, &[ESC], Action::Leave, "Stop what is running, or go one step back"),
     // Findings
-    bind(Context::Findings, &[ENTER, RIGHT, on('l')], Action::Into, "Go into the path of the finding, then into the code"),
+    bind(Context::Findings, &[ENTER, RIGHT, on('l')], Action::Into, "Go into the path, then the code, which then scrolls to the right"),
     bind(Context::Findings, &[on('n')], Action::NextStep, "Show the code of the next step of the path"),
     bind(Context::Findings, &[on('p')], Action::PreviousStep, "Show the code of the previous step of the path"),
     offer(Context::Findings, &[on('e')], Action::Explain, "Tell the finding in words, with the usual fix, or go back to the path"),
     offer(Context::Findings, &[on('a')], Action::Accept, "Accept the finding: it is real and stays in the list"),
     offer(Context::Findings, &[on('x')], Action::Dismiss, "Dismiss the finding, for a reason that is asked for"),
     offer(Context::Findings, &[on('z')], Action::Postpone, "Postpone the finding for 30 days"),
-    offer(Context::Findings, &[on('u')], Action::Reopen, "Take the decision about the finding back"),
+    offer(Context::Findings, &[on('u')], Action::Undo, "Undo the last decision, or take back the one about the finding"),
+    offer(Context::Findings, &[on('/')], Action::Filter, "Search the findings by words"),
+    offer(Context::Findings, &[on('w')], Action::Group, "Group the findings by file, call, CWE or severity"),
+    offer(Context::Findings, &[on('o')], Action::Editor, "Open the place in $VISUAL or $EDITOR"),
     bind(Context::Reason, &[ENTER], Action::Enter, "Dismiss the finding for this reason"),
     bind(Context::Reason, &[ESC], Action::Leave, "Do not dismiss the finding"),
     bind(Context::Reason, &[BACKSPACE], Action::Erase, "Delete the last character"),
-    bind(Context::InsideFinding, &[LEFT, on('h'), ESC], Action::Back, "Go back towards the list of findings"),
+    bind(Context::InsideFinding, &[LEFT, on('h'), ESC], Action::Back, "Scroll the code back to the left, then go towards the list"),
+    // Failures
+    bind(Context::Failure, &[UP, on('k')], Action::Up, "Scroll up"),
+    bind(Context::Failure, &[DOWN, on('j')], Action::Down, "Scroll down"),
+    bind(Context::Failure, &[PAGE_UP, on('b')], Action::PageUp, "Scroll up by a page"),
+    bind(Context::Failure, &[PAGE_DOWN, on(' ')], Action::PageDown, "Scroll down by a page"),
+    bind(Context::Failure, &[ESC], Action::Leave, "Close the message"),
+    // The views that were shown
+    bind(Context::Anywhere, &[ALT_LEFT], Action::HistoryBack, "Go back to the view before, also while typing"),
+    bind(Context::Anywhere, &[ALT_RIGHT], Action::HistoryForward, "Go forward again, also while typing"),
+    offer(Context::Panels, &[on('[')], Action::HistoryBack, "Go back to the view before, as it was left"),
+    offer(Context::Panels, &[on(']')], Action::HistoryForward, "Go forward again"),
+    // Data flows
+    bind(Context::Flows, &[ENTER, RIGHT, on('l')], Action::Into, "Go into the steps of the flow"),
+    bind(Context::FlowSteps, &[UP, on('k')], Action::Up, "Choose the step before"),
+    bind(Context::FlowSteps, &[DOWN, on('j')], Action::Down, "Choose the next step"),
+    bind(Context::FlowSteps, &[PAGE_UP, on('b')], Action::PageUp, "Move up by a page"),
+    bind(Context::FlowSteps, &[PAGE_DOWN, on(' ')], Action::PageDown, "Move down by a page"),
+    bind(Context::FlowSteps, &[HOME, on('g')], Action::Top, "Go to the first step"),
+    bind(Context::FlowSteps, &[END, on('G')], Action::Bottom, "Go to the last step"),
+    bind(Context::FlowSteps, &[ENTER], Action::Enter, "Open or close the steps of one line"),
+    bind(Context::FlowSteps, &[LEFT, on('h'), ESC], Action::Back, "Go back to the list of flows"),
     // Tables
     bind(Context::Table, &[on('/')], Action::Filter, "Filter the rows by a text"),
     bind(
@@ -254,6 +307,8 @@ pub const BINDINGS: &[Binding] = &[
     bind(Context::Filter, &[ENTER], Action::Enter, "Keep the filter and go back to the rows"),
     bind(Context::Filter, &[ESC], Action::Leave, "Remove the filter"),
     bind(Context::Filter, &[BACKSPACE], Action::Erase, "Delete the last character"),
+    bind(Context::Filter, &[UP], Action::Up, "Move up"),
+    bind(Context::Filter, &[DOWN], Action::Down, "Move down"),
     // Details
     bind(Context::Detail, &[RIGHT, on('l')], Action::Into, "Go into the detail pane"),
     bind(Context::Detail, &[ESC], Action::Leave, "Close the detail pane"),
@@ -288,7 +343,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(Context::Repl, &[DELETE], Action::EraseNext, "Delete the character after the cursor"),
     bind(Context::Repl, &[TAB], Action::NextPanel, "Go to the next panel"),
     bind(Context::Repl, &[BACK_TAB], Action::PreviousPanel, "Go to the previous panel"),
-    bind(Context::Repl, &[ESC], Action::Quit, "Leave chennai"),
+    bind(Context::Repl, &[ESC], Action::Leave, "Stop what is running, clear the line, or go back to the result"),
     bind(Context::EmptyRepl, &[on('?')], Action::Help, "Show this overview of the keys. After other text it is a question mark"),
     bind(Context::Completion, &[UP], Action::Up, "Choose the previous one"),
     bind(Context::Completion, &[DOWN], Action::Down, "Choose the next one"),
@@ -331,42 +386,113 @@ pub fn contexts(app: &App) -> Vec<Context> {
         return now;
     }
     if app.focus == Panel::Output {
-        if app.showing_findings() {
-            if app.findings.asking.is_some() {
-                now.push(Context::Reason);
-                return now;
+        match app.screen() {
+            Screen::Failure => now.push(Context::Failure),
+            Screen::Findings => {
+                if app.findings.asking.is_some() {
+                    now.push(Context::Reason);
+                    return now;
+                }
+                if app.findings.filtering {
+                    now.push(Context::Filter);
+                    return now;
+                }
+                if app.findings.pane != Pane::List {
+                    now.push(Context::InsideFinding);
+                }
+                now.push(Context::Findings);
             }
-            if app.findings.pane != Pane::List {
-                now.push(Context::InsideFinding);
-            }
-            now.push(Context::Findings);
-        } else if app.agent_active
-            || (!app.agent_transcript.is_empty() && app.output.is_none() && app.flows.is_none())
-        {
-            now.push(Context::Agent);
-        } else {
-            if app.output.is_some() {
+            Screen::Agent => now.push(Context::Agent),
+            Screen::Flows => now.push(match app.flow_pane {
+                FlowPane::List => Context::Flows,
+                FlowPane::Steps => Context::FlowSteps,
+            }),
+            Screen::Table => {
                 if app.table_filter_edit {
                     now.push(Context::Filter);
                     return now;
                 }
                 now.push(Context::Table);
-            }
-            if app.detail.is_some() {
-                if app.detail_focused {
-                    now.push(Context::InsideDetail);
-                    return now;
+                if app.detail.is_some() {
+                    if app.detail_focused {
+                        now.push(Context::InsideDetail);
+                        return now;
+                    }
+                    now.push(Context::Detail);
                 }
-                now.push(Context::Detail);
             }
+            Screen::Start => {}
         }
     }
     now.push(Context::Panels);
     now
 }
 
+/// Where the keys go now and the three keys that are used most there, with what they do in a
+/// word, for the status line.
+pub fn hints(app: &App) -> (&'static str, Vec<(String, &'static str)>) {
+    use Action::*;
+    let context = contexts(app).into_iter().rev().find(|c| !matches!(c, Context::Panels | Context::Anywhere));
+    let context = match (context, app.focus) {
+        // The empty REPL is the REPL too.
+        (Some(Context::EmptyRepl), _) => Context::Repl,
+        (Some(context), _) => context,
+        (None, _) => Context::Panels,
+    };
+    let (place, keys): (&str, [(Context, Action, &str); 3]) = match context {
+        Context::Panels | Context::Anywhere => {
+            let place = if app.focus == Panel::Summary { "Summary" } else { "Output" };
+            let what = [(Enter, "open"), (NextPanel, "next panel"), (NextView, "next view")];
+            (place, what.map(|(a, w)| (Context::Panels, a, w)))
+        }
+        Context::Findings if app.findings.all.is_empty() => {
+            let what = [(Context::Panels, Down, "scroll"), (Context::Panels, NextView, "next view"), (Context::Panels, NextPanel, "next panel")];
+            ("Findings", what)
+        }
+        Context::Findings => (
+            "Findings",
+            [(context, Into, "path"), (context, Explain, "explain"), (context, Filter, "search")],
+        ),
+        Context::InsideFinding => (
+            "Finding",
+            [(context, Back, "back"), (Context::Findings, NextStep, "next step"), (Context::Findings, Explain, "explain")],
+        ),
+        Context::Reason => ("Reason", [(context, Enter, "dismiss"), (context, Leave, "cancel"), (context, Erase, "delete")]),
+        Context::Failure => ("Message", [(context, Down, "scroll"), (context, Leave, "close"), (Context::Panels, NextPanel, "next panel")]),
+        Context::Flows => (
+            "Flows",
+            [(context, Into, "steps"), (Context::Panels, SubFlows, "sub-flows"), (Context::Panels, HistoryBack, "back")],
+        ),
+        Context::FlowSteps => ("Steps", [(context, Down, "next"), (context, Enter, "open line"), (context, Back, "flows")]),
+        Context::Table => ("Table", [(Context::Panels, Enter, "details"), (context, Filter, "filter"), (context, Sort, "sort")]),
+        Context::Filter => ("Filter", [(context, Enter, "keep"), (context, Leave, "remove"), (context, Erase, "delete")]),
+        Context::Detail => ("Table", [(context, Into, "details"), (context, Leave, "close"), (Context::Table, Filter, "filter")]),
+        Context::InsideDetail => ("Details", [(context, Down, "scroll"), (context, Back, "table"), (context, Leave, "close")]),
+        Context::Agent => ("Answer", [(context, Down, "scroll"), (context, Thinking, "thinking"), (context, Leave, "stop or close")]),
+        Context::Repl | Context::EmptyRepl => {
+            ("REPL", [(Context::Repl, Enter, "run"), (Context::Repl, Complete, "complete"), (Context::Repl, NextPanel, "next panel")])
+        }
+        Context::Completion => ("Completions", [(context, Enter, "take"), (context, Down, "next"), (context, Leave, "close")]),
+        Context::Palette => ("Palette", [(context, Enter, "run"), (context, Down, "next"), (context, Leave, "close")]),
+        Context::Help => ("Keys", [(context, Down, "scroll"), (context, PageDown, "page"), (context, Leave, "close")]),
+    };
+    let keys = keys
+        .into_iter()
+        .filter_map(|(context, action, what)| {
+            let binding = BINDINGS.iter().find(|b| b.context == context && b.action == action)?;
+            let key = if action == Sort { binding.shown() } else { binding.keys.first()?.name() };
+            Some((key, what))
+        })
+        .collect();
+    (place, keys)
+}
+
 /// What a key means now.
 fn find(app: &App, key: &KeyEvent) -> Option<(Context, Action)> {
+    // Ctrl+C means the same everywhere, also where only a list takes keys.
+    if BINDINGS.iter().any(|b| b.action == Action::Interrupt && b.keys.iter().any(|k| k.is(key))) {
+        return Some((Context::Anywhere, Action::Interrupt));
+    }
     contexts(app).into_iter().find_map(|context| {
         let mut known = BINDINGS.iter().filter(|b| b.context == context);
         known.find(|b| b.keys.iter().any(|k| k.is(key))).map(|b| (context, b.action))
@@ -375,18 +501,33 @@ fn find(app: &App, key: &KeyEvent) -> Option<(Context, Action)> {
 
 pub fn handle_key(app: &mut App, key: KeyEvent, reports_dir: &Path) {
     app.touched = true;
-    if let Some((context, action)) = find(app, &key) {
-        apply(app, context, action, key.code, reports_dir);
+    app.record_place();
+    match find(app, &key) {
+        Some((context, action)) => {
+            apply(app, context, action, key.code, reports_dir);
+            app.follow_flow();
+        }
+        None => type_text(app, &key),
+    }
+    app.sync_findings();
+    app.record_place();
+}
+
+/// What is no command is text where text can be typed.
+fn type_text(app: &mut App, key: &KeyEvent) {
+    app.quit_asked = false;
+    let KeyCode::Char(c) = key.code else { return };
+    // Ctrl or Alt alone make a command, both together are the AltGr of many keyboards.
+    if key.modifiers.contains(KeyModifiers::CONTROL) != key.modifiers.contains(KeyModifiers::ALT) {
         return;
     }
-    // What is no command is text where text can be typed.
-    let KeyCode::Char(c) = key.code else { return };
     match contexts(app).last() {
         Some(Context::Palette) => {
             if let Some(palette) = &mut app.palette {
                 palette.type_char(c);
             }
         }
+        Some(Context::Filter) if app.showing_findings() => app.type_finding_filter(c),
         Some(Context::Filter) => app.table_filter_input(c),
         Some(Context::Reason) => app.type_reason(c),
         Some(Context::Repl) => {
@@ -406,14 +547,42 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
     if context != Context::Reason {
         app.findings.asking = None;
     }
+    if !matches!(action, Action::Quit | Action::Interrupt) {
+        app.quit_asked = false;
+    }
     match (context, action) {
         (_, Action::Palette) => app.palette = Some(Palette::new(app)),
         (_, Action::Save) => app.save_report(reports_dir),
         (_, Action::Help) => app.help = Some(0),
-        (_, Action::Quit) => app.should_quit = true,
+        (_, Action::Quit) => quit(app, "q"),
+        (_, Action::Interrupt) => {
+            if !stop(app) {
+                quit(app, "Ctrl+C");
+            }
+        }
         (_, Action::NextPanel) => app.focus = app.focus.next(app.non_atom),
         (_, Action::PreviousPanel) => app.focus = app.focus.prev(app.non_atom),
-        (_, Action::Findings) => app.show_findings(),
+        (_, Action::Findings) => {
+            app.failure = None;
+            app.show_findings();
+        }
+        (_, Action::HistoryBack) => app.go_through_history(true),
+        (_, Action::HistoryForward) => app.go_through_history(false),
+
+        (Context::Flows, Action::Into) => app.focus_flow_pane(FlowPane::Steps),
+        (Context::FlowSteps, Action::Back) => app.focus_flow_pane(FlowPane::List),
+        (Context::FlowSteps, Action::Enter) => app.toggle_step_group(),
+        (Context::FlowSteps, Action::Up) => app.move_flow_row(-1),
+        (Context::FlowSteps, Action::Down) => app.move_flow_row(1),
+        (Context::FlowSteps, Action::PageUp) => app.move_flow_row(-(PAGE as isize)),
+        (Context::FlowSteps, Action::PageDown) => app.move_flow_row(PAGE as isize),
+        (Context::FlowSteps, Action::Top) => app.move_flow_row(isize::MIN),
+        (Context::FlowSteps, Action::Bottom) => app.move_flow_row(isize::MAX),
+        (Context::Failure, Action::Up) => app.scroll_failure(-1),
+        (Context::Failure, Action::Down) => app.scroll_failure(1),
+        (Context::Failure, Action::PageUp) => app.scroll_failure(-(PAGE as isize)),
+        (Context::Failure, Action::PageDown) => app.scroll_failure(PAGE as isize),
+        (Context::Failure, Action::Leave) => app.failure = None,
         (_, Action::NextView) => app.cycle_view(true),
         (_, Action::PreviousView) => app.cycle_view(false),
         (_, Action::DataFlows) => app.run_dataflows(),
@@ -450,6 +619,16 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         (_, Action::EraseNext) => app.repl.delete(),
         (Context::Repl, Action::Erase) => app.repl.backspace(),
 
+        (Context::Filter, _) if app.showing_findings() => match action {
+            Action::Enter => app.end_finding_filter(),
+            Action::Leave => app.clear_finding_filter(),
+            Action::Erase => app.erase_finding_filter(),
+            _ => navigate(app, action),
+        },
+        (Context::Filter, Action::Up | Action::Down) => navigate(app, action),
+        (Context::Findings, Action::Filter) => app.start_finding_filter(),
+        (_, Action::Group) => app.cycle_grouping(),
+        (_, Action::Editor) => app.open_in_editor(),
         (Context::Reason, Action::Enter) => app.dismiss_finding(),
         (Context::Reason, Action::Erase) => {
             if let Some(reason) = &mut app.findings.asking {
@@ -461,7 +640,7 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         (_, Action::Accept) => app.accept_finding(),
         (_, Action::Dismiss) => app.ask_reason(),
         (_, Action::Postpone) => app.postpone_finding(),
-        (_, Action::Reopen) => app.reopen_finding(),
+        (_, Action::Undo) => app.undo_decision(),
         (Context::Filter, Action::Enter) => app.end_table_filter(),
         (Context::Filter, Action::Leave) => app.clear_table_filter(),
         (_, Action::Erase) => app.table_filter_backspace(),
@@ -511,11 +690,7 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
                 clear_answer(app);
             }
         }
-        (_, Action::Leave) => {
-            if !stop(app) {
-                app.should_quit = true;
-            }
-        }
+        (_, Action::Leave) => go_back(app),
 
         (_, Action::Enter) => app.on_enter(),
         (_, Action::Up | Action::Down | Action::PageUp | Action::PageDown | Action::Top | Action::Bottom) => {
@@ -524,9 +699,51 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
     }
 }
 
+/// Whether leaving now would give up an analysis or end work that is running.
+fn has_work(app: &App) -> bool {
+    app.engine.is_some()
+        || app.backend.is_some()
+        || !app.findings.all.is_empty()
+        || app.pending.is_some()
+        || app.agent_active
+        || app.scan_is_running()
+        || app.init_phase == InitPhase::Starting && !app.bg_progress.lock().unwrap().is_empty()
+}
+
+fn quit(app: &mut App, key: &str) {
+    if app.quit_asked || !has_work(app) {
+        app.should_quit = true;
+    } else {
+        app.quit_asked = true;
+        app.status = format!("press {key} again to quit");
+    }
+}
+
+/// Undo the last thing that narrowed or replaced what is shown. Nothing here leaves chennai.
+fn go_back(app: &mut App) {
+    if stop(app) {
+        return;
+    }
+    let other_view = app.output.is_some() || app.flows.is_some() || !app.agent_transcript.is_empty();
+    if app.focus == Panel::Repl {
+        if app.repl.text().is_empty() {
+            app.focus = Panel::Output;
+        } else {
+            app.repl.clear();
+        }
+    } else if app.showing_findings() && !app.findings.filter.is_empty() {
+        app.clear_finding_filter();
+    } else if app.output.is_some() && !app.table_filter.is_empty() {
+        app.clear_table_filter();
+    } else if !app.showing_findings() && other_view && app.findings.open {
+        app.show_findings();
+    } else {
+        app.status = "q leaves chennai".into();
+    }
+}
+
 fn clear_answer(app: &mut App) {
-    app.agent_transcript.clear();
-    app.agent_scroll = 0;
+    app.clear_transcript();
 }
 
 /// Stop the request or the agent that is running. Returns whether there was one.
@@ -573,6 +790,8 @@ pub fn handle_mouse(app: &mut App, event: MouseEvent) {
         _ => return,
     };
     app.touched = true;
+    app.quit_asked = false;
+    app.record_place();
     if app.help.is_some() || app.palette.is_some() {
         // An overlay takes the wheel, and a click does not reach what is behind it.
         let action = match down {
@@ -590,6 +809,8 @@ pub fn handle_mouse(app: &mut App, event: MouseEvent) {
         Some(down) => app.scroll_at(event.column, event.row, down),
         None => app.on_click(event.column, event.row),
     }
+    app.follow_flow();
+    app.record_place();
 }
 
 #[cfg(test)]

@@ -45,10 +45,11 @@ impl Engine {
         if let Some(engine) = programs::given("CHENNAI_ENGINE") {
             return Some(engine);
         }
-        // Look relative to the TUI binary (npm/bundled layout: bin/chennai + bin/chennai-engine)
+        // Beside the program that runs (bin/chennai and bin/chennai-engine), or beside the macOS
+        // application that it is in.
         if let Ok(exe) = std::env::current_exe()
-            && let Some(parent) = exe.parent()
-            && let Some(sibling) = programs::startable(&parent.join("chennai-engine"))
+            && let Some(sibling) =
+                programs::own_folders(&exe).iter().find_map(|d| programs::startable(&d.join("chennai-engine")))
         {
             return Some(sibling);
         }
@@ -159,27 +160,4 @@ impl Engine {
             Err(EngineError::Remote(msg))
         }
     }
-}
-
-/// Given a user-supplied path (a directory or an `.atom` file), resolve the atom file to open.
-#[allow(dead_code)]
-pub fn resolve_atom(path: &Path) -> Result<PathBuf, EngineError> {
-    if path.is_file() {
-        return Ok(path.to_path_buf());
-    }
-    if path.is_dir() {
-        let mut atoms: Vec<PathBuf> = std::fs::read_dir(path)?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().map(|e| e == "atom").unwrap_or(false))
-            .collect();
-        atoms.sort();
-        return atoms
-            .into_iter()
-            .next()
-            .ok_or_else(|| EngineError::Protocol(format!("no .atom file in {}", path.display())));
-    }
-    Err(EngineError::Protocol(format!(
-        "path does not exist: {}",
-        path.display()
-    )))
 }

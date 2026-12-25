@@ -373,6 +373,7 @@ fn remove_containers(runtime: &Path, folder: &Path) -> io::Result<()> {
 fn quietly(program: &Path, args: &[&str]) -> io::Result<String> {
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    crate::shared::console::without_window(&mut command);
     let mut child = command.spawn()?;
     let mut stdout = child.stdout.take();
     let reader = std::thread::spawn(move || {
@@ -480,11 +481,12 @@ fn locale_without_utf8(values: &[Option<String>; 3]) -> Option<&'static str> {
 impl Launch {
     pub fn new(tool: Tool, program: &Path) -> Self {
         let mut command = Command::new(program);
+        crate::shared::environment::apply(&mut command);
         // cdxgen asks dotnet for its version in CI, and .NET 11 sends usage data even then.
         command.env("DOTNET_CLI_TELEMETRY_OPTOUT", "1");
         // These run on the JVM or are built from it.
         if cfg!(target_os = "linux") && matches!(tool, Tool::Engine | Tool::Atom | Tool::Kosi) {
-            let locale = ["LC_ALL", "LC_CTYPE", "LANG"].map(|name| std::env::var(name).ok());
+            let locale = ["LC_ALL", "LC_CTYPE", "LANG"].map(crate::shared::environment::var);
             if let Some(name) = locale_without_utf8(&locale) {
                 command.env(name, "C.UTF-8");
             }
@@ -591,6 +593,27 @@ impl Launch {
         running.wait()
     }
 
+    /// Run a program whose failure is to be told. Its messages go where the caller said. While an
+    /// interface is open they are kept instead, and when it fails, the line that names what went
+    /// wrong is returned.
+    pub fn status_and_complaint(&mut self) -> io::Result<(ExitStatus, Option<String>)> {
+        if !crate::shared::screen_in_use() {
+            return Ok((self.status()?, None));
+        }
+        self.stdout = Some(Stdio::piped());
+        self.stderr = Some(Errors::Piped);
+        let mut running = self.spawn()?;
+        let printed = running.take_stdout().map(|from| std::thread::spawn(move || last_of(from)));
+        let errors = running.take_stderr().map(|from| std::thread::spawn(move || last_of(from)));
+        let status = running.wait()?;
+        let said = |from: Option<std::thread::JoinHandle<String>>| from.and_then(|t| t.join().ok()).unwrap_or_default();
+        let (errors, printed) = (said(errors), said(printed));
+        let complaint = (!status.success())
+            .then(|| crate::shared::complaint(&errors).or_else(|| crate::shared::complaint(&printed)))
+            .flatten();
+        Ok((status, complaint))
+    }
+
     /// Run to the end and collect what was printed, where nothing else was given for it.
     pub fn output(&mut self) -> io::Result<Output> {
         self.stdout.get_or_insert_with(Stdio::piped);
@@ -632,13 +655,24 @@ impl Launch {
         {
             self.command.env("PATH", path);
         }
+        // While an interface is open, nothing that a program says may reach the terminal.
+        let quiet = crate::shared::screen_in_use();
         let (mut sandboxed, after) = wrapped.take().map(|w| (w.command, w.after)).unzip();
         let command = sandboxed.as_mut().unwrap_or(&mut self.command);
         command.stdin(self.stdin.take().unwrap_or_else(Stdio::null));
-        if let Some(stdout) = self.stdout.take() {
-            command.stdout(stdout);
+        match self.stdout.take() {
+            Some(stdout) => {
+                command.stdout(stdout);
+            }
+            None if quiet => {
+                command.stdout(Stdio::null());
+            }
+            None => {}
         }
-        let errors = self.stderr.take().unwrap_or(Errors::Inherit);
+        let errors = match self.stderr.take().unwrap_or(Errors::Inherit) {
+            Errors::Inherit if quiet => Errors::Null,
+            errors => errors,
+        };
         // In a sandbox the errors come through chennai, which takes the sandbox's messages out.
         let (errors, forward) = match after {
             Some(_) => (Stdio::piped(), (!matches!(errors, Errors::Piped)).then_some(errors)),
@@ -649,7 +683,10 @@ impl Launch {
         std::os::unix::process::CommandExt::process_group(command, 0);
         // A group of its own does not get Ctrl-C from the console, so chennai decides when it ends.
         #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(command, sys::CREATE_NEW_PROCESS_GROUP);
+        std::os::windows::process::CommandExt::creation_flags(
+            command,
+            sys::CREATE_NEW_PROCESS_GROUP | crate::shared::console::window_flags(),
+        );
         let mut children = held(&CHILDREN);
         // The process can have begun to end while this thread waited.
         if stopping() {
@@ -657,12 +694,17 @@ impl Launch {
             hold_if_stopping();
             return Err(io::Error::other("chennai is ending"));
         }
+        let scope = Scope::current();
+        if scope.as_ref().is_some_and(Scope::is_over) {
+            return Err(io::Error::other("the project was closed"));
+        }
         let mut child = command.spawn()?;
         #[cfg(windows)]
         let job = sys::job(&child);
         children.push(Tracked {
             id: child.id(),
             unfinished: self.unfinished.clone(),
+            scope,
             #[cfg(windows)]
             job,
         });
@@ -735,6 +777,19 @@ impl Read for UntilEnded {
     }
 }
 
+/// The end of what a program printed, which is where it says why it stopped.
+fn last_of(mut from: impl Read) -> String {
+    const KEPT: usize = 64 * 1024;
+    let (mut kept, mut piece) = (Vec::new(), [0; 8192]);
+    while let Ok(n @ 1..) = from.read(&mut piece) {
+        kept.extend_from_slice(&piece[..n]);
+        if kept.len() > 2 * KEPT {
+            kept.drain(..kept.len() - KEPT);
+        }
+    }
+    String::from_utf8_lossy(&kept).into_owned()
+}
+
 /// Pass what a program says on to where its errors were to go.
 fn forward_errors(mut from: Box<dyn Read + Send>, to: Errors) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
@@ -778,6 +833,7 @@ fn note(command: &Command, group: u32, unfinished: &[PathBuf]) -> Option<PathBuf
 struct Tracked {
     id: u32,
     unfinished: Vec<PathBuf>,
+    scope: Option<Scope>,
     #[cfg(windows)]
     job: Option<sys::Job>,
 }
@@ -972,6 +1028,64 @@ pub fn end_all() {
     let patience = if cfg!(windows) { LOCKED } else { Duration::from_millis(250) };
     while std::fs::remove_dir_all(&run).is_err() && run.exists() && start.elapsed() < patience {
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The programs of one project that is open in an interface which stays when the project is
+/// closed, such as a window. A thread is in the scope that it entered, and what it starts belongs
+/// to it.
+#[derive(Debug, Clone, Default)]
+pub struct Scope(Arc<AtomicBool>);
+
+thread_local! {
+    static SCOPE: std::cell::RefCell<Option<Scope>> = const { std::cell::RefCell::new(None) };
+}
+
+impl Scope {
+    pub fn enter(&self) {
+        SCOPE.set(Some(self.clone()));
+    }
+
+    fn current() -> Option<Scope> {
+        SCOPE.with_borrow(Clone::clone)
+    }
+
+    fn is_over(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// End the programs of the scope, with the files that they did not finish. Nothing more is
+    /// started in it.
+    pub fn end(&self) {
+        self.0.store(true, Ordering::SeqCst);
+        let (ids, unfinished) = {
+            let children = held(&CHILDREN);
+            let mine = || children.iter().filter(|c| c.scope.as_ref().is_some_and(|s| Arc::ptr_eq(&s.0, &self.0)));
+            #[cfg(windows)]
+            mine().filter_map(|c| c.job.as_ref()).for_each(sys::Job::end);
+            #[cfg(windows)]
+            let mine = || mine().filter(|c| c.job.is_none());
+            let ids: Vec<u32> = mine().map(|c| c.id).collect();
+            let unfinished: Vec<PathBuf> = mine().flat_map(|c| c.unfinished.clone()).collect();
+            (ids, unfinished)
+        };
+        // Without the lock, because the programs get time to end, and others start and end theirs.
+        #[cfg(unix)]
+        sys::end_groups(&ids);
+        #[cfg(windows)]
+        ids.into_iter().for_each(sys::taskkill);
+        unfinished.iter().for_each(|file| remove_part(file));
+    }
+}
+
+/// `work` for a new thread, which is then in the scope of the thread that asks.
+pub fn scoped<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    let scope = Scope::current();
+    move || {
+        if let Some(scope) = scope {
+            scope.enter();
+        }
+        work()
     }
 }
 
@@ -1283,7 +1397,9 @@ mod sys {
     }
 
     pub fn taskkill(process: u32) {
-        let _ = Command::new("taskkill")
+        let mut command = Command::new("taskkill");
+        crate::shared::console::without_window(&mut command);
+        let _ = command
             .args(["/T", "/F", "/PID", &process.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -1455,6 +1571,34 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn ending_a_scope_ends_its_programs_and_no_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let [mine, theirs] = ["mine", "theirs"].map(|name| {
+            let dir = dir.path().join(name);
+            std::fs::create_dir(&dir).unwrap();
+            dir
+        });
+        let scope = Scope::default();
+        let inside = scope.clone();
+        let (mine, other) = std::thread::spawn(move || {
+            let other = family(&theirs);
+            inside.enter();
+            (std::thread::spawn(scoped(move || family(&mine))).join().unwrap(), other)
+        })
+        .join()
+        .unwrap();
+        scope.end();
+        assert!(gone_soon(&mine.1) && gone_soon(&mine.0.id().to_string()));
+        assert!(runs(&other.1));
+        let refused = std::thread::spawn(move || {
+            scope.enter();
+            Launch::new(Tool::Tests, Path::new("/bin/sh")).args(["-c", "true"]).spawn().map(drop)
+        });
+        assert!(refused.join().unwrap().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn dropping_a_program_ends_what_it_started() {
         let dir = tempfile::tempdir().unwrap();
         let (running, grandchild) = family(dir.path());
@@ -1557,6 +1701,45 @@ mod tests {
         seal::write(&dead.join("group-1.json"), &note.to_string()).unwrap();
         remove_leftover(&leftovers_in(temp.path())[0]).unwrap();
         assert!(!dead.exists() && !half.exists());
+    }
+
+    /// The part of the test below that runs with an interface open.
+    #[cfg(unix)]
+    fn started_while_an_interface_is_open() {
+        crate::shared::keep_screen_clean();
+        let shell = |script: &str| {
+            let mut launch = Launch::new(Tool::Tests, Path::new("/bin/sh"));
+            launch.args(["-c", script]);
+            launch
+        };
+        let noise = "echo noise-$((1+1)); echo noise-$((2+2)) >&2";
+        // With nothing said, with what a runner says, and with what was meant for the terminal.
+        shell(noise).status().unwrap();
+        shell(noise).stderr(Errors::Inherit).status().unwrap();
+        shell(noise).stdout(crate::shared::messages()).stderr(crate::shared::messages()).status().unwrap();
+        shell(noise).spawn().unwrap().wait().unwrap();
+        let script = format!("{noise}; printf '\\033[31mMadeUpError: no luck\\033[0m\\n  at x\\n' >&2; exit 3");
+        let (status, complaint) = shell(&script).status_and_complaint().unwrap();
+        println!("told {:?} {complaint:?}", status.code());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn no_program_started_while_an_interface_is_open_writes_to_the_terminal() {
+        const INSIDE: &str = "CHENNAI_TEST_INTERFACE_IS_OPEN";
+        if std::env::var_os(INSIDE).is_some() {
+            return started_while_an_interface_is_open();
+        }
+        // In a process of its own, whose terminal can be read and whose setting stays its own.
+        let name = "shared::run::tests::no_program_started_while_an_interface_is_open_writes_to_the_terminal";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture"])
+            .env(INSIDE, "1")
+            .output()
+            .unwrap();
+        let said = [output.stdout, output.stderr].map(|b| String::from_utf8_lossy(&b).into_owned()).concat();
+        assert!(said.contains("told Some(3) Some(\"MadeUpError: no luck\")"), "{said}");
+        assert!(!said.contains("noise-"), "{said}");
     }
 
     #[cfg(windows)]

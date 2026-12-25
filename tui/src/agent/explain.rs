@@ -201,6 +201,53 @@ pub fn to_check(f: &Finding) -> String {
     format!("The path exists. Check {source}, and whether the value is checked at a place that the path does not show.")
 }
 
+/// What a line of an explanation is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// The id and the title of the finding.
+    Title,
+    /// Its weakness, severity and confidence.
+    Summary,
+    Heading,
+    Text,
+    Code,
+    Blank,
+}
+
+/// A line of an explanation, with its control characters made visible.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub kind: Kind,
+    /// The spaces before the text.
+    pub indent: usize,
+    pub text: String,
+}
+
+#[derive(Default)]
+struct Lines(Vec<Line>);
+
+impl Lines {
+    fn push(&mut self, kind: Kind, indent: usize, text: impl AsRef<str>) {
+        self.0.push(Line { kind, indent, text: visible(text.as_ref()) });
+    }
+
+    fn heading(&mut self, text: &str) {
+        self.push(Kind::Heading, 0, text);
+    }
+
+    fn text(&mut self, indent: usize, text: impl AsRef<str>) {
+        self.push(Kind::Text, indent, text);
+    }
+
+    fn code(&mut self, text: impl AsRef<str>) {
+        self.push(Kind::Code, 7, text);
+    }
+
+    fn blank(&mut self) {
+        self.push(Kind::Blank, 0, "");
+    }
+}
+
 pub fn explain(finding: &Finding, root: Option<&str>) -> String {
     let id = &finding.id;
     let how = format!("chennai triage accept {id}, or chennai triage dismiss {id} --reason \"...\"");
@@ -209,6 +256,13 @@ pub fn explain(finding: &Finding, root: Option<&str>) -> String {
 
 /// [`explain`], where `how` says how a decision is recorded.
 pub fn explain_with(finding: &Finding, root: Option<&str>, how: &str) -> String {
+    let lines = explanation(finding, root, how);
+    let spaced = |line: &Line| format!("{:indent$}{}", "", line.text, indent = line.indent);
+    lines.iter().map(spaced).collect::<Vec<_>>().join("\n")
+}
+
+/// The lines of [`explain_with`], for an interface that shows each kind in its own way.
+pub fn explanation(finding: &Finding, root: Option<&str>, how: &str) -> Vec<Line> {
     let mut sources = Sources::new(root);
     let mut code_at = |file: &str, line: Option<u32>, or: &str| {
         let code = line.map(|l| sources.statement_at(file, l)).filter(|c| !c.trim().is_empty());
@@ -217,44 +271,45 @@ pub fn explain_with(finding: &Finding, root: Option<&str>, how: &str) -> String 
     };
     let f = finding;
     let cwe = f.cwe.as_deref().unwrap_or("");
-    let mut out = vec![format!("{}: {}", f.id, f.title)];
+    let mut out = Lines::default();
+    out.push(Kind::Title, 0, format!("{}: {}", f.id, f.title));
     let class = if cwe.is_empty() { String::new() } else { format!("{cwe}, ") };
-    out.push(format!("{class}severity {:?}, confidence {:?}", f.severity, f.confidence).to_string());
-    out.push(String::new());
+    out.push(Kind::Summary, 0, format!("{class}severity {:?}, confidence {:?}", f.severity, f.confidence));
+    out.blank();
 
     let steps = f.proof.witness.as_ref().map(|w| w.steps.as_slice()).unwrap_or(&[]);
     let path = stops(steps);
     match path.as_slice() {
         [first, middle @ .., last] => {
-            out.push("How the value gets there".into());
+            out.heading("How the value gets there");
             let tag = f.source.tag.as_deref().unwrap_or("");
-            out.push(format!("  1. {}  input enters", at(&first.first.file, first.first.line)));
-            out.push(format!("       {}", code_at(&first.first.file, first.first.line, &first.first.code)));
-            out.push(format!("     {}", whose(tag)));
+            out.text(2, format!("1. {}  input enters", at(&first.first.file, first.first.line)));
+            out.code(code_at(&first.first.file, first.first.line, &first.first.code));
+            out.text(5, whose(tag));
             let hidden = middle.len().saturating_sub(MAX_STOPS);
             let mut before = first;
             for (n, stop) in middle.iter().enumerate() {
                 if (MAX_STOPS / 2..MAX_STOPS / 2 + hidden).contains(&n) {
                     if n == MAX_STOPS / 2 {
-                        out.push(format!("     {hidden} more place(s) are left out here"));
+                        out.text(5, format!("{hidden} more place(s) are left out here"));
                     }
                 } else {
                     let code = code_at(&stop.first.file, stop.first.line, &stop.last.code);
                     let what = happens(stop, before, &code);
-                    out.push(format!("  {}. {}  {what}", n + 2, at(&stop.first.file, stop.first.line)));
-                    out.push(format!("       {code}"));
+                    out.text(2, format!("{}. {}  {what}", n + 2, at(&stop.first.file, stop.first.line)));
+                    out.code(&code);
                 }
                 before = stop;
             }
-            out.push(format!("  {}. {}  the dangerous call", path.len(), at(&last.last.file, last.last.line)));
-            out.push(format!("       {}", code_at(&last.last.file, last.last.line, &last.last.code)));
+            out.text(2, format!("{}. {}  the dangerous call", path.len(), at(&last.last.file, last.last.line)));
+            out.code(code_at(&last.last.file, last.last.line, &last.last.code));
         }
         _ => {
-            out.push("Where it is".into());
-            out.push(format!("  {}", at(&f.sink.file, f.sink.line)));
+            out.heading("Where it is");
+            out.text(2, at(&f.sink.file, f.sink.line));
             let code = code_at(&f.sink.file, f.sink.line, path.first().map_or("", |s| s.last.code.as_str()));
             if !code.is_empty() {
-                out.push(format!("       {code}"));
+                out.code(code);
             }
         }
     }
@@ -264,35 +319,37 @@ pub fn explain_with(finding: &Finding, root: Option<&str>, how: &str) -> String 
         shown.join(", ") + &if more > 0 { format!(" and {more} more") } else { String::new() }
     };
     if !f.other_sources.is_empty() {
-        out.push(format!("  Input also comes from {}.", list(&f.other_sources)));
+        out.text(2, format!("Input also comes from {}.", list(&f.other_sources)));
     }
-    out.push(String::new());
+    out.blank();
 
-    out.push("Why it is dangerous".into());
-    out.push(format!("  {}", danger(f)));
-    out.push(String::new());
+    out.heading("Why it is dangerous");
+    out.text(2, danger(f));
+    out.blank();
 
     let repair = repair_of(f);
     if f.remediation.is_some() || repair.is_some() {
-        out.push("How it is usually fixed".into());
-        out.extend(f.remediation.iter().map(|text| format!("  {text}")));
-        if let Some(repair) = repair {
-            out.push("  For example:".into());
-            out.extend(repair.lines().map(|line| format!("       {line}")));
+        out.heading("How it is usually fixed");
+        if let Some(remediation) = &f.remediation {
+            out.text(2, remediation);
         }
-        out.push(String::new());
+        if let Some(repair) = repair {
+            out.text(2, "For example:");
+            repair.lines().for_each(|line| out.code(line));
+        }
+        out.blank();
     }
 
-    out.push("What is known".into());
-    out.push(format!("  Proof: {}. {}.", f.proof.state.words(), f.proof.reason.trim_end_matches('.')));
-    out.push(format!("  Review: {}.", review_words(f)));
+    out.heading("What is known");
+    out.text(2, format!("Proof: {}. {}.", f.proof.state.words(), f.proof.reason.trim_end_matches('.')));
+    out.text(2, format!("Review: {}.", review_words(f)));
     if let Some(triage) = &f.triage {
-        out.push(format!("  Decision: {}.", triage.words()));
+        out.text(2, format!("Decision: {}.", triage.words()));
     } else if !f.reviewed() {
-        out.push(format!("  {}", to_check(f)));
-        out.push(format!("  Then record it: {how}"));
+        out.text(2, to_check(f));
+        out.text(2, format!("Then record it: {how}"));
     }
-    out.iter().map(|line| visible(line)).collect::<Vec<_>>().join("\n")
+    out.0
 }
 
 #[cfg(test)]
@@ -351,5 +408,44 @@ mod tests {
             .filter(|(_, cwe)| !DANGER.iter().any(|(k, _)| k == cwe || *k == cwe_family(cwe)))
             .collect();
         assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    #[test]
+    fn the_whole_text_is_the_lines_with_their_indentation() {
+        let mut f = finding("Untrusted input reaches SQL", "db.py", 3, ProofState::Proven);
+        f.source.tag = Some("framework-input".into());
+        f.other_sources = vec![Location { file: "o.py".into(), line: Some(7), tag: None }];
+        f.remediation = Some("Bind the value.".into());
+        let expected = [
+            "F-74750952ae79a70e: Untrusted input reaches SQL",
+            "CWE-89, severity High, confidence Confirmed",
+            "",
+            "How the value gets there",
+            "  1. in.py:1  input enters",
+            "       q = request.args[\"q\"]",
+            "     It is sent by whoever calls the program, for example in a request.",
+            "  2. db.py:3  the dangerous call",
+            "       run(q)",
+            "  Input also comes from o.py:7.",
+            "",
+            "Why it is dangerous",
+            "  The database reads the whole text as one statement. A quote in the value ends the string that it was meant to stay in, and what follows is read as SQL.",
+            "",
+            "How it is usually fixed",
+            "  Bind the value.",
+            "  For example:",
+            "       cursor.execute(\"SELECT * FROM users WHERE name = ?\", (name,))",
+            "",
+            "What is known",
+            "  Proof: proven. why.",
+            "  Review: not reviewed (no refuter ran).",
+            "  The path exists. Check whether someone you do not trust can reach the first place, and whether the value is checked at a place that the path does not show.",
+            "  Then record it: chennai triage accept F-74750952ae79a70e, or chennai triage dismiss F-74750952ae79a70e --reason \"...\"",
+        ];
+        assert_eq!(explain(&f, None), expected.join("\n"));
+        let lines = explanation(&f, None, "");
+        let code: Vec<&str> = lines.iter().filter(|l| l.kind == Kind::Code).map(|l| l.text.as_str()).collect();
+        assert_eq!(code, ["q = request.args[\"q\"]", "run(q)", "cursor.execute(\"SELECT * FROM users WHERE name = ?\", (name,))"]);
+        assert_eq!(lines.iter().filter(|l| l.kind == Kind::Heading).count(), 4);
     }
 }

@@ -1,0 +1,62 @@
+# The desktop interface
+
+`chennai gui [path]` opens a project in a window. It shows the same analysis, findings and decisions as the terminal
+interface, but more of them at once, and everything can be clicked, selected and copied.
+
+![A finding with its path and its code](images/desktop-findings.png)
+
+## Installation
+
+Each release has an archive `chennai-gui-<platform>`. Unpack it into the folder that holds `chennai` and
+`chennai-engine`, or put `chennai-gui` on PATH. The npm package and the container image do not have it. `NOTICES.txt` in the archive
+lists the licences of what is built into the program.
+
+- **macOS:** the archive holds `chennai.app`. It is not signed, so macOS blocks a copy that was downloaded with a browser
+  until you allow it under Privacy & Security in the System Settings.
+- **Linux:** glibc 2.35 or newer, and the libraries `libxkbcommon` and `libwayland-client` for Wayland, or those of X11. A Vulkan
+  driver is used when there is one. There is no build for musl.
+- **Windows:** x64.
+
+To build it from source, run `cargo build --release --manifest-path gui/Cargo.toml`.
+
+Started from the Finder or a desktop entry, `chennai-gui` takes `PATH` from your login shell, and `JAVA_HOME` and the settings of the
+model too if it has none. `chennai gui` says by name when an option has no meaning in a window.
+
+`chennai-gui` can also be started by itself and takes the same options as `chennai gui`; `chennai-gui --help` lists them. Without a
+path it shows recent projects and a button to open a folder.
+
+## What it shows
+
+**Overview** has the open findings by severity and kind, the files with the most of them, what was left out or not
+assessed with the reason, and what did the analysis. A click on a number lists those findings.
+
+**Findings** has the list, the path of the chosen finding and the whole file with all steps of the path marked. The list can be
+filtered by words and severity and grouped. Several findings can be ticked and accepted, dismissed or postponed
+together, and undone together. Other tabs explain the finding and show its evidence.
+
+**Files** is the tree of the project with the number and worst severity of the findings in each folder and file. What git
+ignores and the folders of dependencies are not listed.
+
+**Explore** runs the commands and views of the REPL. Tables can be filtered (`word` or `column:word`), sorted, resized and
+copied as CSV. Data flows are shown as steps beside the code. Back and forward return to earlier results.
+
+![A data flow with its steps marked in the code](images/desktop-flows.png)
+
+**Components** lists the software bill of materials with licences, package URLs, the vulnerabilities that the BOM names and the
+places in the code that use a component. The places are matched by package name, so an empty list does not
+show that a component is unused.
+
+**Agent** answers questions about the code while you watch. Tool calls can be opened, a `file:line` in an answer opens the
+code, and a web link shows its full address and asks first. The keys of the model come from the environment, as for the
+terminal interface. The window never asks for a key.
+
+## Keys
+
+`?` lists all keys. Cmd+K, or Ctrl+K on Linux and Windows, searches views, commands, findings and files. `/` goes to the filter of a
+section.
+
+## What it keeps
+
+The theme, the size of the window, the section and the recent projects are kept in `~/.config/chennai/gui.json`. Decisions go to the
+same file in the project as those of `chennai triage`. The program contacts nothing by itself. The analyzers and the model
+that you configure do what they do for the terminal interface.

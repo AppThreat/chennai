@@ -309,9 +309,9 @@ impl ModeStats {
 
         // Nothing was measured when no run was scored.
         let tokens = tokens.filter(|_| counts.scored > 0);
-        let per_confirmed = |total: f64| (tally.confirmed > 0).then(|| total / tally.confirmed as f64);
+        let per_confirmed = |total: f64| (tally.confirmed > 0).then_some(total / tally.confirmed as f64);
         let cost = prices.zip(tokens).map(|(p, t)| p.cost(t));
-        let per_run = |total: f64| (counts.scored > 0).then(|| total / counts.scored as f64);
+        let per_run = |total: f64| (counts.scored > 0).then_some(total / counts.scored as f64);
         let reps: Vec<Rep> = reps
             .into_iter()
             .map(|(rep, (tally, scored, expected))| Rep {

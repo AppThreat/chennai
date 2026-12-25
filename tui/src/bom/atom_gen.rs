@@ -259,8 +259,8 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
     let bom = super::uses::sbom(source_dir).or_else(|| super::uses::sbom(&reports));
     // The npm launcher of atom names a php-parse that its packages do not hold, which gives an
     // atom without code. The one of atom-parsetools works.
-    let parser = (language == "php" && std::env::var_os("PHP_PARSER_BIN").is_none())
-        .then(|| php_parser(&std::env::var_os("PATH").unwrap_or_default(), source_dir))
+    let parser = (language == "php" && crate::shared::environment::var_os("PHP_PARSER_BIN").is_none())
+        .then(|| php_parser(&crate::shared::environment::var_os("PATH").unwrap_or_default(), source_dir))
         .flatten();
     let cache = cache_dir(source_dir, language);
     // safer-exec can only grant what is there.
@@ -309,8 +309,8 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
         && let Some(jvm) = jvm_atom(&atom_bin, source_dir)
     {
         match &first {
-            Ok((_, n)) => eprintln!("[atom] {n} file(s) were left out. Trying the Java version of atom..."),
-            Err(e) => eprintln!("[atom] {e}. Trying the Java version of atom..."),
+            Ok((_, n)) => crate::shared::remark(&format!("[atom] {n} file(s) were left out. Trying the Java version of atom...")),
+            Err(e) => crate::shared::remark(&format!("[atom] {e}. Trying the Java version of atom...")),
         }
         // A folder of its own, because any `*.atom` beside the output is taken for a finished one.
         let folder = run::temp_dir_beside(output_path.parent().unwrap_or(Path::new(".")))
@@ -369,7 +369,7 @@ fn watched(mut command: Launch) -> Result<(std::process::ExitStatus, Option<Stri
     while matches!(errors.read_until(b'\n', &mut line), Ok(n) if n > 0) {
         let text = String::from_utf8_lossy(&line);
         let text = text.trim();
-        if cause.is_none() && !text.starts_with("WARNING") && !text.starts_with("at ") && names_an_error(text) {
+        if cause.is_none() && !text.starts_with("WARNING") && !text.starts_with("at ") && crate::shared::names_an_error(text) {
             cause = Some(text.trim_start_matches("Exception in thread \"main\" ").chars().take(200).collect());
         }
         if !crate::shared::screen_in_use() {
@@ -379,10 +379,6 @@ fn watched(mut command: Launch) -> Result<(std::process::ExitStatus, Option<Stri
     }
     let status = child.wait().map_err(|e| format!("atom did not end: {e}"))?;
     Ok((status, cause))
-}
-
-fn names_an_error(line: &str) -> bool {
-    ["Error", "Exception", "error:", "Failure", "OutOfMemory"].iter().any(|word| line.contains(word))
 }
 
 /// Why atom left a file out.
@@ -439,8 +435,8 @@ fn jvm_atom(atom: &Path, project: &Path) -> Option<Launch> {
         real.parent()?.join("../@appthreat/atom-jar"),
     ];
     let lib = packages.iter().find_map(|p| p.join("plugins").join("lib").real_path().ok())?;
-    let java = std::env::var_os("ATOM_JAVA_HOME")
-        .or_else(|| std::env::var_os("JAVA_HOME"))
+    let java = crate::shared::environment::var_os("ATOM_JAVA_HOME")
+        .or_else(|| crate::shared::environment::var_os("JAVA_HOME"))
         .map(|home| PathBuf::from(home).join("bin").join("java"))
         .and_then(|java| programs::startable(&java))
         .or_else(|| programs::on_path("java"))?;
@@ -483,25 +479,6 @@ fn php_parser(path: &std::ffi::OsStr, project: &Path) -> Option<PathBuf> {
         }
     }
     None
-}
-
-/// Prompt the user on stderr for a yes/no answer and return the boolean.
-///
-/// The prompt is printed on stderr, then a single line is read from stdin.
-/// An empty response, `y`, `Y`, `yes`, or `Yes` are all treated as affirmative;
-/// everything else is `false`.
-pub fn prompt_yes_no(prompt: &str) -> bool {
-    eprint!("{} [Y/n] ", prompt);
-    // Flush stderr so the prompt appears before we block on stdin.
-    let _ = std::io::stderr().flush();
-    let mut input = String::new();
-    match std::io::stdin().read_line(&mut input) {
-        Ok(_) => {
-            let trimmed = input.trim().to_lowercase();
-            trimmed.is_empty() || trimmed == "y" || trimmed == "yes"
-        }
-        Err(_) => false,
-    }
 }
 
 // ===========================================================================

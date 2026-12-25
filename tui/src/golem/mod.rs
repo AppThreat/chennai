@@ -12,8 +12,6 @@ pub mod proof;
 pub mod query;
 pub mod runner;
 
-#[allow(unused_imports)]
-pub use loader::LoadedReport;
 pub use runner::{golem_report_path, run_golem};
 
 use crate::agent::proof::{Claim, Proof};
@@ -60,30 +58,6 @@ impl GolemCtx {
             "detail" => query::detail_declaration(&self.report.report, pattern.unwrap_or("")),
             _ => format!("Unknown query kind '{kind}'. Valid kinds: packages, files, imports, declarations, usages, security_signals, callgraph, dataflow, crypto, flows, sources, sinks, endpoints, detail"),
         }
-    }
-
-    #[allow(dead_code)]
-    /// Get detailed information about a specific declaration.
-    pub fn detail(&self, name: &str) -> String {
-        query::detail_declaration(&self.report.report, name)
-    }
-
-    #[allow(dead_code)]
-    /// Query the call graph.
-    pub fn callgraph(&self, pattern: Option<&str>, limit: usize) -> String {
-        query::query_callgraph(&self.report.report, pattern, limit)
-    }
-
-    #[allow(dead_code)]
-    /// Query data-flow slices.
-    pub fn dataflow(&self, pattern: Option<&str>, limit: usize) -> String {
-        query::query_dataflow(&self.report.report, pattern, limit)
-    }
-
-    #[allow(dead_code)]
-    /// Query cryptographic evidence.
-    pub fn crypto(&self, pattern: Option<&str>) -> String {
-        query::query_crypto(&self.report.report, pattern)
     }
 }
 

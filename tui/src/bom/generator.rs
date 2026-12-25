@@ -19,7 +19,7 @@ pub fn find_existing_boms(dir: &Path) -> BomStore {
 }
 
 /// Check if the output directory already has a BOM file matching our naming convention.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn has_existing_bom(dir: &Path) -> bool {
     if !dir.exists() {
         return false;
@@ -298,16 +298,16 @@ pub fn generate_bom(
 
     cmd.arg(source_dir.to_str().unwrap_or("."))
         .stdout(std::process::Stdio::null())
-        .stderr(Errors::Piped);
+        .stderr(Errors::Null);
 
-    let status = cmd
-        .status()
+    let (status, complaint) = cmd
+        .status_and_complaint()
         .map_err(|e| format!("failed to execute cdxgen: {e}"))?;
 
     if !status.success() {
         return Err(format!(
-            "cdxgen exited with status {}. Ensure the tool is properly installed with: npm install -g @cdxgen/cdxgen",
-            status
+            "cdxgen exited with {status}{}. Ensure the tool is properly installed with: npm install -g @cdxgen/cdxgen",
+            complaint.map(|c| format!(": {c}")).unwrap_or_default()
         ));
     }
 
@@ -362,7 +362,7 @@ fn lifecycle_option(lifecycle: &str) -> Option<&'static str> {
 
 /// Combined logic: look for existing BOMs first, generate if none found.
 /// Returns the loaded BomStore and whether generation was attempted.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn ensure_bom(
     source_dir: Option<&Path>,
     reports_dir: Option<&Path>,

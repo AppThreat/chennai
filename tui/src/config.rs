@@ -7,6 +7,25 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Provider kind.
+/// Parse the value of `--role-model`.
+pub fn role_model(value: &str) -> Result<(String, String), String> {
+    match value.split_once('=') {
+        Some((role, setting)) if crate::agent::roles::is_valid_role_name(role) && !setting.is_empty() => {
+            Ok((role.into(), setting.into()))
+        }
+        _ => Err("expected role=value, for example reporter=claude-sonnet-5-6".into()),
+    }
+}
+
+/// Parse the value of `--role-effort`.
+pub fn role_effort(value: &str) -> Result<(String, String), String> {
+    let (role, effort) = role_model(value)?;
+    if !["low", "medium", "high", "xhigh", "max"].contains(&effort.as_str()) {
+        return Err("effort is one of low, medium, high, xhigh, max".into());
+    }
+    Ok((role, effort))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderKind {
     Anthropic,
@@ -22,6 +41,16 @@ impl std::str::FromStr for ProviderKind {
             other => Err(format!(
                 "unknown provider '{other}'; expected 'anthropic' or 'openai'"
             )),
+        }
+    }
+}
+
+impl ProviderKind {
+    /// The environment variables that the key is read from, the one that wins first.
+    pub fn key_variables(&self) -> &'static [&'static str] {
+        match self {
+            ProviderKind::Anthropic => &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+            ProviderKind::OpenAI => &["OPENAI_API_KEY"],
         }
     }
 }
@@ -87,7 +116,7 @@ pub struct Config {
 
 impl Config {
     /// Load from the default config path, then apply env-var and CLI overrides.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn load(cli_provider: Option<&str>, cli_model: Option<&str>, cli_api_key: Option<&str>) -> Self {
         Self::load_with_base_url(cli_provider, cli_model, cli_api_key, None, false, None, false, None, None, None)
     }
@@ -184,27 +213,28 @@ impl Config {
 
     /// Path to the per-user config file.
     pub(crate) fn config_path() -> PathBuf {
+        Self::config_dir().join("config.toml")
+    }
+
+    /// chennai's own folder of the user's settings, which is never inside a project.
+    pub fn config_dir() -> PathBuf {
         let home = std::env::var("HOME")
             .or_else(|_| std::env::var("USERPROFILE"))
             .unwrap_or_else(|_| ".".into());
-        PathBuf::from(home).join(".config").join("chennai").join("config.toml")
+        PathBuf::from(home).join(".config").join("chennai")
     }
 
     /// Read the provider-specific API key from the expected environment variables.
     /// For Anthropic, `ANTHROPIC_API_KEY` takes precedence over `ANTHROPIC_AUTH_TOKEN`
     /// (the latter is the variable Claude Code and Anthropic-compatible gateways set).
     fn key_from_env(provider: &ProviderKind) -> Option<String> {
-        let vars: &[&str] = match provider {
-            ProviderKind::Anthropic => &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
-            ProviderKind::OpenAI => &["OPENAI_API_KEY"],
-        };
-        vars.iter().find_map(|v| env_var(v))
+        provider.key_variables().iter().find_map(|v| env_var(v))
     }
 }
 
 /// Read an environment variable, treating an empty value as unset.
 fn env_var(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|s| !s.is_empty())
+    crate::shared::environment::var(name).filter(|s| !s.is_empty())
 }
 
 fn default_model() -> String {

@@ -97,3 +97,51 @@ fn the_palette_fits_a_small_terminal() {
         app.help = None;
     }
 }
+
+#[test]
+fn a_finding_is_found_by_title_or_file_and_jumped_to() {
+    let mut app = app(1);
+    let high = crate::agent::finding::Severity::High;
+    let one = crate::findings::tests::finding("A shell command", ("run.go", 3), high.clone(), &[("run.go", 3, "x")]);
+    let two = crate::findings::tests::finding("A redirect", ("web/out.go", 8), high, &[("web/out.go", 8, "y")]);
+    app.open_findings(Path::new("."), vec![one, two]);
+    for search in ["redirect", "web/out", "out.go:8"] {
+        assert_eq!(found(&app, search)[0], "out.go:8", "{search}");
+    }
+    app.findings.set_filter("shell");
+    app.output = Some(Default::default());
+    let mut palette = Palette::new(&app);
+    "redirect".chars().for_each(|c| palette.type_char(c));
+    palette.chosen().unwrap().run(&mut app, Path::new("."));
+    assert!(app.showing_findings() && app.findings.filter.is_empty());
+    assert_eq!(app.selected_finding().unwrap().title, "A redirect");
+    for (width, height) in [(80, 24), (120, 40), (200, 60)] {
+        app.palette = Some(Palette::new(&app));
+        "redirect".chars().for_each(|c| app.palette.as_mut().unwrap().type_char(c));
+        let text = screen(&mut app, width, height);
+        assert!(text.contains("out.go:8") && text.contains("A redirect"), "{text}");
+    }
+}
+
+#[test]
+fn a_window_searches_with_the_whole_text_and_chooses_by_place() {
+    let app = app(1);
+    let mut palette = Palette::new(&app);
+    palette.set_search("call");
+    assert_eq!(palette.shown()[0].name, "Call graph");
+    palette.set_search("");
+    palette.choose(2);
+    let third = palette.shown()[2].name.clone();
+    assert!(palette.shown()[2].finding().is_none());
+    assert_eq!(palette.chosen().map(|e| e.name), Some(third));
+}
+
+#[test]
+fn an_action_can_be_named_without_the_key_of_the_terminal() {
+    let app = App::new(None, "x".into(), crate::model::Summary::default(), None);
+    let palette = Palette::new(&app);
+    let shown = palette.shown();
+    let save = shown.iter().find(|e| e.action() == Some(Action::Save)).expect("saving is offered");
+    assert_eq!(save.title(), "Save a report");
+    assert!(save.name.starts_with("Save a report ("));
+}

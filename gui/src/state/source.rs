@@ -1,0 +1,191 @@
+//! A source file as the code view shows it: read inside the project, its control characters
+//! made visible and coloured as a whole. Loading is for a job, not for the UI thread.
+
+use super::{Jobs, State};
+use chennai::findings::read_code;
+use rune::Tx;
+use rune_kit::syntax::{Highlighter, Paint};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The most bytes that are coloured at once. A block comment that crosses a piece loses its
+/// colour after it.
+const PIECE: usize = 120 * 1024;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line {
+    pub text: String,
+    /// The coloured ranges of `text`, in order.
+    pub paints: Vec<(Range<usize>, Paint)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Doc {
+    /// Relative to the project.
+    pub file: String,
+    /// Or why the file is not shown.
+    pub lines: Result<Vec<Line>, String>,
+    /// The characters of the longest line.
+    pub widest: usize,
+}
+
+/// The lines around a step that its indentation is taken from.
+const NEAR: usize = 8;
+
+impl Doc {
+    /// The white space that all lines near `line` begin with, in bytes.
+    pub fn indentation_around(&self, line: Option<u32>) -> usize {
+        let (Ok(lines), Some(line)) = (&self.lines, line) else { return 0 };
+        let at = (line as usize).saturating_sub(1).min(lines.len());
+        let near = &lines[at.saturating_sub(NEAR)..(at + NEAR).min(lines.len())];
+        let written = near.iter().filter(|l| !l.text.trim().is_empty());
+        written.map(|l| l.text.len() - l.text.trim_start_matches([' ', '\t']).len()).min().unwrap_or(0)
+    }
+}
+
+impl Line {
+    /// The line without the white space that it begins with, up to `most` bytes of it, and the
+    /// colours of what is left.
+    pub fn shifted(&self, most: usize) -> (&str, Vec<(Range<usize>, Paint)>) {
+        let cut = (self.text.len() - self.text.trim_start_matches([' ', '\t']).len()).min(most);
+        let paints = self.paints.iter().filter(|(range, _)| range.end > cut);
+        let paints = paints.map(|(range, paint)| (range.start.saturating_sub(cut)..range.end - cut, *paint));
+        (&self.text[cut..], paints.collect())
+    }
+}
+
+/// Read and colour `file` of the project in `root`.
+pub fn load(root: Option<&Path>, file: &str) -> Doc {
+    let lines = match root {
+        Some(root) => read_code(root, file),
+        None => Err("The folder with the source code is not known. Give it with --source.".into()),
+    };
+    let widest = lines.as_ref().map_or(0, |l| l.iter().map(|l| l.chars().count()).max().unwrap_or(0));
+    Doc { file: file.to_string(), lines: lines.map(|lines| colour(file, lines)), widest }
+}
+
+fn colour(file: &str, lines: Vec<String>) -> Vec<Line> {
+    let language = Path::new(file).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    let highlighter = Highlighter::builtin();
+    let mut out: Vec<Line> = lines.into_iter().map(|text| Line { text, paints: Vec::new() }).collect();
+    let mut first = 0;
+    while first < out.len() {
+        let (mut end, mut piece) = (first, String::new());
+        while end < out.len() && (end == first || piece.len() + out[end].text.len() < PIECE) {
+            piece.push_str(&out[end].text);
+            piece.push('\n');
+            end += 1;
+        }
+        let mut paints = highlighter.highlight(language.as_deref(), &piece).to_vec();
+        paints.sort_by_key(|(range, _)| range.start);
+        let (mut at, mut start) = (first, 0);
+        for (range, paint) in paints {
+            // A range can cover several lines, such as a block comment.
+            while at < end && range.start > start + out[at].text.len() {
+                start += out[at].text.len() + 1;
+                at += 1;
+            }
+            let (mut line, mut line_start) = (at, start);
+            while line < end && range.end > line_start {
+                let length = out[line].text.len();
+                let from = range.start.saturating_sub(line_start).min(length);
+                let to = (range.end - line_start).min(length);
+                let text = &out[line].text;
+                if from < to && text.is_char_boundary(from) && text.is_char_boundary(to) {
+                    out[line].paints.push((from..to, paint));
+                }
+                line_start += length + 1;
+                line += 1;
+            }
+        }
+        first = end;
+    }
+    out
+}
+
+/// The file of code that is shown beside a list, a tree or a table: read on a thread, and
+/// scrolled to a line once it has been laid out. It is its document where one is asked for.
+#[derive(Default)]
+pub struct CodePane {
+    doc: Option<Arc<Doc>>,
+    /// The file that is being read.
+    reading: Option<String>,
+    /// When to scroll.
+    recenter: Option<f64>,
+}
+
+impl std::ops::Deref for CodePane {
+    type Target = Option<Arc<Doc>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.doc
+    }
+}
+
+impl CodePane {
+    /// Have `file` read, unless it is shown or being read. `pane` finds this pane again when the
+    /// file has arrived.
+    pub fn read(&mut self, file: &str, root: Option<PathBuf>, jobs: &Jobs, pane: fn(&mut State) -> &mut CodePane) {
+        if self.doc.as_ref().is_some_and(|d| d.file == file) || self.reading.as_deref() == Some(file) {
+            return;
+        }
+        self.doc = None;
+        self.reading = Some(file.to_string());
+        let file = file.to_string();
+        jobs.run(
+            move || load(root.as_deref(), &file),
+            move |s, doc, tx| {
+                let pane = pane(s);
+                // Another file may have been asked for meanwhile.
+                if pane.reading.as_deref() == Some(&doc.file) {
+                    pane.reading = None;
+                    pane.doc = Some(Arc::new(doc));
+                    pane.center(tx);
+                }
+            },
+        );
+    }
+
+    /// Ask for a scroll. It is done when the code has been laid out, a frame from now.
+    pub fn center(&mut self, tx: &mut Tx) {
+        let at = tx.clock() + 0.03;
+        self.recenter = Some(at);
+        tx.wake_at(at);
+    }
+
+    /// Whether it is time for the scroll that was asked for.
+    pub fn due(&self, now: f64) -> bool {
+        self.recenter.is_some_and(|at| now >= at)
+    }
+
+    pub fn scrolled(&mut self) {
+        self.recenter = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shared_indentation_near_a_line_can_be_left_out() {
+        let lines = ["class A {", "    void a() {", "", "        go(\"x\");", "    }"].map(String::from).to_vec();
+        let doc = Doc { file: "A.java".into(), lines: Ok(colour("A.java", lines[1..].to_vec())), widest: 0 };
+        assert_eq!(doc.indentation_around(Some(3)), 4);
+        let line = &doc.lines.as_ref().unwrap()[2];
+        let (text, paints) = line.shifted(4);
+        assert_eq!(text, "    go(\"x\");");
+        assert!(paints.iter().all(|(range, _)| text.get(range.clone()).is_some()));
+        assert!(paints.iter().any(|(range, _)| &text[range.clone()] == "\"x\""));
+    }
+
+    #[test]
+    fn a_block_comment_is_coloured_on_every_line_of_it() {
+        let lines = ["int a;", "/* one", "   two", "*/ int b;"].map(String::from).to_vec();
+        let coloured = colour("A.java", lines);
+        let comment = coloured[1].paints.first().expect("a colour").1;
+        assert_eq!(coloured[2].paints.first().map(|p| p.1), Some(comment));
+        assert_eq!(coloured[2].paints.first().map(|p| p.0.clone()), Some(0..6));
+    }
+}

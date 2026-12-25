@@ -37,7 +37,7 @@ impl FactType {
         }
     }
 
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s {
             "project" => Some(FactType::Project),
             "finding" => Some(FactType::Finding),
@@ -95,10 +95,6 @@ pub struct PruneReport {
 }
 
 impl PruneReport {
-    #[allow(dead_code)]
-    pub fn is_empty(&self) -> bool {
-        self.demoted == 0 && self.evicted == 0
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -492,7 +488,7 @@ impl FactStore {
         let content = seal::read(path)?;
         let yaml_str = Self::extract_frontmatter_yaml(&content)?;
         let fm: FactFrontmatter = serde_norway::from_str(&yaml_str).ok()?;
-        let fact_type = FactType::from_str(&fm.metadata.fact_type)?;
+        let fact_type = FactType::parse(&fm.metadata.fact_type)?;
         Some(FactMeta {
             name: fm.name,
             description: fm.description,
@@ -512,7 +508,7 @@ impl FactStore {
         let body = rest[closing + 4..].trim().to_string();
 
         let fm: FactFrontmatter = serde_norway::from_str(yaml_str).ok()?;
-        let fact_type = FactType::from_str(&fm.metadata.fact_type)?;
+        let fact_type = FactType::parse(&fm.metadata.fact_type)?;
 
         Some(Fact {
             name: fm.name,
@@ -657,7 +653,7 @@ fn action_save(store: &FactStore, input: &Value) -> (String, bool) {
         .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
         .unwrap_or_default();
 
-    let fact_type = FactType::from_str(type_str).unwrap_or(FactType::Project);
+    let fact_type = FactType::parse(type_str).unwrap_or(FactType::Project);
 
     // Reject facts not grounded in a custom analysis tool. The only tools that
     // produce structural evidence worth remembering are atom_*, blint_*, rusi_*,

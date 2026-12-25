@@ -1,0 +1,95 @@
+//! The keys of the window, as the list that `?` opens shows them. A test holds the table and what
+//! the keys do together.
+
+use crate::state::{Section, command_key};
+
+/// One line of the list.
+pub struct Line {
+    /// Where the keys work; without one, everywhere.
+    pub section: Option<Section>,
+    /// The keys as they are written. `mod+` is the command key of the system.
+    shown: &'static str,
+    pub what: &'static str,
+    /// The names of the keys of the line, as [`name`] gives them.
+    pub keys: &'static [&'static str],
+}
+
+impl Line {
+    pub fn shown(&self) -> String {
+        let words = self.shown.split(' ').map(|w| w.strip_prefix("mod+").map_or_else(|| w.to_string(), command_key));
+        words.collect::<Vec<_>>().join(" ")
+    }
+}
+
+const fn line(section: Option<Section>, shown: &'static str, what: &'static str, keys: &'static [&'static str]) -> Line {
+    Line { section, shown, what, keys }
+}
+
+const ALL: Option<Section> = None;
+const OVERVIEW: Option<Section> = Some(Section::Overview);
+const FINDINGS: Option<Section> = Some(Section::Findings);
+const FILES: Option<Section> = Some(Section::Files);
+const EXPLORE: Option<Section> = Some(Section::Explore);
+const COMPONENTS: Option<Section> = Some(Section::Components);
+const AGENT: Option<Section> = Some(Section::Agent);
+
+pub const KEYS: &[Line] = &[
+    line(ALL, "mod+K", "Search everything that can be done", &["mod+k"]),
+    line(ALL, "mod+O", "Open a folder", &["mod+o"]),
+    line(ALL, "mod+1  to 6", "Go to a section", &["mod+1", "mod+2", "mod+3", "mod+4", "mod+5", "mod+6"]),
+    line(ALL, "mod+[  mod+]", "Back and forward", &["mod+[", "mod+]"]),
+    line(ALL, "mod+B", "Show or hide the sidebar", &["mod+b"]),
+    line(ALL, "?", "This list", &[]),
+    line(ALL, "Esc", "Close a dialog or a menu", &[]),
+    line(FINDINGS, "Up  Down  j  k", "Choose a finding", &["Up", "Down", "j", "k"]),
+    line(FINDINGS, "Left  Right", "Choose a step of the path", &["Left", "Right"]),
+    line(FINDINGS, "Space", "Tick a finding", &[" "]),
+    line(FINDINGS, "a  x  z  u", "Accept, dismiss, postpone, undo", &["a", "x", "z", "u"]),
+    line(FINDINGS, "e", "Open in the editor", &["e"]),
+    line(FINDINGS, "i  c  m", "Ask the agent, copy the path, copy as Markdown", &["i", "c", "m"]),
+    line(FINDINGS, "g", "Group by the next thing", &["g"]),
+    line(FINDINGS, "/", "Filter the findings", &["/"]),
+    line(FINDINGS, "Esc", "Untick all", &["Escape"]),
+    line(FILES, "Up  Down  j  k", "Choose a file or folder", &["Up", "Down", "j", "k"]),
+    line(FILES, "Left  Right  Enter", "Fold, unfold, open", &["Left", "Right", "Enter"]),
+    line(FILES, "n  p  f", "Next and previous finding in the file, its page", &["n", "p", "f"]),
+    line(FILES, "o", "Only files with findings", &["o"]),
+    line(FILES, "e  c  r", "Open in the editor, copy the path, read the tree again", &["e", "c", "r"]),
+    line(FILES, "/", "Filter the tree", &["/"]),
+    line(EXPLORE, "/", "Go to the command line", &["/"]),
+    line(EXPLORE, "Tab  Up  Down", "In the command line: complete, earlier lines", &[]),
+    line(EXPLORE, "[  ]", "Go through the results", &["[", "]"]),
+    line(EXPLORE, "c  C", "Copy the row or the steps, copy all rows", &["c", "C"]),
+    line(EXPLORE, "e", "Show the code in Files", &["e"]),
+    line(EXPLORE, "Up  Down  Left  Right", "Choose a flow and its step", &["Up", "Down", "Left", "Right"]),
+    line(EXPLORE, "s  m", "Parts of flows, flows with a check", &["s", "m"]),
+    line(EXPLORE, "Esc", "Close what failed or the row, cancel a request", &["Escape"]),
+    line(COMPONENTS, "Up  Down  j  k", "Choose a component", &["Up", "Down", "j", "k"]),
+    line(COMPONENTS, "s  d", "Sort by the next column, turn the order around", &["s", "d"]),
+    line(COMPONENTS, "c  /", "Copy the purl, search", &["c", "/"]),
+    line(OVERVIEW, "f  b", "Show the findings, the components", &["f", "b"]),
+    line(AGENT, "/", "Go to the question", &["/"]),
+    line(AGENT, "Esc", "Stop the agent", &["Escape"]),
+    line(AGENT, "Home  End  PageUp  PageDown", "Move through the conversation", &["Home", "End", "PageUp", "PageDown"]),
+];
+
+/// The name of a key in [`Line::keys`].
+pub fn name(key: &rune::Key) -> Option<String> {
+    use rune::Key;
+    let fixed = match key {
+        Key::Text(t) => return Some(t.to_string()),
+        Key::Command(c) => return Some(format!("mod+{c}")),
+        Key::Up => "Up",
+        Key::Down => "Down",
+        Key::Left => "Left",
+        Key::Right => "Right",
+        Key::Enter => "Enter",
+        Key::Escape => "Escape",
+        Key::Home => "Home",
+        Key::End => "End",
+        Key::PageUp => "PageUp",
+        Key::PageDown => "PageDown",
+        _ => return None,
+    };
+    Some(fixed.into())
+}
