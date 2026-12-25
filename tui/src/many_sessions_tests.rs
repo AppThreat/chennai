@@ -9,6 +9,7 @@ use crate::agent::state::RunState;
 use crate::agent::triage::{Decisions, Triage, TriageState};
 use crate::session::{Exclusive, Record, Recording};
 use crate::shared::context::ProjectContext;
+use crate::shared::programs::RealPath;
 #[cfg(unix)]
 use crate::shared::run::{Launch, Scope};
 use crate::shared::run::Tool;
@@ -294,7 +295,7 @@ fn files_are_not_removed_while_another_session_of_the_same_project_works() {
     let dir = tempfile::tempdir().unwrap();
     let reports = dir.path().join(".chen/chennai-reports");
     std::fs::create_dir_all(&reports).unwrap();
-    let real = dir.path().canonicalize().unwrap();
+    let real = dir.path().real_path().unwrap();
     let _removing = Recording::start(dir.path(), &reports);
     let scanning = Recording::start(dir.path(), &reports);
     assert!(Exclusive::is_taken(&real));
@@ -305,7 +306,7 @@ fn files_are_not_removed_while_another_session_of_the_same_project_works() {
 
 /// What the list of the project in `dir` has of files outside it.
 fn listed(dir: &Path) -> Vec<String> {
-    let record = Record::read(&dir.canonicalize().unwrap()).unwrap();
+    let record = Record::read(&dir.real_path().unwrap()).unwrap();
     record.folders.values().flat_map(|files| files.keys().cloned()).collect()
 }
 
