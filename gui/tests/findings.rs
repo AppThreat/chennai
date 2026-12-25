@@ -197,6 +197,17 @@ fn ticked_findings_that_the_filter_hides_are_decided_about_and_said() {
 }
 
 #[test]
+fn the_palette_decides_about_the_ticked_findings() {
+    let (_dir, mut rt) = opened();
+    text(&mut rt, " j ");
+    assert_eq!(rt.state.findings.ticked.len(), 2);
+    command(&mut rt, 'k');
+    text(&mut rt, "postpone");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(set_aside(&rt), 2);
+}
+
+#[test]
 fn a_reason_dismisses_the_finding_that_it_was_asked_about() {
     let (_dir, mut rt) = opened();
     text(&mut rt, "j");

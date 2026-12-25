@@ -4,6 +4,8 @@
 use crate::state::palette::{Does, Own};
 use crate::state::{Section, State};
 use chennai::agent::markdown::visible;
+use chennai::findings::Choice;
+use chennai::keys::Action;
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput, Toast, ToastRegion};
 
@@ -174,6 +176,14 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
             if let Some(id) = entry.finding().map(String::from) {
                 s.show_finding(&id, tx);
                 return;
+            }
+            // The core knows only the chosen finding, and the window has ticked ones too.
+            match entry.action() {
+                Some(Action::Accept) => return s.decide(Choice::Accept, tx),
+                Some(Action::Dismiss) => return s.ask_reason(tx),
+                Some(Action::Postpone) => return s.decide(Choice::Postpone, tx),
+                Some(Action::Undo) => return s.undo(tx),
+                _ => {}
             }
             let findings = entry.name.starts_with("Findings (");
             let Some(reports) = s.project.as_ref().map(|p| p.driver.reports_dir().to_path_buf()) else { return };
