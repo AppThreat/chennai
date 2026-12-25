@@ -22,7 +22,6 @@ use std::io::Write;
 use super::seal;
 use super::triage::TriageState;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 /// The only schema [`Report::parse`] reads.
 pub const SCHEMA: &str = "chennai.audit.v2";
@@ -100,16 +99,15 @@ pub struct ReportSettings {
     pub exports: Vec<ExportFormat>,
 }
 
-static SETTINGS: Mutex<ReportSettings> =
-    Mutex::new(ReportSettings { path: None, min_severity: None, exports: Vec::new() });
-
-/// Set once from the command line, before the run.
+/// Set how the reports of the project of this thread are written, once before the run.
 pub fn configure(settings: ReportSettings) {
-    *SETTINGS.lock().unwrap() = settings;
+    if let Some(context) = crate::shared::context::current() {
+        context.set_report_settings(settings);
+    }
 }
 
 pub fn settings() -> ReportSettings {
-    SETTINGS.lock().unwrap().clone()
+    crate::shared::context::current().map(|c| c.report_settings()).unwrap_or_default()
 }
 
 /// What a rendering leaves out.

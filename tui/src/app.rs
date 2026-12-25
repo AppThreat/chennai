@@ -12,6 +12,7 @@ use crate::findings::Findings;
 use crate::model::{Flow, FlowSet, NodeDetail, ResultTable, StarterQuestion, Summary};
 use crate::repl::Repl;
 use crate::shared::backend::{BACKEND_NAMES, Backend};
+use crate::shared::context::ProjectContext;
 use crate::palette::Palette;
 use crate::views::{self, Shown, View};
 use crate::wake::Waker;
@@ -22,7 +23,6 @@ use ratatui::layout::Rect;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::thread;
 use std::time::Instant;
 
 mod agent;
@@ -438,6 +438,9 @@ pub struct App {
     pub touched: bool,
     /// Called by the background threads when they have something for [`crate::driver::Driver::tick`].
     pub waker: Waker,
+    /// The project that the session works on. Its threads and commands run in it, so that what
+    /// another session opens changes nothing here.
+    pub context: Arc<ProjectContext>,
     /// Whether leaving was asked for once while there is something to lose.
     pub quit_asked: bool,
     /// The editor that the interface is to start.
@@ -445,6 +448,12 @@ pub struct App {
 }
 
 impl App {
+    /// Do `work` for the project of this session.
+    pub(crate) fn in_project<T>(&mut self, work: impl FnOnce(&mut App) -> T) -> T {
+        let context = self.context.clone();
+        context.run(|| work(self))
+    }
+
     pub fn new(engine: Option<Arc<Mutex<Engine>>>, atom_path: String, summary: Summary, source_root: Option<String>) -> Self {
         App {
             engine,
@@ -554,6 +563,7 @@ impl App {
             help: None,
             touched: false,
             waker: Waker::default(),
+            context: crate::shared::context::current_or_user(),
             quit_asked: false,
             editor_request: None,
         }

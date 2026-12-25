@@ -14,6 +14,8 @@ pub fn given(variable: &str) -> Option<PathBuf> {
 
 /// The program `name` in a folder of `PATH` outside of the analyzed project.
 pub fn on_path(name: &str) -> Option<PathBuf> {
+    // Without a project it is not known which folders may not give a program.
+    super::context::current()?;
     let project = super::sandbox::project();
     let found = in_folders(&path_outside(project.as_deref())?, name, cfg!(windows));
     if let Some(first) = super::environment::var_os("PATH").and_then(|path| in_folders(&path, name, cfg!(windows)))
@@ -44,11 +46,14 @@ pub fn own_folders(exe: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// `PATH` without the folders that are relative or lie in the project, whose programs are not the
-/// user's. `node_modules/.bin` of a project is often on it.
+/// `PATH` without the folders that are relative or lie in the project or in another project that is
+/// open, whose programs are not the user's. `node_modules/.bin` of a project is often on it.
 pub fn path_outside(project: Option<&Path>) -> Option<OsString> {
     let path = super::environment::var_os("PATH")?;
-    std::env::join_paths(outside(std::env::split_paths(&path), project)).ok()
+    let others = super::context::open_roots();
+    let folders = outside(std::env::split_paths(&path), project);
+    let folders = others.iter().fold(folders, |left, root| outside(left.into_iter(), Some(root)));
+    std::env::join_paths(folders).ok()
 }
 
 pub(super) fn outside(folders: impl Iterator<Item = PathBuf>, project: Option<&Path>) -> Vec<PathBuf> {

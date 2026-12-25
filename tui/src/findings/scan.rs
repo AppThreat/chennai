@@ -13,7 +13,6 @@ use crate::scan;
 use crate::views::{View, one_line};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
-use std::thread;
 
 /// Apply the rules, and what the threat model of the project says about their findings.
 fn run(ctx: &AgentCtx) -> Result<Outcome, String> {
@@ -151,14 +150,14 @@ impl App {
         let (tx, rx) = mpsc::channel();
         self.findings.result = Some(rx);
         let waker = self.waker.clone();
-        thread::spawn(crate::shared::run::scoped(move || {
+        self.context.spawn(move || {
             let _wake = waker.on_drop();
             let tx = tx;
             let evidence = Evidence::load(root.as_deref().map(Path::new), Some(&reports_dir), &[]);
             let record = RunRecord { evidence: Some(Arc::new(evidence)), ..Default::default() };
             let ctx = AgentCtx::without_model(engine, backend, root, reports_dir, record);
             let _ = tx.send(run(&ctx));
-        }));
+        });
     }
 
     pub fn finish_scan(&mut self, result: Result<Outcome, String>) {

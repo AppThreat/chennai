@@ -65,6 +65,10 @@ impl App {
     /// A question for the agent is only recorded here; [`crate::driver::Driver::tick`] starts
     /// the run.
     pub fn execute(&mut self, text: &str) {
+        self.in_project(|app| app.execute_here(text));
+    }
+
+    fn execute_here(&mut self, text: &str) {
         let t = text.trim().to_string();
         if t.is_empty() {
             return;

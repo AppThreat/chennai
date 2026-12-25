@@ -42,6 +42,10 @@ impl App {
 
     /// Write what the Output panel shows to a Markdown file of its own under `reports_dir`.
     pub fn save_report(&mut self, reports_dir: &std::path::Path) {
+        self.in_project(|app| app.save_shown(reports_dir));
+    }
+
+    fn save_shown(&mut self, reports_dir: &std::path::Path) {
         let content = match self.screen() {
             Screen::Findings => self.findings_markdown(),
             Screen::Agent => transcript_markdown(&self.agent_transcript),

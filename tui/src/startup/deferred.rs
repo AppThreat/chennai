@@ -10,7 +10,6 @@ use crate::model::{OpenInfo, Summary};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
-use std::thread;
 
 /// What the thread has opened.
 pub(crate) enum Opened {
@@ -37,7 +36,7 @@ pub(crate) fn open_in_background(
     let language = app.project_language.clone().filter(|_| app.backend.is_none());
     let waker = app.waker.clone();
     let (tx, rx) = mpsc::channel();
-    thread::spawn(crate::shared::run::scoped(move || {
+    app.context.spawn(move || {
         let _wake = waker.on_drop();
         let tx = tx;
         let opened = match atom {
@@ -48,7 +47,7 @@ pub(crate) fn open_in_background(
             },
         };
         tx.send(opened).ok();
-    }));
+    });
     Some(rx)
 }
 

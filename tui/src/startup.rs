@@ -22,9 +22,11 @@ pub use project::{
 use crate::agent::report::{ExportFormat, MinSeverity, ReportSettings};
 use crate::config::Config;
 use crate::driver::Driver;
+use crate::shared::context::ProjectContext;
 use crate::shared::programs::RealPath;
 use crate::wake::Waker;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// What to open, and how.
 pub struct Options {
@@ -136,6 +138,7 @@ pub fn prepare_process(
     restore: fn(),
 ) -> Result<ProcessGuard, String> {
     crate::shared::programs::keep_out_of_the_current_folder();
+    crate::shared::context::ProjectContext::user().enter();
     let at_end = crate::shared::run::AtEnd;
     crate::shared::run::handle_signals(restore);
     crate::shared::sandbox::configure(sandbox)?;
@@ -179,6 +182,8 @@ pub struct Project {
     /// The text of the file of [`Options::system_prompt`].
     pub custom_system_prompt: Option<String>,
     pub(crate) recording: crate::session::Recording,
+    /// The project as the sandbox and the reports know it. The session keeps it.
+    pub(crate) context: Arc<ProjectContext>,
 }
 
 impl Project {
@@ -218,7 +223,8 @@ impl Project {
             // Without an atom the document names the source directory.
             configure_reports(&source_dir, options.min_severity, &options.export);
         }
-        Ok(Project { options, path, source_dir, language, custom_system_prompt, recording })
+        let context = crate::shared::context::current_or_user();
+        Ok(Project { options, path, source_dir, language, custom_system_prompt, recording, context })
     }
 
     /// The atom that is there already, if any. It does not wait and makes nothing.
@@ -231,6 +237,10 @@ impl Project {
 
     /// Open the analysis, or start to make it, for an interactive session.
     pub fn start(self, host: &dyn Host) -> Result<Driver, StartError> {
+        self.context.clone().run(|| self.start_here(host))
+    }
+
+    fn start_here(self, host: &dyn Host) -> Result<Driver, StartError> {
         if self.language.is_some() {
             without_atom::open(self)
         } else if let Some(atom) = self.atom() {
