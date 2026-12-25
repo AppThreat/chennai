@@ -67,14 +67,21 @@ fn each_project_keeps_what_was_looked_at_in_it() {
 #[test]
 fn a_page_is_scrolled_to_where_it_was_left() {
     let (_dir, mut rt) = two();
+    // The code is there a few frames before it is scrolled to the place of the finding.
+    let shown = |rt: &Runtime<State>| {
+        let doc = &rt.state.findings.doc;
+        doc.is_some() && !doc.due(f64::INFINITY) && has(rt, "L1")
+    };
     update(&mut rt, |s, _| s.go(Section::Findings));
+    wait(&mut rt, shown);
+    settle(&mut rt);
     let top = rect(&rt, "L1")[1];
     update(&mut rt, |_, tx| tx.scroll_to_instant(chennai_gui::views::code::KEY, 0.0, 200.0));
     let left = rect(&rt, "L12")[1];
     command(&mut rt, '2');
     update(&mut rt, |s, _| s.go(Section::Findings));
     // Another project does not start where the first one was.
-    wait(&mut rt, |rt| has(rt, "L1") && rect(rt, "L1")[1] == top);
+    wait(&mut rt, |rt| shown(rt) && rect(rt, "L1")[1] == top);
     update(&mut rt, |_, tx| tx.scroll_to_instant(chennai_gui::views::code::KEY, 0.0, 40.0));
     command(&mut rt, '1');
     wait(&mut rt, |rt| has(rt, "L12") && rect(rt, "L12")[1] == left);
