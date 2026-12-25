@@ -1,0 +1,25 @@
+gui/tests/projects.rs
+  s_a473f3fa4e8177::t_eefcd0307d6718 92-98,103,108,110-112,114,116,118
+  s_a473f3fa4e8177::t_79a930032195eb 91,99-102,104-107,109,113,115,117,119-123
+  s_a473f3fa4e8177::t_1d1b4408ef5443 90
+gui/src/state/source.rs
+  s_a473f3fa4e8177::t_79a930032195eb 157-164
+gui/src/state/projects.rs
+  s_a473f3fa4e8177::t_79a930032195eb 190-192
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5b1da4f14309586805b73ad40b7034555d3cda21",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
