@@ -3,6 +3,7 @@
 
 mod support;
 
+use chennai::shared::programs::RealPath;
 use chennai_gui::state::{Section, State};
 use rune::{Key, Mods, Runtime};
 use std::sync::mpsc;
@@ -200,7 +201,7 @@ fn a_short_window_keeps_the_sections_in_view_beside_many_projects() {
 fn the_projects_of_the_last_time_are_offered_from_the_shared_list() {
     let dir = tempfile::tempdir().unwrap();
     // A project is known by its real path.
-    let base = dir.path().canonicalize().unwrap();
+    let base = dir.path().real_path().unwrap();
     let file = dir.path().join("gui.json");
     let roots = ["alpha", "beta"].map(|n| base.join(n));
     for root in &roots {

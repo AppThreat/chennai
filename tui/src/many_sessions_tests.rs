@@ -9,7 +9,9 @@ use crate::agent::state::RunState;
 use crate::agent::triage::{Decisions, Triage, TriageState};
 use crate::session::{Exclusive, Record, Recording};
 use crate::shared::context::ProjectContext;
-use crate::shared::run::{Launch, Scope, Tool};
+#[cfg(unix)]
+use crate::shared::run::{Launch, Scope};
+use crate::shared::run::Tool;
 use crate::shared::sandbox::{self, Mode};
 use std::path::Path;
 
