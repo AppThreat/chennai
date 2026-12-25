@@ -187,6 +187,9 @@ impl State {
         let keys = self.scrolls.keys();
         self.bring(id);
         self.scrolls.restore(keys, tx);
+        for pane in [&mut self.findings.doc, &mut self.files.doc, &mut self.explore.doc] {
+            pane.back(tx);
+        }
         // A short list of projects may have its row out of sight.
         if let Some(at) = self.index() {
             tx.scroll_into_view(format!("project-{at}"));

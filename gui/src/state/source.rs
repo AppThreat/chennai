@@ -154,6 +154,14 @@ impl CodePane {
         tx.wake_at(at);
     }
 
+    /// The pane is on screen again. A scroll that was asked for while it was not is done when the
+    /// code has been laid out, and not before.
+    pub fn back(&mut self, tx: &mut Tx) {
+        if self.recenter.is_some() {
+            self.center(tx);
+        }
+    }
+
     /// Whether it is time for the scroll that was asked for.
     pub fn due(&self, now: f64) -> bool {
         self.recenter.is_some_and(|at| now >= at)
