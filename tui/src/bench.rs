@@ -116,6 +116,31 @@ fn project() -> tempfile::TempDir {
     dir
 }
 
+/// Findings at as many places as there are of them, so that every one is a group of its own.
+#[test]
+#[ignore = "a measurement, not a test"]
+fn ten_thousand_groups_of_findings() {
+    let dir = project();
+    let mut screen = Screen::new();
+    let findings: Vec<_> = (0..10_000u32)
+        .map(|i| {
+            let file = format!("dir{i}/a.go");
+            finding(&format!("Injection {i}"), (&file, 1), Severity::High, &[(&file, 1, "run(y)")])
+        })
+        .collect();
+    let mut app = empty_app();
+    println!("10,000 findings in 10,000 files");
+    once("take the result of the scan", || app.open_findings(dir.path(), findings));
+    press(&mut app, KeyCode::Char('/'));
+    frames("type a filter letter", &mut app, &mut screen, 8, |app, i| {
+        press(app, KeyCode::Char("injection"[..].chars().nth(i % 8).unwrap()))
+    });
+    press(&mut app, KeyCode::Esc);
+    frames("accept and undo", &mut app, &mut screen, 6, |app, i| {
+        press(app, KeyCode::Char(if i % 2 == 0 { 'a' } else { 'u' }))
+    });
+}
+
 #[test]
 #[ignore = "a measurement, not a test"]
 fn ten_thousand_findings() {
@@ -312,6 +337,14 @@ fn a_transcript_of_fifty_megabytes() {
     frames("a delta of an answer of 200 KB", &mut app, &mut screen, 100, |app, _| {
         app.apply_agent_event(AgentEvent::TextDelta("more ".into()))
     });
+    for size in [20 * 1024, 2 * 1024 * 1024] {
+        app.apply_agent_event(AgentEvent::Usage { input_tokens: 1, output_tokens: 1, cache_read_tokens: None });
+        app.apply_agent_event(AgentEvent::TextDelta(line.repeat(size / line.len())));
+        screen.draw(&mut app);
+        frames(&format!("a delta of an answer of {} KB", size / 1024), &mut app, &mut screen, 50, |app, _| {
+            app.apply_agent_event(AgentEvent::TextDelta("more ".into()))
+        });
+    }
     frames("a new width", &mut app, &mut screen, 4, |app, i| app.agent_thinking_expanded = i % 2 == 0);
     println!("  memory {} MB", resident());
     once("clear the transcript", || app.clear_transcript());
