@@ -113,6 +113,7 @@ fn three() -> Vec<Finding> {
 fn findings_are_grouped_by_call_with_the_path_and_the_code() {
     let (_dir, mut app) = app_with(three(), &[], true);
     assert_eq!(app.focus, Panel::Output, "nothing was pressed, so the result has the focus");
+    app.findings.set_grouping(Grouping::Call);
     for (width, height) in [(120, 40), (200, 60)] {
         let text = screen(&mut app, width, height);
         shows(&text, &[
@@ -281,6 +282,7 @@ fn control_characters_of_the_project_are_not_drawn() {
     let mut bad = finding("Title\u{1b}[31m", ("app.go", 3), Severity::High, &steps);
     bad.sink.file = "app\u{1b}.go".into();
     let (_dir, mut app) = app_with(vec![bad], &["left\u{1b}[0m out"], true);
+    app.findings.set_grouping(Grouping::Call);
     let text = screen(&mut app, 120, 40);
     assert!(!text.chars().any(|c| c.is_control() && c != '\n'), "{text:?}");
     shows(&text, &["Title[31m", "app.go:3  a[2J b"]);
@@ -480,7 +482,7 @@ fn the_filter_lists_the_findings_that_have_all_words() {
         shows(&text, &["Findings 0 of 4 · /sql redirect", "No finding of 4 matches", "No finding is chosen"]);
     }
     app.findings.set_filter("sql");
-    shows(&screen(&mut app, 120, 40), &["Findings 1 of 4 · /sql", "db.go:5", "Path ("]);
+    shows(&screen(&mut app, 120, 40), &["Findings 1 of 4 · /sql", "db.go", ":5  CWE-89", "Path ("]);
 }
 
 #[test]
@@ -489,7 +491,7 @@ fn the_choice_stays_on_its_finding_through_filter_and_grouping() {
     app.findings_list().unwrap().0.select(2, 4);
     app.sync_findings();
     let id = app.selected_finding().unwrap().id.clone();
-    for grouping in [Grouping::File, Grouping::Cwe, Grouping::Severity, Grouping::Call] {
+    for grouping in [Grouping::Call, Grouping::Cwe, Grouping::Severity, Grouping::File] {
         app.cycle_grouping();
         assert_eq!(app.findings.grouping, grouping);
         assert_eq!(app.selected_finding().unwrap().id, id);

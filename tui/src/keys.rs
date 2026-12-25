@@ -269,7 +269,7 @@ pub const BINDINGS: &[Binding] = &[
     offer(Context::Findings, &[on('z')], Action::Postpone, "Postpone the finding for 30 days"),
     offer(Context::Findings, &[on('u')], Action::Undo, "Undo the last decision, or take back the one about the finding"),
     offer(Context::Findings, &[on('/')], Action::Filter, "Search the findings by words"),
-    offer(Context::Findings, &[on('w')], Action::Group, "Group the findings by call, file, CWE or severity"),
+    offer(Context::Findings, &[on('w')], Action::Group, "Group the findings by file, call, CWE or severity"),
     offer(Context::Findings, &[on('o')], Action::Editor, "Open the place in $VISUAL or $EDITOR"),
     bind(Context::Reason, &[ENTER], Action::Enter, "Dismiss the finding for this reason"),
     bind(Context::Reason, &[ESC], Action::Leave, "Do not dismiss the finding"),

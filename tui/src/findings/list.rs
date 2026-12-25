@@ -7,10 +7,11 @@ use crate::app::{App, Panel};
 /// What the findings under one heading have in common.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Grouping {
-    /// The dangerous call they are about.
+    /// The file, which most often holds several, so that the list is short.
     #[default]
-    Call,
     File,
+    /// The dangerous call they are about.
+    Call,
     /// The kind of weakness.
     Cwe,
     Severity,
@@ -19,10 +20,10 @@ pub enum Grouping {
 impl Grouping {
     pub fn next(self) -> Grouping {
         match self {
-            Grouping::Call => Grouping::File,
-            Grouping::File => Grouping::Cwe,
+            Grouping::File => Grouping::Call,
+            Grouping::Call => Grouping::Cwe,
             Grouping::Cwe => Grouping::Severity,
-            Grouping::Severity => Grouping::Call,
+            Grouping::Severity => Grouping::File,
         }
     }
 
@@ -241,7 +242,7 @@ impl App {
         }
     }
 
-    /// Group the findings by the next thing: call, file, CWE, severity.
+    /// Group the findings by the next thing: file, call, CWE, severity.
     pub fn cycle_grouping(&mut self) {
         let grouping = self.findings.grouping.next();
         self.findings.set_grouping(grouping);

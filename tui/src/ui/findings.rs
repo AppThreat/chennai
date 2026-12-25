@@ -298,7 +298,7 @@ fn list_title(findings: &Findings) -> String {
     let open = findings.open_count();
     let aside = findings.all.len() - open;
     let by = match findings.grouping {
-        Grouping::Call => String::new(),
+        Grouping::File => String::new(),
         grouping => format!(" · by {}", grouping.words()),
     };
     if findings.filtering || !findings.filter.is_empty() {

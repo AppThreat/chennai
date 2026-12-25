@@ -253,7 +253,7 @@ fn a_search_takes_every_letter_as_text() {
     assert_eq!(app.status, "1 of 2 listed (Esc: all)");
     // The letters are commands again, and Esc lists all.
     press(&mut app, KeyCode::Char('w'));
-    assert_eq!(app.findings.grouping, crate::findings::Grouping::File);
+    assert_eq!(app.findings.grouping, crate::findings::Grouping::Call);
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.findings.visible.len(), 2);
 }
