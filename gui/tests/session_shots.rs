@@ -68,6 +68,11 @@ audit)
 *)
   stage analyze 12 0 0
   stage flows 7 0 5
+  if [ $what = scan ]; then
+    printf '## Coverage\n\nThe run is incomplete.\n\n- **Languages:** java\n- **Not assessed:** the rules of one language were not applied\n' > "$out/report.md"
+    say '{"v":1,"event":"result","status":"partial","summary":""}'
+    exit 0
+  fi
   ;;
 esac
 say '{"v":1,"event":"result","status":"done","summary":""}'
@@ -172,7 +177,7 @@ fn write_the_screenshots_of_several_projects() {
             s.go(Section::Workflows);
             s.start_workflow(Start::Scan, tx);
         });
-        until!(|rt: &mut Runtime<State>| rt.state.workflows_here().any(|w| w.status == Status::Done));
+        until!(|rt: &mut Runtime<State>| rt.state.workflows_here().any(|w| w.status == Status::Partial));
         act!(|s, tx| {
             s.start_workflow(Start::Audit { objective: Some("injection in the handlers".into()), token_budget: Some(500_000) }, tx);
             s.start_workflow(Start::Question("Which handlers read files by a name from the request?".into()), tx);
@@ -198,7 +203,7 @@ fn write_the_screenshots_of_several_projects() {
             s.choose_workflow(Item::Now(audit));
             s.stop_workflow(audit, tx);
         });
-        until!(|rt: &mut Runtime<State>| rt.state.workflows_here().filter(|w| w.status == Status::Done).count() >= 4);
+        until!(|rt: &mut Runtime<State>| rt.state.workflows_here().filter(|w| w.status.is_over()).count() >= 5);
         act!(|s, tx| {
             let patch = s.workflows_here().filter(|w| matches!(w.kind, chennai::hub::Kind::Patch(_))).map(|w| w.number);
             let patch = patch.max().unwrap();
@@ -207,6 +212,18 @@ fn write_the_screenshots_of_several_projects() {
         });
         until!(|rt: &mut Runtime<State>| rt.state.workflows.shown.as_ref().is_some_and(|s| s.content.is_some()));
         shot!("patch");
+        act!(|s, _| {
+            let scan = s.workflows_here().find(|w| w.status == Status::Partial).unwrap().number;
+            s.workflows.shown = None;
+            s.choose_workflow(Item::Now(scan));
+        });
+        shot!("partial");
+        act!(|s, _| {
+            let scan = s.workflows_here().find(|w| w.status == Status::Partial).unwrap().number;
+            s.open_coverage(Item::Now(scan));
+        });
+        until!(|rt: &mut Runtime<State>| rt.state.workflows.shown.as_ref().is_some_and(|s| s.content.is_some()));
+        shot!("coverage");
         act!(|s, tx| {
             s.workflows.shown = None;
             s.ask_workflow(true, tx);

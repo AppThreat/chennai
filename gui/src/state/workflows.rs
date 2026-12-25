@@ -158,6 +158,17 @@ fn wrapped(line: &str, width: usize) -> Vec<String> {
     out
 }
 
+/// The part of the report of the run in `folder` that says what it looked at and what not.
+fn coverage(folder: &Path) -> Content {
+    let report = lines(folder, &folder.join("report.md"));
+    let mut part = report.iter().skip_while(|l| l.trim_end() != "## Coverage").peekable();
+    let Some(head) = part.next() else {
+        return Content::Text(vec!["The report of this run has no Coverage part.".into()]);
+    };
+    let rest = part.take_while(|l| !l.starts_with("## "));
+    Content::Text(std::iter::once(head).chain(rest).flat_map(|l| wrapped(l, 80)).collect())
+}
+
 /// Show `folder` in the file manager of the system.
 pub fn open_folder(folder: &Path) -> Result<(), String> {
     let program = if cfg!(target_os = "macos") {
@@ -355,6 +366,11 @@ impl State {
 
     pub fn open_log(&mut self, item: Item) {
         self.show_run(item, "Log", log);
+    }
+
+    /// What a run covered, which is what a partial one is read for.
+    pub fn open_coverage(&mut self, item: Item) {
+        self.show_run(item, "Coverage", coverage);
     }
 
     /// Open what an ended run made: findings and components in their sections, the rest here.

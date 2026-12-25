@@ -33,9 +33,14 @@ else
   say '{"v":1,"event":"stage","name":"recon","state":"ended","seconds":3,"tokens":1200,"findings":2}'
   say '{"v":1,"event":"stage","name":"hunt","state":"started"}'
   say '{"v":1,"event":"usage","input_tokens":1000,"output_tokens":234,"weighted_tokens":1234}'
-  read line
+  [ -e "$0.partial" ] || read line
 fi
-say '{"v":1,"event":"result","status":"done","summary":""}'
+status=done
+if [ -e "$0.partial" ]; then
+  status=partial
+  printf '# Report\n\n## Coverage\n\nThe run is incomplete.\n\n- **Not assessed:** the Go code\n\n## Findings\n\nnone\n' > "$out/report.md"
+fi
+say '{"v":1,"event":"result","status":"'$status'","summary":""}'
 "#;
 
 static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -90,7 +95,7 @@ fn a_run_is_followed_stopped_queued_and_run_again() {
     let said = tree(&rt);
     assert!(said.contains("recon: ended, 3 s, 1,200 tokens, 2 findings") && said.contains("hunt: now"), "{said}");
     // The entry of the project says what runs, and the section how many.
-    assert!(said.contains("scan: hunt") && said.contains("2 running"), "{said}");
+    assert!(said.contains("scan: hunt") && said.contains("1 running"), "{said}");
 
     update(&mut rt, |s, _| s.choose_workflow(Item::Now(2)));
     click(&mut rt, "unqueue");
@@ -191,4 +196,29 @@ fn a_run_that_ends_while_another_project_is_looked_at_asks_for_attention() {
     command(&mut rt, '1');
     assert!(!rt.state.hub.sessions()[0].row().needs_you());
     assert_eq!(rt.state.workflows_here().count(), 1);
+}
+
+#[test]
+fn a_partial_run_is_told_apart_from_a_done_one_and_shows_what_it_did_not_cover() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = window(dir.path());
+    std::fs::write(dir.path().join("run.sh.partial"), "").unwrap();
+    letter(&mut rt, "s");
+    wait(&mut rt, |rt| statuses(rt) == [Status::Partial]);
+    let said = tree(&rt);
+    assert!(said.contains("partial") && said.contains("does not cover everything"), "{said}");
+    assert!(!has(&rt, "run-error"));
+    click(&mut rt, "open-coverage");
+    wait(&mut rt, |rt| tree(rt).contains("the Go code"));
+    let shown = rt.state.workflows.shown.as_ref().and_then(|s| s.content.clone()).unwrap();
+    let Content::Text(lines) = shown.as_ref() else { panic!("not the text of the report") };
+    assert!(lines.iter().all(|l| !l.contains("Findings") && l != "none"), "{lines:?}");
+    press(&mut rt, Key::Escape, Mods::default());
+    letter(&mut rt, "v");
+    assert!(rt.state.workflows.shown.is_some());
+    // The same run is told of the same way among the earlier ones.
+    update(&mut rt, |s, tx| s.remove_workflow(1, tx));
+    wait(&mut rt, |rt| !rt.state.workflows.past.is_empty());
+    assert_eq!(rt.state.workflows.past[0].status(), "partial");
+    assert!(has(&rt, "open-coverage"), "{}", tree(&rt));
 }

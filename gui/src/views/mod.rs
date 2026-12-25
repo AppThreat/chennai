@@ -12,6 +12,7 @@ pub mod findings;
 pub mod keys;
 pub mod overview;
 mod projects;
+mod result;
 pub mod sidebar;
 pub mod start;
 pub mod compare;

@@ -155,3 +155,19 @@ fn several_findings_are_compared_beside_each_other() {
     // The dialog fades out.
     wait(&mut rt, |rt| !has(rt, "compared-0"));
 }
+
+#[test]
+fn the_list_says_what_it_does_not_cover_and_what_an_audit_found() {
+    let (_dir, mut rt) = two();
+    update(&mut rt, |s, _| {
+        s.go(Section::Findings);
+        let app = s.app_mut().unwrap();
+        app.findings.missed = vec!["go".into()];
+        app.findings.looking = Some("python".into());
+        app.findings.all[0].grounded_by = Some("audit".into());
+        s.refresh();
+    });
+    let said = tree(&rt);
+    assert!(said.contains("Still looking at python. Not analyzed: go."), "{said}");
+    assert!(said.contains(", audit") && said.contains("found by an audit"), "{said}");
+}

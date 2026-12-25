@@ -79,6 +79,7 @@ pub const KEYS: &[Line] = &[
     line(WORKFLOWS, "Up  Down  j  k", "Choose a run", &["Up", "Down", "j", "k"]),
     line(WORKFLOWS, "s  a  p  q  b", "Scan, audit, patch, question, SBOM", &["s", "a", "p", "q", "b"]),
     line(WORKFLOWS, "Enter  l  o", "Its result, its log, its folder", &["Enter", "l", "o"]),
+    line(WORKFLOWS, "v", "What a partial run did not cover", &["v"]),
     line(WORKFLOWS, "x  r  Del", "Stop, run again, remove", &["x", "r", "Delete"]),
     line(WORKFLOWS, "Left  Right  c  C", "Files of a patch, copy one, copy all", &["Left", "Right", "c", "C"]),
     line(WORKFLOWS, "Esc", "Back to the run", &["Escape"]),

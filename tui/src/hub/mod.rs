@@ -165,7 +165,7 @@ impl Session {
                 }
                 // What is there is said while the other parts of the project are looked at.
                 Some(LOOKING) => match &driver.app.findings.looking {
-                    Some(part) => format!("{} findings, looking at {part}", driver.app.findings.open_count()),
+                    Some(part) => format!("{}, looking at {part}", counted(driver.app.findings.open_count())),
                     None => LOOKING.into(),
                 },
                 Some(what) => what.into(),
@@ -174,10 +174,7 @@ impl Session {
                 None => match failure_of(&driver.app) {
                     Some(failure) => failure,
                     None if driver.app.findings.all.is_empty() => "ready".into(),
-                    None => match driver.app.findings.open_count() {
-                        1 => "1 finding".to_string(),
-                        n => format!("{n} findings"),
-                    },
+                    None => counted(driver.app.findings.open_count()),
                 },
             },
         };
@@ -194,6 +191,13 @@ impl Session {
         let changed = row != self.row;
         self.row = row;
         changed
+    }
+}
+
+fn counted(findings: usize) -> String {
+    match findings {
+        1 => "1 finding".to_string(),
+        n => format!("{n} findings"),
     }
 }
 

@@ -3,6 +3,7 @@
 use super::projects;
 use crate::state::{Section, State, command_key};
 use chennai::findings::Progress;
+use chennai::hub::Status;
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection};
@@ -15,7 +16,7 @@ fn count(s: &State, section: Section) -> Option<String> {
         Section::Components => app.bom_store.as_ref().filter(|b| b.loaded).map(|b| b.total_components.to_string()),
         Section::Agent => app.agent_active.then(|| "working".to_string()),
         Section::Workflows => {
-            let running = s.workflows_here().filter(|w| !w.status.is_over()).count();
+            let running = s.workflows_here().filter(|w| matches!(w.status, Status::Running | Status::Stopping)).count();
             (running > 0).then(|| format!("{running} running"))
         }
         _ => None,

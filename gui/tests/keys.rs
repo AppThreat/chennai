@@ -4,6 +4,8 @@ mod support;
 
 use chennai::app::Failure;
 use chennai::model::FlowSet;
+use chennai::hub::Past;
+use chennai::hub::workflow::Record;
 use chennai_gui::state::workflows::{Content, Item, Shown};
 use chennai_gui::state::findings::Tab;
 use chennai_gui::state::{Section, State};
@@ -100,7 +102,12 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
                     }
                     Section::Agent => s.app_mut().unwrap().agent_active = true,
                     // A patch is open, whose files and lines have keys.
+                    // And an earlier run that was partial is chosen, for its coverage.
                     Section::Workflows => {
+                        let record = Record { workflow: "scan".into(), result: Some("partial".into()), ..Default::default() };
+                        let folder = std::path::PathBuf::from("earlier");
+                        s.workflows.past = std::sync::Arc::new(vec![Past { name: "earlier".into(), folder: folder.clone(), record }]);
+                        s.workflows.chosen = Some(Item::Past(folder));
                         let content = Some(std::sync::Arc::new(Content::Patch(Vec::new(), Vec::new())));
                         s.workflows.shown = Some(Shown { title: "Result".into(), item: Item::Now(1), content, file: 0 });
                     }
