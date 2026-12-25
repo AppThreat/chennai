@@ -17,6 +17,11 @@ const TWO_COLUMNS: f32 = 800.0;
 /// The most rows of a list. The findings section has them all.
 const MOST: usize = 8;
 
+/// Lets a long path break after its separators.
+fn breakable(words: &str) -> String {
+    words.replace('/', "/\u{200b}")
+}
+
 fn heading(k: &Kit, title: &str) -> El {
     text(title.to_string()).font(k.ty.body_medium).color(k.c.text_base).role("heading")
 }
@@ -146,7 +151,7 @@ fn top(s: &State, k: &Kit) -> El {
                 .w_full()
                 .gap(8.0)
                 .items_center()
-                .child(text(format!("{} open findings{aside}", facts.open)).font(k.ty.ui).color(k.c.text_muted))
+                .child(text(format!("{} open finding{}{aside}", facts.open, if facts.open == 1 { "" } else { "s" })).font(k.ty.ui).color(k.c.text_muted))
                 .child(
                     Button::new("All findings  f")
                         .variant(ButtonVariant::Outline)
@@ -219,7 +224,7 @@ fn left_out(s: &State, k: &Kit) -> Option<El> {
         return Some(out.child(muted(k, "The rules name nothing that they left out.".into())));
     }
     let notes = facts.left_out.iter().enumerate();
-    out = out.children(notes.map(|(i, note)| muted(k, note.clone()).key(format!("note-{i}"))));
+    out = out.children(notes.map(|(i, note)| muted(k, breakable(note)).key(format!("note-{i}"))));
     Some(out)
 }
 

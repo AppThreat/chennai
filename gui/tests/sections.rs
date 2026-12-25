@@ -84,13 +84,12 @@ fn the_tree_shows_findings_on_folders_and_files_and_can_list_only_those() {
     let mut rt = window(dir.path(), Section::Files);
     wait(&mut rt, |rt| has(rt, "node-app.go"));
     assert!(tree(&rt).contains("app.go, 3 findings, worst High"), "{}", tree(&rt));
-    assert!(has(&rt, "node-src") && !has(&rt, "node-src/util"), "a folder starts folded");
-    click(&mut rt, "node-src");
+    assert!(has(&rt, "node-src/util") && !has(&rt, "node-src/util/strings.go"), "a folder starts folded");
     click(&mut rt, "node-src/util");
     assert!(has(&rt, "node-src/util/strings.go"));
     text_key(&mut rt, "o");
     // Rows that leave the list are drawn a little longer.
-    wait(&mut rt, |rt| !has(rt, "node-src") && !has(rt, "node-notes.txt"));
+    wait(&mut rt, |rt| !has(rt, "node-src/util") && !has(rt, "node-notes.txt"));
     assert!(has(&rt, "node-app.go"));
     text_key(&mut rt, "o");
     text_key(&mut rt, "/");

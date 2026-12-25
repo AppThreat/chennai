@@ -13,7 +13,7 @@ use std::borrow::Cow;
 const ROW: f32 = 26.0;
 const INDENT: f32 = 14.0;
 /// The most findings that are listed above the code, before the list scrolls.
-const HERE_ROWS: f32 = 3.0;
+const HERE_ROWS: usize = 4;
 
 /// The worst severity and the number of findings at a place.
 fn badge(k: &Kit, s: &State, path: &str) -> Option<(El, String)> {
@@ -194,15 +194,18 @@ fn file(s: &State, k: &Kit, width: f32) -> El {
     let Some(path) = &s.files.file else {
         return out.child(common::empty(k, "file", "No file is chosen", "Choose one in the tree, with the mouse or with j and k."));
     };
-    let most = (width / 8.0) as usize;
-    let head = row()
-        .w_full()
+    let most = ((if width < 560.0 { width } else { width - 250.0 }) / 7.5) as usize;
+    let title = text(common::tail(&visible(path), most)).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0).min_w(0.0).truncate();
+    let actions = row()
         .gap(8.0)
-        .items_center()
-        .flex_wrap()
-        .child(text(common::tail(&visible(path), most)).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0).min_w(0.0).truncate())
         .child(small(k, "Open in editor  e", "edit-file", State::edit_file))
         .child(small(k, "Copy path  c", "copy-file-path", State::copy_file_path));
+    // In a narrow pane the path has a line of its own.
+    let head = if width < 560.0 {
+        col().w_full().gap(6.0).child(title.w_full()).child(actions)
+    } else {
+        row().w_full().gap(8.0).items_center().child(title).child(actions)
+    };
     let here = s.files.here.clone();
     let findings = if here.is_empty() {
         text("No finding has its dangerous call in this file.").key("none-here").font(k.ty.small).color(k.c.text_muted)
@@ -212,7 +215,7 @@ fn file(s: &State, k: &Kit, width: f32) -> El {
             .role("group")
             .label(format!("{} findings in this file, n and p go through them", here.len()))
             .w_full()
-            .h((here.len() as f32).min(HERE_ROWS + 0.5) * ROW)
+            .h(here.len().min(HERE_ROWS) as f32 * ROW)
             .scroll(ScrollSpec::default())
             .children(here.iter().enumerate().map(|(i, h)| here_row(s, k, i + 1, h)))
     };
@@ -237,7 +240,12 @@ fn file(s: &State, k: &Kit, width: f32) -> El {
         }
         None => code::message(k, CODE, "Reading the file"),
     };
-    out.child(head).child(findings).child(body)
+    let mut out = out.child(head).child(findings);
+    if here.len() > HERE_ROWS {
+        let said = format!("{} findings in this file. n and p go through them.", here.len());
+        out = out.child(text(said).key("more-here").font(k.ty.small).color(k.c.text_muted));
+    }
+    out.child(body)
 }
 
 /// The section's page.
@@ -252,7 +260,7 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
         .min_h(0.0)
         .child(tree(s, k, width))
         .child(col().w(1.0).h_full().fill(k.c.border_weak))
-        .child(file(s, k, code - 260.0))
+        .child(file(s, k, code))
 }
 
 /// A key that nothing else took while this section is open. Returns whether it was used.
