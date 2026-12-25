@@ -873,8 +873,7 @@ pub struct Running {
 }
 
 impl Running {
-    #[cfg(all(test, unix))]
-    pub fn id(&self) -> u32 {
+    pub(crate) fn id(&self) -> u32 {
         self.child.id()
     }
 
@@ -1066,6 +1065,18 @@ impl Scope {
         SCOPE.set(Some(self.clone()));
     }
 
+    /// Do `work` in the scope, and be where the thread was before after it.
+    pub fn run<T>(&self, work: impl FnOnce() -> T) -> T {
+        struct Back(Option<Scope>);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                SCOPE.set(self.0.take());
+            }
+        }
+        let _back = Back(SCOPE.replace(Some(self.clone())));
+        work()
+    }
+
     fn current() -> Option<Scope> {
         SCOPE.with_borrow(Clone::clone)
     }
@@ -1096,6 +1107,11 @@ impl Scope {
         ids.into_iter().for_each(sys::taskkill);
         unfinished.iter().for_each(|file| remove_part(file));
     }
+}
+
+/// Whether the scope of this thread has been ended.
+pub(crate) fn scope_is_over() -> bool {
+    Scope::current().is_some_and(|scope| scope.is_over())
 }
 
 /// `work` for a new thread, which then works on the project of the thread that asks and is in its

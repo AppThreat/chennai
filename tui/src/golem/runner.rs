@@ -72,6 +72,7 @@ fn failure(status: std::process::ExitStatus, said: &str) -> String {
 ///
 /// Nothing is downloaded. The report names each module that is not in the module cache.
 pub fn run_golem(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
+    let _slot = crate::shared::slots::analyzer()?;
     let golem_bin = find_golem()?;
 
     std::fs::create_dir_all(out_dir)

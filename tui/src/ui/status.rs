@@ -62,6 +62,11 @@ pub(super) fn render_status(frame: &mut Frame, app: &App, theme: &Theme, area: R
         spans.push(Span::styled("applying rules ", Style::default().fg(theme.accent)));
     }
 
+    let calls = crate::shared::slots::waiting(crate::shared::slots::Kind::Model);
+    if calls > 0 {
+        let wait = if calls == 1 { "call waits" } else { "calls wait" };
+        spans.push(Span::styled(format!("{calls} model {wait} for a free one "), Style::default().fg(theme.accent)));
+    }
     spans.push(Span::styled(text, muted));
 
     let width = hint.chars().count() as u16 + 1;

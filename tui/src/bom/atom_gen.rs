@@ -248,6 +248,8 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
         return made.map(|_| output_path.to_path_buf());
     }
 
+    let _slot = crate::shared::slots::analyzer()?;
+
     // Ensure the parent directory exists.
     if let Some(parent) = output_path.parent() {
         std::fs::create_dir_all(parent)

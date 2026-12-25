@@ -314,12 +314,12 @@ pub fn create_provider(config: &Config) -> Result<Arc<dyn LlmProvider + Send + S
                 Some(base_url) => anthropic::AnthropicProvider::with_base_url(key.clone(), config.model.clone(), base_url.clone()),
                 None => anthropic::AnthropicProvider::new(key.clone(), config.model.clone()),
             };
-            Ok(Arc::new(provider.with_settings(settings)))
+            Ok(Arc::new(provider::Counted(provider.with_settings(settings))))
         }
-        ProviderKind::OpenAI => Ok(Arc::new(
+        ProviderKind::OpenAI => Ok(Arc::new(provider::Counted(
             openai::OpenAIProvider::new(key.clone(), config.model.clone(), config.base_url.clone())
                 .with_settings(settings),
-        )),
+        ))),
     }
 }
 

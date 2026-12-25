@@ -39,6 +39,7 @@ pub fn find_blint() -> Result<PathBuf, String> {
 #[allow(dead_code)]
 pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<(PathBuf, Option<PathBuf>), String> {
     let blint_bin = find_blint()?;
+    let _slot = crate::shared::slots::analyzer()?;
 
     std::fs::create_dir_all(output_dir)
         .map_err(|e| format!("failed to create output dir {}: {e}", output_dir.display()))?;
