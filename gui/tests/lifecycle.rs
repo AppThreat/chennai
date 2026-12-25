@@ -116,6 +116,40 @@ mod starting {
         names
     }
 
+    /// With the real engine and a project that has an atom:
+    /// `CHENNAI_GUI_PROJECT=... CHENNAI_GUI_ENGINE=... cargo test --test lifecycle -- --ignored`.
+    #[test]
+    #[ignore = "needs an analyzed project and the engine"]
+    fn closing_a_project_leaves_no_child_process() {
+        let project = PathBuf::from(std::env::var_os("CHENNAI_GUI_PROJECT").expect("CHENNAI_GUI_PROJECT"));
+        let engine = std::env::var("CHENNAI_GUI_ENGINE").ok();
+        let mut rt = start(State::new(Args { engine, ..Default::default() }));
+        let children = || {
+            let said = Command::new("pgrep").args(["-P", &std::process::id().to_string()]).output().unwrap();
+            // Without pgrep itself, which has ended by now.
+            String::from_utf8_lossy(&said.stdout).split_whitespace().filter(|p| runs(p)).map(String::from).collect::<Vec<_>>()
+        };
+        let chosen = menu::items(std::slice::from_ref(&project));
+        let recent = chosen.iter().find_map(|i| i.children()).and_then(|c| c.first()).unwrap().clone();
+        rt.state.jobs.handle().unwrap().update(move |s, tx| {
+            recent.invoke(s, tx);
+        });
+        // A large atom takes a while.
+        for _ in 0..12 {
+            if rt.state.ready() {
+                break;
+            }
+            wait(&mut rt, |rt| rt.state.start.phase != Phase::Starting || !children().is_empty());
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            settle(&mut rt);
+        }
+        let running = children();
+        assert!(!running.is_empty(), "no engine was started: {:?}", rt.state.start.phase);
+        choose(&mut rt, "Close project");
+        assert!(running.iter().all(|p| !runs(p)), "still running: {running:?}");
+        assert!(children().is_empty());
+    }
+
     #[test]
     fn another_project_and_closing_end_the_engine_of_a_start_that_is_not_over() {
         let slow = Slow::new();
