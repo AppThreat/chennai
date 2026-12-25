@@ -16,6 +16,8 @@ pub enum Start {
     Scan,
     Audit { objective: Option<String>, token_budget: Option<u64> },
     Patch,
+    /// A patch for the finding with this id, for an interface that can choose several.
+    PatchOf(String),
     Question(String),
     Bom,
 }
@@ -140,7 +142,7 @@ impl Hub {
         let State::Open(driver) = &session.state else { return Err("the session is not open yet".into()) };
         let app = &driver.app;
         let config = &self.template.config;
-        let needs_model = matches!(what, Start::Audit { .. } | Start::Patch | Start::Question(_));
+        let needs_model = matches!(what, Start::Audit { .. } | Start::Patch | Start::PatchOf(_) | Start::Question(_));
         if needs_model && !config.enabled {
             return Err("there is no key of a model; set ANTHROPIC_API_KEY or OPENAI_API_KEY".into());
         }
@@ -153,6 +155,13 @@ impl Hub {
             Start::Audit { objective, token_budget } => Kind::Audit { objective, token_budget },
             Start::Patch => {
                 let finding = app.findings.selected().ok_or("choose a finding first (press f and move to it)")?;
+                if !root.is_dir() {
+                    return Err("a patch needs the source code of the project".into());
+                }
+                Kind::Patch(Box::new(finding.clone()))
+            }
+            Start::PatchOf(id) => {
+                let finding = app.findings.all.iter().find(|f| f.id == id).ok_or_else(|| format!("there is no finding {id}"))?;
                 if !root.is_dir() {
                     return Err("a patch needs the source code of the project".into());
                 }
@@ -429,23 +438,30 @@ impl Hub {
     /// The runs of earlier times of the project of the session at `at`, the latest first.
     pub fn past(&self, at: usize) -> Vec<Past> {
         let Some(driver) = self.sessions.get(at).and_then(|s| s.driver()) else { return Vec::new() };
-        let folder = driver.reports_dir().join(workflow::RUNS);
-        let mut found: Vec<Past> = std::fs::read_dir(folder)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-            .filter(|e| !self.workflows.iter().any(|w| w.folder == e.path()))
-            .filter_map(|e| {
-                let record = Record::read(&e.path())?;
-                let name = crate::views::one_line(&e.file_name().to_string_lossy());
-                Some(Past { name, folder: e.path(), record })
-            })
-            .collect();
-        found.sort_by(|a, b| b.name.cmp(&a.name));
-        found.truncate(30);
-        found
+        let now: Vec<PathBuf> = self.workflows.iter().map(|w| w.folder.clone()).collect();
+        past_in(driver.reports_dir(), &now)
     }
+}
+
+/// The runs below `reports_dir` but those of the folders in `skip`, the latest first. It reads
+/// files, so an interface that must not wait calls it on a thread.
+pub fn past_in(reports_dir: &Path, skip: &[PathBuf]) -> Vec<Past> {
+    let folder = reports_dir.join(workflow::RUNS);
+    let mut found: Vec<Past> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| !skip.contains(&e.path()))
+        .filter_map(|e| {
+            let record = Record::read(&e.path())?;
+            let name = crate::views::one_line(&e.file_name().to_string_lossy());
+            Some(Past { name, folder: e.path(), record })
+        })
+        .collect();
+    found.sort_by(|a, b| b.name.cmp(&a.name));
+    found.truncate(30);
+    found
 }
 
 /// A folder for a new run below the reports of the session.

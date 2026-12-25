@@ -18,7 +18,7 @@ use crate::engine::Engine;
 use crate::shared::run::Scope;
 use crate::startup::{Host, Notice, Options, Project};
 use crate::wake::Waker;
-pub use jobs::{Past, Start, parse_command};
+pub use jobs::{Past, Start, parse_command, past_in};
 pub use workflow::{Kind, Status, Workflow};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -287,6 +287,12 @@ impl Hub {
         &self.template
     }
 
+    /// Start the next sessions and workflows with `template`, such as when the settings of the
+    /// model are known only after the hub was made.
+    pub fn set_template(&mut self, template: Template) {
+        self.template = template;
+    }
+
     pub fn sessions(&self) -> &[Session] {
         &self.sessions
     }
@@ -359,9 +365,24 @@ impl Hub {
     /// Open `path` as one more session. It is started on a thread of its own, and its questions
     /// are asked by its [`State`].
     pub fn open(&mut self, path: &Path) -> SessionId {
+        let (template, wanted) = (self.template.clone(), path.to_path_buf());
+        self.open_with(path, move |waker, host| {
+            Project::open(template.options(&wanted, waker))
+                .and_then(|project| project.start(host))
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    /// [`Hub::open`] for an interface that starts a project in its own way. `start` runs on a
+    /// thread of the session, in its scope, with the waker for its options and the host that
+    /// puts its questions into the session's [`State`].
+    pub fn open_with(
+        &mut self,
+        path: &Path,
+        start: impl FnOnce(Waker, &dyn Host) -> Result<Driver, String> + Send + 'static,
+    ) -> SessionId {
         let reserved = self.reserve(path);
         let (tx, rx) = mpsc::channel();
-        let options = self.template.options(path, reserved.waker.clone());
         let (scope, waker) = (reserved.scope.clone(), reserved.waker.clone());
         let id = self.add(reserved, State::Opening);
         if let Some(session) = self.sessions.last_mut() {
@@ -371,15 +392,39 @@ impl Hub {
             let _wake = WakeAtEnd(waker.clone());
             let tx = tx;
             scope.run(|| {
-                let host = Asks { to: tx.clone(), waker };
-                let opened = Project::open(options)
-                    .and_then(|project| project.start(&host))
-                    .map(Box::new)
-                    .map_err(|e| e.to_string());
+                let host = Asks { to: tx.clone(), waker: waker.clone() };
+                let opened = start(waker, &host).map(Box::new);
                 let _ = tx.send(FromOpening::Done(opened));
             });
         });
         id
+    }
+
+    /// The driver of the session at `at`, for an interface that changes it outside a tick. The
+    /// session is looked at again in the next tick. The caller enters [`Hub::scope`] before it
+    /// does what can start programs.
+    pub fn driver_mut(&mut self, at: usize) -> Option<&mut Driver> {
+        let session = self.sessions.get_mut(at)?;
+        session.dirty.store(true, Ordering::SeqCst);
+        match &mut session.state {
+            State::Open(driver) => Some(driver),
+            _ => None,
+        }
+    }
+
+    /// The scope of the programs of the session at `at`.
+    pub fn scope(&self, at: usize) -> Option<&Scope> {
+        self.sessions.get(at).map(|s| &s.scope)
+    }
+
+    /// Give up on a session that started and cannot be used, which ends its driver.
+    pub fn fail(&mut self, at: usize, why: String) {
+        let Some(session) = self.sessions.get_mut(at) else { return };
+        session.opening = None;
+        session.asleep = false;
+        session.state = State::Failed(why);
+        let seen = at == self.current;
+        session.look(seen, &self.workflows);
     }
 
     /// Answer the question of the current session.
@@ -443,10 +488,10 @@ impl Hub {
     }
 
     /// Close a session: what it runs is stopped, and its engine ends unless another session uses
-    /// it. It does not wait for either.
-    pub fn close(&mut self, at: usize) {
+    /// it. It does not wait for either; the thread that does is returned.
+    pub fn close(&mut self, at: usize) -> Option<std::thread::JoinHandle<()>> {
         if at >= self.sessions.len() {
-            return;
+            return None;
         }
         let looked_at = self.current().map(|s| s.id);
         let mut session = self.sessions.remove(at);
@@ -455,7 +500,7 @@ impl Hub {
             driver.app.cancel_agent();
             driver.app.cancel_flow();
         }
-        std::thread::spawn(move || {
+        let ending = std::thread::spawn(move || {
             workflows.iter_mut().for_each(Workflow::end_now);
             workflows.iter_mut().for_each(Workflow::wait);
             session.scope.end();
@@ -468,6 +513,7 @@ impl Hub {
                 self.switch_to(self.current);
             }
         }
+        Some(ending)
     }
 
     /// End the engine of a session that does nothing, and of the others that share it. It is

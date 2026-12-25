@@ -130,6 +130,31 @@ fn a_question_of_a_hidden_session_waits_for_its_session() {
 }
 
 #[test]
+fn an_interface_starts_a_project_its_own_way_and_its_question_waits_in_the_session() {
+    let (_dir, paths) = projects(&["a"]);
+    let (mut hub, woken) = hub(4);
+    let (said, answer) = mpsc::channel();
+    hub.open_with(&paths[0], move |_, host| {
+        said.send(host.confirm("Make it?")).ok();
+        Err("given up".to_string())
+    });
+    let next = |hub: &mut Hub| {
+        woken.recv_timeout(Duration::from_secs(10)).expect("a wake");
+        hub.tick();
+    };
+    while !hub.sessions()[0].row().asks {
+        next(&mut hub);
+    }
+    hub.answer(true);
+    assert!(answer.recv_timeout(Duration::from_secs(10)).unwrap());
+    while !matches!(hub.sessions()[0].state, State::Failed(_)) {
+        next(&mut hub);
+    }
+    assert!(hub.driver_mut(0).is_none());
+    assert!(hub.close(0).is_some_and(|ending| ending.join().is_ok()));
+}
+
+#[test]
 fn the_palette_finds_other_sessions() {
     let (_dir, paths) = projects(&["a", "b"]);
     let (mut hub, _woken) = hub(4);
