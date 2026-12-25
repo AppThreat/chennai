@@ -507,7 +507,7 @@ fn open_file(path: &Path, source: &Path, reports_dir: &Path, engine: Option<&str
             crate::blint::runner::run_blint(path, reports_dir, false)?;
             analysis::load_or_run(&language, path, reports_dir).map(Opened::Report)
         }
-        None => open_atom(path, source, engine).map(|atom| Opened::Atom(Arc::new(Mutex::new(atom)))),
+        None => open_atom(path, source, engine).map(Opened::Atom),
     }
 }
 
@@ -599,7 +599,7 @@ fn open_part(
         }
         None => match held {
             Some(held) => Ok((Opened::Atom(held.engine.clone()), notes)),
-            None => Ok((Opened::Atom(Arc::new(Mutex::new(open_atom(&own, source, engine)?))), notes)),
+            None => Ok((Opened::Atom(open_atom(&own, source, engine)?), notes)),
         },
     }
 }
@@ -646,13 +646,10 @@ pub(crate) fn results_of(analyzer: &str, dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-fn open_atom(atom: &Path, source: &Path, engine: Option<&str>) -> Result<Engine, String> {
+fn open_atom(atom: &Path, source: &Path, engine: Option<&str>) -> Result<Arc<Mutex<Engine>>, String> {
     let command = Engine::resolve_command(engine)
         .ok_or("the engine was not found; install chennai with its engine, or set CHENNAI_ENGINE")?;
-    let mut engine = Engine::spawn(&command, Some(atom), &[source]).map_err(|e| e.to_string())?;
-    let place = json!({"path": atom, "sourceRoot": source});
-    engine.request::<Value>("open", place).map_err(|e| e.to_string())?;
-    Ok(engine)
+    Ok(crate::pool::atom(atom, Some(&source.to_string_lossy()), &command, &[source])?.0)
 }
 
 /// Say which source files the analysis does not have. Returns whether it has all in its language.

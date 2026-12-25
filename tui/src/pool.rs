@@ -3,7 +3,8 @@
 //! holds it lets go.
 
 use crate::engine::Engine;
-use crate::model::Summary;
+use crate::model::{OpenInfo, Summary};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -57,6 +58,31 @@ fn place(key: Key) -> Place {
     let place = Place::default();
     places.push((key, place.clone()));
     place
+}
+
+/// The engine that has `atom` open, or a new one of `command` that may read `reads`.
+pub(crate) fn atom(
+    atom: &Path,
+    source: Option<&str>,
+    command: &Path,
+    reads: &[&Path],
+) -> Result<(Arc<Mutex<Engine>>, Summary), String> {
+    open(atom, source, || {
+        let mut engine =
+            Engine::spawn(command, Some(atom), reads).map_err(|e| format!("engine spawn failed: {e}"))?;
+        let place = match source {
+            Some(source) => json!({ "path": atom, "sourceRoot": source }),
+            None => json!({ "path": atom }),
+        };
+        engine.request::<OpenInfo>("open", place).map_err(|e| {
+            let path = atom.to_string_lossy();
+            crate::startup::locked_or(&e.to_string(), &path).unwrap_or_else(|| format!("engine open failed: {e}"))
+        })?;
+        let summary = engine
+            .request::<Summary>("summary", json!({}))
+            .map_err(|e| format!("engine summary failed: {e}"))?;
+        Ok((engine, summary))
+    })
 }
 
 /// The engine that has `atom` open, or the one that `start` makes. A start that is given up ends
