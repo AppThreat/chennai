@@ -1,0 +1,43 @@
+docs/first-finding.md
+  s_a473f3fa4e8177::t_bc51af4fad0241 1,3-5,14-31,34,37-38,40-46,54,57,61-66,69-70,72,74,77,81-100,103-105,108-112,115-116,118,120-122,124-126,128,130,132-134
+docs/lessons/audit.md
+  s_a473f3fa4e8177::t_ba861d9ef9b307 1-79
+docs/lessons/dependencies.md
+  s_a473f3fa4e8177::t_2039a35227eb23 1-90
+docs/lessons/desktop.md
+  s_a473f3fa4e8177::t_d247ee7168fa20 1-60
+docs/lessons/follow-input.md
+  s_a473f3fa4e8177::t_c63d30bf7552ab 1-94
+docs/lessons/own-rule.md
+  s_a473f3fa4e8177::t_b4133ea1d0bdb1 1-111
+docs/lessons/projects-and-workflows.md
+  s_a473f3fa4e8177::t_0853d56d1b6e60 1-102
+docs/lessons/review-a-change.md
+  s_a473f3fa4e8177::t_9ab0c7602f2317 1-150
+docs/lessons/sample/app.py
+  s_a473f3fa4e8177::t_421c8914a20a08 1-50
+docs/lessons/sample/audit.py
+  s_a473f3fa4e8177::t_9c2b75bf817bce 1-7
+docs/lessons/sample/helpers.py
+  s_a473f3fa4e8177::t_d6f98d4718f76e 1-10
+docs/lessons/sample/requirements.txt
+  s_a473f3fa4e8177::t_a7881aa6a98bf2 1-3
+docs/lessons/sample/store.py
+  s_a473f3fa4e8177::t_453a2fb99c019d 1-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7cdb2d2a60be4dfa88fbeb6a7ef21f8218977324",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
