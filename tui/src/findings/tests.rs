@@ -595,14 +595,43 @@ fn several_findings_are_decided_together_and_taken_back_in_one_step() {
     let ids = [app.findings.all[0].id.clone(), app.findings.all[2].id.clone()];
     app.decide_findings(&ids, Choice::Dismiss("  ".into()));
     assert!(app.status.contains("a reason is needed"));
+    let writes = || crate::agent::triage::WRITES.with(std::cell::Cell::get);
+    let before = writes();
     app.decide_findings(&ids, Choice::Dismiss("test fixtures".into()));
+    assert_eq!(writes() - before, 1, "one decision about several writes the file once");
     assert_eq!(app.findings.open_count(), 1, "{}", app.status);
     assert_eq!(app.findings.undo_steps(), 2);
     assert!(!set_aside(app.findings.selected().unwrap()));
     app.undo_decision();
+    assert_eq!(writes() - before, 2, "and so does taking it back");
     assert_eq!(app.findings.open_count(), 3);
     assert_eq!(app.findings.undo_steps(), 0);
     assert_eq!(app.status, "undone: 2 findings");
+}
+
+#[test]
+fn decisions_before_the_one_that_cannot_be_recorded_are_kept() {
+    let findings: Vec<Finding> = [10, 20, 30]
+        .into_iter()
+        .map(|line| {
+            let mut f = finding("Untrusted input reaches a shell command", ("app.go", line), Severity::High, &[]);
+            f.fingerprint = format!("v1:{line:032}");
+            f.id = format!("F-{line:016}");
+            // Without a digest of its code a finding cannot be decided about.
+            f.code_digest = (line != 20).then(|| "code".into());
+            f
+        })
+        .collect();
+    let (dir, mut app) = app_with(findings, &[], true);
+    let ids: Vec<String> = app.findings.all.iter().map(|f| f.id.clone()).collect();
+    app.decide_findings(&ids, Choice::Accept);
+    assert!(app.status.starts_with("1 of 3 recorded: "), "{}", app.status);
+    assert_eq!(app.findings.undo_steps(), 1);
+    let kept = crate::agent::triage::Decisions::load(&dir.path().canonicalize().unwrap()).unwrap();
+    let mut again = app.findings.all.clone();
+    again.iter_mut().for_each(|f| f.triage = None);
+    kept.show_in(&mut again);
+    assert_eq!(again.iter().filter(|f| f.triage.is_some()).count(), 1);
 }
 
 #[test]
