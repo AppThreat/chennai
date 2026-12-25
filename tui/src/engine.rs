@@ -45,10 +45,11 @@ impl Engine {
         if let Some(engine) = programs::given("CHENNAI_ENGINE") {
             return Some(engine);
         }
-        // Look relative to the TUI binary (npm/bundled layout: bin/chennai + bin/chennai-engine)
+        // Beside the program that runs (bin/chennai and bin/chennai-engine), or beside the macOS
+        // application that it is in.
         if let Ok(exe) = std::env::current_exe()
-            && let Some(parent) = exe.parent()
-            && let Some(sibling) = programs::startable(&parent.join("chennai-engine"))
+            && let Some(sibling) =
+                programs::own_folders(&exe).iter().find_map(|d| programs::startable(&d.join("chennai-engine")))
         {
             return Some(sibling);
         }
