@@ -321,7 +321,22 @@ fn a_transcript_of_fifty_megabytes() {
     println!("  memory after the first frame {} MB", resident());
     frames("spinner", &mut app, &mut screen, 100, |app, _| app.advance_spinner());
     frames("scroll up a line", &mut app, &mut screen, 100, |app, _| app.agent_scroll_up());
+    frames("a page up, far from the end", &mut app, &mut screen, 100, |app, _| app.agent_page_up());
+    frames("a new width there", &mut app, &mut screen, 20, |app, i| app.agent_thinking_expanded = i % 2 == 0);
+    app.agent_scroll = 0;
+    app.agent_auto_scroll = false;
+    once("to the top", || screen.draw(&mut app));
+    frames("a page down from the top", &mut app, &mut screen, 100, |app, _| app.agent_page_down());
     app.agent_auto_scroll = true;
+    app.agent_transcript.push(AgentEntry::ToolCall {
+        _id: "huge".into(),
+        name: "read_file".into(),
+        input: serde_json::json!({"path": "src/f1.go"}),
+        result: Some("src/f1.go:12: value := read()\n".repeat(20 * 1024 * 1024 / 30)),
+        is_error: false,
+    });
+    once("a frame after a tool result of 20 MB", || screen.draw(&mut app));
+    frames("a new width with it", &mut app, &mut screen, 20, |app, i| app.agent_thinking_expanded = i % 2 == 0);
     frames("a delta of the answer arrives", &mut app, &mut screen, 200, |app, i| {
         app.apply_agent_event(AgentEvent::TextDelta(format!("word{i} of the answer. ")))
     });
@@ -345,7 +360,7 @@ fn a_transcript_of_fifty_megabytes() {
             app.apply_agent_event(AgentEvent::TextDelta("more ".into()))
         });
     }
-    frames("a new width", &mut app, &mut screen, 4, |app, i| app.agent_thinking_expanded = i % 2 == 0);
+    frames("a new width with an answer of 2 MB on screen", &mut app, &mut screen, 4, |app, i| app.agent_thinking_expanded = i % 2 == 0);
     println!("  memory {} MB", resident());
     once("clear the transcript", || app.clear_transcript());
     println!("  memory after it is cleared {} MB", resident());

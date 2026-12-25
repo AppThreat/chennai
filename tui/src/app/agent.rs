@@ -208,8 +208,11 @@ impl App {
         let max = self.agent_max_scroll();
         let new = (self.agent_scroll as isize + delta).clamp(0, max as isize) as usize;
         self.agent_scroll = new;
-        // Re-engage auto-scroll only once the user reaches the very bottom.
-        self.agent_auto_scroll = new >= max;
+        self.agent_lines.moved += delta;
+        // The next frame follows again once the user reaches the very bottom.
+        if delta < 0 && max > 0 {
+            self.agent_auto_scroll = false;
+        }
     }
 
     /// Scroll the agent transcript up or down by one line.

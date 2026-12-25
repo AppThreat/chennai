@@ -66,50 +66,39 @@ pub(super) fn render_agent_transcript(frame: &mut Frame, app: &mut App, theme: &
         return;
     }
 
-    // Make the lines that are not made yet, then take the window of lines that fits.
-    // `agent_scroll` is the index of the top visible line, which gives smooth, uniform scrolling
-    // regardless of entry sizes.
+    // Only the lines of what is on screen are made. `agent_scroll` is the index of the top
+    // line, counted with what is known or guessed about the height of the entries above it.
     let width = content_area.width as usize;
     update_lines(app, theme, width);
-    let total_lines: usize = app.agent_lines.entries.iter().map(|e| e.lines.len()).sum();
-    let max_scroll = total_lines.saturating_sub(viewport);
-
-    // Pin to the bottom while auto-scroll is engaged; otherwise clamp the user's
-    // position to the current content extent.
-    let line_scroll = if app.agent_auto_scroll {
-        max_scroll
-    } else {
-        app.agent_scroll.min(max_scroll)
-    };
-
-    let mut skip = line_scroll;
-    let mut visible: Vec<Line> = Vec::with_capacity(viewport);
-    for entry in &app.agent_lines.entries {
-        if visible.len() >= viewport {
-            break;
-        }
-        if skip >= entry.lines.len() {
-            skip -= entry.lines.len();
-            continue;
-        }
-        visible.extend(entry.lines[skip..].iter().take(viewport - visible.len()).cloned());
-        skip = 0;
-    }
-    frame.render_widget(Paragraph::new(visible).wrap(Wrap { trim: false }), content_area);
+    // Set aside, so that the transcript can be read while the cache is changed.
+    let mut cache = std::mem::take(&mut app.agent_lines);
+    let window =
+        cache.window(&Source::of(app, theme, width), viewport, app.agent_auto_scroll, app.agent_scroll);
+    app.agent_lines = cache;
+    frame.render_widget(Paragraph::new(window.lines).wrap(Wrap { trim: false }), content_area);
 
     // Record the extent so the scroll handlers can clamp on the next event.
-    app.agent_total_lines = total_lines;
-    app.agent_scroll = line_scroll;
+    app.agent_auto_scroll = window.follow;
+    app.agent_total_lines = window.total;
+    app.agent_scroll = window.top;
 
-    render_scrollbar(frame, area, theme, total_lines, line_scroll, viewport);
+    render_scrollbar(frame, area, theme, window.total, window.top, viewport);
 }
 
-/// The lines of the transcript, kept from one frame to the next.
+/// The lines of the transcript. Those of the entries on screen are kept from one frame to the
+/// next, and of the others only how many they are.
 #[derive(Default)]
 pub(crate) struct Lines {
     /// What all entries were made for.
     made_for: Option<(usize, bool, Theme)>,
     entries: Vec<Entry>,
+    /// The entry and its line at the top of the last frame, and the index of that line.
+    top: (usize, usize),
+    shown: usize,
+    /// How many lines the top line is to move by in the next frame.
+    pub(crate) moved: isize,
+    /// How high the entry at the top was before all heights were given up.
+    rescale: Option<usize>,
     /// How often lines of an entry were made.
     #[cfg(test)]
     made: usize,
@@ -117,9 +106,24 @@ pub(crate) struct Lines {
 
 struct Entry {
     stamp: Stamp,
+    /// How many lines it has, or about how many when they were never made.
+    height: usize,
+    exact: bool,
+    /// Empty unless the entry is on screen or still growing.
     lines: Vec<Line<'static>>,
     /// The start of a text that is still growing, whose lines do not change any more.
     head: Head,
+}
+
+impl Entry {
+    fn has_lines(&self) -> bool {
+        self.exact && self.lines.len() == self.height
+    }
+
+    fn forget(&mut self) {
+        self.lines = Vec::new();
+        self.head = Head::default();
+    }
 }
 
 /// The text that the first lines of an entry were made of.
@@ -127,6 +131,180 @@ struct Entry {
 struct Head {
     text: String,
     lines: usize,
+}
+
+/// What the lines are made of.
+struct Source<'a> {
+    transcript: &'a [AgentEntry],
+    theme: &'a Theme,
+    width: usize,
+    expanded: bool,
+    spinner: usize,
+    /// Whether the last entry is still growing.
+    streaming: bool,
+}
+
+impl<'a> Source<'a> {
+    fn of(app: &'a App, theme: &'a Theme, width: usize) -> Self {
+        Source {
+            transcript: &app.agent_transcript,
+            theme,
+            width,
+            expanded: app.agent_thinking_expanded,
+            spinner: app.agent_spinner % SPINNER_FRAMES.len(),
+            streaming: app.agent_streaming,
+        }
+    }
+
+    fn grows(&self, i: usize) -> bool {
+        self.streaming && i + 1 == self.transcript.len()
+    }
+}
+
+/// What one frame shows of the transcript.
+struct Window {
+    lines: Vec<Line<'static>>,
+    top: usize,
+    total: usize,
+    follow: bool,
+}
+
+impl Lines {
+    /// Make the lines of entry `i` if they are not there, and say how many they are.
+    fn make(&mut self, source: &Source, i: usize) -> usize {
+        let kept = &mut self.entries[i];
+        if !kept.has_lines() {
+            match &source.transcript[i] {
+                AgentEntry::Text(text) if source.grows(i) => grow_lines(kept, text, source.theme, source.width),
+                entry => {
+                    kept.lines = entry_lines(entry, source.theme, source.width, source.expanded, source.spinner);
+                    kept.head = Head::default();
+                }
+            }
+            kept.height = kept.lines.len();
+            kept.exact = true;
+            #[cfg(test)]
+            {
+                self.made += 1;
+            }
+        }
+        self.entries[i].height
+    }
+
+    fn height(&mut self, source: &Source, i: usize) -> usize {
+        match self.entries[i].exact {
+            true => self.entries[i].height,
+            false => self.make(source, i),
+        }
+    }
+
+    /// The place `delta` lines from `at`, over entries whose heights are made to be known.
+    fn step(&mut self, source: &Source, at: (usize, usize), delta: isize) -> (usize, usize) {
+        let (mut i, mut line) = (at.0, at.1 as isize + delta);
+        while line < 0 && i > 0 {
+            i -= 1;
+            line += self.height(source, i) as isize;
+        }
+        let mut line = line.max(0) as usize;
+        while i + 1 < self.entries.len() {
+            let height = self.height(source, i);
+            if line < height {
+                break;
+            }
+            line -= height;
+            i += 1;
+        }
+        (i, line)
+    }
+
+    /// The place of the line with this index, as far as the heights above it are known.
+    fn at_index(&mut self, source: &Source, mut index: usize) -> (usize, usize) {
+        for i in 0..self.entries.len() {
+            if index < self.entries[i].height {
+                return (i, index.min(self.height(source, i).saturating_sub(1)));
+            }
+            index -= self.entries[i].height;
+        }
+        (self.entries.len() - 1, usize::MAX / 2)
+    }
+
+    /// The top of a frame that ends with the last line.
+    fn bottom(&mut self, source: &Source, viewport: usize) -> (usize, usize) {
+        let mut wanted = viewport;
+        for i in (0..self.entries.len()).rev() {
+            let height = self.height(source, i);
+            if height >= wanted {
+                return (i, height - wanted);
+            }
+            wanted -= height;
+        }
+        (0, 0)
+    }
+
+    /// How many lines there are from `at` to the end, counted no further than past `limit`.
+    fn lines_from(&mut self, source: &Source, at: (usize, usize), limit: usize) -> usize {
+        let mut count = 0;
+        for i in at.0..self.entries.len() {
+            count += self.height(source, i);
+            if count > at.1 + limit {
+                break;
+            }
+        }
+        count.saturating_sub(at.1)
+    }
+
+    fn window(&mut self, source: &Source, viewport: usize, follow: bool, scroll: usize) -> Window {
+        let moved = std::mem::take(&mut self.moved);
+        let rescale = self.rescale.take();
+        let mut follow = follow;
+        let top = if follow {
+            self.bottom(source, viewport)
+        } else {
+            let mut kept = (self.top.0.min(self.entries.len() - 1), self.top.1);
+            // Another width or theme: stay as far into the entry as before.
+            if let Some(before) = rescale.filter(|&before| before > 0) {
+                kept.1 = kept.1 * self.height(source, kept.0) / before;
+            }
+            let top = if moved != 0 {
+                self.step(source, kept, moved)
+            } else if scroll == self.shown {
+                self.step(source, kept, 0)
+            } else {
+                self.at_index(source, scroll)
+            };
+            let below = self.lines_from(source, top, viewport);
+            // Whoever scrolls down to the end follows again.
+            follow = moved > 0 && below <= viewport;
+            match below < viewport {
+                true => self.bottom(source, viewport),
+                false => top,
+            }
+        };
+
+        let mut lines: Vec<Line> = Vec::with_capacity(viewport);
+        let (mut i, mut skip) = top;
+        while i < self.entries.len() && lines.len() < viewport {
+            self.make(source, i);
+            let entry = &self.entries[i];
+            lines.extend(entry.lines.iter().skip(skip).take(viewport - lines.len()).cloned());
+            skip = skip.saturating_sub(entry.lines.len());
+            i += 1;
+        }
+
+        // One entry more on each side stays, for the next step.
+        let near = top.0.saturating_sub(1)..=i;
+        for (at, entry) in self.entries.iter_mut().enumerate() {
+            if !near.contains(&at) && !source.grows(at) && !entry.lines.is_empty() {
+                entry.forget();
+            }
+        }
+
+        let above: usize = self.entries[..top.0].iter().map(|e| e.height).sum();
+        let total = above + self.entries[top.0..].iter().map(|e| e.height).sum::<usize>();
+        self.top = top;
+        self.shown = above + top.1;
+        Window { lines, top: self.shown, total, follow }
+    }
 }
 
 /// What tells whether the lines of an entry are still right: where its text is, how long it is,
@@ -147,11 +325,12 @@ fn stamp_of(entry: &AgentEntry, spinner: usize) -> Stamp {
     }
 }
 
-/// Make the lines of the entries that are new or have changed.
+/// Note which entries are new or have changed. Their lines are made when they are shown.
 fn update_lines(app: &mut App, theme: &Theme, width: usize) {
     let made_for = (width, app.agent_thinking_expanded, theme.clone());
     let cache = &mut app.agent_lines;
     if cache.made_for.as_ref() != Some(&made_for) {
+        cache.rescale = cache.entries.get(cache.top.0).filter(|e| e.exact).map(|e| e.height);
         cache.entries.clear();
         cache.made_for = Some(made_for);
     }
@@ -166,22 +345,31 @@ fn update_lines(app: &mut App, theme: &Theme, width: usize) {
         if cache.entries.get(i).is_some_and(|e| e.stamp == stamp) {
             continue;
         }
-        if i == cache.entries.len() {
-            cache.entries.push(Entry { stamp, lines: Vec::new(), head: Head::default() });
-        }
-        let kept = &mut cache.entries[i];
-        kept.stamp = stamp;
-        match entry {
-            AgentEntry::Text(text) if grows => grow_lines(kept, text, theme, width),
-            _ => {
-                kept.lines = entry_lines(entry, theme, width, app.agent_thinking_expanded, spinner);
-                kept.head = Head::default();
+        let height = estimate(entry, width);
+        match cache.entries.get_mut(i) {
+            Some(kept) => {
+                kept.stamp = stamp;
+                kept.height = height;
+                kept.exact = false;
+                // The start of a growing text is used again.
+                if !grows {
+                    kept.forget();
+                }
             }
+            None => cache.entries.push(Entry { stamp, height, exact: false, lines: Vec::new(), head: Head::default() }),
         }
-        #[cfg(test)]
-        {
-            cache.made += 1;
-        }
+    }
+}
+
+/// About how many lines an entry has, from the length of its text alone. An entry without lines
+/// has none here either.
+fn estimate(entry: &AgentEntry, width: usize) -> usize {
+    let of = |len: usize| len / (width * 3 / 4).max(1) + 2;
+    match entry {
+        AgentEntry::UserQuery(t) | AgentEntry::Text(t) | AgentEntry::Error(t) => of(t.len()),
+        AgentEntry::Thinking(_) | AgentEntry::Done | AgentEntry::ToolCall { result: None, .. } => 2,
+        AgentEntry::StopReason(reason) if reason == "cancelled" => 2,
+        AgentEntry::ToolCall { .. } | AgentEntry::Usage { .. } | AgentEntry::StopReason(_) => 0,
     }
 }
 
@@ -250,16 +438,18 @@ fn entry_lines(
         AgentEntry::Text(text) => markdown_lines(&mut lines, &visible(text), theme, width),
         AgentEntry::Thinking(text) => {
             let muted = Style::default().fg(theme.muted);
-            let text = visible(text);
             if thinking_expanded {
-                for line in text.split('\n') {
+                for line in visible(text).split('\n') {
                     for wrapped in wrap_line(line, width.saturating_sub(2)) {
                         lines.push(Line::from(vec![Span::styled("∴ ", muted), Span::styled(wrapped, muted)]));
                     }
                 }
             } else {
-                let mut preview: String = text.chars().take(120).map(|c| if c == '\n' { ' ' } else { c }).collect();
-                if text.chars().count() > 120 {
+                // Only the start of the text is read, however long it is.
+                let end = text.char_indices().nth(1000).map_or(text.len(), |(at, _)| at);
+                let start = visible(&text[..end]);
+                let mut preview: String = start.chars().take(120).map(|c| if c == '\n' { ' ' } else { c }).collect();
+                if end < text.len() || start.chars().count() > 120 {
                     preview.push('…');
                 }
                 lines.push(Line::from(vec![Span::styled("∴ ", muted), Span::styled(preview, muted)]));
@@ -477,6 +667,106 @@ mod tests {
         app
     }
 
+    fn made_to_the_end(app: &mut App, theme: &Theme, width: usize) {
+        update_lines(app, theme, width);
+        let mut cache = std::mem::take(&mut app.agent_lines);
+        cache.make(&Source::of(app, theme, width), app.agent_transcript.len() - 1);
+        app.agent_lines = cache;
+    }
+
+    /// A transcript of entries of several heights, also none.
+    fn long() -> App {
+        let mut app = running();
+        app.agent_active = false;
+        for i in 0..400 {
+            app.agent_transcript.push(AgentEntry::Text(format!("answer {i}\n").repeat(1 + i % 7) + &"wide ".repeat(i % 50)));
+            app.agent_transcript.push(AgentEntry::ToolCall {
+                _id: format!("call{i}"),
+                name: "read_file".into(),
+                input: serde_json::json!({}),
+                result: Some("made up\n".repeat(1000)),
+                is_error: false,
+            });
+        }
+        app
+    }
+
+    /// Every line of the transcript, made at once.
+    fn all_lines(app: &App, width: usize) -> Vec<String> {
+        app.agent_transcript
+            .iter()
+            .flat_map(|e| entry_lines(e, &Theme::dark(), width, false, 0))
+            .map(|line| line.to_string())
+            .collect()
+    }
+
+    /// The lines of a frame, without drawing it.
+    fn frame(app: &mut App, width: usize) -> Vec<String> {
+        let theme = Theme::dark();
+        update_lines(app, &theme, width);
+        let mut cache = std::mem::take(&mut app.agent_lines);
+        let window = cache.window(&Source::of(app, &theme, width), 20, app.agent_auto_scroll, app.agent_scroll);
+        app.agent_lines = cache;
+        (app.agent_scroll, app.agent_total_lines, app.agent_viewport) = (window.top, window.total, 20);
+        app.agent_auto_scroll = window.follow;
+        window.lines.iter().map(|line| line.to_string()).collect()
+    }
+
+    #[test]
+    fn scrolling_goes_over_every_line_once_in_both_directions() {
+        let mut app = long();
+        let all = all_lines(&app, 60);
+        let last = all.len() - 20;
+        assert_eq!(frame(&mut app, 60), all[last..]);
+        let mut at = last;
+        for step in [1isize, 1, 7, 19, 300].iter().cycle() {
+            if at == 0 {
+                break;
+            }
+            app.agent_scroll_lines(-step);
+            at = at.saturating_sub(*step as usize);
+            assert_eq!(frame(&mut app, 60), all[at..at + 20], "up to {at}");
+            assert!(!app.agent_auto_scroll);
+        }
+        for step in [1isize, 3, 19, 250].iter().cycle() {
+            if app.agent_auto_scroll {
+                break;
+            }
+            app.agent_scroll_lines(*step);
+            at = (at + *step as usize).min(last);
+            assert_eq!(frame(&mut app, 60), all[at..at + 20], "down to {at}");
+        }
+        assert_eq!(at, last, "following again at the end and not before");
+    }
+
+    #[test]
+    fn lines_are_made_and_kept_for_what_is_on_screen_only() {
+        let mut app = long();
+        frame(&mut app, 60);
+        assert!(app.agent_lines.made < 40, "{}", app.agent_lines.made);
+        app.agent_scroll = 0;
+        app.agent_auto_scroll = false;
+        assert!(frame(&mut app, 60)[0].contains("what is here?"));
+        let holding = app.agent_lines.entries.iter().filter(|e| !e.lines.is_empty()).count();
+        assert!(holding < 20, "{holding}");
+        // The same frame again makes nothing, and another width only what is shown.
+        let made = app.agent_lines.made;
+        frame(&mut app, 60);
+        assert_eq!(app.agent_lines.made, made);
+        frame(&mut app, 100);
+        assert!(app.agent_lines.made - made < 20, "{}", app.agent_lines.made - made);
+    }
+
+    #[test]
+    fn another_width_keeps_the_entry_at_the_top() {
+        let mut app = long();
+        frame(&mut app, 60);
+        app.agent_scroll_lines(-500);
+        let first = frame(&mut app, 60).into_iter().find(|l| l.starts_with("answer ")).unwrap();
+        let again = frame(&mut app, 90);
+        assert!(again.contains(&first), "{first}: {again:?}");
+    }
+
     #[test]
     fn text_is_shown_while_it_arrives_and_goes_on_in_one_entry() {
         for (width, height) in SIZES {
@@ -505,15 +795,15 @@ mod tests {
         app.apply_agent_event(AgentEvent::TextDelta("more".into()));
         drawn(&mut app, &Theme::dark(), 80, 24);
         let first = app.agent_lines.made;
-        assert_eq!(first, app.agent_transcript.len());
+        assert!(first > 0 && first <= app.agent_transcript.len());
         drawn(&mut app, &Theme::dark(), 80, 24);
         assert_eq!(app.agent_lines.made, first);
         app.apply_agent_event(AgentEvent::TextDelta(" and more".into()));
         drawn(&mut app, &Theme::dark(), 80, 24);
         assert_eq!(app.agent_lines.made, first + 1);
-        // Another width or theme needs other lines.
+        // Another width or theme needs other lines, and only for what is on screen.
         drawn(&mut app, &Theme::dark(), 120, 40);
-        assert_eq!(app.agent_lines.made, first + 1 + app.agent_transcript.len());
+        assert!(app.agent_lines.made > first + 1 && app.agent_lines.made <= first + 1 + app.agent_transcript.len());
         app.clear_transcript();
         app.agent_transcript.push(AgentEntry::Text("new".into()));
         assert!(text_of(&drawn(&mut app, &Theme::dark(), 120, 40)).contains("new"));
@@ -531,12 +821,13 @@ mod tests {
             for piece in chars.chunks(step) {
                 text.extend(piece);
                 app.apply_agent_event(AgentEvent::TextDelta(piece.iter().collect()));
-                update_lines(&mut app, &Theme::dark(), 40);
+                let theme = Theme::dark();
+                made_to_the_end(&mut app, &theme, 40);
                 let whole = entry_lines(&AgentEntry::Text(text.clone()), &Theme::dark(), 40, false, 0);
                 assert_eq!(app.agent_lines.entries.last().unwrap().lines, whole, "{step}: {text:?}");
             }
             app.apply_agent_event(AgentEvent::Done);
-            update_lines(&mut app, &Theme::dark(), 40);
+            made_to_the_end(&mut app, &Theme::dark(), 40);
             assert!(app.agent_lines.entries.iter().all(|e| e.head.text.is_empty()));
         }
     }
@@ -546,7 +837,7 @@ mod tests {
         let mut app = running();
         app.apply_agent_event(AgentEvent::TextDelta("a line of the answer\n".repeat(1000)));
         app.apply_agent_event(AgentEvent::TextDelta("and the end".into()));
-        update_lines(&mut app, &Theme::dark(), 80);
+        made_to_the_end(&mut app, &Theme::dark(), 80);
         let head = &app.agent_lines.entries.last().unwrap().head;
         assert_eq!((head.text.len(), head.lines), (21_000, 1000));
     }

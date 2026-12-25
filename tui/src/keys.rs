@@ -670,6 +670,7 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         (Context::Agent, Action::PageDown) => app.agent_page_down(),
         (Context::Agent, Action::Top) => {
             app.agent_scroll = 0;
+            app.agent_lines.moved = 0;
             app.agent_auto_scroll = false;
         }
         (Context::Agent, Action::Bottom) => app.agent_auto_scroll = true,
