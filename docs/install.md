@@ -71,9 +71,9 @@ Install or update the required analysis tools (cdxgen, atom, atom-parsetools) an
 chennai setup
 ```
 
-This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.13 @appthreat/atom-parsetools`
-with, on macOS, Linux and Windows for x64 and arm64, the package of the sandbox engine for that machine, such as
-`@cdxgen/safer-exec-linux-arm64@^1`.
+This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.13 @appthreat/atom-parsetools`.
+On macOS, Linux and Windows for x64 and arm64 it then installs the package of the sandbox engine for that machine,
+such as `@cdxgen/safer-exec-linux-arm64@^2`. When only that fails, everything but `--sandbox` works.
 
 ## Tool discovery
 

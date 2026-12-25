@@ -24,7 +24,7 @@ pub const NAME: &str = "safer-exec-rt";
 /// The contract that is spoken with the engine.
 pub const CONTRACT: u64 = 2;
 /// The versions of the packages of the engine that `chennai setup` installs.
-const MAJOR: &str = "^1";
+const MAJOR: &str = "^2";
 const INSTALL: &str = "run `chennai setup`, or set SAFER_EXEC_RT_CMD to a safer-exec-rt with contract 2";
 /// The most of a report that is read. A longer one is not taken.
 const MAX_REPORT: u64 = 8 * 1024 * 1024;
