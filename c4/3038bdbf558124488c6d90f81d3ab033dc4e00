@@ -1,0 +1,38 @@
+gui/src/state/jobs.rs
+  s_a473f3fa4e8177::t_8ecb8f67ef5acb 43
+  s_a473f3fa4e8177::t_fba9dd06bec63a 6-7,10-14,38-42,44-45,47
+gui/src/state/mod.rs
+  s_a473f3fa4e8177::t_fba9dd06bec63a 25,119-120,191-203,236,292-293
+  s_a473f3fa4e8177::t_1eb82386d60314 138-139,177-180
+  s_a473f3fa4e8177::t_6c40989c28b953 288-291,294,296,336
+gui/src/views/start.rs
+  s_a473f3fa4e8177::t_59dd7bcce4e3bb 151-155,165
+gui/pid
+  s_a473f3fa4e8177::t_2d00afd7b08fbc 1
+gui/tests/lifecycle.rs
+  s_a473f3fa4e8177::t_59dd7bcce4e3bb 76-128
+  s_a473f3fa4e8177::t_5d23b1b0c2a495 1-75,129-145
+gui/src/state/settings.rs
+  s_a473f3fa4e8177::t_8ecb8f67ef5acb 66-83,105,111-127
+  s_a473f3fa4e8177::t_0e447fb40b478b 128
+gui/src/bridge.rs
+  s_a473f3fa4e8177::t_04ede74e15ac21 4,9,87-91
+gui/src/menu.rs
+  s_a473f3fa4e8177::t_da7de80954dcc4 60,63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c43038bdbf558124488c6d90f81d3ab033dc4e00",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
