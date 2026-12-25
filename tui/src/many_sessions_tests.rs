@@ -7,6 +7,7 @@ use crate::agent::proof::ProofState;
 use crate::agent::seal;
 use crate::agent::state::RunState;
 use crate::agent::triage::{Decisions, Triage, TriageState};
+use crate::session::{Exclusive, Record, Recording};
 use crate::shared::context::ProjectContext;
 use crate::shared::run::{Launch, Scope, Tool};
 use crate::shared::sandbox::{self, Mode};
@@ -276,4 +277,48 @@ fn two_runs_keep_their_own_state_and_resume_finds_the_last_audit() {
     let own = FindingSet::read(&at.file(root, "findings.json"), root.to_str());
     assert_eq!(own.findings.len(), 1);
     assert_eq!(FindingSet::load(root.to_str()).findings.len(), 2, "the file of all runs has both");
+}
+
+#[test]
+fn files_are_not_removed_while_another_session_of_the_same_project_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let reports = dir.path().join(".chen/chennai-reports");
+    std::fs::create_dir_all(&reports).unwrap();
+    let real = dir.path().canonicalize().unwrap();
+    let _removing = Recording::start(dir.path(), &reports);
+    let scanning = Recording::start(dir.path(), &reports);
+    assert!(Exclusive::is_taken(&real));
+    assert!(Exclusive::take(&real).is_err(), "`:session confirm` would remove files under a running scan");
+    drop(scanning);
+    assert!(Exclusive::take(&real).is_ok(), "the recording of whoever removes does not count");
+}
+
+/// What the list of the project in `dir` has of files outside it.
+fn listed(dir: &Path) -> Vec<String> {
+    let record = Record::read(&dir.canonicalize().unwrap()).unwrap();
+    record.folders.values().flat_map(|files| files.keys().cloned()).collect()
+}
+
+#[test]
+fn a_session_records_only_the_files_of_its_own_project() {
+    let (first, second, out) =
+        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::create_dir(first.path().join(".chen")).unwrap();
+    std::fs::create_dir(second.path().join(".chen")).unwrap();
+    let a = Recording::start(first.path(), out.path());
+    let b = Recording::start(second.path(), out.path());
+    std::fs::write(out.path().join("report-of-the-second.txt"), "x").unwrap();
+    drop(a);
+    drop(b);
+    assert_eq!((listed(first.path()), listed(second.path())), (Vec::new(), Vec::new()));
+
+    // One after the other, each still lists what it wrote.
+    for (project, name) in [(&first, "one.txt"), (&second, "two.txt")] {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let run = Recording::start(project.path(), out.path());
+        std::fs::write(out.path().join(name), "x").unwrap();
+        drop(run);
+    }
+    assert_eq!(listed(first.path()), ["one.txt"]);
+    assert_eq!(listed(second.path()), ["two.txt"]);
 }

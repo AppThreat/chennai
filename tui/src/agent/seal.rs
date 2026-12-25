@@ -92,8 +92,7 @@ fn lock_file(kind: &str, path: &Path) -> Option<Lock> {
         std::fs::create_dir_all(&folder).ok()?;
         std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(folder.join(&name)).ok()
     };
-    let own = (!cfg!(test)).then(key_file).flatten().and_then(|k| Some(k.parent()?.join("locks")));
-    let file = own.and_then(open).or_else(|| open(std::env::temp_dir().join("chennai-locks")))?;
+    let file = user_folder("locks").and_then(open).or_else(|| open(std::env::temp_dir().join("chennai-locks")))?;
     file.lock().ok()?;
     Some(Lock(file))
 }
@@ -165,6 +164,15 @@ pub fn refuse_links(path: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The folder `name` beside the key, in which chennai keeps what belongs to the user and to no
+/// project.
+pub(crate) fn user_folder(name: &str) -> Option<PathBuf> {
+    if cfg!(test) {
+        return Some(std::env::temp_dir().join("chennai-tests").join(name));
+    }
+    Some(key_file()?.parent()?.join(name))
 }
 
 fn key() -> Option<&'static [u8; 32]> {
