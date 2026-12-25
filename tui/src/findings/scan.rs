@@ -132,7 +132,7 @@ impl App {
         }
     }
 
-    fn start_scan(&mut self, source_root: Option<&str>, reports_dir: &Path) {
+    pub(crate) fn start_scan(&mut self, source_root: Option<&str>, reports_dir: &Path) {
         let root = source_root.map(String::from).or_else(|| self.source_root.clone());
         let engine = self.engine.clone();
         let backend = self.backend.as_ref().map(|b| b.clone_box());
@@ -141,7 +141,10 @@ impl App {
             _ => "atom".into(),
         };
         self.findings.root = root.as_deref().map(PathBuf::from);
-        self.findings.progress = Progress::Running;
+        // While an analysis takes the place of another, the findings of the old one stay.
+        if !self.findings.refreshing {
+            self.findings.progress = Progress::Running;
+        }
         // The views and tools need the same folders.
         self.source_root = self.source_root.take().or_else(|| root.clone());
         let reports = self.deferred_reports_dir.take().unwrap_or_else(|| reports_dir.to_string_lossy().into_owned());
@@ -166,6 +169,21 @@ impl App {
             && self.pending.is_none()
             && !self.agent_active
             && self.agent_transcript.is_empty();
+        if self.findings.refreshing {
+            self.findings.refreshing = false;
+            self.status = match result {
+                Ok(outcome) => {
+                    self.findings.renew(outcome);
+                    format!("analyzed again: {}", self.findings_status())
+                }
+                Err(why) => {
+                    let note = format!("The rules could not be applied to the new analysis: {why}. These findings are from before.");
+                    self.analysis.note = Some(note.clone());
+                    note
+                }
+            };
+            return;
+        }
         match result {
             Ok(outcome) => {
                 self.findings.accept(outcome);
@@ -192,7 +210,7 @@ impl App {
     }
 
     pub fn scan_is_running(&self) -> bool {
-        self.findings.progress == Progress::Running
+        self.findings.progress == Progress::Running || self.findings.result.is_some()
     }
 
     /// Whether a request to the engine would have to wait.

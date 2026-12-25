@@ -2,7 +2,7 @@
 //! and the driver puts it into the session when it is there.
 
 use super::existing_bom;
-use crate::analysis::{self, BackendCtx};
+use crate::analysis::{BackendCtx, current};
 use crate::app::{App, BgStatus, InitPhase};
 use crate::bom::{self, BomStore};
 use crate::engine::Engine;
@@ -43,7 +43,7 @@ pub(crate) fn open_in_background(
             Some(atom) => Opened::Atom(open_atom(atom, engine_cmd, source_root.as_deref(), &reports_dir).map(Box::new)),
             None => Opened::WithoutAtom {
                 bom_store: Box::new(existing_bom(source_root.as_ref().map_or(&project, Path::new), &reports_dir)),
-                backend: language.and_then(|language| analysis::load_existing(&language, &project, &reports_dir)),
+                backend: language.and_then(|language| current::existing_report(&language, &project, &reports_dir)),
             },
         };
         tx.send(opened).ok();

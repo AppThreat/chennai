@@ -1,5 +1,7 @@
 //! Which analyzer covers a project that has no atom, and loading or making its report.
 
+pub mod current;
+
 use crate::blint::{BlintCtx, BlintReports};
 use crate::bom;
 use crate::dosai::{self, DosaiCtx, DosaiReports};

@@ -144,6 +144,7 @@ impl Driver {
 
         changed |= self.app.poll_result();
         if self.app.init_phase == InitPhase::Ready {
+            changed |= self.app.poll_analysis(self.source_root.as_deref(), &self.reports_dir);
             changed |= self.app.poll_findings(self.source_root.as_deref(), &self.reports_dir);
         }
 

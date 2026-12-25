@@ -661,3 +661,28 @@ fn a_title_for_a_list_begins_with_a_capital_and_has_no_arrow() {
     assert_eq!(plain_title("a password is hashed"), "A password is hashed");
     assert_eq!(plain_title(""), "");
 }
+
+#[test]
+fn what_was_chosen_and_typed_stays_when_the_code_is_analyzed_again() {
+    let found = || {
+        vec![
+            finding("first", ("app.go", 5), Severity::High, &[("app.go", 2, "a")]),
+            finding("second", ("app.go", 9), Severity::High, &[("app.go", 3, "b")]),
+        ]
+    };
+    let (_dir, mut app) = app_with(found(), &[], true);
+    app.findings.list.selected = 1;
+    app.findings.sync();
+    let chosen = app.findings.selected().unwrap().id.clone();
+    app.findings.filter = "s".into();
+    app.findings.asking = Some("because".into());
+    app.findings.refreshing = true;
+    app.finish_scan(Ok(Outcome { findings: found(), complete: true, ..Default::default() }));
+    assert_eq!(app.findings.selected().unwrap().id, chosen);
+    assert_eq!((app.findings.filter.as_str(), app.findings.asking.as_deref()), ("s", Some("because")));
+
+    // A reason is not recorded for another finding than the one it was typed for.
+    app.findings.refreshing = true;
+    app.finish_scan(Ok(Outcome { findings: found()[..1].to_vec(), complete: true, ..Default::default() }));
+    assert_eq!(app.findings.asking, None);
+}

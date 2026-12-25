@@ -14,6 +14,7 @@ use crate::agent::record::{RunRecord, StageStatus};
 use crate::agent::report::{self, ExportFormat, Report, SchemaVersion, View};
 use crate::agent::threat_model::ThreatModel;
 use crate::agent::{AgentCtx, group, rate, review, seal, triage};
+use crate::analysis::current;
 use crate::analysis::{self, BackendCtx};
 use crate::bom;
 use crate::engine::Engine;
@@ -437,17 +438,19 @@ fn open_part(
             [own.clone()].into_iter().chain(left_out.is_file().then_some(left_out)).collect()
         }
     };
-    let code = code.map(|code| format!("{code} {}", part.title()));
+    let made = code.map(|code| current::made(source, part, code));
     // What was made while the sandbox refused something is not kept for the next scan, which would not
     // say that it is incomplete.
     let remember = || {
         // Nor is a report without a module, which the next scan makes again when the module is there.
         let whole = part.analyzer.is_none_or(|a| a.name != "golem" || !crate::golem::runner::lacks_modules(reports_dir));
-        if whole && crate::shared::sandbox::refusals().is_empty() {
-            files::remember(code.as_deref(), reports_dir, &results());
+        if let Some(made) = made.as_ref().filter(|_| whole && crate::shared::sandbox::refusals().is_empty()) {
+            files::remember(made, reports_dir, &results());
         }
     };
-    if !files::is_current(code.as_deref(), reports_dir, &results()) {
+    // An interface that analyzes the project just now is waited for, and its analysis is used.
+    let _one = crate::agent::seal::lock_analysis(reports_dir);
+    if !made.as_ref().is_some_and(|made| files::compare(made, reports_dir, &results()) == files::Verdict::Current) {
         // What an earlier run left must not pass for the result of this one.
         let old = part.analyzer.map_or(own.clone(), |a| reports_dir.join(a.report));
         // A dangling link is no file yet, and the analyzer would write through it.
@@ -514,7 +517,7 @@ fn unsafe_rust(part: &Part, directory: &Path, allow_build: bool) -> Option<Strin
 }
 
 /// The reports of an analyzer in `dir`, by name.
-fn results_of(analyzer: &str, dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn results_of(analyzer: &str, dir: &Path) -> Vec<PathBuf> {
     let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
     let mut found: Vec<PathBuf> = entries
         .filter(|e| e.file_name().to_string_lossy().starts_with(analyzer))

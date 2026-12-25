@@ -31,6 +31,19 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     findings.path_rows.clear();
     findings.tab_areas.clear();
     (findings.path_area, findings.code_area) = (None, None);
+    let area = match &app.analysis.note {
+        Some(note) => {
+            let width = (area.width as usize).saturating_sub(2).max(1);
+            let lines = crate::views::wrap(note, width);
+            let height = (lines.len() as u16).min(area.height / 3);
+            let [banner, rest] = Layout::vertical([Constraint::Length(height), Constraint::Min(3)]).areas(area);
+            let lines: Vec<_> = lines.into_iter().map(ratatui::text::Line::from).collect();
+            let style = Style::default().fg(theme.fg).add_modifier(ratatui::style::Modifier::BOLD);
+            frame.render_widget(Paragraph::new(lines).style(style), banner);
+            rest
+        }
+        None => area,
+    };
     findings.list_area = Some(area);
     let area = match &findings.asking {
         Some(reason) => {

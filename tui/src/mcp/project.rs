@@ -4,6 +4,7 @@ use crate::shared::programs::RealPath;
 use super::Options;
 use crate::agent::record::RunRecord;
 use crate::agent::AgentCtx;
+use crate::analysis::current;
 use crate::analysis::{self, BackendCtx};
 use crate::engine::Engine;
 use crate::shared::context::ProjectContext;
@@ -49,7 +50,16 @@ impl Project {
         let mut notes = Vec::new();
         let (mut engine, mut backend) = (None, None);
         if !is_bom {
-            match analysis::language_without_atom(&path, &source) {
+            let language = analysis::language_without_atom(&path, &source);
+            let atom = language.is_none().then(|| current::existing_atom(&path, &reports_dir)).flatten();
+            if language.as_deref() != Some("binary") && (language.is_some() || atom.is_some()) {
+                let spec = current::Spec::of(
+                    &path, Some(&source), None, language.as_deref(), atom.as_deref(), options.engine.as_deref(),
+                );
+                let note = if options.analysis { current::bring_up_to_date(&spec) } else { current::older(&spec) };
+                notes.extend(note);
+            }
+            match language {
                 Some(language) => {
                     backend = open_report(options, &language, &path, &source, &reports_dir, &mut notes)
                 }
@@ -147,7 +157,7 @@ fn open_report(
     let loaded = if options.analysis {
         analysis::load_or_run(language, target, reports_dir)
     } else {
-        analysis::load_existing(language, target, reports_dir).ok_or_else(|| {
+        current::existing_report(language, target, reports_dir).ok_or_else(|| {
             format!("there is no analysis of this {language} project yet. {HOW_TO_ANALYZE}")
         })
     };
@@ -164,25 +174,21 @@ fn open_atom(
     notes: &mut Vec<String>,
 ) -> Result<Option<Arc<Mutex<Engine>>>, String> {
     let is_atom = path.extension().is_some_and(|e| e == "atom");
-    let found = if path.is_file() { is_atom.then(|| path.to_path_buf()) } else { analysis::atom_in(path) };
+    let found = if path.is_file() {
+        is_atom.then(|| path.to_path_buf())
+    } else {
+        current::existing_atom(path, &source.join(".chen").join("chennai-reports"))
+    };
     let atom = match found {
         Some(atom) => atom,
         None if options.analysis && path.is_dir() => {
-            let language = crate::bom::atom_gen::language_for(source);
-            let output = crate::bom::atom_output_path(source);
-            let fresh = output.symlink_metadata().is_err();
-            match crate::bom::generate_atom(source, &output, language) {
-                Ok(atom) => {
-                    if fresh {
-                        crate::session::made(source, &[atom.clone(), crate::bom::atom_gen::left_out_path(&atom)]);
-                    }
-                    crate::bom::atom_gen::unless_refused(atom)?
-                }
-                Err(e) => {
-                    notes.push(format!("Not analyzed: {e}"));
-                    return Ok(None);
-                }
+            let output = source.join(".chen").join("chennai-reports").join(crate::bom::atom_gen::ATOM_FILENAME);
+            let spec = current::Spec::of(path, Some(source), None, None, Some(&output), options.engine.as_deref());
+            if let Err(e) = spec.subject().analyze() {
+                notes.push(format!("Not analyzed: {e}"));
+                return Ok(None);
             }
+            output
         }
         None => {
             notes.push(format!("Not analyzed: there is no .atom file here. {HOW_TO_ANALYZE}."));

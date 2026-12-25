@@ -82,15 +82,26 @@ pub(crate) fn lock(path: &Path) -> Option<Lock> {
     lock_file("change", path)
 }
 
+/// Let one analysis of `path` run at a time, which may take long. It has a lock file of its own,
+/// so that it holds back no other change.
+pub(crate) fn lock_analysis(path: &Path) -> Option<Lock> {
+    let place = path.real_path().unwrap_or_else(|_| path.to_path_buf());
+    let digest = Sha256::digest(place.to_string_lossy().as_bytes());
+    open_lock(&format!("analysis-{}", digest.iter().take(16).map(|b| format!("{b:02x}")).collect::<String>()))
+}
+
 /// Many files share one of a few lock files, so that none has to be removed. The two kinds do not
 /// share one, since a write happens while the lock for a change is held.
 fn lock_file(kind: &str, path: &Path) -> Option<Lock> {
     let place = path.parent().and_then(|p| p.real_path().ok()).zip(path.file_name()).map(|(p, n)| p.join(n));
     let stripe = Sha256::digest(place.as_deref().unwrap_or(path).to_string_lossy().as_bytes())[0] % 64;
-    let name = format!("{kind}-{stripe}");
+    open_lock(&format!("{kind}-{stripe}"))
+}
+
+fn open_lock(name: &str) -> Option<Lock> {
     let open = |folder: PathBuf| {
         std::fs::create_dir_all(&folder).ok()?;
-        std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(folder.join(&name)).ok()
+        std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(folder.join(name)).ok()
     };
     let file = user_folder("locks").and_then(open).or_else(|| open(std::env::temp_dir().join("chennai-locks")))?;
     file.lock().ok()?;

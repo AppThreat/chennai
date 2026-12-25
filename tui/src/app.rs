@@ -26,6 +26,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
 
 mod agent;
+mod analysis;
+pub use analysis::Checking;
 mod command_line;
 mod completion;
 mod failure;
@@ -441,6 +443,8 @@ pub struct App {
     /// The project that the session works on. Its threads and commands run in it, so that what
     /// another session opens changes nothing here.
     pub context: Arc<ProjectContext>,
+    /// Whether the analysis that is shown is still about the code.
+    pub analysis: Checking,
     /// Whether leaving was asked for once while there is something to lose.
     pub quit_asked: bool,
     /// The editor that the interface is to start.
@@ -564,6 +568,7 @@ impl App {
             touched: false,
             waker: Waker::default(),
             context: crate::shared::context::current_or_user(),
+            analysis: Checking::default(),
             quit_asked: false,
             editor_request: None,
         }
