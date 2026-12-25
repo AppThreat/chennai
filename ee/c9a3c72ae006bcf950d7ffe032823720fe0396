@@ -1,0 +1,24 @@
+tui/src/shared/sandbox/rt.rs
+  s_a473f3fa4e8177::t_b62eb92290fbad 27
+docs/install.md
+  s_a473f3fa4e8177::t_b62eb92290fbad 76
+  s_a473f3fa4e8177::t_a8035c27e0e63b 74-75
+tui/src/bom/atom_gen.rs
+  s_a473f3fa4e8177::t_b62eb92290fbad 173-174,177-195,197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "eec9a3c72ae006bcf950d7ffe032823720fe0396",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
