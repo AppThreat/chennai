@@ -34,7 +34,7 @@ fn word(value: &impl clap::ValueEnum) -> Option<String> {
 /// dropped without a word.
 fn given(args: &Args) -> Result<Given, String> {
     let Args {
-        path, engine, sandbox, theme, source, ask, provider, model, api_key, base_url, reports_dir,
+        path, more, engine, sandbox, theme, source, ask, provider, model, api_key, base_url, reports_dir,
         no_thinking, effort, role_model, role_effort, system_prompt, debug, orchestrate,
         max_subagents, turn_budget, token_budget, json, schema, export, min_severity, command,
     } = args;
@@ -44,6 +44,9 @@ fn given(args: &Args) -> Result<Given, String> {
     let refused = [("--ask", ask.is_some()), ("--json", *json), ("--schema", *schema != SchemaVersion::V2)];
     if let Some((name, _)) = refused.iter().find(|(_, used)| *used) {
         return Err(format!("chennai gui does not take {name}, which is for a run without a window"));
+    }
+    if !more.is_empty() {
+        return Err("chennai gui opens one project".into());
     }
     let theme = match theme.as_deref() {
         Some(other) if !["dark", "light", "system"].contains(&other) => {

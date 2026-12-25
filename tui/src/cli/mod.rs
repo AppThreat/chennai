@@ -5,6 +5,7 @@ mod audit;
 pub mod commands;
 pub mod gui;
 pub mod headless;
+pub mod sessions;
 pub mod terminal;
 
 use std::path::{Path, PathBuf};

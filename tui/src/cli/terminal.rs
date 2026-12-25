@@ -1,11 +1,12 @@
 //! The terminal: its screen and keys, and the questions that are asked before it is taken. Nothing
 //! of this is in the library, so that another interface never touches the terminal.
 
-use chennai::driver::Driver;
+use super::sessions::{self, View};
 use chennai::findings::editor::EditorCommand;
+use chennai::hub::Hub;
+use chennai::shared;
 use chennai::startup::{Host, Notice};
-use chennai::ui::{self, theme::Theme};
-use chennai::{keys, shared};
+use chennai::ui::theme::Theme;
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton, MouseEventKind},
     execute,
@@ -66,8 +67,8 @@ pub fn restore() {
     let _ = execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::Show);
 }
 
-/// Take the screen, show the session until it is left, and give the screen back.
-pub fn run(mut driver: Driver, theme: &Theme) -> Result<(), Box<dyn std::error::Error>> {
+/// Take the screen, show the sessions until they are left, and give the screen back.
+pub fn run(mut hub: Hub, theme: &Theme) -> Result<(), Box<dyn std::error::Error>> {
     // The message of a panic is lost on the other screen, and the shell gets a raw terminal.
     let drawing = thread::current().id();
     let before = std::panic::take_hook();
@@ -83,7 +84,7 @@ pub fn run(mut driver: Driver, theme: &Theme) -> Result<(), Box<dyn std::error::
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = ratatui::Terminal::new(backend)?;
 
-    let result = run_app(&mut terminal, &mut driver, theme);
+    let result = run_app(&mut terminal, &mut hub, theme);
 
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
@@ -94,23 +95,24 @@ pub fn run(mut driver: Driver, theme: &Theme) -> Result<(), Box<dyn std::error::
 
 fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     terminal: &mut ratatui::Terminal<B>,
-    driver: &mut Driver,
+    hub: &mut Hub,
     theme: &Theme,
 ) -> io::Result<()> {
-    let reports_dir = driver.reports_dir().to_path_buf();
+    let mut view = View::default();
     let mut frames = Frames::new(Instant::now());
     loop {
         shared::run::hold_if_stopping();
-        frames.changed |= driver.tick();
-        if frames.due(Instant::now(), driver.app.animating()) {
-            driver.app.advance_spinner();
+        frames.changed |= hub.tick();
+        let animating = hub.current().and_then(|s| s.driver()).is_some_and(|d| d.app.animating());
+        if frames.due(Instant::now(), animating) {
+            hub.with_current(|driver| driver.app.advance_spinner());
             frames.changed = true;
         }
         if std::mem::take(&mut frames.changed) {
-            terminal.draw(|frame| ui::render(frame, &mut driver.app, theme))?;
+            terminal.draw(|frame| sessions::draw(frame, hub, &mut view, theme))?;
         }
 
-        if driver.app.should_quit { return Ok(()); }
+        if view.quit { return Ok(()); }
 
         if !event::poll(Duration::from_millis(50))? {
             continue;
@@ -119,12 +121,15 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
         let event = event::read()?;
         frames.changed = changes_the_screen(&event);
         match event {
-            Event::Key(key) if key.kind == KeyEventKind::Press => keys::handle_key(&mut driver.app, key, &reports_dir),
-            Event::Mouse(m) => keys::handle_mouse(&mut driver.app, m),
+            Event::Key(key) if key.kind == KeyEventKind::Press => sessions::key(hub, &mut view, key),
+            Event::Mouse(m) => sessions::mouse(hub, &mut view, m),
             _ => {}
         }
-        if let Some(editor) = driver.app.editor_request.take() {
-            open_editor(terminal, &mut driver.app.status, &editor)?;
+        let edited = hub.with_current(|driver| driver.app.editor_request.take().map(|editor| {
+            open_editor(terminal, &mut driver.app.status, &editor)
+        }));
+        if let Some(Some(ran)) = edited {
+            ran?;
             frames.changed = true;
         }
     }

@@ -15,6 +15,9 @@ pub struct Args {
     /// Omit this to run a subcommand (e.g. `chennai setup`).
     #[arg()]
     pub path: Option<PathBuf>,
+    /// More projects, each of which is opened as a session of its own (Ctrl+T switches).
+    #[arg(value_name = "MORE_PATHS")]
+    pub more: Vec<PathBuf>,
     #[arg(long)]
     pub engine: Option<String>,
     /// Run the analyzers and other programs in a sandbox made with safer-exec: off (the default),
@@ -655,4 +658,25 @@ pub enum ThreatModelCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum FailOn {
     New,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn several_paths_are_several_projects_and_no_command_is_taken_for_one() {
+        let parsed = |line: &str| Args::try_parse_from(line.split(' ')).unwrap();
+        let args = parsed("chennai a b c");
+        assert_eq!((args.path, args.more.len(), args.command.is_none()), (Some("a".into()), 2, true));
+        assert!(parsed("chennai a").more.is_empty());
+        for command in Args::command().get_subcommands() {
+            let name = command.get_name();
+            let found = Args::try_parse_from(["chennai", name, "--help"]).unwrap_err();
+            assert!(found.to_string().contains(&format!("chennai {name}")), "{name}: {found}");
+        }
+        assert!(parsed("chennai scan a").command.is_some());
+        assert!(parsed("chennai --engine e scan a").command.is_some());
+    }
 }

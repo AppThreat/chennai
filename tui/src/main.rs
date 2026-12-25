@@ -2,11 +2,13 @@
 
 mod cli;
 
-use chennai::config::Config;
+use chennai::config::{Config, Limits};
+use chennai::hub::{Hub, Template};
 use chennai::startup::{self, Options, Project, StartError};
 use chennai::ui::theme::Theme;
 use chennai::wake::Waker;
 use clap::Parser;
+use std::path::{Path, PathBuf};
 use cli::args::Args;
 use cli::{commands, exit_unreadable, headless, terminal, use_rules};
 
@@ -40,25 +42,63 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let theme = Theme::choose(args.theme.as_deref(), |name| std::env::var(name).ok())
         .unwrap_or_else(|why| exit_unreadable(&why));
     let json = args.json.then_some(args.schema);
+    if !args.more.is_empty() {
+        let refused = several_projects_refused(&args.more, args.source.is_some(), args.reports_dir.is_some(), args.ask.is_some(), args.json);
+        if let Some(why) = refused {
+            exit_unreadable(&why);
+        }
+    }
 
-    let project = Project::open(Options {
-        path: args.path,
-        source: args.source,
-        engine: args.engine,
-        reports_dir: args.reports_dir,
-        system_prompt: args.system_prompt,
+    let template = Template {
         config,
+        engine: args.engine,
+        system_prompt: args.system_prompt,
         min_severity: args.min_severity,
         export: args.export,
-        waker: Waker::default(),
-    })
-    .map_err(failed)?;
+    };
+    let options = |waker| {
+        let path = args.path.clone().unwrap_or_default();
+        Options {
+            path: args.path.clone(),
+            source: args.source.clone(),
+            reports_dir: args.reports_dir.clone(),
+            ..template.options(&path, waker)
+        }
+    };
 
     if let Some(question) = args.ask {
+        let project = Project::open(options(Waker::default())).map_err(failed)?;
         return headless::ask(project, question, json);
     }
-    let driver = project.start(&terminal::Prompts).map_err(failed)?;
-    terminal::run(driver, &theme)
+    let mut hub = Hub::new(template.clone(), Limits::load(), Waker::default());
+    let first = hub.reserve(args.path.as_deref().unwrap_or(Path::new(".")));
+    let driver = first
+        .scope()
+        .run(|| Project::open(options(first.waker.clone()))?.start(&terminal::Prompts))
+        .map_err(failed)?;
+    // The folder that was opened, also when the path was left out.
+    let first = match args.path {
+        Some(_) => first,
+        None => first.at(std::env::current_dir()?),
+    };
+    hub.adopt(first, driver);
+    for path in &args.more {
+        hub.open(path);
+    }
+    terminal::run(hub, &theme)
+}
+
+/// Why `more` projects cannot be opened with what else was asked for. A headless run answers for
+/// one project, and a source or reports folder that is named belongs to one.
+fn several_projects_refused(more: &[PathBuf], source: bool, reports: bool, ask: bool, json: bool) -> Option<String> {
+    let option = [(source, "--source"), (reports, "--reports-dir"), (ask, "--ask"), (json, "--json")]
+        .into_iter()
+        .find_map(|(given, name)| given.then_some(name));
+    if let Some(option) = option {
+        return Some(format!("{option} is about one project: open one project with it, or several without it"));
+    }
+    let missing = more.iter().find(|path| !path.exists())?;
+    Some(format!("there is no file or folder {}", missing.display()))
 }
 
 /// Report why there is no session, as every command does.
