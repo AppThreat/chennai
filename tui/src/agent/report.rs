@@ -22,6 +22,7 @@ use std::io::Write;
 use super::seal;
 use super::triage::TriageState;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The only schema [`Report::parse`] reads.
 pub const SCHEMA: &str = "chennai.audit.v2";
@@ -627,10 +628,10 @@ pub fn write_files(
     for (name, content) in &files {
         let path = dir.join(name);
         // Decisions about findings are taken from a report only when chennai wrote it.
-        let written = write_file(&path, content).and_then(|()| match name.as_str() {
-            "report.json" => seal::write_seal(&path, content),
-            _ => Ok(()),
-        });
+        let written = match name.as_str() {
+            "report.json" => seal::write_sealed(&path, content),
+            _ => write_file(&path, content),
+        };
         if let Err(e) = written {
             messages.push(format!("{name} was not written: {e}"));
         }
@@ -642,8 +643,11 @@ pub fn write_files(
 /// Write beside the target and rename, so that a link planted at the name in the analyzed
 /// project is replaced instead of followed.
 pub fn write_file(path: &Path, content: &str) -> std::io::Result<()> {
+    static WRITTEN: AtomicU64 = AtomicU64::new(0);
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let temporary = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    // One for each write, so that two threads do not write into the same file.
+    let number = WRITTEN.fetch_add(1, Ordering::Relaxed);
+    let temporary = path.with_file_name(format!(".{name}.{}x{number}.tmp", std::process::id()));
     let _ = std::fs::remove_file(&temporary);
     let result = std::fs::OpenOptions::new()
         .write(true)

@@ -1,7 +1,10 @@
 //! What must hold when one process works on two projects, or twice on one.
 
 use crate::agent::report::{self, ReportSettings};
-use crate::agent::review::tests::{ctx, Reply};
+use crate::agent::review::tests::{ctx, finding, project, Reply};
+use crate::agent::proof::ProofState;
+use crate::agent::seal;
+use crate::agent::triage::{Decisions, Triage, TriageState};
 use crate::shared::context::ProjectContext;
 use crate::shared::run::{Launch, Scope, Tool};
 use crate::shared::sandbox::{self, Mode};
@@ -142,4 +145,95 @@ fn a_thread_of_a_session_sees_its_project() {
         .join()
         .unwrap();
     second.run(|| assert_eq!(sandbox::refusals().len(), 1));
+}
+
+#[test]
+fn state_written_by_two_runs_at_once_is_still_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    for round in 0..200 {
+        std::thread::scope(|scope| {
+            for writer in ["a", "bb"] {
+                let path = &path;
+                scope.spawn(move || seal::write(path, &writer.repeat(round + 1)).unwrap());
+            }
+        });
+        assert!(seal::read(&path).is_some(), "round {round}: the file does not fit its seal");
+    }
+}
+
+#[test]
+fn a_reader_never_sees_a_file_without_its_seal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    seal::write(&path, "0").unwrap();
+    let written = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for round in 0..300 {
+                seal::write(&path, &round.to_string()).unwrap();
+            }
+            written.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        while !written.load(std::sync::atomic::Ordering::SeqCst) {
+            assert!(seal::read(&path).is_some());
+        }
+    });
+}
+
+#[test]
+fn a_file_whose_writer_was_killed_is_still_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    seal::write(&path, "old").unwrap();
+    let old_seal = std::fs::read_to_string(dir.path().join("state.json.seal")).unwrap();
+    seal::write(&path, "new").unwrap();
+    let new_seal = std::fs::read_to_string(dir.path().join("state.json.seal")).unwrap();
+    // Between the first write of the seal and the one of the content.
+    std::fs::write(&path, "old").unwrap();
+    std::fs::write(dir.path().join("state.json.seal"), format!("{new_seal}\n{old_seal}")).unwrap();
+    assert_eq!(seal::read(&path).as_deref(), Some("old"));
+}
+
+#[test]
+fn decisions_made_at_the_same_time_are_all_kept() {
+    let dir = project();
+    let root = dir.path();
+    let (run, _) = ctx(Some(root), Box::new(|_| Reply::Say("")));
+    finding(&run, "src/live.py", "CWE-78", ProofState::Proven);
+    finding(&run, "src/admin.py", "CWE-78", ProofState::Proven);
+    let mut found = run.findings.lock().unwrap().findings.clone();
+    found.iter_mut().for_each(|f| f.code_digest = Some("d".into()));
+    assert_eq!(found.len(), 2);
+    let shown = || {
+        let mut shown = found.clone();
+        shown.iter_mut().for_each(|f| f.triage = None);
+        Decisions::load(root).unwrap().show_in(&mut shown);
+        shown.iter().map(|f| f.triage.is_some()).collect::<Vec<_>>()
+    };
+    let accepted = || Triage { state: TriageState::Accepted, reason: None, until: None };
+    // Both sessions have read the file before either writes, as two processes can.
+    let (mut first, mut second) = (Decisions::load(root).unwrap(), Decisions::load(root).unwrap());
+    first.decide(&found[0], accepted()).unwrap();
+    second.decide(&found[1], accepted()).unwrap();
+    first.save(root).unwrap();
+    second.save(root).unwrap();
+    assert_eq!(shown(), [true, true], "a decision was lost");
+
+    // One that is taken back stays taken back.
+    let mut third = Decisions::load(root).unwrap();
+    assert!(third.clear(&found[0]));
+    third.save(root).unwrap();
+    assert_eq!(shown(), [false, true]);
+}
+
+#[test]
+fn two_sessions_that_save_at_once_leave_two_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    for text in ["first", "second"] {
+        let mut app = crate::app::App::new(None, "x.atom".into(), Default::default(), None);
+        app.agent_transcript.push(crate::app::AgentEntry::Text(text.into()));
+        app.save_report(dir.path());
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2, "one answer was written over the other");
 }

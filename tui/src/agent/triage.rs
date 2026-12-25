@@ -14,7 +14,7 @@ use crate::scan::source::Sources;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const SCHEMA: &str = "chennai.triage.v1";
@@ -93,7 +93,11 @@ thread_local! {
 
 /// The decisions about one project.
 #[derive(Debug, Default)]
-pub struct Decisions(BTreeMap<String, Decision>);
+pub struct Decisions {
+    kept: BTreeMap<String, Decision>,
+    /// The fingerprints that were decided or cleared here, which [`Decisions::save`] writes.
+    changed: BTreeSet<String>,
+}
 
 /// What happened to the decisions in a run.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -136,20 +140,30 @@ impl Decisions {
         if document.schema != SCHEMA {
             return Err(format!("the schema is not {SCHEMA}"));
         }
-        Ok(Decisions(document.decisions))
+        Ok(Decisions { kept: document.decisions, changed: BTreeSet::new() })
     }
 
     fn to_text(&self) -> Result<String, String> {
-        let document = Document { schema: SCHEMA.into(), decisions: self.0.clone() };
+        let document = Document { schema: SCHEMA.into(), decisions: self.kept.clone() };
         serde_json::to_string_pretty(&document).map(|t| t + "\n").map_err(|e| e.to_string())
     }
 
+    /// Write what was decided here into the file of the project. What others decided in the
+    /// meantime stays.
     pub fn save(&self, root: &Path) -> Result<(), String> {
         let path = Self::path(root);
         seal::refuse_links(&path)?;
         std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| format!("{}: {e}", path.display()))?;
         crate::session::layout::ignore(root);
-        seal::write(&path, &self.to_text()?)?;
+        let _one_change = seal::lock(&path);
+        let mut decisions = Self::load(root)?;
+        for fingerprint in &self.changed {
+            match self.kept.get(fingerprint) {
+                Some(decision) => decisions.kept.insert(fingerprint.clone(), decision.clone()),
+                None => decisions.kept.remove(fingerprint),
+            };
+        }
+        seal::write(&path, &decisions.to_text()?)?;
         #[cfg(test)]
         WRITES.with(|writes| writes.set(writes.get() + 1));
         seal::read(&path).map(drop).ok_or_else(|| {
@@ -174,7 +188,8 @@ impl Decisions {
             title: finding.title.clone(),
             place: format!("{}{line}", finding.sink.file),
         };
-        self.0.insert(finding.fingerprint.clone(), decision);
+        self.changed.insert(finding.fingerprint.clone());
+        self.kept.insert(finding.fingerprint.clone(), decision);
         Ok(())
     }
 
@@ -192,7 +207,8 @@ impl Decisions {
 
     /// Take a decision back. Returns whether there was one.
     pub fn clear(&mut self, finding: &Finding) -> bool {
-        self.0.remove(&finding.fingerprint).is_some()
+        self.changed.insert(finding.fingerprint.clone());
+        self.kept.remove(&finding.fingerprint).is_some()
     }
 
     /// Record as known every finding without another decision that reports would show, and those
@@ -211,7 +227,7 @@ impl Decisions {
 
     /// The decision that counts for a finding today.
     fn about(&self, finding: &Finding, today: NaiveDate) -> Known {
-        match self.0.get(&finding.fingerprint) {
+        match self.kept.get(&finding.fingerprint) {
             None => Known::Nothing,
             Some(d) if Some(&d.code) != finding.code_digest.as_ref() => Known::Over,
             Some(d) if d.triage.until.is_some_and(|until| until <= today) => Known::Over,
