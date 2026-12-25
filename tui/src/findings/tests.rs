@@ -618,3 +618,10 @@ fn a_finding_as_markdown_keeps_the_code_in_its_block_and_hides_nothing() {
     assert!(text.contains("a.go:1  x := r.FormValue(\"q\") ~~~~~~ U+202E[x](http://e)"), "{text}");
     assert_eq!(text.lines().filter(|l| l.starts_with("~~~~~~")).count(), 2);
 }
+
+#[test]
+fn a_title_for_a_list_begins_with_a_capital_and_has_no_arrow() {
+    assert_eq!(plain_title("Untrusted input reaches the text of an SQL statement"), "The text of an SQL statement");
+    assert_eq!(plain_title("a password is hashed"), "A password is hashed");
+    assert_eq!(plain_title(""), "");
+}

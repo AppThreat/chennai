@@ -16,7 +16,7 @@ pub use code::{has_path, read_code};
 pub use decide::{Choice, Undo, name_of};
 pub use list::Grouping;
 pub use markdown::markdown_of;
-pub use text::{explained_lines, notes_lines, severity_mark, severity_name, short_title, without_findings};
+pub use text::{explained_lines, notes_lines, plain_title, severity_mark, severity_name, short_title, without_findings};
 
 use crate::agent::finding::{Finding, Severity};
 use crate::agent::triage::Triage;

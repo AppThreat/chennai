@@ -13,6 +13,13 @@ pub fn short_title(title: &str) -> String {
     title.strip_prefix(REACHES).map_or_else(|| title.to_string(), |rest| format!("\u{2192} {rest}"))
 }
 
+/// [`short_title`] for a list that is read as text: without the arrow, beginning with a capital.
+pub fn plain_title(title: &str) -> String {
+    let rest = title.strip_prefix(REACHES).unwrap_or(title);
+    let mut letters = rest.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
 /// The severity in four letters.
 pub fn severity_mark(severity: &Severity) -> &'static str {
     match severity {
