@@ -104,6 +104,8 @@ impl App {
             return Err("the project is still being analyzed".into());
         }
         let spec = self.analysis.spec.clone().ok_or("there is no analysis of code that this session can make")?;
+        // This takes the place of the check of the start.
+        self.analysis.due = false;
         self.check_analysis(spec, true);
         Ok(())
     }
@@ -144,6 +146,10 @@ impl App {
             }
             self.analysis.note = None;
             self.status = "the code was analyzed again".into();
+            // What a failed start said is not about this analysis.
+            if let Ok(mut tasks) = self.bg_progress.lock() {
+                tasks.retain(|t| !matches!(t.status, super::BgStatus::Failed(_)));
+            }
             if self.findings.progress == Progress::Done {
                 // What is shown stays until the rules have looked at the new analysis.
                 self.findings.refreshing = true;

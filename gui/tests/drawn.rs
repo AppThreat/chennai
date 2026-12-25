@@ -81,20 +81,38 @@ fn what_was_scrolled_and_changed_is_drawn_as_a_fresh_window_draws_it() {
         {
             save(std::path::Path::new(&folder), &stepped, &at_once);
         }
-        assert_eq!(differing, 0, "pixels differ");
+        assert_eq!(differing, 0, "pixels differ: {}", place(&stepped, &at_once));
         let seen = self::differing(&stale, &at_once);
         assert!(seen > 1000, "a window that is a step behind is told apart by {seen} pixels only");
     }
 }
 
-/// The pixels that show something else.
+/// The most by which a channel of a glyph's edge differs between two windows that show the same.
 ///
-/// One level of 255 in a channel is not counted. With Mesa's software renderer on Linux, the glyphs
-/// of a window that has drawn other frames before differ by that much from the same glyphs of a
-/// window that has not, while two windows with the same history are alike to the last bit. What was
-/// drawn and is out of date differs by far more, as the check on a window a step behind shows.
+/// A window that has drawn other frames before has its glyphs in other places of the texture they
+/// are taken from, and software renderers round their edges differently there: by 1 of 255 with Mesa
+/// on Linux, and by up to 5 with the one of Windows. Nobody can see that. What was drawn and is out
+/// of date differs by far more, as the check on a window a step behind shows.
+const ROUNDING: u8 = 8;
+
+/// The pixels that show something else.
 fn differing(a: &[u8], b: &[u8]) -> usize {
-    a.chunks(4).zip(b.chunks(4)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 1)).count()
+    a.chunks(4).zip(b.chunks(4)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > ROUNDING)).count()
+}
+
+/// Where the pictures differ, and by how much, for a computer that nobody can look at.
+fn place(a: &[u8], b: &[u8]) -> String {
+    let (mut most, mut from, mut to) = (0, (usize::MAX, usize::MAX), (0, 0));
+    for (at, (a, b)) in a.chunks(4).zip(b.chunks(4)).enumerate() {
+        let by = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+        if by > ROUNDING {
+            let (x, y) = (at % SIZE.0 as usize, at / SIZE.0 as usize);
+            most = most.max(by);
+            from = (from.0.min(x), from.1.min(y));
+            to = (to.0.max(x), to.1.max(y));
+        }
+    }
+    format!("by up to {most} of 255, from {from:?} to {to:?}")
 }
 
 /// Both pictures, and where they differ at all, for someone to look at.

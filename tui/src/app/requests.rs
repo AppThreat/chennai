@@ -30,6 +30,16 @@ impl App {
             return;
         }
         self.view = Some(view);
+        if self.analysis_is_coming() {
+            match entry.filter(|&i| i < self.repl.entries.len()) {
+                Some(i) => {
+                    let typed = self.repl.entries.remove(i).input;
+                    self.wait_for_analysis(Waiting::Command(typed));
+                }
+                None => self.wait_for_analysis(Waiting::View(view)),
+            }
+            return;
+        }
         self.failure = None;
         self.asked = view.title().into();
         if self.engine.is_none() {
@@ -223,7 +233,7 @@ impl App {
     /// Put a table into the Output panel, unfiltered and unsorted.
     pub(crate) fn install_table(&mut self, table: ResultTable, kind: Option<String>) {
         self.choose(Screen::Table);
-        self.output = Some(table);
+        self.output = Some(Arc::new(table));
         self.failure = None;
         self.flows = None;
         self.detail = None;

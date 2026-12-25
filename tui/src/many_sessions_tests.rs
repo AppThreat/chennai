@@ -52,13 +52,15 @@ fn the_sandbox_of_one_project_does_not_change_with_another() {
 #[cfg(unix)]
 fn look_for_the_planted_program(first: &Path, second: &Path) {
     let found = || crate::shared::programs::on_path("chennai-planted-tool");
+    // The folder of the project, by which its entry of `PATH` is known among those of the machine.
+    let planted = first.file_name().unwrap().to_string_lossy().into_owned();
     let first = ProjectContext::open(first);
     first.run(|| assert_eq!(found(), None));
     let second = ProjectContext::open(second);
     second.run(|| assert_eq!(found(), None, "a session on the second project would start it"));
     first.run(|| assert_eq!(found(), None, "a session on the first project would start it"));
     let path = second.run(|| crate::shared::programs::path_outside(second.root()).unwrap());
-    assert!(!path.to_string_lossy().contains("node_modules"), "{path:?}");
+    assert!(!path.to_string_lossy().contains(&planted), "{path:?}");
     println!("looked");
 }
 

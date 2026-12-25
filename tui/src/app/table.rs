@@ -21,6 +21,12 @@ fn holds(text: &str, needle: &str) -> bool {
     false
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often a cell was read to be sorted by.
+    static KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// What a cell is sorted by: the number that it is, and its text in lower case.
 struct SortKey {
     number: Option<f64>,
@@ -29,6 +35,8 @@ struct SortKey {
 
 impl SortKey {
     fn of(cell: &str) -> SortKey {
+        #[cfg(test)]
+        KEYS.set(KEYS.get() + 1);
         SortKey { number: cell.parse().ok(), text: cell.to_lowercase() }
     }
 
@@ -179,6 +187,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sorting_reads_each_cell_of_the_column_once() {
+        let rows = (0..1000).map(|i| vec![crate::model::Cell { v: format!("{}", i * 7919 % 1000), k: "num".into() }]);
+        let mut app = App::new(None, "x.atom".into(), crate::model::Summary::default(), None);
+        let table = ResultTable { columns: vec!["Line".into()], rows: rows.collect(), ..Default::default() };
+        app.install_table(table, None);
+        KEYS.set(0);
+        app.sort_by_column(0);
+        assert_eq!(KEYS.get(), 1000);
+        assert_eq!(app.table_visible.len(), 1000);
+    }
 
     #[test]
     fn a_needle_is_found_without_regard_to_case_as_a_copy_in_lower_case_would_find_it() {

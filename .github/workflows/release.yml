@@ -604,7 +604,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers libxkbcommon0
       - name: Test
+        env:
+          CHENNAI_GUI_SHOTS: ${{ runner.temp }}
         run: cargo test --no-fail-fast --locked --manifest-path gui/Cargo.toml --target "${TARGETS%% *}"
+      - name: Keep the pictures that differ
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: chennai-gui-drawn-${{ matrix.platform }}
+          path: ${{ runner.temp }}/drawn-*.png
+          if-no-files-found: ignore
       # On every run, so that a new dependency without an allowed licence is seen before a tag.
       - name: Build and pack
         env:

@@ -196,13 +196,13 @@ mod tests {
         let theme = Theme::dark();
         for (width, height) in SIZES {
             let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
-            app.output = Some(ResultTable {
+            app.output = Some(std::sync::Arc::new(ResultTable {
                 title: "Methods".into(),
                 columns: vec!["Name".into()],
                 rows: vec![vec![Cell { v: "f".into(), k: "name".into() }]],
                 total: 1,
                 offset: 0,
-            });
+            }));
             app.recompute_table_view();
             app.focus = Panel::Output;
             app.detail_query_kind = Some("methods".into());

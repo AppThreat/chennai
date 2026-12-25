@@ -40,8 +40,10 @@ mod screen;
 mod source;
 mod starters;
 mod table;
+mod waiting;
 
 use requests::ask;
+use waiting::Waiting;
 
 pub use completion::{Completing, Question, completion_words};
 pub use failure::Failure;
@@ -233,7 +235,8 @@ pub struct App {
     pub engine: Option<Arc<Mutex<Engine>>>,
     pub atom_path: String,
     pub summary: Summary,
-    pub output: Option<ResultTable>,
+    /// The table that is shown. The history keeps it too, so it is shared and not copied.
+    pub output: Option<Arc<ResultTable>>,
     /// Data-flow result; when present the Output panel renders a master/detail flow view instead
     /// of the generic table.
     pub flows: Option<FlowSet>,
@@ -425,6 +428,10 @@ pub struct App {
     pub deferred_atom_path: Option<String>,
     /// Engine command path for deferred init.
     pub deferred_engine_cmd: Option<String>,
+    /// A report that is there and is still to be read. The driver has a thread do it.
+    pub(crate) to_read: Option<crate::startup::ReadJob>,
+    /// The commands and views that wait for the analysis of a start.
+    pub(crate) waiting: std::collections::VecDeque<Waiting>,
     /// Reports directory for deferred init.
     pub deferred_reports_dir: Option<String>,
     /// Project source root directory (used by the `:memory` command and other
@@ -570,6 +577,8 @@ impl App {
             engine_slept: false,
             deferred_atom_path: None,
             deferred_engine_cmd: None,
+            to_read: None,
+            waiting: Default::default(),
             deferred_reports_dir: None,
             source_root,
             session_plan: None,
