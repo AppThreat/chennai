@@ -250,6 +250,8 @@ fn heading(finding: &Finding, grouping: Grouping, count: usize, theme: &Theme, w
 
 /// One finding in one line: its severity, what tells it apart under its heading, and where it is.
 fn finding_line(finding: &Finding, grouping: Grouping, theme: &Theme, width: usize) -> Line<'static> {
+    #[cfg(test)]
+    MADE.set(MADE.get() + 1);
     let severity = format!(" {} ", severity_mark(&finding.severity));
     let what = match grouping {
         // The heading has the title, so the line has the place.
@@ -322,6 +324,20 @@ fn list_title(findings: &Findings) -> String {
     title + &by + " "
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many lines of findings were put into words.
+    static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// What a line of the list is.
+enum Row {
+    SetAside,
+    Heading,
+    Finding,
+    Notes,
+}
+
 fn render_list(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: Rect, focused: bool) {
     let block = panel_block(list_title(findings), focused, theme);
     let inner = block.inner(area);
@@ -340,51 +356,65 @@ fn render_list(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: 
     let shown: Vec<&Finding> = findings.visible.iter().map(|i| &findings.all[*i]).collect();
     let open = findings.visible_open();
     let grouping = findings.grouping;
-    // The lines, and the finding that each one belongs to.
-    let mut lines: Vec<(Line, usize)> = Vec::new();
+    // What each line is, with the finding that it belongs to. Only the lines that are shown are
+    // then put into words, so that a long list costs no more than a short one.
+    let mut layout: Vec<(Row, usize)> = Vec::with_capacity(shown.len() * 2);
     let mut chosen = 0..0;
     for (i, finding) in shown.iter().enumerate() {
-        let start = lines.len();
+        let start = layout.len();
         if i == open {
-            lines.push((Line::styled("Set aside by a decision (u undoes)", Style::default().fg(theme.accent)), i));
+            layout.push((Row::SetAside, i));
         }
         if i == 0 || i == open || !grouping.same(shown[i - 1], finding) {
-            let end = if i < open { open } else { shown.len() };
-            let count = shown[i..end].iter().take_while(|f| grouping.same(finding, f)).count();
-            lines.push((heading(finding, grouping, count, theme, width), i));
+            layout.push((Row::Heading, i));
         }
-        let selected = i == findings.list.selected;
-        lines.push((finding_line(finding, grouping, theme, width).style(row_style(selected, focused, theme)), i));
-        if selected {
-            chosen = start..lines.len();
+        layout.push((Row::Finding, i));
+        if i == findings.list.selected {
+            chosen = start..layout.len();
         }
     }
     if findings.has_notes() {
         let i = shown.len();
-        let text = match (findings.left_out.len(), findings.complete) {
-            (0, _) => "Not all of the paths were read".to_string(),
-            (n, true) => format!("What was left out ({n})"),
-            (n, false) => format!("What was left out ({n}), and the scan is not complete"),
-        };
         if findings.list.selected == i {
-            chosen = lines.len()..lines.len() + 1;
+            chosen = layout.len()..layout.len() + 1;
         }
-        let style = row_style(findings.list.selected == i, focused, theme);
-        lines.push((Line::styled(text, Style::default().fg(theme.accent)).style(style), i));
+        layout.push((Row::Notes, i));
     }
 
     let viewport = inner.height as usize;
-    let mut top = findings.list_top.min(lines.len().saturating_sub(viewport));
+    let mut top = findings.list_top.min(layout.len().saturating_sub(viewport));
     if chosen.end > top + viewport {
         top = chosen.end - viewport;
     }
     top = top.min(chosen.start);
     findings.list_top = top;
-    let total = lines.len();
+    let total = layout.len();
     let mut rows = Vec::new();
-    for (row, (line, i)) in lines.into_iter().skip(top).take(viewport).enumerate() {
+    for (row, (kind, i)) in layout.into_iter().skip(top).take(viewport).enumerate() {
         findings.list_rows.push((inner.y + row as u16, i));
-        rows.push(line);
+        rows.push(match kind {
+            Row::SetAside => {
+                Line::styled("Set aside by a decision (u undoes)", Style::default().fg(theme.accent))
+            }
+            Row::Heading => {
+                let end = if i < open { open } else { shown.len() };
+                let count = shown[i..end].iter().take_while(|f| grouping.same(shown[i], f)).count();
+                heading(shown[i], grouping, count, theme, width)
+            }
+            Row::Finding => {
+                let selected = i == findings.list.selected;
+                finding_line(shown[i], grouping, theme, width).style(row_style(selected, focused, theme))
+            }
+            Row::Notes => {
+                let text = match (findings.left_out.len(), findings.complete) {
+                    (0, _) => "Not all of the paths were read".to_string(),
+                    (n, true) => format!("What was left out ({n})"),
+                    (n, false) => format!("What was left out ({n}), and the scan is not complete"),
+                };
+                let style = row_style(findings.list.selected == i, focused, theme);
+                Line::styled(text, Style::default().fg(theme.accent)).style(style)
+            }
+        });
     }
     frame.render_widget(Paragraph::new(rows), inner);
     render_scrollbar(frame, area, theme, total, top, viewport);
@@ -504,6 +534,16 @@ mod tests {
     use crate::model::Summary;
     use crate::ui::testing::{SIZES, drawn, lines_of};
     use crate::ui::theme::Theme;
+
+    #[test]
+    fn only_the_findings_that_are_shown_are_put_into_words() {
+        let found = (1..=2_000).map(|i| finding("One", ("a.go", i), Severity::High, &[("a.go", i, "run(1)")]));
+        let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
+        app.open_findings(std::path::Path::new("."), found.collect());
+        super::MADE.set(0);
+        drawn(&mut app, &Theme::dark(), 120, 40);
+        assert!((1..40).contains(&super::MADE.get()), "{}", super::MADE.get());
+    }
 
     #[test]
     fn the_code_of_a_finding_is_highlighted() {
