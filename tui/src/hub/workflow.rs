@@ -255,15 +255,25 @@ struct Going {
     /// What the run is asked to do, which its thread passes on.
     asked: Arc<AtomicU8>,
     /// The lock that tells others that the run is followed. It goes when this does.
-    _running: Option<std::fs::File>,
+    _running: Option<Lock>,
 }
 
-/// A lock in `folder` for as long as the file is held. A run without one is only listed as ended
-/// while it still runs.
-fn running_lock(folder: &Path) -> Option<std::fs::File> {
+/// A locked file, which is unlocked when this goes. Closing it is not enough: a program that
+/// another thread is starting at that moment has a copy of it, which would keep the lock.
+pub(super) struct Lock(pub(super) std::fs::File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        self.0.unlock().ok();
+    }
+}
+
+/// A lock in `folder` for as long as it is held. A run without one is only listed as ended while
+/// it still runs.
+pub(super) fn running_lock(folder: &Path) -> Option<Lock> {
     let file = std::fs::File::create_new(folder.join(RUNNING)).ok()?;
     file.try_lock().ok()?;
-    Some(file)
+    Some(Lock(file))
 }
 
 /// Whether an interface still follows the run of `folder`.
