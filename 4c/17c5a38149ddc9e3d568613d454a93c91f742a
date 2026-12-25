@@ -1,0 +1,21 @@
+tui/src/bom/atom_gen.rs
+  s_a473f3fa4e8177::t_af7d08f31fa8c1 173,185,191,270
+tui/src/cli/commands.rs
+  s_a473f3fa4e8177::t_6c8eaa53612459 30,356
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4c17c5a38149ddc9e3d568613d454a93c91f742a",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
