@@ -1,9 +1,50 @@
 # The sandbox
 
 `--sandbox auto` or `--sandbox require` runs the programs that chennai starts inside
-[safer-exec](https://github.com/cdxgen/safer-exec). The [README](../README.md#sandbox---sandbox) says how to
-turn it on and what an incomplete report looks like. This page says what each program may do. The table in
-the code is `tui/src/shared/sandbox/profiles.rs`, and the paths come from `grants.rs` beside it.
+[safer-exec](https://github.com/cdxgen/safer-exec). This page says how to turn the sandbox on, what an incomplete
+report looks like and what each program may do. The table in the code is `tui/src/shared/sandbox/profiles.rs`,
+and the paths come from `grants.rs` beside it.
+
+## Turning it on
+
+The analyzers read code that you may not trust. chennai can run them, and most other programs that it
+starts, in a sandbox made with [safer-exec](https://github.com/cdxgen/safer-exec): no network, and only the
+files that the tool needs. It is off unless you ask for it.
+
+```bash
+chennai scan ./app --sandbox auto
+```
+
+| Mode | What happens |
+| --- | --- |
+| `off` | the default: programs run with your rights |
+| `auto` | programs run in the sandbox where the machine can do it, and chennai says which run without |
+| `require` | a program runs in the full sandbox or not at all, and a command that analyzes stops before it starts |
+
+`--sandbox` comes before `CHENNAI_SANDBOX`, which comes before `sandbox = "auto"` in
+`~/.config/chennai/config.toml`. A project can set the same key in its `.chennai/config.toml`, and that only
+makes the mode stricter, also than the command line.
+
+safer-exec has to be 1.4.5 or later, because `--stdin`, `--no-default-tmp` and the list of refusals are
+missing before. With an older release the engine and programs built with GraalVM run without the sandbox under
+`auto`, and `require` refuses them. Install it with `npm install -g @cdxgen/safer-exec`, or set
+`SAFER_EXEC_CMD` to a build of it. `chennai doctor` shows what is found.
+macOS and Linux are supported, and so is Windows 11 in a terminal of a signed-in user, except for atom, cdxgen
+and kosi: there `auto` runs them without a sandbox and says so, and `require` does not start them.
+See [platforms](#platforms).
+
+## Incomplete reports
+
+A sandbox that is too tight could make an analyzer find less. When an analyzer was refused something, or
+left out what it should have written, the report is headed "Security report (incomplete run)", and its
+Coverage names the tool and what was refused:
+
+```
+The sandbox refused atom something, so what atom reports may be incomplete: reading /tmp/outside.py. `--sandbox off` runs it without.
+```
+
+Do not read such a report as a result. The exit status of `scan` does not change for it. The next scan
+analyzes the project again.
 
 ## What every wrapped program gets
 
