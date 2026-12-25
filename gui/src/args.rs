@@ -123,6 +123,31 @@ impl Args {
 mod tests {
     use super::*;
 
+    /// The options that `chennai gui` passes on, as `tui/src/cli/gui.rs` writes them.
+    #[test]
+    fn what_chennai_gui_passes_on_is_taken() {
+        let valued = [
+            "source", "engine", "reports-dir", "theme", "provider", "model", "base-url", "effort",
+            "system-prompt", "max-subagents", "turn-budget", "token-budget", "min-severity",
+            "export", "sandbox", "role-model", "role-effort",
+        ];
+        let value = |name: &str| match name {
+            "theme" => "light",
+            "min-severity" => "high",
+            "export" => "sarif,vdr",
+            "sandbox" => "auto",
+            "role-model" => "reporter=m",
+            "role-effort" => "reporter=high",
+            _ => "7",
+        };
+        let mut line = vec!["chennai-gui".to_string()];
+        line.extend(valued.into_iter().flat_map(|name| [format!("--{name}"), value(name).into()]));
+        line.extend(["--no-thinking", "--orchestrate", "--debug", "--", "p"].map(String::from));
+        let args = Args::try_parse_from(&line).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(args.token_budget, Some(7));
+        assert_eq!(args.export.len(), 2);
+    }
+
     #[test]
     fn the_source_is_that_of_the_project_on_the_command_line_however_it_was_written() {
         let here = std::env::current_dir().unwrap();

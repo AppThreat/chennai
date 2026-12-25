@@ -45,6 +45,16 @@ impl std::str::FromStr for ProviderKind {
     }
 }
 
+impl ProviderKind {
+    /// The environment variables that the key is read from, the one that wins first.
+    pub fn key_variables(&self) -> &'static [&'static str] {
+        match self {
+            ProviderKind::Anthropic => &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+            ProviderKind::OpenAI => &["OPENAI_API_KEY"],
+        }
+    }
+}
+
 impl std::fmt::Display for ProviderKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -218,11 +228,7 @@ impl Config {
     /// For Anthropic, `ANTHROPIC_API_KEY` takes precedence over `ANTHROPIC_AUTH_TOKEN`
     /// (the latter is the variable Claude Code and Anthropic-compatible gateways set).
     fn key_from_env(provider: &ProviderKind) -> Option<String> {
-        let vars: &[&str] = match provider {
-            ProviderKind::Anthropic => &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
-            ProviderKind::OpenAI => &["OPENAI_API_KEY"],
-        };
-        vars.iter().find_map(|v| env_var(v))
+        provider.key_variables().iter().find_map(|v| env_var(v))
     }
 }
 
