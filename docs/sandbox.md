@@ -136,6 +136,9 @@ could still not read secrets, write outside its folders, use the network or sign
 version 6.12 or later. What it leaves in the background survives the run there. On an older kernel `reduced`
 holds back less. Hosts with AppArmor, such as Ubuntu, were not tried.
 
+On Windows the Rust compiler does not find the linker of Visual Studio in the sandbox, so the tests of a patch to
+a Rust project fail there. `--sandbox off` runs them without.
+
 The tests of a patch may use the loopback interface on Linux, where the sandbox has one of its own, and not on
 macOS, where it would reach the services of the machine.
 
