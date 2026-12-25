@@ -9,6 +9,7 @@ pub mod editor;
 mod list;
 mod markdown;
 mod nav;
+pub mod per_file;
 mod scan;
 mod text;
 
