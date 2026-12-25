@@ -210,6 +210,45 @@ fn dep_scan_results_and_host_records_are_read() {
 }
 
 #[test]
+fn a_scan_of_dep_scan_7_is_read() {
+    let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+    let mut findings = parse(include_str!("fixtures/depscan-7.0.0.findings.json"));
+    let mut vdr = parse(include_str!("fixtures/depscan-7.0.0.vdr.json"));
+    let service = bom(json!([]), json!([{"name": "api", "authenticated": false, "endpoints": ["/ping"]}]));
+    let read = |findings: &Value, vdr: &Value| {
+        load(&[
+            ("depscan.findings.json", findings.clone()),
+            ("depscan-universal.vdr.json", vdr.clone()),
+            ("sbom-universal.cdx.json", service.clone()),
+        ])
+    };
+
+    let evidence = read(&findings, &vdr);
+    let packages: Vec<_> = evidence.leads(Kind::Package).collect();
+    assert_eq!(packages.len(), 2, "the findings and the VDR name the same two");
+    assert!(packages.iter().any(|r| r.facts["reach"] == "likely"));
+    assert!(packages.iter().any(|r| r.advice.as_deref().unwrap().starts_with("Upgrade direct parent npm/express")));
+    assert_eq!(evidence.leads(Kind::Crypto).next().unwrap().places[0].file, "index.js");
+    let reached = |e: &Evidence| e.joins().iter().filter(|j| j.why.contains("package in use")).count();
+    assert_eq!(reached(&evidence), 1);
+
+    // Not reached, by the words of dep-scan 7.
+    for value in ["unlikely", "refuted"] {
+        let text = |v: &Value| parse(&v.to_string().replace("\"likely\"", &format!("\"{value}\"")));
+        assert_eq!(reached(&read(&text(&findings), &text(&vdr))), 0, "{value}");
+    }
+    // A decision of the user removes the finding.
+    findings["findings"][0]["triage"] = json!({"state": "not_affected"});
+    let decided = findings["findings"][0]["rule"].clone();
+    for advisory in vdr["vulnerabilities"].as_array_mut().unwrap() {
+        if advisory["id"] == decided {
+            advisory["analysis"]["state"] = json!("not_affected");
+        }
+    }
+    assert_eq!(read(&findings, &vdr).leads(Kind::Package).count(), 1);
+}
+
+#[test]
 fn files_of_the_project_are_marked_and_used_only_without_others() {
     let (project, reports) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     write(&project, "bom.json", &cbom());
