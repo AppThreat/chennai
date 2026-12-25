@@ -297,7 +297,6 @@ impl State {
         }
     }
 
-    /// Have the core do what is due, and tell the sections when something changed.
     /// Say once that the settings could not be written.
     pub fn say_unsaved(&mut self, tx: &mut Tx) {
         if let Some(why) = self.unsaved.take() {
@@ -305,11 +304,9 @@ impl State {
         }
     }
 
+    /// Have the core do what is due, and tell the sections when something changed.
     pub fn tick(&mut self, tx: &mut Tx) {
         self.say_unsaved(tx);
-        if self.project.is_none() {
-            return;
-        }
         let Some(project) = &mut self.project else { return };
         let changed = project.driver.tick();
         let deadline = project.driver.next_deadline();
@@ -414,7 +411,7 @@ impl State {
         }
         self.switch(visit.section);
         self.refresh();
-        self.findings.center(tx);
+        self.findings.doc.center(tx);
     }
 
     /// Switch to `section`.
@@ -448,7 +445,7 @@ impl State {
         let id = id.to_string();
         self.command(tx, |app| app.jump_to_finding(&id));
         self.go(Section::Findings);
-        self.findings.center(tx);
+        self.findings.doc.center(tx);
     }
 
     /// Change the core's state, such as by submitting a command or a question, then drive the

@@ -8,7 +8,7 @@ mod console;
 mod flows;
 mod table;
 
-use super::source::{self, Doc};
+use super::source::CodePane;
 use super::{Jobs, Project, SectionState, State};
 use chennai::model::{FlowSet, ResultTable};
 use chennai::present::{FileIndex, Spot};
@@ -60,10 +60,7 @@ pub struct ExploreState {
     pub at: usize,
     /// The file that the chosen row or step is in.
     pub spot: Option<Spot>,
-    pub doc: Option<Arc<Doc>>,
-    pub(super) reading: Option<String>,
-    /// When to scroll to the chosen line.
-    pub(super) recenter: Option<f64>,
+    pub doc: CodePane,
     /// Counts the changes of filter and order, so that a late answer is told apart.
     pub(super) generation: Arc<AtomicU64>,
     /// The number of the last result that was taken from the core.
@@ -159,9 +156,7 @@ impl ExploreState {
 
     fn forget_place(&mut self) {
         self.spot = None;
-        self.doc = None;
-        self.reading = None;
-        self.recenter = None;
+        self.doc = CodePane::default();
     }
 
     /// Show the file of `spot` beside the result, read on a thread.
@@ -173,32 +168,10 @@ impl ExploreState {
             spot
         });
         let Some(spot) = &self.spot else {
-            self.doc = None;
-            self.reading = None;
+            self.doc = CodePane::default();
             return;
         };
-        if self.doc.as_ref().is_some_and(|d| d.file == spot.file) || self.reading.as_deref() == Some(&spot.file) {
-            return;
-        }
-        let (file, root) = (spot.file.clone(), project.root());
-        self.reading = Some(file.clone());
-        jobs.run(
-            move || source::load(root.as_deref(), &file),
-            |s, doc, tx| {
-                if s.explore.reading.as_deref() == Some(&doc.file) {
-                    s.explore.reading = None;
-                    s.explore.doc = Some(Arc::new(doc));
-                    s.explore.center(tx);
-                }
-            },
-        );
-    }
-
-    /// Ask for the chosen line to be scrolled to, when the code has been laid out.
-    pub fn center(&mut self, tx: &mut Tx) {
-        let at = tx.clock() + 0.03;
-        self.recenter = Some(at);
-        tx.wake_at(at);
+        self.doc.read(&spot.file, project.root(), jobs, |s| &mut s.explore.doc);
     }
 }
 
@@ -225,14 +198,14 @@ impl SectionState for ExploreState {
 impl State {
     /// Scroll to the chosen line of Explore, if that was asked for and its code is there.
     pub fn centre_explore(&mut self, now: f64, tx: &mut Tx) -> bool {
-        if self.explore.recenter.is_none_or(|at| now < at) {
+        if !self.explore.doc.due(now) {
             return false;
         }
         let Some(spot) = &self.explore.spot else { return false };
         if self.explore.doc.as_ref().is_none_or(|d| d.file != spot.file) {
             return false;
         }
-        self.explore.recenter = None;
+        self.explore.doc.scrolled();
         if let Some(line) = spot.line {
             tx.scroll_center_in_instant(crate::views::explore::CODE, crate::views::code::line_key(line));
         }
@@ -265,7 +238,7 @@ impl State {
             project.driver.app.failure = None;
             let spot = self.explore.flows().map_or_else(|| self.explore.table().and_then(TableShown::spot), FlowsShown::spot);
             self.explore.show(spot, project, &self.jobs);
-            self.explore.center(tx);
+            self.explore.doc.center(tx);
         }
     }
 

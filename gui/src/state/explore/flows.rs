@@ -95,7 +95,7 @@ impl State {
         let Some(project) = &self.project else { return };
         let spot = self.explore.flows().and_then(FlowsShown::spot);
         self.explore.show(spot, project, &self.jobs);
-        self.explore.center(tx);
+        self.explore.doc.center(tx);
     }
 
     pub fn choose_flow(&mut self, flow: usize, tx: &mut Tx) {

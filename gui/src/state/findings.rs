@@ -1,20 +1,19 @@
 //! The state of the Findings section: the rows of the list, which findings are ticked, the code
 //! of the chosen step and the finding in words. What is listed, chosen and decided is the core's.
 
-use super::source::{self, Doc};
+use super::source::CodePane;
 use crate::views::code;
 use super::{Jobs, Project, SectionState, State};
 use chennai::agent::explain::{self, explanation};
 use chennai::agent::finding::{Finding, Severity};
 use chennai::agent::triage::Triage;
 use chennai::app::App;
-use chennai::findings::{Choice, Grouping, markdown_of, set_aside, plain_title};
+use chennai::findings::{Choice, Grouping, markdown_of, per_file, plain_title};
 use rune::{TextEdit, Tx};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-pub const SEVERITIES: [Severity; 5] =
-    [Severity::Critical, Severity::High, Severity::Medium, Severity::Low, Severity::Info];
+pub use chennai::findings::per_file::SEVERITIES;
 
 pub const GROUPINGS: [Grouping; 4] = [Grouping::Severity, Grouping::File, Grouping::Cwe, Grouping::Call];
 
@@ -60,12 +59,8 @@ pub struct FindingsState {
     pub tab: Tab,
     /// Whether the menu of further actions is open.
     pub more: bool,
-    /// The file of the chosen step, when it has been read.
-    pub doc: Option<Arc<Doc>>,
-    /// The file that is being read.
-    reading: Option<String>,
-    /// When to scroll to the chosen step.
-    recenter: Option<f64>,
+    /// The file of the chosen step.
+    pub doc: CodePane,
     /// The finding in words, with the id it is about.
     pub explanation: Option<(String, Arc<Vec<explain::Line>>)>,
     /// What [`Self::explanation`] was made from, and what is being put into words. The words tell
@@ -97,14 +92,8 @@ fn heading(finding: &Finding, grouping: Grouping) -> String {
     }
 }
 
-fn rows(app: &App) -> (Vec<Row>, [usize; 5]) {
+fn rows(app: &App) -> Vec<Row> {
     let findings = &app.findings;
-    let mut counts = [0; 5];
-    for finding in findings.all.iter().filter(|f| !set_aside(f)) {
-        if let Some(at) = SEVERITIES.iter().position(|s| *s == finding.severity) {
-            counts[at] += 1;
-        }
-    }
     let visible: Vec<usize> = findings.visible.iter().copied().filter(|i| *i < findings.all.len()).collect();
     let open = findings.visible_open().min(visible.len());
     let mut out = Vec::new();
@@ -142,14 +131,14 @@ fn rows(app: &App) -> (Vec<Row>, [usize; 5]) {
         out.push(Row::Heading { key: "notes".into(), title: "Left out".into(), count: notes.len() });
         out.extend(notes.into_iter().enumerate().map(|(i, text)| Row::Note { key: format!("note-{i}"), text }));
     }
-    (out, counts)
+    out
 }
 
 impl FindingsState {
     /// Bring the list, the code and the words in line with the core.
     pub fn update(&mut self, project: &mut Project, jobs: &Jobs) {
-        let (list, counts) = rows(&project.driver.app);
-        self.counts = counts;
+        let list = rows(&project.driver.app);
+        self.counts = per_file::severities(&project.driver.app.findings.all);
         if *self.rows != list {
             self.rows = Arc::new(list);
         }
@@ -163,34 +152,11 @@ impl FindingsState {
     /// Have the file of the chosen step read, when it is not the one that is shown.
     fn read(&mut self, project: &mut Project, jobs: &Jobs) {
         let Some(place) = project.driver.app.findings.place() else {
-            self.doc = None;
-            self.reading = None;
+            self.doc = CodePane::default();
             return;
         };
-        if self.doc.as_ref().is_some_and(|d| d.file == place.file) || self.reading.as_deref() == Some(&place.file) {
-            return;
-        }
-        let file = place.file;
-        self.reading = Some(file.clone());
         let root = project.driver.app.findings.root().map(Into::into).or_else(|| project.root());
-        jobs.run(
-            move || source::load(root.as_deref(), &file),
-            |s, doc, tx| {
-                if s.findings.reading.as_deref() == Some(&doc.file) {
-                    s.findings.reading = None;
-                    s.findings.doc = Some(Arc::new(doc));
-                    s.findings.center(tx);
-                }
-            },
-        );
-    }
-
-    /// Ask for the chosen step to be scrolled to. It is done when the code has been laid out, a
-    /// frame from now.
-    pub fn center(&mut self, tx: &mut Tx) {
-        let at = tx.clock() + 0.03;
-        self.recenter = Some(at);
-        tx.wake_at(at);
+        self.doc.read(&place.file, root, jobs, |s| &mut s.findings.doc);
     }
 
     /// Have the chosen finding put into words. It reads files of the project.
@@ -276,14 +242,14 @@ impl SectionState for FindingsState {
 impl State {
     /// Scroll to the chosen step, if that was asked for and its code is there.
     pub fn centre_code(&mut self, now: f64, tx: &mut Tx) -> bool {
-        if self.findings.recenter.is_none_or(|at| now < at) {
+        if !self.findings.doc.due(now) {
             return false;
         }
         let Some(place) = self.app().and_then(|a| a.findings.place()) else { return false };
         if self.findings.doc.as_ref().is_none_or(|d| d.file != place.file) {
             return false;
         }
-        self.findings.recenter = None;
+        self.findings.doc.scrolled();
         if let Some(app) = self.app() {
             tx.scroll_into_view_in("path", format!("step-{}", app.findings.places.selected));
         }
@@ -293,23 +259,19 @@ impl State {
         true
     }
 
-    fn core(&self) -> Option<&App> {
-        self.app()
-    }
-
     /// Choose a finding of the list, which shows its path and code.
     pub fn select_finding(&mut self, id: &str, tx: &mut Tx) {
         let Some(project) = &mut self.project else { return };
         project.driver.app.findings.pick(id);
         self.findings.update(project, &self.jobs);
         self.visited();
-        self.findings.center(tx);
+        self.findings.doc.center(tx);
         tx.scroll_into_view_in("findings", id.to_string());
     }
 
     /// Choose the finding `by` rows below or above the chosen one.
     pub fn move_finding(&mut self, by: isize, tx: &mut Tx) {
-        let Some(app) = self.core() else { return };
+        let Some(app) = self.app() else { return };
         let listed = &app.findings.visible;
         if listed.is_empty() {
             return;
@@ -330,11 +292,11 @@ impl State {
         findings.places.selected = step.min(count - 1);
         findings.sync();
         self.findings.update(project, &self.jobs);
-        self.findings.center(tx);
+        self.findings.doc.center(tx);
     }
 
     pub fn move_step(&mut self, by: isize, tx: &mut Tx) {
-        let Some(app) = self.core() else { return };
+        let Some(app) = self.app() else { return };
         self.select_step(app.findings.places.selected.saturating_add_signed(by), tx);
     }
 
@@ -346,7 +308,7 @@ impl State {
 
     /// Show only the findings of the severities that are switched on, or all without any.
     pub fn toggle_severity(&mut self, severity: Severity, tx: &mut Tx) {
-        let Some(app) = self.core() else { return };
+        let Some(app) = self.app() else { return };
         let mut wanted = app.findings.severities.clone();
         match wanted.iter().position(|s| *s == severity) {
             Some(at) => drop(wanted.remove(at)),
@@ -369,7 +331,7 @@ impl State {
 
     /// Accept, dismiss or postpone the ticked findings, or the chosen one.
     pub fn decide(&mut self, choice: Choice, tx: &mut Tx) {
-        let Some(app) = self.core() else { return };
+        let Some(app) = self.app() else { return };
         let ids = self.findings.subjects(app);
         self.decide_about(&ids, choice, tx);
     }
@@ -380,12 +342,12 @@ impl State {
         }
         self.command(tx, |app| app.decide_findings(ids, choice));
         self.findings.ticked.retain(|id| !ids.contains(id));
-        self.findings.center(tx);
+        self.findings.doc.center(tx);
     }
 
     pub fn undo(&mut self, tx: &mut Tx) {
         self.command(tx, |app| app.undo_decision());
-        self.findings.center(tx);
+        self.findings.doc.center(tx);
     }
 
     /// Dismiss for the reason that was typed, when there is one.
@@ -404,7 +366,7 @@ impl State {
         let Some(project) = &mut self.project else { return };
         self.findings.update(project, &self.jobs);
         if tab == Tab::Path {
-            self.findings.center(tx);
+            self.findings.doc.center(tx);
         }
     }
 
@@ -417,14 +379,14 @@ impl State {
     }
 
     pub fn copy_path(&mut self, tx: &mut Tx) {
-        let Some(place) = self.core().and_then(|a| a.findings.place()) else { return };
+        let Some(place) = self.app().and_then(|a| a.findings.place()) else { return };
         let line = place.line.map(|l| format!(":{l}")).unwrap_or_default();
         tx.copy(format!("{}{line}", place.file));
         self.toast("Copied the path", tx);
     }
 
     pub fn copy_markdown(&mut self, tx: &mut Tx) {
-        let Some(app) = self.core() else { return };
+        let Some(app) = self.app() else { return };
         let ids = self.findings.subjects(app);
         let listed = ids.iter().filter_map(|id| app.findings.all.iter().find(|f| f.id == *id));
         let text = listed.map(markdown_of).collect::<Vec<_>>().join("\n");
@@ -436,7 +398,7 @@ impl State {
 
     /// Put the question about the chosen finding to the agent.
     pub fn ask_agent(&mut self, tx: &mut Tx) {
-        let Some(app) = self.core() else { return };
+        let Some(app) = self.app() else { return };
         if !app.agent_enabled {
             self.toast("The agent has no model. Set an API key, such as ANTHROPIC_API_KEY, and open the project again.", tx);
             return;

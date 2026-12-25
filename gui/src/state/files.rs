@@ -1,7 +1,7 @@
 //! The state of the Files section: the tree of the project, which is read beside the window, and
 //! the file that is shown with the findings in it.
 
-use super::source::{self, Doc};
+use super::source::CodePane;
 use super::{Jobs, Project, SectionState, State};
 use chennai::agent::finding::Severity;
 use chennai::agent::markdown::visible;
@@ -46,13 +46,11 @@ pub struct FilesState {
     pub cursor: Option<String>,
     /// The file that is shown.
     pub file: Option<String>,
-    pub doc: Option<Arc<Doc>>,
-    reading: Option<String>,
+    pub doc: CodePane,
     pub here: Arc<Vec<Here>>,
     /// The line that is marked as chosen.
     pub line: Option<u32>,
-    /// When to scroll to the chosen line.
-    recenter: Option<f64>,
+    /// The chosen line is to be scrolled to even when the file was read before.
     scroll: bool,
     root: Option<PathBuf>,
 }
@@ -143,30 +141,13 @@ impl FilesState {
     fn read(&mut self, project: &Project, jobs: &Jobs, file: &str) {
         self.file = Some(file.to_string());
         self.in_file(project);
-        if self.doc.as_ref().is_some_and(|d| d.file == file) || self.reading.as_deref() == Some(file) {
-            return;
-        }
-        self.doc = None;
-        self.reading = Some(file.to_string());
-        let (root, file) = (self.root.clone(), file.to_string());
-        jobs.run(
-            move || source::load(root.as_deref(), &file),
-            |s, doc, tx| {
-                if s.files.reading.as_deref() == Some(&doc.file) {
-                    s.files.reading = None;
-                    s.files.doc = Some(Arc::new(doc));
-                    s.files.center(tx);
-                }
-            },
-        );
+        self.doc.read(file, self.root.clone(), jobs, |s| &mut s.files.doc);
     }
 
-    /// Ask for the chosen line to be scrolled to. It is done when the code has been laid out, a
-    /// frame from now.
+    /// Ask for the chosen line to be scrolled to.
     pub fn center(&mut self, tx: &mut Tx) {
-        let at = tx.clock() + 0.03;
-        (self.recenter, self.scroll) = (Some(at), false);
-        tx.wake_at(at);
+        self.scroll = false;
+        self.doc.center(tx);
     }
 }
 
@@ -204,10 +185,10 @@ impl State {
             self.files.center(tx);
             return false;
         }
-        if self.files.recenter.is_none_or(|at| now < at) || self.files.doc.is_none() {
+        if !self.files.doc.due(now) || self.files.doc.is_none() {
             return false;
         }
-        self.files.recenter = None;
+        self.files.doc.scrolled();
         if let Some(cursor) = &self.files.cursor {
             tx.scroll_into_view_in("tree", cursor.clone());
         }
@@ -310,7 +291,7 @@ impl State {
     pub fn reload_files(&mut self) {
         let Some(project) = &self.project else { return };
         self.files.tree = None;
-        self.files.doc = None;
+        self.files.doc = CodePane::default();
         self.files.read_tree(project, &self.jobs);
         if let Some(file) = self.files.file.clone() {
             self.files.read(project, &self.jobs, &file);

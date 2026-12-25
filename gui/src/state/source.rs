@@ -1,10 +1,13 @@
 //! A source file as the code view shows it: read inside the project, its control characters
 //! made visible and coloured as a whole. Loading is for a job, not for the UI thread.
 
+use super::{Jobs, State};
 use chennai::findings::read_code;
+use rune::Tx;
 use rune_kit::syntax::{Highlighter, Paint};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The most bytes that are coloured at once. A block comment that crosses a piece loses its
 /// colour after it.
@@ -99,6 +102,66 @@ fn colour(file: &str, lines: Vec<String>) -> Vec<Line> {
         first = end;
     }
     out
+}
+
+/// The file of code that is shown beside a list, a tree or a table: read on a thread, and
+/// scrolled to a line once it has been laid out. It is its document where one is asked for.
+#[derive(Default)]
+pub struct CodePane {
+    doc: Option<Arc<Doc>>,
+    /// The file that is being read.
+    reading: Option<String>,
+    /// When to scroll.
+    recenter: Option<f64>,
+}
+
+impl std::ops::Deref for CodePane {
+    type Target = Option<Arc<Doc>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.doc
+    }
+}
+
+impl CodePane {
+    /// Have `file` read, unless it is shown or being read. `pane` finds this pane again when the
+    /// file has arrived.
+    pub fn read(&mut self, file: &str, root: Option<PathBuf>, jobs: &Jobs, pane: fn(&mut State) -> &mut CodePane) {
+        if self.doc.as_ref().is_some_and(|d| d.file == file) || self.reading.as_deref() == Some(file) {
+            return;
+        }
+        self.doc = None;
+        self.reading = Some(file.to_string());
+        let file = file.to_string();
+        jobs.run(
+            move || load(root.as_deref(), &file),
+            move |s, doc, tx| {
+                let pane = pane(s);
+                // Another file may have been asked for meanwhile.
+                if pane.reading.as_deref() == Some(&doc.file) {
+                    pane.reading = None;
+                    pane.doc = Some(Arc::new(doc));
+                    pane.center(tx);
+                }
+            },
+        );
+    }
+
+    /// Ask for a scroll. It is done when the code has been laid out, a frame from now.
+    pub fn center(&mut self, tx: &mut Tx) {
+        let at = tx.clock() + 0.03;
+        self.recenter = Some(at);
+        tx.wake_at(at);
+    }
+
+    /// Whether it is time for the scroll that was asked for.
+    pub fn due(&self, now: f64) -> bool {
+        self.recenter.is_some_and(|at| now >= at)
+    }
+
+    pub fn scrolled(&mut self) {
+        self.recenter = None;
+    }
 }
 
 #[cfg(test)]

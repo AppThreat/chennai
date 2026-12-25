@@ -177,7 +177,7 @@ fn path_and_code(s: &State, k: &Kit, space: Room) -> El {
         })
         .collect();
     let steps = places.iter().enumerate().map(|(i, p)| step(k, i, p, i == chosen, space.compact()));
-    let code = match &s.findings.doc {
+    let code = match s.findings.doc.as_ref() {
         Some(doc) if doc.file == place.file => {
             // A narrow view does not spend its width on the indentation that the lines share.
             let shift = if space.compact() { doc.indentation_around(place.line) } else { 0 };
