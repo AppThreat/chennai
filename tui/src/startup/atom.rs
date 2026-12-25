@@ -1,11 +1,11 @@
 //! A session on an atom: one that is there, or one that has to be made first.
 
 use super::agent::provider;
-use super::{open_atom_engine, Host, Notice, OpenAtom, Project, StartError};
+use super::{existing_bom, Host, Notice, Project, StartError};
 use crate::analysis::BackendCtx;
 use crate::app::{App, BgStatus, BgTaskInfo, InitPhase};
 use crate::blint::{BlintCtx, BlintReports};
-use crate::bom::{self, find_existing_boms, BomStore};
+use crate::bom::{self, BomStore};
 use crate::driver::Driver;
 use crate::engine::Engine;
 use crate::model::Summary;
@@ -22,7 +22,6 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     let config = options.config;
     let source_root = options.source;
     let atom_str = existing_atom.to_string_lossy().to_string();
-    let source_path = source_root.as_ref().map(PathBuf::from);
     let reports_dir = options.reports_dir.unwrap_or_else(|| {
         let base = source_root.clone().unwrap_or_else(|| {
             existing_atom.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| ".".into())
@@ -30,80 +29,8 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
         PathBuf::from(base).join(".chen").join("chennai-reports")
     });
 
-    let bom_store = find_existing_boms(reports_dir.as_path());
-    let mut bom_store = if bom_store.loaded { bom_store } else {
-        find_existing_boms(source_path.as_deref().unwrap_or(Path::new(".")))
-    };
-
-    // Starting the engine takes a second or more. With an SBOM at hand nothing else waits for it,
-    // so a thread opens the atom while the screen is there already. Without one the engine is
-    // asked about it first, and the SBOM that is made is added to the atom.
-    let later = if bom_store.loaded {
-        let command = Engine::resolve_command(options.engine.as_deref()).ok_or(
-            "engine binary not found; build it with `sbt stage` in engine/, or set CHENNAI_ENGINE",
-        )?;
-        Some(command.to_string_lossy().into_owned())
-    } else {
-        None
-    };
-    let (engine, summary) = match later {
-        Some(_) => (None, Summary::default()),
-        None => {
-            let OpenAtom { engine, summary, .. } =
-                open_atom_engine(&existing_atom, source_root.as_deref(), options.engine.as_deref(), &config)?;
-            (Some(Arc::new(Mutex::new(engine))), summary)
-        }
-    };
-
-    let mut bom_tip = String::new();
-    if let Some(engine_arc) = &engine {
-        // A structured query, not an `eval`: it needs no REPL, so a native engine answers it
-        // without starting its JVM.
-        let has_cdx_config = engine_arc.lock().unwrap()
-            .request::<serde_json::Value>("query", json!({"kind": "configFiles", "pattern": ".*cdx\\.json", "limit": 1}))
-            .map(|r| r.get("total").and_then(|v| v.as_i64()).unwrap_or(0) > 0)
-            .unwrap_or(false);
-
-        if !has_cdx_config {
-            let sdir = source_path.as_deref().unwrap_or(Path::new("."));
-            let odir = reports_dir.as_path();
-            let language = bom::detect_language(sdir);
-            let supported = language.as_deref().map(|l| matches!(l, "java" | "js" | "py" | "php" | "rb")).unwrap_or(false);
-            let mut generated = false;
-            if !supported {
-                bom_tip = "Auto SBOM generation is not available for this language. Generate manually with: cdxgen -o sbom.cdx.json <source_dir>".into();
-            }
-            if supported {
-                for lifecycle in bom::LIFECYCLES {
-                    if let Ok(path) = bom::generate_bom(sdir, odir, lifecycle, language.as_deref()) {
-                        let mut store = BomStore::new();
-                        if store.load_path(&path).is_ok() {
-                            let bom_str = path.to_string_lossy().to_string();
-                            match engine_arc.lock().unwrap().request::<serde_json::Value>(
-                                "enrich", json!({"bom": bom_str}),
-                            ) {
-                                Ok(resp) => {
-                                    if resp.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-                                        crate::debug_eprintln!(config.debug, "Atom enriched with SBOM dependency data");
-                                    }
-                                }
-                                Err(e) => {
-                                    crate::debug_eprintln!(config.debug, "Warning: failed to enrich atom with SBOM data: {e}");
-                                }
-                            }
-                            bom_store = store;
-                            generated = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            if !generated {
-                bom_tip = "No SBOM found. Generate one with: cdxgen -o sbom-<lang>-<lifecycle>.cdx.json <source_dir> (npm install -g @cdxgen/cdxgen)".into();
-                crate::debug_eprintln!(config.debug, "Tip: {bom_tip}");
-            }
-        }
-    }
+    openable(&existing_atom)?;
+    let bom_store = existing_bom(&source_dir, &reports_dir);
 
     // The agent's BOM tool reconstructs the SBOM store from `source_root`. Fall back to
     // the project directory when `--source` wasn't passed (matching the non-atom paths),
@@ -111,18 +38,19 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     let agent_source_root = source_root.clone()
         .or_else(|| Some(source_dir.to_string_lossy().to_string()));
 
+    let mut app = App::new(None, atom_str.clone(), Summary::default(), agent_source_root.clone());
+    app.waker = options.waker;
+
     // If this atom (e.g. an APK/JAR) also has a blint report nearby, expose blint_* tools too.
+    // It stays on the app, so that a context made for a later question has the tools as well.
     let atom_dir = existing_atom.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let aux_backend: Option<BackendCtx> =
-        find_aux_blint_backend(&[atom_dir.as_path(), reports_dir.as_path()], config.debug).map(|c| Box::new(c) as BackendCtx);
+    let (reports, debug) = (reports_dir.clone(), config.debug);
+    app.to_read = Some(Box::new(move || {
+        Ok(find_aux_blint_backend(&[atom_dir.as_path(), reports.as_path()], debug).map(|c| Box::new(c) as BackendCtx))
+    }));
 
     let provider = provider(&config);
 
-    let mut app = App::new(engine, atom_str.clone(), summary, agent_source_root.clone());
-    app.waker = options.waker;
-    // Keep the aux blint backend on the app so the agent-context recreation path
-    // (which reads app.backend) preserves blint_* tools across runs.
-    app.backend = aux_backend;
     if provider.is_some() {
         app.enable_agent();
     }
@@ -132,22 +60,60 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
         app.bom_generated = false;
         app.status = format!("BOM loaded ({} components) — type 'bom' to view", app.bom_store.as_ref().map(|s| s.total_components).unwrap_or(0));
         crate::debug_eprintln!(config.debug, "{}", app.status);
-    } else if !bom_tip.is_empty() {
-        app.status = bom_tip;
     }
-    match later {
-        // The questions are made from the summary, when it is there.
-        Some(command) => {
-            crate::shared::keep_screen_clean();
-            app.init_phase = InitPhase::Starting;
-            app.deferred_atom_path = Some(atom_str);
-            app.deferred_engine_cmd = Some(command);
-            app.deferred_reports_dir = Some(reports_dir.to_string_lossy().to_string());
-        }
-        None => app.generate_starter_questions(),
-    }
+    // Starting the engine takes a second or more, so a thread opens the atom while the screen is
+    // there already. The questions are made from the summary, when it is there.
+    crate::shared::keep_screen_clean();
+    app.init_phase = InitPhase::Starting;
+    app.deferred_atom_path = Some(atom_str);
+    app.deferred_engine_cmd = options.engine;
+    app.deferred_reports_dir = Some(reports_dir.to_string_lossy().to_string());
 
     Ok(Driver::started(app, provider, config, agent_source_root, reports_dir, custom_system_prompt, recording))
+}
+
+/// What can be opened at all: a file that can be read and is named or begins as an atom. What is
+/// wrong with such a file is said later, on the screen.
+fn openable(atom: &Path) -> Result<(), String> {
+    use std::io::Read;
+    let mut start = [0; 4];
+    let read = std::fs::File::open(atom)
+        .and_then(|mut file| file.read(&mut start))
+        .map_err(|e| format!("failed to open {}: {e}", atom.display()))?;
+    let named = atom.extension().is_some_and(|e| e == "atom");
+    match named || &start[..read] == b"H:2," {
+        true => Ok(()),
+        false => Err(format!("{} is not an atom, a binary or a project folder", atom.display())),
+    }
+}
+
+/// Make the SBOM of a project that has none, and add it to the open atom. Returns what was made,
+/// or what to do when nothing was.
+pub(super) fn make_bom(engine: &mut Engine, source: &Path, reports_dir: &Path) -> Result<BomStore, String> {
+    let language = bom::detect_language(source);
+    if !language.as_deref().is_some_and(|l| matches!(l, "java" | "js" | "py" | "php" | "rb")) {
+        return Err("Auto SBOM generation is not available for this language. Generate manually with: cdxgen -o sbom.cdx.json <source_dir>".into());
+    }
+    for lifecycle in bom::LIFECYCLES {
+        if let Ok(path) = bom::generate_bom(source, reports_dir, lifecycle, language.as_deref()) {
+            let mut store = BomStore::new();
+            if store.load_path(&path).is_ok() {
+                // The atom is as usable without it.
+                let _ = engine.request::<serde_json::Value>("enrich", json!({"bom": path.to_string_lossy()}));
+                return Ok(store);
+            }
+        }
+    }
+    Err("No SBOM found. Generate one with: cdxgen -o sbom-<lang>-<lifecycle>.cdx.json <source_dir> (npm install -g @cdxgen/cdxgen)".into())
+}
+
+/// Whether the atom already holds the SBOM that it was made with. A structured query, not an
+/// `eval`: it needs no REPL, so a native engine answers it without starting its JVM.
+pub(super) fn holds_bom(engine: &mut Engine) -> bool {
+    engine
+        .request::<serde_json::Value>("query", json!({"kind": "configFiles", "pattern": ".*cdx\\.json", "limit": 1}))
+        .map(|r| r.get("total").and_then(|v| v.as_i64()).unwrap_or(0) > 0)
+        .unwrap_or(false)
 }
 
 /// Ask whether to make the atom that is not there, and start to make it.

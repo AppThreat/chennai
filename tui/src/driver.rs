@@ -8,7 +8,7 @@
 
 use crate::agent::provider::{AgentEvent, LlmProvider};
 use crate::agent::{self, AgentCtx, DebugLogger};
-use crate::app::{AgentEntry, App, BgTaskInfo, InitPhase};
+use crate::app::{AgentEntry, App, BgStatus, BgTaskInfo, InitPhase};
 use crate::config::Config;
 use crate::model::StarterQuestion;
 use crate::session::Recording;
@@ -41,6 +41,7 @@ pub struct Driver {
     debug_logger: Option<DebugLogger>,
     /// What a thread opens at the end of a start in the background.
     finishing: Option<mpsc::Receiver<startup::Opened>>,
+    reading: Option<mpsc::Receiver<startup::Read>>,
     /// The context of the next run of the agent, which a thread is making.
     preparing: Option<mpsc::Receiver<AgentCtx>>,
     /// The background tasks as the last tick saw them.
@@ -67,6 +68,7 @@ impl Driver {
             provider: None,
             debug_logger,
             finishing: None,
+            reading: None,
             preparing: None,
             tasks,
             _recording: None,
@@ -116,7 +118,8 @@ impl Driver {
             changed = true;
         }
 
-        if self.app.init_phase == InitPhase::Starting {
+        changed |= self.read_report();
+        if self.app.init_phase == InitPhase::Starting && self.reading.is_none() {
             changed |= self.finish_start();
         }
 
@@ -134,6 +137,7 @@ impl Driver {
         changed |= self.start_agent();
 
         changed |= self.app.poll_result();
+        changed |= self.app.run_waiting();
         if self.app.init_phase == InitPhase::Ready {
             changed |= self.app.poll_findings(self.source_root.as_deref(), &self.reports_dir);
         }
@@ -206,6 +210,30 @@ impl Driver {
         changed
     }
 
+    /// Have a report that is there read by a thread, and take what it read. Returns whether
+    /// something that is shown changed.
+    fn read_report(&mut self) -> bool {
+        if let Some(job) = self.app.to_read.take() {
+            let waker = self.app.waker.clone();
+            let (tx, rx) = mpsc::channel();
+            thread::spawn(crate::shared::run::scoped(move || {
+                let _wake = waker.on_drop();
+                let tx = tx;
+                tx.send(job()).ok();
+            }));
+            self.reading = Some(rx);
+            return false;
+        }
+        let read = match self.reading.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(read)) => read,
+            Some(Err(mpsc::TryRecvError::Disconnected)) => Err(("report", "reading it stopped unexpectedly".into())),
+            _ => return false,
+        };
+        self.reading = None;
+        startup::take_report(&mut self.app, read);
+        true
+    }
+
     /// Have what the background tasks made opened by a thread, and then put into the session.
     fn finish_start(&mut self) -> bool {
         let Some(finishing) = &self.finishing else {
@@ -214,7 +242,10 @@ impl Driver {
             if self.finishing.is_none() {
                 return false;
             }
-            self.app.status = OPENING.into();
+            self.app.status = match self.app.waiting_note() {
+                Some(note) => note,
+                None => OPENING.into(),
+            };
             return true;
         };
         match finishing.try_recv() {
@@ -267,7 +298,9 @@ impl Driver {
             return true;
         }
         // Without its atom the agent has nothing to ask about. Another language has its files.
-        if self.app.init_phase == InitPhase::Starting && self.app.deferred_atom_path.is_some() {
+        let opening = self.app.deferred_atom_path.is_some()
+            || !self.app.bg_progress.lock().is_ok_and(|tasks| tasks.iter().any(|t| t.status == BgStatus::Running));
+        if self.app.init_phase == InitPhase::Starting && opening {
             let said = self.app.status != WAITING;
             self.app.status = WAITING.into();
             return said;

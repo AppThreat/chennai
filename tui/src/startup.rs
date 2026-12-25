@@ -8,10 +8,12 @@ mod agent;
 mod atom;
 mod deferred;
 mod project;
+mod reading;
 mod without_atom;
 
 pub(crate) use agent::debug_logger;
 pub(crate) use deferred::{finish_start, open_in_background, Opened};
+pub(crate) use reading::{take_report, Read, ReadJob};
 pub(crate) use project::{agent_only_prompt, locked_or, section_of};
 pub use project::{
     default_reports_dir, existing_bom, fetch_atom_tags, find_atom_file, gather_evidence, load_or_generate_bom,

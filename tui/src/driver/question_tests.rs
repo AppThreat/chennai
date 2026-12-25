@@ -223,8 +223,8 @@ fn a_system_prompt_of_the_user_is_used_for_every_question() {
         .unwrap();
         let engine = Some(fake_engine(dir.path()));
         let mut driver = start(dir.path(), engine, Some("Only say made-up words.")).unwrap();
-        assert_eq!(driver.app.init_phase, InitPhase::Ready);
         let (noted, woken) = model(&mut driver);
+        tick_until(&mut driver, &woken, |d| d.app.init_phase == InitPhase::Ready);
         for question in ["what is in here?", "and what else?"] {
             noted.asked.lock().unwrap().clear();
             driver.app.execute(question);
@@ -243,13 +243,98 @@ fn a_folder_without_source_is_refused_at_once() {
     assert!(error.contains("no supported source was found") && error.contains("Java"), "{error}");
 }
 
+/// Start on `dir` and tick until the start is over.
+fn started(dir: &Path, engine: PathBuf) -> (Driver, mpsc::Receiver<()>) {
+    let mut driver = start(dir, Some(engine), None).unwrap();
+    assert_eq!(driver.app.init_phase, InitPhase::Starting);
+    let (_, woken) = model(&mut driver);
+    tick_until(&mut driver, &woken, |d| d.app.init_phase == InitPhase::Ready);
+    (driver, woken)
+}
+
+const SBOM: &str = r#"{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","name":"a","version":"1"}]}"#;
+
 #[test]
-fn an_atom_that_another_process_has_open_is_said_in_words() {
+fn an_atom_that_another_process_has_open_is_said_in_words_on_the_screen() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("app.atom"), "").unwrap();
     std::fs::write(dir.path().join("locked"), "").unwrap();
-    let error = start(dir.path(), Some(fake_engine(dir.path())), None).err().unwrap().to_string();
-    assert!(error.contains("another chennai has this project open") && error.contains("Close"), "{error}");
+    let (driver, _) = started(dir.path(), fake_engine(dir.path()));
+    let why = driver.app.start_problem().unwrap();
+    assert!(why.contains("another chennai has this project open") && why.contains("Close"), "{why}");
+}
+
+#[test]
+fn an_engine_that_is_not_there_is_said_on_the_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.atom"), "").unwrap();
+    let (driver, _) = started(dir.path(), dir.path().join("no-such-engine"));
+    let why = driver.app.start_problem().unwrap();
+    assert!(why.contains("engine"), "{why}");
+}
+
+#[test]
+fn a_file_that_is_no_analysis_is_refused_before_the_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "made up").unwrap();
+    let error = start(&dir.path().join("notes.txt"), Some(fake_engine(dir.path())), None).err().unwrap().to_string();
+    assert!(error.contains("not an atom"), "{error}");
+}
+
+#[test]
+fn a_report_that_cannot_be_read_is_said_on_the_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"made-up\"\n").unwrap();
+    std::fs::write(dir.path().join("rusi-report.json"), "made up").unwrap();
+    std::fs::write(dir.path().join("sbom.cdx.json"), SBOM).unwrap();
+    let (driver, _) = started(dir.path(), fake_engine(dir.path()));
+    let why = driver.app.start_problem().unwrap();
+    assert!(why.contains("rusi-report.json cannot be read") && why.contains("Delete it"), "{why}");
+}
+
+#[test]
+fn what_is_typed_before_the_engine_is_there_is_run_when_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.atom"), "").unwrap();
+    std::fs::write(dir.path().join("sbom.cdx.json"), SBOM).unwrap();
+    std::fs::write(dir.path().join("hold-open"), "").unwrap();
+    let mut driver = start(dir.path(), Some(fake_engine(dir.path())), None).unwrap();
+    let (_, woken) = model(&mut driver);
+    driver.app.enable_agent();
+    for command in ["bom", "atom.file", "atom.method"] {
+        driver.app.execute(command);
+    }
+    quick(|| driver.tick());
+    // The SBOM is there already, and the line at the bottom names what waits for the engine.
+    assert_eq!(driver.app.status, "waiting for the engine, then: atom.file, atom.method");
+    assert_eq!(driver.app.repl.entries.len(), 3);
+    std::fs::remove_file(dir.path().join("hold-open")).unwrap();
+    tick_until(&mut driver, &woken, |d| d.app.waiting.is_empty() && d.app.pending.is_none());
+    let lines: Vec<&str> = driver.app.repl.entries.iter().map(|e| e.input.as_str()).collect();
+    assert_eq!(lines, ["bom", "atom.file", "atom.method"]);
+    assert!(driver.app.repl.entries.iter().all(|e| !e.status.contains("waiting") && e.status != "running…"));
+}
+
+#[test]
+fn what_waits_for_an_analysis_that_does_not_come_is_not_run() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.atom"), "").unwrap();
+    std::fs::write(dir.path().join("locked"), "").unwrap();
+    let mut driver = start(dir.path(), Some(fake_engine(dir.path())), None).unwrap();
+    let (_, woken) = model(&mut driver);
+    driver.app.execute("atom.file");
+    tick_until(&mut driver, &woken, |d| d.app.init_phase == InitPhase::Ready);
+    assert!(driver.app.waiting.is_empty() && driver.app.failure.is_none());
+    assert_eq!(driver.app.repl.entries[0].status, "not run: there is no analysis of the code");
+}
+
+#[test]
+fn the_sbom_of_a_named_atom_is_looked_for_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.atom"), "").unwrap();
+    std::fs::write(dir.path().join("sbom.cdx.json"), SBOM).unwrap();
+    let driver = start(&dir.path().join("app.atom"), Some(fake_engine(dir.path())), None).unwrap();
+    assert_eq!(driver.app.bom_store.as_ref().map(|s| s.total_components), Some(1));
 }
 
 #[test]

@@ -30,6 +30,16 @@ impl App {
             return;
         }
         self.view = Some(view);
+        if self.analysis_is_coming() {
+            match entry.filter(|&i| i < self.repl.entries.len()) {
+                Some(i) => {
+                    let typed = self.repl.entries.remove(i).input;
+                    self.wait_for_analysis(Waiting::Command(typed));
+                }
+                None => self.wait_for_analysis(Waiting::View(view)),
+            }
+            return;
+        }
         self.failure = None;
         self.asked = view.title().into();
         if self.engine.is_none() {

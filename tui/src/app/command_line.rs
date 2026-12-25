@@ -24,6 +24,7 @@ impl App {
         self.agent_history.clear();
         self.agent_query_text.clear();
         self.repl.clear_scrollback();
+        self.waiting.clear();
         self.output = None;
         self.flows = None;
         self.detail = None;
@@ -229,6 +230,16 @@ impl App {
             } else {
                 self.repl.record(&t, "agent already running".into(), false);
             }
+            return;
+        }
+
+        // Before the engine or the report is there, what would ask it is kept until it is.
+        let asks_the_analysis = t.starts_with(':') && !t.starts_with(":memory")
+            || !t.starts_with(['/', ':']) && (looks_like_dsl_or_command(&t) || !self.agent_enabled);
+        if (asks_the_analysis || t.eq_ignore_ascii_case("bom") || t.to_ascii_lowercase().starts_with("bom "))
+            && self.has_to_wait(&t)
+        {
+            self.wait_for_analysis(Waiting::Command(t));
             return;
         }
 
