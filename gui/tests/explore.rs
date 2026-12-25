@@ -130,6 +130,7 @@ fn a_table_is_filtered_sorted_and_copied_without_formulas() {
     let (_dir, mut rt) = explore();
     add(&mut rt, |s| s.explore.add_table("atom.method", table(12), None));
     assert!(has(&rt, "table-filter") && tree(&rt).contains("12 rows"));
+    assert!(tree(&rt).contains("method_00005"), "the rows have no height");
     assert!(!tree(&rt).contains('\u{202e}'), "a character that reorders text must not reach the screen");
 
     click(&mut rt, "table-filter");

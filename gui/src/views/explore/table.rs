@@ -92,7 +92,9 @@ fn grid(s: &State, k: &Kit, shown: &TableShown, number: u64) -> El {
         .cell(|s: &State, i, column| {
             let at: usize = column.strip_prefix('c').and_then(|n| n.parse().ok()).unwrap_or(0);
             let value = s.explore.table().and_then(|t| t.table.rows.get(*t.order.get(i)?)?.get(at));
-            Cell::text(value.map_or_else(String::new, |c| c.v.clone())).mono()
+            // A cell is one line, and only its start can be on screen.
+            let start = value.map_or("", |c| c.v.char_indices().nth(400).map_or(&c.v, |(end, _)| &c.v[..end]));
+            Cell::text(visible(&chennai::views::one_line(start))).mono()
         })
         .on_sort(|s: &mut State, column, direction, _| s.sort_table(column, direction))
         .on_select(|s: &mut State, id, tx: &mut Tx| {
@@ -104,6 +106,9 @@ fn grid(s: &State, k: &Kit, shown: &TableShown, number: u64) -> El {
         .resize_mode(ColumnResizeMode::Single)
         .keyboard_resize(true)
         .build(s, k)
+        // The table takes the height that is left and scrolls its rows within it.
+        .grow(1.0)
+        .min_h(0.0)
         .label(format!("Result {number}, {}", visible(&shown.table.title)));
     let mut out = col()
         .key("table-box")
@@ -116,6 +121,33 @@ fn grid(s: &State, k: &Kit, shown: &TableShown, number: u64) -> El {
         .child(body);
     if empty {
         out = out.child(text("No row holds these words.").font(k.ty.ui).color(k.c.text_muted).padding(12.0));
+    }
+    out
+}
+
+/// `value` with a break in every word that is longer than `room`, after a dot or a slash where
+/// there is one. Text wraps between words only, and names and paths are one long word.
+fn folded(value: &str, room: usize) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut run = 0;
+    // Where in `out` the run could be broken, and how long it was there.
+    let mut at: Option<(usize, usize)> = None;
+    for c in value.chars() {
+        if c.is_whitespace() {
+            (run, at) = (0, None);
+            out.push(c);
+            continue;
+        }
+        if run >= room {
+            let (place, before) = at.filter(|(_, before)| *before > room / 3).unwrap_or((out.len(), run));
+            out.insert(place, '\n');
+            (run, at) = (run - before, None);
+        }
+        out.push(c);
+        run += 1;
+        if matches!(c, '.' | '/' | ':' | '(' | ',') {
+            at = Some((out.len(), run));
+        }
     }
     out
 }
@@ -136,20 +168,22 @@ fn details(s: &State, k: &Kit, shown: &TableShown, narrow: bool) -> Option<El> {
         let more = detail.props.iter().filter(|p| !known.contains(&p.label.to_lowercase()));
         values.extend(more.map(|p| (None, visible(&p.label), p.value.clone())));
     }
+    // The characters that fit across the panel.
+    let room = if narrow { 34 } else { 44 };
     let fields = values.into_iter().enumerate().map(|(i, (column, name, value))| {
         let shown_value = if value.is_empty() { "-".to_string() } else { visible(&value) };
-        let mut out = row()
-            .key(format!("field-{i}"))
+        let mut head = row()
             .w_full()
+            .h(22.0)
             .gap(8.0)
-            .py(2.0)
-            .child(text(name.clone()).font(k.ty.small).color(k.c.text_muted).w(84.0))
-            .child(text(shown_value).font(k.ty.mono).color(k.c.text_base).grow(1.0).min_w(0.0).wrap().selectable(true));
+            .items_center()
+            .child(text(name.clone()).font(k.ty.small).color(k.c.text_muted).grow(1.0));
         if let Some(column) = column {
             let copy = button("Copy", move |s, tx| s.copy_cell(column, tx)).variant(rune_kit::ButtonVariant::Ghost);
-            out = out.child(copy.build(k).key(format!("copy-field-{column}")).label(format!("Copy {name}")));
+            head = head.child(copy.build(k).key(format!("copy-field-{column}")).label(format!("Copy {name}")));
         }
-        out
+        let value = text(folded(&shown_value, room)).font(k.ty.mono).color(k.c.text_base).w_full().wrap().selectable(true);
+        col().key(format!("field-{i}")).w_full().pb(4.0).child(head).child(value)
     });
     let mut facts = col()
         .key("fields")
@@ -260,15 +294,31 @@ pub fn view(s: &State, k: &Kit, shown: &TableShown, number: u64, narrow: bool, h
         .child(grid(s, k, shown, number));
     let details = details(s, k, shown, narrow);
     let body = match details {
-        None => main.h_full(),
+        None => main.grow(1.0),
         Some(details) if narrow => col()
             .w_full()
-            .h_full()
+            .grow(1.0)
             .min_h(0.0)
             .gap(8.0)
             .child(main.max_h((height * 0.34).max(160.0)))
             .child(details),
-        Some(details) => row().w_full().h_full().min_h(0.0).gap(10.0).child(main.h_full()).child(details),
+        Some(details) => row().w_full().grow(1.0).min_h(0.0).gap(10.0).child(main.h_full()).child(details),
     };
-    col().w_full().grow(1.0).min_h(0.0).gap(6.0).child(body).child(hint)
+    let (body, hint) = (body.key("table-body"), hint.key("table-hint"));
+    col().key("table-view").w_full().grow(1.0).min_h(0.0).gap(6.0).child(body).child(hint)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::folded;
+
+    #[test]
+    fn a_long_name_is_broken_after_its_dots_and_nothing_is_lost() {
+        let name = "org.example.controller.CommandExecution.run";
+        let shown = folded(name, 20);
+        assert!(shown.lines().all(|l| l.chars().count() <= 20), "{shown}");
+        assert_eq!(shown.replace('\n', ""), name);
+        assert_eq!(shown.lines().next(), Some("org.example."));
+        assert_eq!(folded("two short words", 20), "two short words");
+    }
 }

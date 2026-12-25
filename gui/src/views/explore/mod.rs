@@ -71,6 +71,7 @@ fn command_line(s: &State, k: &Kit) -> El {
             .key(id.to_string())
     };
     let mut out = row()
+        .key("command-row")
         .w_full()
         .gap(6.0)
         .items_center()

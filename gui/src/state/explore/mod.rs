@@ -27,7 +27,7 @@ const KEPT: usize = 20;
 const KEPT_ROWS: usize = 100_000;
 
 pub enum Data {
-    Table(TableShown),
+    Table(Box<TableShown>),
     Flows(FlowsShown),
 }
 
@@ -116,12 +116,14 @@ impl ExploreState {
         let data = if let Some(flows) = &app.flows {
             Data::Flows(FlowsShown::new(flows.clone()))
         } else if let Some(table) = &app.output {
-            Data::Table(TableShown::new(table.clone(), app.detail_query_kind.clone()))
+            Data::Table(Box::new(TableShown::new(table.clone(), app.detail_query_kind.clone())))
         } else {
             return false;
         };
         self.taken = number;
-        self.add(number, app.asked.clone(), app.view, data);
+        // The core keeps the last view after a command that is not one.
+        let view = app.view.filter(|v| app.asked == v.title());
+        self.add(number, app.asked.clone(), view, data);
         true
     }
 
@@ -141,7 +143,7 @@ impl ExploreState {
     /// Keep a table that did not come from the core's screen, and show it.
     pub fn add_table(&mut self, asked: &str, table: ResultTable, kind: Option<&str>) {
         let number = self.next_own();
-        self.add(number, asked.into(), None, Data::Table(TableShown::new(table, kind.map(String::from))));
+        self.add(number, asked.into(), None, Data::Table(Box::new(TableShown::new(table, kind.map(String::from)))));
     }
 
     /// Keep flows that did not come from the core's screen, and show them.
@@ -210,11 +212,11 @@ impl SectionState for ExploreState {
     }
 
     fn refresh(&mut self, project: &mut Project, jobs: &Jobs) {
-        if self.take(project) {
-            if let Some(flows) = self.flows() {
-                let spot = flows.spot();
-                self.show(spot, project, jobs);
-            }
+        if self.take(project)
+            && let Some(flows) = self.flows()
+        {
+            let spot = flows.spot();
+            self.show(spot, project, jobs);
         }
         self.take_detail(project, jobs);
     }

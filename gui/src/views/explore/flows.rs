@@ -22,7 +22,7 @@ fn file_name(path: &str) -> &str {
 /// Where a flow begins or ends, in one line.
 fn end(step: Option<&FlowStep>, otherwise: &str) -> String {
     match step {
-        Some(s) if !s.file.is_empty() => format!("{}:{}", file_name(&s.file), s.line),
+        Some(s) if !s.file.is_empty() => visible(&format!("{}:{}", file_name(&s.file), s.line)),
         _ => otherwise.to_string(),
     }
 }
@@ -63,7 +63,8 @@ fn flow_row(k: &Kit, i: usize, flow: &Flow, chosen: bool, wide: usize) -> El {
     out
 }
 
-fn list(k: &Kit, shown: &FlowsShown) -> El {
+/// The list of flows, where each row has room for `wide` characters of its places.
+fn list(k: &Kit, shown: &FlowsShown, wide: usize) -> El {
     let set = shown.set.clone();
     let listed = shown.listed.clone();
     let chosen = shown.flow;
@@ -73,7 +74,7 @@ fn list(k: &Kit, shown: &FlowsShown) -> El {
         ROW,
         |_: &State, i| Cow::Owned(format!("flow-{i}")),
         move |_: &State, i| match set.flows.get(listed[i]) {
-            Some(flow) => flow_row(&kit, i, flow, i == chosen, 48),
+            Some(flow) => flow_row(&kit, i, flow, i == chosen, wide),
             None => col(),
         },
     );
@@ -218,21 +219,21 @@ fn bar(k: &Kit, shown: &FlowsShown) -> El {
 
 pub fn view(s: &State, k: &Kit, shown: &FlowsShown, narrow: bool, height: f32) -> El {
     let hint = text("Up and Down choose a flow, Left and Right a step.").font(k.ty.small).color(k.c.text_faint);
-    let out = col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(bar(k, shown));
+    let out = col().key("flows-view").w_full().grow(1.0).min_h(0.0).gap(8.0).child(bar(k, shown).key("flows-bar"));
     if shown.listed.is_empty() {
         return out.child(common::empty(k, "flows", "No flow is listed", "Every flow is hidden by the two switches above."));
     }
     let code = code_of_step(s, k, shown);
     let body = if narrow {
-        let top = col().w_full().h((height * 0.2).max(92.0)).min_h(0.0).child(list(k, shown));
+        let top = col().w_full().h((height * 0.2).max(92.0)).min_h(0.0).child(list(k, shown, 70));
         let chain = col().w(248.0).h_full().min_h(0.0).child(steps(k, shown).h_full());
         col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(top).child(row().w_full().grow(1.0).min_h(0.0).gap(10.0).child(chain).child(code))
     } else {
         let left = col().w(330.0).h_full().min_h(0.0).gap(8.0).child(
-            col().w_full().h((height * 0.3).max(160.0)).min_h(0.0).child(list(k, shown)),
+            col().w_full().h((height * 0.3).max(160.0)).min_h(0.0).child(list(k, shown, 34)),
         );
         let left = left.child(steps(k, shown).grow(1.0));
         row().w_full().grow(1.0).min_h(0.0).gap(10.0).child(left).child(code)
     };
-    out.child(body).child(hint)
+    out.child(body.key("flows-body")).child(hint.key("flows-hint"))
 }
