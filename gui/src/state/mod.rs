@@ -15,6 +15,7 @@ pub mod overview;
 pub mod palette;
 pub mod projects;
 pub mod scrolls;
+mod commands;
 mod section;
 pub mod settings;
 pub mod source;
@@ -38,7 +39,7 @@ use std::time::Instant;
 
 pub use section::{Section, command_key, section_key};
 use crate::args::Args;
-use chennai::hub::{Request, recent};
+use chennai::hub::recent;
 
 /// A message that goes away by itself.
 #[derive(Debug, Clone, PartialEq)]
@@ -546,83 +547,6 @@ impl State {
         self.command(tx, |app| app.jump_to_finding(&id));
         self.go(Section::Findings);
         self.findings.doc.center(tx);
-    }
-
-    /// Do what a command asked that is not a matter of the core alone.
-    fn requested(&mut self, request: Request, tx: &mut Tx) {
-        match request {
-            Request::Workflows => self.go(Section::Workflows),
-            Request::Start(what) => {
-                if self.start_workflow(what, tx) {
-                    self.go(Section::Workflows);
-                }
-            }
-            Request::Open => crate::views::start::choose_folder(tx),
-            Request::Close => self.shut(tx),
-            Request::List => self.toast("The projects are listed at the top of the sidebar", tx),
-            Request::Switch(id) | Request::Finding(id, _) => {
-                if let Some(at) = self.hub.index_of(id) {
-                    self.switch_project(at, tx);
-                }
-                if let Request::Finding(_, finding) = request {
-                    self.command(tx, |app| app.jump_to_finding(&finding));
-                }
-            }
-        }
-    }
-
-    /// Change the core's state, such as by submitting a command or a question, then drive the
-    /// session and switch to the section that shows what came of it.
-    pub fn command(&mut self, tx: &mut Tx, change: impl FnOnce(&mut App)) {
-        let Some(project) = self.hub.project(self.shown) else { return };
-        let app = &mut project.driver.app;
-        let before = (app.agent_active, app.output.is_some(), app.flows.is_some(), app.pending.is_some());
-        let said = app.status.clone();
-        change(app);
-        let led_to = if app.agent_active && !before.0 {
-            Some(Section::Agent)
-        } else if (app.output.is_some() && !before.1)
-            || (app.flows.is_some() && !before.2)
-            || (app.pending.is_some() && !before.3)
-        {
-            Some(Section::Explore)
-        } else {
-            None
-        };
-        let quit = std::mem::take(&mut app.should_quit);
-        // What a typed command asked of the window, such as `:workflows`.
-        let asked = app.requested.take();
-        // What the core says about a command is shown once.
-        let says = (app.status != said).then(|| app.status.clone());
-        if std::mem::take(&mut app.help).is_some() {
-            self.keys_shown = true;
-        }
-        let filtering = std::mem::take(&mut app.findings.filtering);
-        let asking = app.findings.asking.take().is_some();
-        if quit {
-            self.save_settings();
-            tx.quit();
-        }
-        self.tick(tx);
-        self.refresh();
-        // The word of the core for it says nothing here.
-        let says = says.filter(|_| asked.is_none());
-        if let Some(says) = says {
-            self.toast(says, tx);
-        }
-        if let Some(section) = led_to {
-            self.go(section);
-        }
-        if let Some(request) = asked {
-            self.requested(request, tx);
-        }
-        if filtering {
-            self.go(Section::Findings);
-            self.focus_filter(tx);
-        }
-        if asking {
-            self.ask_reason(tx);
-        }
     }
 
     pub fn focus_filter(&mut self, tx: &mut Tx) {
