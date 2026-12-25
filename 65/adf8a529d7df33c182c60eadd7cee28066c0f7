@@ -1,0 +1,25 @@
+docs/queries.md
+  s_a6e25903aef150::t_26a918fb04e9a1 41-45,48-70
+tui/agents/security-review.md
+  s_a6e25903aef150::t_b67d5d2727ff94 34
+tui/src/agent/mod.rs
+  s_a6e25903aef150::t_06ca8c49445f0a 679-680
+tui/src/agent/tools.rs
+  s_a6e25903aef150::t_4ad6ddb3e1efae 491-493,497,508-509,518,522-527
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "65adf8a529d7df33c182c60eadd7cee28066c0f7",
+  "prompts": {},
+  "sessions": {
+    "s_a6e25903aef150": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a8e802714a920fdec",
+        "model": "unknown"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
