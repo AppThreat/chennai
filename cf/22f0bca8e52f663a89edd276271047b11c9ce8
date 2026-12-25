@@ -1,0 +1,80 @@
+tui/src/app.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 43,46,238-239,431-434,580-581
+tui/src/bench.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 224-235,330-335,337-345,369
+tui/src/driver.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 12,45,74,130-131,149,223-248,257-260,313-315
+tui/src/keys.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 677
+tui/tests/analysis_start.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 1-223
+tui/src/keys/tests.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 58,182,563
+tui/src/ui/detail.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 199,205
+tui/src/ui/summary.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 89,95
+gui/src/state/explore/mod.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 143
+tui/src/app/table.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 24-29,38-39,191-201
+  s_a473f3fa4e8177::t_7c288a4e91e11c 202
+gui/tests/drawn.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 84,90,92-98,100-115
+tui/src/app/command_line.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 27,84-87,265-271
+  s_a473f3fa4e8177::t_a054c39e95aa4b 272-274
+.github/workflows/release.yml
+  s_a473f3fa4e8177::t_c00f1e167c525b 607-608,610-616
+tui/src/driver/question_tests.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 227,246-283,285-319,323-337
+tui/src/startup/reading.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 1-96
+tui/src/app/requests.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 33-42,236
+tui/src/app/agent.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 211-215
+tui/src/startup/atom.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 4-5,9,37-38,46-48,50,52-56,70-77,80-113,116-117,119-125
+tui/src/startup.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 11,16
+tui/src/app/report.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 52,244
+tui/src/views.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 233-236
+tui/src/app/waiting.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 1-98
+tui/src/ui/table.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 243,253,272,278,345
+tui/src/app/history.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 9,13-14,28,33-34,62-68,106,110-114,129,156-159,226,233-236,312-324,348-355
+tui/src/startup/without_atom.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 5-6,23-24,34-36,53,63-66
+tui/src/many_sessions_tests.rs
+  s_a473f3fa4e8177::t_5c84ae6be706be 55-56,63
+tui/src/startup/deferred.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 4,7-8,21-22,24-30,49,52,54,59-66,68-70,109-112,122,124,138,156-165
+  s_a473f3fa4e8177::t_88798fef987989 13,23,50-51,53,81,87-88,91-93,113-121,147-152
+tui/src/ui/agent.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 69-70,73-78,81-83,85,88-89,95-101,109-112,118-128,136-309,328,333,348-357,359,361-372,442,448-452,670-769,798,804,806,824-825,830,840
+gui/src/state/explore/table.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 38,48
+tui/src/app/analysis.rs
+  s_a473f3fa4e8177::t_c00f1e167c525b 107-108,149-152
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cf22f0bca8e52f663a89edd276271047b11c9ce8",
+  "prompts": {},
+  "sessions": {
+    "s_a473f3fa4e8177": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a855ae9b-7763-4e23-b52c-85544dd8dd8e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
