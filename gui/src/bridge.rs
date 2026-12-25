@@ -1,13 +1,13 @@
 //! Between the core's threads and the window: opening a project on a worker, and waking the
 //! window when the core has something.
 
-use crate::state::start::Phase;
 use crate::state::{Jobs, Project, State};
-use chennai::startup::{self, Host, Notice};
+use chennai::startup::{Host, Notice, Options, Project as Looked};
 use chennai::wake::Waker;
+use rune::AppHandle;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 /// A waker that asks the window to drive the session. Wakes that come before it has done so are
 /// merged, so a burst costs one update.
@@ -25,29 +25,75 @@ pub fn waker(jobs: Jobs) -> Waker {
     })
 }
 
-/// Answers the questions of a start. There is no dialog yet, so the answer is no.
-struct Unasked;
+/// Asks the questions of a start in the window and tells it what happens.
+struct Window {
+    handle: AppHandle<State>,
+    generation: u64,
+}
 
-impl Host for Unasked {
-    fn confirm(&self, _question: &str) -> bool {
-        false
+impl Window {
+    /// Change the state of this start, unless another one has begun.
+    fn tell(&self, change: impl FnOnce(&mut State) + Send + 'static) {
+        let generation = self.generation;
+        self.handle.update(move |s, _| {
+            if s.start.generation == generation {
+                change(s);
+            }
+        });
+    }
+}
+
+impl Host for Window {
+    fn confirm(&self, question: &str) -> bool {
+        let (tx, rx) = mpsc::channel();
+        let question = question.to_string();
+        self.tell(move |s| s.start.ask(question, tx));
+        // Closing the window or beginning another start drops the sender, which says no.
+        rx.recv().unwrap_or(false)
     }
 
-    fn notice(&self, _notice: Notice) {}
+    fn notice(&self, notice: Notice) {
+        self.tell(move |s| match notice {
+            Notice::Installing => s.start.step("Install the analysis tools with npm"),
+            Notice::Installed => s.start.step("Open the analysis"),
+            Notice::Tip(tip) => s.start.tips.push(tip),
+        });
+    }
+}
+
+fn start(options: Options, window: &Window) -> Result<chennai::driver::Driver, String> {
+    let project = Looked::open(options).map_err(|e| e.to_string())?;
+    let next = if project.language.is_some() || project.atom().is_some() {
+        "Open the analysis"
+    } else {
+        "Prepare the analysis"
+    };
+    window.tell(move |s| s.start.step(next));
+    project.start(window).map_err(|e| e.to_string())
 }
 
 /// Open `path` on a worker.
 pub fn open(s: &mut State, path: PathBuf) {
-    s.start.phase = Phase::Starting;
+    let Some(handle) = s.jobs.handle() else { return };
+    // The driver of the project that was open goes with it.
+    s.close();
+    let generation = s.start.begin(path.clone());
+    s.start.step("Look at the project");
     let options = s.args.options(path.clone(), s.waker.clone());
+    let window = Window { handle, generation };
     s.jobs.run(
-        move || startup::start(options, &Unasked).map_err(|e| e.to_string()),
-        move |s, started, tx| match started {
-            Ok(driver) => {
-                let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-                s.opened(Project { driver, name, path }, tx);
+        move || start(options, &window),
+        move |s, started, tx| {
+            if s.start.generation != generation {
+                return;
             }
-            Err(why) => s.start.phase = Phase::Failed(why),
+            match started {
+                Ok(driver) => {
+                    let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+                    s.opened(Project { driver, name, path }, tx);
+                }
+                Err(why) => s.start.failed(why),
+            }
         },
     );
 }

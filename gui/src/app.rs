@@ -1,9 +1,15 @@
 //! The application: the window, its fonts and keys.
 
 use crate::args::Args;
-use crate::state::State;
+use crate::state::settings::{Settings, Theme};
+use crate::state::{Section, State};
 use crate::{bridge, views};
-use rune::{App, AppSpec, Chrome, KeyEvent, Tx};
+use rune::{App, AppSpec, Chrome, Key, KeyEvent, Tx};
+
+/// The size of the first window.
+pub const SIZE: (f32, f32) = (1200.0, 760.0);
+/// The smallest window that everything fits in.
+pub const MIN: (f32, f32) = (860.0, 560.0);
 
 const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/Inter-Regular.ttf"),
@@ -12,7 +18,32 @@ const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/IBMPlexMono-Regular.ttf"),
 ];
 
-fn keys(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+/// The chords of the window, which work wherever the focus is.
+fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.is_command('o') {
+        views::start::choose_folder(tx);
+        return true;
+    }
+    if !s.ready() {
+        return false;
+    }
+    if ev.is_command('k') {
+        match s.palette.open {
+            Some(_) => s.palette.open = None,
+            None => s.open_palette(),
+        }
+        return true;
+    }
+    for (i, section) in Section::ALL.into_iter().enumerate() {
+        if ev.is_command(char::from(b'1' + i as u8)) {
+            s.go(section);
+            return true;
+        }
+    }
+    if ev.is_command('[') || ev.is_command(']') {
+        s.travel(ev.is_command(']'), tx);
+        return true;
+    }
     if rune_kit::shell::is_sidebar_toggle(ev) {
         s.sidebar.toggle();
         return true;
@@ -20,7 +51,15 @@ fn keys(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     false
 }
 
+/// Keys that nothing else took.
 fn unhandled(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if !s.ready() || s.palette.open.is_some() || s.findings.reason.is_some() {
+        return false;
+    }
+    if ev.key == Key::Text("?".into()) {
+        s.keys_shown = true;
+        return true;
+    }
     views::key(s, ev, tx)
 }
 
@@ -33,18 +72,32 @@ fn spec() -> AppSpec<State> {
     AppSpec {
         on_key: Some(unhandled),
         poll: Some(poll),
-        min_size: Some((820.0, 520.0)),
+        min_size: Some(MIN),
         // A Linux machine may have no monospaced font at all, and Rune's embedded one is used on
         // the web only, so the app brings its own as the last choice.
         fonts: FONTS,
         families: ("Inter", "ui-monospace, IBM Plex Mono"),
-        ..AppSpec::new("chennai", (1200.0, 760.0), State::default, views::view)
+        ..AppSpec::new("chennai", SIZE, State::default, views::view)
     }
 }
 
 /// The app with `state`, connected so that jobs and the core's threads reach it.
 pub fn app(state: State) -> App<State> {
-    app_sized(state, (1200.0, 760.0))
+    app_sized(state, SIZE)
+}
+
+/// The window is remembered as it was left, and everything that runs for it is ended.
+fn quit(s: &mut State, _: &mut Tx) {
+    s.save_settings();
+    // A question that waits is answered with no, and the agent and the driver stop.
+    s.start.answer(false);
+    if let Some(project) = &mut s.project {
+        project.driver.app.cancel_agent();
+        project.driver.app.cancel_flow();
+    }
+    s.close();
+    // The program leaves from here, so what it started is ended now.
+    chennai::shared::run::end_all();
 }
 
 /// [`app`] with a window of another size, such as the smallest one.
@@ -62,12 +115,28 @@ pub fn app_sized(mut state: State, size: (f32, f32)) -> App<State> {
     app
 }
 
+fn has_display(set: impl Fn(&str) -> bool) -> bool {
+    ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"].into_iter().any(set)
+}
+
 /// Open the window and run it until it is closed.
 pub fn run(args: Args) -> Result<(), String> {
+    if cfg!(target_os = "linux") && !has_display(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty())) {
+        return Err("there is no display (neither DISPLAY nor WAYLAND_DISPLAY is set). Use `chennai` in a terminal here.".into());
+    }
+    let theme = match &args.theme {
+        Some(word) => Some(Theme::parse(word).ok_or("--theme is light, dark or system")?),
+        None => None,
+    };
     let _process = chennai::startup::prepare_process(args.sandbox, || {})?;
     chennai::startup::use_rules(&[])?;
     let path = args.path.clone();
-    let app = app(State::new(args));
+    let mut state = State::new(args);
+    state.remember_in(Settings::file());
+    state.settings.theme = theme.unwrap_or(state.settings.theme);
+    let (width, height) = (state.settings.width, state.settings.height);
+    let size = if width >= MIN.0 && height >= MIN.1 { (width, height) } else { SIZE };
+    let app = app_sized(state, size).on_quit(quit);
     let handle = app.handle();
     app.on_ready(move |_| {
         if let Some(path) = path.clone() {
@@ -75,4 +144,16 @@ pub fn run(args: Args) -> Result<(), String> {
         }
     })
     .try_run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_display_is_one_of_x_or_wayland() {
+        assert!(has_display(|name| name == "WAYLAND_DISPLAY"));
+        assert!(has_display(|name| name == "DISPLAY"));
+        assert!(!has_display(|_| false));
+    }
 }

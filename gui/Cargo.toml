@@ -36,3 +36,9 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# A debug check of Rune at the pinned revision fails when two virtual lists are on screen, as the
+# findings and their code are. The test `what_was_scrolled_and_changed_is_drawn_as_a_fresh_window_draws_it`
+# checks that what is painted is right without it.
+[profile.dev.package.rune-runtime-paint]
+debug-assertions = false

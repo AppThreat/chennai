@@ -11,15 +11,21 @@ pub mod files;
 pub mod findings;
 pub mod jobs;
 pub mod overview;
+pub mod palette;
+pub mod settings;
+pub mod source;
 pub mod start;
 
 pub use jobs::Jobs;
 
 use chennai::app::{App, InitPhase};
+use chennai::findings::editor::EditorCommand;
 use chennai::driver::Driver;
 use chennai::wake::Waker;
 use rune::Tx;
 use rune_kit::PaneState;
+use start::Phase;
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -51,6 +57,29 @@ impl Section {
             Section::Agent => "Agent",
         }
     }
+}
+
+/// How a chord with the command key is written on this system.
+pub fn command_key(key: &str) -> String {
+    if cfg!(target_os = "macos") { format!("\u{2318}{key}") } else { format!("Ctrl+{key}") }
+}
+
+/// A message that goes away by itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Toast {
+    pub id: u64,
+    pub text: String,
+    until: f64,
+}
+
+/// How long a toast stays.
+const TOAST_SECONDS: f64 = 5.0;
+
+/// A place that back and forward come to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Visit {
+    section: Section,
+    finding: Option<String>,
 }
 
 /// The open project.
@@ -99,6 +128,20 @@ pub struct State {
     pub sidebar: PaneState,
     /// Called by the threads of the core, set at the start of the app.
     pub waker: Waker,
+    pub palette: palette::PaletteState,
+    pub settings: settings::Settings,
+    /// Where the settings are written. Without one nothing is remembered, as in tests.
+    pub settings_file: Option<PathBuf>,
+    pub toasts: Vec<Toast>,
+    next_toast: u64,
+    /// The size of the window as it was last drawn.
+    pub window: Cell<(f32, f32)>,
+    /// Whether the keys of the window are listed.
+    pub keys_shown: bool,
+    /// A web address of an answer that was clicked, to be asked about.
+    pub link: Option<String>,
+    visits: Vec<Visit>,
+    visit: usize,
     /// The next time the driver wants to be asked, on the clock of the window.
     deadline: Option<f64>,
 }
@@ -108,23 +151,80 @@ impl State {
         State { args, ..Default::default() }
     }
 
+    /// Read what was remembered, and remember from now on.
+    pub fn remember_in(&mut self, file: PathBuf) {
+        self.settings = settings::Settings::load(&file);
+        self.settings_file = Some(file);
+    }
+
+    pub fn save_settings(&mut self) {
+        let (width, height) = self.window.get();
+        if width > 0.0 {
+            (self.settings.width, self.settings.height) = (width, height);
+        }
+        if self.project.is_some() {
+            self.settings.section = self.section.title().to_string();
+        }
+        if let Some(file) = &self.settings_file {
+            self.settings.save(file);
+        }
+    }
+
     /// The core's state, when a project is open.
     pub fn app(&self) -> Option<&App> {
         self.project.as_ref().map(|p| &p.driver.app)
     }
 
-    /// A project is ready: every section starts anew on it.
-    pub fn opened(&mut self, project: Project, tx: &mut Tx) {
+    /// Let go of the open project, with all that was shown of it.
+    pub fn close(&mut self) {
+        self.project = None;
         self.overview = Default::default();
         self.findings = Default::default();
         self.files = Default::default();
         self.explore = Default::default();
         self.components = Default::default();
         self.agent = Default::default();
+        self.palette = Default::default();
+        self.visits.clear();
+        self.visit = 0;
+        self.deadline = None;
+    }
+
+    /// A session was made for a project. It may still be making its analysis, and is shown when
+    /// that is done.
+    pub fn opened(&mut self, project: Project, tx: &mut Tx) {
+        self.close();
+        self.start.phase = Phase::Starting;
         self.project = Some(project);
-        self.section = Section::Findings;
+        self.tick(tx);
+        self.arrive(tx);
+    }
+
+    /// Leave the steps of the start for the project, once its analysis is there.
+    fn arrive(&mut self, tx: &mut Tx) {
+        if self.start.phase != Phase::Starting {
+            return;
+        }
+        let Some(project) = &self.project else { return };
+        let app = &project.driver.app;
+        self.start.tasks(&app.bg_progress.lock().map(|t| t.clone()).unwrap_or_default());
+        if app.init_phase != InitPhase::Ready {
+            return;
+        }
+        if app.engine.is_none() && app.backend.is_none() && !app.non_atom {
+            let why = chennai::agent::markdown::visible(&app.status);
+            self.project = None;
+            self.start.failed(why);
+            return;
+        }
         self.start.done();
+        let path = project.path.clone();
+        self.settings.opened(&path);
         self.each_section(|section, project, jobs| section.opened(project, jobs));
+        let wanted = Section::ALL.into_iter().find(|s| s.title() == self.settings.section);
+        self.section = wanted.unwrap_or_default();
+        self.save_settings();
+        self.go(self.section);
         self.tick(tx);
     }
 
@@ -157,17 +257,58 @@ impl State {
         }
         if changed {
             self.refresh();
+            self.arrive(tx);
         }
+        self.editor(tx);
     }
 
-    /// The time the driver asked for has come.
+    /// Start the editor that the core asks for. One that draws in a terminal has none here.
+    fn editor(&mut self, tx: &mut Tx) {
+        let Some(project) = &mut self.project else { return };
+        let Some(editor) = project.driver.app.editor_request.take() else { return };
+        if editor.in_terminal {
+            let name = editor.program.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let why = format!("{name} draws in a terminal. Set VISUAL to an editor with a window, such as code.");
+            self.toast(why, tx);
+            return;
+        }
+        self.run_editor(editor, tx);
+    }
+
+    fn run_editor(&mut self, editor: EditorCommand, tx: &mut Tx) {
+        let said = editor.run().map_or_else(|why| why, |()| "Opened in the editor".into());
+        self.toast(said, tx);
+    }
+
+    pub fn next_theme(&mut self, tx: &mut Tx) {
+        self.settings.theme = self.settings.theme.next();
+        self.save_settings();
+        self.toast(format!("Theme: {}", self.settings.theme.words()), tx);
+    }
+
+    /// Show a short message.
+    pub fn toast(&mut self, text: impl Into<String>, tx: &mut Tx) {
+        let text = chennai::agent::markdown::visible(&text.into());
+        self.next_toast += 1;
+        let until = tx.clock() + TOAST_SECONDS;
+        self.toasts.retain(|t| t.text != text);
+        self.toasts.push(Toast { id: self.next_toast, text, until });
+        self.toasts.drain(..self.toasts.len().saturating_sub(3));
+        tx.wake_at(until);
+    }
+
+    /// A time that was asked for has come. Returns whether something changed.
     pub fn deadline_passed(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let shown = self.toasts.len();
+        self.toasts.retain(|t| t.until > now);
+        let mut changed = shown != self.toasts.len();
+        changed |= self.centre_code(now, tx);
         if self.deadline.is_some_and(|at| now >= at) {
             self.deadline = None;
             self.tick(tx);
-            return true;
+            changed = true;
         }
-        false
+        changed
     }
 
     /// Tell the sections that the core changed.
@@ -175,8 +316,49 @@ impl State {
         self.each_section(|section, project, jobs| section.refresh(project, jobs));
     }
 
+    /// Remember where the user is, for back and forward.
+    pub fn visited(&mut self) {
+        let finding = self.app().and_then(|a| a.selected_finding()).map(|f| f.id.clone());
+        let visit = Visit { section: self.section, finding };
+        if self.visits.get(self.visit) == Some(&visit) {
+            return;
+        }
+        self.visits.truncate(if self.visits.is_empty() { 0 } else { self.visit + 1 });
+        self.visits.push(visit);
+        if self.visits.len() > 100 {
+            self.visits.remove(0);
+        }
+        self.visit = self.visits.len() - 1;
+    }
+
+    pub fn can_go(&self, forward: bool) -> bool {
+        if forward { self.visit + 1 < self.visits.len() } else { self.visit > 0 }
+    }
+
+    /// Go back or forward to where the user was.
+    pub fn travel(&mut self, forward: bool, tx: &mut Tx) {
+        if !self.can_go(forward) {
+            return;
+        }
+        self.visit = if forward { self.visit + 1 } else { self.visit - 1 };
+        let visit = self.visits[self.visit].clone();
+        if let (Section::Findings, Some(project)) = (visit.section, &mut self.project)
+            && let Some(id) = &visit.finding
+        {
+            project.driver.app.findings.pick(id);
+        }
+        self.switch(visit.section);
+        self.refresh();
+        self.findings.center(tx);
+    }
+
     /// Switch to `section`.
     pub fn go(&mut self, section: Section) {
+        self.switch(section);
+        self.visited();
+    }
+
+    fn switch(&mut self, section: Section) {
         self.section = section;
         let Some(project) = &mut self.project else { return };
         let jobs = &self.jobs;
@@ -201,6 +383,7 @@ impl State {
         let id = id.to_string();
         self.command(tx, |app| app.jump_to_finding(&id));
         self.go(Section::Findings);
+        self.findings.center(tx);
     }
 
     /// Change the core's state, such as by submitting a command or a question, then drive the
@@ -209,6 +392,7 @@ impl State {
         let Some(project) = &mut self.project else { return };
         let app = &mut project.driver.app;
         let before = (app.agent_active, app.output.is_some(), app.flows.is_some(), app.pending.is_some());
+        let said = app.status.clone();
         change(app);
         let led_to = if app.agent_active && !before.0 {
             Some(Section::Agent)
@@ -220,14 +404,49 @@ impl State {
         } else {
             None
         };
-        if app.should_quit {
+        let quit = std::mem::take(&mut app.should_quit);
+        // What the core says about a command is shown once.
+        let says = (app.status != said).then(|| app.status.clone());
+        if std::mem::take(&mut app.help).is_some() {
+            self.keys_shown = true;
+        }
+        let filtering = std::mem::take(&mut app.findings.filtering);
+        let asking = app.findings.asking.take().is_some();
+        if quit {
+            self.save_settings();
             tx.quit();
         }
         self.tick(tx);
         self.refresh();
+        if let Some(says) = says {
+            self.toast(says, tx);
+        }
         if let Some(section) = led_to {
             self.go(section);
         }
+        if filtering {
+            self.go(Section::Findings);
+            self.focus_filter(tx);
+        }
+        if asking {
+            self.ask_reason(tx);
+        }
+    }
+
+    pub fn focus_filter(&mut self, tx: &mut Tx) {
+        self.findings.filter.focused = true;
+        tx.focus("filter", false);
+    }
+
+    /// Ask why the ticked findings, or the chosen one, are dismissed.
+    pub fn ask_reason(&mut self, tx: &mut Tx) {
+        if self.app().is_none_or(|a| self.findings.subjects(a).is_empty()) {
+            return;
+        }
+        let mut reason = rune::TextEdit::default();
+        reason.focused = true;
+        self.findings.reason = Some(reason);
+        tx.focus("reason", false);
     }
 
     /// Submit a line as the console of the terminal takes it, and follow it.
