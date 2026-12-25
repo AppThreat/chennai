@@ -6,6 +6,7 @@ use crate::views::code;
 use super::{Jobs, Project, SectionState, State};
 use chennai::agent::explain::{self, explanation};
 use chennai::agent::finding::{Finding, Severity};
+use chennai::agent::triage::Triage;
 use chennai::app::App;
 use chennai::findings::{Choice, Grouping, markdown_of, set_aside, plain_title};
 use rune::{TextEdit, Tx};
@@ -35,6 +36,13 @@ pub enum Tab {
     Evidence,
 }
 
+/// A finding with the decision about it.
+#[derive(Debug, Clone, PartialEq)]
+struct About {
+    id: String,
+    decision: Option<Triage>,
+}
+
 /// Why findings are dismissed, while it is typed.
 #[derive(Default)]
 pub struct Reason {
@@ -60,7 +68,10 @@ pub struct FindingsState {
     recenter: Option<f64>,
     /// The finding in words, with the id it is about.
     pub explanation: Option<(String, Arc<Vec<explain::Line>>)>,
-    explaining: Option<String>,
+    /// What [`Self::explanation`] was made from, and what is being put into words. The words tell
+    /// the decision, so another decision asks for them again.
+    explained: Option<About>,
+    explaining: Option<About>,
     /// The question for the reason of a dismissal, while it is open.
     pub reason: Option<Reason>,
     /// How many findings of each of [`SEVERITIES`] are open.
@@ -185,25 +196,32 @@ impl FindingsState {
     /// Have the chosen finding put into words. It reads files of the project.
     pub fn explain(&mut self, project: &mut Project, jobs: &Jobs) {
         let Some(finding) = project.driver.app.selected_finding() else { return };
-        let told = |id: &str| self.explanation.as_ref().is_some_and(|(of, _)| of == id);
-        if told(&finding.id) || self.explaining.as_deref() == Some(&finding.id) {
+        let about = About { id: finding.id.clone(), decision: finding.triage.clone() };
+        if self.explained.as_ref() == Some(&about) {
+            // What was asked for meanwhile is not wanted any more.
+            self.explaining = None;
+            return;
+        }
+        if self.explaining.as_ref() == Some(&about) {
             return;
         }
         let finding = finding.clone();
-        self.explaining = Some(finding.id.clone());
+        self.explaining = Some(about.clone());
         let root = project.driver.app.findings.root().map(|r| r.to_string_lossy().into_owned()).or_else(|| {
             project.driver.source_root().map(String::from)
         });
         jobs.run(
             move || {
                 let how = "Accept, Dismiss and Postpone above record your decision.";
-                (finding.id.clone(), explanation(&finding, root.as_deref(), how))
+                explanation(&finding, root.as_deref(), how)
             },
-            |s, (id, words), _| {
-                if s.findings.explaining.as_deref() == Some(&id) {
+            |s, words, _| {
+                // Another finding or decision may have been asked for meanwhile.
+                if s.findings.explaining.as_ref() == Some(&about) {
                     s.findings.explaining = None;
+                    s.findings.explanation = Some((about.id.clone(), Arc::new(words)));
+                    s.findings.explained = Some(about);
                 }
-                s.findings.explanation = Some((id, Arc::new(words)));
             },
         );
     }

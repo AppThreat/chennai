@@ -211,3 +211,18 @@ fn a_reason_dismisses_the_finding_that_it_was_asked_about() {
     let decided: Vec<_> = rt.state.app().unwrap().findings.all.iter().filter(|f| f.triage.is_some()).map(|f| f.title.clone()).collect();
     assert_eq!(decided, [asked]);
 }
+
+#[test]
+fn the_finding_in_words_follows_a_decision_and_its_undo() {
+    let (_dir, mut rt) = opened();
+    rt.state.jobs.handle().unwrap().update(|s, tx| s.show_tab(Tab::Explanation, tx));
+    let says = |rt: &Runtime<State>| {
+        rt.state.findings.explanation.as_ref().is_some_and(|(_, lines)| lines.iter().any(|l| l.text.starts_with("Decision:")))
+    };
+    wait(&mut rt, |rt| rt.state.findings.explanation.is_some());
+    assert!(!says(&rt));
+    text(&mut rt, "a");
+    wait(&mut rt, says);
+    text(&mut rt, "u");
+    wait(&mut rt, |rt| !says(rt));
+}
