@@ -13,12 +13,13 @@ use crate::agent::seal;
 use crate::shared::programs::RealPath;
 use layout::{CHEN, LOCK, SESSION};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A reports folder with more entries than this is not listed, so none of its unknown files can
 /// be removed.
@@ -144,11 +145,15 @@ pub struct Exclusive {
 }
 
 impl Exclusive {
-    /// Take the lock of the project. The locks of this process do not count against it.
+    /// Take the lock of the project. The one recording of whoever asks does not count against it.
     pub fn take(project: &Path) -> Result<Exclusive, String> {
         let chen = project.join(CHEN);
         let held = HELD.lock().unwrap_or_else(|e| e.into_inner());
         let own: Vec<u64> = held.iter().filter(|(_, c, _)| *c == chen).map(|(id, ..)| *id).collect();
+        // A second one is another session of this process, or a scan of this one that goes on.
+        if own.len() > 1 {
+            return Err("this chennai is also working in this project elsewhere; end that work first".into());
+        }
         for (_, c, file) in held.iter().filter(|(_, c, _)| *c == chen) {
             file.unlock().map_err(|e| format!("{}: {e}", c.join(LOCK).display()))?;
         }
@@ -171,11 +176,13 @@ impl Exclusive {
         Ok(lock)
     }
 
-    /// Whether another process works in the project, without creating or changing anything.
+    /// Whether a removal would be refused because of other work in the project, without creating
+    /// or changing anything.
     pub fn is_taken(project: &Path) -> bool {
         let chen = project.join(CHEN);
-        if HELD.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(_, c, _)| *c == chen) {
-            return false;
+        let own = HELD.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, c, _)| *c == chen).count();
+        if own > 0 {
+            return own > 1;
         }
         let path = chen.join(LOCK);
         if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
@@ -205,6 +212,48 @@ struct Watched {
     /// The path from `.chen` to the folder, for a folder inside it.
     inside: Option<String>,
     before: BTreeMap<String, State>,
+    /// For a folder outside `.chen`, which other projects may write into too.
+    claim: Option<Claim>,
+}
+
+/// Says that a run of one project writes into a folder, so that a run of another project that
+/// writes there at the same time knows it. There is a file for each folder and project, which a run
+/// keeps locked and marks when it ends.
+struct Claim {
+    file: File,
+    began: SystemTime,
+}
+
+impl Claim {
+    fn of(folder: &Path, project: &Path) -> Option<Claim> {
+        let path = Claim::name(folder, project)?;
+        std::fs::create_dir_all(path.parent()?).ok()?;
+        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
+        let began = SystemTime::now();
+        file.lock_shared().ok()?;
+        Some(Claim { file, began })
+    }
+
+    /// Whether a run of another project has written into the folder since this one began, so that
+    /// it is not known whose the new files are.
+    fn contested(&self, folder: &Path, project: &Path) -> bool {
+        // Marked before the others are looked at, so that of two that end together one sees the other.
+        let _ = self.file.set_modified(SystemTime::now());
+        let Some(own) = Claim::name(folder, project) else { return false };
+        let others = std::fs::read_dir(own.parent().unwrap_or(&own)).into_iter().flatten().flatten();
+        others.filter(|other| other.path() != own).any(|other| {
+            let marked = other.metadata().and_then(|m| m.modified()).is_ok_and(|at| at >= self.began);
+            marked || File::open(other.path()).is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+        })
+    }
+
+    fn name(folder: &Path, project: &Path) -> Option<PathBuf> {
+        let name = |path: &Path| {
+            let digest = Sha256::digest(path.to_string_lossy().as_bytes());
+            digest.iter().take(16).map(|b| format!("{b:02x}")).collect::<String>()
+        };
+        Some(seal::user_folder("claims")?.join(name(folder)).join(name(project)))
+    }
 }
 
 struct Working {
@@ -310,7 +359,8 @@ fn watch(project: &Path, reports: &Path) -> Option<Watched> {
         return None;
     }
     let before = listing(&folder, inside.is_some())?;
-    Some(Watched { folder, inside, before })
+    let claim = inside.is_none().then(|| Claim::of(&folder, project)).flatten();
+    Some(Watched { folder, inside, before, claim })
 }
 
 /// Add to the list what appeared or changed in the watched folders.
@@ -329,7 +379,7 @@ fn note(working: &Working, ended: bool) {
             record.folders.insert(folder.to_string(), BTreeMap::new());
             changed = true;
         }
-        if !ended {
+        if !ended || watched.claim.as_ref().is_some_and(|c| c.contested(&watched.folder, project)) {
             continue;
         }
         let Some(after) = listing(&watched.folder, watched.inside.is_some()) else { continue };

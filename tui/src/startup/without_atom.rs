@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 /// What an analyzer and cdxgen have written before is used, and the rest is made in the
 /// background.
 pub(super) fn open(project: Project) -> Result<Driver, StartError> {
+    // blint looks at a binary, and nothing of that is compared.
+    let spec = (project.language.as_deref() != Some("binary")).then(|| project.analysis(None));
     let Project { options, source_dir, language, custom_system_prompt, recording, .. } = project;
     let language = language.ok_or("this project has an atom")?;
     let config = options.config;
@@ -49,17 +51,19 @@ pub(super) fn open(project: Project) -> Result<Driver, StartError> {
             in_background(&bg_progress, &options.waker, "cdxgen", job);
         }
         if report.is_none()
-            && let Some(analyzer) = Analyzer::for_language(&language)
+            && let Some((analyzer, spec)) = Analyzer::for_language(&language).zip(spec.clone())
         {
-            let (sdir, rdir) = (source_dir.clone(), reports_dir.clone());
-            in_background(&bg_progress, &options.waker, analyzer.name, move || analyzer.run(&sdir, &rdir));
+            in_background(&bg_progress, &options.waker, analyzer.name, move || spec.subject().analyze());
         }
 
         app.bg_progress = bg_progress;
         app.init_phase = InitPhase::Starting;
         app.deferred_reports_dir = Some(reports_dir.to_string_lossy().to_string());
     }
-    app.to_read = report.map(|file| reading::report(language, source_dir, reports_dir.clone(), file));
+    // Compared with the code once it is read.
+    app.analysis.due = report.is_some();
+    app.analysis.spec = spec.clone();
+    app.to_read = report.map(|file| reading::report(spec, language, source_dir, reports_dir.clone(), file));
     app.generate_starter_questions();
 
     let provider = provider(&config);

@@ -500,6 +500,10 @@ fn find(app: &App, key: &KeyEvent) -> Option<(Context, Action)> {
 }
 
 pub fn handle_key(app: &mut App, key: KeyEvent, reports_dir: &Path) {
+    app.in_project(|app| key_here(app, key, reports_dir));
+}
+
+fn key_here(app: &mut App, key: KeyEvent, reports_dir: &Path) {
     app.touched = true;
     app.record_place();
     match find(app, &key) {
@@ -784,6 +788,10 @@ fn navigate(app: &mut App, action: Action) {
 }
 
 pub fn handle_mouse(app: &mut App, event: MouseEvent) {
+    app.in_project(|app| mouse_here(app, event));
+}
+
+fn mouse_here(app: &mut App, event: MouseEvent) {
     let down = match event.kind {
         MouseEventKind::ScrollDown => Some(true),
         MouseEventKind::ScrollUp => Some(false),

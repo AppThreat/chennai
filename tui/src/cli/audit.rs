@@ -2,6 +2,7 @@
 
 use chennai::agent::report::{ExportFormat, MinSeverity, Report, SchemaVersion};
 use chennai::agent::{self, AgentCtx, DebugLogger};
+use chennai::analysis::current;
 use chennai::analysis::{self, BackendCtx};
 use chennai::bom;
 use chennai::config::Config;
@@ -205,7 +206,20 @@ pub fn run_audit_subcommand(
         if path.extension().is_some_and(|e| e == "json") && evidence::is_bom(path) {
             open_saved_bom(path, source, reports_dir)?
         } else {
-            match analysis::language_without_atom(path, &source_dir) {
+            let language = analysis::language_without_atom(path, &source_dir);
+            // `--since` says itself which analysis is too old.
+            if written.is_none() && language.as_deref() != Some("binary") {
+                let atom = language.is_none().then(|| find_atom_file(path).ok()).flatten();
+                if language.is_some() || atom.is_some() {
+                    let spec = current::Spec::of(
+                        path, source.map(Path::new), reports_dir, language.as_deref(), atom.as_deref(), engine_cmd,
+                    );
+                    if let Some(note) = current::bring_up_to_date(&spec) {
+                        eprintln!("[audit] {note}");
+                    }
+                }
+            }
+            match language {
                 Some(language) => open_without_atom(&language, &source_dir, reports_dir, written)?,
                 None => open_atom(path, source, engine_cmd, reports_dir, debug, written)?,
             }

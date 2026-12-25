@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::findings::Pane;
+use std::thread;
 
 /// The most views that are kept.
 const KEPT: usize = 30;

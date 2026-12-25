@@ -186,6 +186,10 @@ pub fn find_atom_file(path: &Path) -> Result<PathBuf, Box<dyn std::error::Error>
         return Ok(path.to_path_buf());
     }
 
+    // The one that chennai made, or the first one of the folder.
+    if let Some(atom) = crate::analysis::current::existing_atom(path, &default_reports_dir(path)) {
+        return Ok(atom);
+    }
     // The first atom of a folder, by name.
     let atom_of = |dir: &Path| -> Option<PathBuf> {
         let mut atoms: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -196,11 +200,6 @@ pub fn find_atom_file(path: &Path) -> Result<PathBuf, Box<dyn std::error::Error>
         atoms.sort();
         atoms.into_iter().next()
     };
-
-    // Fast path: there is an atom file inside the directory.
-    if let Some(atom) = atom_of(path) {
-        return Ok(atom);
-    }
 
     // Scan first-level subdirectories for .atom files.
     if let Ok(entries) = std::fs::read_dir(path) {

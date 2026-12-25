@@ -144,7 +144,7 @@ impl App {
         self.flow_cancel = Some(cancel.clone());
         self.result_rx = Some(rx);
         let waker = self.waker.clone();
-        thread::spawn(crate::shared::run::scoped(move || {
+        self.context.spawn(move || {
             // Also after a request that was given up: it may have held the engine.
             let _wake = waker.on_drop();
             let tx = tx;
@@ -152,7 +152,7 @@ impl App {
             if !cancel.load(AtomicOrdering::Relaxed) {
                 let _ = tx.send(outcome);
             }
-        }));
+        });
     }
 
     /// Take the result of the background thread when it is there. Returns whether it was.

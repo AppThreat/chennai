@@ -23,9 +23,12 @@ impl App {
     /// sooner or later than the analysis, so `bom` asks for it alone.
     pub(crate) fn has_to_wait(&self, command: &str) -> bool {
         let first = command.split_whitespace().next().unwrap_or_default();
-        match first.eq_ignore_ascii_case("bom") || first.eq_ignore_ascii_case(":bom") {
-            true => self.init_phase == InitPhase::Starting && self.bom_store.is_none(),
-            false => self.analysis_is_coming(),
+        match first {
+            _ if first.eq_ignore_ascii_case("bom") || first.eq_ignore_ascii_case(":bom") => {
+                self.init_phase == InitPhase::Starting && self.bom_store.is_none()
+            }
+            ":analyze" => self.init_phase == InitPhase::Starting,
+            _ => self.analysis_is_coming(),
         }
     }
 
@@ -70,7 +73,9 @@ impl App {
             match next {
                 Waiting::Command(text) => {
                     let line = self.repl.entries.iter().position(|e| e.input == text && e.status == KEPT);
-                    let needs_analysis = !text.to_ascii_lowercase().trim_start_matches(':').starts_with("bom");
+                    // `bom` asks the SBOM, and `:analyze` makes an analysis.
+                    let command = text.to_ascii_lowercase();
+                    let needs_analysis = command != ":analyze" && !command.trim_start_matches(':').starts_with("bom");
                     if !analyzed && needs_analysis {
                         // The status keeps saying why there is no analysis.
                         if let Some(entry) = line.and_then(|i| self.repl.entries.get_mut(i)) {

@@ -1,6 +1,7 @@
 //! What the pages share: headings and empty states.
 
 use chennai::agent::finding::Severity;
+use chennai::agent::markdown::visible;
 use crate::state::State;
 use rune::{Color, El, Tx, col, row, text};
 use rune_kit::Kit;
@@ -67,4 +68,20 @@ pub fn tabs(k: &Kit, key: &str, label: &str, names: &[&str], chosen: usize, pick
         .radius(k.radius.md)
         .fill(k.c.layer_02)
         .children(tabs)
+}
+
+/// What is said about an analysis that may not be about the code as it is.
+pub fn older_analysis(s: &State, k: &Kit) -> Option<El> {
+    let note = visible(s.app()?.analysis.note.as_deref()?);
+    Some(
+        col()
+            .key("older-analysis")
+            .w_full()
+            .padding(10.0)
+            .radius(k.radius.md)
+            .fill(k.c.warning.fg.alpha(0.12))
+            .role("status")
+            .label(note.clone())
+            .child(text(note).font(k.ty.small).color(k.c.text_base)),
+    )
 }

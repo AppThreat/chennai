@@ -18,6 +18,7 @@ use super::budget::{weighted_tokens, AuditBudget, Limits};
 use super::finding::{AuditProgress, ProfileSegment};
 use super::orchestrator::{RunEnd, finalize_run_with_options, run_subagent};
 use super::process_note::ProcessNote;
+use super::state::RunState;
 use super::record::StageStatus;
 use super::reproduce;
 use super::review::{self, StageRun};
@@ -217,10 +218,20 @@ pub fn run_audit_with(
     // that brings back the Process Note, prior findings, and stage progress. A
     // fresh (non-resume) run starts clean and overwrites any stale on-disk state
     // as it goes, so an earlier run's results can never leak into this one.
+    // The files of the run that is resumed, or else those of an earlier chennai.
+    let root = Path::new(ctx.source_root.as_deref().unwrap_or("."));
+    let resumed = if resume { RunState::last_audit(root) } else { None };
+    if let Some(state) = &resumed {
+        ctx.run.lock().unwrap().state = state.clone();
+    }
+    ctx.run_state().is_an_audit();
+    let saved = |name: &str| match &resumed {
+        Some(state) => state.file(root, name),
+        None => root.join(".chen").join("agent-state").join(name),
+    };
     if resume {
-        let state = Path::new(ctx.source_root.as_deref().unwrap_or(".")).join(".chen").join("agent-state");
         for name in ["process_note.json", "findings.json", "audit-progress.json"] {
-            if super::seal::is_foreign(&state.join(name)) {
+            if super::seal::is_foreign(&saved(name)) {
                 eprintln!(
                     "[audit] WARNING: not resuming from {name}: this user's chennai did not write it. \
                      In a container, set {} to a file on a volume.",
@@ -228,13 +239,13 @@ pub fn run_audit_with(
                 );
             }
         }
-        let persisted = ProcessNote::load(ctx.source_root.as_deref());
+        let persisted = ProcessNote::read(&saved("process_note.json"));
         if !persisted.is_empty() {
             let mut note = ctx.process_note.lock().unwrap();
             *note = persisted;
             eprintln!("\n[audit] Restored Process Note from .chen/agent-state/");
         }
-        let loaded = super::finding::FindingSet::load(ctx.source_root.as_deref());
+        let loaded = super::finding::FindingSet::read(&saved("findings.json"), ctx.source_root.as_deref());
         if !loaded.findings.is_empty() {
             let mut findings = ctx.findings.lock().unwrap();
             *findings = loaded;
@@ -272,7 +283,7 @@ pub fn run_audit_with(
     // so stale completions from an earlier run can never cause this run to skip
     // a stage it never executed.
     let mut audit_progress = if resume {
-        super::finding::AuditProgress::load(ctx.source_root.as_deref())
+        super::finding::AuditProgress::read(&saved("audit-progress.json"))
     } else {
         super::finding::AuditProgress::default()
     };
@@ -442,6 +453,7 @@ pub fn run_audit_with(
         // Persist progress incrementally after each stage that completes.
         if result.status.is_completed() {
             let _ = audit_progress.mark_completed(role_name, ctx.source_root.as_deref());
+                ctx.save_progress(&audit_progress);
         }
 
         let status = result.status.words();
@@ -520,7 +532,7 @@ pub fn run_audit_with(
 
     // Save audit progress one final time so it's up to date even if some stages
     // were truncated (truncated stages are NOT marked completed).
-    let _ = audit_progress.save(ctx.source_root.as_deref());
+    ctx.save_progress(&audit_progress);
 
     let (total_findings, confirmed_findings) = {
         let f = ctx.findings.lock().unwrap();
@@ -628,6 +640,7 @@ fn verification_stage(
     });
     if outcome.status.is_completed() {
         let _ = progress.mark_completed(role, ctx.source_root.as_deref());
+        ctx.save_progress(progress);
     }
     eprintln!(
         "[audit]   {role}: {}, {} tokens, {:.1}s, {}",

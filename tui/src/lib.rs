@@ -22,6 +22,8 @@ pub mod highlight;
 mod golem;
 pub mod keys;
 mod kosi;
+#[cfg(test)]
+mod many_sessions_tests;
 pub mod mcp;
 pub mod model;
 pub mod overview;

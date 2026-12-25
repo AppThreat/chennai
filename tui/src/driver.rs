@@ -6,6 +6,7 @@
 //! [`Driver::app`], and at [`Driver::next_deadline`]. `tick` says whether to draw again. Nothing
 //! else needs to be asked for, only the spinner of a running agent needs a timer of its own.
 
+use crate::agent::state::RunState;
 use crate::agent::provider::{AgentEvent, LlmProvider};
 use crate::agent::{self, AgentCtx, DebugLogger};
 use crate::app::{AgentEntry, App, BgStatus, BgTaskInfo, InitPhase};
@@ -43,6 +44,8 @@ pub struct Driver {
     finishing: Option<mpsc::Receiver<startup::Opened>>,
     reading: Option<mpsc::Receiver<startup::Read>>,
     /// The context of the next run of the agent, which a thread is making.
+    /// Where the conversation keeps its state.
+    run_state: RunState,
     preparing: Option<mpsc::Receiver<AgentCtx>>,
     /// The background tasks as the last tick saw them.
     tasks: Vec<BgTaskInfo>,
@@ -69,6 +72,7 @@ impl Driver {
             debug_logger,
             finishing: None,
             reading: None,
+            run_state: RunState::default(),
             preparing: None,
             tasks,
             _recording: None,
@@ -110,6 +114,11 @@ impl Driver {
     /// It returns at once. What takes time, such as starting the engine at the end of a start or
     /// asking it for the context of a question, is done by threads that call the waker.
     pub fn tick(&mut self) -> bool {
+        let context = self.app.context.clone();
+        context.run(|| self.tick_here())
+    }
+
+    fn tick_here(&mut self) -> bool {
         let mut changed = false;
 
         let tasks = tasks_of(&self.app);
@@ -139,6 +148,7 @@ impl Driver {
         changed |= self.app.poll_result();
         changed |= self.app.run_waiting();
         if self.app.init_phase == InitPhase::Ready {
+            changed |= self.app.poll_analysis(self.source_root.as_deref(), &self.reports_dir);
             changed |= self.app.poll_findings(self.source_root.as_deref(), &self.reports_dir);
         }
 
@@ -216,17 +226,19 @@ impl Driver {
         if let Some(job) = self.app.to_read.take() {
             let waker = self.app.waker.clone();
             let (tx, rx) = mpsc::channel();
-            thread::spawn(crate::shared::run::scoped(move || {
+            self.app.context.spawn(move || {
                 let _wake = waker.on_drop();
                 let tx = tx;
                 tx.send(job()).ok();
-            }));
+            });
             self.reading = Some(rx);
             return false;
         }
         let read = match self.reading.as_ref().map(mpsc::Receiver::try_recv) {
             Some(Ok(read)) => read,
-            Some(Err(mpsc::TryRecvError::Disconnected)) => Err(("report", "reading it stopped unexpectedly".into())),
+            Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                startup::Read::Damaged("report", "reading it stopped unexpectedly".into())
+            }
             _ => return false,
         };
         self.reading = None;
@@ -342,10 +354,15 @@ impl Driver {
             debug_logger: self.debug_logger.clone(),
             ..AgentCtx::new(provider, &self.config)
         };
+        // One conversation is one run.
+        if app.agent_history.is_empty() {
+            self.run_state = RunState::default();
+        }
+        ctx.run.lock().unwrap().state = self.run_state.clone();
         let waker = app.waker.clone();
         let (tx, rx) = mpsc::channel();
         self.preparing = Some(rx);
-        thread::spawn(crate::shared::run::scoped(move || {
+        app.context.spawn(move || {
             let _wake = waker.on_drop();
             let tx = tx;
             let memory_index = startup::memory_index(source_root.as_deref());
@@ -378,7 +395,7 @@ impl Driver {
                 }
             };
             tx.send(AgentCtx { engine, backend, system_prompt, ..ctx }).ok();
-        }));
+        });
     }
 
     /// Start the run of the agent with `ctx`.
@@ -408,7 +425,7 @@ impl Driver {
         app.agent_rx = Some(rx);
         let waker = app.waker.clone();
         let (events, from_run) = mpsc::channel::<AgentEvent>();
-        thread::spawn(crate::shared::run::scoped(move || agent::run_agent(&ctx, &question, history, events)));
+        app.context.spawn(move || agent::run_agent(&ctx, &question, history, events));
         // The run sends its events through here, so that each one wakes the interface.
         thread::spawn(move || {
             let _wake = waker.on_drop();

@@ -3,7 +3,7 @@
 
 use super::atom::{holds_bom, make_bom};
 use super::existing_bom;
-use crate::analysis::{self, BackendCtx};
+use crate::analysis::{BackendCtx, current};
 use crate::app::{App, BgStatus, BgTaskInfo, InitPhase};
 use crate::bom::BomStore;
 use crate::engine::Engine;
@@ -11,7 +11,6 @@ use crate::model::{OpenInfo, Summary};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
-use std::thread;
 
 /// What the thread has opened.
 pub(crate) enum Opened {
@@ -52,7 +51,7 @@ pub(crate) fn open_in_background(
     let wants_bom = app.bom_store.is_none()
         && !app.bg_progress.lock().is_ok_and(|tasks| tasks.iter().any(|t| t.name == "cdxgen"));
     let (tx, rx) = mpsc::channel();
-    thread::spawn(crate::shared::run::scoped(move || {
+    app.context.spawn(move || {
         let _wake = waker.on_drop();
         let tx = tx;
         // Shown in the status line while the SBOM of a project that has none is made.
@@ -69,11 +68,11 @@ pub(crate) fn open_in_background(
             ),
             None => Opened::WithoutAtom {
                 bom_store: Box::new(existing_bom(source_root.as_ref().map_or(&project, Path::new), &reports_dir)),
-                backend: language.and_then(|language| analysis::load_existing(&language, &project, &reports_dir)),
+                backend: language.and_then(|language| current::existing_report(&language, &project, &reports_dir)),
             },
         };
         tx.send(opened).ok();
-    }));
+    });
     Some(rx)
 }
 
@@ -141,6 +140,8 @@ pub(crate) fn finish_start(app: &mut App, opened: Opened) {
             app.generate_starter_questions();
         }
         Opened::Atom(Err(why)) => {
+            // An atom that was not read is not compared with the code or replaced unasked.
+            app.analysis.due = false;
             // The Output panel and the findings say it in full, with what to do.
             if let Ok(mut tasks) = app.bg_progress.lock() {
                 let said = why.strip_prefix("engine ").unwrap_or(&why).to_string();

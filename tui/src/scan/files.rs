@@ -6,6 +6,7 @@ use crate::agent::scope::{copied_folder, is_dependency};
 use crate::agent::markdown::{clip, visible};
 use crate::agent::seal;
 use crate::agent::shell::confine_path;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -170,10 +171,43 @@ fn state(path: &Path) -> (u64, u128) {
     (metadata.len(), time.map_or(0, |t| t.as_nanos()))
 }
 
-/// What identifies the code and the analysis files `results` made from it.
-fn stamp(code: &str, results: &[PathBuf]) -> String {
-    let results: Vec<_> = results.iter().map(|p| (p, state(p))).collect();
-    format!("{code} {:x?}", Sha256::digest(format!("{results:?}")).as_slice())
+/// What an analysis was made from.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Made {
+    /// The folder of the project.
+    pub folder: String,
+    /// The folder below it that was analyzed, with `/`. Empty for the project itself.
+    pub directory: String,
+    /// The part and the program that analyzed it, or nothing where the program is not installed.
+    pub analyzer: String,
+    /// [`code`] and the title of the part.
+    pub code: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Stamp {
+    #[serde(flatten)]
+    made: Made,
+    /// The analysis files as they were written.
+    results: String,
+}
+
+/// How an analysis compares with the code.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Current,
+    /// This chennai did not make it for this user, or an earlier one did.
+    Unknown,
+    /// It was made for the project in another folder.
+    Moved,
+    Code,
+    Analyzer,
+    Results,
+}
+
+fn digest(results: &[PathBuf]) -> String {
+    let results: Vec<_> = results.iter().map(|p| (p.file_name(), state(p))).collect();
+    format!("{:x?}", Sha256::digest(format!("{results:?}")).as_slice())
 }
 
 /// The state of the code, before it is analyzed.
@@ -182,17 +216,41 @@ pub fn code(root: &Path, reports_dir: &Path) -> Option<String> {
     Some(format!("{:x?}", Sha256::digest(format!("{} {files:?}", env!("CARGO_PKG_VERSION"))).as_slice()))
 }
 
-/// Whether `results` are what the last scan made from the same code. The stamp has a seal, so an
-/// analysis that came with the project does not count.
-pub fn is_current(code: Option<&str>, reports_dir: &Path, results: &[PathBuf]) -> bool {
-    let read = || seal::read(&reports_dir.join(STAMP));
-    code.is_some_and(|code| results.iter().any(|r| r.is_file()) && read() == Some(stamp(code, results)))
+/// What the last analysis in `reports_dir` was made from. The stamp has a seal, so an analysis
+/// that came with the project does not count.
+pub fn stamped(reports_dir: &Path) -> Option<Made> {
+    let text = seal::read(&reports_dir.join(STAMP))?;
+    serde_json::from_str::<Stamp>(&text).ok().map(|s| s.made)
 }
 
-pub fn remember(code: Option<&str>, reports_dir: &Path, results: &[PathBuf]) {
-    // Without a stamp the next scan analyzes the project again.
-    if let Some(code) = code {
-        let _ = seal::write(&reports_dir.join(STAMP), &stamp(code, results));
+/// Whether `results` are what an analysis of `made` wrote into `reports_dir`.
+pub fn compare(made: &Made, reports_dir: &Path, results: &[PathBuf]) -> Verdict {
+    let path = reports_dir.join(STAMP);
+    let parse = |text: String| serde_json::from_str::<Stamp>(&text).ok();
+    let Some(stamp) = seal::read(&path).and_then(parse) else {
+        // A seal does not fit in another place, so a moved project is told by what the stamp says.
+        let moved = seal::read_plain(&path).ok().and_then(parse).is_some_and(|s| s.made.folder != made.folder);
+        return if moved { Verdict::Moved } else { Verdict::Unknown };
+    };
+    let other = |a: &str, b: &str| a != b;
+    if other(&stamp.made.folder, &made.folder) {
+        Verdict::Moved
+    } else if other(&stamp.made.code, &made.code) || other(&stamp.made.directory, &made.directory) {
+        Verdict::Code
+    } else if !made.analyzer.is_empty() && other(&stamp.made.analyzer, &made.analyzer) {
+        Verdict::Analyzer
+    } else if !results.iter().any(|r| r.is_file()) || stamp.results != digest(results) {
+        Verdict::Results
+    } else {
+        Verdict::Current
+    }
+}
+
+pub fn remember(made: &Made, reports_dir: &Path, results: &[PathBuf]) {
+    let stamp = Stamp { made: made.clone(), results: digest(results) };
+    // Without a stamp the next run analyzes the project again.
+    if let Ok(text) = serde_json::to_string(&stamp) {
+        let _ = seal::write(&reports_dir.join(STAMP), &text);
     }
 }
 

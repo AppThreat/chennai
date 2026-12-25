@@ -1,6 +1,7 @@
 //! A session on an atom: one that is there, or one that has to be made first.
 
 use super::agent::provider;
+use super::reading::Read;
 use super::{existing_bom, Host, Notice, Project, StartError};
 use crate::analysis::BackendCtx;
 use crate::app::{App, BgStatus, BgTaskInfo, InitPhase};
@@ -18,6 +19,7 @@ use std::thread;
 
 /// Open the engine on an atom that is there.
 pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driver, StartError> {
+    let spec = project.analysis(Some(&existing_atom));
     let Project { options, source_dir, custom_system_prompt, recording, .. } = project;
     let config = options.config;
     let source_root = options.source;
@@ -46,7 +48,8 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     let atom_dir = existing_atom.parent().unwrap_or(Path::new(".")).to_path_buf();
     let (reports, debug) = (reports_dir.clone(), config.debug);
     app.to_read = Some(Box::new(move || {
-        Ok(find_aux_blint_backend(&[atom_dir.as_path(), reports.as_path()], debug).map(|c| Box::new(c) as BackendCtx))
+        let found = find_aux_blint_backend(&[atom_dir.as_path(), reports.as_path()], debug);
+        Read::Backend(found.map(|c| Box::new(c) as BackendCtx))
     }));
 
     let provider = provider(&config);
@@ -68,6 +71,9 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     app.deferred_atom_path = Some(atom_str);
     app.deferred_engine_cmd = options.engine;
     app.deferred_reports_dir = Some(reports_dir.to_string_lossy().to_string());
+    // Compared with the code once the atom is open.
+    app.analysis.spec = Some(spec);
+    app.analysis.due = true;
 
     Ok(Driver::started(app, provider, config, agent_source_root, reports_dir, custom_system_prompt, recording))
 }
@@ -118,6 +124,7 @@ pub(super) fn holds_bom(engine: &mut Engine) -> bool {
 
 /// Ask whether to make the atom that is not there, and start to make it.
 pub(super) fn make_atom(project: Project, host: &dyn Host) -> Result<Driver, StartError> {
+    let mut spec = project.analysis(None);
     let Project { options, path, custom_system_prompt, recording, .. } = project;
     let config = options.config;
     let source_root = options.source;
@@ -182,11 +189,11 @@ pub(super) fn make_atom(project: Project, host: &dyn Host) -> Result<Driver, Sta
     }
 
     let language = bom::atom_gen::detect_language(&source_dir).map(|s| s.to_string());
-    let language_for_atom = bom::atom_gen::language_for(&source_dir).to_string();
     let reports_dir = options.reports_dir.unwrap_or_else(|| {
         PathBuf::from(&source_dir).join(".chen").join("chennai-reports")
     });
-    let atom_path = bom::atom_output_path(&source_dir);
+    // Where `chennai scan` makes it too.
+    let atom_path = spec.reports_dir.join(bom::atom_gen::ATOM_FILENAME);
     let engine_cmd = Engine::resolve_command(options.engine.as_deref()).ok_or(
         "engine binary not found; build it with `sbt stage` in engine/, or set CHENNAI_ENGINE",
     )?;
@@ -197,11 +204,10 @@ pub(super) fn make_atom(project: Project, host: &dyn Host) -> Result<Driver, Sta
     in_background(&bg_progress, &options.waker, "cdxgen", bom_job(&source_dir, &reports_dir, language));
 
     // The atom is made after cdxgen has ended.
+    spec.atom = Some(atom_path.clone());
     {
         let progress = bg_progress.clone();
-        let sdir = source_dir.clone();
-        let apath = atom_path.clone();
-        let lang = language_for_atom;
+        let spec = spec.clone();
         in_background(&bg_progress, &options.waker, "atom", move || {
             // Wait for cdxgen.
             loop {
@@ -215,12 +221,7 @@ pub(super) fn make_atom(project: Project, host: &dyn Host) -> Result<Driver, Sta
                 }
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
-            let fresh = apath.symlink_metadata().is_err();
-            bom::generate_atom(&sdir, &apath, &lang)?;
-            if fresh {
-                note_atom(&sdir, &apath);
-            }
-            Ok(())
+            spec.subject().analyze()
         });
     }
 
@@ -232,6 +233,7 @@ pub(super) fn make_atom(project: Project, host: &dyn Host) -> Result<Driver, Sta
     app.deferred_atom_path = Some(atom_path.to_string_lossy().to_string());
     app.deferred_engine_cmd = Some(engine_cmd.to_string_lossy().to_string());
     app.deferred_reports_dir = Some(reports_dir.to_string_lossy().to_string());
+    app.analysis.spec = Some(spec);
 
     // As for an atom that is there, fall back to the project directory so the agent's
     // BOM tool can locate the SBOM when `--source` wasn't passed.
@@ -294,11 +296,6 @@ pub(super) fn bom_job(
         }
         Err(last_err.unwrap_or_else(|| "cdxgen failed".into()))
     }
-}
-
-/// Note an atom that chennai made in the project folder, so that `session` can remove it.
-fn note_atom(project: &Path, atom: &Path) {
-    crate::session::made(project, &[atom.to_path_buf(), bom::atom_gen::left_out_path(atom)]);
 }
 
 /// In atom mode, opportunistically load a blint backend so `blint_*` tools are offered

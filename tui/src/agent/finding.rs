@@ -445,15 +445,20 @@ impl FindingSet {
     /// The proof cache starts empty. Returns an empty set when the file is missing,
     /// unparseable or not written by chennai.
     pub fn load(source_root: Option<&str>) -> Self {
-        let mut set = Self::new();
         let Some(root) = source_root else {
-            return set;
+            return Self::new();
         };
         let path = std::path::Path::new(root)
             .join(".chen")
             .join("agent-state")
             .join("findings.json");
-        let records: Vec<serde_json::Value> = super::seal::read(&path)
+        Self::read(&path, source_root)
+    }
+
+    /// The findings in the file at `path`.
+    pub(crate) fn read(path: &std::path::Path, source_root: Option<&str>) -> Self {
+        let mut set = Self::new();
+        let records: Vec<serde_json::Value> = super::seal::read(path)
             .and_then(|content| serde_json::from_str(&content).ok())
             .unwrap_or_default();
         for finding in records.into_iter().filter_map(|r| Finding::from_record(r, source_root)) {
@@ -806,14 +811,15 @@ impl AuditProgress {
     /// Returns an empty record when the file is missing, unparseable or not written
     /// by chennai.
     pub fn load(source_root: Option<&str>) -> Self {
-        let path = match source_root {
-            Some(s) => std::path::Path::new(s)
-                .join(".chen")
-                .join("agent-state")
-                .join("audit-progress.json"),
-            None => return Self::default(),
-        };
-        super::seal::read(&path).and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default()
+        match source_root {
+            Some(s) => Self::read(&std::path::Path::new(s).join(".chen").join("agent-state").join("audit-progress.json")),
+            None => Self::default(),
+        }
+    }
+
+    /// The progress in the file at `path`.
+    pub(crate) fn read(path: &std::path::Path) -> Self {
+        super::seal::read(path).and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default()
     }
 }
 

@@ -99,8 +99,8 @@ pub fn examine(path: &Path, engine: Option<&str>) -> Result<Report, String> {
     let reports_dir = source.join(".chen").join("chennai-reports");
     sandbox::about(&source);
     let tools: Vec<Tool> = std::thread::scope(|scope| {
-        let engine = scope.spawn(|| engine_state(engine));
-        let others: Vec<_> = TOOLS.iter().map(|known| scope.spawn(|| tool(known))).collect();
+        let engine = scope.spawn(crate::shared::run::scoped(|| engine_state(engine)));
+        let others: Vec<_> = TOOLS.iter().map(|known| scope.spawn(crate::shared::run::scoped(move || tool(known)))).collect();
         std::iter::once(engine).chain(others).filter_map(|t| t.join().ok()).collect()
     });
     let counts = files::counts(&source, &reports_dir);
