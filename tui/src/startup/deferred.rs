@@ -11,9 +11,12 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
+/// The engine with the atom that it opened, the SBOM beside it and the path of the atom.
+pub(crate) type OpenedAtom = (Arc<Mutex<Engine>>, Summary, BomStore, String);
+
 /// What the thread has opened.
 pub(crate) enum Opened {
-    Atom(Result<Box<(Engine, Summary, BomStore, String)>, String>),
+    Atom(Result<Box<OpenedAtom>, String>),
     WithoutAtom { bom_store: Box<BomStore>, backend: Option<BackendCtx> },
 }
 
@@ -51,27 +54,31 @@ pub(crate) fn open_in_background(
     Some(rx)
 }
 
-/// Start the engine on the atom that was made, and read the SBOM.
+/// Start the engine on the atom that was made, unless another session has it open, and read the
+/// SBOM.
 fn open_atom(
     atom: String,
     engine_cmd: Option<String>,
     source_root: Option<&str>,
     reports_dir: &Path,
-) -> Result<(Engine, Summary, BomStore, String), String> {
-    let command = Engine::resolve_command(engine_cmd.as_deref()).ok_or("engine binary not found")?;
-    let reads: Vec<&Path> = source_root.map(Path::new).into_iter().chain([reports_dir]).collect();
-    let mut engine = Engine::spawn(&command, Some(Path::new(&atom)), &reads)
-        .map_err(|e| format!("engine spawn failed: {e}"))?;
-    let open_args = match source_root {
-        Some(src) => json!({ "path": atom, "sourceRoot": src }),
-        None => json!({ "path": atom }),
-    };
-    engine
-        .request::<OpenInfo>("open", open_args)
-        .map_err(|e| super::locked_or(&e.to_string(), &atom).unwrap_or_else(|| format!("engine open failed: {e}")))?;
-    let summary = engine
-        .request::<Summary>("summary", json!({}))
-        .map_err(|e| format!("engine summary failed: {e}"))?;
+) -> Result<OpenedAtom, String> {
+    let (engine, summary) = crate::pool::open(Path::new(&atom), source_root, || {
+        let command = Engine::resolve_command(engine_cmd.as_deref()).ok_or("engine binary not found")?;
+        let reads: Vec<&Path> = source_root.map(Path::new).into_iter().chain([reports_dir]).collect();
+        let mut engine = Engine::spawn(&command, Some(Path::new(&atom)), &reads)
+            .map_err(|e| format!("engine spawn failed: {e}"))?;
+        let open_args = match source_root {
+            Some(src) => json!({ "path": atom, "sourceRoot": src }),
+            None => json!({ "path": atom }),
+        };
+        engine.request::<OpenInfo>("open", open_args).map_err(|e| {
+            super::locked_or(&e.to_string(), &atom).unwrap_or_else(|| format!("engine open failed: {e}"))
+        })?;
+        let summary = engine
+            .request::<Summary>("summary", json!({}))
+            .map_err(|e| format!("engine summary failed: {e}"))?;
+        Ok((engine, summary))
+    })?;
     let mut bom_store = bom::find_existing_boms(reports_dir);
     if !bom_store.loaded {
         bom_store = bom::find_existing_boms(source_root.map_or(Path::new("."), Path::new));
@@ -91,16 +98,21 @@ pub(crate) fn finish_start(app: &mut App, opened: Opened) {
     match opened {
         Opened::Atom(Ok(atom)) => {
             let (engine, summary, bom_store, path) = *atom;
-            app.engine = Some(Arc::new(Mutex::new(engine)));
+            app.engine = Some(engine);
             app.summary = summary;
             app.atom_path = path;
-            if bom_store.loaded {
+            // An engine that slept comes back to a session which was ready before.
+            if std::mem::take(&mut app.engine_slept) {
+                app.status = "the engine is open again".into();
+                app.bom_store = app.bom_store.take().or(bom_store.loaded.then_some(bom_store));
+            } else if bom_store.loaded {
                 app.status = format!("BOM loaded ({} components) — type 'bom' to view", bom_store.total_components);
                 app.bom_store = Some(bom_store);
+                app.generate_starter_questions();
             } else {
                 app.status = "Atom ready. No BOM found.".into();
+                app.generate_starter_questions();
             }
-            app.generate_starter_questions();
         }
         Opened::Atom(Err(why)) => app.status = why,
         Opened::WithoutAtom { bom_store, backend } => {

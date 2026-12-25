@@ -50,9 +50,13 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     let (engine, summary) = match later {
         Some(_) => (None, Summary::default()),
         None => {
-            let OpenAtom { engine, summary, .. } =
-                open_atom_engine(&existing_atom, source_root.as_deref(), options.engine.as_deref(), &config)?;
-            (Some(Arc::new(Mutex::new(engine))), summary)
+            let (engine, summary) = crate::pool::open(&existing_atom, source_root.as_deref(), || {
+                let OpenAtom { engine, summary, .. } =
+                    open_atom_engine(&existing_atom, source_root.as_deref(), options.engine.as_deref(), &config)
+                        .map_err(|e| e.to_string())?;
+                Ok((engine, summary))
+            })?;
+            (Some(engine), summary)
         }
     };
 

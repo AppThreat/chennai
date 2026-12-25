@@ -19,15 +19,18 @@ pub mod engine;
 pub mod evidence;
 pub mod findings;
 pub mod highlight;
+pub mod hub;
 mod golem;
 pub mod keys;
 mod kosi;
+mod machine;
 #[cfg(test)]
 mod many_sessions_tests;
 pub mod mcp;
 pub mod model;
 pub mod overview;
 pub mod palette;
+mod pool;
 pub mod present;
 pub mod repl;
 mod rusi;

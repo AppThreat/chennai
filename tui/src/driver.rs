@@ -417,6 +417,6 @@ fn labels(questions: &[StarterQuestion]) -> Vec<(String, String)> {
 }
 
 #[cfg(all(test, unix))]
-mod question_tests;
+pub(crate) mod question_tests;
 #[cfg(test)]
 mod tests;

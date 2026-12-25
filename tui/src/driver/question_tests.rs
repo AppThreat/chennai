@@ -99,7 +99,7 @@ fn quick<T>(what: impl FnOnce() -> T) -> T {
 }
 
 /// A session whose atom is being made and has just been made, with an engine held at `open`.
-fn starting(dir: &Path) -> Driver {
+pub(crate) fn starting(dir: &Path) -> Driver {
     std::fs::write(dir.join("hold-open"), "").unwrap();
     let mut app = App::new(None, "generating...".into(), Summary::default(), None);
     app.init_phase = InitPhase::Starting;

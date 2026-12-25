@@ -4,6 +4,8 @@
 use crate::app::{App, Panel};
 use crate::commands::COMMANDS;
 use crate::findings::{severity_name, short_title};
+use crate::agent::finding::Finding;
+use crate::hub::Request;
 use crate::keys::{self, Action, BINDINGS, Context};
 use crate::shared::backend::backend_command;
 use crate::views::{View, one_line};
@@ -21,6 +23,8 @@ enum Does {
     Run(String),
     /// Put the beginning of a line into the REPL, because something has to be added to it.
     Type(String),
+    /// Something that the whole interface does, such as going to another session.
+    Ask(Request),
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +69,7 @@ impl Entry {
             Does::Act(context, action) => keys::apply(app, context, action, KeyCode::Null, reports_dir),
             Does::Show(view) => app.show_view(view),
             Does::Finding(id) => app.jump_to_finding(&id),
+            Does::Ask(request) => app.requested = Some(request),
             Does::Run(line) => {
                 app.execute(&line);
                 // The result is what the user asked for, wherever the focus was.
@@ -92,6 +97,13 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// Add what the interface can do beyond this session, after what there is.
+    pub fn add(&mut self, entries: Vec<(String, String, Request)>) {
+        let entries = entries.into_iter().map(|(name, what, request)| Entry::new(one_line(&name), what, Does::Ask(request)));
+        self.entries.extend(entries);
+        self.filter();
+    }
+
     pub fn new(app: &App) -> Self {
         let mut palette = Palette { entries: entries(app), search: String::new(), found: Vec::new(), selected: 0 };
         palette.filter();
@@ -244,17 +256,23 @@ fn entries(app: &App) -> Vec<Entry> {
     }
     // Last, so that the list opens with what can be done.
     for finding in &app.findings.all {
-        let file = finding.sink.file.rsplit(['/', '\\']).next().unwrap_or_default();
-        let line = finding.sink.line.map(|l| format!(":{l}")).unwrap_or_default();
-        let what = format!(
-            "{} \u{b7} {} \u{b7} {}",
-            severity_name(&finding.severity),
-            short_title(&finding.title),
-            finding.sink.file
-        );
-        entries.push(Entry::new(one_line(&format!("{file}{line}")), what, Does::Finding(finding.id.clone())));
+        let name = one_line(&place_of(finding));
+        entries.push(Entry::new(name, where_it_is(finding), Does::Finding(finding.id.clone())));
     }
     entries
+}
+
+/// The name that the palette has for a finding: the file and the line of its sink.
+pub(crate) fn place_of(finding: &Finding) -> String {
+    let file = finding.sink.file.rsplit(['/', '\\']).next().unwrap_or_default();
+    let line = finding.sink.line.map(|l| format!(":{l}")).unwrap_or_default();
+    format!("{file}{line}")
+}
+
+/// What the palette says about a finding beside its name.
+pub(crate) fn where_it_is(finding: &Finding) -> String {
+    let title = short_title(&finding.title);
+    format!("{} \u{b7} {title} \u{b7} {}", severity_name(&finding.severity), finding.sink.file)
 }
 
 /// What a tool does, in plain words. The descriptions that the tools have themselves are written

@@ -294,12 +294,17 @@ impl Subject<'_> {
             }
             None => {
                 let atom = self.atom_path();
-                let command = Engine::resolve_command(self.spec.engine.as_deref()).ok_or("the engine was not found")?;
-                let mut engine = Engine::spawn(&command, Some(&atom), &[source]).map_err(|e| e.to_string())?;
-                let place = serde_json::json!({"path": atom, "sourceRoot": source});
-                engine.request::<serde_json::Value>("open", place).map_err(|e| e.to_string())?;
-                let summary = engine.request("summary", serde_json::json!({})).map_err(|e| e.to_string())?;
-                Ok(Fresh::Atom(Box::new(engine), summary, atom))
+                let source_text = source.to_string_lossy();
+                let (engine, summary) = crate::pool::open(&atom, Some(&source_text), || {
+                    let command =
+                        Engine::resolve_command(self.spec.engine.as_deref()).ok_or("the engine was not found")?;
+                    let mut engine = Engine::spawn(&command, Some(&atom), &[source]).map_err(|e| e.to_string())?;
+                    let place = serde_json::json!({"path": atom, "sourceRoot": source});
+                    engine.request::<serde_json::Value>("open", place).map_err(|e| e.to_string())?;
+                    let summary = engine.request("summary", serde_json::json!({})).map_err(|e| e.to_string())?;
+                    Ok((engine, summary))
+                })?;
+                Ok(Fresh::Atom(engine, summary, atom))
             }
         }
     }
@@ -308,7 +313,7 @@ impl Subject<'_> {
 /// A new analysis, open.
 pub enum Fresh {
     Report(BackendCtx),
-    Atom(Box<Engine>, crate::model::Summary, PathBuf),
+    Atom(std::sync::Arc<std::sync::Mutex<Engine>>, crate::model::Summary, PathBuf),
 }
 
 /// What to say about an analysis that stays as it is.

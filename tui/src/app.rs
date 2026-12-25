@@ -418,6 +418,9 @@ pub struct App {
     // Background startup tasks (cdxgen, atom, rusi) and initialisation phase.
     pub bg_progress: Arc<Mutex<Vec<BgTaskInfo>>>,
     pub init_phase: InitPhase,
+    /// Whether the engine of a session that was ready was ended to save memory, and is being
+    /// opened again.
+    pub(crate) engine_slept: bool,
     /// Atom path to use once deferred init completes (set at the start).
     pub deferred_atom_path: Option<String>,
     /// Engine command path for deferred init.
@@ -447,6 +450,8 @@ pub struct App {
     pub context: Arc<ProjectContext>,
     /// Whether the analysis that is shown is still about the code.
     pub analysis: Checking,
+    /// What was asked of the interface as a whole, which [`crate::hub::Hub::act`] takes.
+    pub requested: Option<crate::hub::Request>,
     /// Whether leaving was asked for once while there is something to lose.
     pub quit_asked: bool,
     /// The editor that the interface is to start.
@@ -559,6 +564,7 @@ impl App {
             backend: None,
             bg_progress: Arc::new(Mutex::new(Vec::new())),
             init_phase: InitPhase::Ready,
+            engine_slept: false,
             deferred_atom_path: None,
             deferred_engine_cmd: None,
             deferred_reports_dir: None,
@@ -572,6 +578,7 @@ impl App {
             waker: Waker::default(),
             context: crate::shared::context::current_or_user(),
             analysis: Checking::default(),
+            requested: None,
             quit_asked: false,
             editor_request: None,
         }

@@ -6,7 +6,7 @@ use crate::analysis::current::{self, Fresh, Spec, State, Subject};
 use crate::agent::markdown::visible;
 use crate::agent::seal;
 use crate::findings::Progress;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::mpsc;
 
 #[derive(Default)]
 pub struct Checking {
@@ -19,6 +19,13 @@ pub struct Checking {
     job: Option<mpsc::Receiver<Step>>,
     /// A new analysis that waits until nothing uses the old one.
     fresh: Option<Box<Fresh>>,
+}
+
+impl Checking {
+    /// Whether a thread compares or analyzes, or what it made waits to be taken.
+    pub(crate) fn is_running(&self) -> bool {
+        self.due || self.job.is_some() || self.fresh.is_some()
+    }
 }
 
 enum Step {
@@ -130,7 +137,7 @@ impl App {
             match *fresh {
                 Fresh::Report(report) => self.backend = Some(report),
                 Fresh::Atom(engine, summary, atom) => {
-                    self.engine = Some(Arc::new(Mutex::new(*engine)));
+                    self.engine = Some(engine);
                     self.summary = summary;
                     self.atom_path = atom.to_string_lossy().into_owned();
                 }
