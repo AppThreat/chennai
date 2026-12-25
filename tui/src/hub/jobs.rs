@@ -2,7 +2,8 @@
 //! finished one puts into its session.
 
 use super::workflow::{self, Command, Kind, Record, Status, Workflow};
-use super::{Hub, Request, SessionId, State};
+use super::{Hub, Request, Session, SessionId, State};
+use crate::agent::finding::Finding;
 use crate::agent::report::Report;
 use crate::app::{App, InitPhase};
 use crate::config::{Config, ProviderKind};
@@ -135,6 +136,30 @@ impl Hub {
     /// Queue a workflow for the session at `at` and start it when its turn has come. Returns what
     /// to say about it, or why there is none.
     pub fn start(&mut self, at: usize, what: Start) -> Result<String, String> {
+        self.queue(at, what, None)
+    }
+
+    /// [`Hub::start`] of a patch for each of the findings that `ids` name, of the session at `at`.
+    /// Each is a workflow of its own. None is queued when one of them is not a finding of the session.
+    pub fn patch(&mut self, at: usize, ids: &[String]) -> Result<String, String> {
+        let driver = self.sessions.get(at).and_then(Session::driver).ok_or("the session is not open yet")?;
+        let found = ids.iter().map(|id| {
+            let finding = driver.app.findings.all.iter().find(|f| f.id == *id);
+            finding.cloned().ok_or_else(|| format!("there is no finding {id}"))
+        });
+        let mut found = found.collect::<Result<Vec<_>, _>>()?.into_iter();
+        let mut said = self.queue(at, Start::Patch, Some(found.next().ok_or("no finding was named")?))?;
+        for finding in found {
+            self.queue(at, Start::Patch, Some(finding))?;
+        }
+        if ids.len() > 1 {
+            said = format!("{} patches asked for; Ctrl+T j shows them", ids.len());
+        }
+        Ok(said)
+    }
+
+    /// `of` is the finding of a patch, which otherwise is the chosen one.
+    fn queue(&mut self, at: usize, what: Start, of: Option<Finding>) -> Result<String, String> {
         let program = self.program.clone().ok_or("this interface cannot run workflows")?;
         let session = self.sessions.get(at).ok_or("no session is open")?;
         let State::Open(driver) = &session.state else { return Err("the session is not open yet".into()) };
@@ -152,7 +177,8 @@ impl Hub {
             Start::Scan => Kind::Scan,
             Start::Audit { objective, token_budget } => Kind::Audit { objective, token_budget },
             Start::Patch => {
-                let finding = app.findings.selected().ok_or("choose a finding first (press f and move to it)")?;
+                let finding = of.as_ref().or_else(|| app.findings.selected());
+                let finding = finding.ok_or("choose a finding first (press f and move to it)")?;
                 if !root.is_dir() {
                     return Err("a patch needs the source code of the project".into());
                 }
@@ -173,10 +199,14 @@ impl Hub {
         self.workflows.push(workflow);
         self.start_queued();
         let queued = self.workflows.iter().any(|w| w.number == number && w.status == Status::Queued);
-        Ok(match queued {
+        let mut said = match queued {
             true => format!("{name} is queued; Ctrl+T j shows the workflows"),
             false => format!("{name} started; Ctrl+T j shows its progress"),
-        })
+        };
+        if self.template.system_prompt.is_some() && matches!(name, "audit" | "patch") {
+            said.push_str("; --system-prompt is not used by it");
+        }
+        Ok(said)
     }
 
     /// The command of chennai that does what `kind` says, with the options of the session.

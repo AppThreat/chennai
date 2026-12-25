@@ -226,6 +226,26 @@ mod workflows {
     }
 
     #[test]
+    fn several_findings_get_a_patch_each() {
+        use crate::agent::finding::Severity;
+        let (_dir, mut hub, _woken) = scripted(&format!("{STARTED}\nread line\n{DONE}"), 1);
+        hub.template.config.enabled = true;
+        hub.template.system_prompt = Some("made-up.txt".into());
+        let found = [1, 2].map(|line| {
+            crate::findings::tests::finding("Input", ("a.go", line), Severity::High, &[("a.go", line, "run()")])
+        });
+        let State::Open(driver) = &mut hub.sessions[0].state else { panic!() };
+        driver.app.findings.all.extend(found.clone());
+        let ids = found.map(|f| f.id);
+        assert!(hub.patch(0, &["F-none".into(), ids[0].clone()]).unwrap_err().contains("F-none"));
+        assert!(hub.workflows().is_empty());
+        assert!(hub.patch(0, &ids).unwrap().starts_with("2 patches"));
+        assert_eq!(statuses(&hub), [Status::Running, Status::Queued]);
+        assert!(hub.patch(0, &ids[..1]).unwrap().ends_with("--system-prompt is not used by it"));
+        hub.end();
+    }
+
+    #[test]
     fn a_run_that_dies_says_how_and_can_be_run_again() {
         let (_dir, mut hub, woken) = scripted(&format!("{STARTED}\nexit 7"), 2);
         hub.start(0, Start::Scan).unwrap();
