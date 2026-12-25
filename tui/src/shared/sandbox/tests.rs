@@ -265,6 +265,9 @@ fn the_configuration_holds_the_grants_and_the_variables_that_pass() {
     let env = [("CHN_GIVEN", "a"), ("CHN_SET", "of the sandbox")];
     assert_eq!(config.env, env.map(|(n, v)| (n.to_string(), v.to_string())).into());
     assert_eq!(config.allow_envs, ["CHN_GIVEN", "CHN_REMOVED", "CHN_SET", "CHN_UNSET"]);
+    assert_eq!(config.use_reaper, cfg!(target_os = "linux"));
+    grants.block_fork = true;
+    assert!(!configured(&grants, &given).unwrap().use_reaper);
 }
 
 #[cfg(unix)]
@@ -389,4 +392,14 @@ fn the_folders_of_windows_are_too_broad_and_an_installation_in_them_is_not() {
     assert!(machine.host.is_broad(&files));
     let found = machine.host.installation(&git);
     assert!(found.contains(&machine.at("Program Files/Git")) && !found.contains(&files), "{found:?}");
+}
+
+#[test]
+fn a_dotnet_program_is_told_that_the_system_has_no_icu() {
+    const NAME: &str = "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT";
+    let mut machine = Machine::new();
+    let program = machine.program("tools/bin/dosai", "x");
+    assert!(!machine.grants(Tool::Dosai, &program, &[]).unwrap().pass.contains(NAME));
+    machine.host.vars.insert(NAME.into(), "1".into());
+    assert!(machine.grants(Tool::Dosai, &program, &[]).unwrap().pass.contains(NAME));
 }

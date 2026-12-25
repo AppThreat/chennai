@@ -366,8 +366,11 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
                 programs.extend(host.var_path("DOTNET_ROOT").filter(|p| !host.is_broad(&resolved(p))));
                 // Where its installers put it, which programs look into whatever `PATH` says.
                 programs.extend(["/usr/local/share/dotnet", "/usr/share/dotnet", "/usr/lib/dotnet"].map(PathBuf::from));
-                if host.vars.contains_key("DOTNET_ROOT") {
-                    grants.pass.insert("DOTNET_ROOT".into());
+                // Without the second one a .NET program ends at once on a system that has no ICU.
+                for name in ["DOTNET_ROOT", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT"] {
+                    if host.vars.contains_key(name) {
+                        grants.pass.insert(name.into());
+                    }
                 }
                 reads.extend(host.var_path("NUGET_PACKAGES").or_else(|| home(".nuget/packages")));
                 for (name, under) in [("DOTNET_BUNDLE_EXTRACT_BASE_DIR", "bundle"), ("DOTNET_CLI_HOME", "dotnet")] {

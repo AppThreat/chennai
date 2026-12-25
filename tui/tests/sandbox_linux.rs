@@ -478,3 +478,33 @@ fn a_scan_that_is_stopped_or_killed_leaves_nothing_with_and_without_the_sandbox(
     }
     assert!(left.is_empty(), "{}", left.join("\n"));
 }
+
+/// Catches the trap signal and aborts, as the runtime of .NET does. As the first process of a sandbox it
+/// would go on forever.
+const CRASHES: &str = r#"#!/usr/bin/env python3
+import os, signal, sys
+if "--help" in sys.argv or "--version" in sys.argv:
+    sys.exit(0)
+signal.signal(signal.SIGTRAP, lambda *_: None)
+os.abort()
+"#;
+
+#[test]
+fn a_tool_that_crashes_in_the_sandbox_ends() {
+    if engine().is_none() {
+        return;
+    }
+    let bench = Bench::new();
+    for (name, text) in GO {
+        bench.put(&format!("project/{name}"), text);
+    }
+    bench.program("golem", CRASHES);
+    let mut chennai = bench.chennai(&["scan", "project", "--sandbox", "auto"]);
+    let mut chennai = chennai.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    let ended = within(60, || chennai.try_wait().unwrap().is_some());
+    let _ = chennai.kill();
+    let mut said = String::new();
+    let _ = chennai.stderr.take().unwrap().read_to_string(&mut said);
+    assert!(ended && said.contains("golem"), "{said}");
+    assert!(!chennai.wait().unwrap().success(), "{said}");
+}

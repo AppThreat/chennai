@@ -204,6 +204,8 @@ pub(super) fn configuration(run: &Run, grants: &Grants, given: &Command) -> Resu
     config.write_paths = paths(&grants.writes)?;
     config.allow_hidden = grants.hidden;
     config.block_fork = grants.block_fork;
+    // The engine would have to start a process of its own after that rule is in place.
+    config.use_reaper &= !grants.block_fork;
     config.allow_exec = grants.starts.as_ref().map(paths).transpose()?.unwrap_or_default();
     config.allow_envs = grants.pass.iter().cloned().collect();
     let own = crate::shared::environment::vars_os();

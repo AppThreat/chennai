@@ -324,6 +324,9 @@ pub struct Config {
     pub strict: bool,
     pub allow_hidden: bool,
     pub block_fork: bool,
+    /// Keeps a process of the engine as the first one of the sandbox on Linux. The kernel does not end the
+    /// first process of a sandbox by its own abort, so that a tool that crashes could run forever.
+    pub use_reaper: bool,
     /// Empty when the program may start what it can read.
     pub allow_exec: Vec<String>,
     pub allow_envs: Vec<String>,
@@ -358,6 +361,7 @@ impl Config {
             strict: false,
             allow_hidden: false,
             block_fork: false,
+            use_reaper: cfg!(target_os = "linux"),
             allow_exec: Vec::new(),
             allow_envs: Vec::new(),
             report_denials: false,

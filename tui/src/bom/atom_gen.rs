@@ -451,6 +451,8 @@ fn jvm_atom(atom: &Path, project: &Path) -> Option<Launch> {
     }
     let mut command = Launch::new(Tool::Atom, &java);
     command.args(["-XX:MaxRAMPercentage=70", "-cp"]).arg(lib.join("*")).arg("io.appthreat.atom.Atom");
+    // The package can be a link to a folder outside of node_modules.
+    command.reads(&lib);
     Some(command)
 }
 
@@ -727,6 +729,7 @@ mod tests {
         if programs::on_path("java").is_some() {
             let command = jvm_atom(&native, &root.join("project")).unwrap();
             assert!(command.parts().0.get_args().any(|a| a.to_string_lossy().ends_with("atom-jar/plugins/lib/*")));
+            assert!(command.parts().2.iter().any(|read| read.ends_with("atom-jar/plugins/lib")));
         }
 
         let crash = "echo 'WARNING: Error soon' >&2; echo 'Exception in thread \"main\" java.lang.StackOverflowError' >&2; echo '  at x.Error' >&2; exit 3";
