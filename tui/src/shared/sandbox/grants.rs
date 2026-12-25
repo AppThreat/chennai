@@ -60,6 +60,15 @@ pub fn is_credential(name: &str) -> bool {
         || name.ends_with("_AUTH")
 }
 
+/// The Python that a virtual environment was made from, for a program in the `Scripts` of one. On
+/// Windows the environment has no link to it, only a small program that starts it.
+fn base_python(program: &Path) -> Option<PathBuf> {
+    let settings = resolved(program).parent()?.parent()?.join("pyvenv.cfg");
+    let text = std::fs::read_to_string(settings).ok()?;
+    let home = text.lines().filter_map(|l| l.split_once('=')).find(|(key, _)| key.trim() == "home")?.1.trim();
+    Some(PathBuf::from(home).join("python.exe")).filter(|p| p.is_absolute())
+}
+
 impl Host {
     pub fn here(project: Option<PathBuf>) -> Host {
         let vars: BTreeMap<String, String> = crate::shared::environment::vars_os()
@@ -150,6 +159,11 @@ impl Host {
             let Some(interpreter) = self.interpreter(&script) else { break };
             found.extend(self.installation(&interpreter));
             script = interpreter;
+        }
+        if cfg!(windows)
+            && let Some(python) = base_python(path)
+        {
+            found.extend(self.installation(&python));
         }
         found
     }

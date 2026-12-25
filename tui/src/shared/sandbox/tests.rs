@@ -394,6 +394,18 @@ fn the_folders_of_windows_are_too_broad_and_an_installation_in_them_is_not() {
     assert!(found.contains(&machine.at("Program Files/Git")) && !found.contains(&files), "{found:?}");
 }
 
+#[cfg(windows)]
+#[test]
+fn a_program_of_a_virtual_environment_can_read_the_python_it_was_made_from() {
+    let machine = Machine::new();
+    let blint = machine.program("venv/Scripts/blint.exe", "x");
+    machine.program("Python314/python.exe", "x");
+    let base = machine.at("Python314");
+    machine.program("venv/pyvenv.cfg", &format!("home = {}\r\nversion = 3.14.0\r\n", base.display()));
+    let grants = machine.grants(Tool::Blint, &blint, &[]).unwrap();
+    assert!(grants.reads.contains(&base) && grants.reads.contains(&machine.at("venv")), "{:?}", grants.reads);
+}
+
 #[test]
 fn a_dotnet_program_is_told_that_the_system_has_no_icu() {
     const NAME: &str = "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT";
