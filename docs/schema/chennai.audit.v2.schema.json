@@ -576,6 +576,13 @@
             "null"
           ]
         },
+        "origin": {
+          "enum": [
+            "rules",
+            "agent"
+          ],
+          "description": "Who found it. Written with the findings of agents; absent from those of the rules."
+        },
         "remediation": {
           "type": [
             "string",

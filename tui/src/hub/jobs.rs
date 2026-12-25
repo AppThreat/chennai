@@ -421,14 +421,7 @@ impl Hub {
             context.run(|| match kind {
                 "scan" | "audit" => match Report::read(&folder.join("report.json")) {
                     Ok((report, _)) => {
-                        let mut found = report.findings;
-                        // Those that the rules do not have are told apart in the list.
-                        if kind == "audit" {
-                            let known = &driver.app.findings.all;
-                            let new = found.iter_mut().filter(|f| !known.iter().any(|k| k.fingerprint == f.fingerprint));
-                            new.for_each(crate::findings::mark_as_from_audit);
-                        }
-                        let (added, updated) = driver.app.merge_findings(found);
+                        let (added, updated) = driver.app.merge_findings(report.findings);
                         format!("{words}: {added} new and {updated} updated findings")
                     }
                     Err(_) => words.clone(),

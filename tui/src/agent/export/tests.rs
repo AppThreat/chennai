@@ -46,6 +46,7 @@ pub fn finding(title: &str, file: &str, line: u32, state: ProofState) -> Finding
         proof,
         sanitizers_checked: vec![],
         grounded_by: None,
+        origin: None,
         remediation: Some("Use a parameterized query.".into()),
         review: None,
         reproduction: None,

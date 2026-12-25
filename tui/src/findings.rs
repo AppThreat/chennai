@@ -17,13 +17,13 @@ mod text;
 pub use code::{has_path, read_code};
 pub use decide::{Choice, Undo, name_of};
 pub use kept::found_by_audit;
-pub(crate) use kept::{digest_of, mark_as_from_audit, still_counts};
+pub(crate) use kept::{Looked, as_recorded, still_counts};
 pub use list::Grouping;
 pub use markdown::markdown_of;
 pub use scan::Whole;
 pub use text::{explained_lines, notes_lines, plain_title, severity_mark, severity_name, short_title, without_findings};
 
-use crate::agent::finding::{Finding, Severity};
+use crate::agent::finding::{Finding, Origin, Severity};
 use crate::agent::triage::Triage;
 use crate::app::ListState;
 use crate::scan::own;
@@ -153,6 +153,8 @@ pub struct Findings {
     /// The names of the tabs on the screen.
     pub tab_areas: Vec<(Rect, Pane)>,
     root: Option<PathBuf>,
+    /// Where the BOMs and reports of the project are.
+    reports: Option<PathBuf>,
     result: Option<mpsc::Receiver<Result<Outcome, String>>>,
     /// The scan that runs is of an analysis that takes the place of the one shown.
     pub(crate) refreshing: bool,
@@ -249,6 +251,7 @@ impl Findings {
             code_elsewhere: self.code_elsewhere,
             open: true,
             root: self.root.take(),
+            reports: self.reports.take(),
             ..Default::default()
         };
         self.arrange();
@@ -256,25 +259,40 @@ impl Findings {
     }
 }
 
-/// Put `found` into `all`, by fingerprint: one that is there is replaced unless it was reviewed
-/// and the new one was not, and keeps what was decided about it. Returns how many were added and
-/// how many replaced.
+/// Put `found` into `all`. One that is there already, by fingerprint or as the same flow, is
+/// replaced unless it was reviewed and the new one was not, and keeps what was decided about it. An
+/// agent's record of a flow that is listed under another fingerprint only adds what was looked at.
+/// Returns how many were added and how many changed.
 pub fn merge_into(all: &mut Vec<Finding>, found: &[Finding]) -> (usize, usize) {
     let (mut added, mut replaced) = (0, 0);
     for new in found {
-        match all.iter_mut().find(|old| old.fingerprint == new.fingerprint) {
-            Some(old) if old.review.is_some() && new.review.is_none() => {}
-            Some(old) => {
-                let mut new = new.clone();
-                new.triage = old.triage.take().or(new.triage);
-                *old = new;
-                replaced += 1;
-            }
-            None => {
-                all.push(new.clone());
-                added += 1;
-            }
+        let at = all.iter().position(|old| old.fingerprint == new.fingerprint);
+        let Some(at) = at.or_else(|| all.iter().position(|old| old.is_same(new))) else {
+            all.push(new.clone());
+            added += 1;
+            continue;
+        };
+        let old = &mut all[at];
+        let of_the_rules = |f: &Finding| f.origin() == Origin::Rules;
+        if old.fingerprint != new.fingerprint && (of_the_rules(old) || !of_the_rules(new)) {
+            let takes = old.review.is_none() && new.review.is_some()
+                || old.reproduction.is_none() && new.reproduction.is_some();
+            old.review = old.review.take().or_else(|| new.review.clone());
+            old.reproduction = old.reproduction.take().or_else(|| new.reproduction.clone());
+            replaced += usize::from(takes);
+            continue;
         }
+        let mut new = new.clone();
+        new.triage = old.triage.take().or(new.triage);
+        if old.review.is_some() && new.review.is_none() {
+            if old.fingerprint == new.fingerprint {
+                old.triage = new.triage;
+                continue;
+            }
+            new.review = old.review.take();
+        }
+        *old = new;
+        replaced += 1;
     }
     (added, replaced)
 }

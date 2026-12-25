@@ -852,6 +852,7 @@ pub(crate) mod tests {
             proof,
             sanitizers_checked: vec!["FINDER-SANITIZER".into()],
             grounded_by: Some("FINDER-GROUND".into()),
+            origin: None,
             remediation: Some("FINDER-REMEDIATION".into()),
             review: None,
             reproduction: None,

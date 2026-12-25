@@ -123,21 +123,19 @@ impl ProcessNote {
         super::seal::read(path).and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default()
     }
 
-    /// Add the findings of a run to those of the project.
-    pub fn save_findings(source_root: Option<&str>, findings: &crate::agent::finding::FindingSet) -> Result<(), String> {
+    /// Add the findings of a run to those of the project. `reports` is where the run has its BOMs.
+    pub fn save_findings(
+        source_root: Option<&str>,
+        reports: Option<&std::path::Path>,
+        findings: &crate::agent::finding::FindingSet,
+    ) -> Result<(), String> {
         let base = source_root.ok_or("no source root configured")?;
-        // The digest says which code a finding is about, for as long as it is shown again.
-        let mut sources = crate::scan::source::Sources::new(source_root);
+        // The digest says what a finding is about, for as long as it is shown again.
+        let mut looked = crate::findings::Looked::new(source_root, reports);
         let records = findings
             .findings
             .iter()
-            .map(|finding| {
-                let mut finding = finding.clone();
-                if finding.code_digest.is_none() {
-                    finding.code_digest = crate::findings::digest_of(&finding, &mut sources);
-                }
-                serde_json::to_value(finding)
-            })
+            .map(|finding| serde_json::to_value(crate::findings::as_recorded(finding, &mut looked)))
             .collect::<Result<Vec<_>, _>>();
         let records = records.map_err(|e| format!("serialize findings: {e}"))?;
         super::state::merge_findings(std::path::Path::new(base), &records)
