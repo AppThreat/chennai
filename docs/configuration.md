@@ -82,7 +82,7 @@ a security question; chennai then says so instead of reporting an empty result.
 - `VISUAL`, `EDITOR`: The editor that opens the place of a finding.
 - `NO_COLOR`: Set to any value for a terminal interface without colors.
 - `CHENNAI_SANDBOX`: `off`, `auto` or `require`. Same as `--sandbox`.
-- `SAFER_EXEC_CMD`: Path to safer-exec, when it is not the one on PATH.
+- `SAFER_EXEC_RT_CMD`: Path to `safer-exec-rt`, the engine of the [sandbox](sandbox.md), when another one than the installed one is wanted. It replaces `SAFER_EXEC_CMD`.
 - `CHENNAI_DEBUG`: Set to any value to enable resolver diagnostics.
 - `CHENNAI_JAVA_HOME`: Java 23+ home the native engine uses for REPL queries. Otherwise it tries `JAVA_HOME`, `JDK_HOME`, `java` on PATH and the usual install folders.
 - `CHENNAI_JAVA_OPTS`: Extra JVM options for that Java process, such as `-Xmx8g`.

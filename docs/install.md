@@ -64,13 +64,16 @@ Because the binaries land on `PATH`, chennai resolves them automatically (the `R
 
 ## `chennai setup`
 
-Install or update the required analysis tools (cdxgen, atom, atom-parsetools) via npm:
+Install or update the required analysis tools (cdxgen, atom, atom-parsetools) and the engine of the
+[sandbox](sandbox.md) via npm:
 
 ```
 chennai setup
 ```
 
-This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.13 @appthreat/atom-parsetools`.
+This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.13 @appthreat/atom-parsetools`
+with, on macOS, Linux and Windows for x64 and arm64, the package of the sandbox engine for that machine, such as
+`@cdxgen/safer-exec-linux-arm64@^1`.
 
 ## Tool discovery
 
@@ -86,6 +89,7 @@ chennai looks for each tool in this order:
 | dosai  | `DOSAI_CMD`  | DOSAI_CMD, PATH (bundled with cdxgen-plugins-bin) |
 | blint  | `BLINT_CMD`  | BLINT_CMD, PATH (uv venv path is preferred)       |
 | npm    |              | PATH                                              |
+| safer-exec-rt | `SAFER_EXEC_RT_CMD` | SAFER_EXEC_RT_CMD, what `chennai setup` installed, PATH, a global `@cdxgen/safer-exec` |
 
 [`chennai doctor`](scan.md#chennai-doctor) says which of these a project needs and what is missing.
 
