@@ -83,11 +83,23 @@ pub(crate) fn lock(path: &Path) -> Option<Lock> {
 }
 
 /// Let one analysis of `path` run at a time, which may take long. It has a lock file of its own,
-/// so that it holds back no other change.
-pub(crate) fn lock_analysis(path: &Path) -> Option<Lock> {
+/// so that it holds back no other change. The wait ends with an error when the scope of the thread
+/// is ended, so that closing a project does not wait for an analysis that another makes.
+pub(crate) fn lock_analysis(path: &Path) -> Result<Option<Lock>, String> {
     let place = path.real_path().unwrap_or_else(|_| path.to_path_buf());
     let digest = Sha256::digest(place.to_string_lossy().as_bytes());
-    open_lock(&format!("analysis-{}", digest.iter().take(16).map(|b| format!("{b:02x}")).collect::<String>()))
+    let name = format!("analysis-{}", digest.iter().take(16).map(|b| format!("{b:02x}")).collect::<String>());
+    let Some(file) = lock_path(&name) else { return Ok(None) };
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(Lock(file))),
+            Err(std::fs::TryLockError::Error(_)) => return Ok(None),
+            Err(std::fs::TryLockError::WouldBlock) if crate::shared::run::scope_is_over() => {
+                return Err("the project was closed while another analysis of it ran".into());
+            }
+            Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    }
 }
 
 /// Many files share one of a few lock files, so that none has to be removed. The two kinds do not
@@ -99,13 +111,18 @@ fn lock_file(kind: &str, path: &Path) -> Option<Lock> {
 }
 
 fn open_lock(name: &str) -> Option<Lock> {
+    let file = lock_path(name)?;
+    file.lock().ok()?;
+    Some(Lock(file))
+}
+
+/// The lock file of that name, not locked yet.
+fn lock_path(name: &str) -> Option<std::fs::File> {
     let open = |folder: PathBuf| {
         std::fs::create_dir_all(&folder).ok()?;
         std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(folder.join(name)).ok()
     };
-    let file = user_folder("locks").and_then(open).or_else(|| open(std::env::temp_dir().join("chennai-locks")))?;
-    file.lock().ok()?;
-    Some(Lock(file))
+    user_folder("locks").and_then(open).or_else(|| open(std::env::temp_dir().join("chennai-locks")))
 }
 
 /// The most that is read of a file in an analyzed project.
@@ -287,5 +304,18 @@ mod tests {
         std::os::unix::fs::symlink(&outside, chen.join("agent-state")).unwrap();
         assert!(write(&chen.join("agent-state").join("findings.json"), "x").is_err());
         assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn the_wait_for_an_analysis_ends_with_the_scope_of_the_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let _held = lock_analysis(dir.path()).unwrap();
+        let scope = crate::shared::run::Scope::default();
+        let (theirs, path) = (scope.clone(), dir.path().to_path_buf());
+        let waiting = std::thread::spawn(move || theirs.run(|| lock_analysis(&path).map(drop)));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!waiting.is_finished());
+        scope.end();
+        assert!(waiting.join().unwrap().is_err());
     }
 }

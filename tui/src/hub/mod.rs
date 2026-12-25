@@ -565,8 +565,9 @@ impl Hub {
         }
         let ending = std::thread::spawn(move || {
             workflows.iter_mut().for_each(Workflow::end_now);
-            workflows.iter_mut().for_each(Workflow::wait);
+            // Before the wait, since a workflow may wait for an analysis of the session.
             session.scope.end();
+            workflows.iter_mut().for_each(Workflow::wait);
             drop(session);
         });
         self.closing.push(ending);

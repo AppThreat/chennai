@@ -389,6 +389,16 @@ impl Hub {
             if self.workflows[at].status.is_over() {
                 ended = true;
                 self.take_results(at);
+                // The session takes the new analysis. One that sleeps compares when it wakes.
+                if self.workflows[at].analyzed
+                    && let Some(i) = self.index_of(session)
+                    && !self.sessions[i].asleep
+                {
+                    self.with(i, |driver| {
+                        driver.app.analysis.reopen = true;
+                        driver.app.analysis.due = true;
+                    });
+                }
                 if let Some(i) = self.index_of(session)
                     && i != self.current
                 {
@@ -454,6 +464,8 @@ impl Hub {
     /// End every workflow and wait for it, before chennai ends.
     pub fn end(&mut self) {
         self.workflows.iter_mut().for_each(Workflow::end_now);
+        // What a session still analyzes is ended first, since a workflow may wait for it.
+        self.sessions.iter().for_each(|session| session.scope.end());
         self.workflows.iter_mut().for_each(Workflow::wait);
         // Also what sessions that were closed a moment ago still end.
         for closing in self.closing.drain(..) {
