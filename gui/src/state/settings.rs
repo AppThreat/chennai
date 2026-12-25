@@ -27,7 +27,7 @@ impl Theme {
 
     pub fn words(self) -> &'static str {
         match self {
-            Theme::System => "as the system",
+            Theme::System => "system",
             Theme::Light => "light",
             Theme::Dark => "dark",
         }
@@ -36,7 +36,7 @@ impl Theme {
     pub fn parse(word: &str) -> Option<Theme> {
         [Theme::System, Theme::Light, Theme::Dark]
             .into_iter()
-            .find(|t| word == if *t == Theme::System { "system" } else { t.words() })
+            .find(|t| word == t.words())
     }
 }
 
