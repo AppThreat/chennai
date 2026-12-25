@@ -281,6 +281,20 @@ mod workflows {
     }
 
     #[test]
+    fn a_run_that_did_not_cover_everything_is_partial_now_and_later() {
+        let result = r#"say '{"v":1,"event":"result","status":"partial","summary":""}'"#;
+        let (_dir, mut hub, woken) = scripted(&format!("{STARTED}\n{result}"), 1);
+        hub.start(0, Start::Scan).unwrap();
+        until(&mut hub, &woken, over);
+        assert_eq!(statuses(&hub), [Status::Partial]);
+        let number = hub.workflows()[0].number;
+        assert!(hub.remove(number));
+        hub.load_past(0);
+        until(&mut hub, &woken, |hub| !hub.past(0).is_empty());
+        assert_eq!(hub.past(0)[0].status(), "partial");
+    }
+
+    #[test]
     fn a_run_that_dies_says_how_and_can_be_run_again() {
         let (_dir, mut hub, woken) = scripted(&format!("{STARTED}\nexit 7"), 2);
         hub.start(0, Start::Scan).unwrap();

@@ -81,13 +81,15 @@ pub enum Status {
     /// Was told to stop, and writes what it has.
     Stopping,
     Done,
+    /// Ended by itself, and its report says what it did not cover.
+    Partial,
     Failed,
     Stopped,
 }
 
 impl Status {
     pub fn is_over(self) -> bool {
-        matches!(self, Status::Done | Status::Failed | Status::Stopped)
+        matches!(self, Status::Done | Status::Partial | Status::Failed | Status::Stopped)
     }
 
     pub fn words(self) -> &'static str {
@@ -96,6 +98,7 @@ impl Status {
             Status::Running => "running",
             Status::Stopping => "stopping",
             Status::Done => "done",
+            Status::Partial => "partial",
             Status::Failed => "failed",
             Status::Stopped => "stopped",
         }
@@ -346,6 +349,7 @@ impl Workflow {
         self.going = None;
         self.took = self.started.map(|at| at.elapsed());
         self.status = match exit {
+            Ok(Some(0)) if !asked && self.record.result.as_deref() == Some("partial") => Status::Partial,
             Ok(Some(0)) if !asked => Status::Done,
             _ if asked || matches!(exit, Ok(Some(130))) => Status::Stopped,
             _ => Status::Failed,
