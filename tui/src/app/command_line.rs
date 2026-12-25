@@ -65,6 +65,10 @@ impl App {
     /// A question for the agent is only recorded here; [`crate::driver::Driver::tick`] starts
     /// the run.
     pub fn execute(&mut self, text: &str) {
+        self.in_project(|app| app.execute_here(text));
+    }
+
+    fn execute_here(&mut self, text: &str) {
         let t = text.trim().to_string();
         if t.is_empty() {
             return;
@@ -75,6 +79,15 @@ impl App {
 
         // A previewed removal is confirmed by the next command or not at all.
         let previewed = self.session_plan.take();
+        if t == ":analyze" {
+            let status = match self.analyze_again() {
+                Ok(()) => "the code is being analyzed again".to_string(),
+                Err(why) => why,
+            };
+            self.repl.record(&t, status.clone(), true);
+            self.status = status;
+            return;
+        }
         if t == ":session" || t.starts_with(":session ") {
             self.session_command(&t, previewed);
             return;
@@ -580,6 +593,7 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
     }
     s.push_str("  /clear                       Clear the transcript & scrollback (keeps atom loaded)\n");
     s.push_str("  help                         Show this help\n");
+    s.push_str("  :analyze                     Analyze the code again\n");
 
     if backend_name.is_none() {
         s.push_str("\nQuery commands (chen DSL):\n");
@@ -740,7 +754,7 @@ pub(crate) fn looks_like_dsl_or_command(t: &str) -> bool {
     if lower == ":memory" || lower.starts_with(":memory ") {
         return true;
     }
-    if t == ":session" || t.starts_with(":session ") {
+    if t == ":analyze" || t == ":session" || t.starts_with(":session ") {
         return true;
     }
     // DSL prefix.

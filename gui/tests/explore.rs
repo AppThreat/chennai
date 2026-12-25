@@ -239,6 +239,8 @@ fn a_completion_is_waited_for_beside_the_window_and_dropped_when_the_line_change
                    echo \"{\\\"id\\\":$id,\\\"ok\\\":true,\\\"data\\\":{\\\"completions\\\":[\\\"method\\\"]}}\"; done\n";
     std::fs::write(&script, answers).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The program enters a context at its start, and the engine is started in one.
+    chennai::shared::context::ProjectContext::user().enter();
     let engine = chennai::engine::Engine::spawn(&script, None, &[]).unwrap();
     let mut asked = project(dir.path());
     asked.driver.app.engine = Some(std::sync::Arc::new(std::sync::Mutex::new(engine)));

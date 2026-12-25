@@ -127,8 +127,13 @@ fn locate(variable: Option<PathBuf>, on_path: Option<PathBuf>, project: Option<&
     };
     let found = std::path::absolute(&found).map_err(|e| format!("{}: {e}", found.display()))?;
     let real = found.real_path().map_err(|e| format!("{}: {e}", found.display()))?;
-    if let Some(project) = project.and_then(|p| p.real_path().ok())
-        && [&found, &real].iter().any(|p| p.starts_with(&project))
+    let others = crate::shared::context::open_roots();
+    let home = std::env::home_dir().and_then(|h| h.real_path().ok());
+    // Whoever analyzes the home folder for another session has the programs of the user in it.
+    let others = others.iter().filter(|o| !home.as_ref().is_some_and(|h| h.starts_with(o)));
+    if project.into_iter().chain(others.map(PathBuf::as_path))
+        .filter_map(|p| p.real_path().ok())
+        .any(|project| [&found, &real].iter().any(|p| p.starts_with(&project)))
     {
         return Err(format!("{} lies in the analyzed project, which may not bring its own sandbox", found.display()));
     }

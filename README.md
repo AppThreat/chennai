@@ -156,7 +156,7 @@ found, what this machine can enforce and which programs would run without a sand
 
 ### `analyze`
 
-Makes the analysis of a project without a model: the atom or the report of its analyzer, the SBOM, what the BOM rules say about it and, with an atom, where the project uses its packages. An analysis that exists is kept. The atom is written as `app.atom` in the project directory, with `app.parse.json` beside it, so both show in `git status`; `chennai session clear` removes them.
+Makes the analysis of a project without a model: the atom or the report of its analyzer, the SBOM, what the BOM rules say about it and, with an atom, where the project uses its packages. An analysis that is still about the code is kept, and an older one is made again. The atom is written as `app.atom`, with `app.parse.json` beside it, in `.chen/chennai-reports`, which git ignores. An atom that already lies in the project directory is left alone.
 
 ```bash
 chennai analyze ./app
@@ -596,8 +596,9 @@ leads, open questions, discovered entrypoints, and planned next steps — update
 - A conversation is only ever added to, never edited. One that grows too large for the model is
   replaced by a new one that opens with your request, a summary of the work and the recorded
   findings. `compaction_tokens` in the config file sets the size at which that happens.
-- The working note and findings are saved under `<source_root>/.chen/agent-state/` (local only
-  and git-ignored) so an interrupted session can resume where it left off.
+- The working note and findings are saved under `<source_root>/.chen/agent-state/`, each run in `runs/<id>`
+  and the findings of all runs in `findings.json` (local only
+  and git-ignored), so an interrupted session can resume where it left off.
 
 ### Orchestrated audits (`--orchestrate`)
 
@@ -1016,6 +1017,8 @@ You can decide about the chosen finding, as [`chennai triage`](#triage) does, an
 Findings that are dismissed, postponed or in a baseline are at the end of the list, under a line of their own. The decisions are the same ones that the commands use, so the next `chennai scan` applies them. Your rules in `~/.config/chennai/rules.toml` are used here too.
 
 `f` brings the findings back from any other view.
+
+A session opens the analysis that is there and compares it with the code beside the screen. When files have changed, or the folder was moved, chennai says so, analyzes the code again and then replaces the findings. `:analyze` does this on request. An atom or a report that you made yourself is used as it is.
 
 ### Views
 

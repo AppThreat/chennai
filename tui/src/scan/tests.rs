@@ -601,8 +601,14 @@ fn only_an_unchanged_analysis_of_unchanged_code_is_used_again() {
     std::fs::write(root.join("bin/a.js"), "x").unwrap();
     let results = [reports.join("app.atom")];
     std::fs::write(&results[0], "atom").unwrap();
-    let current = || files::is_current(files::code(&root, &reports).as_deref(), &reports, &results);
-    let remember = || files::remember(files::code(&root, &reports).as_deref(), &reports, &results);
+    let made = || files::Made {
+        folder: root.display().to_string(),
+        directory: String::new(),
+        analyzer: String::new(),
+        code: files::code(&root, &reports).unwrap(),
+    };
+    let current = || files::compare(&made(), &reports, &results) == files::Verdict::Current;
+    let remember = || files::remember(&made(), &reports, &results);
     assert!(!current(), "it came with the project");
     remember();
     assert!(current());

@@ -18,6 +18,7 @@ pub use profiles::profile;
 pub use safer::{Level, SaferExec};
 pub use wrap::{After, Plain, wrap};
 
+use crate::shared::context::{self, ProjectContext};
 use crate::shared::run::Tool;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -105,16 +106,12 @@ pub struct Refusal {
 #[derive(Default)]
 struct State {
     user: Mode,
-    mode: Mode,
-    project: Option<PathBuf>,
     said: BTreeSet<String>,
     /// Messages that wait until the interface has given the screen back.
     waiting: Vec<String>,
-    refusals: BTreeSet<Refusal>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
-static SAFER: Mutex<Option<Arc<Result<SaferExec, String>>>> = Mutex::new(None);
 
 fn state<T>(use_it: impl FnOnce(&mut State) -> T) -> T {
     let mut held: MutexGuard<Option<State>> = STATE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -130,50 +127,54 @@ pub fn configure(option: Option<Mode>) -> Result<(), String> {
         None => setting(&crate::config::Config::config_path())?,
     };
     let user = user_mode(option, variable.as_deref(), file.as_deref())?;
-    state(|s| (s.user, s.mode) = (user, user));
+    state(|s| s.user = user);
     Ok(())
 }
 
-/// Name the project that is analyzed. It may ask for a stricter mode, and no program that lies in it
-/// is taken for safer-exec.
-pub fn about(project: &Path) {
-    // A single file that is analyzed belongs to the folder it is in.
-    let project = match project.parent() {
-        Some(folder) if project.is_file() => folder,
-        _ => project,
-    };
-    let file = project.join(PROJECT_FILE);
-    // A link could name a file of the user, and what is wrong with a file is not printed, since the
-    // project wrote it.
-    let asked = (!file.is_symlink()).then(|| setting(&file)).and_then(|asked| {
-        asked.unwrap_or_else(|_| {
-            let path = crate::agent::markdown::visible(&file.display().to_string());
-            say("project settings", &format!("{path} cannot be read; the sandbox mode of the user stays"));
-            None
-        })
-    });
-    let changed = state(|s| {
-        s.mode = with_project(s.user, asked.as_deref());
-        s.project.replace(project.to_path_buf()).as_deref() != Some(project)
-    });
-    if changed {
-        *SAFER.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
+/// The mode that the user chose, without what a project asks for.
+pub(crate) fn mode_of_user() -> Mode {
+    state(|s| s.user)
 }
 
+/// The mode that the settings of the project in `root` ask for.
+pub(crate) fn asked_by(root: &Path) -> Option<String> {
+    let file = root.join(PROJECT_FILE);
+    // A link could name a file of the user, and what is wrong with a file is not printed, since the
+    // project wrote it.
+    (!file.is_symlink()).then(|| setting(&file)).and_then(|asked| {
+        asked.unwrap_or_else(|_| {
+            let path = crate::agent::markdown::visible(&file.display().to_string());
+            say(&format!("project settings {path}"), &format!("{path} cannot be read; the sandbox mode of the user stays"));
+            None
+        })
+    })
+}
+
+/// Name the project that this thread works on from here on. It may ask for a stricter mode, and no
+/// program that lies in it is taken for safer-exec.
+pub fn about(project: &Path) {
+    ProjectContext::open(project).enter();
+}
+
+/// The mode of the project of this thread. A thread that works on no project gets the strictest one.
 pub fn mode() -> Mode {
-    state(|s| s.mode)
+    context::current().map_or(Mode::Require, |c| c.mode())
 }
 
 pub(super) fn project() -> Option<PathBuf> {
-    state(|s| s.project.clone())
+    context::current().and_then(|c| c.root().map(Path::to_path_buf))
 }
 
-/// safer-exec and what it can do, asked once for a project. The error says why it cannot be used.
+/// safer-exec for the project of this thread and what it can do. The error says why it cannot be used.
 pub fn safer_exec() -> Arc<Result<SaferExec, String>> {
-    let project = project();
-    let mut held = SAFER.lock().unwrap_or_else(PoisonError::into_inner);
-    held.get_or_insert_with(|| Arc::new(safer::find(project.as_deref()))).clone()
+    match context::current() {
+        Some(context) => context.safer_exec(),
+        None => Arc::new(Err("this thread works on no project".into())),
+    }
+}
+
+pub(crate) fn find_safer(project: Option<&Path>) -> Result<SaferExec, String> {
+    safer::find(project)
 }
 
 /// Whether the program of `tool` is started in a sandbox here.
@@ -247,16 +248,21 @@ fn print(line: &str) {
 pub(crate) fn refused(tool: Tool, what: String) {
     let tool = profile(tool).name;
     say(&format!("refused {tool} {what}"), &format!("{tool} was refused inside the sandbox: {what}"));
-    state(|s| s.refusals.insert(Refusal { tool, what }));
+    if let Some(context) = context::current() {
+        context.refused(Refusal { tool, what });
+    }
 }
 
-/// Forget what was refused, when another project is opened.
+/// Forget what was refused for the project of this thread.
 pub fn forget_refusals() {
-    state(|s| s.refusals.clear());
+    if let Some(context) = context::current() {
+        context.forget_refusals();
+    }
 }
 
+/// What the sandbox refused the programs of the project of this thread.
 pub fn refusals() -> Vec<Refusal> {
-    state(|s| s.refusals.iter().cloned().collect())
+    context::current().map_or_else(Vec::new, |c| c.refusals())
 }
 
 /// The most refusals of one tool that a sentence names.
@@ -264,7 +270,7 @@ const SHOWN: usize = 5;
 
 /// What was refused, one sentence for each tool, for the coverage of a report.
 pub fn sentences(refusals: &[Refusal]) -> Vec<String> {
-    let without = match state(|s| s.user < s.mode) {
+    let without = match mode_of_user() < mode() {
         true => "The project's settings ask for the sandbox.",
         false => "`--sandbox off` runs it without.",
     };

@@ -244,6 +244,7 @@ fn list(s: &State, k: &Kit, width: f32) -> El {
         .min_h(0.0)
         .padding(8.0)
         .gap(8.0)
+        .children(common::older_analysis(s, k))
         .child(filter)
         .child(row().w_full().gap(6.0).flex_wrap().children(chips))
         .child({

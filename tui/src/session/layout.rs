@@ -95,7 +95,12 @@ pub fn classify(parts: &[&str]) -> Class {
         [name] if name.strip_suffix(".seal") == Some(SESSION) => Class::Bookkeeping,
         ["triage.json" | "triage.json.seal"] => Class::Decision,
         ["facts-memory", name] if name.strip_suffix(".seal").unwrap_or(name).ends_with(".md") => Class::Decision,
-        ["agent-state", name] if STATE_FILES.contains(&name.strip_suffix(".seal").unwrap_or(name)) => Class::State,
+        ["agent-state", name] | ["agent-state", "runs", _, name]
+            if STATE_FILES.contains(&name.strip_suffix(".seal").unwrap_or(name)) =>
+        {
+            Class::State
+        }
+        ["agent-state", "last-audit" | "last-audit.seal"] => Class::State,
         ["chennai-debug-logs", name] if is_tool_log(name) => Class::Cache,
         [REPORTS, ref rest @ ..] => in_reports(rest).unwrap_or(Class::Person),
         _ if is_cache(&settled) => Class::Cache,

@@ -267,6 +267,8 @@ impl FactStore {
         // Validate the slug too (secondary gate after slugify strips dangerous chars).
         Self::validate_name(&slug)?;
         let path = self.fact_path_unchecked(&slug);
+        // One lock for all facts, since pruning changes several.
+        let _one_change = seal::lock(&self.dir);
 
         let (created, merged_refs) = if path.exists() {
             if let Some(existing) = Self::parse_fact_file(&path) {
@@ -292,6 +294,11 @@ impl FactStore {
 
     /// Delete a fact by name.
     pub fn delete(&self, name: &str) -> Result<(), String> {
+        let _one_change = seal::lock(&self.dir);
+        self.remove_fact(name)
+    }
+
+    fn remove_fact(&self, name: &str) -> Result<(), String> {
         Self::validate_name(name)?;
         let slug = Self::slugify(name);
         Self::validate_name(&slug)?;
@@ -375,6 +382,7 @@ impl FactStore {
     /// facts (oldest-`updated` findings and references) are deleted. Project
     /// and feedback facts are never auto-evicted.
     pub fn prune(&self, budget: &PruneBudget) -> PruneReport {
+        let _one_change = seal::lock(&self.dir);
         let mut report = PruneReport { demoted: 0, evicted: 0 };
 
         // Staleness demotion.
@@ -420,7 +428,7 @@ impl FactStore {
                 .collect();
             evictable.sort_by_key(|f| f.updated.clone());
             for f in evictable.iter().take(to_evict) {
-                let _ = self.delete(&f.name);
+                let _ = self.remove_fact(&f.name);
                 report.evicted += 1;
             }
         }
@@ -430,6 +438,7 @@ impl FactStore {
 
     /// Non-destructive eviction-only pass for open-time use.
     fn evict_to_budget(&self, budget: &PruneBudget) -> PruneReport {
+        let _one_change = seal::lock(&self.dir);
         let mut report = PruneReport { demoted: 0, evicted: 0 };
         let current_facts = self.list();
         if current_facts.len() > budget.max_facts {
@@ -439,7 +448,7 @@ impl FactStore {
                 .collect();
             evictable.sort_by_key(|f| f.updated.clone());
             for f in evictable.iter().take(to_evict) {
-                let _ = self.delete(&f.name);
+                let _ = self.remove_fact(&f.name);
                 report.evicted += 1;
             }
         }

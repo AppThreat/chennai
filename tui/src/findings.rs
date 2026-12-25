@@ -144,6 +144,8 @@ pub struct Findings {
     pub tab_areas: Vec<(Rect, Pane)>,
     root: Option<PathBuf>,
     result: Option<mpsc::Receiver<Result<Outcome, String>>>,
+    /// The scan that runs is of an analysis that takes the place of the one shown.
+    pub(crate) refreshing: bool,
 }
 
 impl Findings {
@@ -194,6 +196,31 @@ impl Findings {
     pub fn looked_for(&self) -> String {
         let kinds: BTreeSet<&str> = own::active().rules.iter().map(|r| r.reaches).collect();
         kinds.into_iter().collect::<Vec<_>>().join(", ")
+    }
+
+    /// [`Findings::accept`] for the findings of the same code analyzed again: what the person has
+    /// chosen and typed stays.
+    fn renew(&mut self, outcome: Outcome) {
+        let chosen = self.selected().map(|f| f.id.clone());
+        let filter = std::mem::take(&mut self.filter);
+        let severities = std::mem::take(&mut self.severities);
+        let undo = std::mem::take(&mut self.undo);
+        let asking = self.asking.take();
+        let (filtering, open, before_agent) = (self.filtering, self.open, self.before_agent);
+        let (pane, tab, list_top) = (self.pane, self.tab, self.list_top);
+        self.accept(outcome);
+        (self.filter, self.severities, self.undo, self.filtering) = (filter, severities, undo, filtering);
+        (self.open, self.before_agent, self.tab, self.list_top) = (open, before_agent, tab, list_top);
+        if let Some(id) = &chosen {
+            self.pick(id);
+        }
+        if pane != Pane::Explained {
+            self.pane = pane;
+        }
+        // A reason is not to be recorded for another finding than it was typed for.
+        if self.selected().map(|f| &f.id) == chosen.as_ref() {
+            self.asking = asking;
+        }
     }
 
     fn accept(&mut self, outcome: Outcome) {

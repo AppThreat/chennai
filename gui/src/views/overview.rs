@@ -124,6 +124,7 @@ fn top(s: &State, k: &Kit) -> El {
                 .child(text(name).font(k.ty.body_medium).color(k.c.text_base))
                 .child(text(common::tail(&path, 60)).font(k.ty.small).color(k.c.text_muted).shrink().truncate()),
         );
+    out = out.children(common::older_analysis(s, k));
     if let Some((title, what)) = state_of_scan(s) {
         out = out.child(
             col()

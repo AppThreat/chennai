@@ -2,7 +2,7 @@
 //! and the driver puts it into the session when it is there.
 
 use super::existing_bom;
-use crate::analysis::{self, BackendCtx};
+use crate::analysis::{BackendCtx, current};
 use crate::app::{App, BgStatus, InitPhase};
 use crate::bom::{self, BomStore};
 use crate::engine::Engine;
@@ -10,7 +10,6 @@ use crate::model::{OpenInfo, Summary};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
-use std::thread;
 
 /// What the thread has opened.
 pub(crate) enum Opened {
@@ -37,18 +36,18 @@ pub(crate) fn open_in_background(
     let language = app.project_language.clone().filter(|_| app.backend.is_none());
     let waker = app.waker.clone();
     let (tx, rx) = mpsc::channel();
-    thread::spawn(crate::shared::run::scoped(move || {
+    app.context.spawn(move || {
         let _wake = waker.on_drop();
         let tx = tx;
         let opened = match atom {
             Some(atom) => Opened::Atom(open_atom(atom, engine_cmd, source_root.as_deref(), &reports_dir).map(Box::new)),
             None => Opened::WithoutAtom {
                 bom_store: Box::new(existing_bom(source_root.as_ref().map_or(&project, Path::new), &reports_dir)),
-                backend: language.and_then(|language| analysis::load_existing(&language, &project, &reports_dir)),
+                backend: language.and_then(|language| current::existing_report(&language, &project, &reports_dir)),
             },
         };
         tx.send(opened).ok();
-    }));
+    });
     Some(rx)
 }
 
