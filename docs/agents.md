@@ -39,6 +39,10 @@ Plain sentences are enough. The agent picks the skill that fits.
 
 In a review the agent scans what changed since the target branch, reads the code of each finding, asks for the callers and the checks around it, and ends with what blocks the merge. It says for each finding whether it is `proven`, or only `matched` a rule. [Proof states](reports.md#proof-states) explains the words. The [README of the plugin](../agent-plugin/README.md#contents) lists all skills.
 
+This is the end of a review in ZCode, of a small sample with one mistake on `main` and a new one on the branch:
+
+![The answer of ZCode: the new SQL injection blocks the merge, with a fix, and three points to follow up](images/agent-zcode-review.png)
+
 Agents that offer the prompts of an MCP server as commands also have `review-change`, `security-review` and `check-claim` from the server `chennai`. They work without the skills. In Claude Code the skills are commands too, such as `/chennai:chennai-change-review`.
 
 To check every pull request without an agent, use the [GitHub Action](lessons/review-a-change.md#in-a-pull-request).
