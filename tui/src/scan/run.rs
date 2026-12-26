@@ -86,8 +86,11 @@ pub struct Looked {
     /// What was not looked at, in sentences.
     pub left_out: Vec<String>,
     pub complete: bool,
+    pub status: StageStatus,
     /// The parts that could not be analyzed, by name.
     pub missed: Vec<String>,
+    /// The change that the scan was limited to.
+    pub change: Option<Arc<Change>>,
 }
 
 /// What `chennai scan` of `options` finds, for an interface that shows it. It reads the same
@@ -108,8 +111,10 @@ pub fn for_interface(
         return Err(reason);
     }
     let findings = std::mem::take(&mut *prepared.ctx.findings.lock().unwrap());
-    let left_out = std::mem::take(&mut prepared.ctx.run.lock().unwrap().scan_notes);
-    Ok(Looked { findings, left_out, complete: status.is_completed(), missed })
+    let mut run = prepared.ctx.run.lock().unwrap();
+    let (left_out, change) = (std::mem::take(&mut run.scan_notes), run.change.take());
+    drop(run);
+    Ok(Looked { findings, left_out, complete: status.is_completed(), status, missed, change })
 }
 
 /// A project that is ready to be analyzed.
@@ -435,16 +440,9 @@ fn gather(
     Ok((status, failed, not_read))
 }
 
-/// Analyze the project, apply the rules and write the reports.
-pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<Outcome, String> {
-    let prepared = prepare(options)?;
-    let (status, failed, _) = gather(&prepared, options, None, &|_| {})?;
-    let Prepared { path, reports_dir, ctx, .. } = prepared;
-    let (total, confirmed) = {
-        let findings = ctx.findings.lock().unwrap();
-        (findings.findings.len(), findings.confirmed_count())
-    };
-    let outcome = AuditOutcome {
+/// A scan as a report names it.
+pub fn outcome(status: StageStatus, total: usize, confirmed: usize) -> AuditOutcome {
+    AuditOutcome {
         pipeline: vec!["scan".into()],
         stages: vec![StageResult {
             role: "scan".into(),
@@ -458,7 +456,19 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
         }],
         total_findings: total,
         confirmed_findings: confirmed,
+    }
+}
+
+/// Analyze the project, apply the rules and write the reports.
+pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<Outcome, String> {
+    let prepared = prepare(options)?;
+    let (status, failed, _) = gather(&prepared, options, None, &|_| {})?;
+    let Prepared { path, reports_dir, ctx, .. } = prepared;
+    let (total, confirmed) = {
+        let findings = ctx.findings.lock().unwrap();
+        (findings.findings.len(), findings.confirmed_count())
     };
+    let outcome = outcome(status, total, confirmed);
     let shown = path.to_string_lossy();
     let document = report::render(SchemaVersion::V2, &ctx, "scan", Some(&shown), Some(&outcome));
     for message in report::write_files(&document, &reports_dir, ctx.source_root.as_deref(), view, exports) {

@@ -37,6 +37,7 @@ pub mod repl;
 mod rusi;
 pub mod scan;
 pub mod session;
+pub mod setup;
 pub mod shared;
 pub mod startup;
 pub mod tree;
