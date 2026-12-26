@@ -83,6 +83,47 @@ pub fn report(findings: Vec<Finding>, complete: bool) -> Report {
     report
 }
 
+/// A finding of a rule of chennai, which no analyzer followed.
+fn matched() -> Finding {
+    let mut f = finding("The certificate of the other side is not checked", "tls.py", 4, ProofState::Matched);
+    f.proof = Proof::without_witness(
+        ProofKind::Evidence,
+        ProofState::Matched,
+        "rule certificate-check-off",
+        "the pattern of the rule certificate-check-off fits the text of the file, which no analyzer looked at",
+        Some(Analyzer { name: "chennai".into(), version: None, roots: vec![] }),
+    );
+    f.confidence = Confidence::Confirmed;
+    f.cwe = Some("CWE-295".into());
+    f.settle(None);
+    f
+}
+
+#[test]
+fn no_form_calls_a_match_proven() {
+    let report = report(vec![matched()], true);
+    assert_eq!(report.findings[0].confidence, Confidence::Plausible);
+    let root = RootComponent::default();
+    let mut texts = vec![crate::agent::explain::explain(&report.findings[0], None)];
+    for format in [ReportFormat::Short, ReportFormat::Detailed, ReportFormat::Sarif, ReportFormat::Vdr, ReportFormat::Html] {
+        let files = render_files(&report, format, &View::default(), Some(&root), None).unwrap();
+        let text = files.into_iter().map(|f| f.1).collect::<String>();
+        assert!(text.contains("matched"), "{format:?}: {text}");
+        texts.push(text);
+    }
+    for text in &texts {
+        // The page has these words in its style and in the text about what a proof is.
+        for word in ["proven", "Proven", "verified", "reachable"] {
+            assert!(!text.to_lowercase().contains(&format!("proof: {word}")), "{word}: {text}");
+            assert!(!text.contains(&format!("\"{word}\"")), "{word}: {text}");
+        }
+    }
+    for text in &texts[..5] {
+        assert!(!text.contains("proven") && !text.contains("verified"), "{text}");
+    }
+    assert!(texts[1].contains("1 finding rests on a pattern") || texts[1].contains("and 1 on a pattern"), "{}", texts[1]);
+}
+
 /// A report with every part that a rendering can show.
 fn full() -> Report {
     let mut proven = finding("SQL injection in search", "db.py", 20, ProofState::Proven);
@@ -146,6 +187,8 @@ fn the_short_form() {
         "# Security report
 
 Project: `/work/shop`
+
+2 findings rest on an analyzer and 0 on a pattern or a name in the code, and 1 on a claim that nothing checked.
 
 ## One cause: Queries are built by concatenation (G-0123456789abcdef)
 

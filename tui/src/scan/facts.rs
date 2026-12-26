@@ -2,8 +2,9 @@
 //! checks that are switched off, memory errors in C and missing protection of a binary.
 //!
 //! The analyzers record most of them. For the languages of atom, a [`CallRule`] names the calls and
-//! what their code has to say.
+//! how they are judged.
 
+use super::calls::{self, Answer, Test};
 use super::checks;
 use super::files;
 use super::source::Sources;
@@ -36,10 +37,10 @@ pub const MEMORY_REPORT: &str = "memory-safety.json";
 /// How many lines after a digest is made the data is looked for.
 const DIGEST_LINES: u32 = 3;
 
-/// The name under which the rules of this file report.
-const OWN: &str = "chennai";
+/// The name under which the rules of chennai report.
+const OWN: &str = crate::agent::finding::OWN_ANALYZER;
 
-/// A rule about calls that are weak by what they say.
+/// A rule about calls that are weak by what they get.
 pub struct CallRule {
     pub id: &'static str,
     pub cwe: &'static str,
@@ -47,119 +48,9 @@ pub struct CallRule {
     pub title: &'static str,
     /// The names of the calls.
     pub calls: &'static [&'static str],
-    /// Patterns that must all match the statement of the call.
-    pub code: &'static [&'static str],
-    /// Patterns of which none may match it.
-    pub unless: &'static [&'static str],
-    /// The name of the file can also say what the value is for.
-    pub file_name: bool,
+    pub test: Test,
     pub remediation: &'static str,
 }
-
-pub const CALL_RULES: &[CallRule] = &[
-    CallRule {
-        id: "weak-password-hash",
-        cwe: "CWE-916",
-        severity: Severity::High,
-        title: "A password is hashed with a fast algorithm",
-        calls: &[
-            "md5", "sha1", "sha224", "sha256", "sha384", "sha512", "createHash", "update", "digest", "hash",
-            "md5Hex", "sha1Hex", "sha256Hex", "sha512Hex",
-        ],
-        code: &[r"(?i)(^|[^a-z0-9])(md5|sha[-_]?(1|224|256|384|512))", r"(?i)(passw|passphrase|\bpwd\b|\bpass(_\w+)?\b)"],
-        unless: &[r"(?i)bcrypt|scrypt|argon|pbkdf|hmac|pwned"],
-        file_name: false,
-        remediation: "Hash passwords with Argon2id, scrypt or bcrypt and a salt for each of them.",
-    },
-    CallRule {
-        id: "weak-cipher",
-        cwe: "CWE-327",
-        severity: Severity::High,
-        title: "Data is encrypted with a broken cipher or in ECB mode",
-        calls: &["getInstance", "createCipheriv", "createCipher", "new", "ECB", "openssl_encrypt"],
-        code: &[concat!(
-            r#"(?i)Cipher\.getInstance\(\s*"(DES|RC2|RC4|ARCFOUR|Blowfish|AES"|[^"/]*/ECB)"#,
-            r#"|createCipheriv\(\s*['"](des|rc2|rc4|bf|[^'"]*-ecb)|createCipher\("#,
-            r"|\b(DES3?|ARC2|ARC4|Blowfish)\.new\(|\.MODE_ECB\b|\bmodes\.ECB\(",
-            r#"|openssl_encrypt\([^,]+,\s*['"](des|rc2|rc4|bf|[^'"]*-ecb)"#
-        )],
-        // "ECB" in the name of a transformation of RSA has no meaning.
-        unless: &[r#""RSA/"#],
-        file_name: false,
-        remediation: "Use an authenticated mode such as AES-GCM with a new nonce for each message.",
-    },
-    CallRule {
-        id: "certificate-check-off",
-        cwe: "CWE-295",
-        severity: Severity::High,
-        title: "The certificate of the other side is not checked",
-        calls: &[
-            "get", "post", "put", "patch", "delete", "head", "options", "request", "stream", "Session", "Client",
-            "AsyncClient", "_create_unverified_context", "Agent", "connect", "createConnection", "curl_setopt",
-            "setHostnameVerifier", "setSSLHostnameVerifier", "setDefaultHostnameVerifier", "loadTrustMaterial",
-            "hostnameVerifier", "<init>",
-            "<operator>.new",
-        ],
-        code: &[concat!(
-            r"\bverify\s*=\s*False\b|_create_unverified_context\(|\brejectUnauthorized\s*:\s*false\b",
-            r"|CURLOPT_SSL_VERIFY(PEER|HOST)\s*,\s*(0|false)\b",
-            r"|(?i:HostnameVerifier)\([^;]*(ALLOW_ALL|Noop|->\s*true)|loadTrustMaterial\([^;]*(TrustAll|->\s*true)"
-        )],
-        unless: &[],
-        file_name: false,
-        remediation: "Keep the check on, and add the certificate of a private authority to the trusted ones.",
-    },
-    CallRule {
-        id: "token-not-verified",
-        cwe: "CWE-347",
-        severity: Severity::High,
-        title: "A signed token is accepted without a check of its signature",
-        calls: &["decode"],
-        code: &[r#"(?i)jwt"#, r#"\bverify_signature['"]?\s*:\s*False|\bverify\s*=\s*False"#],
-        unless: &[],
-        file_name: false,
-        remediation: "Verify the signature with the key of the issuer and a fixed list of algorithms.",
-    },
-    CallRule {
-        id: "predictable-secret",
-        cwe: "CWE-338",
-        severity: Severity::Medium,
-        title: "A secret is made from predictable random numbers",
-        calls: &[
-            "random", "randint", "choice", "choices", "randrange", "getrandbits", "sample", "rand", "mt_rand",
-            "uniqid", "nextInt", "nextBytes", "nextLong", "randomAlphanumeric", "randomAlphabetic", "randomNumeric",
-        ],
-        code: &[
-            r"\brandom\.|Math\.random\(|\b(mt_)?rand\(|\buniqid\(|\bnew Random\(|\bRandomStringUtils\.",
-            r#"(?i)(token|secret|passw(or)?d|session_?id|otp|csrf|api_?key|pin_?code)\w*['"\])]*\s*(:\s*\w+\s*)?=[^=]"#,
-        ],
-        unless: &[r"\bsecrets\.|SystemRandom|SecureRandom|crypto\.|(?i)(max|num|count|next|n)_?tokens?|tokens?_?(count|index)"],
-        file_name: true,
-        remediation: "Use the random numbers for cryptography: secrets, crypto.randomBytes or random_bytes.",
-    },
-    CallRule {
-        id: "template-escaping-off",
-        cwe: "CWE-79",
-        severity: Severity::Medium,
-        title: "The templates of the pages do not escape values",
-        calls: &["setDefaults", "configure", "Environment", "Swig", "Jinja2Templates", "Twig_Environment", "<operator>.new"],
-        code: &[r#"(?i)\bautoescape['"]?\s*(:|=>?)\s*false\b"#],
-        unless: &[],
-        file_name: false,
-        remediation: "Leave the escaping on, and mark single values that hold trusted markup.",
-    },
-    CallRule {
-        id: "debug-server",
-        cwe: "CWE-489",
-        severity: Severity::Medium,
-        title: "The web server is started with its debugger",
-        calls: &["run"],
-        code: &[r"\.run\([^#]*\bdebug\s*=\s*True\b"],
-        unless: &[],
-        file_name: false,
-        remediation: "Take the debug mode from a setting that is off by default.",
-    },
-];
 
 /// What was found, with sentences on what was not.
 #[derive(Default)]
@@ -212,17 +103,37 @@ fn severity(text: &str) -> Severity {
     }
 }
 
+/// What a match of a rule of chennai rests on.
+enum Grounds {
+    /// The text of a file.
+    Text,
+    /// A pattern on the statement of a call that atom listed.
+    Statement,
+    /// The graph shows the way of the data, and a name says what it is. With the reason.
+    Name(String),
+    /// The graph shows the weak value itself. With the reason.
+    Graph(String),
+}
+
 /// The findings of one run, one for a rule and a place, and what was left out with the reason.
 struct Collector<'a> {
     root: Option<&'a str>,
     sources: Sources<'a>,
     found: BTreeMap<(String, String, Option<u32>), Finding>,
     left_out: BTreeMap<(String, String), BTreeSet<String>>,
+    /// What the rules of chennai that are added now go by.
+    grounds: Grounds,
 }
 
 impl<'a> Collector<'a> {
     fn new(root: Option<&'a str>) -> Self {
-        Collector { root, sources: Sources::new(root), found: BTreeMap::new(), left_out: BTreeMap::new() }
+        Collector {
+            root,
+            sources: Sources::new(root),
+            found: BTreeMap::new(),
+            left_out: BTreeMap::new(),
+            grounds: Grounds::Text,
+        }
     }
 
     /// Why an objection to cryptography is not worth reporting. Analyzers also list digests that
@@ -294,14 +205,29 @@ impl<'a> Collector<'a> {
             None => (severity(&fact.severity), fact.title.clone()),
         };
         let at = Location { file: file.clone(), line: fact.line, tag: None };
-        let mut proof = Proof::without_witness(
-            ProofKind::Evidence,
-            ProofState::Proven,
-            &fact.reference,
-            format!("{} matched at this place", fact.rule),
-            Some(analyzer.clone()),
-        );
-        proof.path_count = 1;
+        // Where the graph shows the weak value, that is a record of atom. Whether the code gets there
+        // under its condition, or with this one of several values, is not shown.
+        let certain = !fact.unsure && choice.is_none();
+        let (state, why) = match (is_own, &self.grounds) {
+            (false, _) => (ProofState::Proven, format!("{} matched at this place", fact.rule)),
+            (true, Grounds::Graph(why)) if certain => (ProofState::Proven, format!("the graph shows that {why}")),
+            (true, Grounds::Graph(why)) => (ProofState::Matched, format!("the graph shows that {why}, though not always")),
+            (true, Grounds::Name(why)) => (ProofState::Matched, why.clone()),
+            (true, Grounds::Statement) => (
+                ProofState::Matched,
+                format!("atom lists this call, and the pattern of the rule {} fits its statement", fact.rule),
+            ),
+            (true, Grounds::Text) => (
+                ProofState::Matched,
+                format!("the pattern of the rule {} fits the text of the file, which no analyzer looked at", fact.rule),
+            ),
+        };
+        let shown_by = match state {
+            ProofState::Proven if is_own => Analyzer { name: "atom".into(), version: None, roots: Vec::new() },
+            _ => analyzer.clone(),
+        };
+        let mut proof = Proof::without_witness(ProofKind::Evidence, state, &fact.reference, why, Some(shown_by));
+        proof.path_count = usize::from(state == ProofState::Proven);
         let mut finding = Finding {
             id: String::new(),
             fingerprint: String::new(),
@@ -332,14 +258,25 @@ impl<'a> Collector<'a> {
         // Two analyzers, or two rules of one, can object to the same line. The identity of a finding
         // has the family and the line, so only one of them can stand.
         let known = self.found.entry((family, file.clone(), fact.line));
-        if let Entry::Occupied(known) = &known {
-            if is_own && known.get().grounded_by != finding.grounded_by {
-                let reason = "another check of the same kind reports that line";
-                self.left_out.entry((fact.rule, reason.to_string())).or_default().insert(place(fact.line));
+        let reason = "another check of the same kind reports that line";
+        match known {
+            // What an analyzer recorded takes the place of a match of a pattern.
+            Entry::Occupied(mut known)
+                if known.get().proof.state == ProofState::Matched && finding.proof.state == ProofState::Proven =>
+            {
+                let matched = known.insert(finding);
+                let rule = matched.proof.reference.trim_start_matches("rule ").to_string();
+                self.left_out.entry((rule, reason.to_string())).or_default().insert(place(fact.line));
             }
-            return;
+            Entry::Occupied(known) => {
+                if is_own && known.get().grounded_by != finding.grounded_by {
+                    self.left_out.entry((fact.rule, reason.to_string())).or_default().insert(place(fact.line));
+                }
+            }
+            Entry::Vacant(free) => {
+                free.insert(finding);
+            }
         }
-        known.or_insert(finding);
     }
 
     fn add_all(&mut self, facts: Vec<Fact>, analyzer: &Analyzer) {
@@ -380,29 +317,62 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
     let root = ctx.source_root.as_deref();
     let mut result = Facts::default();
     let mut all = Collector::new(root);
+    all.sources.engine = ctx.engine.clone();
     if ctx.engine.is_some() {
-        match named_calls(ctx, calls) {
-            Ok((rows, capped)) => {
-                if capped {
-                    result.incomplete = true;
-                    result.left_out.push(format!(
-                        "There are more than {MAX_CALLS} calls with a name that a rule asks about, and only that \
-                         many were read."
-                    ));
-                }
-                let analyzer = Analyzer { name: OWN.into(), version: None, roots: Vec::new() };
-                let (facts, excused) = calls_that_match(&rows, calls, root, &mut all.sources);
-                facts.into_iter().for_each(|f| all.add(f, &analyzer, false));
-                for (rule, file, line) in excused {
-                    if !is_test(&file) && !super::is_elsewhere(root, &file) {
-                        let reason = "the statement also has something that the rule takes as harmless";
-                        all.left_out.entry((rule, reason.to_string())).or_default().insert(format!("{file}:{line}"));
-                    }
+        let own = Analyzer { name: OWN.into(), version: None, roots: Vec::new() };
+        let by_text: Vec<_> = calls.iter().copied().filter(|r| matches!(r.test, Test::Text { .. })).collect();
+        let mut capped = false;
+        let mut excused = Vec::new();
+        match calls_by_graph(ctx, calls) {
+            Ok((found, more)) => {
+                capped |= more;
+                for (call, rule, answer) in found {
+                    let mut fact = fact_of(rule, relative_file(root, &call.file), call.line);
+                    all.grounds = match answer {
+                        Answer::Shown(why) => Grounds::Graph(why),
+                        Answer::Possible(why) => {
+                            fact.unsure = true;
+                            Grounds::Graph(why)
+                        }
+                        Answer::Named(why) => Grounds::Name(why),
+                        Answer::Excused => {
+                            excused.push((fact.rule, fact.file, call.line));
+                            continue;
+                        }
+                        Answer::Fine => continue,
+                    };
+                    all.add(fact, &own, false);
                 }
             }
             Err(e) => {
                 result.incomplete = true;
                 result.left_out.push(format!("The rules about single calls were not applied: {e}"));
+            }
+        }
+        match named_calls(ctx, &by_text) {
+            Ok((rows, more)) => {
+                capped |= more;
+                let (facts, left) = calls_that_match(&rows, &by_text, root, &mut all.sources);
+                all.grounds = Grounds::Statement;
+                facts.into_iter().for_each(|f| all.add(f, &own, false));
+                excused.extend(left);
+            }
+            Err(e) => {
+                result.incomplete = true;
+                result.left_out.push(format!("The rules of the rule files about single calls were not applied: {e}"));
+            }
+        }
+        all.grounds = Grounds::Text;
+        if capped {
+            result.incomplete = true;
+            result.left_out.push(format!(
+                "There are more than {MAX_CALLS} calls with a name that a rule asks about, and only that many were read."
+            ));
+        }
+        for (rule, file, line) in excused {
+            if !is_test(&file) && !super::is_elsewhere(root, &file) {
+                let reason = "the call also has something that the rule takes as harmless";
+                all.left_out.entry((rule, reason.to_string())).or_default().insert(format!("{file}:{line}"));
             }
         }
         match tls_settings(ctx) {
@@ -516,6 +486,53 @@ pub struct Call {
     pub line: u32,
 }
 
+/// A call with a rule and what that says about it.
+type Judged<'r> = (calls::Call, &'r CallRule, Answer);
+
+/// The calls that a rule says something about by the facts of the graph, and whether there are more
+/// calls than were read.
+fn calls_by_graph<'r>(
+    ctx: &AgentCtx,
+    rules: &[&'r CallRule],
+) -> Result<(Vec<Judged<'r>>, bool), String> {
+    let rules: Vec<_> = rules.iter().filter_map(|r| match r.test {
+        Test::Graph(test) => Some((*r, test)),
+        Test::Text { .. } => None,
+    }).collect();
+    let names: BTreeSet<&str> = rules.iter().flat_map(|(r, _)| r.calls).copied().collect();
+    if names.is_empty() {
+        return Ok((Vec::new(), false));
+    }
+    let engine = ctx.engine.as_ref().ok_or("no atom is open")?;
+    let ask = json!({"names": names, "limit": MAX_CALLS});
+    let mut reply: Value = engine.lock().unwrap().request("calls", ask).map_err(|e| e.to_string())?;
+    let listed: Vec<calls::Call> = serde_json::from_value(reply["calls"].take()).map_err(|e| e.to_string())?;
+    let mut found = Vec::new();
+    for call in &listed {
+        for (rule, test) in rules.iter().filter(|(r, _)| r.calls.contains(&call.name.as_str())) {
+            match test(call) {
+                Answer::Fine => {}
+                answer => found.push((call.clone(), *rule, answer)),
+            }
+        }
+    }
+    Ok((found, reply["capped"] == true))
+}
+
+fn fact_of(rule: &CallRule, file: String, line: u32) -> Fact {
+    Fact {
+        rule: rule.id.to_string(),
+        cwe: Some(rule.cwe.to_string()),
+        severity: format!("{:?}", rule.severity),
+        unsure: false,
+        title: rule.title.to_string(),
+        file,
+        line: Some(line),
+        advice: Some(rule.remediation.to_string()),
+        reference: format!("rule {}", rule.id),
+    }
+}
+
 /// The calls with a name that one of `rules` asks about, and whether there are more.
 fn named_calls(ctx: &AgentCtx, rules: &[&CallRule]) -> Result<(Vec<Call>, bool), String> {
     let names: BTreeSet<String> = rules.iter().flat_map(|r| r.calls).map(|n| regex::escape(n)).collect();
@@ -547,7 +564,10 @@ pub fn calls_that_match(
     sources: &mut Sources,
 ) -> (Vec<Fact>, Vec<(String, String, u32)>) {
     let compile = |patterns: &[&str]| patterns.iter().filter_map(|p| Regex::new(p).ok()).collect::<Vec<_>>();
-    let compiled: Vec<_> = rules.iter().map(|r| (*r, compile(r.code), compile(r.unless))).collect();
+    let compiled: Vec<_> = rules.iter().filter_map(|r| match r.test {
+        Test::Text { code, unless } => Some((*r, compile(code), compile(unless))),
+        Test::Graph(_) => None,
+    }).collect();
     let (mut facts, mut excused) = (Vec::new(), Vec::new());
     for call in calls {
         let file = relative_file(root, &call.file);
@@ -557,25 +577,13 @@ pub fn calls_that_match(
                 statement if statement.trim().is_empty() => call.code.clone(),
                 statement => statement,
             });
-            let stem = file.rsplit('/').next().unwrap_or("").split('.').next().unwrap_or("");
-            let named = |p: &Regex| rule.file_name && p.is_match(&format!("{stem} = value"));
-            if !code.iter().all(|p| p.is_match(text) || named(p)) {
+            if !code.iter().all(|p| p.is_match(text)) {
                 continue;
             }
             if unless.iter().any(|p| p.is_match(text)) {
                 excused.push((rule.id.to_string(), file.clone(), call.line));
             } else {
-                facts.push(Fact {
-                    rule: rule.id.to_string(),
-                    cwe: Some(rule.cwe.to_string()),
-                    severity: format!("{:?}", rule.severity),
-                    unsure: false,
-                    title: rule.title.to_string(),
-                    file: file.clone(),
-                    line: Some(call.line),
-                    advice: Some(rule.remediation.to_string()),
-                    reference: format!("rule {}", rule.id),
-                });
+                facts.push(fact_of(rule, file.clone(), call.line));
             }
         }
     }
@@ -761,6 +769,56 @@ fn memory_safety(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn weak(rule: &str, unsure: bool, severity: &str) -> Fact {
+        Fact {
+            rule: rule.into(),
+            cwe: Some("CWE-327".into()),
+            severity: severity.into(),
+            unsure,
+            title: rule.into(),
+            file: "a.py".into(),
+            line: Some(3),
+            advice: None,
+            reference: format!("rule {rule}"),
+        }
+    }
+
+    fn analyzer(name: &str) -> Analyzer {
+        Analyzer { name: name.into(), version: None, roots: Vec::new() }
+    }
+
+    #[test]
+    fn a_rule_of_chennai_is_matched_and_a_record_of_an_analyzer_is_proven() {
+        let one = |name: &str, unsure: bool| {
+            let mut found = collect(vec![weak("weak-cipher", unsure, "high")], &analyzer(name), None).findings;
+            found.remove(0)
+        };
+        let ours = one(OWN, false);
+        assert_eq!((ours.proof.state, ours.asserted, ours.proof.path_count), (ProofState::Matched, true, 0));
+        assert!(ours.proof.reason.contains("no analyzer looked at"), "{}", ours.proof.reason);
+        let guess = one(OWN, true);
+        assert_eq!((guess.proof.state, guess.confidence, guess.asserted), (ProofState::Matched, Confidence::Low, false));
+        let theirs = one("atom", true);
+        assert_eq!((theirs.proof.state, theirs.asserted), (ProofState::Proven, true));
+    }
+
+    #[test]
+    fn a_record_of_an_analyzer_takes_the_place_of_a_match_on_its_line() {
+        for order in [[OWN, "atom"], ["atom", OWN]] {
+            let mut all = Collector::new(None);
+            for name in order {
+                let rule = if name == OWN { "weak-cipher" } else { "atom-tls" };
+                all.add(weak(rule, false, "high"), &analyzer(name), false);
+            }
+            let mut result = Facts::default();
+            all.finish(&mut result);
+            assert_eq!(result.findings.len(), 1);
+            assert_eq!(result.findings[0].proof.state, ProofState::Proven);
+            assert_eq!(result.left_out.len(), 1, "{:?}", result.left_out);
+            assert!(result.left_out[0].contains("weak-cipher"), "{:?}", result.left_out);
+        }
+    }
 
     #[test]
     fn kept_records_of_tls_need_the_key_they_were_made_for_and_a_seal() {

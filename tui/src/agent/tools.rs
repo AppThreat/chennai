@@ -488,13 +488,13 @@ fn atom_detail() -> Value {
     })
 }
 
-/// Algorithmic analysis tool: exposes overflowdb2 graph algorithms (pagerank, scc,
-/// dominators, toposort, shortest-path, reachable-by) as a callable tool so the LLM
-/// can reason about structural properties of the codebase.
+/// Algorithmic analysis tool: graph algorithms (pagerank, scc, dominators, toposort,
+/// shortest-path, reachable-by) as a callable tool so the LLM can reason about structural
+/// properties of the codebase.
 fn atom_algorithms() -> Value {
     json!({
         "name": "atom_algorithms",
-        "description": "Run graph algorithms on the atom's call graph or dependency graph. Returns a table of results. Reach for this on structural questions that text search cannot answer: 'what are the most important/central methods' (pagerank), 'what is the blast radius / what calls into X' or 'is auth always on the path to this sink' (dominators, shortest-path, reachable-by), recursion/cycles (scc), or build/order analysis (toposort).\n\nAlgorithms:\n- pagerank (scope: callgraph): rank methods by centrality; use to find 'hottest' / most important methods.\n- scc (scope: callgraph): find strongly connected components (recursive call cycles).\n- toposort (scope: callgraph): topological sort of methods; use for build/ordering analysis.\n- dominators (scope: callgraph): compute immediate dominators on the call graph; use to find 'must-pass-through' gates (e.g. is auth a dominator of a sink?).\n- shortest-path: shortest call-chain between two methods; use 'from' (method fullName) and 'to' (method fullName).\n- reachable-by: tag-based reachability via dataflow engine; use 'sourceTag' and 'sinkTag'.",
+        "description": "Run graph algorithms on the atom's call graph. Returns a table of results. Reach for this on structural questions that text search cannot answer: 'which methods are most central' (pagerank), 'does X call into Y, and how' (shortest-path), 'which functions must every call chain from an entry point pass to reach X' (dominators), recursion (scc), call order (toposort) and tag-based data flow (reachable-by).\n\nAlgorithms:\n- pagerank: rank methods by centrality in the call graph.\n- scc: groups of two or more methods that call each other in a cycle.\n- toposort: methods ordered caller before callee; fails when the calls form a cycle.\n- dominators: the functions on every call chain from the entry points (or from 'from') to the methods matching 'to'; without 'to', the immediate dominator of each reached method. It reads the call graph only: a check that returns before the sink is called is not on the chain, so use atom_controlflow for that.\n- shortest-path: shortest chain of calls, caller to callee, from 'from' to 'to'.\n- reachable-by: tag-based reachability via the dataflow engine; give 'sourceTag' and/or 'sinkTag'.\n\nCallbacks and lambdas that are only passed on have no call edge, so chains do not go into them that way.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -505,7 +505,8 @@ fn atom_algorithms() -> Value {
                 },
                 "scope": {
                     "type": "string",
-                    "description": "Graph scope for pagerank/scc/dominators/toposort: 'callgraph' (default) or 'dependency'"
+                    "description": "Methods for pagerank/scc/toposort: 'internal' or 'external'; all methods when left out",
+                    "enum": ["internal", "external"]
                 },
                 "limit": {
                     "type": "integer",
@@ -514,11 +515,16 @@ fn atom_algorithms() -> Value {
                 },
                 "from": {
                     "type": "string",
-                    "description": "Source method fullName for shortest-path"
+                    "description": "Full name or regex of the methods to start from, for shortest-path (required) and dominators (default: the entry points)"
                 },
                 "to": {
                     "type": "string",
-                    "description": "Target method fullName for shortest-path"
+                    "description": "Full name or regex of the methods to reach, for shortest-path (required) and dominators"
+                },
+                "maxDepth": {
+                    "type": "integer",
+                    "description": "Most calls a shortest-path chain may have (default: 20)",
+                    "default": 20
                 },
                 "sourceTag": {
                     "type": "string",

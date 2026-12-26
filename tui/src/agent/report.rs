@@ -11,7 +11,7 @@ use crate::evidence::TransitionItem;
 use super::audit::{AuditOutcome, DEFAULT_PIPELINE, StageResult};
 use super::coverage::{self, Coverage, CoveredStage};
 use super::export::{self, RootComponent};
-use super::finding::{Finding, FindingSet, RunProfile, Severity};
+use super::finding::{regrade_record, Finding, FindingSet, RunProfile, Severity};
 use super::markdown;
 use super::proof::{Analyzer, ProofState};
 use super::record::{ChangeInfo, Group, Scope, ThreatModelInfo, Verdict};
@@ -160,6 +160,7 @@ pub fn hidden_lines(selection: &Selection<'_>, view: &View) -> Vec<String> {
             ("outside the change", None),
             ("in dependencies", None),
             ("refuted by review", None),
+            ("matched only by a pattern", Some(ProofState::Matched)),
             ("refuted", Some(ProofState::Refuted)),
             ("mismatch", Some(ProofState::Mismatch)),
             ("error", Some(ProofState::Error)),
@@ -224,6 +225,27 @@ pub struct Report {
     pub post_quantum: Option<Vec<TransitionItem>>,
 }
 
+/// Give the findings of an earlier chennai the state they have now, and count them again.
+fn regrade(document: &mut Value) {
+    let Some(findings) = document["findings"].as_array_mut() else { return };
+    let before = findings.clone();
+    findings.iter_mut().for_each(regrade_record);
+    if *findings == before {
+        return;
+    }
+    let count = |test: &dyn Fn(&Value) -> bool| findings.iter().filter(|f| test(f)).count();
+    let states = ["proven", "matched", "refuted", "mismatch", "error", "not_assessed"];
+    let by_state: serde_json::Map<String, Value> =
+        states.iter().map(|s| ((*s).to_string(), count(&|f| f["proof"]["state"] == *s).into())).collect();
+    let asserted = count(&|f| f["asserted"] == true);
+    let confirmed = count(&|f| f["asserted"] == true && f["confidence"] == "Confirmed");
+    if let Some(totals) = document.get_mut("totals") {
+        totals["asserted"] = asserted.into();
+        totals["confirmed"] = confirmed.into();
+        totals["by_state"] = by_state.into();
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Tool {
     pub version: String,
@@ -247,6 +269,8 @@ impl Report {
                 ));
             }
         }
+        let mut document = document;
+        regrade(&mut document);
         let recorded = document.get("coverage").is_some();
         let mut report: Report =
             serde_json::from_value(document).map_err(|e| format!("malformed {SCHEMA}: {e}"))?;
@@ -283,6 +307,7 @@ impl Report {
         let mut document: Value =
             serde_json::from_str(&text).map_err(|e| fail(format!("not JSON: {e}")))?;
         redact_value(&mut document);
+        regrade(&mut document);
         let report = Report::parse(document.clone()).map_err(fail)?;
         Ok((report, document))
     }
@@ -514,6 +539,7 @@ fn totals(findings: &FindingSet) -> Value {
         "confirmed": findings.confirmed_count(),
         "by_state": {
             "proven": in_state(ProofState::Proven),
+            "matched": in_state(ProofState::Matched),
             "refuted": in_state(ProofState::Refuted),
             "mismatch": in_state(ProofState::Mismatch),
             "error": in_state(ProofState::Error),
@@ -740,6 +766,7 @@ pub mod tests {
             ProofState::Mismatch,
             ProofState::Error,
             ProofState::NotAssessed,
+            ProofState::Matched,
         ];
         let mut findings = FindingSet::new();
         for (line, state) in (1..).zip(states) {
@@ -756,6 +783,10 @@ pub mod tests {
                     version: None,
                     roots: vec!["framework-input".into()],
                 });
+            }
+            if state == ProofState::Matched {
+                proof.kind = ProofKind::Evidence;
+                proof.analyzer = Some(Analyzer { name: "chennai".into(), version: None, roots: Vec::new() });
             }
             let mut finding = Finding {
                 id: String::new(),
@@ -833,12 +864,37 @@ pub mod tests {
     }
 
     #[test]
+    fn a_report_that_called_a_match_proven_is_read_as_matched() {
+        let ctx = run();
+        let mut document = render(SchemaVersion::V2, &ctx, "audit", Some("/p"), None);
+        // As an earlier chennai wrote the finding of a rule whose guess it was not sure of.
+        let findings = document["findings"].as_array_mut().unwrap();
+        let old = findings.iter_mut().find(|f| f["proof"]["state"] == "matched").unwrap();
+        old["proof"]["state"] = json!("proven");
+        old["confidence"] = json!("Low");
+        old["asserted"] = json!(true);
+        let fingerprint = old["fingerprint"].clone();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("report.json");
+        std::fs::write(&file, document.to_string()).unwrap();
+
+        let (report, read) = Report::read(&file).unwrap();
+        let found = report.findings.iter().find(|f| f.fingerprint == fingerprint.as_str().unwrap()).unwrap();
+        assert_eq!((found.proof.state, found.asserted), (ProofState::Matched, false));
+        assert_eq!(read["totals"]["by_state"]["matched"], 1);
+        assert_eq!(read["totals"]["by_state"]["proven"], 1);
+        assert_valid(&read);
+        let v1 = v1_finding(found);
+        assert_eq!((&v1["reachable"], &v1["proof"]["verified"]), (&json!(false), &json!(false)));
+    }
+
+    #[test]
     fn v2_documents_match_the_schema() {
         let ctx = run();
         let outcome = AuditOutcome {
             pipeline: vec!["recon".into()],
             stages: profile_stages(&ctx.run_profile.lock().unwrap()).1,
-            total_findings: 5,
+            total_findings: 6,
             confirmed_findings: 1,
         };
         let audit = render(SchemaVersion::V2, &ctx, "audit", Some("/p"), Some(&outcome));
@@ -846,14 +902,20 @@ pub mod tests {
         assert_valid(&render(SchemaVersion::V2, &ctx, "orchestrate", Some("/p"), None));
         assert_valid(&render(SchemaVersion::V2, &ctx, "single", None, None));
 
-        assert_eq!(audit["findings"].as_array().unwrap().len(), 5);
+        assert_eq!(audit["findings"].as_array().unwrap().len(), 6);
         assert_eq!(audit["pipeline"], json!(["recon"]));
-        assert_eq!(audit["analyzers"], json!([{"name": "atom", "version": null, "roots": ["framework-input"]}]));
+        assert_eq!(
+            audit["analyzers"],
+            json!([
+                {"name": "atom", "version": null, "roots": ["framework-input"]},
+                {"name": "chennai", "version": null, "roots": []},
+            ])
+        );
         assert_eq!(
             audit["totals"],
             json!({
-                "findings": 5, "asserted": 3, "confirmed": 1,
-                "by_state": {"proven": 1, "refuted": 1, "mismatch": 1, "error": 1, "not_assessed": 1},
+                "findings": 6, "asserted": 4, "confirmed": 1,
+                "by_state": {"proven": 1, "matched": 1, "refuted": 1, "mismatch": 1, "error": 1, "not_assessed": 1},
             })
         );
     }
@@ -925,7 +987,7 @@ pub mod tests {
         let outcome = AuditOutcome {
             pipeline: vec![],
             stages: vec![],
-            total_findings: 5,
+            total_findings: 6,
             confirmed_findings: 1,
         };
         let audit = render(SchemaVersion::V1, &ctx, "audit", Some("/p"), Some(&outcome));

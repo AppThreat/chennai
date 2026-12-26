@@ -70,3 +70,24 @@ def done():
 def done_there():
     forward(url_for("back"))
     return forward_any(request.args.get("next"))
+
+
+# The framework calls the function too, so the call with a fixed value says nothing.
+@app.route("/visit/<path:address>")
+def visit(address):
+    return redirect(address)  # scan: open-redirect
+
+
+@app.route("/visit-home")
+def visit_home():
+    return visit("/home")
+
+
+# Only the name is one of a conversion to a number.
+def time(value):
+    return value
+
+
+@app.route("/later")
+def later():
+    return redirect(time(request.args["next"]))  # scan: open-redirect

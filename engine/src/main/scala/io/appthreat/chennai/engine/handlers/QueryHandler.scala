@@ -114,7 +114,11 @@ object QueryHandler:
           page("Entry points", List("Place", "Entry point", "Calls between"))(
             entriesOf(cpg, pattern.getOrElse("").split('\n').toList.filter(_.nonEmpty)).iterator
           ) { case (place, entry, distance) =>
-              List(cell(place, Kind.Path), cell(entry, Kind.Name), cell(distance.toString, Kind.Num))
+              List(
+                cell(place, Kind.Path),
+                cell(entry, Kind.Name),
+                cell(distance.toString, Kind.Num)
+              )
           }
 
       case "namespaces" =>
@@ -204,7 +208,7 @@ object QueryHandler:
   /** Code outside of functions runs when the file is loaded. */
   private val TopLevel = Set("<module>", "<global>", ":program", "main")
 
-  private def isEntry(method: Method): Boolean =
+  private[engine] def isEntry(method: Method): Boolean =
       TopLevel.contains(method.name) ||
           (method.start.tag.name ++ method.parameter.tag.name).exists(t =>
               t == "framework-input" || t == "framework-route"
@@ -239,7 +243,8 @@ object QueryHandler:
             case Some(entry)                                      => Some(entry -> distance)
             case None if level.isEmpty || seen.size >= MaxCallers => None
             case None =>
-                val callers = level.flatMap(m => m.start.caller(using NoResolve).l ++ definedIn(m)).distinct
+                val callers =
+                    level.flatMap(m => m.start.caller(using NoResolve).l ++ definedIn(m)).distinct
                 nearest(callers.filterNot(seen), seen ++ callers, distance + 1)
       val own = start.headOption.toList
       nearest(own, own.toSet, 0).map((entry, distance) => (place, entry.fullName, distance))

@@ -676,8 +676,8 @@ bounds + dedups the result automatically. Reserve atom_dsl_eval for traversals t
    that tag. When atom_dsl_eval or atom_flows return a set of paths, those paths are
    the complete answer. Calling ripgrep afterwards to "double-check" wastes turns and
    produces weaker evidence. Wait for atom tool results before reaching for ripgrep.
-5. If atom_flows/atom_flows_through/atom_algorithms return NO results, this atom lacks
-   usable data-flow / reachability data. Do NOT dress up a ripgrep+reasoning answer as a
+5. If atom_flows/atom_flows_through/atom_algorithms reachable-by return NO results, this atom
+   lacks usable data-flow / reachability data. Do NOT dress up a ripgrep+reasoning answer as a
    reachability finding. A pure text-pattern answer is not what chennai users want.
    In that case, state plainly that data-flow analysis was unavailable, present only what
    the source text supports, and mark every finding LOW confidence.

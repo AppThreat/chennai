@@ -14,7 +14,7 @@ use super::cwe::cwe_family;
 use super::fingerprint::{fingerprint, relative_file};
 use super::record::{Rating, Reproduction, ReproductionState, Review, Scope, StageStatus, Verdict};
 use super::triage::Triage;
-use super::proof::{FlowPath, Proof, ProofKind, ProofState};
+use super::proof::{FlowPath, Proof, ProofKind, ProofState, shown_by_data_flow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -123,25 +123,69 @@ pub struct OtherSink {
     pub state: ProofState,
 }
 
-/// A proven finding is asserted, and so is one that could not be checked unless its confidence
-/// is low.
+/// A proven finding is asserted. One that only a pattern matched, or that could not be checked,
+/// is asserted unless its confidence is low.
 pub fn asserted(state: ProofState, confidence: &Confidence) -> bool {
     match state {
         ProofState::Proven => true,
-        ProofState::Error | ProofState::NotAssessed => *confidence != Confidence::Low,
+        ProofState::Matched | ProofState::Error | ProofState::NotAssessed => *confidence != Confidence::Low,
         ProofState::Refuted | ProofState::Mismatch => false,
     }
 }
 
 /// How good a proof is as a reason to keep one record of a finding over another. An answer from
 /// an analyzer stands against a later submission that nothing checked.
+///
+/// A match of a pattern is no answer of an analyzer, so a proof and a refutation go before it.
+/// It goes before a mismatch, which says that a claimed path is not the one the analyzer found
+/// and nothing about what is written at the place, and before a claim that nothing checked,
+/// because a rule did read the code and every run repeats it.
 fn proof_rank(state: ProofState) -> u8 {
     match state {
         ProofState::Proven => 0,
         ProofState::Refuted => 1,
-        ProofState::Mismatch => 2,
-        ProofState::NotAssessed => 3,
-        ProofState::Error => 4,
+        ProofState::Matched => 2,
+        ProofState::Mismatch => 3,
+        ProofState::NotAssessed => 4,
+        ProofState::Error => 5,
+    }
+}
+
+/// [`proof_rank`] of a finding. Finding no path says nothing about a weakness that a data flow
+/// cannot show, such as a weak cipher, so it does not go before a match of the pattern for it.
+/// A match with low confidence is a guess of a rule, which takes the place of nothing else.
+fn finding_rank(finding: &Finding) -> u8 {
+    let unshowable = finding.proof.kind == ProofKind::Dataflow
+        && finding.cwe.as_deref().is_some_and(|cwe| !shown_by_data_flow(cwe));
+    match finding.proof.state {
+        ProofState::Refuted if unshowable => proof_rank(ProofState::Mismatch),
+        ProofState::Matched if finding.confidence == Confidence::Low => proof_rank(ProofState::Error) + 1,
+        state => proof_rank(state),
+    }
+}
+
+/// The analyzer that the rules of chennai name in a proof.
+pub const OWN_ANALYZER: &str = "chennai";
+
+/// Give a finding of an earlier chennai the state it has now. Those versions called a match of
+/// their own rules proven. The fingerprint stays, so what a person decided about it stays.
+pub(crate) fn regrade_record(record: &mut serde_json::Value) {
+    let proof = &record["proof"];
+    let ours = proof["kind"] == "evidence" && proof["state"] == "proven" && proof["analyzer"]["name"] == OWN_ANALYZER;
+    if !ours {
+        return;
+    }
+    record["proof"]["state"] = "matched".into();
+    for other in record["other_sinks"].as_array_mut().into_iter().flatten() {
+        if other["state"] == "proven" {
+            other["state"] = "matched".into();
+        }
+    }
+    if record["confidence"] == "Confirmed" {
+        record["confidence"] = "Plausible".into();
+    }
+    if record["confidence"] == "Low" && record["asserted"] == true {
+        record["asserted"] = false.into();
     }
 }
 
@@ -209,7 +253,7 @@ impl Finding {
     fn cap_confidence(&mut self) {
         match self.proof.state {
             ProofState::Proven => {}
-            ProofState::Error | ProofState::NotAssessed => {
+            ProofState::Matched | ProofState::Error | ProofState::NotAssessed => {
                 if self.confidence == Confidence::Confirmed {
                     self.confidence = Confidence::Plausible;
                 }
@@ -225,6 +269,7 @@ impl Finding {
     /// Read a persisted finding. One written by chennai 1.x was never checked against its claim,
     /// so its `verified` flag counts for nothing and it loads as not assessed.
     fn from_record(mut record: serde_json::Value, source_root: Option<&str>) -> Option<Self> {
+        regrade_record(&mut record);
         let proof = record.get_mut("proof")?;
         if proof.get("state").is_none() {
             let expr = proof.get("expr").and_then(|v| v.as_str()).unwrap_or_default();
@@ -255,7 +300,7 @@ impl Finding {
     /// Whether `self` is the record to keep of the two. The trailing fields only make the choice
     /// independent of the order of submission.
     fn beats(&self, other: &Finding) -> bool {
-        let key = |f: &Finding| (proof_rank(f.proof.state), f.severity.clone(), f.confidence.clone());
+        let key = |f: &Finding| (finding_rank(f), f.severity.clone(), f.confidence.clone());
         let tie = |f: &Finding| {
             (f.sink.file.clone(), f.sink.line, f.title.clone(), f.proof.reference.clone())
         };
@@ -437,6 +482,7 @@ impl FindingSet {
         let refuted = self.findings.iter().filter(|f| f.refuted()).count();
         let set_aside = self.findings.iter().filter(|f| f.set_aside()).count();
         let states = [
+            (ProofState::Matched, "matched only by a pattern"),
             (ProofState::Refuted, "refuted"),
             (ProofState::Mismatch, "mismatch"),
             (ProofState::Error, "error"),
@@ -892,6 +938,11 @@ mod tests {
     use super::*;
     use crate::agent::proof::FlowStep;
     use crate::agent::process_note::ProcessNote;
+    use crate::agent::fingerprint::fingerprint;
+
+    fn fingerprint_of(finding: &Finding) -> String {
+        fingerprint(finding, None)
+    }
 
     fn proof(state: ProofState) -> Proof {
         Proof::without_witness(ProofKind::Dataflow, state, "sink.reachableByFlows(source)", "why", None)
@@ -953,6 +1004,9 @@ mod tests {
         for (state, claimed, kept, shown) in [
             (ProofState::Proven, Confirmed, Confirmed, true),
             (ProofState::Proven, Low, Low, true),
+            (ProofState::Matched, Confirmed, Plausible, true),
+            (ProofState::Matched, Plausible, Plausible, true),
+            (ProofState::Matched, Low, Low, false),
             (ProofState::Error, Confirmed, Plausible, true),
             (ProofState::NotAssessed, Confirmed, Plausible, true),
             (ProofState::NotAssessed, Low, Low, false),
@@ -996,6 +1050,83 @@ mod tests {
             assert_eq!(set.findings.len(), 1);
             assert_eq!(set.findings[0].proof.state, ProofState::Proven);
             assert!(set.findings[0].other_sinks.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_match_goes_after_what_an_analyzer_answered_and_before_what_nothing_checked() {
+        let kept = |cwe: &str, others: ProofState| {
+            let at = |state| finding(Severity::High, Confidence::Plausible, cwe, "a.py", 3, state);
+            let mut states = Vec::new();
+            for pair in [[ProofState::Matched, others], [others, ProofState::Matched]] {
+                let mut set = FindingSet::new();
+                pair.into_iter().for_each(|s| {
+                    set.add(at(s));
+                });
+                states.push(set.findings[0].proof.state);
+            }
+            assert_eq!(states[0], states[1]);
+            states[0]
+        };
+        for stronger in [ProofState::Proven, ProofState::Refuted] {
+            assert_eq!(kept("CWE-89", stronger), stronger);
+        }
+        for weaker in [ProofState::Mismatch, ProofState::NotAssessed, ProofState::Error] {
+            assert_eq!(kept("CWE-89", weaker), ProofState::Matched);
+        }
+        // A data flow cannot show a weak cipher, so finding no path does not speak against the pattern.
+        assert_eq!(kept("CWE-327", ProofState::Refuted), ProofState::Matched);
+        assert_eq!(kept("CWE-327", ProofState::Proven), ProofState::Proven);
+    }
+
+    #[test]
+    fn a_guess_of_a_rule_does_not_hide_a_claim_on_the_same_line() {
+        let claim = || finding(Severity::Medium, Confidence::Plausible, "CWE-89", "a.py", 3, ProofState::NotAssessed);
+        let guess = || finding(Severity::High, Confidence::Low, "CWE-89", "a.py", 3, ProofState::Matched);
+        for pair in [[claim(), guess()], [guess(), claim()]] {
+            let mut set = FindingSet::new();
+            pair.into_iter().for_each(|f| {
+                set.add(f);
+            });
+            assert_eq!(set.findings.len(), 1);
+            assert_eq!((set.findings[0].proof.state, set.findings[0].asserted), (ProofState::NotAssessed, true));
+        }
+    }
+
+    #[test]
+    fn a_match_that_was_recorded_as_proven_loads_as_matched_and_keeps_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".chen").join("agent-state");
+        std::fs::create_dir_all(&state).unwrap();
+        let record = |line: u32, confidence: Confidence, analyzer: &str| {
+            let mut f = finding(Severity::High, Confidence::Plausible, "CWE-295", "a.py", line, ProofState::Proven);
+            f.confidence = confidence;
+            f.proof.kind = ProofKind::Evidence;
+            // Without code to read, the reference keeps the findings apart.
+            f.proof.reference = format!("record {line}");
+            f.proof.analyzer =
+                Some(crate::agent::proof::Analyzer { name: analyzer.into(), version: None, roots: Vec::new() });
+            f.settle(None);
+            (serde_json::to_value(&f).unwrap(), f.fingerprint)
+        };
+        let records = [
+            record(3, Confidence::Plausible, "chennai"),
+            record(30, Confidence::Low, "chennai"),
+            record(60, Confidence::Low, "atom"),
+        ];
+        let all: Vec<_> = records.iter().map(|r| r.0.clone()).collect();
+        let path = state.join("findings.json");
+        crate::agent::seal::write_sealed(&path, &serde_json::to_string(&all).unwrap()).unwrap();
+
+        let loaded = FindingSet::load(dir.path().to_str());
+        let of = |line| loaded.findings.iter().find(|f| f.sink.line == Some(line)).unwrap();
+        assert_eq!((of(3).proof.state, of(3).asserted), (ProofState::Matched, true));
+        assert_eq!((of(30).proof.state, of(30).asserted), (ProofState::Matched, false));
+        assert_eq!((of(60).proof.state, of(60).asserted), (ProofState::Proven, true));
+        for (line, (_, fingerprint)) in [3, 30, 60].into_iter().zip(&records) {
+            assert_eq!(&of(line).fingerprint, fingerprint);
+            // The state takes no part in the name, so a decision about the finding stays.
+            assert_eq!(&fingerprint_of(of(line)), fingerprint);
         }
     }
 

@@ -119,7 +119,8 @@ pub(crate) fn add_of_runs(
     let mut looked = Looked::new(root.to_str(), reports);
     let mut changed = 0;
     let mut own = FindingSet::default();
-    for record in records {
+    for mut record in records {
+        crate::agent::finding::regrade_record(&mut record);
         let Ok(mut kept) = serde_json::from_value::<Finding>(record) else { continue };
         let same = |f: &Finding| f.fingerprint == kept.fingerprint || f.is_same(&kept);
         if out_of_scope.iter().any(same) {

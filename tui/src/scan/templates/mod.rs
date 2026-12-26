@@ -627,7 +627,7 @@ fn finding(
     let analyzer = Analyzer { name: "chennai".into(), version: None, roots: Vec::new() };
     let mut proof = Proof::without_witness(
         ProofKind::Dataflow,
-        ProofState::NotAssessed,
+        ProofState::Matched,
         &format!("rule {RULE} in {}:{}", page.file, value.line),
         reason,
         Some(analyzer),

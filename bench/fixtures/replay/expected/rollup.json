@@ -68,6 +68,7 @@
       },
       "hidden_by_state": {
         "error": 0,
+        "matched": 0,
         "mismatch": 1,
         "not_assessed": 1,
         "proven": 0,

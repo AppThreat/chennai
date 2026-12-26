@@ -1,13 +1,16 @@
 # chennai
 
-chennai finds weaknesses in source code and binaries on your own machine and shows the path that proves each one.
+chennai finds weaknesses in source code and binaries on your own machine. Where an analyzer follows input to a
+dangerous call, it shows the path that proves it.
 
 ![The terminal interface of chennai: a list of findings, and the path and code of an SQL injection](docs/images/terminal-findings.svg)
 
 The analysis is real. Analyzers ([atom](https://github.com/AppThreat/atom),
 [rusi, golem, kosi](https://github.com/cdxgen/cdxgen-plugins-bin), [dosai](https://github.com/owasp-dep-scan/dosai)
 and [blint](https://github.com/owasp-dep-scan/blint)) read your code, and a fixed set of rules follows input to
-dangerous calls. A finding carries that path as its proof, step by step, so that you can check it. Scanning needs no
+dangerous calls. Such a finding carries that path as its proof, step by step, so that you can check it. Some rules,
+such as those for a password in the code or an unescaped value in a page template, only match a pattern or a name in the
+code. Their findings say `matched`, not `proven`, and the report counts both kinds. Scanning needs no
 model, no key and no network, and the same code gives the same report. An agent is there if you want one: with the
 key of an Anthropic or OpenAI compatible model it can answer questions, audit the code and write patches, using the
 same tools you can run yourself.

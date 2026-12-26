@@ -213,11 +213,13 @@ claimed source and ends at the claimed sink, within two lines.
 | State          | Meaning                                                   | Confidence      | Asserted             |
 | -------------- | --------------------------------------------------------- | --------------- | -------------------- |
 | `proven`       | The analyzer reproduced the claim                         | as claimed      | yes                  |
+| `matched`      | A pattern of a rule of chennai fits the code              | at most Plausible | unless Low         |
 | `mismatch`     | It returned paths or records, none matching the claim     | Low             | no                   |
 | `refuted`      | It ran to completion and found nothing                    | Low             | no                   |
 | `error`        | It failed, so nothing is known; the proof can be retried  | at most Plausible | unless Low         |
 | `not_assessed` | Nothing checked the claim, or not every path was searched | at most Plausible | unless Low         |
 
+`matched` comes only from the rules of [`chennai scan`](scan.md), never from `report_finding`.
 `refuted` says what the analyzer found, not that the code is safe, and `error` and `not_assessed`
 never mean that a path is unreachable. An atom check reads at most 1000 paths of an expression.
 An expression runs once per session when its answer is complete; errors are not remembered.

@@ -11,6 +11,9 @@ chennai triage postpone F-5579 --until 2027-03-31
 chennai triage accept F-6fb3
 ```
 
+The list has the asserted findings, so those that only a pattern suspects, which are `matched` with low
+confidence, are not in it. `report.detailed.md` shows them with their ids.
+
 Reports leave out findings that are dismissed or postponed and say how many there are. `--fail-on` does not
 count them, and the refuter of an audit does not spend tokens on them. An accepted finding stays, with the
 decision beside it. `clear` takes a decision back.

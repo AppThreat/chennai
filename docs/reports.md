@@ -38,6 +38,18 @@ finding is newly asserted. It never calls a missing finding fixed, because a mod
 found before: the finding is "no longer reported" when the new run was complete and had the same
 stages, and "not seen" otherwise.
 
+## Proof states
+
+Each finding has a proof with a state. `proven` means that an analyzer showed the claim, as a data-flow path or
+as a record in its report. `matched` means that a rule of chennai fits the code at that place
+by a pattern or by a name, such as `password`: it is never written as proven, verified or reachable. `refuted`, `mismatch`,
+`error` and `not_assessed` are described in [findings and their proofs](audit.md#findings-and-their-proofs).
+
+`matched` is a value that was added to `chennai.audit.v2`, in the `state` of a proof and of another sink and in
+`totals.by_state`. A program that reads the document has to accept it. A `report.json` or recorded finding of
+an earlier chennai, which called such a match `proven`, is read as `matched`. Its fingerprint stays, so
+decisions about it are kept.
+
 ## JSON output
 
 `--json` works with `chennai audit`, `chennai scan` and with `--ask`, with or without `--orchestrate`. Stdout
@@ -55,4 +67,4 @@ one cause), `coverage`, `evidence` and `post_quantum` (see [evidence from BOMs](
 to decide which findings to act on.
 
 `--schema v1` prints the previous `chennai.audit.v1` shape, where `proof.verified` and
-`reachable` are true only for proven findings. It will be removed after one release.
+`reachable` are true only for proven findings, so they are false for a `matched` one. It will be removed after one release.

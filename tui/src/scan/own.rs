@@ -4,7 +4,8 @@
 //! that lies in the analyzed project is not used on its own, because it could switch rules off.
 
 use crate::shared::programs::RealPath;
-use super::facts::{CALL_RULES, CallRule};
+use super::calls::{CALL_RULES, Test};
+use super::facts::CallRule;
 use super::rules::{Need, Origin, RULES, Rule, Sink};
 use super::run;
 use crate::agent::finding::{Finding, Severity};
@@ -274,9 +275,7 @@ impl RuleSet {
                 severity: severity(&call.severity).map_err(fail)?,
                 title: keep(&call.title),
                 calls: keep_all(&call.calls),
-                code: keep_all(&call.code),
-                unless: keep_all(&call.unless),
-                file_name: false,
+                test: Test::Text { code: keep_all(&call.code), unless: keep_all(&call.unless) },
                 remediation: keep(&call.remediation),
             }));
             self.own.insert(kept.id);

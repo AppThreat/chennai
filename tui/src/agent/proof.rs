@@ -18,6 +18,9 @@ pub enum ProofState {
     /// The analyzer reproduced the claim: a path from the claimed source to the claimed sink, or,
     /// for [`ProofKind::Evidence`], the record the claim names.
     Proven,
+    /// A rule of chennai fits the code at the claimed place by a pattern on its text, or by a name such
+    /// as `password`. It does not show that a value arrives, or that the name says the truth.
+    Matched,
     /// The analyzer ran to completion and found nothing. This says what the analyzer found, not
     /// that the code is safe.
     Refuted,
@@ -43,6 +46,7 @@ impl ProofState {
     pub fn words(self) -> &'static str {
         match self {
             ProofState::Proven => "proven",
+            ProofState::Matched => "matched (a rule fits the code here, by a pattern or a name, which proves nothing)",
             ProofState::Refuted => "refuted (no path found)",
             ProofState::Mismatch => "mismatch (what was found does not match the claim)",
             ProofState::Error => "error (the analyzer failed, nothing is known)",

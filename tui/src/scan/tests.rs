@@ -1,5 +1,7 @@
 use crate::shared::programs::RealPath;
-use super::facts::{Call, CALL_RULES, calls_that_match};
+use super::calls::{CALL_RULES, Test};
+use super::facts::{Call, CallRule, calls_that_match};
+use super::graph::{Facts, Guard, GuardCall, Passed, SinkCall, Start};
 use super::own::{RuleSet, copy, marks, rule_of};
 use super::rules::{self, Input, Need, Origin, RULES};
 use super::*;
@@ -14,7 +16,7 @@ fn step(file: &str, line: u32, code: &str) -> FlowStep {
 /// A path from line 1 to the last line of `text`, with the ends an analyzer gives it.
 fn path(ends: Ends, codes: &[&str]) -> Candidate {
     let steps = codes.iter().zip(1..).map(|(code, line)| step("app.js", line, code)).collect();
-    Candidate { path: FlowPath { id: None, steps }, input: rules::input(&ends.source), ends, builds_text: true }
+    Candidate { path: FlowPath { id: None, steps }, input: rules::input(&ends.source), ends, builds_text: true, facts: None, doubt: None }
 }
 
 fn ends(source: &str, sink: &str, call: &str, argument: Option<(i64, Option<&str>)>) -> Ends {
@@ -54,7 +56,33 @@ fn judge_file(file: &str, name: &str, text: &str, mut candidates: Vec<Candidate>
     for step in candidates.iter_mut().flat_map(|c| &mut c.path.steps) {
         step.file = file.into();
     }
+    for candidate in &mut candidates {
+        if name == "atom" && candidate.facts.is_none() {
+            candidate.facts = Some(plain_facts(candidate, text));
+        }
+    }
     apply(candidates, &analyzer(name), dir.path().to_str(), &RuleSet::built_in(), None)
+}
+
+/// What the engine says of a path with no guard: the call at its end, the texts of the code and the
+/// fixed text that the first argument starts with.
+fn plain_facts(candidate: &Candidate, text: &str) -> Facts {
+    let code = candidate.path.steps.last().map_or(String::new(), |s| s.code.clone());
+    let quoted = regex::Regex::new(r#"'[^']*'|"[^"]*""#).unwrap();
+    let literals = quoted.find_iter(text).map(|m| m.as_str().to_string()).collect();
+    let start = regex::Regex::new(r#"\(\s*['"]([^'"]*)['"]\s*\+"#).unwrap();
+    let starts = start.captures(&code).map(|c| Start { text: c[1].to_string(), followed: true, route: false });
+    Facts { sink: Some(SinkCall { code }), literals, starts: starts.into_iter().collect(), ..Facts::default() }
+}
+
+/// A condition on the value with one call, which said `holds` where the sink is reached.
+fn condition(head: &str, holds: Option<bool>) -> Guard {
+    let calls = vec![GuardCall { head: head.into(), code: format!("{head}value)"), holds }];
+    Guard { kind: "condition".into(), file: "app.js".into(), line: 2, code: format!("{head}value)"), proves: None, address: false, bare: false, calls }
+}
+
+fn passed(head: &str, code: &str) -> Passed {
+    Passed { head: head.into(), code: code.into(), file: "app.js".into(), line: 2 }
 }
 
 /// Code at the sink that has what the rule needs, and code that has not.
@@ -134,7 +162,10 @@ fn every_check_of_a_rule_leaves_the_path_out() {
         let at = sink.arguments.first().map(|n| (*n, None)).or(Some((7, None)));
         for check in rule.checks {
             let text = format!("value = input\nif (!{check} value)) return\n{weak}\n");
-            let candidate = path(ends("http", sink.category, call, at), &["input", "value", weak]);
+            let mut candidate = path(ends("http", sink.category, call, at), &["input", "value", weak]);
+            let mut facts = plain_facts(&candidate, &text);
+            facts.guards.push(condition(check, Some(true)));
+            candidate.facts = Some(facts);
             let found = judge_text(sink.analyzer, &text, vec![candidate]);
             assert!(found.findings.is_empty(), "{} {check}", rule.id);
             assert!(found.left_out[0].contains("app.js:2"), "{:?}", found.left_out);
@@ -144,31 +175,65 @@ fn every_check_of_a_rule_leaves_the_path_out() {
 
 const SQL: &str = "db.query('SELECT ' + value)";
 
-fn sql(codes: &[&str], text: &str) -> Scan {
-    judge_text("atom", text, vec![path(ends("framework-input", "sql", "query", Some((1, None))), codes)])
+/// The finding for a path to a query with these facts, or none.
+fn sql_with(facts: Facts) -> Scan {
+    let mut candidate = path(ends("framework-input", "sql", "query", Some((1, None))), &["input", "value", SQL]);
+    candidate.facts = Some(facts);
+    judge_text("atom", &format!("value = input\nother()\n{SQL}\n"), vec![candidate])
 }
 
 #[test]
-fn a_check_counts_only_for_the_value_and_by_its_whole_name() {
-    let run = |line: &str| sql(&["input", "value", SQL], &format!("value = input\n{line}\n{SQL}\n")).findings.len();
-    assert_eq!(run("log(value)"), 1);
-    assert_eq!(run("if (!ALLOWED.test(value)) return"), 0);
-    // Another value is checked.
-    assert_eq!(run("if (!ALLOWED.test(other)) return"), 1);
-    assert_eq!(run("if (!ALLOWED.test(values)) return"), 1);
+fn a_check_counts_only_when_it_holds_where_the_sink_is_reached() {
+    let run = |guard: Guard| sql_with(Facts { guards: vec![guard], ..Facts::default() });
+    assert!(run(condition("ALLOWED.test(", Some(true))).findings.is_empty());
+    // The sink is reached when the check says no.
+    assert_eq!(run(condition("ALLOWED.test(", Some(false))).findings.len(), 1);
+    // By its whole name.
+    assert_eq!(run(condition("contest(", Some(true))).findings.len(), 1);
+    // The result is kept and nothing is decided by it.
+    let kind = |kind: &str| Guard { kind: kind.into(), ..condition("ALLOWED.test(", None) };
+    assert_eq!(run(kind("before")).findings.len(), 1);
+    assert!(run(kind("statement")).findings.is_empty());
+}
+
+#[test]
+fn a_guard_that_cannot_be_judged_is_named_and_does_not_leave_the_path_out() {
+    let run = |head: &str, holds| {
+        let found = sql_with(Facts { guards: vec![condition(head, holds)], ..Facts::default() });
+        assert_eq!(found.findings.len(), 1, "{head}: {:?}", found.left_out);
+        let finding = &found.findings[0];
+        (finding.confidence.clone(), finding.proof.reason.clone())
+    };
+    let (confidence, reason) = run("isSafe(", Some(true));
+    assert_eq!(confidence, Confidence::Low);
+    assert!(reason.contains("`isSafe`") && reason.contains("only its name"), "{reason}");
+    let (confidence, reason) = run("ALLOWED.test(", None);
+    assert_eq!(confidence, Confidence::Low);
+    assert!(reason.contains("cannot be told"), "{reason}");
+    assert_eq!(run("log(", Some(true)).0, Confidence::Plausible);
 }
 
 #[test]
 fn a_value_that_is_made_a_number_is_left_out() {
-    let run = |code: &str| sql(&["input", code, SQL], &format!("x\ny\n{SQL}\n")).findings.len();
-    assert_eq!(run("n = int(n) if n.isdigit() else n"), 1);
-    assert_eq!(run("n = parseInt(n) || n"), 1);
-    assert_eq!(run("int(input)"), 0);
-    assert_eq!(run("value = parseInt(input, 10)"), 0);
-    assert_eq!(run("value = int(tmp = request.args\ntmp.get('id'))"), 0);
-    // These only have the name in them.
-    assert_eq!(run("print(input)"), 1);
-    assert_eq!(run("value = join(int(a), input)"), 1);
+    let run = |head: &str, code: &str| sql_with(Facts { calls: vec![passed(head, code)], ..Facts::default() }).findings.len();
+    assert_eq!(run("int(", "int(input)"), 0);
+    assert_eq!(run("parseInt(", "parseInt(input, 10)"), 0);
+    assert_eq!(run("print(", "print(input)"), 1);
+    assert_eq!(run("join(", "join(int(a), input)"), 1);
+}
+
+#[test]
+fn a_value_that_the_program_knows_is_left_out() {
+    let run = |origin| sql_with(Facts { origin, ..Facts::default() });
+    assert_eq!(run(None).findings.len(), 1);
+    assert!(run(Some(Vec::new())).left_out[0].contains("the program makes every value of the call itself"));
+    let proven = Guard { proves: Some("a look into a fixed list".into()), ..condition("has(", None) };
+    assert!(run(Some(vec![vec![proven.clone()]])).left_out[0].contains("a look into a fixed list (app.js:2)"));
+    // Every value needs a guard.
+    assert_eq!(run(Some(vec![vec![proven], Vec::new()])).findings.len(), 1);
+    // A fixed start says nothing about a query.
+    let start = Guard { address: true, proves: Some("a fixed start of the address".into()), ..Guard::default() };
+    assert_eq!(run(Some(vec![vec![start]])).findings.len(), 1);
 }
 
 #[test]
@@ -176,7 +241,7 @@ fn paths_to_one_call_are_one_finding_with_the_shortest_as_proof() {
     let at = |source: &str, codes: &[(u32, &str)]| {
         let steps = codes.iter().map(|(line, code)| step("app.js", *line, code)).collect();
         let ends = ends(source, "sql", "query", Some((1, None)));
-        Candidate { path: FlowPath { id: None, steps }, input: rules::input(source), ends, builds_text: true }
+        Candidate { path: FlowPath { id: None, steps }, input: rules::input(source), ends, builds_text: true, facts: None, doubt: None }
     };
     let candidates = || {
         vec![
@@ -274,7 +339,7 @@ fn a_shell_counts_only_for_the_program_it_starts() {
         let steps = vec![step("app.js", 1, "a"), step("app.js", line, "x")];
         let ends = ends("cli", "process-exec", call, None);
         let candidate =
-            Candidate { path: FlowPath { id: None, steps }, input: Input::Local, ends, builds_text: false };
+            Candidate { path: FlowPath { id: None, steps }, input: Input::Local, ends, builds_text: false, facts: None, doubt: None };
         judge_text("rusi", text, vec![candidate]).findings.len()
     };
     let chain = "fn f() {\n    Command::new(\"sh\")\n        .arg(\"-c\")\n        .arg(line)\n        .status();\n}\n";
@@ -294,7 +359,7 @@ fn a_shell_can_be_named_by_a_constant_and_the_context_of_go_is_no_program() {
         let steps = vec![step("app.js", 1, "a"), step("app.js", line, "x")];
         let ends = ends("http", "command-execution", call, Some((at, None)));
         let candidate =
-            Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: false };
+            Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: false, facts: None, doubt: None };
         judge_text("golem", text, vec![candidate])
     };
     let text = "const shell = \"/bin/sh\"\nfunc f() {\n  exec.Command(shell, \"-c\", v)\n}\n";
@@ -308,12 +373,20 @@ fn a_shell_can_be_named_by_a_constant_and_the_context_of_go_is_no_program() {
 
 #[test]
 fn only_the_argument_with_the_value_can_fix_the_host() {
-    let run = |code: &str| {
+    let run = |starts: &[(&str, bool)]| {
+        let code = "requests.get(url)";
         let ends = ends("framework-input", "ssrf", "get", Some((1, None)));
-        judge_text("atom", &format!("x\nurl = y\n{code}\n"), vec![path(ends, &["input", "url", code])]).findings.len()
+        let mut candidate = path(ends, &["input", "url", code]);
+        let starts = starts.iter().map(|(text, followed)| Start { text: text.to_string(), followed: *followed, route: false });
+        candidate.facts = Some(Facts { starts: starts.collect(), ..Facts::default() });
+        judge_text("atom", &format!("x\nurl = y\n{code}\n"), vec![candidate]).findings.len()
     };
-    assert_eq!(run("requests.get(url, headers={'Referer': '/app/' + p})"), 1);
-    assert_eq!(run("requests.get('https://a.example/' + url, timeout=3)"), 0);
+    assert_eq!(run(&[("", true)]), 1);
+    assert_eq!(run(&[("https://a.example/", true)]), 0);
+    assert_eq!(run(&[("https://a.example", true)]), 1, "the host goes on");
+    assert_eq!(run(&[("/search?q=", true)]), 0);
+    assert_eq!(run(&[("https://a.example/", true), ("", true)]), 1, "one way has no fixed start");
+    assert_eq!(run(&[("https://a.example/", true), ("/", false)]), 0);
 }
 
 #[test]
@@ -330,24 +403,37 @@ fn a_template_in_a_constant_is_read() {
 }
 
 #[test]
-fn a_check_inside_the_same_expression_counts() {
-    let run = |step: &str| {
-        let code = &format!("open({step})");
+fn a_call_that_the_value_passes_through_counts() {
+    let run = |head: &str| {
+        let code = "open(name)";
         let ends = ends("framework-input", "file-io", "open", Some((1, None)));
-        judge_text("atom", &format!("{code}\n"), vec![path(ends, &["input", step, code])]).findings.len()
+        let mut candidate = path(ends, &["input", "name", code]);
+        candidate.facts = Some(Facts { calls: vec![passed(head, head)], ..Facts::default() });
+        judge_text("atom", &format!("{code}\n"), vec![candidate]).findings.len()
     };
-    assert_eq!(run("secure_filename(request.args['f'])"), 0);
-    assert_eq!(run("join(D, request.args['f'])"), 1);
+    assert_eq!(run("secure_filename("), 0);
+    assert_eq!(run("join("), 1);
 }
 
-fn broken(text: &str, name: &str) -> Vec<String> {
+/// A rule of a file, which goes by patterns on the statement.
+const TEXT_RULE: CallRule = CallRule {
+    id: "weak-digest",
+    cwe: "CWE-328",
+    severity: Severity::High,
+    title: "A password is hashed with MD5",
+    calls: &["md5"],
+    test: Test::Text { code: &[r"\bmd5\(", "password"], unless: &["bcrypt"] },
+    remediation: "Use bcrypt.",
+};
+
+/// What the rule says about a call: how often it is broken, and how often something excuses it.
+fn broken(text: &str, name: &str) -> (usize, usize) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.py"), text).unwrap();
     let root = dir.path().to_str();
     let call = Call { name: name.into(), code: text.into(), file: "a.py".into(), line: 1 };
-    let rules: Vec<_> = CALL_RULES.iter().collect();
-    let found = calls_that_match(&[call], &rules, root, &mut source::Sources::new(root));
-    found.0.into_iter().map(|f| f.rule).collect()
+    let found = calls_that_match(&[call], &[&TEXT_RULE], root, &mut source::Sources::new(root));
+    (found.0.len(), found.1.len())
 }
 
 #[test]
@@ -366,8 +452,10 @@ fn a_comment_does_not_change_what_a_statement_does() {
     ] {
         assert_eq!(source::without_comments(code, file), rest, "{code}");
     }
-    assert_eq!(broken("h = hashlib.md5(password)  # TODO: bcrypt", "md5"), ["weak-password-hash"]);
-    assert!(broken("h = hashlib.md5(body)  # not a password", "md5").is_empty());
+    assert_eq!(broken("h = hashlib.md5(password)  # TODO: bcrypt", "md5"), (1, 0));
+    assert_eq!(broken("h = hashlib.md5(body)  # not a password", "md5"), (0, 0));
+    assert_eq!(broken("h = bcrypt(hashlib.md5(password))", "md5"), (0, 1));
+    assert_eq!(broken("h = hashlib.md5(password)", "other"), (0, 0));
 }
 
 #[test]
@@ -403,34 +491,11 @@ fn a_path_through_the_change_counts_when_the_finding_shows_another() {
 }
 
 #[test]
-fn a_call_that_is_weak_by_its_code_is_found() {
-    for (rule, name, weak, strong) in [
-        ("weak-password-hash", "md5", "h = hashlib.md5(password.encode())", "h = hashlib.md5(body)"),
-        ("weak-password-hash", "update", "createHash('sha1').update(user.password)", "createHmac('sha1', k).update(b)"),
-        ("weak-password-hash", "sha256", "k = sha256(passphrase)", "bcrypt.hashpw(sha256(password).digest(), salt)"),
-        ("weak-cipher", "getInstance", "Cipher.getInstance(\"DES/CBC/PKCS5Padding\")", "Cipher.getInstance(\"AES/GCM/NoPadding\")"),
-        ("weak-cipher", "getInstance", "Cipher.getInstance(\"AES\")", "Cipher.getInstance(\"RSA/ECB/OAEPPadding\")"),
-        ("weak-cipher", "createCipheriv", "createCipheriv('aes-128-ecb', k, null)", "createCipheriv('aes-256-gcm', k, iv)"),
-        ("weak-cipher", "new", "AES.new(key, AES.MODE_ECB)", "AES.new(key, AES.MODE_GCM)"),
-        ("weak-cipher", "openssl_encrypt", "openssl_encrypt($d, 'des-cbc', $k)", "openssl_encrypt($d, 'aes-256-gcm', $k)"),
-        ("certificate-check-off", "get", "requests.get(url, verify=False)", "requests.get(url, verify=ca)"),
-        ("certificate-check-off", "request", "request({url, rejectUnauthorized: false})", "request({url})"),
-        ("certificate-check-off", "curl_setopt", "curl_setopt($c, CURLOPT_SSL_VERIFYPEER, false)", "curl_setopt($c, CURLOPT_SSL_VERIFYPEER, true)"),
-        ("token-not-verified", "decode", "jwt.decode(t, options={'verify_signature': False})", "jwt.decode(t, key, algorithms=['ES256'])"),
-        ("predictable-secret", "random", "const token = Math.random().toString(36)", "const jitter = Math.random() * 10"),
-        ("predictable-secret", "choice", "reset_token = random.choice(letters)", "token = secrets.choice(letters)"),
-        ("predictable-secret", "randint", "session_id: str = random.randint(1, 9)", "num_tokens = random.randint(1, 9)"),
-        ("debug-server", "run", "app.run(host='0.0.0.0', debug=True)", "app.run(debug=settings.DEBUG)"),
-    ] {
-        assert_eq!(broken(weak, name), [rule], "{weak}");
-        assert!(broken(strong, name).is_empty(), "{strong}");
-        assert!(broken(weak, "other").is_empty());
-    }
+fn every_rule_has_a_name_of_its_own() {
     let ids: BTreeSet<&str> = RULES.iter().map(|r| r.id).chain(CALL_RULES.iter().map(|r| r.id)).collect();
     assert_eq!(ids.len(), RULES.len() + CALL_RULES.len());
-    for rule in CALL_RULES {
-        assert!(rule.code.iter().chain(rule.unless).all(|p| regex::Regex::new(p).is_ok()), "{}", rule.id);
-    }
+    // Only the rules of a file go by patterns.
+    assert!(CALL_RULES.iter().all(|r| matches!(r.test, Test::Graph(_)) && !r.calls.is_empty()));
 }
 
 #[test]
@@ -501,7 +566,10 @@ fn a_rule_file_adds_rules_and_switches_them_off() {
         std::fs::write(dir.path().join("app.js"), format!("x\n{code}\n")).unwrap();
         let ends = ends("http", category, call, Some((1, None)));
         let inner = &code[code.find('(').unwrap() + 1..code.len() - 1];
-        apply(vec![path(ends, &["input", inner, code])], &analyzer("atom"), root, &set, None)
+        let mut candidate = path(ends, &["input", inner, code]);
+        let calls = ["oneLine(", "cleanPath("].into_iter().filter(|c| code.contains(c)).map(|c| passed(c, c));
+        candidate.facts = Some(Facts { calls: calls.collect(), ..plain_facts(&candidate, code) });
+        apply(vec![candidate], &analyzer("atom"), root, &set, None)
     };
     assert_eq!(rule_of(&run("writeAudit(v)", "*", "writeAudit").findings[0]), "audit-log-forging");
     assert!(run("writeAudit(oneLine(v))", "*", "writeAudit").findings.is_empty());
@@ -837,55 +905,43 @@ fn a_bom_and_a_missing_directory_are_refused() {
 
 /// The answer to a path of Python through these steps, whose last one is the call.
 fn python(text: &str, steps: &[(u32, &str)], sink: &str, call: &str, argument: i64) -> Scan {
+    python_with(text, steps, sink, call, argument, None)
+}
+
+fn python_with(text: &str, steps: &[(u32, &str)], sink: &str, call: &str, argument: i64, facts: Option<Facts>) -> Scan {
     let steps: Vec<_> = steps.iter().map(|(line, code)| step("a.py", *line, code)).collect();
     let ends = ends("framework-input", sink, call, Some((argument, None)));
     let path = FlowPath { id: None, steps };
-    judge_file("a.py", "atom", text, vec![Candidate { path, input: Input::Remote, ends, builds_text: false }])
+    judge_file("a.py", "atom", text, vec![Candidate { path, input: Input::Remote, ends, builds_text: false, facts, doubt: None }])
 }
 
 #[test]
 fn an_address_of_the_program_itself_is_no_open_redirect() {
-    let redirect = |lines: &str, steps: &[(u32, &str)], at| python(lines, steps, "framework-output", "redirect", at);
+    let redirect = |steps: &[(u32, &str)], at, facts| {
+        let code = steps.last().unwrap().1;
+        let facts = Facts { sink: Some(SinkCall { code: code.into() }), ..facts };
+        python_with("", steps, "framework-output", "redirect", at, Some(facts))
+    };
     let says = |scan: Scan, why: &str| {
         assert!(scan.findings.is_empty(), "{why}");
         assert!(scan.left_out[0].contains(why), "{:?}", scan.left_out);
     };
-    let text = "code = request.args\nreturn redirect(code)\n";
-    assert_eq!(redirect(text, &[(1, "request.args"), (1, "code"), (2, "redirect(code)")], 1).findings.len(), 1);
-
-    let text = "code = request.args\nreturn redirect('shop-item', code)\n";
-    says(redirect(text, &[(1, "request.args"), (1, "code"), (2, "redirect('shop-item', code)")], 2), "another argument");
-
-    let text = "code = request.args\nurl = reverse('item', args=[code])\nreturn redirect(url)\n";
-    let steps = [(1, "request.args"), (1, "code"), (2, "reverse('item', args=[code])"), (2, "url"), (3, "redirect(url)")];
-    says(redirect(text, &steps, 1), "name of a route");
-
-    let text = "q = request.args\nurl = reverse('items')\nurl += q\nreturn redirect(url)\n";
-    says(redirect(text, &[(1, "request.args"), (1, "q"), (3, "url"), (4, "redirect(url)")], 1), "name of a route");
+    let starts = |text: &str, route| Facts {
+        starts: vec![Start { text: text.into(), followed: !route, route }],
+        ..Facts::default()
+    };
+    let steps = [(1, "request.args"), (1, "code"), (2, "redirect(code)")];
+    assert_eq!(redirect(&steps, 1, Facts::default()).findings.len(), 1);
+    let named = [(1, "request.args"), (1, "code"), (2, "redirect('shop-item', code)")];
+    says(redirect(&named, 2, Facts::default()), "another argument");
+    says(redirect(&steps, 1, starts("", true)), "name of a route");
+    says(redirect(&steps, 1, starts("/shop/", false)), "fixed text");
 
     // `//host/` stays when a slash is cut off, and that is done before any route is matched.
-    let text = "return redirect(request.path[:-1])\n";
-    assert_eq!(redirect(text, &[(1, "request.path"), (1, "redirect(request.path[:-1])")], 1).findings.len(), 1);
-    let text = "base = request.path\nreturn redirect(base)\n";
-    says(redirect(text, &[(1, "request.path"), (1, "base"), (2, "redirect(base)")], 1), "path of the request");
-
-    let text = "q = request.args\nurl = reverse('items')\nurl += '?a'\nurl = q\nreturn redirect(url)\n";
-    let steps = [(1, "request.args"), (1, "q"), (4, "url"), (5, "redirect(url)")];
-    assert_eq!(redirect(text, &steps, 1).findings.len(), 1, "the name gets another value later");
-
-    let text = "q = request.args\nurl = base + '?' + q\nreturn redirect(url)\n";
-    says(redirect(text, &[(1, "request.args"), (1, "q"), (2, "base + '?' + q"), (3, "redirect(url)")], 1), "fixed text");
-    let text = "base = request.args\nurl = base + '?' + q\nreturn redirect(url)\n";
-    let steps = [(1, "request.args"), (1, "base"), (2, "base + '?' + q"), (3, "redirect(url)")];
-    assert_eq!(redirect(text, &steps, 1).findings.len(), 1, "the value comes before the query");
-
-    // A list has a method with the name of the function of Django.
-    let text = "names = request.args\nnames.reverse()\nreturn redirect(names)\n";
-    let steps = [(1, "request.args"), (1, "names"), (2, "names.reverse()"), (3, "redirect(names)")];
-    assert_eq!(redirect(text, &steps, 1).findings.len(), 1);
-
-    let text = "url = request.args\nif _allow_redirect(url):\n    return redirect(url)\n";
-    says(redirect(text, &[(1, "request.args"), (1, "url"), (3, "redirect(url)")], 1), "_allow_redirect");
+    let cut = [(1, "request.path"), (1, "redirect(request.path[:-1])")];
+    assert_eq!(redirect(&cut, 1, Facts::default()).findings.len(), 1);
+    let own = [(1, "request.path"), (1, "base"), (2, "redirect(base)")];
+    says(redirect(&own, 1, Facts::default()), "path of the request");
 }
 
 #[test]
@@ -915,7 +971,7 @@ fn a_query_object_needs_a_document_database() {
         }
         let steps = vec![step(file, 1, "req.query.id"), step(file, 1, call)];
         let ends = ends("framework-input", super::own::ANY_TAG, "find", Some((1, None)));
-        let candidate = Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: false };
+        let candidate = Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: false, facts: None, doubt: None };
         let scan = apply(vec![candidate], &analyzer("atom"), dir.path().to_str(), &RuleSet::built_in(), None);
         assert_eq!(scan.findings.len() + scan.left_out.len(), 1, "{:?}", scan.left_out);
         scan.findings.len()
@@ -957,50 +1013,13 @@ fn a_condition_and_a_check_are_found_in_the_same_function() {
 }
 
 #[test]
-fn a_check_for_null_counts_where_it_keeps_null_from_the_use() {
-    let dir = tempfile::tempdir().unwrap();
-    let check = |body: &str| {
-        let text = format!("int before(char *p) {{\n    if (p == NULL) return 1;\n    return 0;\n}}\n{body}\n");
-        std::fs::write(dir.path().join("a.c"), &text).unwrap();
-        let line = text.lines().position(|l| l.contains("USE")).unwrap() as u32 + 1;
-        Sources::new(dir.path().to_str()).is_checked("a.c", Some(line), "p: may be NULL")
-    };
-    for checked in [
-        "int f(T *p) {\n    if (p == NULL) return 1;\n    USE(p->a);\n}",
-        "int f(T *p) {\n    if (!p) {\n        log();\n        goto out;\n    }\n    USE(p->a);\n}",
-        "int f(T *p) {\n    if (p) {\n        USE(p->a);\n    }\n}",
-        "int f(T *p) {\n    while ((p = next(p)) != NULL) {\n        USE(p->a);\n    }\n}",
-        "int f(T *p) {\n    assert(p != NULL);\n    USE(p->a);\n}",
-        "int f(T *p) {\n    return p && USE(p->a);\n}",
-        "int f(T *p, T *q) {\n    q = grow();\n    if (!q) return 1;\n    p = q;\n    USE(p->a);\n}",
-    ] {
-        assert!(check(checked), "{checked}");
-    }
-    for unchecked in [
-        "int f(T *p) {\n    USE(p->a);\n}",
-        "int f(T *p) {\n    if (!p->ready) return 1;\n    USE(p->a);\n}",
-        "int f(T *p) {\n    if (s->p == NULL) return 1;\n    USE(p->a);\n}",
-        "int f(T *p) {\n    if (p) {\n        p->a = 1;\n    }\n    USE(p->b);\n}",
-        "int f(T *p) {\n    if (!p)\n        log();\n    USE(p->b);\n}",
-        "int f(T *p) {\n    if (!p) return 1;\n    p = next(p);\n    USE(p->b);\n}",
-        "int f(T *p) {\n    if (p == NULL)\n        p = malloc(9);\n    USE(p->a);\n}",
-        "int f(T *p) {\n    free(p);\n    USE(p->b);\n}",
-        "class A {\n    int f(T *p) {\n        if (!p) return 1;\n    }\n    int g(T *p) {\n        USE(p->b);\n    }\n};",
-        "} while (USE(p->b));",
-    ] {
-        assert!(!check(unchecked), "{unchecked}");
-    }
-    assert!(!Sources::new(dir.path().to_str()).is_checked("missing.c", Some(3), "p: may be NULL"));
-}
-
-#[test]
 fn a_statement_with_numbered_placeholders_can_still_hold_input() {
     let run = |text: &str| {
         let line = text.lines().count() as u32;
         let last = text.lines().last().unwrap().trim();
         let steps = vec![step("a.go", 1, "net/http.(*Request)"), step("a.go", line, last)];
         let ends = ends("untrusted-input", "data", "database/sql.DB.Query", None);
-        let candidate = Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: true };
+        let candidate = Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: true, facts: None, doubt: None };
         judge_file("a.go", "golem", text, vec![candidate])
     };
     let safe = run("func f(r *http.Request) {\n\tq := fmt.Sprintf(\"a = $%d\", n)\n\trows, err := db.Query(q, args...)");
@@ -1026,230 +1045,44 @@ fn a_source_file_that_cannot_be_read_makes_the_run_incomplete() {
     assert!(texts.notes.iter().any(|n| n.contains("could not be read") && n.contains("a.py")), "{:?}", texts.notes);
 }
 
-/// Whether the values of the first call named `call` on the line with `USE` are proven for `rule`.
-fn all_proven(rule: &str, file: &str, text: &str, call: &str) -> bool {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join(file), text).unwrap();
-    let line = text.lines().position(|l| l.contains("USE")).unwrap() as u32 + 1;
-    let mut sources = Sources::new(dir.path().to_str());
-    super::checks::proven(&mut sources, rule, file, line, call, None).is_some()
-}
-
 #[test]
-fn a_value_that_a_condition_checks_is_proven_only_where_the_check_holds() {
-    let python = |body: &str| {
-        let text = format!("PAGES = {{'a': '/a'}}\n\ndef view(request):\n    x = request.args['x']\n    y = request.args['y']\n{body}\n");
-        all_proven("open-redirect", "a.py", &text, "redirect")
-    };
-    for proven in [
-        "    if x not in ('/a', '/b'):\n        abort(400)\n    redirect(x)  # USE",
-        "    if x in PAGES:\n        redirect(x)  # USE",
-        "    if x == '/a' and y:\n        redirect(x)  # USE",
-        "    x = PAGES.get(x, '/a')\n    redirect(x)  # USE",
-        "    x = PAGES[x]\n    redirect(x)  # USE",
-        "    if y:\n        x = '/a'\n    elif x:\n        x = '/b'\n    else:\n        x = '/c'\n    redirect(x)  # USE",
-        "    x = int(x)\n    redirect('/n/' + str(uuid4()))  # USE",
-        "    x = url_for('home')\n    x += '?next=' + y\n    redirect(x)  # USE",
-    ] {
-        assert!(python(proven), "{proven}");
-    }
-    for open in [
-        // Another value is checked.
-        "    if y not in PAGES:\n        abort(400)\n    redirect(x)  # USE",
-        // The check comes too late.
-        "    redirect(x)  # USE\n    if x not in PAGES:\n        abort(400)",
-        // It only logs.
-        "    if x not in PAGES:\n        log(x)\n    redirect(x)  # USE",
-        // A list of what is forbidden.
-        "    if x in ('//evil', '/b'):\n        abort(400)\n    redirect(x)  # USE",
-        "    if x not in BLOCKED:\n        redirect(x)  # USE",
-        // Either side of `or` lets the value through.
-        "    if x in PAGES or y:\n        redirect(x)  # USE",
-        // The value changes after the check.
-        "    if x in PAGES:\n        x = y\n        redirect(x)  # USE",
-        // Only one branch gives a fixed value.
-        "    if y:\n        x = '/a'\n    redirect(x)  # USE",
-        "    for n in y:\n        redirect(x)  # USE\n        x = n",
-        "    x = PAGES.get(x, x)\n    redirect(x)  # USE",
-        "    x = '/' + y\n    redirect(x)  # USE",
-        "    if y:\n        pass\n    else:\n        x = '/a'\n    redirect(x)  # USE",
-        "    if y:\n        x = '/a'\n    elif x:\n        pass\n    else:\n        x = '/c'\n    redirect(x)  # USE",
-        "    parts = ['/a']\n    parts.append(y)\n    redirect(parts[0])  # USE",
-    ] {
-        assert!(!python(open), "{open}");
-    }
-}
-
-#[test]
-fn a_value_from_a_function_or_a_caller_is_proven_only_when_all_of_them_are() {
-    let run = |functions: &str| {
-        let text = format!("from flask import redirect, request, url_for\n\n{functions}\n");
-        all_proven("open-redirect", "a.py", &text, "redirect")
-    };
-    let safe = "def safe(t):\n    return urlparse(t).netloc == urlparse(request.host_url).netloc\n\n";
-    let target = "def target():\n    t = request.args['t']\n    if t and safe(t):\n        return t\n    return url_for('home')\n\n";
-    let view = "def view():\n    redirect(target())  # USE\n";
-    assert!(run(&format!("{safe}{target}{view}")));
-    // Read by its body and not by its name.
-    let logs = "def safe(t):\n    log(urlparse(t).netloc)\n    return True\n\n";
-    let denies = "def safe(t):\n    return urlparse(t).netloc != 'evil.example'\n\n";
-    let itself = "def safe(t):\n    other = urlparse(t)\n    return other.netloc == urlparse(t).netloc\n\n";
-    for check in [logs, denies, itself] {
-        assert!(!run(&format!("{check}{target}{view}")), "{check}");
-    }
-    let unchecked = target.replace("return url_for('home')", "return t");
-    assert!(!run(&format!("{safe}{unchecked}{view}")));
-    // Two functions of one name: which is meant is not known.
-    let twice = "class A:\n    def target(self):\n        return '/a'\n\n";
-    assert!(run(&format!("{safe}{target}{twice}{view}")), "a method is not what a plain call means");
-    assert!(!run(&format!("{safe}{target}{target}{view}")));
-
-    let ensure = "def ensure(v):\n    if v not in ('/a', '/b'):\n        raise ValueError(v)\n\n";
-    let checked = "def view():\n    t = request.args['t']\n    ensure(t)\n    redirect(t)  # USE\n";
-    assert!(run(&format!("{ensure}{checked}")));
-    for weak in [ensure.replace("raise ValueError(v)", "log(v)"), ensure.replace("raise ValueError(v)", "return")] {
-        assert!(!run(&format!("{weak}{checked}")), "{weak}");
-    }
-    assert!(!run(&format!("{ensure}{}", checked.replace("ensure(t)", "ensure(other)"))));
-
-    let forward = "def forward(to):\n    redirect(to)  # USE\n\n";
-    let one = "def one():\n    forward(url_for('home'))\n\n";
-    let two = "def two():\n    forward(request.args['t'])\n";
-    assert!(run(&format!("{forward}{one}")));
-    assert!(!run(&format!("{forward}{one}{two}")));
-    assert!(!run(forward), "no caller is visible");
-    assert!(!run(&format!("{forward}{one}register(forward)\n")), "anything may call it");
-    assert!(!run(&format!("@app.route('/f')\n{forward}{one}")));
-}
-
-#[test]
-fn a_number_of_each_part_is_a_check_and_a_pattern_only_of_all_of_the_value() {
-    let php = |body: &str| all_proven("command-injection", "a.php", &format!("<?php\nfunction f() {{\n    $a = $_GET['a'];\n{body}\n}}\n"), "system");
-    assert!(php("    if (is_numeric($a)) {\n        system('ping ' . $a); // USE\n    }"));
-    assert!(php("    if (!preg_match('/^[a-z0-9]+$/', $a)) {\n        return;\n    }\n    system(\"ping $a\"); // USE"));
-    assert!(!php("    if (is_numeric($a[0])) {\n        system('ping ' . $a); // USE\n    }"));
-    assert!(!php("    if (!preg_match('/^[a-z0-9]+/', $a)) {\n        return;\n    }\n    system('ping ' . $a); // USE"));
-    assert!(!php("    if (in_array($a, ['1', '2'])) {\n        system('ping ' . $a); // USE\n    }"));
-    assert!(!php("    if (!is_numeric($a)) {\n        error_log($a);\n    }\n    system('ping ' . $a); // USE"));
-    assert!(!php("    system('ping'); // USE"), "constants only: the value is elsewhere");
-}
-
-#[test]
-fn a_check_of_c_counts_when_it_covers_the_use() {
-    let bounded = |rule: &str, title: &str, body: &str| {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.c"), format!("void f(const char *s, size_t len, size_t n)\n{{\n{body}\n}}\n")).unwrap();
-        let line = body.lines().position(|l| l.contains("USE")).unwrap() as u32 + 3;
-        let mut sources = Sources::new(dir.path().to_str());
-        super::checks::bounded(&mut sources, "a.c", Some(line), rule, title).is_some()
-    };
-    let copy = |body: &str| bounded("MS-BOUND-002", "len: copy", body);
-    assert!(copy("    char *d = x_malloc(len + 1);\n    memcpy(d, s, len); /* USE */"));
-    assert!(!copy("    char *d = x_malloc(n + 1);\n    memcpy(d, s, len); /* USE */"));
-    assert!(!copy("    char *d = x_malloc(len + 1);\n    len = len + n;\n    memcpy(d, s, len); /* USE */"));
-    assert!(!copy("    char *d = x_malloc(len + 1);\n    d = other;\n    memcpy(d, s, len); /* USE */"));
-    assert!(!copy("    char *d = small;\n    if (n) {\n        d = x_malloc(len + 1);\n    }\n    memcpy(d, s, len); /* USE */"));
-    assert!(!copy("    char *d = x_malloc(len + 1);\n    memcpy(d + n, s, len); /* USE */"));
-    let sum = |body: &str| bounded("MS-INT-001", "len + n: sum", body);
-    assert!(sum("    if (len + n <= len)\n        return;\n    p = malloc(len + n); /* USE */"));
-    assert!(!sum("    if (len + n <= len)\n        log();\n    p = malloc(len + n); /* USE */"));
-    assert!(!sum("    p = malloc(len + n); /* USE */\n    if (len + n <= len)\n        return;"));
-    assert!(!sum("    if (len + 1 <= len)\n        return;\n    p = malloc(len + n); /* USE */"));
-    let cast = |body: &str| bounded("MS-INT-002", "(int)len: cast", body);
-    assert!(cast("    if (len > INT_MAX) return;\n    g((int)len); /* USE */"));
-    assert!(!cast("    if (n > INT_MAX) return;\n    g((int)len); /* USE */"));
-    assert!(!cast("    if (len > UINT_MAX) return;\n    g((int)len); /* USE */"));
-}
-
-#[test]
-fn what_only_looks_checked_is_not_proven() {
-    let mut failed = false;
-    let script = |body: &str| {
-        let text = format!("const PAGES = {{'a': '/a'}};\n\nfunction view(req, res) {{\n  let x = req.query.x;\n{body}\n}}\n");
-        all_proven("open-redirect", "a.js", &text, "redirect")
-    };
-    assert!(script("  if (x === '/a') {\n    res.redirect(x); // USE\n  }"));
-    assert!(script("  if (x === '/a')\n    res.redirect(x); // USE"));
-    assert!(script("  x = PAGES[x];\n  res.redirect(x); // USE"));
-    for open in [
-        // The indentation does not say what the brackets say.
-        "  if (req.query.y) {\n  x = '/a';\n  }\n  res.redirect(x); // USE",
-        "  if (req.query.y)\n  x = '/a';\n  res.redirect(x); // USE",
-        "  if (x === '/a')\n    log(x);\n    res.redirect(x); // USE",
-        "  if (x === '/a') {\n    log(x);\n  }\n    res.redirect(x); // USE",
-        // The table changes.
-        "  PAGES.b = req.query.y;\n  x = PAGES[x];\n  res.redirect(x); // USE",
-        "  Object.assign(PAGES, req.query);\n  x = PAGES[x];\n  res.redirect(x); // USE",
-        // A quote in a pattern starts no text.
-        "  x = '/a';\n  log(x.replace(/`/g, ''));\n  x = req.query.y;\n  log(x.replace(/`/g, ''));\n  res.redirect(x); // USE",
-        "  x = '/a'; log(/[/'\"]/);\n  if (/'/.test(req.query.z)) x = req.query.y;\n  res.redirect(x); // USE",
-    ] {
-        if script(open) { eprintln!("HOLE {open}"); failed = true; }
-    }
-    let php = |body: &str| all_proven("command-injection", "a.php", &format!("<?php\nfunction f() {{\n    $a = '1';\n{body}\n}}\n"), "system");
-    assert!(php("    system('ping ' . $a); // USE"));
-    for open in [
-        "    ?><p>Don't</p><?php $a = $_GET['a'];\n    system('ping ' . $a); // USE",
-        "    ?><a href=\"#\">x</a> # <?php $a = $_GET['a'];\n    system('ping ' . $a); // USE",
-        "    $t = <<<END\n/*\nEND;\n    $a = $_GET['a'];\n    $t = '*/';\n    system('ping ' . $a); // USE",
-    ] {
-        if php(open) { eprintln!("HOLE {open}"); failed = true; }
-    }
-    assert!(!failed);
-    let long = format!("  x = '/a'; log('{}'); x = req.query.y;\n  res.redirect(x); // USE", "a".repeat(2000));
-    assert!(!script(&long), "the end of a long line is not read");
-    let c = "void f(const char *s, size_t len, size_t n)\n{\n    char *d = small;\n    if (n) {\n    d = x_malloc(len + 1);\n    }\n    memcpy(d, s, len);\n}\n";
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("a.c"), c).unwrap();
-    let mut sources = Sources::new(dir.path().to_str());
-    assert!(super::checks::bounded(&mut sources, "a.c", Some(7), "MS-BOUND-002", "len: copy").is_none());
-}
-
-#[test]
-fn a_proof_of_an_argument_says_nothing_about_what_the_call_is_made_on() {
-    let dir = tempfile::tempdir().unwrap();
-    let text = "class A {\n    void f(String x) {\n        String y = \"/a\";\n        x.redirect(y); // USE\n    }\n}\n";
-    std::fs::write(dir.path().join("A.java"), text).unwrap();
-    let mut sources = Sources::new(dir.path().to_str());
-    let mut of = |argument| super::checks::proven(&mut sources, "open-redirect", "A.java", 4, "redirect", argument).is_some();
-    assert!(of(Some(1)));
-    assert!(!of(Some(0)));
-}
-
-#[test]
-fn broken_code_is_searched_for_checks_without_a_crash() {
-    const PIECES: [&str; 14] = ["(", ")", "{", "}", "\"", "'", "`", "é", "/", "/*", "<<<é", "?>", "\\é", "\n"];
-    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scan");
+fn broken_go_code_is_searched_for_checks_without_a_crash() {
+    const PIECES: [&str; 11] = ["(", ")", "{", "}", "\"", "'", "`", "é", "/", "/*", "\n"];
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scan/go/checks.go")).unwrap();
     let rounds: usize = std::env::var("CHENNAI_CHECK_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(3);
-    std::thread::scope(|scope| {
-        for (file, name) in [
-            ("python/app/checks.py", "a.py"), ("node/src/checks.js", "a.js"), ("php/checks.php", "a.php"),
-            ("go/checks.go", "a.go"), ("java/src/main/java/shop/ReportStore.java", "a.java"), ("c/checks.c", "a.c"),
-        ] {
-            let text = std::fs::read_to_string(samples.join(file)).unwrap();
-            scope.spawn(move || {
-                let call = regex::Regex::new(r"(\w+)\s*\(").unwrap();
-                let mut seed = 0x9e37_79b9_u64;
-                for round in 0..rounds {
-                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-                    let from = (seed >> 33) as usize % text.len();
-                    let at = (from..=text.len()).find(|i| text.is_char_boundary(*i)).unwrap();
-                    let mut broken = text.clone();
-                    broken.insert_str(at, PIECES[round % PIECES.len()]);
-                    let dir = tempfile::tempdir().unwrap();
-                    std::fs::write(dir.path().join(name), &broken).unwrap();
-                    let mut sources = Sources::new(dir.path().to_str());
-                    for (i, line) in broken.lines().enumerate() {
-                        let line_number = i as u32 + 1;
-                        for found in call.captures_iter(line) {
-                            for rule in ["open-redirect", "command-injection"] {
-                                super::checks::proven(&mut sources, rule, name, line_number, &found[1], None);
-                            }
-                        }
-                        super::checks::bounded(&mut sources, name, Some(line_number), "MS-BOUND-002", "len: copy");
-                    }
+    let call = regex::Regex::new(r"(\w+)\s*\(").unwrap();
+    let mut seed = 0x9e37_79b9_u64;
+    for round in 0..rounds {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        let from = (seed >> 33) as usize % text.len();
+        let at = (from..=text.len()).find(|i| text.is_char_boundary(*i)).unwrap();
+        let mut broken = text.clone();
+        broken.insert_str(at, PIECES[round % PIECES.len()]);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.go"), &broken).unwrap();
+        let mut sources = Sources::new(dir.path().to_str());
+        for (i, line) in broken.lines().enumerate() {
+            for found in call.captures_iter(line) {
+                for rule in ["open-redirect", "command-injection"] {
+                    super::checks::proven(&mut sources, rule, "a.go", i as u32 + 1, &found[1]);
                 }
-            });
+            }
         }
-    });
+    }
+}
+
+#[test]
+fn a_value_of_go_is_proven_only_where_the_check_holds() {
+    let run = |body: &str| {
+        let text = format!("package a\n\nfunc view(w http.ResponseWriter, r *http.Request) {{\n\tx := r.FormValue(\"x\")\n{body}\n}}\n");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.go"), &text).unwrap();
+        let line = text.lines().position(|l| l.contains("USE")).unwrap() as u32 + 1;
+        let mut sources = Sources::new(dir.path().to_str());
+        super::checks::proven(&mut sources, "open-redirect", "a.go", line, "http.Redirect").is_some()
+    };
+    let go = "\thttp.Redirect(w, r, x, http.StatusFound) // USE";
+    assert!(run(&format!("\tif x != \"/a\" {{\n\t\treturn\n\t}}\n{go}")) || run(&format!("\tif x == \"/a\" {{\n\t{go}\n\t}}")));
+    assert!(!run(go));
+    assert!(!run(&format!("\tif x == \"//evil\" {{\n\t\treturn\n\t}}\n{go}")));
 }

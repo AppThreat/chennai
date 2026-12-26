@@ -169,7 +169,8 @@ object FlowHandler:
     srcTags: List[String],
     sinkTags: List[String],
     argument: Option[(Int, Option[String])] = None,
-    sinkName: String = ""
+    sinkName: String = "",
+    path: Option[Path] = None
   ):
     val sourceLabel: String = steps.headOption.map(_.code).getOrElse("")
     val sinkLabel: String   = steps.lastOption.map(_.code).getOrElse("")
@@ -177,7 +178,7 @@ object FlowHandler:
     // A flow is "reachable" (library-attributable) when any step carries a package-url tag.
     val hasPurl: Boolean    = steps.exists(_.tags.exists(_.startsWith("pkg:")))
     val fingerprint: String = steps.map(_.fingerprint).mkString(">")
-    def flowJson(id: Int, subFlowOf: Option[Int]): Json = Json.obj(
+    def flowJson(id: Int, subFlowOf: Option[Int], guards: Option[Guards]): Json = Json.obj(
       "id"               -> Json.fromInt(id),
       "source"           -> Json.fromString(sourceLabel),
       "sink"             -> Json.fromString(sinkLabel),
@@ -191,6 +192,8 @@ object FlowHandler:
       "length"           -> Json.fromInt(steps.size),
       "subFlowOf"        -> subFlowOf.map(Json.fromInt).getOrElse(Json.Null),
       "steps"            -> Json.arr(steps.map(_.stepJson)*)
+    ).deepMerge(
+      (for g <- guards; p <- path yield Json.obj("facts" -> g.facts(p))).getOrElse(Json.obj())
     )
   end Flow
 
@@ -216,7 +219,8 @@ object FlowHandler:
     capped: Boolean = false,
     passesThrough: Option[String] = None,
     doesNotPassThrough: Option[String] = None,
-    subFlows: Boolean = true
+    subFlows: Boolean = true,
+    guards: Option[Guards] = None
   ): Json =
     // Build flows, dropping ones with too few visible steps to be interesting.
     val built = paths.map { p =>
@@ -226,7 +230,8 @@ object FlowHandler:
         steps.headOption.map(_.tags).getOrElse(Nil),
         steps.lastOption.map(_.tags).getOrElse(Nil),
         sinkArgument(p),
-        p.elements.lastOption.collect { case c: Call => c.methodFullName }.getOrElse("")
+        p.elements.lastOption.collect { case c: Call => c.methodFullName }.getOrElse(""),
+        Some(p)
       )
     }.filter(f => f.steps.sizeIs >= 2 && (!purlOnly || f.hasPurl))
 
@@ -265,7 +270,7 @@ object FlowHandler:
     val lim   = limit.max(0)
     val window =
         withIds.slice(off, off + lim).map { case (f, i) =>
-            f.flowJson(i, subOf.get(i))
+            f.flowJson(i, subOf.get(i), guards)
         }
     // A further page exists when the window stops short of the (post-filter) total.
     val nextOffset = if off + window.size < total then Some(off + window.size) else None
@@ -477,9 +482,9 @@ object FlowHandler:
     val counts = calls.groupBy(identity).toSeq.sortBy(_._1)
     Json.obj(counts.map((name, all) => name -> Json.fromInt(all.size))*)
 
-  /** Whether a call is one of `names`. A name with a dot also gives the receiver or its class, as in
-    * `axios.get` and `Yaml.load`. A constructor goes by the name of its class, and a name that starts
-    * with a quote is the start of a text that something is added to.
+  /** Whether a call is one of `names`. A name with a dot also gives the receiver or its class, as
+    * in `axios.get` and `Yaml.load`. A constructor goes by the name of its class, and a name that
+    * starts with a quote is the start of a text that something is added to.
     */
   private[engine] def isNamed(names: Seq[String]): Call => Boolean =
     val (texts, others)  = names.partition(_.startsWith("\""))
@@ -579,7 +584,9 @@ object FlowHandler:
     *     "Reachable flows".
     *   - `preset: cryptos` → crypto flows.
     *   - `preset: sinks` → only paths from `sourceTags`, or from public parameters with
-    *     `publicParameters`, to a call tagged with one of `sinkTags`.
+    *     `publicParameters`, to a call tagged with one of `sinkTags`. With `guards`, each flow has
+    *     the facts of [[Guards]] about it, and `settingWords` names what to look for in the calls
+    *     that happen before the sink.
     *   - `expr` → arbitrary chen dataflow DSL, evaluated via the REPL bridge.
     *   - `source` + `sink` → `(sink).reachableByFlows(source)`, via the REPL bridge.
     *   - `passesThrough` / `doesNotPassThrough` → filter result by step method/code/file substring
@@ -634,7 +641,8 @@ object FlowHandler:
       paths: List[Path],
       purlOnly: Boolean,
       fromPreset: Boolean,
-      subFlows: Boolean = true
+      subFlows: Boolean = true,
+      guards: Option[Guards] = None
     ) =
         toFlowSet(
           title,
@@ -645,7 +653,8 @@ object FlowHandler:
           capped = fromPreset && take > 0 && paths.sizeIs >= take,
           passesThrough,
           doesNotPassThrough,
-          subFlows
+          subFlows,
+          guards
         )
 
     (expr, preset, source, sink) match
@@ -661,7 +670,16 @@ object FlowHandler:
               .toEither.left
               .map(e => Option(e.getMessage).getOrElse(e.toString))
               .map(p =>
-                  shaped("Paths to sinks", p, purlOnly = false, fromPreset = true, subFlows = false)
+                  shaped(
+                    "Paths to sinks",
+                    p,
+                    purlOnly = false,
+                    fromPreset = true,
+                    subFlows = false,
+                    guards = Option.when(args.get[Boolean]("guards").getOrElse(false))(
+                      Guards(cpg, args.get[Seq[String]]("settingWords").getOrElse(Nil))
+                    )
+                  )
                       .deepMerge(Json.obj("otherCalls" -> otherCalls(
                         cpg,
                         sinkTags,

@@ -2,10 +2,12 @@ package io.appthreat.chennai.engine
 
 import io.appthreat.chennai.engine.handlers.{
     AlgoHandler,
+    CallHandler,
     DetailHandler,
     EnrichHandler,
     EvalHandler,
     FlowHandler,
+    GuardHandler,
     QueryHandler,
     SummaryHandler
 }
@@ -118,6 +120,8 @@ final class Server(
         case "detail"   => handleDetail(req)
         case "algo"     => handleAlgo(req)
         case "enrich"   => handleEnrich(req)
+        case "guards"   => handleGuards(req)
+        case "calls"    => handleCalls(req)
         case "ping"     => Response.ok(req.id, Json.obj("pong" -> Json.True))
         case other      => Response.error(req.id, s"unknown command: $other")
 
@@ -226,6 +230,20 @@ final class Server(
                 case Right(json) => Response.ok(req.id, json)
                 case Left(err)   => Response.error(req.id, err)
           )
+
+  private def handleGuards(req: Request): Json =
+      withCpg(req)(cpg =>
+          GuardHandler.command(cpg, req.args.hcursor) match
+            case Right(json) => Response.ok(req.id, json)
+            case Left(err)   => Response.error(req.id, err)
+      )
+
+  private def handleCalls(req: Request): Json =
+      withCpg(req)(cpg =>
+          CallHandler.command(cpg, req.args.hcursor) match
+            case Right(json) => Response.ok(req.id, json)
+            case Left(err)   => Response.error(req.id, err)
+      )
 
   private def handleAlgo(req: Request): Json =
       withCpg(req)(cpg =>
