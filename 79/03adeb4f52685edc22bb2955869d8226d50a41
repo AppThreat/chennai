@@ -1,0 +1,79 @@
+tui/tests/common/program.rs
+  s_7bc4d839f93d80::t_b8b59d698e243c 1-19
+tui/src/rusi/runner.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 262
+tui/src/driver/question_tests.rs
+  s_7bc4d839f93d80::t_b8b59d698e243c 54
+tui/tests/analysis_start.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 16-18
+  s_7bc4d839f93d80::t_b8b59d698e243c 67,250
+tui/tests/sandbox_engine.rs
+  s_7bc4d839f93d80::t_b8b59d698e243c 75
+  s_7bc4d839f93d80::t_0b0046f26d881a 8-10
+gui/src/lib.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 13-16
+gui/tests/lifecycle.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 78
+bench/src/main.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 12-14
+tui/tests/cleanup.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 8-10
+  s_7bc4d839f93d80::t_b8b59d698e243c 38,179
+gui/tests/workflows.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 57
+tui/src/lib.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 30-32
+tui/tests/sandbox_linux.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 17-19,226-227
+tui/tests/setup_agents.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 8-10,38
+tui/tests/gui_command.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 11-13
+  s_7bc4d839f93d80::t_b8b59d698e243c 29
+tui/src/agent/shell.rs
+  s_7bc4d839f93d80::t_b8b59d698e243c 435
+bench/src/run.rs
+  s_7bc4d839f93d80::t_b8b59d698e243c 310
+gui/tests/session_shots.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 90
+tui/src/bom/atom_gen.rs
+  s_7bc4d839f93d80::t_b8b59d698e243c 719
+tui/src/many_sessions_tests.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 85
+tui/tests/ask.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 11-13
+  s_7bc4d839f93d80::t_b8b59d698e243c 50
+gui/tests/explore.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 240
+tui/tests/offline.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 18-20,93-94
+tui/tests/workflow_family.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 17-19
+  s_7bc4d839f93d80::t_b8b59d698e243c 101
+tui/src/hub/tests.rs
+  s_7bc4d839f93d80::t_b8b59d698e243c 240
+gui/tests/quit.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 18
+gui/src/environment.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 154
+tui/src/shared/sandbox/tests.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 119-121
+gui/tests/support/mod.rs
+  s_7bc4d839f93d80::t_0b0046f26d881a 19-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7903adeb4f52685edc22bb2955869d8226d50a41",
+  "prompts": {},
+  "sessions": {
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
