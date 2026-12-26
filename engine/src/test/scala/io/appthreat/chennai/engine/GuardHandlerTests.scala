@@ -25,6 +25,10 @@ class GuardHandlerTests extends AnyWordSpec with Matchers:
     case Text(code: String, line: Int)
     case Op(name: String, code: String, line: Int, arguments: List[Code])
     case If(line: Int, condition: Code, body: List[Code])
+    case While(line: Int, condition: Code, body: List[Code])
+    case Break(line: Int)
+    case Goto(line: Int, label: String)
+    case Label(line: Int, name: String)
     case Return(line: Int)
 
   import Code.*
@@ -58,6 +62,20 @@ class GuardHandlerTests extends AnyWordSpec with Matchers:
               case If(line, _, _) =>
                   NewControlStructure().controlStructureType("IF").code("if").lineNumber(line)
                       .order(order).argumentIndex(order)
+              case While(line, _, _) =>
+                  NewControlStructure().controlStructureType("WHILE").code("while").lineNumber(line)
+                      .order(order).argumentIndex(order)
+              case Break(line) =>
+                  NewControlStructure().controlStructureType("BREAK").code("break;").lineNumber(
+                    line
+                  )
+                      .order(order).argumentIndex(order)
+              case Goto(line, label) =>
+                  NewControlStructure().controlStructureType("GOTO").code(s"goto $label;")
+                      .lineNumber(line).order(order).argumentIndex(order)
+              case Label(line, name) =>
+                  NewJumpTarget().name(name).code(s"$name:").lineNumber(line).order(order)
+                      .argumentIndex(order)
               case Return(line) =>
                   NewReturn().code("return").lineNumber(line).order(order).argumentIndex(order)
             diff.addNode(node)
@@ -67,14 +85,17 @@ class GuardHandlerTests extends AnyWordSpec with Matchers:
                   arguments.zipWithIndex.foreach { (a, i) =>
                       diff.addEdge(node, add(a, node, i + 1), EdgeTypes.ARGUMENT)
                   }
-              case If(line, condition, statements) =>
+              case _: (If | While) =>
+                  val (line, condition, statements) = code match
+                    case If(l, c, b)    => (l, c, b)
+                    case While(l, c, b) => (l, c, b)
+                    case _              => throw new IllegalStateException
                   diff.addEdge(node, add(condition, node, 1), EdgeTypes.CONDITION)
                   val inner = NewBlock().code("{}").lineNumber(line).order(2).argumentIndex(2)
                   diff.addNode(inner)
                   diff.addEdge(node, inner, EdgeTypes.AST)
                   statements.zipWithIndex.foreach((s, i) => add(s, inner, i + 1))
               case _ =>
-            end match
             node
           end add
 
@@ -130,8 +151,19 @@ class GuardHandlerTests extends AnyWordSpec with Matchers:
       checkedAt(graph(If(2, isNull(2), List(Return(2))), use(3)), 3) shouldBe Some(2)
 
     "not count when the pointer gets a value after it" in:
-      val again = call("<operator>.assignment", "p = next()", 3, Name("p", 3), call("next", "next()", 3))
+      val again =
+          call("<operator>.assignment", "p = next()", 3, Name("p", 3), call("next", "next()", 3))
       checkedAt(graph(If(2, isNull(2), List(Return(2))), again, use(4)), 4) shouldBe None
+
+    "not count at the label that it jumps to" in:
+      val jump = If(2, isNull(2), List(Goto(2, "fail")))
+      checkedAt(graph(jump, use(3), Label(4, "fail"), use(5)), 5) shouldBe None
+      checkedAt(graph(jump, use(3), Label(4, "fail"), use(5)), 3) shouldBe Some(2)
+
+    "not count after the loop that it breaks out of" in:
+      val loop = While(2, Name("more", 2), List(If(3, isNull(3), List(Break(3))), use(4)))
+      checkedAt(graph(loop, use(5)), 5) shouldBe None
+      checkedAt(graph(loop, use(5)), 4) shouldBe Some(3)
 
     "not count when it does not leave" in:
       checkedAt(graph(If(2, isNull(2), List(call("log", "log()", 2))), use(3)), 3) shouldBe None

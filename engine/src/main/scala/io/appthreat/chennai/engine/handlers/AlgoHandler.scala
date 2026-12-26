@@ -73,7 +73,7 @@ object AlgoHandler:
     * whole name. The signature after the name can be left out.
     */
   private def matching(cpg: Cpg, pattern: String): List[Method] =
-    val regex = Try(Pattern.compile(pattern)).toOption
+    val regex                 = Try(Pattern.compile(pattern)).toOption
     def matches(name: String) = name == pattern || regex.exists(_.matcher(name).matches)
     def withoutSignature(name: String) =
       val at = name.lastIndexOf(':')
@@ -251,14 +251,15 @@ object AlgoHandler:
   // Dominators — "which functions must every call chain from an entry point pass?"
   // ---------------------------------------------------------------------------
 
-  /** The dominator tree of the call graph below `entries`, with a virtual root above them. `methods`
-    * holds what the entry points reach and `parent` the immediate dominator of each.
+  /** The dominator tree of the call graph below `entries`, with a virtual root above them.
+    * `methods` holds what the entry points reach and `parent` the immediate dominator of each.
     */
   private final case class Dominators(
     methods: collection.Map[Long, Method],
     parent: collection.Map[Long, Long]
   ):
-    /** The functions on every call chain to the method, the one nearest to the entry point first. */
+    /** The functions on every call chain to the method, the one nearest to the entry point first.
+      */
     def of(id: Long): List[Method] =
         Iterator.iterate(parent(id))(parent).takeWhile(_ != VirtualRoot).map(methods).toList.reverse
 
@@ -329,11 +330,11 @@ object AlgoHandler:
               )
 
     entries.flatMap { roots =>
-      val tree     = dominatorsBelow(roots)
-      val rootIds  = roots.map(_.id()).toSet
-      val unseen   = cpg.method.internal.filterNot(m => tree.methods.contains(m.id())).size
+      val tree    = dominatorsBelow(roots)
+      val rootIds = roots.map(_.id()).toSet
+      val unseen  = cpg.method.internal.filterNot(m => tree.methods.contains(m.id())).size
       // With 'from', the tree starts at the named methods and not at the entry points.
-      val kind      = if from.isDefined then "start method" else "entry point"
+      val kind = if from.isDefined then "start method" else "entry point"
       val scopeNote =
           s"from ${counted(roots.size, kind)}; internal methods left out as no $kind " +
               s"reaches them: $unseen"
@@ -376,7 +377,6 @@ object AlgoHandler:
                     cell(fileOf(m), "path")
                   )
               }
-      end if
     }
     algoTable(
       s"Dominators of $pattern ($scopeNote)",

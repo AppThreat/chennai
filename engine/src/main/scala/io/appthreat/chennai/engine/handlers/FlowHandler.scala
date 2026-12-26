@@ -482,9 +482,9 @@ object FlowHandler:
     val counts = calls.groupBy(identity).toSeq.sortBy(_._1)
     Json.obj(counts.map((name, all) => name -> Json.fromInt(all.size))*)
 
-  /** Whether a call is one of `names`. A name with a dot also gives the receiver or its class, as in
-    * `axios.get` and `Yaml.load`. A constructor goes by the name of its class, and a name that starts
-    * with a quote is the start of a text that something is added to.
+  /** Whether a call is one of `names`. A name with a dot also gives the receiver or its class, as
+    * in `axios.get` and `Yaml.load`. A constructor goes by the name of its class, and a name that
+    * starts with a quote is the start of a text that something is added to.
     */
   private[engine] def isNamed(names: Seq[String]): Call => Boolean =
     val (texts, others)  = names.partition(_.startsWith("\""))

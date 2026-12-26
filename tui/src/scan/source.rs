@@ -293,9 +293,6 @@ impl Around {
     }
 }
 
-impl Sources<'_> {
-}
-
 /// [`Sources::confirm`] by the graph: whether a source of an atom is input. In Python the tags also
 /// cover the parameters and fields of code that only looks like a handler.
 pub fn confirm(first: &FlowStep, tags: &str, source: &Source) -> Input {

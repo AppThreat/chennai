@@ -16,8 +16,8 @@ class AlgoHandlerTests extends AnyWordSpec with Matchers:
       MockCpg()
           .withMetaData("JAVA", List("base"))
           .withCustom { (diff, _) =>
-            val file    = NewFile().name("a.java")
-            val names   = (calls.flatMap((a, b) => List(a, b)) ++ entries).distinct
+            val file  = NewFile().name("a.java")
+            val names = (calls.flatMap((a, b) => List(a, b)) ++ entries).distinct
             val methods = names.map { name =>
                 name -> NewMethod().name(name).fullName(s"a.$name:void()").filename("a.java")
                     .isExternal(false)
@@ -113,8 +113,14 @@ class AlgoHandlerTests extends AnyWordSpec with Matchers:
 
     "keep a guard that all entry points pass" in:
       val cpg = graph(
-        List("one" -> "guard", "two" -> "guard", "guard" -> "left", "guard" -> "right",
-          "left" -> "sink", "right" -> "sink"),
+        List(
+          "one"   -> "guard",
+          "two"   -> "guard",
+          "guard" -> "left",
+          "guard" -> "right",
+          "left"  -> "sink",
+          "right" -> "sink"
+        ),
         Set("one", "two")
       )
       of(cpg, "a.sink") shouldBe List("guard")
@@ -134,7 +140,7 @@ class AlgoHandlerTests extends AnyWordSpec with Matchers:
       of(cpg, "a.step") shouldBe List("route", "walk")
 
     "list the immediate dominators and count the methods that are left out" in:
-      val cpg = graph(List("route" -> "guard", "guard" -> "sink", "dead" -> "sink"), Set("route"))
+      val cpg  = graph(List("route" -> "guard", "guard" -> "sink", "dead" -> "sink"), Set("route"))
       val json = table(cpg, "name" -> "dominators")
       title(json) should include("no entry point reaches them: 1")
       rows(json).map(row => row(0) -> row(2)) shouldBe List(
@@ -149,7 +155,7 @@ class AlgoHandlerTests extends AnyWordSpec with Matchers:
       of(cpg, "a.route", "from" -> "a.guard") shouldBe List("no start method reaches it")
 
     "say that an atom without entry points needs 'from'" in:
-      val cpg = graph(List("a" -> "b"))
+      val cpg   = graph(List("a" -> "b"))
       val error = run(cpg, "name" -> "dominators").left.toOption.get
       error should include("no entry points")
       error should include("'from'")

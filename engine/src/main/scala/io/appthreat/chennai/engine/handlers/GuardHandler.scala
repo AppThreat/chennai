@@ -21,22 +21,22 @@ object GuardHandler:
     * error in C the line of the check that rules it out, or `null`.
     */
   def command(cpg: Cpg, args: io.circe.HCursor): Either[String, Json] =
-    val guards = Guards(cpg)
+    val guards = MemoryGuards(cpg, Guards(cpg))
     args.get[List[Json]]("records").left.map(_ => "guards requires 'records'").map { records =>
       val lines = records.map { record =>
         val c = record.hcursor
-        val found = for
-          kind <- c.get[String]("kind").toOption
-          file <- c.get[String]("file").toOption
-          line <- c.get[Int]("line").toOption
-          name <- c.get[String]("name").toOption
-          at   <- Try(guards.memory(kind, file, line, name)).toOption.flatten
-        yield at
+        val found =
+            for
+              kind <- c.get[String]("kind").toOption
+              file <- c.get[String]("file").toOption
+              line <- c.get[Int]("line").toOption
+              name <- c.get[String]("name").toOption
+              at   <- Try(guards.memory(kind, file, line, name)).toOption.flatten
+            yield at
         found.fold(Json.Null)(Json.fromInt)
       }
       Json.obj("checks" -> Json.arr(lines*))
     }
-  end command
 
 end GuardHandler
 
@@ -85,44 +85,44 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
   private val dominators = mutable.Map.empty[CfgNode, Set[CfgNode]]
   private val definitions =
       mutable.Map.empty[Method, List[(String, Call)]]
-  private val structures = mutable.Map.empty[Method, List[ControlStructure]]
-  private val dominating = mutable.Map.empty[CfgNode, List[Call]]
+  private val structures          = mutable.Map.empty[Method, List[ControlStructure]]
+  private val dominating          = mutable.Map.empty[CfgNode, List[Call]]
   private val reachingDefinitions = mutable.Map.empty[Identifier, (List[Call], Boolean)]
 
   // ------------------------------------------------------------------ small things
 
-  private def parent(node: AstNode): Option[AstNode] =
+  private[handlers] def parent(node: AstNode): Option[AstNode] =
       Try(node.astParent).toOption.flatMap {
           case a: AstNode => Option(a)
           case null       => None
       }
 
-  private def fileOf(node: AstNode): String =
+  private[handlers] def fileOf(node: AstNode): String =
       Try(node.file.name.headOption.getOrElse("")).getOrElse("").replace("<unknown>", "")
 
-  private def lineOf(node: AstNode): Int = node.lineNumber.map(_.toInt).getOrElse(0)
+  private[handlers] def lineOf(node: AstNode): Int = node.lineNumber.map(_.toInt).getOrElse(0)
 
-  private def methodOf(node: CfgNode): Option[Method] = node match
+  private[handlers] def methodOf(node: CfgNode): Option[Method] = node match
     case m: Method => Some(m)
     case c         => Try(Option(c.method)).toOption.flatten
 
   private def isOperator(c: Call): Boolean = c.name.startsWith("<operator")
 
-  private def argument(c: Call, at: Int): Option[Expression] =
+  private[handlers] def argument(c: Call, at: Int): Option[Expression] =
       c.argument.l.find(_.argumentIndex == at)
 
-  private def inside(node: AstNode, tree: AstNode): Boolean =
+  private[handlers] def inside(node: AstNode, tree: AstNode): Boolean =
       Iterator.iterate(Option(node))(_.flatMap(parent)).takeWhile(_.isDefined).take(200)
           .exists(_.contains(tree))
 
-  private def dominatorsOf(node: CfgNode): Set[CfgNode] =
+  private[handlers] def dominatorsOf(node: CfgNode): Set[CfgNode] =
       dominators.getOrElseUpdate(node, Try(node.dominatedBy.toSet).getOrElse(Set.empty))
 
   private def structuresOf(method: Method): List[ControlStructure] =
       structures.getOrElseUpdate(method, method.ast.isControlStructure.l)
 
   /** The names that a method gives a value, with the assignment. */
-  private def definitionsOf(method: Method): List[(String, Call)] =
+  private[handlers] def definitionsOf(method: Method): List[(String, Call)] =
       definitions.getOrElseUpdate(
         method,
         method.ast.isCall.l.flatMap { c =>
@@ -131,8 +131,8 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
               )
             then
               argument(c, 1).collect {
-                  case i: Identifier => i.name  -> c
-                  case f: Call       => f.code  -> c
+                  case i: Identifier => i.name -> c
+                  case f: Call       => f.code -> c
               }
             else Nil
         }
@@ -155,8 +155,8 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
       * change of letter case or of the space around it leaves it what it was.
       */
     def is(node: AstNode): Boolean = node match
-      case i: Identifier => names.contains(i.name)
-      case c: Call if codes.contains(c.code) => true
+      case i: Identifier                                        => names.contains(i.name)
+      case c: Call if codes.contains(c.code)                    => true
       case c: Call if SameValue(c.name) && c.argument.size == 1 => c.argument.l.exists(is)
       case _                                                    => false
 
@@ -196,7 +196,6 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
       val codes = all.flatMap(_._3).toSet
       method -> derived(method, all.flatMap(_._2).toSet, codes)
     }
-  end tracked
 
   /** What a method has of these names and expressions, and of what it makes from them. */
   private def derived(method: Method, start: Set[String], codes: Set[String]): Tracked =
@@ -206,17 +205,17 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     while more && round < 3 do
       val direct = Tracked(names, codes)
       val added = definitionsOf(method).collect {
-          case (name, c) if !names(name) && !isTemporary(name) && c.argument.l.drop(1)
+          case (name, c)
+              if !names(name) && !isTemporary(name) && c.argument.l.drop(1)
                   .exists(direct.uses) => name
       }
       more = added.nonEmpty
       names ++= added
       round += 1
     Tracked(names, codes)
-  end derived
 
   /** Whether no name of `names` gets another value on a way from `check` to `use`. */
-  private def unchanged(check: CfgNode, use: CfgNode, names: Set[String]): Boolean =
+  private[handlers] def unchanged(check: CfgNode, use: CfgNode, names: Set[String]): Boolean =
       methodOf(use).forall { method =>
         val written = definitionsOf(method).collect { case (n, c) if names(n) => c: CfgNode }.toSet
         if written.isEmpty then true
@@ -240,12 +239,12 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
   // ------------------------------------------------------------------ conditions
 
   /** A condition on the way to a node, with the value it has there. */
-  private final case class Cond(root: Expression, value: Option[Boolean])
+  private[handlers] final case class Cond(root: Expression, value: Option[Boolean])
 
   /** Whether a statement never goes on to what comes after its block. */
   private def leaves(node: AstNode): Boolean = node match
     case _: Return => true
-    case c: Call   => LeaveCalls(c.name) || c.code.startsWith("sys.exit(") ||
+    case c: Call => LeaveCalls(c.name) || c.code.startsWith("sys.exit(") ||
         c.code.startsWith("process.exit(")
     case s: ControlStructure =>
         s.controlStructureType match
@@ -255,15 +254,34 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
               children.sizeIs == 2 && children.forall(leaves)
           case "ELSE" => s.astChildren.exists(leaves)
           case _      => false
-    case b: Block => b.astChildren.exists(leaves)
+    case b: Block   => b.astChildren.exists(leaves)
     case u: Unknown => u.code.startsWith("throw ") || u.code.startsWith("raise ")
-    case _        => false
+    case _          => false
 
-  private def conditionOf(s: ControlStructure): Option[Expression] =
+  private val Jumps = Set("BREAK", "CONTINUE", "GOTO")
+
+  /** Whether a branch keeps the program from getting to `node`. A `break` out of a loop or a `goto`
+    * can lead to it as well, unless the condition is asked again on the way.
+    */
+  private def leavesBefore(branch: AstNode, node: CfgNode, condition: CfgNode): Boolean =
+      leaves(branch) && {
+          val seen = mutable.Set.empty[CfgNode]
+          var work = branch.ast.isControlStructure.l
+              .filter(s => Jumps(s.controlStructureType)).flatMap(_.cfgNext.l)
+          while work.nonEmpty && !seen(node) && seen.size < 5000 do
+            val next = work.head
+            work = work.tail
+            if next != condition && !seen(next) then
+              seen += next
+              work = next.cfgNext.l ++ work
+          !seen(node) && seen.size < 5000
+      }
+
+  private[handlers] def conditionOf(s: ControlStructure): Option[Expression] =
       s.condition.l.headOption.collect { case e: Expression => e }
 
   /** The conditions on the way to `node` in its method. */
-  private def conditions(node: CfgNode): List[Cond] =
+  private[handlers] def conditions(node: CfgNode): List[Cond] =
     val found = mutable.ListBuffer.empty[Cond]
     // Around the node.
     var child: AstNode = node
@@ -297,8 +315,8 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
           conditionOf(s).foreach { c =>
               if before(c) && !inside(node, s) then
                 val branches = s.astChildren.l.filter(_.order > 1)
-                val first    = branches.find(_.order == 2).exists(leaves)
-                val second   = branches.find(_.order > 2).exists(leaves)
+                val first    = branches.find(_.order == 2).exists(leavesBefore(_, node, c))
+                val second   = branches.find(_.order > 2).exists(leavesBefore(_, node, c))
                 if first != second then found += Cond(c, Some(second))
           }
       }
@@ -361,9 +379,19 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
 
   private def isFixedExpression(e: AstNode, depth: Int): Boolean = e match
     case _: Literal | _: TypeRef | _: MethodRef => true
-    case c: Call if c.name.matches(
+    case c: Call
+        if c.name.matches(
           "<operator>\\.(arrayInitializer|listLiteral|dictLiteral|setLiteral|tupleLiteral|arrayLiteral)"
-        ) || c.name.endsWith("Array.factory") || Set("Set", "List", "Map", "of", "asList", "frozenset", "set", "tuple")
+        ) || c.name.endsWith("Array.factory") || Set(
+          "Set",
+          "List",
+          "Map",
+          "of",
+          "asList",
+          "frozenset",
+          "set",
+          "tuple"
+        )
             .contains(c.name) =>
         depth < 4 && c.argument.l.filterNot(a => a.argumentIndex == 0 || a.code == c.name)
             .forall(isFixedExpression(_, depth + 1))
@@ -398,13 +426,13 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
         case (n, c) if n == name || n.endsWith("." + name) => c
     }
     val changed = owners.flatMap(_.ast.isCall.l).exists { c =>
-        val receiver = argument(c, 0).orElse(argument(c, 1)).map(_.code)
-        (Set("push", "append", "add", "put", "set", "update", "insert", "unshift", "splice")
-            .contains(c.name) && receiver.contains(name)) ||
-        (c.name.matches(Assignment) && argument(c, 1).exists {
-            case a: Call => isAccess(a) && argument(a, 1).exists(_.code == name)
-            case _       => false
-        })
+      val receiver = argument(c, 0).orElse(argument(c, 1)).map(_.code)
+      (Set("push", "append", "add", "put", "set", "update", "insert", "unshift", "splice")
+          .contains(c.name) && receiver.contains(name)) ||
+      (c.name.matches(Assignment) && argument(c, 1).exists {
+          case a: Call => isAccess(a) && argument(a, 1).exists(_.code == name)
+          case _       => false
+      })
     }
     // `from .targets import PAGES`.
     val imported = assigned.flatMap(argument(_, 2)).collect {
@@ -443,11 +471,16 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
           inherited(bases, depth + 1)
       val found = inherited(own.toList, 0)
       if found.isEmpty then resolved else found.distinct
-  end calleesOf
+
+  /** Whether no function of the project has the name of this call to a library. */
+  private def isLibrary(c: Call): Boolean =
+      (c.name != "fromString" || c.code.contains("UUID.")) && calleesOf(c).forall(_.isExternal)
 
   private lazy val moduleMethods: Map[String, List[Method]] =
       cpg.method.isExternal(false)
-          .filter(m => Set(":program", "<module>", "<global>", "<clinit>", "<init>").contains(m.name))
+          .filter(m =>
+              Set(":program", "<module>", "<global>", "<clinit>", "<init>").contains(m.name)
+          )
           .l.groupBy(fileOf)
 
   private def fileMethods(file: String): List[Method] = moduleMethods.getOrElse(file, Nil)
@@ -460,14 +493,14 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
   /** What `a.netloc` or `a.getHost()` reads its host from. */
   private def hostOf(e: Expression): Option[Expression] = e match
     case c: Call if isAccess(c) && argument(c, 2).exists(f => Hosts(f.code)) => argument(c, 1)
-    case c: Call if Hosts(c.name)                                           => argument(c, 0)
-    case _                                                                  => None
+    case c: Call if Hosts(c.name)                                            => argument(c, 0)
+    case _                                                                   => None
 
   /** Why a condition that has the value `value` leaves only known values of the tracked one. */
   private def proves(node: Expression, value: Boolean, on: Tracked, depth: Int = 0): Option[Proof] =
       node match
         case c: Call =>
-            val args = c.argument.l
+            val args                          = c.argument.l
             def of(x: Expression, v: Boolean) = proves(x, v, on, depth)
             def fixed                         = Proof("a comparison with a fixed value")
             c.name match
@@ -481,7 +514,9 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
               case "<operator>.equals" | "<operator>.notEquals" =>
                   val meant  = value == (c.name == "<operator>.equals")
                   val valued = args.exists(on.is)
-                  if meant && valued && args.exists(a => a.isInstanceOf[Literal] && a.code != "null")
+                  if meant && valued && args.exists(a =>
+                        a.isInstanceOf[Literal] && a.code != "null"
+                    )
                   then Some(fixed)
                   else
                     // The host of the value is compared with one that is not made from it.
@@ -548,7 +583,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
   // ------------------------------------------------------------------ guards
 
   /** What an `assert` holds, with its value. In C the macro leaves a `?:` behind. */
-  private def assertion(c: Call): Option[(Expression, Boolean)] =
+  private[handlers] def assertion(c: Call): Option[(Expression, Boolean)] =
       if c.name != "assert" && !c.name.startsWith("<operator>.assert") then None
       else
         argument(c, 1).map(_ -> true).orElse(
@@ -590,13 +625,13 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     bare: Boolean = false
   ):
     def json: Json = Json.obj(
-      "kind"   -> Json.fromString(kind),
-      "file"   -> Json.fromString(file),
-      "line"   -> Json.fromInt(line),
-      "code"   -> Json.fromString(code),
-      "proves" -> proves.fold(Json.Null)(Json.fromString),
+      "kind"    -> Json.fromString(kind),
+      "file"    -> Json.fromString(file),
+      "line"    -> Json.fromInt(line),
+      "code"    -> Json.fromString(code),
+      "proves"  -> proves.fold(Json.Null)(Json.fromString),
       "address" -> Json.fromBoolean(address),
-      "bare" -> Json.fromBoolean(bare),
+      "bare"    -> Json.fromBoolean(bare),
       "calls" -> Json.arr(calls.take(MaxEntries).map((head, code, holds) =>
           Json.obj(
             "head"  -> Json.fromString(head),
@@ -629,20 +664,20 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
   private def guard(kind: String, cond: Cond, on: Tracked): Option[Guard] =
     val root = cond.root
     Option.when(on.uses(root)) {
-      val calls = parts(root, cond.value).collect {
-          case (c, holds) if (!isOperator(c) || isAccess(c) && !isCallee(c)) && on.uses(c) =>
-              (head(c), short(c.code), holds)
-      }
-      val proof = cond.value.flatMap(proves(root, _, on))
-      Guard(
-        kind,
-        fileOf(root),
-        lineOf(root),
-        short(root.code),
-        calls.distinct,
-        proof.map(_.why),
-        proof.exists(_.address)
-      )
+        val calls = parts(root, cond.value).collect {
+            case (c, holds) if (!isOperator(c) || isAccess(c) && !isCallee(c)) && on.uses(c) =>
+                (head(c), short(c.code), holds)
+        }
+        val proof = cond.value.flatMap(proves(root, _, on))
+        Guard(
+          kind,
+          fileOf(root),
+          lineOf(root),
+          short(root.code),
+          calls.distinct,
+          proof.map(_.why),
+          proof.exists(_.address)
+        )
     }
 
   /** The guards of one node in its method, over what `on` has there. */
@@ -677,7 +712,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
             ))
       }
 
-  private def callsOnEveryWay(node: CfgNode): List[Call] =
+  private[handlers] def callsOnEveryWay(node: CfgNode): List[Call] =
       dominating.getOrElseUpdate(
         node,
         dominatorsOf(node).toList.collect { case c: Call => c }.sortBy(c => (lineOf(c), c.code))
@@ -715,7 +750,12 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
                     val branches = s.astChildren.l.filter(_.order > 1)
                     val first    = branches.find(_.order == 2).exists(leaves)
                     val second   = branches.find(_.order > 2).exists(leaves)
-                    val value    = if first != second then Some(second) else Some(true)
+                    // Where no branch leaves, it only holds for what is done in its body.
+                    def usedElsewhere = method.ast.isIdentifier.nameExact(made).l
+                        .exists(i => !inside(i, s) && dominatorsOf(i)(c))
+                    val value =
+                        if first != second then Some(second)
+                        else Option.when(!usedElsewhere)(true)
                     guard("after", Cond(c, value), on)
                   }
               }
@@ -822,9 +862,8 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
                   val before = node.cfgPrev.l
                   if before.isEmpty || node.isInstanceOf[Method] then entry = true
                   work = before ++ work
-              end if
-            end while
             (found.toList, entry)
+          end if
         }
       )
 
@@ -839,10 +878,12 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
           }
       }
 
-  /** The values that the callers give to the parameter that `i` names, when all callers are known. */
+  /** The values that the callers give to the parameter that `i` names, when all callers are known.
+    */
   private def parameterArguments(i: Identifier): Option[List[Expression]] =
       methodOf(i).flatMap { method =>
-          method.parameter.l.find(_.name == i.name).flatMap { p =>
+          // A framework calls an entry point too, with values that no call in the project shows.
+          method.parameter.l.find(_.name == i.name && !QueryHandler.isEntry(method)).flatMap { p =>
             val calls = Try(Iterator(method).callIn(using NoResolve).l).getOrElse(Nil)
             val values = calls.map { call =>
                 call.argument.l.find(a =>
@@ -874,8 +915,8 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
   ): Origin =
     if depth > MaxDepth || budget.size > MaxSteps || seen(e) then return None
     budget += e
-    val here = seen + e
-    def of(x: AstNode)  = origin(x, depth + 1, here, budget)
+    val here                      = seen + e
+    def of(x: AstNode)            = origin(x, depth + 1, here, budget)
     def all(x: Iterable[AstNode]) = both(x.map(of))
     val found: Origin = e match
       case _: Literal | _: TypeRef | _: MethodRef => Made
@@ -907,7 +948,18 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     val method   = methodOf(i)
     // A list or an object that something is put into holds more than what it was given.
     val changed = method.exists(_.ast.isCall.l.exists { c =>
-        (Set("push", "append", "add", "put", "set", "update", "extend", "insert", "unshift", "splice")
+        (Set(
+          "push",
+          "append",
+          "add",
+          "put",
+          "set",
+          "update",
+          "extend",
+          "insert",
+          "unshift",
+          "splice"
+        )
             .contains(c.name) && argument(c, 0).exists(_.code == i.name)) ||
         (c.name.matches(Assignment) && argument(c, 1).exists {
             case a: Call => isAccess(a) && argument(a, 1).exists(_.code == i.name)
@@ -956,79 +1008,82 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     of: AstNode => Origin,
     all: Iterable[AstNode] => Origin
   ): Origin =
-      def pieces(e: Expression): List[Expression] = e match
-        case x: Call if x.name == c.name && x.argument.size > 1 => x.argument.l.flatMap(pieces)
-        case other                                             => List(other)
-      c.name match
-        case "<operator>.addition" | "<operator>.formatString" | "<operator>.stringExpression" |
-            "<operator>.encaps" | "encaps" | "<operator>.concat" | "<operator>.logicalOr" |
-            "<operator>.elvis" | "<operator>.nullCoalesce" | "<operator>.modulo" =>
-            val start = starts(c, depth, mutable.Set.empty[AstNode])
-            if start.nonEmpty && start.forall(s => fixedStart(s)) then
-              Some(List(List(Guard(
-                "start",
-                fileOf(c),
-                lineOf(c),
-                short(c.code),
-                Nil,
-                Some("a fixed start of the address"),
-                address = true
-              ))))
-            else
-              val parts = pieces(c)
-              both(parts.zipWithIndex.map { (part, at) =>
-                  val bare = !part.isInstanceOf[Literal] && parts.lift(at - 1).exists {
-                      case before: Literal => !unquote(before.code).matches("(?s).*['\"%]")
-                      case _               => false
-                  }
-                  val made = of(part)
-                  if bare then made.map(_.map(_.map(_.copy(bare = true)))) else made
-              })
-        case "<operator>.conditional" => all(c.argument.l.drop(1))
-        case "<operator>.cast" =>
-            if c.code.matches("(?s)^\\(\\s*(int|integer|float|long|bool)\\s*\\).*") then Made
-            else argument(c, 2).flatMap(of)
-        case "<operator>.await" => c.argument.l.headOption.flatMap(of)
-        case "<operator>.assignment" => argument(c, 2).flatMap(of)
-        case "<operator>.indexAccess" | "<operator>.fieldAccess" =>
-            Option.when(argument(c, 1).exists(isFixedTable))(Nil)
-        case "get" | "getOrDefault" if argument(c, 0).exists(isFixedTable) =>
-            all(c.argument.l.filter(_.argumentIndex > 1))
-        case name if NumberCalls(name) => Made
-        // A digest written in hexadecimal digits holds nothing that ends a text.
-        case "md5" | "sha1" | "crc32" | "bin2hex" if c.argument.size == 1 => Made
-        case name if RouteCalls(name) =>
+    def pieces(e: Expression): List[Expression] = e match
+      case x: Call if x.name == c.name && x.argument.size > 1 => x.argument.l.flatMap(pieces)
+      case other                                              => List(other)
+    c.name match
+      case "<operator>.addition" | "<operator>.formatString" | "<operator>.stringExpression" |
+          "<operator>.encaps" | "encaps" | "<operator>.concat" | "<operator>.logicalOr" |
+          "<operator>.elvis" | "<operator>.nullCoalesce" | "<operator>.modulo" =>
+          val start = starts(c, depth, mutable.Set.empty[AstNode])
+          if start.nonEmpty && start.forall(s => fixedStart(s)) then
             Some(List(List(Guard(
-              "route",
+              "start",
               fileOf(c),
               lineOf(c),
               short(c.code),
               Nil,
-              Some("the address of a route"),
+              Some("a fixed start of the address"),
               address = true
             ))))
-        case _ =>
-            val callees = calleesOf(c)
-            if callees.isEmpty || callees.exists(_.isExternal) then
-              // A value that a library makes is known only by the call that makes it, which a rule
-              // can name as one that makes a value safe.
-              Option.when(!isOperator(c))(List(List(Guard(
-                "replaces",
-                fileOf(c),
-                lineOf(c),
-                short(c.code),
-                List((head(c), short(c.code), Some(true))),
-                None
-              ))))
+          else
+            val parts = pieces(c)
+            both(parts.zipWithIndex.map { (part, at) =>
+              val bare = !part.isInstanceOf[Literal] && parts.lift(at - 1).exists {
+                  case before: Literal => !unquote(before.code).matches("(?s).*['\"%]")
+                  case _               => false
+              }
+              val made = of(part)
+              if bare then made.map(_.map(_.map(_.copy(bare = true)))) else made
+            })
+          end if
+      case "<operator>.conditional" => all(c.argument.l.drop(1))
+      case "<operator>.cast" =>
+          if c.code.matches("(?s)^\\(\\s*(int|integer|float|long|bool)\\s*\\).*") then Made
+          else argument(c, 2).flatMap(of)
+      case "<operator>.await"      => c.argument.l.headOption.flatMap(of)
+      case "<operator>.assignment" => argument(c, 2).flatMap(of)
+      case "<operator>.indexAccess" | "<operator>.fieldAccess" =>
+          Option.when(argument(c, 1).exists(isFixedTable))(Nil)
+      case "get" | "getOrDefault" if argument(c, 0).exists(isFixedTable) =>
+          all(c.argument.l.filter(_.argumentIndex > 1))
+      case name if NumberCalls(name) && isLibrary(c) => Made
+      // A digest written in hexadecimal digits holds nothing that ends a text.
+      case "md5" | "sha1" | "crc32" | "bin2hex" if c.argument.size == 1 && isLibrary(c) => Made
+      case name if RouteCalls(name) =>
+          Some(List(List(Guard(
+            "route",
+            fileOf(c),
+            lineOf(c),
+            short(c.code),
+            Nil,
+            Some("the address of a route"),
+            address = true
+          ))))
+      case _ =>
+          val callees = calleesOf(c)
+          if callees.isEmpty || callees.exists(_.isExternal) then
+            // A value that a library makes is known only by the call that makes it, which a rule
+            // can name as one that makes a value safe.
+            Option.when(!isOperator(c))(List(List(Guard(
+              "replaces",
+              fileOf(c),
+              lineOf(c),
+              short(c.code),
+              List((head(c), short(c.code), Some(true))),
+              None
+            ))))
+          else
+            val returns = callees.flatMap(_.ast.isReturn.l)
+            if returns.isEmpty then None
             else
-              val returns = callees.flatMap(_.ast.isReturn.l)
-              if returns.isEmpty then None
-              else
-                both(returns.map(r =>
-                    r.astChildren.l.headOption match
-                      case Some(value) => of(value)
-                      case None        => Made
-                ))
+              both(returns.map(r =>
+                  r.astChildren.l.headOption match
+                    case Some(value) => of(value)
+                    case None        => Made
+              ))
+          end if
+    end match
   end originOfCall
 
   private def fixedStart(s: Start): Boolean =
@@ -1060,11 +1115,11 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     */
   private def asWritten(call: Call): String =
       call.argument.l.collect { case b: Block => b }.foldLeft(call.code) { (code, block) =>
-          val entries = block.astChildren.l.collect {
-              case c: Call if c.name == "<operator>.assignment" => c.code
-          }
-          if entries.isEmpty || block.code.isEmpty then code
-          else code.replace(block.code, "{ " + entries.mkString(", ") + " }")
+        val entries = block.astChildren.l.collect {
+            case c: Call if c.name == "<operator>.assignment" => c.code
+        }
+        if entries.isEmpty || block.code.isEmpty then code
+        else code.replace(block.code, "{ " + entries.mkString(", ") + " }")
       }
 
   def facts(path: Path): Json =
@@ -1090,7 +1145,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     val written = mutable.LinkedHashSet.empty[String]
     nodes.foreach(n => literals(statementOf(n), 0, written))
 
-    val values = sink.toList.flatMap(_.argument.l).filter(_.argumentIndex != 0)
+    val values  = sink.toList.flatMap(_.argument.l).filter(_.argumentIndex != 0)
     val entered = FlowHandler.sinkArgument(path)
     val carrying = sink.toList.flatMap(_.argument.l).filter(a =>
         entered.fold(a.argumentIndex > 0)((at, name) =>
@@ -1109,9 +1164,11 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
 
     // `fn(user)`, where `fn` is what a call such as a template compiler returned.
     val makers = sink.toList.flatMap(_.argument.l).flatMap(_.ast.isCall.l)
-        .filterNot(isOperator).flatMap(c => methodOf(c).toList.flatMap(definitionsOf).collect {
-            case (name, a) if name == c.name => a
-        }).flatMap(argument(_, 2)).map(_.code.take(400)).distinct.take(MaxEntries)
+        .filterNot(isOperator).flatMap(c =>
+            methodOf(c).toList.flatMap(definitionsOf).collect {
+                case (name, a) if name == c.name => a
+            }
+        ).flatMap(argument(_, 2)).map(_.code.take(400)).distinct.take(MaxEntries)
 
     // Only values that are not written out say whether the program makes all of them.
     // The arguments that the value enters are asked about, when the path says which they are.
@@ -1143,19 +1200,19 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
               .map((c, code) => (fileOf(c), lineOf(c), code.take(400))).distinct.take(MaxEntries)
 
     val source = elements.headOption.map { first =>
-        val method = first match
-          case p: MethodParameterIn => Try(Option(p.method)).toOption.flatten
-          case c: CfgNode           => methodOf(c)
-          case _                    => None
-        Json.obj(
-          "parameter" -> Json.fromBoolean(first.isInstanceOf[MethodParameterIn]),
-          "annotations" -> Json.arr(
-            method.toList.flatMap(_.annotation.code.l).map(Json.fromString)*
-          ),
-          "signature" -> Json.fromString(
-            method.map(_.parameter.code.l.mkString(", ")).getOrElse("")
-          )
+      val method = first match
+        case p: MethodParameterIn => Try(Option(p.method)).toOption.flatten
+        case c: CfgNode           => methodOf(c)
+        case _                    => None
+      Json.obj(
+        "parameter" -> Json.fromBoolean(first.isInstanceOf[MethodParameterIn]),
+        "annotations" -> Json.arr(
+          method.toList.flatMap(_.annotation.code.l).map(Json.fromString)*
+        ),
+        "signature" -> Json.fromString(
+          method.map(_.parameter.code.l.mkString(", ")).getOrElse("")
         )
+      )
     }
 
     def startsJson(all: List[Start]) = Json.arr(all.take(MaxEntries).map(s =>
@@ -1205,212 +1262,4 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
       "source" -> source.getOrElse(Json.Null)
     )
   end facts
-
-  // ------------------------------------------------------------------ memory records of C
-
-  private def squeezed(code: String): String = code.filterNot(_.isWhitespace)
-
-  private def sameFile(node: AstNode, file: String): Boolean =
-    val own = fileOf(node)
-    own == file || own.endsWith("/" + file) || file.endsWith("/" + own)
-
-  private def callsAt(file: String, line: Int): List[Call] =
-      cpg.call.lineNumber(line).l.filter(sameFile(_, file))
-
-  /** The line of the check that rules out the memory error of one record. `name` is the value that
-    * the record is about.
-    */
-  def memory(kind: String, file: String, line: Int, name: String): Option[Int] = kind match
-    case "null"      => notNull(file, line, name)
-    case "allocated" => allocated(file, line, name)
-    case "overflow"  => overflowChecked(file, line, name)
-    case "range"     => rangeChecked(file, line, name)
-    case _           => None
-
-  private val NullWords = Set("NULL", "nullptr", "0")
-
-  private def isNull(e: Expression): Boolean =
-      NullWords(e.code) || e.code.replaceAll("\\s", "").matches("\\(*\\(void\\*\\)0\\)*")
-
-  /** Whether `name` is not NULL where a condition has the value `value`. */
-  private def saysSet(node: Expression, value: Boolean, name: String): Boolean = node match
-    case i: Identifier => value && i.name == name
-    case c: Call =>
-        val args = c.argument.l
-        c.name match
-          case "<operator>.logicalNot" => args.headOption.exists(saysSet(_, !value, name))
-          case "<operator>.logicalAnd" =>
-              if value then args.exists(saysSet(_, true, name))
-              else args.forall(saysSet(_, false, name))
-          case "<operator>.logicalOr" =>
-              if value then args.forall(saysSet(_, true, name))
-              else args.exists(saysSet(_, false, name))
-          case "<operator>.equals" | "<operator>.notEquals" =>
-              val other = args.filterNot(_.code == name)
-              other.sizeIs == 1 && args.sizeIs == 2 && isNull(other.head) &&
-              value == (c.name == "<operator>.notEquals")
-          case "<operator>.assignment" =>
-              // `if ((p = malloc(n)) == NULL)` and `if ((p = next))`.
-              value && args.headOption.exists(_.code == name)
-          case _ => value && c.code == name
-        end match
-    case _ => false
-
-  /** `(p = f()) != NULL` compares `p`. */
-  private def assignedIn(node: Expression, value: Boolean, name: String): Boolean = node match
-    case c: Call if c.name == "<operator>.equals" || c.name == "<operator>.notEquals" =>
-        val args = c.argument.l
-        args.sizeIs == 2 && args.exists {
-            case a: Call => a.name == "<operator>.assignment" && argument(a, 1).exists(_.code == name)
-            case _       => false
-        } && args.exists(isNull) && value == (c.name == "<operator>.notEquals")
-    case c: Call if c.name == "<operator>.logicalNot" =>
-        c.argument.l.headOption.exists(assignedIn(_, !value, name))
-    case _ => false
-
-  private def setBefore(use: CfgNode, name: String): Option[Int] =
-    val byCondition = conditions(use).collectFirst {
-        case Cond(root, Some(value))
-            if (saysSet(root, value, name) || assignedIn(root, value, name)) &&
-                unchanged(root, use, Set(name)) => lineOf(root)
-    }
-    byCondition.orElse(callsOnEveryWay(use).collectFirst {
-        case c
-            if assertion(c).exists((e, value) => saysSet(e, value, name)) &&
-                !inside(use, c) && unchanged(c, use, Set(name)) => lineOf(c)
-    })
-
-  private def notNull(file: String, line: Int, name: String): Option[Int] =
-    val uses = cpg.identifier.nameExact(name).lineNumber(line).l.filter(sameFile(_, file))
-    // The names that the line only compares or assigns are no uses of the pointer.
-    val dereferenced = uses.filter(i =>
-        parent(i).exists {
-            case c: Call =>
-                !c.name.matches("<operator>\\.(assignment|equals|notEquals|logical.*)")
-            case _ => false
-        }
-    )
-    // A line that only compares the pointer with NULL is no use of it, unless it also gives it a
-    // value, which then has not been compared.
-    val assigned = uses.exists(i =>
-        parent(i).exists {
-            case c: Call => c.name == "<operator>.assignment" && argument(c, 1).contains(i)
-            case _       => false
-        }
-    )
-    val compared = uses.flatMap(i =>
-        parent(i).collect {
-            case c: Call
-                if saysSet(c, true, name) && c.name != "<operator>.assignment" ||
-                  saysSet(c, false, name) => lineOf(c)
-        }
-    )
-    // `while ((p = f()) != NULL)` gives the value and compares it, so every use is behind that.
-    val guarding = uses.flatMap(i =>
-        parent(i).collect { case a: Call if a.name == "<operator>.assignment" => a }
-            .flatMap(parent).collect { case c: Call if assignedIn(c, true, name) => c }
-            .filter(c =>
-                parent(c).exists {
-                    case s: ControlStructure => Set("IF", "WHILE")(s.controlStructureType) &&
-                        conditionOf(s).contains(c)
-                    case _ => false
-                }
-            ).map(lineOf)
-    )
-    if dereferenced.isEmpty && !assigned && compared.nonEmpty then compared.headOption
-    else if dereferenced.isEmpty && guarding.nonEmpty then guarding.headOption
-    else
-      val meant = if dereferenced.nonEmpty then dereferenced else uses
-      val found = meant.map { use =>
-          setBefore(use, name).orElse {
-              // `argv = grown;` after a check of `grown`.
-              methodOf(use).flatMap { method =>
-                val earlier = definitionsOf(method).collect {
-                    case (n, a) if n == name && dominatorsOf(use)(a) => a
-                }.sortBy(lineOf)
-                earlier.lastOption.flatMap(a =>
-                    argument(a, 2).collect { case other: Identifier => other.name }
-                        .flatMap(setBefore(a, _))
-                )
-              }
-          }
-      }
-      Option.when(found.nonEmpty && found.forall(_.isDefined))(found.flatten.head)
-    end if
-  end notNull
-
-  private def allocated(file: String, line: Int, length: String): Option[Int] =
-      callsAt(file, line).filter(c => c.name == "memcpy" || c.name == "memmove").flatMap { copy =>
-        val dest = argument(copy, 1).map(_.code)
-        val size = argument(copy, 3).map(a => squeezed(a.code))
-        dest.filter(_ => size.contains(squeezed(length))).flatMap { dest =>
-          val base  = dest.takeWhile(c => c != '-' && c != '.')
-          val meant = squeezed(length)
-          methodOf(copy).toList.flatMap(definitionsOf).collect {
-              case (_, a) if argument(a, 1).exists(_.code == dest) => a
-          }.filter { a =>
-              argument(a, 2).exists { value =>
-                  value.ast.isCall.name(".*(malloc|realloc)").l.exists(m =>
-                      m.argument.l.lastOption.exists { n =>
-                        val text = squeezed(n.code)
-                        text == meant || text.matches(
-                          java.util.regex.Pattern.quote(meant) + "\\+\\d+"
-                        ) || text.matches("\\d+\\+" + java.util.regex.Pattern.quote(meant))
-                      }
-                  )
-              } && dominatorsOf(copy)(a) && unchanged(a, copy, Set(length, dest, base))
-          }.map(lineOf).headOption
-        }
-      }.headOption
-
-  /** The conditions that are false where the calls of a line are reached. */
-  private def falseBefore(file: String, line: Int): List[(Expression, Call)] =
-      callsAt(file, line).flatMap(use =>
-          conditions(use).collect { case Cond(root, Some(false)) => root -> use }
-      )
-
-  private def isSize(use: CfgNode, name: String): Boolean =
-      methodOf(use).exists(m =>
-          (m.parameter.l.map(p => p.name -> p.typeFullName) ++
-              m.local.l.map(l => l.name -> l.typeFullName))
-              .exists((n, t) => n == name && t == "size_t")
-      )
-
-  private def either(node: Expression): List[Expression] = node match
-    case c: Call if c.name == "<operator>.logicalOr" => c.argument.l.flatMap(either)
-    case other                                       => List(other)
-
-  private def overflowChecked(file: String, line: Int, sum: String): Option[Int] =
-    val meant = squeezed(sum)
-    val terms = meant.split('+').toList
-    val names = terms.filterNot(_.headOption.exists(_.isDigit))
-    if terms.sizeIs < 2 || names.size > 2 || !terms.forall(_.matches("\\w+")) then None
-    else
-      val wanted = names.map(n => s"$meant<=$n").toSet
-      falseBefore(file, line).collectFirst {
-          case (root, use)
-              if either(root).exists(c => wanted(squeezed(c.code))) &&
-                  names.exists(isSize(use, _)) && unchanged(root, use, names.toSet) =>
-              lineOf(root)
-      }
-
-  private def rangeChecked(file: String, line: Int, cast: String): Option[Int] =
-    val found = "^\\((int|long|ssize_t|int32_t|int64_t)\\)(\\w+)$".r.findFirstMatchIn(squeezed(cast))
-    found.flatMap { m =>
-      val (kind, name) = (m.group(1), m.group(2))
-      val limit = Map(
-        "int"     -> "INT_MAX",
-        "long"    -> "LONG_MAX",
-        "ssize_t" -> "SSIZE_MAX",
-        "int32_t" -> "INT32_MAX",
-        "int64_t" -> "INT64_MAX"
-      )(kind)
-      val wanted = Set(s"$name>$limit", s"$name>(size_t)$limit", s"$name>=$limit")
-      falseBefore(file, line).collectFirst {
-          case (root, use)
-              if either(root).exists(c => wanted(squeezed(c.code))) && isSize(use, name) &&
-                  unchanged(root, use, Set(name)) => lineOf(root)
-      }
-    }
-  end rangeChecked
 end Guards
