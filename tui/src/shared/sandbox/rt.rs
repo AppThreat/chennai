@@ -113,7 +113,7 @@ pub fn package_to_install() -> Option<String> {
 
 /// The `node_modules` folders of global npm installations that `PATH` leads to, outside of the
 /// project.
-fn global_modules(project: Option<&Path>) -> Vec<PathBuf> {
+pub fn global_modules(project: Option<&Path>) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
     let path = programs::path_outside(project).unwrap_or_default();
     for folder in std::env::split_paths(&path) {

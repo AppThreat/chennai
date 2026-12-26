@@ -10,12 +10,14 @@ pub const GOLEM_DATAFLOW_FILENAME: &str = "golem-dataflow.graphml";
 /// Locate the `golem` binary. Checks, in order:
 /// 1. `GOLEM_CMD` environment variable
 /// 2. `golem` on PATH
+/// 3. The plugins of cdxgen
 pub fn find_golem() -> Result<PathBuf, String> {
-    if let Some(path) = programs::given("GOLEM_CMD").or_else(|| programs::on_path("golem")) {
+    let installed = || programs::on_path("golem").or_else(|| programs::beside_cdxgen("golem"));
+    if let Some(path) = programs::given("GOLEM_CMD").or_else(installed) {
         return Ok(path);
     }
 
-    Err("golem CLI not found. Set GOLEM_CMD or install cdxgen-plugins-bin which bundles golem.".to_string())
+    Err("golem CLI not found. Run `chennai setup`, or set GOLEM_CMD.".to_string())
 }
 
 /// Path to the golem JSON report inside `source_dir`.

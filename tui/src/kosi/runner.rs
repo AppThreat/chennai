@@ -6,10 +6,11 @@ use std::process::Stdio;
 pub const KOSI_REPORT_FILENAME: &str = "kosi-report.json";
 
 /// Locate kosi: the `KOSI_CMD` environment variable, which may name the binary or the portable
-/// jar, or else `kosi` on `PATH`.
+/// jar, or else `kosi` on `PATH` or in the plugins of cdxgen.
 pub fn find_kosi() -> Result<PathBuf, String> {
-    programs::given("KOSI_CMD").or_else(|| programs::on_path("kosi")).ok_or_else(|| {
-        "kosi CLI not found. Set KOSI_CMD or install cdxgen-plugins-bin, which bundles kosi."
+    let installed = || programs::on_path("kosi").or_else(|| programs::beside_cdxgen("kosi"));
+    programs::given("KOSI_CMD").or_else(installed).ok_or_else(|| {
+        "kosi CLI not found. Run `chennai setup`, or set KOSI_CMD."
             .to_string()
     })
 }

@@ -236,6 +236,7 @@ fn each_part(
         match result {
             Ok(()) if part.analyzer.is_some() => add_evidence(&part.reports_dir, &part.directory),
             Ok(()) => {}
+            Err(e) if part.language == "scala" && e.contains(NO_CODE) => failed.push((part.title(), NOT_COMPILED.into())),
             Err(e) => failed.push((part.title(), e)),
         }
         if used {
@@ -266,6 +267,11 @@ pub fn surface(options: &Options) -> Result<super::surface::Surface, String> {
     all.not_assessed.extend(crate::shared::sandbox::sentences(&refused));
     Ok(all)
 }
+
+/// What the engine says of an atom without a method of the project.
+const NO_CODE: &str = "the atom has no code in it";
+const NOT_COMPILED: &str = "atom reads the compiled classes of Scala, and there are none. Build the project, for \
+                            example with `sbt compile`, and scan again";
 
 fn not_analyzed((part, reason): &(String, String)) -> String {
     match part.as_str() {

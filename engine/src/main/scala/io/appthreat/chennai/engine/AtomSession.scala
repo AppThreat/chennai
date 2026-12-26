@@ -9,7 +9,7 @@ import scala.util.{Failure, Success, Try}
 /** Holds the currently open atom (`Cpg`) for a session.
   *
   * The atom is an overflowdb2 storage file; opening it with a storage location loads the existing
-  * graph without mutating it.
+  * graph. Only the names of class files are replaced, by [[SourceNames]].
   */
 final class AtomSession:
 
@@ -47,6 +47,7 @@ final class AtomSession:
           val cpg = Cpg.withConfig(
             Config.withDefaults().withStorageLocation(file.toAbsolutePath.toString)
           )
+          sourceRoot.foreach(SourceNames.restore(cpg, _))
           cpgOpt = Some(cpg)
           pathOpt = Some(atomPath)
           sourceRootOpt = sourceRoot

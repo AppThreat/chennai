@@ -9,11 +9,12 @@ pub const RUSI_CALLGRAPH_FILENAME: &str = "callgraph.graphml";
 pub const RUSI_DATAFLOW_FILENAME: &str = "dataflow.graphml";
 
 pub fn find_rusi() -> Result<PathBuf, String> {
-    if let Some(path) = programs::given("RUSI_CMD").or_else(|| programs::on_path("rusi")) {
+    let installed = || programs::on_path("rusi").or_else(|| programs::beside_cdxgen("rusi"));
+    if let Some(path) = programs::given("RUSI_CMD").or_else(installed) {
         return Ok(path);
     }
 
-    Err("rusi CLI not found. Set RUSI_CMD or install cdxgen-plugins-bin which bundles rusi.".to_string())
+    Err("rusi CLI not found. Run `chennai setup`, or set RUSI_CMD.".to_string())
 }
 
 /// A command for rusi that downloads nothing.

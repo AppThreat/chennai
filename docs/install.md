@@ -5,7 +5,7 @@ This page lists the ways to install chennai, what each analyzer needs, and what 
 ## Requirements
 
 - For atom-based analysis: an atom file (from atom 4.0.10 or later) to open. The atom file is a Code Property Graph produced by running atom against a codebase.
-- For Rust and Go analysis: the `rusi` / `golem` binaries, bundled with cdxgen-plugins-bin or built from source. Override resolution with `RUSI_CMD` / `GOLEM_CMD`.
+- For Rust and Go analysis: the `rusi` / `golem` binaries, which `chennai setup` installs with cdxgen. Override resolution with `RUSI_CMD` / `GOLEM_CMD`.
 - For Kotlin analysis: the `kosi` binary from cdxgen-plugins-bin 4.6.0 or later, and a JDK, without which kosi cannot resolve the Java types. `KOSI_CMD` overrides resolution, and may also name `kosi-portable.jar`, which runs on the Java in `JAVA_HOME` or on `PATH`.
 - For .NET analysis: the `dosai` binary (use the full release). Override with `DOSAI_CMD`. The data-flow report is the primary source; the optional methods report is best-effort and will be skipped if dosai cannot load a project's assemblies.
 - For binary / APK / IPA analysis: `blint` on PATH (`uv tool install blint` or `pip install blint[extended]`). The `extended` extra adds the disassembler (its wheels carry LLVM), and full APK depth needs the Android SDK. Override with `BLINT_CMD`.
@@ -49,7 +49,7 @@ The [desktop interface](desktop.md) is a separate download.
 
 ## Analyzers for Go, Rust, Kotlin, .NET and binaries
 
-The container image has these analyzers. Elsewhere, install them with the script [`scripts/setup.sh`](../scripts/setup.sh) of this repository. It detects your OS/arch, downloads `rusi`, `golem` and `kosi` (from cdxgen-plugins-bin) and `dosai` (full build), and installs `blint` via uv/pip:
+The container image has these analyzers, and `chennai setup` installs all but `blint`: npm brings `rusi`, `golem`, `kosi` and `dosai` as plugins of cdxgen, where chennai finds them. Without npm, or for `blint`, use the script [`scripts/setup.sh`](../scripts/setup.sh) of this repository. It detects your OS/arch, downloads `rusi`, `golem` and `kosi` (from cdxgen-plugins-bin) and `dosai` (full build), and installs `blint` via uv/pip:
 
 ```bash
 # Installs into $HOME/.local/bin (or /usr/local/bin with --system)
@@ -86,10 +86,10 @@ chennai looks for each tool in this order:
 | ------ | ------------ | ------------------------------------------------- |
 | cdxgen | `CDXGEN_CMD` | PATH, node_modules/.bin/cdxgen, npm global        |
 | atom   | `ATOM_CMD`   | ATOM_CMD, PATH                                    |
-| rusi   | `RUSI_CMD`   | RUSI_CMD, PATH (bundled with cdxgen-plugins-bin)  |
-| golem  | `GOLEM_CMD`  | GOLEM_CMD, PATH (bundled with cdxgen-plugins-bin) |
-| kosi   | `KOSI_CMD`   | KOSI_CMD, PATH (bundled with cdxgen-plugins-bin)  |
-| dosai  | `DOSAI_CMD`  | DOSAI_CMD, PATH (bundled with cdxgen-plugins-bin) |
+| rusi   | `RUSI_CMD`   | RUSI_CMD, PATH, the plugins of cdxgen             |
+| golem  | `GOLEM_CMD`  | GOLEM_CMD, PATH, the plugins of cdxgen            |
+| kosi   | `KOSI_CMD`   | KOSI_CMD, PATH, the plugins of cdxgen             |
+| dosai  | `DOSAI_CMD`  | DOSAI_CMD, PATH, the plugins of cdxgen            |
 | blint  | `BLINT_CMD`  | BLINT_CMD, PATH (uv venv path is preferred)       |
 | npm    |              | PATH                                              |
 | safer-exec-rt | `SAFER_EXEC_RT_CMD` | SAFER_EXEC_RT_CMD, what `chennai setup` installed, PATH, a global `@cdxgen/safer-exec` |
@@ -100,7 +100,7 @@ chennai looks for each tool in this order:
 
 When you point chennai at a project directory that has no pre-existing analysis, it detects the language and offers to generate the appropriate analysis:
 
-Atom-based languages (JavaScript, Python, Java, Scala, PHP, Ruby, C/C++):
+Atom-based languages (JavaScript, Python, Java, Scala, PHP, Ruby, C/C++). atom reads Scala from its compiled classes, so build a Scala project first, for example with `sbt compile`:
 
 ```
 $ chennai /path/to/project
