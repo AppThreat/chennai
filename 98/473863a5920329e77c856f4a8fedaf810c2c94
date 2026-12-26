@@ -1,0 +1,57 @@
+bench/src/output.rs
+  s_a6e25903aef150::t_d0e900b4af0ab2 19,30,32,43
+docs/schema/chennai.audit.v2.schema.json
+  s_a6e25903aef150::t_7265f411a87c7d 104,115-118,366,372,448,454,549,670-730
+gui/src/views/compare.rs
+  s_a6e25903aef150::t_457c744051c93c 51
+gui/src/views/detail.rs
+  s_a6e25903aef150::t_1502abc687a950 270
+tui/src/agent/explain.rs
+  s_a6e25903aef150::t_a0f6f66c5d1b73 193-197
+tui/src/agent/export/tests.rs
+  s_a6e25903aef150::t_87fe7d007d80a5 86-126,191-192
+tui/src/agent/finding.rs
+  s_a6e25903aef150::t_f774ef53e471d0 17,126-127,131,138-142,147-186,254,270,301,483,939-943,1005-1007,1054-1116
+tui/src/agent/markdown.rs
+  s_a6e25903aef150::t_3a175e783bece0 12,85-102,127-129,395-397,420-425
+tui/src/agent/proof.rs
+  s_a6e25903aef150::t_2cc1ae0905ee90 21-24,50
+tui/src/agent/report.rs
+  s_a6e25903aef150::t_9c49651babe1d5 14,163,228-248,272-273,310,542,769,787-790,866-890,897,905,907-913,917-918,990
+tui/src/agent/submit.rs
+  s_a6e25903aef150::t_c005e1e8033c4b 121-123
+tui/src/cli/commands.rs
+  s_a6e25903aef150::t_216f267a512cf1 186
+tui/src/findings/kept.rs
+  s_a6e25903aef150::t_ab8ff045bf2ae0 122-123
+tui/src/scan/facts.rs
+  s_8a61dbc465c19a::t_f3f54669c7a723 39-40,221-222,227-233,305-319,350-366,421,792-842
+tui/src/scan/run.rs
+  s_a6e25903aef150::t_7da29b2479c17d 451
+tui/src/scan/text.rs
+  s_8a61dbc465c19a::t_e7f9088587aa83 184-187,325,463-477
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "98473863a5920329e77c856f4a8fedaf810c2c94",
+  "prompts": {},
+  "sessions": {
+    "s_8a61dbc465c19a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-af400990e4571e65f",
+        "model": "unknown"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    },
+    "s_a6e25903aef150": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a8e802714a920fdec",
+        "model": "unknown"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
