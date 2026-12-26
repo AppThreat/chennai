@@ -1305,7 +1305,20 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
                   saysSet(c, false, name) => lineOf(c)
         }
     )
+    // `while ((p = f()) != NULL)` gives the value and compares it, so every use is behind that.
+    val guarding = uses.flatMap(i =>
+        parent(i).collect { case a: Call if a.name == "<operator>.assignment" => a }
+            .flatMap(parent).collect { case c: Call if assignedIn(c, true, name) => c }
+            .filter(c =>
+                parent(c).exists {
+                    case s: ControlStructure => Set("IF", "WHILE")(s.controlStructureType) &&
+                        conditionOf(s).contains(c)
+                    case _ => false
+                }
+            ).map(lineOf)
+    )
     if dereferenced.isEmpty && !assigned && compared.nonEmpty then compared.headOption
+    else if dereferenced.isEmpty && guarding.nonEmpty then guarding.headOption
     else
       val meant = if dereferenced.nonEmpty then dereferenced else uses
       val found = meant.map { use =>
