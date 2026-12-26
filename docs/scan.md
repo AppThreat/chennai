@@ -119,8 +119,16 @@ When atom stops with an error or leaves files out, chennai runs the Java version
 which needs Java 23 or later. The report gives the reason for what is still missing, and says how many files atom
 could read only in part.
 
-The exit status is 0 when the scan ran, 1 when `--fail-on` applies and 2 when nothing could be assessed. The
-report files are the same as those of an audit, so [exports](reports.md) work the same way, and
+The exit status is decided in this order:
+
+1. 2 when nothing could be assessed.
+2. 1 when `--fail-on` applies.
+3. 2 when an analyzer failed and nothing of its language was analyzed, for example because it stopped with an
+   error or is not installed. The report is written and has the findings of the other languages.
+4. 0 otherwise. A part that was read only in places, an unresolved import, missing BOM evidence, a language that
+   chennai does not analyze and Scala code that is not compiled leave it at 0, and the report names what is missing.
+
+The report files are the same as those of an audit, so [exports](reports.md) work the same way, and
 `--json` prints the `chennai.audit.v2` document.
 
 ## Rules of your own

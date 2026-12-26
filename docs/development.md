@@ -76,6 +76,10 @@ For Rust projects, chennai uses [rusi](https://github.com/AppThreat/rusi) (Rust 
 
 The agent has access to seven rusi tools: `rusi_endpoints`, `rusi_summary`, `rusi_query`, `rusi_callgraph`, `rusi_flows`, `rusi_detail`, and `rusi_crypto`. These tools provide the same kind of structured analysis as the atom tools but are backed by the rusi report instead of a Code Property Graph. The system prompt is adapted to describe rusi's data model and instruct the agent to use rusi tools for analysis.
 
+## Where state goes
+
+`tui/src/shared/places.rs` decides where what chennai and its tools write for a project goes. Do not join `.chen` onto a project by hand: ask it for the reports, the triage file, the audit state or another folder, and add a helper there for a new kind of file, with its class in `session/layout.rs` so that `chennai session` knows it. A command that writes for a project calls `places::open` first. A program that is started through `Launch` is told where to put its temp files and caches. `ci/as_a_user.py --read-only` opens each sample from a copy that cannot be written and compares the findings.
+
 ## Design
 
 ### Code analysis, not chat

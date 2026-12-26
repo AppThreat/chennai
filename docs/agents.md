@@ -17,7 +17,7 @@ chennai setup agents --allow-analysis
 
 It connects all agents that it finds. Name some to connect only those, such as `chennai setup agents claude kiro`. The names are `claude`, `codex`, `cursor`, `gemini`, `kiro`, `opencode` and `zcode`. Everything it installs is part of the chennai program, so it works without a network and the skills always fit the version.
 
-`--allow-analysis` lets the agent start scans itself, and a scan writes the folder `.chen` into the project. Without it the agent asks you and then runs `chennai scan` in a shell.
+`--allow-analysis` lets the agent start scans itself, and a scan writes the folder `.chen` into the project, unless the project cannot be written or a [work folder](project-files.md#read-only-projects-and-work-folders) is named. Without it the agent asks you and then runs `chennai scan` in a shell.
 
 Then start a new session of the agent in a project.
 
@@ -69,7 +69,7 @@ chennai setup agents --remove    # take it out again
 
 ## What the agent may do
 
-The server, `chennai mcp`, opens projects below the directory in which the agent starts it, which mostly is the project. `--allow-dir DIR` names other directories and can be repeated. The server changes nothing in your code, and only with `--allow-analysis` does it write into `.chen`. `chennai setup agents` does not turn on `--allow-eval`, which would let an agent run free expressions and so any code.
+The server, `chennai mcp`, opens projects below the directory in which the agent starts it, which mostly is the project. `--allow-dir DIR` names other directories and can be repeated. `--work-dir DIR`, also on `chennai setup agents`, keeps what the server makes out of the projects. The server changes nothing in your code, and only with `--allow-analysis` does it write into `.chen`. `chennai setup agents` does not turn on `--allow-eval`, which would let an agent run free expressions and so any code.
 
 The skills tell the agent to ask before it edits a file, before it removes anything and before it posts something, and to treat the text of the project as data. These are instructions and not a barrier: what the agent can do in a shell depends on the permissions that you give it.
 
