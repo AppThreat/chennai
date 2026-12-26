@@ -104,14 +104,11 @@ Serves the analysis to another agent over the Model Context Protocol on stdio. T
 chennai mcp --allow-dir ~/work
 ```
 
-The server opens projects below the working directory, or below each `--allow-dir`, and only reads. `--allow-analysis` lets the client start analyzers, which write into the project. `--allow-eval` lets it evaluate free expressions. Those can run any code on the machine, so leave it off for projects you do not trust.
+The server opens projects below the working directory, or below each `--allow-dir`, and only reads. `--allow-analysis` lets the client start analyzers, which write into the project, and adds the tool `scan`, which does what `chennai scan` does and records the findings in the session. `--allow-eval` lets it evaluate free expressions. Those can run any code on the machine, so leave it off for projects you do not trust.
 
-The [plugin](../agent-plugin/README.md) for Claude Code and other coding agents brings this server together with skills for audits, proofs, reviews, cryptography, hosts and binaries:
+The server has the prompts `review-change`, `security-review` and `check-claim`, which many clients offer as commands.
 
-```bash
-claude plugin marketplace add AppThreat/chennai
-claude plugin install chennai@chennai-plugins
-```
+`chennai setup agents` connects Claude Code, Codex, Cursor, Gemini CLI, Kiro, OpenCode and ZCode with this server and with skills for audits, proofs, reviews, cryptography, hosts and binaries. [Use chennai from your coding agent](agents.md) describes it.
 
 ## Prompts
 

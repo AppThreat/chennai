@@ -48,20 +48,24 @@ For known vulnerabilities in dependencies use the [dep-scan plugin](https://gith
 
 ## Install
 
+`chennai setup agents` installs these skills and the server for Claude Code, Codex, Cursor, Gemini CLI, Kiro, OpenCode and ZCode, from the files in the program. [Use chennai from your coding agent](https://github.com/AppThreat/chennai/blob/main/docs/agents.md) describes it, with the settings for a team.
+
+Some agents can also install the plugin from GitHub:
+
 - **Claude Code:** `claude plugin marketplace add AppThreat/chennai`, then `claude plugin install chennai@chennai-plugins`.
 - **Codex:** `codex plugin marketplace add AppThreat/chennai`, then `codex plugin add chennai@chennai-plugins`.
 - **ZCode:** `zcode plugins marketplace add AppThreat/chennai`, then `zcode plugins install chennai@chennai-plugins`.
-- **opencode:** add this folder's `skills` directory to the `skills` setting of `opencode.json`, and `chennai mcp` as a local MCP server.
+- **Kiro:** `kiro-cli powers install` with the path of this folder.
 - **Cursor and Gemini CLI** read `.cursor-plugin/marketplace.json` and `gemini-extension.json`.
 
-Any other client can use the server alone: start `chennai mcp` over stdio. Only Claude Code has been tried with this version. The agents work in Claude Code only; elsewhere the skills go through the same steps without them.
+Use one of the two ways and not both, or the skills are there twice. Any other client can use the server alone: start `chennai mcp` over stdio. Its prompts bring the steps for a review, an audit and a proof. The two agents work in Claude Code only; elsewhere the skills go through the same steps without them.
 
 ## What the server may do
 
 `chennai mcp` opens projects below the directory it was started in, and reads. The person who starts it can change that:
 
 - `--allow-dir DIR` allows projects in another directory, and can be repeated. It replaces the default.
-- `--allow-analysis` lets the agent start analyzers and BOM tools. They write `.chen/` into the project, and an `app.atom` for the languages that atom covers. Without it, run `chennai analyze` on the project yourself.
+- `--allow-analysis` lets the agent start scans, analyzers and BOM tools. They write `.chen/` into the project, and an `app.atom` for the languages that atom covers. Without it, run `chennai analyze` on the project yourself.
 - `--allow-eval` lets the agent evaluate free expressions. These run in a full Scala REPL and can do anything your account can, so do not use it on a project you do not trust.
 
 The plugin sends nothing anywhere. What the tools return becomes part of the conversation with your agent's model.
