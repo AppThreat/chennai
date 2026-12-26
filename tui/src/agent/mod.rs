@@ -772,7 +772,24 @@ pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) ->
         "atom_callsites" | "atom_callgraph" | "atom_controlflow" => {
             match build_traversal_expr(name, input) {
                 Ok(expr) => {
-                    let mut res = engine_request(env, call_id, "eval", &json!({ "expr": expr }));
+                    let sites = named_calls(input).filter(|_| name == "atom_callsites");
+                    let mut res = match sites {
+                        Some(calls) => engine_request(env, call_id, "query", &calls),
+                        None => engine_request(env, call_id, "eval", &json!({ "expr": expr })),
+                    };
+                    // A call that atom could not connect, such as one from a callback, has no caller in
+                    // the graph, and an empty answer would read as if nobody made it.
+                    if name == "atom_callgraph" && input["direction"] == "callers" && !res.is_error
+                        && res.content.contains("(no rows)")
+                        && let Some(calls) = named_calls(input) {
+                        let calls = engine_request(env, call_id, "query", &calls);
+                        if !calls.is_error && !calls.content.contains("(no rows)") {
+                            res.content = format!(
+                                "The call graph connects no caller. These calls have that name:\n\n{}",
+                                calls.content
+                            );
+                        }
+                    }
                     // Nudge at the decision point: having just located call sites, the model tends
                     // to reach for read_file/ripgrep to "check reachability" by reading. Point it at
                     // the proof tool instead — a result-level hint lands better than a prompt rule.
@@ -1093,6 +1110,13 @@ fn short_name(name: &str) -> &str {
 /// Read the `limit` argument (rows to return), clamped to a sane range with a default of 50.
 fn traversal_limit(input: &Value) -> i64 {
     input.get("limit").and_then(Value::as_i64).unwrap_or(50).clamp(1, 1000)
+}
+
+/// The query for the calls of `name` in `input`, which gives the file, line and function of each. The
+/// nodes that an expression returns have no file.
+fn named_calls(input: &Value) -> Option<Value> {
+    let name = input.get("name").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    Some(json!({"kind": "namedCalls", "pattern": short_name(name), "limit": traversal_limit(input)}))
 }
 
 /// Build the chen DSL expression for the `atom_callsites` / `atom_callgraph` / `atom_controlflow`
@@ -2052,6 +2076,13 @@ mod tests {
         assert_eq!(dsl_str("os\\.system"), "\"os\\\\.system\"");
         assert_eq!(dsl_str("say \"hi\""), "\"say \\\"hi\\\"\"");
         assert_eq!(dsl_str("(?i).*exec.*"), "\"(?i).*exec.*\"");
+    }
+
+    #[test]
+    fn calls_by_name_are_asked_with_their_place() {
+        let ask = named_calls(&json!({"name": "child_process.exec"})).unwrap();
+        assert_eq!(ask, json!({"kind": "namedCalls", "pattern": "exec", "limit": 50}));
+        assert_eq!(named_calls(&json!({"fullName": "x"})), None);
     }
 
     #[test]

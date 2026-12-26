@@ -1,4 +1,5 @@
 use serde_json::Value;
+use std::collections::HashMap;
 
 pub fn extract_summary(report: &Value) -> String {
     let tool_name = report["tool"]["name"].as_str().unwrap_or("rusi");
@@ -249,28 +250,50 @@ pub fn query_callgraph(report: &Value, pattern: Option<&str>, limit: usize) -> S
 
         // Show matching edges
         if let Some(edge_list) = cg["edges"].as_array() {
-            let matched: Vec<&Value> = edge_list
+            let nodes = nodes_by_id(cg);
+            let matched: Vec<(Call, &str)> = edge_list
                 .iter()
-                .filter(|e| {
-                    e["source_name"].as_str().unwrap_or("").to_lowercase().contains(&pat_lower)
-                        || e["target_name"].as_str().unwrap_or("").to_lowercase().contains(&pat_lower)
-                })
+                .map(|e| (Call::of(e, &nodes), e["call_type"].as_str().unwrap_or("?")))
+                .filter(|(c, _)| [c.source, c.target].iter().any(|name| name.to_lowercase().contains(&pat_lower)))
                 .take(limit)
                 .collect();
 
             lines.push(format!("  Matching edges (showing {}):", matched.len()));
-            for e in matched {
-                let src = e["source_name"].as_str().unwrap_or("?");
-                let tgt = e["target_name"].as_str().unwrap_or("?");
-                let call_type = e["call_type"].as_str().unwrap_or("?");
-                let file = e["position"]["filename"].as_str().unwrap_or("?");
-                let line = e["position"]["line"].as_i64().unwrap_or(0);
-                lines.push(format!("    {call_type}: {src} → {tgt} at {file}:{line}"));
+            for (Call { source, target, file, line }, call_type) in matched {
+                lines.push(format!("    {call_type}: {source} → {target} at {file}:{line}"));
             }
         }
     }
 
     lines.join("\n")
+}
+
+/// The nodes of the call graph `cg` by their id.
+fn nodes_by_id(cg: &Value) -> HashMap<&str, &Value> {
+    let nodes = cg["nodes"].as_array().into_iter().flatten();
+    nodes.filter_map(|n| Some((n["id"].as_str()?, n))).collect()
+}
+
+/// An edge of the call graph, which names its ends by the ids of `nodes`.
+struct Call<'a> {
+    source: &'a str,
+    target: &'a str,
+    file: &'a str,
+    line: i64,
+}
+
+impl<'a> Call<'a> {
+    fn of(edge: &'a Value, nodes: &HashMap<&str, &'a Value>) -> Self {
+        let node = |end: &str| edge[end].as_str().and_then(|id| nodes.get(id).copied()).unwrap_or(&Value::Null);
+        let name = |node: &'a Value| node["qualified_name"].as_str().or(node["name"].as_str()).unwrap_or("?");
+        let source = node("source_id");
+        Call {
+            source: name(source),
+            target: name(node("target_id")),
+            file: source["file_path"].as_str().unwrap_or("?"),
+            line: edge["line"].as_i64().unwrap_or(0),
+        }
+    }
 }
 
 pub fn query_dataflow(report: &Value, pattern: Option<&str>, limit: usize) -> String {
@@ -504,38 +527,20 @@ pub fn detail_declaration(report: &Value, name: &str) -> String {
 
         // Find callers/callees from call graph
         if let Some(cg) = Some(&report["call_graph"]).filter(|v| v.is_object()) {
-            // Edges where this node is the source
-            if let Some(edges) = cg["edges"].as_array() {
-                let outgoing: Vec<&Value> = edges
-                    .iter()
-                    .filter(|e| {
-                        e["source_name"].as_str().unwrap_or("").to_lowercase() == name_lower
-                            || e["source_id"].as_str().unwrap_or("").to_lowercase() == name_lower
-                    })
-                    .collect();
-                if !outgoing.is_empty() {
-                    lines.push(format!("  Calls ({}):", outgoing.len()));
-                    for e in outgoing.iter().take(10) {
-                        let tgt = e["target_name"].as_str().unwrap_or("?");
-                        let call_type = e["call_type"].as_str().unwrap_or("?");
-                        lines.push(format!("    → {tgt} ({call_type})"));
-                    }
+            let nodes = nodes_by_id(cg);
+            let edges = || cg["edges"].as_array().into_iter().flatten();
+            let ends = [("source_id", "Calls", "→"), ("target_id", "Called by", "←")];
+            for (end, title, arrow) in ends {
+                let found: Vec<&Value> = edges().filter(|e| e[end].is_string() && e[end] == d["id"]).collect();
+                if found.is_empty() {
+                    continue;
                 }
-
-                let incoming: Vec<&Value> = edges
-                    .iter()
-                    .filter(|e| {
-                        e["target_name"].as_str().unwrap_or("").to_lowercase() == name_lower
-                            || e["target_id"].as_str().unwrap_or("").to_lowercase() == name_lower
-                    })
-                    .collect();
-                if !incoming.is_empty() {
-                    lines.push(format!("  Called by ({}):", incoming.len()));
-                    for e in incoming.iter().take(10) {
-                        let src = e["source_name"].as_str().unwrap_or("?");
-                        let call_type = e["call_type"].as_str().unwrap_or("?");
-                        lines.push(format!("    ← {src} ({call_type})"));
-                    }
+                lines.push(format!("  {title} ({}):", found.len()));
+                for e in found.iter().take(10) {
+                    let call = Call::of(e, &nodes);
+                    let other = if end == "source_id" { call.target } else { call.source };
+                    let call_type = e["call_type"].as_str().unwrap_or("?");
+                    lines.push(format!("    {arrow} {other} ({call_type}) at {}:{}", call.file, call.line));
                 }
             }
         }

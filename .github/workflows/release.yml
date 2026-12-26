@@ -118,6 +118,8 @@ jobs:
           echo "$modules/.bin" >> "$GITHUB_PATH"
         env:
           CHENNAI_ENGINE: ${{ github.workspace }}/chennai-engine-amd64
+      - name: Use chennai as a coding agent of a user does
+        run: python3 ci/as_a_user.py tui/target/release/chennai --engine chennai-engine-amd64
       - name: Run the Action on a sample
         id: action
         uses: ./

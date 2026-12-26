@@ -170,6 +170,11 @@ fn a_settings_file_keeps_its_link_and_its_permissions() {
     assert!(dir.path().join(".gemini/settings.json").is_symlink());
     assert!(fs::read_to_string(&kept).unwrap().contains("chennai"));
     assert_eq!(kept.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    // A link can name a file that is not there yet.
+    fs::remove_file(&kept).unwrap();
+    Agent::Gemini.connect(&places, false).unwrap();
+    assert!(dir.path().join(".gemini/settings.json").is_symlink());
+    assert!(fs::read_to_string(&kept).unwrap().contains("chennai"));
 }
 
 #[test]

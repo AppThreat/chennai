@@ -239,9 +239,13 @@ impl Agent {
                 }
                 // Only a marketplace that was added from here goes too.
                 let folder = places.marketplace();
-                if folder.is_dir() && !dry_run {
-                    run(&claude, &["plugin", "marketplace", "remove", "chennai-plugins"], false)?;
-                    remove_folder(&folder)?;
+                if folder.is_dir() {
+                    if !dry_run {
+                        run(&claude, &["plugin", "marketplace", "remove", "chennai-plugins"], false)?;
+                        remove_folder(&folder)?;
+                    }
+                    let verb = if dry_run { "Would remove" } else { "Removed" };
+                    done.push(format!("{verb} its marketplace {}.", folder.display()));
                 }
             }
             Servers::Json { file, path, .. } => {
@@ -354,7 +358,12 @@ fn change(file: &Path, old: &str, new: &str, what: &str, dry_run: bool) -> Resul
 /// permissions stay too, because such a file can hold keys.
 fn write(file: &Path, text: &str) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("{}: {e}", file.display());
-    let target = file.real_path().unwrap_or_else(|_| file.to_path_buf());
+    let target = match (file.real_path(), std::fs::read_link(file)) {
+        (Ok(real), _) => real,
+        // The file that the link names does not exist yet.
+        (Err(_), Ok(named)) => file.parent().unwrap_or(Path::new("/")).join(named),
+        (Err(_), Err(_)) => file.to_path_buf(),
+    };
     let folder = target.parent().unwrap_or(Path::new("/"));
     std::fs::create_dir_all(folder).map_err(failed)?;
     let mut new = tempfile::NamedTempFile::new_in(folder).map_err(failed)?;

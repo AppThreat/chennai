@@ -192,7 +192,10 @@ fn callgraph(report: &Value, pattern: Option<&str>, limit: usize) -> String {
             field_i64(e, "line")
         )
     });
-    format!("{nodes}\n{edges}")
+    // A library that kosi did not resolve is not in the graph, and its calls are still known.
+    let calls: Vec<Value> = list(&report["usages"]).iter().filter(|u| u["usageKind"] == "call").cloned().collect();
+    let calls = entities("Calls by name", &calls, pattern, limit, |u| format!("{} at {}", text(&u["name"]), place(u)));
+    format!("{nodes}\n{edges}\n{calls}")
 }
 
 fn severity_rank(slice: &Value) -> u8 {

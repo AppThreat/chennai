@@ -107,6 +107,14 @@ fn workspaces(source: &Path, reports_dir: &Path, limit: usize) -> (Vec<String>, 
     if found.is_empty() {
         found.push(String::new());
     }
+    // The first one answers the questions of an agent, so without one at the top it is the largest.
+    if found.len() > 1 && !found.iter().any(String::is_empty) {
+        let own = files::own_files(source, reports_dir).unwrap_or_default();
+        let size = |directory: &String| {
+            own.iter().filter(|f| f.ends_with(".rs") && Path::new(f).starts_with(directory)).count()
+        };
+        found.sort_by_cached_key(|directory| std::cmp::Reverse(size(directory)));
+    }
     let count = left.len();
     let names = left.into_iter().take(10).collect::<Vec<_>>().join(", ");
     let rest = (count > 0).then(|| {
@@ -159,7 +167,7 @@ impl Backend for Inside {
         self.report.summary()
     }
     fn query(&self, kind: &str, pattern: Option<&str>, limit: usize) -> String {
-        self.report.query(kind, pattern, limit)
+        format!("Names of files are relative to {}/.\n{}", self.directory, self.report.query(kind, pattern, limit))
     }
     fn backend_name(&self) -> &'static str {
         self.report.backend_name()
@@ -205,6 +213,19 @@ impl Backend for Inside {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_largest_crate_is_first_unless_there_is_one_at_the_top() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, count) in [("a", 1), ("b", 3), ("c", 2)] {
+            std::fs::create_dir_all(dir.path().join(name).join("src")).unwrap();
+            std::fs::write(dir.path().join(name).join("Cargo.toml"), "[workspace]\n").unwrap();
+            (0..count).for_each(|n| std::fs::write(dir.path().join(name).join(format!("src/m{n}.rs")), "").unwrap());
+        }
+        assert_eq!(workspaces(dir.path(), Path::new("/none"), 9).0, ["b", "c", "a"]);
+        std::fs::write(dir.path().join("Cargo.toml"), "[workspace]\n").unwrap();
+        assert_eq!(workspaces(dir.path(), Path::new("/none"), 9).0, ["", "a", "b", "c"]);
+    }
 
     #[test]
     fn crates_beyond_the_limit_are_named() {
