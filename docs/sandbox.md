@@ -88,7 +88,7 @@ folders below your home are granted one by one.
 | cdxgen | the project, the JDK, Maven and Gradle libraries, Python and NuGet packages, .NET | the project's `.chen` or its stand-in, the output folder, Maven's lock folder | readable | empty | yes |
 | cdx-audit | the BOMs that were gathered | the reports folder | listed | empty | yes |
 | golem | the project, the Go installation and module cache | the reports folder, a Go build cache of chennai's | readable | empty | yes |
-| rusi | the project, the rustup toolchains, Cargo's programs, registry, git checkouts and settings without credentials | the reports folder, `Cargo.lock` where the project is written, Cargo's lock files | listed | empty | yes |
+| rusi | the project, the rustup toolchains, Cargo's programs, registry, git checkouts and settings without credentials | the reports folder, `Cargo.lock` of the project or a temp folder in place of it, Cargo's lock files | listed | empty | yes |
 | rusi with `--allow-build` | the same as rusi | the same as rusi, and `target` or the build folder in place of it | readable | empty | yes |
 | kosi | the project, the JDK, Maven and Gradle libraries | the reports folder, Maven's lock folder | listed | empty | yes |
 | dosai | the project, .NET, NuGet packages | the reports folder | listed | empty | yes |

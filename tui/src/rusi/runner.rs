@@ -73,12 +73,19 @@ fn without_project_programs(command: &mut Launch) {
     }
 }
 
-/// The lock file that Cargo writes for a crate that has none, which is not left in the project.
-struct LockFile(Option<PathBuf>);
+/// The lock file that Cargo writes for a crate, until the run is over.
+enum LockFile {
+    /// One that was there, which stays.
+    Own,
+    /// One that chennai made in the project, which is not left there.
+    Made(PathBuf),
+    /// One in a temp folder, for a project that is only read.
+    Elsewhere { _folder: tempfile::TempDir },
+}
 
 impl Drop for LockFile {
     fn drop(&mut self) {
-        if let Some(lock) = &self.0
+        if let LockFile::Made(lock) = self
             && lock.symlink_metadata().is_ok_and(|m| m.is_file())
         {
             let _ = std::fs::remove_file(lock);
@@ -91,12 +98,12 @@ fn only_read(project: &Path) -> bool {
     places::place(project).moved() || !places::can_write(project)
 }
 
-/// What to add to why rusi failed for a crate that has no lock file and gets none.
+/// What to add to why rusi failed for a crate that is only read, where Cargo wanted to write its lock
+/// file there all the same.
 fn needs_lock(project: &Path, said: &str) -> &'static str {
-    let about = said.contains("Cargo.lock") || said.contains("lock file");
-    if about && only_read(project) && !project.join("Cargo.lock").exists() {
-        ". A Cargo.lock is needed, because nothing is written into this project: run `cargo generate-lockfile` \
-         where it can be written, or use a newer rusi"
+    if only_read(project) && said.contains("failed to write") && said.contains("Cargo.lock") {
+        ". Nothing is written into this project, and Cargo keeps the lock file elsewhere from version 1.97 on: \
+         use a newer Cargo, or run `cargo generate-lockfile` where the project can be written"
     } else {
         ""
     }
@@ -104,18 +111,34 @@ fn needs_lock(project: &Path, said: &str) -> &'static str {
 
 /// Let Cargo write the lock file of a crate. The sandbox can only grant a file that is there, so it is
 /// made first. A link is not followed.
-fn writes_lock_file(command: &mut Launch, project: &Path) -> LockFile {
+fn writes_lock_file(command: &mut Launch, project: &Path) -> Result<LockFile, String> {
     let lock = project.join("Cargo.lock");
-    // Nothing is made in a project that is only read. rusi then works without the file.
-    if lock.is_symlink() || (only_read(project) && !lock.exists()) {
-        return LockFile(None);
+    if only_read(project) {
+        let fail = |e: std::io::Error| format!("no folder for the lock file: {e}");
+        let folder = crate::shared::run::temp_dir("lock").map_err(fail)?;
+        // The versions that the project names are kept. That file is with the workspace, which may
+        // be around the crate.
+        let named = project.ancestors().map(|a| a.join("Cargo.lock")).find(|l| l.symlink_metadata().is_ok());
+        if let Some(named) = named.filter(|l| l.symlink_metadata().is_ok_and(|m| m.is_file()))
+            && let Ok(text) = std::fs::read(&named)
+        {
+            std::fs::write(folder.path().join("Cargo.lock"), text).map_err(fail)?;
+        }
+        // Cargo older than 1.97 does not know this and wants to write into the project.
+        command.env("CARGO_RESOLVER_LOCKFILE_PATH", folder.path().join("Cargo.lock"));
+        command.writes(folder.path());
+        return Ok(LockFile::Elsewhere { _folder: folder });
+    }
+    if lock.is_symlink() {
+        return Ok(LockFile::Own);
     }
     let made = std::fs::File::create_new(&lock).is_ok();
     command.writes(&lock);
     if made {
         command.unfinished(&lock);
+        return Ok(LockFile::Made(lock));
     }
-    LockFile(made.then_some(lock))
+    Ok(LockFile::Own)
 }
 
 /// What the compiler shows about unsafe code, and what the syntax alone shows.
@@ -145,22 +168,30 @@ pub fn forget_memory_safety(dir: &Path) {
     }
 }
 
-/// The `target` folder of a crate, into which rusi lets the compiler write. One that was not there before
-/// is removed again.
-struct BuildFolder(Option<PathBuf>);
+/// The folders that rusi makes below `target` of a crate, into which it lets the compiler write.
+const BUILD_FOLDERS: [&str; 2] = ["rusi-embedded", "rusi-embedded-build"];
+
+/// What a build leaves in a crate and is removed again: `target` where it was not there before, and
+/// else, in a project that is only read, what rusi made in it.
+struct BuildFolder(Vec<PathBuf>);
 
 impl BuildFolder {
     fn of(project: &Path) -> BuildFolder {
         let target = project.join("target");
         // It has to be there to be opened to a program in a sandbox.
-        BuildFolder(std::fs::create_dir(&target).is_ok().then_some(target))
+        if std::fs::create_dir(&target).is_ok() {
+            return BuildFolder(vec![target]);
+        }
+        let is_folder = target.symlink_metadata().is_ok_and(|m| m.is_dir());
+        let new = BUILD_FOLDERS.iter().map(|name| target.join(name)).filter(|f| f.symlink_metadata().is_err());
+        BuildFolder(if is_folder && only_read(project) { new.collect() } else { Vec::new() })
     }
 }
 
 impl Drop for BuildFolder {
     fn drop(&mut self) {
-        if let Some(target) = &self.0 {
-            let _ = std::fs::remove_dir_all(target);
+        for folder in &self.0 {
+            let _ = std::fs::remove_dir_all(folder);
         }
     }
 }
@@ -176,8 +207,8 @@ pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Resu
     let mut command = offline(if build { Tool::RusiBuild } else { Tool::Rusi }, &find_rusi()?);
     command.reads(source_dir).writes(out_dir);
     command.unfinished(&out);
-    // Where the project is only read, Cargo is told to build elsewhere.
-    let in_project = build && !only_read(source_dir);
+    // rusi builds in the project where it can, wherever Cargo is told to build.
+    let in_project = build && places::can_write(source_dir);
     let _target = in_project.then(|| BuildFolder::of(source_dir));
     if in_project {
         command.writes(source_dir.join("target"));
@@ -185,7 +216,7 @@ pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Resu
     if !build {
         without_project_programs(&mut command);
     }
-    let _lock = writes_lock_file(&mut command, source_dir);
+    let _lock = writes_lock_file(&mut command, source_dir)?;
     let result = command
         .args(["memory-safety", "--backend", if build { "compiler" } else { "stable" }, "--dir"])
         .arg(source_dir)
@@ -218,7 +249,7 @@ pub fn run_rusi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     command.reads(source_dir).writes(out_dir);
     command.unfinished(&out_path).unfinished(&cg_path).unfinished(&df_path);
     without_project_programs(&mut command);
-    let _lock = writes_lock_file(&mut command, source_dir);
+    let _lock = writes_lock_file(&mut command, source_dir)?;
     let result = command
         .args([
             "analyze",

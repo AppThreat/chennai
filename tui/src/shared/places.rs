@@ -440,8 +440,8 @@ pub struct Tools {
     pub go_cache: Option<PathBuf>,
     /// The build folder of Cargo.
     pub cargo_target: Option<PathBuf>,
-    /// Where the JavaScript frontend of atom writes what its parser reads.
-    pub astgen: Option<PathBuf>,
+    /// Whether the JavaScript frontend of atom is given an empty folder for what its parser writes.
+    pub fresh_astgen: bool,
 }
 
 /// The folders of the tools for `source`. A project whose state is in `.chen` leaves them where the
@@ -458,7 +458,7 @@ pub fn tools(source: &Path) -> Tools {
         temp: (moved || !can_write(&std::env::temp_dir())).then(|| place.state.join(TEMP)),
         go_cache: (moved || !default_go_cache_can_be_made()).then(|| below("go-build")),
         cargo_target: moved.then(|| below("cargo-target")),
-        astgen: moved.then(|| below("astgen")),
+        fresh_astgen: moved,
     }
 }
 

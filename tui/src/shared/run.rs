@@ -470,6 +470,8 @@ pub struct Launch {
     unchecked: bool,
     /// Whether the program is chennai.
     itself: bool,
+    /// A folder that the program works in and that goes when it has ended.
+    scratch: Option<tempfile::TempDir>,
 }
 
 /// Where the errors of a program go. chennai has to know, because it looks at those of a program in a
@@ -527,6 +529,7 @@ impl Launch {
             stderr: None,
             unchecked: false,
             itself: false,
+            scratch: None,
         }
     }
 
@@ -702,10 +705,14 @@ impl Launch {
                 self.writes.push(folder.clone());
             }
         }
-        if let Some(astgen) = &tools.astgen
-            && matches!(self.tool, Tool::Atom | Tool::Cdxgen)
-        {
-            self.command.env("CHEN_ASTGEN_OUT", astgen);
+        if tools.fresh_astgen && matches!(self.tool, Tool::Atom | Tool::Cdxgen) {
+            // atom parses nothing when this folder holds a parse, whatever the code is by then, so
+            // each run gets an empty one.
+            if let Ok(astgen) = temp_dir("astgen") {
+                self.command.env("CHEN_ASTGEN_OUT", astgen.path());
+                self.writes.push(astgen.path().to_path_buf());
+                self.scratch = Some(astgen);
+            }
             // The atom that cdxgen starts would keep its caches in the project.
             if self.tool == Tool::Cdxgen {
                 java_options.push("-Dchen.cache.disabled=true".into());
@@ -813,7 +820,16 @@ impl Launch {
             (None, _) => None,
         };
         let forwarding = forward.and_then(|to| errors.take().map(|from| forward_errors(from, to)));
-        Ok(Running { child, ended: false, note, errors, forwarding, after: after.map(Box::new), failed: None })
+        Ok(Running {
+            child,
+            ended: false,
+            note,
+            errors,
+            forwarding,
+            after: after.map(Box::new),
+            failed: None,
+            _scratch: self.scratch.take(),
+        })
     }
 }
 
@@ -951,6 +967,8 @@ pub struct Running {
     after: Option<Box<sandbox::After>>,
     /// Why the run of a program in a sandbox has no result, which every wait says again.
     failed: Option<String>,
+    /// The folder of [`Launch::scratch`].
+    _scratch: Option<tempfile::TempDir>,
 }
 
 impl Running {

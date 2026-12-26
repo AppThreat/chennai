@@ -27,8 +27,13 @@ echo "$cache" > "$TOOLS/gocache"
 sed "s#/src/go#$src#g" "$TOOLS/report" > "$out"
 "#;
 
+/// Keeps a parse in the folder that it is given for that, and says whether there was one before.
 const ATOM: &str = r#"#!/bin/sh
 echo "$@" >> "$TOOLS/atom-runs"
+if [ -n "$CHEN_ASTGEN_OUT" ]; then
+    [ -e "$CHEN_ASTGEN_OUT/a.json" ] && echo old >> "$TOOLS/parses" || echo new >> "$TOOLS/parses"
+    : > "$CHEN_ASTGEN_OUT/a.json"
+fi
 while [ $# -gt 0 ]; do
     [ "$1" = --output ] && out=$2
     [ "$1" = -o ] && out=$2
@@ -354,10 +359,27 @@ fn the_status_is_2_when_an_analyzer_failed_and_nothing_of_its_language_was_analy
     assert!(only_state_in(&work).join("chennai-reports/report.json").is_file(), "the report is written");
 }
 
-/// Writes what Cargo would where it is told to build, and no lock file.
+#[test]
+fn a_changed_project_is_parsed_again() {
+    let world = World::new(&[("package.json", "{\"name\":\"m\"}"), ("a.js", "module.exports = 1;\n")]);
+    let work = world.at("work");
+    let scan = || {
+        let arguments = ["scan", world.project.to_str().unwrap(), "--work-dir", work.to_str().unwrap()];
+        world.chennai().args(arguments).output().unwrap()
+    };
+    let first = scan();
+    std::fs::write(world.project.join("a.js"), "module.exports = 2;\n").unwrap();
+    scan();
+    let parses = std::fs::read_to_string(world.at("tools/parses")).unwrap_or_else(|_| panic!("{}", said(&first)));
+    assert!(parses.lines().count() > 1 && parses.lines().all(|p| p == "new"), "{parses}");
+}
+
+/// Writes what Cargo would where it is told to: a build, the lock file, and what rusi makes in a
+/// `target` that it can write.
 const RUSI: &str = r#"#!/bin/sh
-case "$2" in --help) echo ; exit 0 ;; esac
+case "$*" in *--help*) echo ; exit 0 ;; esac
 echo "$@" >> "$TOOLS/rusi-runs"
+command=$1
 while [ $# -gt 0 ]; do
     case "$1" in --dir) dir=$2 ;; --out) out=$2 ;; esac
     shift
@@ -366,7 +388,9 @@ if [ -n "$CARGO_TARGET_DIR" ]; then
     mkdir -p "$CARGO_TARGET_DIR" && : > "$CARGO_TARGET_DIR/built"
     echo "$CARGO_TARGET_DIR" >> "$TOOLS/targets"
 fi
-[ -e "$dir/Cargo.lock" ] || echo "no lock" >> "$TOOLS/locks"
+echo "$CARGO_RESOLVER_LOCKFILE_PATH" >> "$TOOLS/locks"
+echo made > "${CARGO_RESOLVER_LOCKFILE_PATH:-$dir/Cargo.lock}"
+[ "$command" = memory-safety ] && mkdir -p "$dir/target/rusi-embedded" 2>/dev/null
 if [ -n "$out" ]; then echo '{}' > "$out"; fi
 "#;
 
@@ -387,5 +411,7 @@ fn a_crate_that_is_not_to_be_written_gets_no_lock_file_and_builds_elsewhere() {
         .unwrap();
     let targets = std::fs::read_to_string(world.at("tools/targets")).unwrap_or_else(|_| panic!("{}", said(&output)));
     assert!(targets.lines().all(|t| Path::new(t).starts_with(&work)), "{targets}");
+    let locks = std::fs::read_to_string(world.at("tools/locks")).unwrap();
+    assert!(locks.lines().all(|l| Path::new(l).starts_with(&work) && !Path::new(l).exists()), "{locks}");
     assert_eq!(world.snapshot(), before);
 }
