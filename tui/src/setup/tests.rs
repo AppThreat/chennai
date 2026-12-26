@@ -99,6 +99,20 @@ fn what_the_user_made_stays() {
 }
 
 #[test]
+fn zcode_waits_for_a_scan_and_a_limit_of_the_user_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = places(&dir);
+    let settings = dir.path().join(".zcode/cli/config.json");
+    let server = || jsonc::parse(&read(&settings).unwrap()).unwrap()["mcp"]["servers"]["chennai"].clone();
+    write(&settings, "{\"mcp\": {\"servers\": {\"chennai\": {\"command\": \"old\"}}}}").unwrap();
+    Agent::Zcode.connect(&places, false).unwrap();
+    assert_eq!((&server()["command"], &server()["timeoutMs"]), (&json!("/bin/chennai"), &json!(1_800_000)));
+    write(&settings, &read(&settings).unwrap().replace("1800000", "90000")).unwrap();
+    Agent::Zcode.connect(&places, false).unwrap();
+    assert_eq!(server()["timeoutMs"], 90_000);
+}
+
+#[test]
 fn settings_that_cannot_be_read_are_left_with_a_way_out() {
     let dir = tempfile::tempdir().unwrap();
     let places = places(&dir);
@@ -132,7 +146,10 @@ fn codex_keeps_what_is_beside_and_below_the_server() {
                [mcp_servers.chennai.tools.flows]\napproval_mode = \"approve\"\n\n[other]\ncommand = \"stays\"\n";
     let server = ["/bin/chennai", "mcp"].map(String::from);
     let new = codex_with(old, &server).unwrap();
-    assert_eq!(new, old.replace("\"old\"", "\"/bin/chennai\""));
+    let limit = "args = [\"mcp\"]\ntool_timeout_sec = 1800\n";
+    assert_eq!(new, old.replace("\"old\"", "\"/bin/chennai\"").replace("args = [\"mcp\"]\n", limit));
+    let shorter = new.replace("1800", "90");
+    assert_eq!(codex_with(&shorter, &server).unwrap(), shorter);
     assert_eq!(codex_without(&new).unwrap(), "model = \"m\" # mine\n\n[other]\ncommand = \"stays\"\n");
     assert!(codex_with("mcp_servers = { chennai = { command = \"x\" } }\n", &server).is_err());
     assert!(codex_with("a = ", &server).is_err());

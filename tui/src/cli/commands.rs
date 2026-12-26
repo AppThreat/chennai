@@ -35,14 +35,15 @@ pub fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>
                 arguments.push("--allow-analysis".into());
             }
             let places = setup::Places::of_user(&arguments)?;
-            let found = if agents.is_empty() { Agent::found(&places) } else { agents.clone() };
             if *list {
-                for agent in Agent::value_variants() {
-                    let state = if found.contains(agent) { agent.state(&places) } else { "not found".into() };
+                let there = Agent::found(&places);
+                for agent in Agent::value_variants().iter().filter(|a| agents.is_empty() || agents.contains(a)) {
+                    let state = if there.contains(agent) { agent.state(&places) } else { "not found".into() };
                     println!("{:<12} {state}", agent.title());
                 }
                 return Ok(());
             }
+            let found = if agents.is_empty() { Agent::found(&places) } else { agents.clone() };
             if found.is_empty() {
                 return Err("no coding agent was found for this user. Name one, such as `chennai setup agents kiro`, or see `chennai setup agents --help`.".into());
             }

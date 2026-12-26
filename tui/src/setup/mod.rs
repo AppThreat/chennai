@@ -19,6 +19,11 @@ const PLUGIN_ID: &str = "chennai@chennai-plugins";
 /// In each skill folder that was written here, with the version. A folder without it is the user's.
 const MARKER: &str = ".chennai-version";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// How long a tool may take, for the agents that stop a scan of a larger project otherwise: ZCode
+/// after 30 seconds and Codex after 60. A limit that the user set stays.
+const TOOL_SECONDS: i64 = 30 * 60;
+const ZCODE_LIMIT: &str = "timeoutMs";
+const CODEX_LIMIT: &str = "tool_timeout_sec";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Agent {
@@ -80,7 +85,7 @@ impl Places {
     }
 
     fn program(&self, name: &str) -> Option<PathBuf> {
-        self.programs.then(|| programs::on_path_outside(name, &[])).flatten()
+        self.programs.then(|| on_path(name)).flatten()
     }
 
     /// The folder that holds the plugin as Claude Code installs it.
@@ -93,6 +98,14 @@ impl Places {
     }
 }
 
+/// The program `name` on `PATH`, and not from the project in which this is run: a project can bring a
+/// `claude` of its own, and `npm exec` puts the programs of a project on `PATH`.
+fn on_path(name: &str) -> Option<PathBuf> {
+    let here = std::env::current_dir().ok()?;
+    let project = here.ancestors().find(|dir| dir.join(".git").exists()).unwrap_or(&here);
+    programs::on_path_outside(name, &[project.to_path_buf()])
+}
+
 fn text_of(path: &Path) -> Result<String, String> {
     path.to_str().map(String::from).ok_or_else(|| format!("{} has a name that is not text", path.display()))
 }
@@ -102,7 +115,7 @@ fn text_of(path: &Path) -> Result<String, String> {
 fn own_program() -> Result<String, String> {
     let own = std::env::current_exe().map_err(|e| format!("the path of chennai is not known: {e}"))?;
     let same = |p: &PathBuf| p.real_path().ok().is_some_and(|p| own.real_path().is_ok_and(|own| own == p));
-    text_of(&programs::on_path_outside(NAME, &[]).filter(same).unwrap_or(own))
+    text_of(&on_path(NAME).filter(same).unwrap_or(own))
 }
 
 impl Agent {
@@ -173,7 +186,7 @@ impl Agent {
             Agent::Zcode => Servers::Json {
                 file: places.home.join(".zcode/cli/config.json"),
                 path: &["mcp", "servers", NAME],
-                value: places.command_and_args(),
+                value: json!({"command": places.server[0], "args": places.server[1..], ZCODE_LIMIT: TOOL_SECONDS * 1000}),
             },
         }
     }
@@ -187,10 +200,11 @@ impl Agent {
             Servers::Json { file, path, value } => {
                 let old = read(&file)?;
                 let mut new = old.clone();
-                let present = pointer(&jsonc::parse(&old).map_err(|e| by_hand(&file, &e, path, &value))?, path).is_some_and(Value::is_object);
-                if present {
+                let settings = jsonc::parse(&old).map_err(|e| by_hand(&file, &e, path, &value))?;
+                if let Some(present) = pointer(&settings, path).and_then(Value::as_object) {
                     // What the user set beside it, such as tools that need no question, stays.
-                    for (key, part) in value.as_object().into_iter().flatten() {
+                    let changed = |key: &&String| *key != ZCODE_LIMIT || !present.contains_key(ZCODE_LIMIT);
+                    for (key, part) in value.as_object().into_iter().flatten().filter(|(key, _)| changed(key)) {
                         let path: Vec<&str> = path.iter().copied().chain([key.as_str()]).collect();
                         new = jsonc::set(&new, &path, part).map_err(|e| by_hand(&file, &e, &path, part))?;
                     }
@@ -443,7 +457,11 @@ const CODEX_TABLE: &str = "[mcp_servers.chennai]";
 fn codex_with(text: &str, server: &[String]) -> Result<String, String> {
     let quoted = |s: &String| toml::Value::from(s.as_str()).to_string();
     let args: Vec<String> = server[1..].iter().map(quoted).collect();
-    let entry = format!("{CODEX_TABLE}\ncommand = {}\nargs = [{}]\n", quoted(&server[0]), args.join(", "));
+    let mut entry = format!("{CODEX_TABLE}\ncommand = {}\nargs = [{}]\n", quoted(&server[0]), args.join(", "));
+    let has_limit = codex_server(text).is_some_and(|own| own.get(CODEX_LIMIT).is_some());
+    if !has_limit {
+        entry.push_str(&format!("{CODEX_LIMIT} = {TOOL_SECONDS}\n"));
+    }
     let new = match text.lines().any(|line| line.trim() == CODEX_TABLE) {
         true => {
             let mut inside = false;
@@ -472,6 +490,9 @@ fn codex_with(text: &str, server: &[String]) -> Result<String, String> {
     let own = own.as_table_mut().ok_or("mcp_servers.chennai is not a table")?;
     own.insert("command".into(), server[0].as_str().into());
     own.insert("args".into(), server[1..].to_vec().into());
+    if !has_limit {
+        own.insert(CODEX_LIMIT.into(), TOOL_SECONDS.into());
+    }
     match new.parse::<toml::Table>() {
         Ok(table) if table == expected => Ok(new),
         _ => Err(format!("it was left as it is. Add this yourself:\n{entry}")),

@@ -119,7 +119,8 @@ Any client of the Model Context Protocol can start `chennai mcp` over stdio. Its
 - **"Outside the directories this server may read".** The agent started the server somewhere else. Run `chennai setup agents --allow-dir ~/work` with the folder of your projects, and with `--allow-analysis` if you used it.
 - **"Not analyzed".** Run `chennai scan` on the project once, or connect with `--allow-analysis`. `chennai doctor` says which analyzer is missing.
 - **The agent asks before every tool.** The server marks the tools that only read, but some agents, such as ZCode, ask for each of them the first time. Choose there to always allow a tool in this project.
-- **A scan of a large project runs into a time limit of the agent.** Run `chennai scan` in a terminal first. The next scan uses its analysis.
+- **A scan of a large project runs into a time limit of the agent.** ZCode stops a tool after 30 seconds and Codex after 60, so `chennai setup agents` gives chennai 30 minutes there, unless you set a limit yourself. When a scan takes longer, run `chennai scan` in a terminal first. The next scan uses its analysis.
+- **The scan says that an analyzer was not found.** The code in that language was not looked at. Run `chennai setup`, and `chennai doctor` to see what is there.
 
 ## What was tried
 
