@@ -1,0 +1,23 @@
+bench/README.md
+  s_a6e25903aef150::t_dda17d402524d8 194
+bench/fixtures/replay/expected/rollup.json
+  s_a6e25903aef150::t_518d0f6d1cd3e2 71
+bench/fixtures/replay/expected/rollup.md
+  s_a6e25903aef150::t_52be746b053ef9 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "66dafd05a40d3b59e41a9cd517df40034962ed78",
+  "prompts": {},
+  "sessions": {
+    "s_a6e25903aef150": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a8e802714a920fdec",
+        "model": "unknown"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
