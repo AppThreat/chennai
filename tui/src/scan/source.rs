@@ -1,14 +1,16 @@
 //! The source text around a path, for what an analyzer does not say about it.
 
+use super::graph::{Facts, Source};
 use super::rules::{Input, Need, TO_NUMBER};
 use crate::agent::proof::{FlowPath, FlowStep};
 use crate::agent::shell::confine_path;
+use crate::engine::Engine;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// Larger files are not read.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -27,8 +29,10 @@ pub struct Sources<'a> {
     files: HashMap<String, Rc<Vec<String>>>,
     /// The digests of whole files.
     digests: HashMap<String, String>,
-    /// The functions of the project, for [`super::checks`].
+    /// The functions of the Go files of the project, for [`super::checks`].
     pub(super) project: super::checks::Project,
+    /// The engine that has the atom of the project open, for what only the graph tells.
+    pub(super) engine: Option<Arc<Mutex<Engine>>>,
 }
 
 /// What the code says along one path.
@@ -55,6 +59,9 @@ pub struct Around {
     after: Vec<(String, String)>,
     /// Whether the file of the statement makes placeholders such as `$1`.
     numbers_placeholders: bool,
+    /// Whether the graph shows fixed text before the value, and the name of a route as its
+    /// source. None without a graph, where the text is read for it.
+    graph: Option<(bool, bool)>,
 }
 
 /// The most lines after a statement that are searched for a check of what it made.
@@ -62,7 +69,7 @@ const MAX_AFTER: usize = 10;
 
 impl<'a> Sources<'a> {
     pub fn new(root: Option<&'a str>) -> Self {
-        Sources { root, files: HashMap::new(), digests: HashMap::new(), project: Default::default() }
+        Sources { root, files: HashMap::new(), digests: HashMap::new(), project: Default::default(), engine: None }
     }
 
     /// The folder that the files are read in.
@@ -184,62 +191,20 @@ impl<'a> Sources<'a> {
         None
     }
 
-    /// Whether the pointer that `title` names is compared with NULL earlier in the same function of C, in a
-    /// way that keeps NULL from getting to `line`.
+    /// Whether the pointer that `title` names is compared with NULL, in a way that keeps NULL from
+    /// getting to `line`. Only the graph of an atom shows that.
     pub fn is_checked(&mut self, file: &str, line: Option<u32>, title: &str) -> bool {
-        static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\w+").unwrap());
-        static LEAVES: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"\b(?:return|goto|break|continue|throw|exit|_exit|abort)\b").unwrap());
-        let (Some(name), Some(line)) = (NAME.find(title).map(|m| m.as_str().to_string()), line) else { return false };
-        let lines = self.lines(file);
-        let end = lines.len().min(line as usize);
-        // A function ends with a bracket at the start of a line.
-        let start = lines[..end].iter().rposition(|l| l.starts_with('}')).map_or(0, |i| i + 1);
-        let own = &lines[start..end];
-        let Some(used) = own.len().checked_sub(1) else { return false };
-        let indent = |l: &str| l.len() - l.trim_start().len();
-        let is_code = |l: &&String| !l.trim().is_empty() && !l.starts_with('#') && !l.trim_end().ends_with(':');
-        // Whether a check of `name` in own[from..to] holds for the use.
-        let checked = |name: &str, from: usize, to: usize| {
-            // Not a field with that name before it, and not a field of it after it.
-            let is_null = Regex::new(&format!(
-                r"(?:^|[^\w.>])(?:{name}\s*==\s*(?:NULL|nullptr|0)\b|(?:NULL|nullptr)\s*==\s*{name}\s*(?:[)&|;?,]|$)|!\s*{name}\s*(?:[)&|;?,]|$))"
-            ));
-            let is_set = Regex::new(&format!(
-                r"(?:^|[^\w.>]){name}\s*!=\s*(?:NULL|nullptr|0)\b|\b(?:NULL|nullptr)\s*!=\s*{name}\s*(?:[)&|;?,]|$)|(?:\bif\s*\(|\bwhile\s*\(|\bassert\s*\(|&&|\|\|)\s*{name}\s*(?:\)|&&|\|\||\?)|(?:=|\(|\breturn)\s*{name}\s*(?:\?|&&|\|\|)|\)\s*!=\s*NULL"
-            ));
-            let (Ok(is_null), Ok(is_set)) = (is_null, is_set) else { return false };
-            (from..to).any(|i| {
-                let text = &own[i];
-                let (null, set) = (is_null.is_match(text), is_set.is_match(text) && text.contains(name));
-                if !null && !set {
-                    return false;
-                }
-                let deep = indent(text);
-                let after = || own[i + 1..=used].iter().filter(is_code);
-                if i == used {
-                    return true;
-                }
-                // The use is in a block that is around the check too.
-                if after().any(|l| indent(l) < deep) {
-                    return false;
-                }
-                if set {
-                    return text.contains("assert") || after().all(|l| indent(l) > deep || l.trim_start().starts_with('{'));
-                }
-                let block = after().take_while(|l| indent(l) > deep || l.trim_start().starts_with('{'));
-                std::iter::once(text).chain(block).any(|l| LEAVES.is_match(l))
-            })
-        };
-        // The value of the last assignment is the one that is used.
-        let Ok(given) = Regex::new(&format!(r"(?:^|[^\w.>]){name}\s*=[^=]")) else { return false };
-        let last = own.iter().rposition(|l| given.is_match(l)).unwrap_or(0);
-        if checked(&name, last, used + 1) {
-            return true;
-        }
-        // `argv = grown;` after a check of `grown`.
-        let alias = Regex::new(&format!(r"^\s*{name}\s*=\s*(\w+)\s*;")).ok();
-        alias.and_then(|a| Some(a.captures(&own[last])?[1].to_string())).is_some_and(|other| checked(&other, 0, last))
+        let name: String = title.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        !name.is_empty() && line.is_some_and(|line| self.memory("null", file, line, &name).is_some())
+    }
+
+    /// The line of the check in C that rules out a memory error of one record.
+    pub(super) fn memory(&mut self, kind: &str, file: &str, line: u32, name: &str) -> Option<u32> {
+        let record = serde_json::json!({"kind": kind, "file": file, "line": line, "name": name});
+        let engine = self.engine.as_ref()?;
+        let args = serde_json::json!({"records": [record]});
+        let reply: serde_json::Value = engine.lock().unwrap().request("guards", args).ok()?;
+        reply["checks"][0].as_u64().and_then(|n| u32::try_from(n).ok())
     }
 
     pub fn around(&mut self, path: &FlowPath) -> Around {
@@ -293,13 +258,68 @@ impl<'a> Sources<'a> {
             between,
             names,
             after,
+            graph: None,
+        }
+    }
+}
+
+impl Around {
+    /// What the graph says about one path, in the terms of [`Around::unmet`]. No file is read.
+    pub fn of_graph(path: &FlowPath, facts: &Facts) -> Around {
+        let codes: Vec<String> = path.steps.iter().skip(1).map(|s| s.code.clone()).collect();
+        let mut names: BTreeSet<String> = path.steps.iter().filter_map(|s| name(&s.code)).collect();
+        names.remove("");
+        let statement = facts.sink.as_ref().map(|s| s.code.clone());
+        let signature = facts.source.as_ref().map_or("", |s| &s.signature);
+        let first = path.steps.first().map_or("", |s| &s.code);
+        Around {
+            steps: codes,
+            step_places: Vec::new(),
+            first_line: format!("{first}\n{signature}"),
+            step_lines: Vec::new(),
+            statement: statement.unwrap_or_else(|| path.steps.last().map_or(String::new(), |s| s.code.clone())),
+            before: String::new(),
+            between: Vec::new(),
+            names,
+            constants: facts.literals.join("\n"),
+            after: Vec::new(),
+            numbers_placeholders: false,
+            graph: Some((facts.fixed_start(), facts.is_route())),
         }
     }
 }
 
 impl Sources<'_> {
-    /// Whether a source that an atom has as input of a framework is one. In Python the tags also cover
-    /// the parameters and fields of code that only looks like a handler.
+}
+
+/// [`Sources::confirm`] by the graph: whether a source of an atom is input. In Python the tags also
+/// cover the parameters and fields of code that only looks like a handler.
+pub fn confirm(first: &FlowStep, tags: &str, source: &Source) -> Input {
+    static COMMAND: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*@[\w.]*\b(command|group|callback|option|argument)\b").unwrap());
+    static REQUEST: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(\w*request|req|session|websocket|event|message|environ)\b").unwrap());
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\w+(\.\w+)+$").unwrap());
+    if !first.file.ends_with(".py") {
+        return Input::Remote;
+    }
+    if !source.parameter {
+        let odd = FIELD.is_match(first.code.trim()) && !REQUEST.is_match(&first.code);
+        return if odd { Input::Field } else { Input::Remote };
+    }
+    if tags.contains("cli-source") || source.signature.contains("argparse.") {
+        return Input::Local;
+    }
+    if source.annotations.iter().any(|a| COMMAND.is_match(a)) {
+        return Input::Local;
+    }
+    let decorated = !source.annotations.is_empty();
+    if decorated || REQUEST.is_match(&source.signature) { Input::Remote } else { Input::Parameter }
+}
+
+impl Sources<'_> {
+    /// Whether a source that an atom has as input of a framework is one, for the input of a template,
+    /// which has no graph around it.
     pub fn confirm(&mut self, first: &FlowStep, tags: &str) -> Input {
         static COMMAND: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"^\s*@[\w.]*\b(command|group|callback|option|argument)\b").unwrap());
@@ -745,6 +765,9 @@ impl Around {
             Regex::new(r"^(?:return\s+)?(?:(?:reverse|reverse_lazy|url_for|route)|(?:[\w$]+(?:->|\.))*url->to)\(").unwrap()
         });
         let is_route = |code: &str| ROUTE.is_match(value(code));
+        if self.graph.is_some_and(|(_, route)| route) {
+            return true;
+        }
         if self.steps.iter().any(|s| is_route(s)) || arguments(&self.statement, call).first().is_some_and(|a| is_route(a)) {
             return true;
         }
@@ -765,6 +788,9 @@ impl Around {
 
     /// Whether fixed text comes before the value in the argument that has it, or where it is made.
     fn has_fixed_start(&self, call: &str) -> bool {
+        if let Some((fixed, _)) = self.graph {
+            return fixed;
+        }
         let last = format!("{}(", call.rsplit(['.', ':', '/', '#', ' ', '>']).next().unwrap_or(call));
         // The code of the call itself has its other arguments too.
         if self.steps.iter().any(|s| !s.contains(&last) && (FIXED_START.is_match(s) || self.is_in_query(s))) {
@@ -824,7 +850,7 @@ impl Around {
 }
 
 /// Whether `line` has the call `check`, and not only one whose name ends the same.
-fn holds(line: &str, check: &str) -> bool {
+pub(super) fn holds(line: &str, check: &str) -> bool {
     line.match_indices(check).any(|(at, _)| {
         !check.starts_with(|c: char| c.is_alphanumeric())
             || !line[..at].ends_with(|c: char| c.is_alphanumeric())

@@ -380,6 +380,7 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
     let root = ctx.source_root.as_deref();
     let mut result = Facts::default();
     let mut all = Collector::new(root);
+    all.sources.engine = ctx.engine.clone();
     if ctx.engine.is_some() {
         match named_calls(ctx, calls) {
             Ok((rows, capped)) => {

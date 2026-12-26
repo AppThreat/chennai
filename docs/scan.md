@@ -28,12 +28,22 @@ statement, or comes from the person who runs the program. The report names those
 was not assessed, so that you can look at them. Calls in tests and in a folder named `examples` outside the
 source folders are treated the same way.
 
-For Python, JavaScript, TypeScript, Java, PHP and Go, a path is also left out when chennai can follow every
-value of the call back, through other functions of the project and through all callers, to something harmless:
-a fixed text, a number, an entry of a fixed table, the address of a route, or a condition that lets only such
-values pass. The report names the check with its file and line. A check that only writes to a log, one of
-another value and a list of what is forbidden do not count, and a path stays a finding when anything on the
-way is not understood.
+For the languages that atom reads, a path is left out only when the code property graph shows why. A check
+counts when it is a call that takes a value of the path and either the value passes through it or it is a
+condition that has to hold for the sink to be reached, so a check of another value, a check in the other branch
+and a result that nothing is decided by do not count. A path is also left out when every value of the call comes
+from something harmless: a fixed text, a number, an entry of a fixed table, the address of a route, or a
+condition that lets only such values pass, followed through other functions of the project and through their
+callers. For the memory errors of C, the check for NULL, the bound or the limit has to come before the use in the
+control flow and be about the same variable, with no new value in between. The report names the check with its
+file and line.
+
+Some guards cannot be judged: a condition whose branch cannot be told, or a function that only its name calls a
+check. The path then stays a finding with low confidence, and the reason names the guard. A path also stays a
+finding when anything on the way is not understood.
+
+golem has no graph here, so for Go chennai reads the source text for the same questions, and the paths of rusi,
+kosi and dosai are judged from their steps and the text of the lines on them.
 
 A second set of rules needs no path: a password hashed with a fast algorithm, an outdated cipher, a certificate
 check that is switched off, an old version of TLS, a key that is too short, a token that is not verified, a secret
