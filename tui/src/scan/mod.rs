@@ -11,6 +11,7 @@ mod checks;
 pub mod doctor;
 mod dotnet;
 mod facts;
+mod graph;
 pub use facts::MEMORY_REPORT;
 pub use files::own_files;
 pub mod files;
@@ -40,7 +41,7 @@ use own::RuleSet;
 use rules::{Origin, Rule};
 pub use rules::{Input, input};
 use serde_json::{Value, json};
-use source::Sources;
+use source::{Around, Sources};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -75,6 +76,10 @@ struct Candidate {
     input: Input,
     /// Text is put together on the way.
     builds_text: bool,
+    /// What the graph says about the path. None for an analyzer without one.
+    facts: Option<graph::Facts>,
+    /// A guard on the value that does not leave the path out.
+    doubt: Option<String>,
 }
 
 /// What a scan found.
@@ -124,7 +129,14 @@ fn listed(ctx: &AgentCtx, set: &RuleSet) -> Result<Listed, String> {
                 .paths
                 .into_iter()
                 .zip(flows.ends)
-                .map(|(path, ends)| Candidate { input: input(&ends.source), path, ends, builds_text: false })
+                .map(|(path, ends)| Candidate {
+                    input: input(&ends.source),
+                    path,
+                    ends,
+                    builds_text: false,
+                    facts: None,
+                    doubt: None,
+                })
                 .collect();
             let complete = flows.gaps.iter().all(|g| is_normal(g));
             Ok(Listed { analyzer: backend.analyzer(), candidates, gaps: flows.gaps, notes: Vec::new(), complete })
@@ -206,6 +218,7 @@ fn counted(kinds: BTreeMap<String, usize>) -> String {
 
 fn atom_paths(engine: &mut Engine, set: &RuleSet) -> Result<AtomPaths, String> {
     let tags = rules::atom_tags(&set.rules);
+    let words = setting_words(set);
     let known: Value =
         engine.request("query", json!({"kind": "tagNames", "limit": 1000})).map_err(|e| e.to_string())?;
     let present: BTreeSet<&str> = known["rows"]
@@ -248,7 +261,7 @@ fn atom_paths(engine: &mut Engine, set: &RuleSet) -> Result<AtomPaths, String> {
                 "sinkNames": names, "sourceNames": set.sources,
                 // Calls with these tags are asked about by their tag alone.
                 "coveredTags": tags.iter().filter(|t| t.1.is_empty()).map(|t| t.0).collect::<Vec<_>>(),
-                "take": MAX_PATHS, "limit": MAX_PATHS,
+                "take": MAX_PATHS, "limit": MAX_PATHS, "guards": true, "settingWords": words,
             });
             let reply: Value = engine.request("flows", args).map_err(|e| e.to_string())?;
             for (name, count) in reply["otherCalls"].as_object().into_iter().flatten() {
@@ -282,7 +295,7 @@ fn atom_paths(engine: &mut Engine, set: &RuleSet) -> Result<AtomPaths, String> {
             }
             let args = json!({
                 "preset": "sinks", "sinkTags": tag, "sourceTags": rules::MODEL_TAG, "sinkNames": names,
-                "take": MAX_PATHS, "limit": MAX_PATHS,
+                "take": MAX_PATHS, "limit": MAX_PATHS, "guards": true, "settingWords": words,
             });
             let reply: Value = engine.request("flows", args).map_err(|e| e.to_string())?;
             for flow in reply["flows"].as_array().ok_or("the engine's reply has no flows")? {
@@ -308,6 +321,16 @@ fn atom_paths(engine: &mut Engine, set: &RuleSet) -> Result<AtomPaths, String> {
         ));
     }
     Ok(AtomPaths { candidates: found, capped: !gaps.is_empty(), gaps, notes })
+}
+
+/// The words of the settings of the rules, and of the checks that name a way of reading, which the
+/// engine looks for in the calls before a sink.
+fn setting_words(set: &RuleSet) -> BTreeSet<&'static str> {
+    set.rules
+        .iter()
+        .flat_map(|r| r.settings.iter().chain(r.checks.iter().filter(|c| !c.ends_with('('))))
+        .copied()
+        .collect()
 }
 
 /// One flow of the engine's reply.
@@ -344,6 +367,8 @@ fn candidate(flow: &Value, tag: &str, library: bool) -> Candidate {
     let name = flow["sinkArgumentName"].as_str().map(String::from);
     Candidate {
         input: rules::input(&source),
+        facts: serde_json::from_value(flow["facts"].clone()).ok(),
+        doubt: None,
         path: FlowPath { id: None, steps: flow_steps(flow) },
         ends: Ends {
             source,
@@ -364,7 +389,8 @@ fn candidate(flow: &Value, tag: &str, library: bool) -> Candidate {
 
 /// Why a path is not a finding.
 enum Answer {
-    Report(&'static Rule),
+    /// With a guard on the value that does not leave the path out.
+    Report(&'static Rule, Option<String>),
     LeftOut(&'static Rule, String),
     /// No rule is about this kind of call or input.
     NoRule(String),
@@ -392,11 +418,13 @@ fn apply(
         let place = candidate.path.steps.last().map(|s| (s.file.clone(), s.line.unwrap_or(0))).unwrap_or_default();
         if analyzer.name == "atom" && candidate.input == Input::Remote && candidate.ends.source != own::DECLARED
             && let Some(first) = candidate.path.steps.first()
+            && let Some(source) = candidate.facts.as_ref().and_then(|f| f.source.as_ref())
         {
-            candidate.input = sources.confirm(first, &candidate.ends.source);
+            candidate.input = source::confirm(first, &candidate.ends.source, source);
         }
         match judge(&candidate, &analyzer.name, root, &mut sources, set) {
-            Answer::Report(rule) => {
+            Answer::Report(rule, doubt) => {
+                candidate.doubt = doubt;
                 let key = (rule.id, place.0, place.1);
                 groups.entry(key).or_insert((rule, Vec::new())).1.push(candidate);
             }
@@ -523,28 +551,68 @@ fn judge(
     if rule.id == "ssrf" && runs_in_browser(&last.file) && !path.steps.iter().any(|s| names_a_request(&s.code)) {
         return no("the code runs in a browser, so the server sends no request");
     }
-    let text = sources.around(path);
+    let validators = set.validators(rule.id);
+    // Without a graph the source text says what is around the path.
+    if analyzer != "atom" {
+        let text = sources.around(path);
+        if let Some(call) = text.leaves_object() {
+            return no(&whole_object(&call));
+        }
+        if let Some(reason) = text.unmet(need, ends.argument.as_ref(), &ends.call) {
+            return no(&reason);
+        }
+        if let Some((check, at)) = text.check(&validators, &ends.call) {
+            return no(&declared(&check, &at));
+        }
+        if let Some((setting, at)) = text.setting(rule.settings) {
+            return no(&is_set(&setting, &at));
+        }
+        if let Some((check, at)) = text.check(rule.checks, &ends.call) {
+            return no(&not_judged(&check, &at));
+        }
+        let at = last.line.unwrap_or(0);
+        return match checks::proven(sources, rule.id, &last.file, at, &ends.call) {
+            Some(reason) => Answer::LeftOut(rule, reason),
+            None => Answer::Report(rule, None),
+        };
+    }
+    let Some(facts) = &candidate.facts else { return Answer::Report(rule, None) };
+    let text = Around::of_graph(path, facts);
     if let Some(call) = text.leaves_object() {
-        return no(&format!("the value only goes into the whole object, and `{call}` does not name it"));
+        return no(&whole_object(&call));
     }
     if let Some(reason) = text.unmet(need, ends.argument.as_ref(), &ends.call) {
         return no(&reason);
     }
-    if let Some((check, at)) = text.check(&set.validators(rule.id), &ends.call) {
-        return no(&format!("`{check}` is used on the value first ({at}), and a rule file declares it as a validator"));
+    if let Some((check, at)) = facts.check(&validators) {
+        return no(&declared(&check, &at));
     }
-    if let Some((setting, at)) = text.setting(rule.settings) {
-        return no(&format!("`{setting}` is set before the call ({at}) and a rule cannot tell if that is enough"));
+    if let Some((setting, at)) = facts.setting(rule.settings) {
+        return no(&is_set(&setting, &at));
     }
-    if let Some((check, at)) = text.check(rule.checks, &ends.call) {
-        return Answer::LeftOut(rule, format!("`{check}` is used on the value first ({at}) and a rule cannot tell if that is enough"));
+    if let Some((check, at)) = facts.number().or_else(|| facts.check(rule.checks)) {
+        return no(&not_judged(&check, &at));
     }
-    let at = last.line.unwrap_or(0);
-    let argument = ends.argument.as_ref().map(|a| a.0);
-    if let Some(reason) = checks::proven(sources, rule.id, &last.file, at, &ends.call, argument) {
-        return Answer::LeftOut(rule, reason);
+    match facts.proven(rule, &validators) {
+        Some(reason) => Answer::LeftOut(rule, reason),
+        None => Answer::Report(rule, facts.doubt(rule, &validators)),
     }
-    Answer::Report(rule)
+}
+
+fn whole_object(call: &str) -> String {
+    format!("the value only goes into the whole object, and `{call}` does not name it")
+}
+
+fn declared(check: &str, at: &str) -> String {
+    format!("`{check}` is used on the value first ({at}), and a rule file declares it as a validator")
+}
+
+fn is_set(setting: &str, at: &str) -> String {
+    format!("`{setting}` is set before the call ({at}) and a rule cannot tell if that is enough")
+}
+
+fn not_judged(check: &str, at: &str) -> String {
+    format!("`{check}` is used on the value first ({at}) and a rule cannot tell if that is enough")
 }
 
 /// Whether a file is outside the project or in a dependency that lies in it.
@@ -597,7 +665,7 @@ fn finding(rule: &Rule, mut paths: Vec<Candidate>, analyzer: &Analyzer, root: Op
             _ => 3,
         };
         let steps: Vec<_> = c.path.steps.iter().map(|s| (s.file.clone(), s.line, s.code.clone())).collect();
-        (trust, steps.len(), steps, c.path.id.clone())
+        (trust, c.doubt.is_some(), steps.len(), steps, c.path.id.clone())
     };
     paths.sort_by_cached_key(order);
     let count = paths.len();
@@ -628,6 +696,12 @@ fn finding(rule: &Rule, mut paths: Vec<Candidate>, analyzer: &Analyzer, root: Op
     let claim = Claim { source: &source, sink: &sink };
     let mut proof = bind(claim, std::slice::from_ref(&best.path), true, &reference, Some(analyzer.clone()));
     proof.path_count = count;
+    let mut confidence = confidence;
+    // Every path to the call has a guard that may be meant to stop it.
+    if let Some(doubt) = &best.doubt {
+        confidence = Confidence::Low;
+        proof.reason = format!("{}; {doubt}", proof.reason.trim_end_matches('.'));
+    }
     let mut finding = Finding {
         id: String::new(),
         fingerprint: String::new(),

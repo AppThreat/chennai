@@ -1,0 +1,172 @@
+package io.appthreat.chennai.engine
+
+import io.appthreat.chennai.engine.handlers.{GuardHandler, Guards}
+import io.appthreat.dataflowengineoss.language.Path
+import io.appthreat.x2cpg.passes.controlflow.CfgCreationPass
+import io.appthreat.x2cpg.passes.controlflow.cfgdominator.CfgDominatorPass
+import io.appthreat.x2cpg.passes.controlflow.codepencegraph.CdgPass
+import io.circe.{parser, Json}
+import io.shiftleft.codepropertygraph.generated.nodes.*
+import io.shiftleft.codepropertygraph.generated.{Cpg, EdgeTypes}
+import io.shiftleft.semanticcpg.language.*
+import io.shiftleft.semanticcpg.testing.MockCpg
+import org.scalatest.matchers.should.Matchers
+import org.scalatest.wordspec.AnyWordSpec
+import overflowdb.BatchedUpdate.DiffGraphBuilder
+
+/** The facts that [[GuardHandler]] reads from a graph. Each test builds the syntax tree of one
+  * function and lets the passes of x2cpg add its control flow, dominators and control dependence.
+  */
+class GuardHandlerTests extends AnyWordSpec with Matchers:
+
+  /** An expression or a statement of the function `f` of `a.c`. */
+  private enum Code:
+    case Name(name: String, line: Int)
+    case Text(code: String, line: Int)
+    case Op(name: String, code: String, line: Int, arguments: List[Code])
+    case If(line: Int, condition: Code, body: List[Code])
+    case Return(line: Int)
+
+  import Code.*
+
+  private def call(name: String, code: String, line: Int, arguments: Code*) =
+      Op(name, code, line, arguments.toList)
+
+  private def graph(statements: Code*): Cpg =
+    val cpg = MockCpg()
+        .withMetaData("NEWC", List("base"))
+        .withFile("a.c")
+        .withCustom { (diff: DiffGraphBuilder, cpg: Cpg) =>
+          val method = NewMethod().name("f").fullName("f").filename("a.c").lineNumber(1).order(1)
+          val body   = NewBlock().code("{}").order(1).argumentIndex(1)
+          val exit   = NewMethodReturn().code("RET").order(2)
+          List(method, body, exit).foreach(diff.addNode)
+          diff.addEdge(method, body, EdgeTypes.AST)
+          diff.addEdge(method, exit, EdgeTypes.AST)
+          diff.addEdge(method, cpg.file.name("a.c").head, EdgeTypes.SOURCE_FILE)
+
+          def add(code: Code, parent: NewNode, order: Int): NewNode =
+            val node: NewNode = code match
+              case Name(name, line) =>
+                  NewIdentifier().name(name).code(name).lineNumber(line).order(order)
+                      .argumentIndex(order)
+              case Text(text, line) =>
+                  NewLiteral().code(text).lineNumber(line).order(order).argumentIndex(order)
+              case Op(name, text, line, _) =>
+                  NewCall().name(name).methodFullName(name).code(text).lineNumber(line)
+                      .order(order).argumentIndex(order)
+              case If(line, _, _) =>
+                  NewControlStructure().controlStructureType("IF").code("if").lineNumber(line)
+                      .order(order).argumentIndex(order)
+              case Return(line) =>
+                  NewReturn().code("return").lineNumber(line).order(order).argumentIndex(order)
+            diff.addNode(node)
+            diff.addEdge(parent, node, EdgeTypes.AST)
+            code match
+              case Op(_, _, _, arguments) =>
+                  arguments.zipWithIndex.foreach { (a, i) =>
+                      diff.addEdge(node, add(a, node, i + 1), EdgeTypes.ARGUMENT)
+                  }
+              case If(line, condition, statements) =>
+                  diff.addEdge(node, add(condition, node, 1), EdgeTypes.CONDITION)
+                  val inner = NewBlock().code("{}").lineNumber(line).order(2).argumentIndex(2)
+                  diff.addNode(inner)
+                  diff.addEdge(node, inner, EdgeTypes.AST)
+                  statements.zipWithIndex.foreach((s, i) => add(s, inner, i + 1))
+              case _ =>
+            end match
+            node
+          end add
+
+          statements.zipWithIndex.foreach((s, i) => add(s, body, i + 1))
+        }
+        .cpg
+    new CfgCreationPass(cpg).createAndApply()
+    new CfgDominatorPass(cpg).createAndApply()
+    new CdgPass(cpg).createAndApply()
+    cpg
+  end graph
+
+  private val p = Name("p", 2)
+
+  private def isNull(line: Int) =
+      call("<operator>.equals", "p == NULL", line, Name("p", line), Name("NULL", line))
+
+  private def use(line: Int) = call("use", "use(p)", line, Name("p", line))
+
+  private def checkedAt(cpg: Cpg, line: Int): Option[Int] =
+    val request = s"""{"records":[{"kind":"null","file":"a.c","line":$line,"name":"p"}]}"""
+    GuardHandler.command(cpg, parser.parse(request).toOption.get.hcursor).toOption
+        .flatMap(_.hcursor.downField("checks").downArray.focus)
+        .flatMap(_.asNumber.flatMap(_.toInt))
+
+  private def facts(cpg: Cpg): Json =
+      new Guards(cpg).facts(Path(List(
+        cpg.identifier.name("x").lineNumber(1).head,
+        cpg.call.name("use").head
+      )))
+
+  private def guards(json: Json): List[Json] =
+      json.hcursor.downField("guards").values.map(_.toList).getOrElse(Nil)
+
+  /** What the first call of the first guard says where the sink is reached. */
+  private def holds(json: Json): Option[Boolean] =
+      guards(json).head.hcursor.downField("calls").downArray.get[Boolean]("holds").toOption
+
+  private val read = call(
+    "<operator>.assignment",
+    "x = input()",
+    1,
+    Name("x", 1),
+    call("input", "input()", 1)
+  )
+
+  private def test(line: Int) = call("ok", "ok(x)", line, Name("x", line))
+
+  private def sink(line: Int) = call("use", "use(x)", line, Name("x", line))
+
+  "A check for NULL" should:
+    "count when it returns before the use" in:
+      checkedAt(graph(If(2, isNull(2), List(Return(2))), use(3)), 3) shouldBe Some(2)
+
+    "not count when the pointer gets a value after it" in:
+      val again = call("<operator>.assignment", "p = next()", 3, Name("p", 3), call("next", "next()", 3))
+      checkedAt(graph(If(2, isNull(2), List(Return(2))), again, use(4)), 4) shouldBe None
+
+    "not count when it does not leave" in:
+      checkedAt(graph(If(2, isNull(2), List(call("log", "log()", 2))), use(3)), 3) shouldBe None
+
+    "not count when there is none" in:
+      checkedAt(graph(call("log", "log(p)", 2, p), use(3)), 3) shouldBe None
+
+  "The guards of a path" should:
+    "say that a call was true in the body of its condition" in:
+      val json = facts(graph(read, If(2, test(2), List(sink(3)))))
+      guards(json).map(_.hcursor.get[Int]("line").toOption) shouldBe List(Some(2))
+      holds(json) shouldBe Some(true)
+
+    "say that a call was false after the body that returns" in:
+      val json = facts(graph(read, If(2, test(2), List(Return(2))), sink(3)))
+      holds(json) shouldBe Some(false)
+
+    "say that a negated call was true after the body that returns" in:
+      val not  = call("<operator>.logicalNot", "!ok(x)", 2, test(2))
+      val json = facts(graph(read, If(2, not, List(Return(2))), sink(3)))
+      holds(json) shouldBe Some(true)
+
+    "leave out a condition that the sink does not depend on" in:
+      val json = facts(graph(read, If(2, test(2), List(call("log", "log()", 2))), sink(3)))
+      guards(json) shouldBe empty
+
+    "give the fixed text before the value" in:
+      val url = call(
+        "<operator>.addition",
+        "\"https://a.example/\" + x",
+        2,
+        Text("\"https://a.example/\"", 2),
+        Name("x", 2)
+      )
+      val json = facts(graph(read, call("use", "use(\"https://a.example/\" + x)", 2, url)))
+      json.hcursor.downField("starts").downArray.get[String]("text").toOption shouldBe
+          Some("https://a.example/")
+end GuardHandlerTests
