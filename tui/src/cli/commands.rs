@@ -602,20 +602,46 @@ fn offer_agents() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("\nTo use chennai from {names}, run: chennai setup agents");
         return Ok(());
     }
-    if !agreed(&format!("\nFound {names}. Give them the skills and the MCP server of chennai?"))? {
+    if !agreed(&format!("\nFound {names}. Give them the skills and the MCP server of chennai?"), true)? {
         eprintln!("`chennai setup agents` does it later.");
         return Ok(());
     }
-    if agreed("May they start scans without asking you? A scan writes the folder .chen into the project.")? {
+    if agreed("May they start scans without asking you? A scan writes the folder .chen into the project.", false)? {
         places = setup::Places::of_user(&["--allow-analysis".into()])?;
+    } else {
+        eprintln!("`chennai setup agents --allow-analysis` allows it later.");
     }
     connect(&agents, &places, false, false)
 }
 
-/// Ask a question in the terminal, where Enter means yes and the end of the input no.
-fn agreed(question: &str) -> io::Result<bool> {
-    eprint!("{question} [Y/n] ");
+/// Ask a question in the terminal, where Enter means `default`.
+fn agreed(question: &str, default: bool) -> io::Result<bool> {
+    eprint!("{question} {} ", if default { "[Y/n]" } else { "[y/N]" });
     let mut answer = String::new();
-    let read = io::stdin().read_line(&mut answer)?;
-    Ok(read > 0 && ["", "y", "yes"].contains(&answer.trim().to_lowercase().as_str()))
+    io::stdin().read_line(&mut answer)?;
+    Ok(is_yes(&answer, default))
+}
+
+/// Whether a line that was read means yes. The end of the input, which has no line, is a no.
+fn is_yes(line: &str, default: bool) -> bool {
+    match line.trim().to_lowercase().as_str() {
+        "" => default && !line.is_empty(),
+        "y" | "yes" => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_yes;
+
+    #[test]
+    fn enter_gives_the_default_and_the_end_of_the_input_is_a_no() {
+        assert!(is_yes("\n", true) && !is_yes("\n", false));
+        assert!(!is_yes("", true) && !is_yes("", false));
+        for default in [true, false] {
+            assert!(is_yes("Y\r\n", default) && is_yes("yes\n", default));
+            assert!(!is_yes("n\n", default) && !is_yes("what?\n", default));
+        }
+    }
 }

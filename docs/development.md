@@ -56,7 +56,7 @@ The tests of the crates name their analyzers with variables such as `RUSI_CMD`, 
 python3 ci/as_a_user.py tui/target/release/chennai --engine engine/target/universal/stage/bin/chennai-engine
 ```
 
-CI runs it on every pull request. Add a sample when a user reports something that it did not see.
+CI does not run it, so run it before a release and after a change to how chennai finds or starts its tools. Add a sample when a user reports something that it did not see.
 
 ### Atom mode (JavaScript, Python, Java, Scala, PHP, Ruby, C/C++)
 
