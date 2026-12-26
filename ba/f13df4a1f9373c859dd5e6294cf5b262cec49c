@@ -1,0 +1,84 @@
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/CallHandler.scala
+  s_7bc4d839f93d80::t_d1a9de9d78046f 1-68,75-77,81,99-113,115-178,180-186,189-203,205-220,223,225-249,251-256,258-259,261-272,274-299,301-336
+  s_7bc4d839f93d80::t_5f1cb6d172a891 69-74
+  s_7bc4d839f93d80::t_9d3c0213a7464e 78-80
+  s_7bc4d839f93d80::t_7a682c854c63bd 82-84,96-98
+  s_7bc4d839f93d80::t_dde5d7f2ecdd09 114
+  s_7bc4d839f93d80::t_f8f37221e71fd1 179
+  s_7bc4d839f93d80::t_f03ef8b654b8a9 187-188
+  s_7bc4d839f93d80::t_90985a070c2802 204
+  s_7bc4d839f93d80::t_1818f0d5a7ddf1 221-222
+  s_7bc4d839f93d80::t_30b0f6a85c73de 224
+  s_7bc4d839f93d80::t_f3af28969cc0d9 250
+  s_7bc4d839f93d80::t_b547ef335ecf4f 257
+  s_7bc4d839f93d80::t_7eb6c08e07e96a 260
+  s_7bc4d839f93d80::t_8bef73bcd7243a 273
+  s_7bc4d839f93d80::t_fc723afab59257 300
+tui/tests/scan/java/src/main/java/shop/Calls.java
+  s_7bc4d839f93d80::t_e04b72c22156ea 1-41
+tui/tests/scan/node/src/calls.js
+  s_7bc4d839f93d80::t_e04b72c22156ea 1-24,29
+  s_7bc4d839f93d80::t_2606ca9f66b214 25-28
+docs/scan.md
+  s_7bc4d839f93d80::t_c5561348f5190c 52-62,90,92
+  s_7bc4d839f93d80::t_6e6ef19ea4b771 31,45-47
+  s_7bc4d839f93d80::t_98bdd1c7098129 48
+tui/src/scan/tests.rs
+  s_7bc4d839f93d80::t_e04b72c22156ea 2-3,418-430,435-436,455-458,494,497-498
+tui/tests/scan/php/calls.php
+  s_7bc4d839f93d80::t_e04b72c22156ea 1-30
+tui/src/scan/mod.rs
+  s_7bc4d839f93d80::t_02b1423d3065c9 10,738
+tui/tests/scan/python/app/calls.py
+  s_7bc4d839f93d80::t_e04b72c22156ea 1-72
+tui/src/agent/explain.rs
+  s_7bc4d839f93d80::t_c5561348f5190c 194
+tui/src/scan/facts.rs
+  s_7bc4d839f93d80::t_e04b72c22156ea 5,7
+  s_7bc4d839f93d80::t_02b1423d3065c9 43,51,106-117,124-125,135,208-211,213-216,220,225-230,322-344,352-377,489-496,498-535,567-570,580,586
+  s_7bc4d839f93d80::t_192f56484de728 497
+tui/src/scan/calls.rs
+  s_7bc4d839f93d80::t_02b1423d3065c9 1-316,319-361,364-365,367-508
+  s_7bc4d839f93d80::t_b08b69921574bf 317-318
+  s_7bc4d839f93d80::t_39d759a214bfb8 362-363
+  s_7bc4d839f93d80::t_de7e4e27f6c798 366
+tui/src/scan/own.rs
+  s_7bc4d839f93d80::t_02b1423d3065c9 7-8,278
+agent-plugin/reference/safety.md
+  s_7bc4d839f93d80::t_c5561348f5190c 5
+tui/src/agent/export/tests.rs
+  s_7bc4d839f93d80::t_c5561348f5190c 191
+engine/src/main/scala/io/appthreat/chennai/engine/Server.scala
+  s_7bc4d839f93d80::t_d1a9de9d78046f 5,124,238-243
+  s_7bc4d839f93d80::t_61e6c50ad83d88 244
+tui/src/agent/submit.rs
+  s_7bc4d839f93d80::t_c5561348f5190c 121
+engine/src/test/scala/io/appthreat/chennai/engine/GuardHandlerTests.scala
+  s_7bc4d839f93d80::t_c5561348f5190c 3,204-232
+docs/reports.md
+  s_7bc4d839f93d80::t_c5561348f5190c 44-45
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/GuardHandler.scala
+  s_7bc4d839f93d80::t_d1a9de9d78046f 109,177,181,457,613,769,871,892
+tui/src/agent/proof.rs
+  s_7bc4d839f93d80::t_c5561348f5190c 21-22,49
+docs/schema/chennai.audit.v2.schema.json
+  s_7bc4d839f93d80::t_c5561348f5190c 372,454
+tui/src/agent/markdown.rs
+  s_7bc4d839f93d80::t_c5561348f5190c 95,422
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "baf13df4a1f9373c859dd5e6294cf5b262cec49c",
+  "prompts": {},
+  "sessions": {
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
