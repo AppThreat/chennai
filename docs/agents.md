@@ -122,4 +122,4 @@ Any client of the Model Context Protocol can start `chennai mcp` over stdio. Its
 
 ## What was tried
 
-The skills and the server were used for a review with Claude Code 2.1 and OpenCode 2.5. ZCode 0.18 and Gemini CLI 0.73 listed the skills, without a conversation. For Codex, Cursor and Kiro the files are written where their documentation says. Please [report](https://github.com/AppThreat/chennai/issues) an agent that does not find them.
+The skills and the server were used for a review with Claude Code 2.1 and OpenCode 2.5. ZCode 0.18 and Gemini CLI 0.73 listed the skills, without a conversation. For Codex and Kiro the files are written where their documentation says, and for Cursor the paths have not been checked yet. Please [report](https://github.com/AppThreat/chennai/issues) an agent that does not find them.
