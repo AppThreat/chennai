@@ -24,6 +24,8 @@ pub struct Facts {
     pub sink: Option<SinkCall>,
     /// The fixed texts of the statements on the path, and of what gives their names a value.
     pub literals: Vec<String>,
+    /// What made the functions that the call at the end calls in its arguments.
+    pub makers: Vec<String>,
     /// What the argument with the value starts with.
     pub starts: Vec<Start>,
     /// Texts with a fixed start that are put together on the way.
@@ -49,6 +51,8 @@ pub struct Guard {
     pub proves: Option<String>,
     /// Whether that says something about an address only.
     pub address: bool,
+    /// Whether the value stands in a text without quotes, where escaping its quotes does not help.
+    pub bare: bool,
     pub calls: Vec<GuardCall>,
 }
 
@@ -211,9 +215,18 @@ impl Facts {
         for value in self.origin.as_ref()? {
             let guard = value.iter().find(|guard| {
                 let shown = guard.proves.is_some() && (!guard.address || class == Class::Address);
-                shown || guard.kind != "before" && rule.checks.iter().chain(validators).any(|check| guard.uses(check))
+                shown
+                    || guard.kind != "before"
+                        && rule.checks.iter().chain(validators).any(|check| guard.uses(check) && !(guard.bare && check.contains("escape_string")))
             })?;
-            let what = guard.proves.as_deref().unwrap_or("a check");
+            let named = guard.calls.iter().find(|call| {
+                rule.checks.iter().chain(validators).any(|check| is_check(&call.head, &call.code, check))
+            });
+            let what = match (&guard.proves, named) {
+                (Some(proves), _) => proves.clone(),
+                (None, Some(call)) => format!("`{}`", call.head.trim_end_matches('(')),
+                (None, None) => "a check".to_string(),
+            };
             notes.insert(format!("{what} ({})", place(&guard.file, guard.line)));
         }
         if notes.is_empty() {

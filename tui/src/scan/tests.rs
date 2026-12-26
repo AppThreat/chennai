@@ -77,7 +77,7 @@ fn plain_facts(candidate: &Candidate, text: &str) -> Facts {
 /// A condition on the value with one call, which said `holds` where the sink is reached.
 fn condition(head: &str, holds: Option<bool>) -> Guard {
     let calls = vec![GuardCall { head: head.into(), code: format!("{head}value)"), holds }];
-    Guard { kind: "condition".into(), file: "app.js".into(), line: 2, code: format!("{head}value)"), proves: None, address: false, calls }
+    Guard { kind: "condition".into(), file: "app.js".into(), line: 2, code: format!("{head}value)"), proves: None, address: false, bare: false, calls }
 }
 
 fn passed(head: &str, code: &str) -> Passed {

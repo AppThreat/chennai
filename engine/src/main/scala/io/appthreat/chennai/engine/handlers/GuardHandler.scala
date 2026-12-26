@@ -421,6 +421,30 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     else assigned.forall(isFixedExpression(_, 0))
   end isFixedName
 
+  private val OwnObject = Set("self", "this", "$this", "cls")
+
+  /** The functions that a call can run. The graph has no edge for a method that the object of the
+    * call inherits, so the class of the method and its bases are asked for one of that name.
+    */
+  private def calleesOf(call: Call): List[Method] =
+    val resolved = Try(call.callee(using NoResolve).l).getOrElse(Nil)
+    if resolved.exists(!_.isExternal) || isOperator(call) ||
+      !argument(call, 0).exists(a => OwnObject(a.code))
+    then resolved
+    else
+      val own = methodOf(call).flatMap(m => Try(m.typeDecl.l.headOption).getOrElse(None))
+      def inherited(types: List[TypeDecl], depth: Int): List[Method] =
+        val found = types.flatMap(_.ast.isMethod.nameExact(call.name).l).filterNot(_.isExternal)
+        if found.nonEmpty || types.isEmpty || depth > 4 then found
+        else
+          val bases = types.flatMap(_.inheritsFromTypeFullName).distinct.flatMap(base =>
+              cpg.typeDecl.nameExact(base.split("[.:]").last).filterNot(_.isExternal).l
+          )
+          inherited(bases, depth + 1)
+      val found = inherited(own.toList, 0)
+      if found.isEmpty then resolved else found.distinct
+  end calleesOf
+
   private lazy val moduleMethods: Map[String, List[Method]] =
       cpg.method.isExternal(false)
           .filter(m => Set(":program", "<module>", "<global>", "<clinit>", "<init>").contains(m.name))
@@ -493,7 +517,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
   /** What a function of the project proves of the argument that it says yes to. */
   private def says(call: Call, on: Tracked, depth: Int): Option[Proof] =
     if depth >= 3 || isOperator(call) then return None
-    val callees = Try(call.callee(using NoResolve).l).getOrElse(Nil).filterNot(_.isExternal)
+    val callees = calleesOf(call).filterNot(_.isExternal)
     val passed  = call.argument.l.filter(a => a.argumentIndex > 0 && on.uses(a))
     callees match
       case List(callee) if passed.sizeIs == 1 =>
@@ -561,7 +585,9 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     calls: List[(String, String, Option[Boolean])],
     proves: Option[String],
     /** Whether what is proven says something about an address only. */
-    address: Boolean = false
+    address: Boolean = false,
+    /** Whether the value stands in a text without quotes around it. */
+    bare: Boolean = false
   ):
     def json: Json = Json.obj(
       "kind"   -> Json.fromString(kind),
@@ -570,6 +596,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
       "code"   -> Json.fromString(code),
       "proves" -> proves.fold(Json.Null)(Json.fromString),
       "address" -> Json.fromBoolean(address),
+      "bare" -> Json.fromBoolean(bare),
       "calls" -> Json.arr(calls.take(MaxEntries).map((head, code, holds) =>
           Json.obj(
             "head"  -> Json.fromString(head),
@@ -731,7 +758,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
       case c: Call
           if c.name == "<operator>.addition" || c.name == "<operator>.formatString" ||
               c.name == "<operator>.stringExpression" || c.name == "<operator>.encaps" ||
-              c.name == "<operator>.concat" =>
+              c.name == "<operator>.concat" || c.name == "encaps" =>
           sequence(c.argument.l, depth, budget)
       case c: Call if c.name == "<operator>.conditional" =>
           c.argument.l.drop(1).flatMap(starts(_, depth + 1, budget)).distinct
@@ -934,7 +961,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
         case other                                             => List(other)
       c.name match
         case "<operator>.addition" | "<operator>.formatString" | "<operator>.stringExpression" |
-            "<operator>.encaps" | "<operator>.concat" | "<operator>.logicalOr" |
+            "<operator>.encaps" | "encaps" | "<operator>.concat" | "<operator>.logicalOr" |
             "<operator>.elvis" | "<operator>.nullCoalesce" | "<operator>.modulo" =>
             val start = starts(c, depth, mutable.Set.empty[AstNode])
             if start.nonEmpty && start.forall(s => fixedStart(s)) then
@@ -947,7 +974,16 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
                 Some("a fixed start of the address"),
                 address = true
               ))))
-            else all(pieces(c))
+            else
+              val parts = pieces(c)
+              both(parts.zipWithIndex.map { (part, at) =>
+                  val bare = !part.isInstanceOf[Literal] && parts.lift(at - 1).exists {
+                      case before: Literal => !unquote(before.code).matches("(?s).*['\"%]")
+                      case _               => false
+                  }
+                  val made = of(part)
+                  if bare then made.map(_.map(_.map(_.copy(bare = true)))) else made
+              })
         case "<operator>.conditional" => all(c.argument.l.drop(1))
         case "<operator>.cast" =>
             if c.code.matches("(?s)^\\(\\s*(int|integer|float|long|bool)\\s*\\).*") then Made
@@ -959,6 +995,8 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
         case "get" | "getOrDefault" if argument(c, 0).exists(isFixedTable) =>
             all(c.argument.l.filter(_.argumentIndex > 1))
         case name if NumberCalls(name) => Made
+        // A digest written in hexadecimal digits holds nothing that ends a text.
+        case "md5" | "sha1" | "crc32" | "bin2hex" if c.argument.size == 1 => Made
         case name if RouteCalls(name) =>
             Some(List(List(Guard(
               "route",
@@ -970,8 +1008,18 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
               address = true
             ))))
         case _ =>
-            val callees = Try(c.callee(using NoResolve).l).getOrElse(Nil)
-            if callees.isEmpty || callees.exists(_.isExternal) then None
+            val callees = calleesOf(c)
+            if callees.isEmpty || callees.exists(_.isExternal) then
+              // A value that a library makes is known only by the call that makes it, which a rule
+              // can name as one that makes a value safe.
+              Option.when(!isOperator(c))(List(List(Guard(
+                "replaces",
+                fileOf(c),
+                lineOf(c),
+                short(c.code),
+                List((head(c), short(c.code), Some(true))),
+                None
+              ))))
             else
               val returns = callees.flatMap(_.ast.isReturn.l)
               if returns.isEmpty then None
@@ -1049,18 +1097,31 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
             if name.isDefined then a.argumentName == name else a.argumentIndex == at
         )
     )
-    val argumentStarts = carrying.flatMap(starts(_, 0, mutable.Set.empty[AstNode])).distinct
+    // A returned concatenation is itself what reaches the outside.
+    val joined = sink.filter(s =>
+        s.name == "<operator>.addition" || s.name == "<operator>.formatString"
+    )
+    val argumentStarts = joined.fold(carrying)(List(_))
+        .flatMap(starts(_, 0, mutable.Set.empty[AstNode])).distinct
     val pathStarts = elements.dropRight(1).collect {
         case c: Call if c.name == "<operator>.addition" || c.name == "<operator>.formatString" => c
     }.distinct.flatMap(starts(_, 0, mutable.Set.empty[AstNode])).filter(fixedStart)
 
+    // `fn(user)`, where `fn` is what a call such as a template compiler returned.
+    val makers = sink.toList.flatMap(_.argument.l).flatMap(_.ast.isCall.l)
+        .filterNot(isOperator).flatMap(c => methodOf(c).toList.flatMap(definitionsOf).collect {
+            case (name, a) if name == c.name => a
+        }).flatMap(argument(_, 2)).map(_.code.take(400)).distinct.take(MaxEntries)
+
     // Only values that are not written out say whether the program makes all of them.
-    val carried = values.filterNot(_.isInstanceOf[Literal])
+    // The arguments that the value enters are asked about, when the path says which they are.
+    val meant   = if entered.isDefined && carrying.nonEmpty then carrying else values
+    val carried = meant.filterNot(_.isInstanceOf[Literal])
     val made: Origin =
         if sink.isEmpty || carried.isEmpty || entered.exists(_._1 == 0) then None
         else
           val budget = mutable.Set.empty[AstNode]
-          both(values.map(origin(_, 0, Set.empty, budget)))
+          both(meant.map(origin(_, 0, Set.empty, budget)))
 
     val settings =
         if settingWords.isEmpty then Nil
@@ -1073,7 +1134,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
               // The body of a module holds its functions, which set up nothing here.
               .flatMap(m => m.ast.isCall.l.filter(methodOf(_).contains(m)))
           val helpers = onWay.filterNot(isOperator)
-              .flatMap(c => Try(c.callee(using NoResolve).l).getOrElse(Nil))
+              .flatMap(calleesOf)
               .filterNot(_.isExternal).distinct.flatMap(_.ast.isCall.l)
           val places = onWay ++ setUp ++ helpers
           // Python writes a named argument with spaces around its `=`.
@@ -1128,6 +1189,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
           )
       ),
       "literals"   -> Json.arr(written.toList.map(Json.fromString)*),
+      "makers"     -> Json.arr(makers.map(Json.fromString)*),
       "starts"     -> startsJson(argumentStarts),
       "pathStarts" -> startsJson(pathStarts),
       "origin" -> made.fold(Json.Null)(leaves =>

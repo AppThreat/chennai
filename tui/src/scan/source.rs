@@ -53,6 +53,8 @@ pub struct Around {
     between: Vec<(String, String)>,
     /// The names that the value has on its way.
     names: BTreeSet<String>,
+    /// Whether the graph shows that a template of a page made what the statement calls.
+    makes_markup: bool,
     /// The fixed texts that the statement uses by name.
     constants: String,
     /// The lines after the statement, when it only makes a value that has no effect yet.
@@ -257,6 +259,7 @@ impl<'a> Sources<'a> {
             numbers_placeholders: lines.iter().any(|l| l.contains("$%d") || l.replace(' ', "").contains("$\"+strconv.Itoa(")),
             between,
             names,
+            makes_markup: false,
             after,
             graph: None,
         }
@@ -281,6 +284,7 @@ impl Around {
             before: String::new(),
             between: Vec::new(),
             names,
+            makes_markup: facts.makers.iter().any(|m| TEMPLATE.is_match(m)),
             constants: facts.literals.join("\n"),
             after: Vec::new(),
             numbers_placeholders: false,
@@ -581,6 +585,10 @@ static BOUND: LazyLock<Regex> = LazyLock::new(|| {
 static PROGRAM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(Command::new|exec\.Command|exec\.CommandContext\([^,"']+,\s*|Process\.Start|ProcessStartInfo|ProcessBuilder|\.exec)\(?["']"#).unwrap()
 });
+/// A call that turns a template of a page into a function, or fills one in.
+static TEMPLATE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b([Pp]ug|[Jj]ade|ejs|[Hh]andlebars|hbs|[Nn]unjucks|[Mm]ustache)\.(compile|compileFile|render)\(").unwrap()
+});
 static HTML: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)</?(html|head|body|div|span|p|h[1-6]|a|b|i|script|style|img|table|tr|td|th|ul|ol|li|title|pre|form|input|button|br|strong|em|svg|iframe|section|label|option|select|textarea)\b",
@@ -654,7 +662,7 @@ impl Around {
                     "no shell is named near the call, so the value is probably an argument of another program"
                 }
             }
-            Need::Html if matches(&HTML, &written) => return None,
+            Need::Html if self.makes_markup || matches(&HTML, &written) => return None,
             Need::Html => "no markup is written on the path, so the answer may be data",
             Need::Unescaped if matches(&UNESCAPED, &written) || UNESCAPED.is_match(&self.constants) => {
                 return None;
