@@ -17,7 +17,7 @@ chennai version: 0.0.0-synthetic
 | Info | 0 | 0 | 0 | n/a |
 
 Severity agreement: 60.0% (3 of 5 matched; 1 over, 1 under).
-Not asserted, by proof state: proven 0, refuted 1, mismatch 1, error 0, not_assessed 1, unrecorded 0.
+Not asserted, by proof state: proven 0, matched 0, refuted 1, mismatch 1, error 0, not_assessed 1, unrecorded 0.
 Tokens: 16000 input, 1600 output, 4000 cache read. Confirmed findings: 5. Cost: n/a.
 Precision over repetitions: mean 50.0%, min 33.3%, max 66.7%.
 Recall over repetitions: mean 75.0%, min 50.0%, max 100.0%.

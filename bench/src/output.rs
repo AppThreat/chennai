@@ -16,6 +16,7 @@ pub enum Confidence {
 #[serde(rename_all = "snake_case")]
 pub enum ProofState {
     Proven,
+    Matched,
     Refuted,
     Mismatch,
     Error,
@@ -26,8 +27,9 @@ pub enum ProofState {
 }
 
 impl ProofState {
-    pub const ALL: [ProofState; 6] = [
+    pub const ALL: [ProofState; 7] = [
         ProofState::Proven,
+        ProofState::Matched,
         ProofState::Refuted,
         ProofState::Mismatch,
         ProofState::Error,
@@ -38,6 +40,7 @@ impl ProofState {
     pub fn name(self) -> &'static str {
         match self {
             ProofState::Proven => "proven",
+            ProofState::Matched => "matched",
             ProofState::Refuted => "refuted",
             ProofState::Mismatch => "mismatch",
             ProofState::Error => "error",
@@ -270,6 +273,18 @@ mod tests {
         assert!(f.asserted);
         assert_eq!(f.proof, ProofState::NotAssessed);
         assert_eq!(f.sinks, [at("a.java", 2, ProofState::NotAssessed)]);
+    }
+
+    #[test]
+    fn a_match_of_a_pattern_is_not_proven_and_its_places_count() {
+        let mut finding = v2_finding(true, "matched");
+        let place = json!({"file": "a.java", "line": 9, "tag": null, "state": "matched"});
+        finding["other_sinks"] = json!([place]);
+        let out = parse(&json!({"schema": "chennai.audit.v2", "tool": {"version": "2"}, "findings": [finding]}))
+            .unwrap();
+        assert_eq!(out.findings[0].proof, ProofState::Matched);
+        assert_eq!(out.findings[0].sinks.len(), 2);
+        assert_eq!(out.findings[0].proof.name(), "matched");
     }
 
     fn at(file: &str, line: u32, state: ProofState) -> Place {

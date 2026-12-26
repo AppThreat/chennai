@@ -21,8 +21,8 @@ not on the machine are named in the report under what was not assessed. Run `go 
 where the network is allowed, and the next scan includes them. atom does not start Maven, Gradle or sbt, because
 these also run code that the project names.
 
-A finding says that a path exists, not that the project can be attacked: it carries the path as its proof and
-the state `not reviewed`. Paths that end at the same call are one finding with its other sources listed. The
+A finding of these rules says that a path exists, not that the project can be attacked: it carries the path as
+its proof, the state `proven` and the review `not reviewed`. Paths that end at the same call are one finding with its other sources listed. The
 rules leave a path out when they cannot tell, for example when the value is checked on the way, is bound to a
 statement, or comes from the person who runs the program. The report names those calls and the reason under what
 was not assessed, so that you can look at them. Calls in tests and in a folder named `examples` outside the
@@ -35,9 +35,12 @@ values pass. The report names the check with its file and line. A check that onl
 another value and a list of what is forbidden do not count, and a path stays a finding when anything on the
 way is not understood.
 
-A second set of rules needs no path: a password hashed with a fast algorithm, an outdated cipher, a certificate
+A second set of rules needs no path and follows nothing. Each of them matches a pattern, on the statement of a
+call that atom lists or on the text of a file, so its findings have the state `matched` and are never called
+proven. They look for a password hashed with a fast algorithm, an outdated cipher, a certificate
 check that is switched off, an old version of TLS, a key that is too short, a token that is not verified, a secret
-in the code or from a predictable generator, and a debug server. The records of the analyzers are used too: the
+in the code or from a predictable generator, and a debug server. The records of the analyzers are used too, and
+findings from them are `proven`, because an analyzer made the record: the
 cryptography findings of dosai, golem, rusi and kosi, the memory errors that atom finds in C, unsafe code in Rust,
 Go and Kotlin, and what blint says about a binary. With an atom, such a finding also names the nearest entry point
 that calls the code. A digest of a file or a random delay
@@ -48,7 +51,8 @@ under a condition, such as a setting of the user, has low confidence and names t
 Templates of pages are read as well: Jinja, Django, Twig, EJS, Handlebars, Pug, Thymeleaf, JSP, ERB, Blade,
 Razor and the templates of Go. Where one writes a value without escaping it, and the code that renders the
 page takes that value from a request or from stored data, the scan reports cross-site scripting. No analyzer
-has shown such a path, so the finding is never called proven, and one about stored data has low confidence.
+has shown such a path, so the finding is never called proven (its state is `not_assessed`), and one about stored
+data has low confidence.
 Values that could not be connected with the code are listed under what was not assessed. For Haml, FreeMarker
 and Velocity the report only names the lines that may write a value unescaped, and Vue components are not read
 this way.
@@ -57,7 +61,23 @@ For Android, the scan reads the manifests and the files that they name: parts of
 start, backups, traffic without encryption and folders that a file provider shares. In Kotlin and Java it
 reports values of an intent that choose the address of a WebView or start another part of the app. For .NET,
 chennai tells dosai about sources and dangerous calls that dosai does not list, also when the packages of the
-project are not restored.
+project are not restored. What the manifests, Android code and C# files show is matched in the text, so these
+findings are `matched` too.
+
+### Which findings come from an analyzer
+
+The findings of the data-flow rules and of the records of atom, golem, rusi, kosi, dosai, blint and the BOM tools
+rest on an analyzer, and their state is `proven`. The findings of chennai's own patterns are `matched`. Those of
+the templates of pages are `not_assessed`. The report of a scan says how many of the asserted findings rest on an
+analyzer and how many on a pattern.
+
+A `matched` finding is asserted when its confidence is above Low. A pattern has low confidence when it only
+suspects something that the line does not show: that input reaches the address of a WebView or an intent, that a
+string chooses the type of a serializer, that a key is made from a known value, that a SQL statement in C# is put
+together from input, or that a text may be a password and not a label. A check that is switched off only under a
+condition has low confidence too. Such findings are not asserted, so they do not count for `--fail-on` or in the
+SARIF and VDR exports. They stay in `report.json` and `report.detailed.md`, and the interfaces mark them as
+uncertain.
 
 For Rust only the syntax of unsafe code is read, because more needs a build. `--allow-build` lets rusi use the
 compiler, which finds more. That needs a nightly toolchain and runs the build scripts and macros of the project

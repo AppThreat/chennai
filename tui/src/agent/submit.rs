@@ -118,6 +118,9 @@ fn advice(finding: &Finding, returned: &[FlowPath]) -> String {
             .as_ref()
             .map(|w| format!("\nWitness: {}", brief_path(w)))
             .unwrap_or_default(),
+        ProofState::Matched => "\nOnly a pattern of a rule of chennai fits there, and no analyzer \
+                                followed anything. It is not proven."
+            .to_string(),
         ProofState::Refuted => "\nThis says what the analyzer found, not that the code is safe. \
                                 If the expression was too narrow, correct it and report the \
                                 finding again; otherwise do not claim this path."

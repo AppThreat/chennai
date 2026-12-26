@@ -181,6 +181,10 @@ const SETTINGS: &[Setting] = &[
     },
 ];
 
+/// Settings whose line does not show the weakness by itself: whether input gets into the statement,
+/// or whether the text is a password or a label, is a guess.
+const GUESSED: &[&str] = &["sql-text-put-together", "hardcoded-secret"];
+
 /// Ways to agree on a key that a quantum computer can undo.
 static CLASSIC_EXCHANGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
@@ -318,7 +322,7 @@ pub fn read(root: &Path, reports_dir: &Path) -> Texts {
                     rule: s.rule.into(),
                     cwe: Some(s.cwe.into()),
                     severity: s.severity.into(),
-                    unsure: false,
+                    unsure: GUESSED.contains(&s.rule),
                     title: s.title.into(),
                     file: file.clone(),
                     line: Some(line),
@@ -454,6 +458,21 @@ mod tests {
         for setting in super::SETTINGS {
             regex::Regex::new(setting.code).unwrap();
         }
+    }
+
+    #[test]
+    fn a_setting_that_leaves_something_to_guess_is_unsure() {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, text) in [
+            ("a.cs", "db.Users.FromSqlRaw($\"select {name}\");\nhandler.SslProtocols = SslProtocols.Tls11;\n"),
+            ("A.java", "credentials.put(\"admin\", \"letmein\");\n"),
+        ] {
+            std::fs::write(dir.path().join(file), text).unwrap();
+        }
+        let facts = read(dir.path(), &dir.path().join("reports")).facts;
+        let mut found: Vec<_> = facts.iter().map(|f| (f.rule.as_str(), f.unsure)).collect();
+        found.sort_unstable();
+        assert_eq!(found, [("hardcoded-secret", true), ("old-tls-version", false), ("sql-text-put-together", true)]);
     }
 
     #[test]

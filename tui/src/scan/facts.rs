@@ -36,8 +36,8 @@ pub const MEMORY_REPORT: &str = "memory-safety.json";
 /// How many lines after a digest is made the data is looked for.
 const DIGEST_LINES: u32 = 3;
 
-/// The name under which the rules of this file report.
-const OWN: &str = "chennai";
+/// The name under which the rules of chennai report.
+const OWN: &str = crate::agent::finding::OWN_ANALYZER;
 
 /// A rule about calls that are weak by what they say.
 pub struct CallRule {
@@ -218,11 +218,19 @@ struct Collector<'a> {
     sources: Sources<'a>,
     found: BTreeMap<(String, String, Option<u32>), Finding>,
     left_out: BTreeMap<(String, String), BTreeSet<String>>,
+    /// The rules of chennai in this run look at calls that atom listed, and not at the text alone.
+    listed_calls: bool,
 }
 
 impl<'a> Collector<'a> {
     fn new(root: Option<&'a str>) -> Self {
-        Collector { root, sources: Sources::new(root), found: BTreeMap::new(), left_out: BTreeMap::new() }
+        Collector {
+            root,
+            sources: Sources::new(root),
+            found: BTreeMap::new(),
+            left_out: BTreeMap::new(),
+            listed_calls: false,
+        }
     }
 
     /// Why an objection to cryptography is not worth reporting. Analyzers also list digests that
@@ -294,14 +302,21 @@ impl<'a> Collector<'a> {
             None => (severity(&fact.severity), fact.title.clone()),
         };
         let at = Location { file: file.clone(), line: fact.line, tag: None };
-        let mut proof = Proof::without_witness(
-            ProofKind::Evidence,
-            ProofState::Proven,
-            &fact.reference,
-            format!("{} matched at this place", fact.rule),
-            Some(analyzer.clone()),
-        );
-        proof.path_count = 1;
+        // The rules of chennai only match a pattern. An analyzer's record is what it followed.
+        let (state, why) = match (is_own, self.listed_calls) {
+            (false, _) => (ProofState::Proven, format!("{} matched at this place", fact.rule)),
+            (true, true) => (
+                ProofState::Matched,
+                format!("atom lists this call, and the pattern of the rule {} fits its statement", fact.rule),
+            ),
+            (true, false) => (
+                ProofState::Matched,
+                format!("the pattern of the rule {} fits the text of the file, which no analyzer looked at", fact.rule),
+            ),
+        };
+        let mut proof =
+            Proof::without_witness(ProofKind::Evidence, state, &fact.reference, why, Some(analyzer.clone()));
+        proof.path_count = usize::from(!is_own);
         let mut finding = Finding {
             id: String::new(),
             fingerprint: String::new(),
@@ -332,14 +347,25 @@ impl<'a> Collector<'a> {
         // Two analyzers, or two rules of one, can object to the same line. The identity of a finding
         // has the family and the line, so only one of them can stand.
         let known = self.found.entry((family, file.clone(), fact.line));
-        if let Entry::Occupied(known) = &known {
-            if is_own && known.get().grounded_by != finding.grounded_by {
-                let reason = "another check of the same kind reports that line";
-                self.left_out.entry((fact.rule, reason.to_string())).or_default().insert(place(fact.line));
+        let reason = "another check of the same kind reports that line";
+        match known {
+            // What an analyzer recorded takes the place of a match of a pattern.
+            Entry::Occupied(mut known)
+                if known.get().proof.state == ProofState::Matched && finding.proof.state == ProofState::Proven =>
+            {
+                let matched = known.insert(finding);
+                let rule = matched.proof.reference.trim_start_matches("rule ").to_string();
+                self.left_out.entry((rule, reason.to_string())).or_default().insert(place(fact.line));
             }
-            return;
+            Entry::Occupied(known) => {
+                if is_own && known.get().grounded_by != finding.grounded_by {
+                    self.left_out.entry((fact.rule, reason.to_string())).or_default().insert(place(fact.line));
+                }
+            }
+            Entry::Vacant(free) => {
+                free.insert(finding);
+            }
         }
-        known.or_insert(finding);
     }
 
     fn add_all(&mut self, facts: Vec<Fact>, analyzer: &Analyzer) {
@@ -392,6 +418,7 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
                 }
                 let analyzer = Analyzer { name: OWN.into(), version: None, roots: Vec::new() };
                 let (facts, excused) = calls_that_match(&rows, calls, root, &mut all.sources);
+                all.listed_calls = true;
                 facts.into_iter().for_each(|f| all.add(f, &analyzer, false));
                 for (rule, file, line) in excused {
                     if !is_test(&file) && !super::is_elsewhere(root, &file) {
@@ -761,6 +788,57 @@ fn memory_safety(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn weak(rule: &str, unsure: bool, severity: &str) -> Fact {
+        Fact {
+            rule: rule.into(),
+            cwe: Some("CWE-327".into()),
+            severity: severity.into(),
+            unsure,
+            title: rule.into(),
+            file: "a.py".into(),
+            line: Some(3),
+            advice: None,
+            reference: format!("rule {rule}"),
+        }
+    }
+
+    fn analyzer(name: &str) -> Analyzer {
+        Analyzer { name: name.into(), version: None, roots: Vec::new() }
+    }
+
+    #[test]
+    fn a_rule_of_chennai_is_matched_and_a_record_of_an_analyzer_is_proven() {
+        let one = |name: &str, unsure: bool| {
+            let mut found = collect(vec![weak("weak-cipher", unsure, "high")], &analyzer(name), None).findings;
+            found.remove(0)
+        };
+        let ours = one(OWN, false);
+        assert_eq!((ours.proof.state, ours.asserted, ours.proof.path_count), (ProofState::Matched, true, 0));
+        assert!(ours.proof.reason.contains("no analyzer looked at"), "{}", ours.proof.reason);
+        let guess = one(OWN, true);
+        assert_eq!((guess.proof.state, guess.confidence, guess.asserted), (ProofState::Matched, Confidence::Low, false));
+        let theirs = one("atom", true);
+        assert_eq!((theirs.proof.state, theirs.asserted), (ProofState::Proven, true));
+    }
+
+    #[test]
+    fn a_record_of_an_analyzer_takes_the_place_of_a_match_on_its_line() {
+        for order in [[OWN, "atom"], ["atom", OWN]] {
+            let mut all = Collector::new(None);
+            all.listed_calls = true;
+            for name in order {
+                let rule = if name == OWN { "weak-cipher" } else { "atom-tls" };
+                all.add(weak(rule, false, "high"), &analyzer(name), false);
+            }
+            let mut result = Facts::default();
+            all.finish(&mut result);
+            assert_eq!(result.findings.len(), 1);
+            assert_eq!(result.findings[0].proof.state, ProofState::Proven);
+            assert_eq!(result.left_out.len(), 1, "{:?}", result.left_out);
+            assert!(result.left_out[0].contains("weak-cipher"), "{:?}", result.left_out);
+        }
+    }
 
     #[test]
     fn kept_records_of_tls_need_the_key_they_were_made_for_and_a_seal() {

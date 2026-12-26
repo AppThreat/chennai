@@ -87,6 +87,9 @@ pub fn render(report: &Report, view: &View, root: Option<&str>) -> String {
         out.push_str(&format!("<p>Judged against the threat model in <code>{}</code>.</p>\n", text(&model.path)));
     }
     out.push_str(&format!("<p>{}</p>\n", counts(&selection.shown)));
+    if let Some(sentence) = crate::agent::markdown::grounds(&report.findings) {
+        out.push_str(&format!("<p>{}</p>\n", text(&sentence)));
+    }
     if !report.coverage.complete {
         out.push_str(
             "<p class=\"warn\"><strong>This run is incomplete.</strong> Findings may be missing. \

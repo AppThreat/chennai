@@ -267,7 +267,7 @@ fn fact(k: &Kit, name: &str, value: String) -> El {
 fn evidence(s: &State, k: &Kit, finding: &Finding) -> El {
     let proof = &finding.proof;
     let mut facts = vec![
-        fact(k, "Proof", format!("{:?} ({:?})", proof.state, proof.kind)),
+        fact(k, "Proof", format!("{} ({:?})", proof.state.words(), proof.kind)),
         fact(k, "Why", proof.reason.clone()),
         fact(k, "Looked up with", proof.reference.clone()),
         fact(k, "Paths returned", proof.path_count.to_string()),
