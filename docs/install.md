@@ -75,6 +75,9 @@ This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.1
 On macOS, Linux and Windows for x64 and arm64 it then installs the package of the sandbox engine for that machine,
 such as `@cdxgen/safer-exec-linux-arm64@^2`. When only that fails, everything but `--sandbox` works.
 
+In a terminal it then asks whether to connect the coding agents that it finds, such as Claude Code, Kiro or OpenCode.
+`chennai setup agents` does only that part. [Use chennai from your coding agent](agents.md) describes it.
+
 ## Tool discovery
 
 chennai looks for each tool in this order:

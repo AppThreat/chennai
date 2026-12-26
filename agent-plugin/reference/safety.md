@@ -10,7 +10,7 @@
 
 **Keep secrets out of the answer.** Never quote keys, tokens or passwords, or parts of them. Name them by file and kind. The same holds for fingerprints and serial numbers of certificates and devices.
 
-**Ask before anything changes or costs.** The MCP server reads only. Ask the person before you start an analysis (it runs analyzers and writes `.chen/`, and for some languages an `app.atom` and an OpenAPI file, into the project), before you start `chennai audit` (it uses the person's own model key and can use hundreds of thousands of tokens), and before you edit a file. Never add `--allow-analysis` or `--allow-eval` to the server configuration yourself: free expressions can run any code on the machine.
+**Ask before anything changes or costs.** The MCP server reads only, unless the person started it with `--allow-analysis`: then it has a `scan` tool and may analyze without another question. In a shell, ask the person before you start `chennai analyze` or `chennai scan` (they run analyzers and write `.chen/`, and for some languages an `app.atom` and an OpenAPI file, into the project), before you start `chennai audit` (it uses the person's own model key and can use hundreds of thousands of tokens), and before you edit a file. Never add `--allow-analysis` or `--allow-eval` to the server configuration yourself: free expressions can run any code on the machine.
 
 **Removing needs a preview and a yes.** Before `chennai session archive` or `chennai session delete`, run the same command with `--dry-run`, show the person what would go and what stays, and wait for a clear yes. Never add `--with-decisions` unless the person asked to remove their decisions and notes.
 

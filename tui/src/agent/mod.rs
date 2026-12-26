@@ -1273,9 +1273,10 @@ fn analysis_unavailable_note(cmd: &str, data: &Value) -> Option<&'static str> {
         return None;
     }
     Some(match cmd {
-        "flows" => "NOTE: No data-flow / reachability paths were found for this query. \
-This atom may lack data-flow analysis. Do NOT claim reachability you cannot trace — \
-present only source-text evidence and mark findings LOW confidence.",
+        "flows" => "NOTE: No path connects the tagged sources and sinks of this query. Not every \
+source and sink has a tag, so this does not contradict a finding that chennai proved. To look at \
+one call, ask for the paths to it by name, such as atom_reaches {name: \"execute\"}. Do NOT claim \
+that input arrives unless such a path or a proven finding shows it.",
         "algo" => "NOTE: The graph algorithm returned no results (the relevant graph \
 projection appears empty). Do NOT infer structural/reachability properties from this.",
         _ => "NOTE: No call-tree data is available for this node. Do NOT infer call \
@@ -2476,9 +2477,9 @@ mod tests {
     }
 
     #[test]
-    fn empty_flows_get_unavailable_note() {
+    fn flows_that_were_not_found_do_not_contradict_a_proof() {
         let note = analysis_unavailable_note("flows", &serde_json::json!({"flows": []}));
-        assert!(note.unwrap().contains("data-flow"));
+        assert!(note.unwrap().contains("does not contradict a finding that chennai proved"));
         let none = analysis_unavailable_note("flows", &serde_json::json!({"flows": [{"id": 1}]}));
         assert!(none.is_none());
     }

@@ -105,6 +105,12 @@ pub fn report_finding(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
         ));
     } else {
         content.push_str(&advice(&kept, &returned));
+        if kept.proof.state == ProofState::NotAssessed && kept.confidence == finding::Confidence::Low {
+            content.push_str(
+                "\nThe report leaves it out because its confidence is Low and nothing proved it, \
+                 not because of its place. Do not record it again, and name it in your answer.",
+            );
+        }
     }
     reply(content, false)
 }
@@ -426,6 +432,22 @@ pub(crate) mod tests {
         let set = findings.lock().unwrap();
         assert_eq!(set.findings.len(), 1);
         set.findings[0].clone()
+    }
+
+    #[test]
+    fn a_doubtful_claim_that_nothing_checked_says_why_the_report_leaves_it_out() {
+        let findings = Arc::new(Mutex::new(FindingSet::new()));
+        let claim = |confidence: &str, line: u32| {
+            json!({
+                "title": "No login check", "severity": "Low", "confidence": confidence, "cwe": "CWE-306",
+                "source": {"file": "app.py", "line": line}, "sink": {"file": "app.py", "line": line},
+            })
+        };
+        let env = env(&findings, None, None, None);
+        let doubtful = submit(&env, &claim("Low", 5));
+        assert!(doubtful.contains("because its confidence is Low"), "{doubtful}");
+        let plausible = submit(&env, &claim("Plausible", 9));
+        assert!(!plausible.contains("leaves it out"), "{plausible}");
     }
 
     #[cfg(unix)]

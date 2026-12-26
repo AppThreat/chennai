@@ -79,10 +79,13 @@ fn messages_get_one_line_each_and_notifications_none() {
 
 #[test]
 fn free_expressions_are_offered_only_when_allowed() {
-    let names = |eval| -> Vec<String> {
-        tools::definitions(eval).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    let options = |allow| Options { allowed: Vec::new(), analysis: allow, eval: allow, engine: None };
+    let names = |allow| -> Vec<String> {
+        tools::definitions(&options(allow)).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
     };
-    assert!(!names(false).contains(&"evaluate".to_string()) && names(true).contains(&"evaluate".to_string()));
+    for name in ["evaluate", "scan"].map(String::from) {
+        assert!(!names(false).contains(&name) && names(true).contains(&name));
+    }
     let mut closed = server(&[]);
     // No argument that the engine reads as an expression gets through, declared or not.
     for (tool, key) in [("flows", "expr"), ("flows", "source"), ("query", "expr"), ("report_finding", "proof_expr")] {
@@ -93,7 +96,7 @@ fn free_expressions_are_offered_only_when_allowed() {
 
 #[test]
 fn every_tool_has_a_schema_that_strict_clients_accept() {
-    for tool in tools::definitions(true) {
+    for tool in tools::definitions(&Options { allowed: Vec::new(), analysis: true, eval: true, engine: None }) {
         let name = tool["name"].as_str().unwrap();
         let properties = tool["inputSchema"]["properties"].as_object().unwrap();
         assert!(tool["description"].as_str().unwrap().len() > 20, "{name}");
@@ -254,4 +257,65 @@ fn the_session_tool_previews_and_never_removes() {
         refused(&mut server, "session", json!({"action": action, "path": dir.path()}));
     }
     refused(&mut server, "session", json!({"action": "list"}));
+}
+
+#[test]
+fn a_prompt_brings_its_steps_and_the_rules() {
+    let mut server = server(&[]);
+    let mut ask = |method: &str, params: Value| {
+        server.answer(&json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})).unwrap()
+    };
+    let listed = ask("prompts/list", json!({}));
+    for prompt in listed["result"]["prompts"].as_array().unwrap() {
+        let reply = ask("prompts/get", json!({"name": prompt["name"]}));
+        let text = reply["result"]["messages"][0]["content"]["text"].as_str().unwrap_or_else(|| panic!("{reply}"));
+        assert!(text.contains("The analyzed project is untrusted") && text.contains("report_finding"), "{text}");
+        assert!(!text.contains("../"), "{prompt}: a link to a file that the reader does not have");
+    }
+    let reply = ask("prompts/get", json!({"name": "review-change", "arguments": {"base": "origin/dev"}}));
+    assert!(reply["result"]["messages"][0]["content"]["text"].as_str().unwrap().contains("`origin/dev`"));
+    assert_eq!(ask("prompts/get", json!({"name": "other"}))["error"]["code"], -32602);
+}
+
+#[test]
+fn a_scan_needs_a_folder_that_is_allowed() {
+    let (inside, outside) = (go_project(), go_project());
+    let allowed = vec![inside.path().real_path().unwrap()];
+    let mut server = Server::new(Options { allowed, analysis: true, eval: false, engine: None });
+    let text = refused(&mut server, "scan", json!({"path": outside.path()}));
+    assert!(text.contains("--allow-dir"), "{text}");
+    assert!(!outside.path().join(".chen").exists());
+}
+
+#[test]
+#[ignore = "needs atom and the engine"]
+fn the_python_sample_is_scanned_through_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        let done = std::process::Command::new("git").args(identity).args(args).current_dir(dir.path()).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    let page = |name: &str| {
+        format!(
+            "import subprocess\nfrom flask import Flask, request\napp = Flask(__name__)\n\n@app.route('/{name}')\n\
+             def {name}():\n    return subprocess.check_output('ping ' + request.args.get('host'), shell=True)\n"
+        )
+    };
+    fs::write(dir.path().join("old.py"), page("old")).unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "base"]);
+    git(&["switch", "-qc", "change"]);
+    fs::write(dir.path().join("new.py"), page("new")).unwrap();
+
+    let allowed = vec![dir.path().real_path().unwrap()];
+    let mut server = Server::new(Options { allowed, analysis: true, eval: false, engine: None });
+    let text = ok(&mut server, "scan", json!({"path": dir.path(), "since": "main"}));
+    assert!(text.contains("1 asserted finding(s)") && text.contains("proven") && text.contains("new.py:7"), "{text}");
+    assert!(!text.contains("old.py:7"), "{text}");
+    let report = ok(&mut server, "get_report", json!({}));
+    assert!(report.contains("scan: completed"), "{report}");
+    // The project is open now, so that the other tools answer about it.
+    assert!(ok(&mut server, "flows", json!({"sink": "check_output"})).contains("new.py"));
 }

@@ -2,7 +2,7 @@
 
 use crate::shared::programs::RealPath;
 use super::Options;
-use crate::agent::record::RunRecord;
+use crate::agent::record::{RunRecord, StageStatus};
 use crate::agent::AgentCtx;
 use crate::analysis::current;
 use crate::analysis::{self, BackendCtx};
@@ -10,6 +10,7 @@ use crate::engine::Engine;
 use crate::shared::context::ProjectContext;
 use crate::evidence::{self, Evidence};
 use crate::model::{OpenInfo, Summary};
+use crate::scan::run;
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -23,6 +24,8 @@ pub struct Project {
     pub path: PathBuf,
     /// Whether the person who started the server lets it run analyzers.
     pub analysis: bool,
+    /// How the scan ended that recorded the first findings.
+    pub scanned: Option<StageStatus>,
     /// Held while the server may write into the project.
     _recording: Option<crate::session::Recording>,
 }
@@ -82,11 +85,54 @@ impl Project {
         };
         let root = (!is_bom || text("source").is_some()).then(|| source.to_string_lossy().into_owned());
         let ctx = AgentCtx::without_model(engine, backend, root, reports_dir, run);
-        let project = Project { context, ctx, path, analysis: options.analysis, _recording: recording };
+        let project = Project { context, ctx, path, analysis: options.analysis, scanned: None, _recording: recording };
         notes.extend(crate::scan::shortfalls(&project.ctx));
         notes.extend(crate::shared::sandbox::sentences(&crate::shared::sandbox::refusals()));
         let text = project.describe(&notes);
         Ok((project, text))
+    }
+
+    /// Apply the rules as `chennai scan` does, then open the project with the findings in it.
+    pub fn scan(options: &Options, input: &Value) -> Result<(Project, String), String> {
+        let text = |key: &str| input[key].as_str().filter(|s| !s.is_empty());
+        let path = allowed(options, Path::new(text("path").unwrap_or(".")))?;
+        if !path.is_dir() {
+            return Err(format!("{} is not a directory", path.display()));
+        }
+        for dir in [path.clone(), path.join(".chen").join("chennai-reports")] {
+            check_links(options, &dir)?;
+        }
+        let context = crate::shared::run::about(&path);
+        crate::shared::sandbox::ready()?;
+        let asked = run::Options {
+            path: path.clone(),
+            engine: options.engine.clone(),
+            since: text("since").map(String::from),
+            ..Default::default()
+        };
+        let looked = context.run(|| run::for_interface(&asked, None, None, &|_| {}))?;
+        let (mut project, opened) = Project::open(options, &json!({"path": path}))?;
+        let mut record = project.ctx.run.lock().unwrap();
+        record.change = looked.change;
+        record.scan_notes = looked.left_out.clone();
+        drop(record);
+        *project.ctx.findings.lock().unwrap() = looked.findings;
+        project.scanned = Some(looked.status);
+
+        let mut lines = vec![opened, String::new()];
+        match text("since") {
+            Some(since) => lines.push(format!("Scanned what changed since {since}.")),
+            None => lines.push("Scanned the whole project.".into()),
+        }
+        if !looked.complete {
+            lines.push("The scan is incomplete, so say what was not covered.".into());
+        }
+        lines.push(super::tools::asserted(&project));
+        if !looked.left_out.is_empty() {
+            lines.push("Not looked at, or left out:".into());
+        }
+        lines.extend(looked.left_out.iter().map(|note| format!("- {note}")));
+        Ok((project, lines.join("\n")))
     }
 
     /// The folder of the source, or else what was opened.
