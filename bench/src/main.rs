@@ -9,6 +9,9 @@
 mod corpus;
 #[path = "../../tui/src/agent/cwe.rs"]
 mod cwe;
+#[cfg(all(test, unix))]
+#[path = "../../tui/tests/common/program.rs"]
+mod test_program;
 mod expect;
 mod matching;
 mod output;

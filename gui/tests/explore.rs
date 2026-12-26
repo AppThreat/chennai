@@ -233,13 +233,11 @@ fn a_failure_is_shown_in_full_and_can_be_copied() {
 #[cfg(unix)]
 #[test]
 fn a_completion_is_waited_for_beside_the_window_and_dropped_when_the_line_changed() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("engine");
     let answers = "#!/bin/sh\nwhile read -r line; do sleep 0.3; id=${line#*\\\"id\\\":}; id=${id%%[,\\}]*}; \
                    echo \"{\\\"id\\\":$id,\\\"ok\\\":true,\\\"data\\\":{\\\"completions\\\":[\\\"method\\\"]}}\"; done\n";
-    std::fs::write(&script, answers).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::support::program::write(&script, answers);
     // The program enters a context at its start, and the engine is started in one.
     chennai::shared::context::ProjectContext::user().enter();
     let engine = chennai::engine::Engine::spawn(&script, None, &[]).unwrap();

@@ -3,11 +3,13 @@
 
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+
+#[path = "common/program.rs"]
+mod program;
 
 /// One test at a time. Linux does not start a file that is open for writing, and a program that
 /// another test starts in that moment has inherited the open file.
@@ -24,8 +26,7 @@ fn program(folder: &Path, said: &Path) {
     let key = "printf '%s' \"$ANTHROPIC_API_KEY\" > '{0}.key'";
     let script = format!("#!/bin/sh\n{key}\nprintf '%s\\n' \"$@\" > '{0}.part' && /bin/mv '{0}.part' '{0}'\n", said.display())
         .replace("{0}", &said.display().to_string());
-    std::fs::write(&file, script).unwrap();
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program::write(&file, script);
 }
 
 /// A copy of chennai in a folder of its own, so that nothing lies beside it by chance.

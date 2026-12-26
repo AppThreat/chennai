@@ -34,7 +34,6 @@ impl LlmProvider for Noted {
 /// An engine of a few lines. It does not answer `open` while there is a file `hold-open` beside
 /// it, nor the question for the tags while there is one named `hold-tags`.
 pub(crate) fn fake_engine(dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let script = r#"#!/bin/sh
 cd "$(dirname "$0")"
 while IFS= read -r line; do
@@ -52,8 +51,7 @@ while IFS= read -r line; do
 done
 "#;
     let path = dir.join("engine.sh");
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write(&path, script);
     path
 }
 

@@ -27,6 +27,9 @@ mod kosi;
 mod machine;
 #[cfg(test)]
 mod many_sessions_tests;
+#[cfg(all(test, unix))]
+#[path = "../tests/common/program.rs"]
+mod test_program;
 pub mod mcp;
 pub mod model;
 pub mod overview;

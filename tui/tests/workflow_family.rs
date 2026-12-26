@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+#[path = "common/program.rs"]
+mod program;
+
 const HOW: &str = "CHENNAI_TEST_END";
 
 fn runs(pid: &str) -> bool {
@@ -95,8 +98,7 @@ fn ends_all(name: &str, how: &str) {
     std::fs::write(project.join("app.atom"), "H:2,made up").unwrap();
     let golem = home.join("golem");
     let script = "#!/bin/sh\ncase \"$*\" in *version*) echo 'golem 4.6.0'; exit;; esac\nsleep 120 &\necho $! > \"$HOME/analyzer.pid\"\nwait\n";
-    std::fs::write(&golem, script).unwrap();
-    std::fs::set_permissions(&golem, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    program::write(&golem, script);
     let output = Command::new(std::env::current_exe().unwrap())
         .args([name, "--exact", "--nocapture"])
         .env(HOW, how)

@@ -10,11 +10,13 @@
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+#[path = "common/program.rs"]
+mod program;
 
 struct Bench {
     dir: tempfile::TempDir,
@@ -87,9 +89,9 @@ exit 3
 "#;
 
 fn stand_in(bench: &Bench, name: &str, script: &str, flag: &str) -> PathBuf {
-    bench.write(name, &script.replace("@FLAG@", flag));
     let path = bench.path(name);
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    program::write(&path, script.replace("@FLAG@", flag));
     path
 }
 

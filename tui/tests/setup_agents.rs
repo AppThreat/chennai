@@ -5,6 +5,9 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+#[path = "common/program.rs"]
+mod program;
+
 /// The list of the agents, with `bin` as the only folder on `PATH`.
 fn list(home: &Path, from: &Path, bin: &Path, agents: &[&str]) -> String {
     let done = Command::new(env!("CARGO_BIN_EXE_chennai"))
@@ -32,10 +35,7 @@ fn a_program_of_the_project_is_not_started() {
     }
     let ran = dir.path().join("ran");
     let claude = bin.join("claude");
-    // The file is written by another process. A process that a test beside this one starts could otherwise
-    // hold it open for writing, and then it does not start: "Text file busy".
-    let script = "printf '#!/bin/sh\\necho ran >> \"%s\"\\n' \"$1\" > \"$0\" && chmod 755 \"$0\"";
-    assert!(Command::new("/bin/sh").args(["-c", script]).arg(&claude).arg(&ran).status().unwrap().success());
+    program::write(&claude, format!("#!/bin/sh\necho ran >> '{}'\n", ran.display()));
 
     assert!(list(&dir.path().join("home"), &below, &bin, &[]).contains("Claude Code  not found"));
     assert!(!ran.exists());

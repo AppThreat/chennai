@@ -16,6 +16,10 @@ use chennai_gui::state::{Project, State};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::path::Path;
 
+#[cfg(unix)]
+#[path = "../../../tui/tests/common/program.rs"]
+pub mod program;
+
 pub const SIZE: (f32, f32) = (1200.0, 760.0);
 
 /// A project with no analysis behind it, whose source folder is `root`.

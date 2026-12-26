@@ -9,11 +9,13 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::net::TcpListener;
 use std::os::linux::net::SocketAddrExt;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{SocketAddr, UnixListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+#[path = "common/program.rs"]
+mod program;
 
 /// Tries each thing once and says `H:name=1,...` for what worked and `0` for what did not. It says
 /// it on its errors, in the files it is told to write and, for the engine, in the atom.
@@ -220,9 +222,9 @@ impl Bench {
             .replace("@BENCH@", &self.dir.path().display().to_string())
             .replace("@NONCE@", &self.nonce)
             .replace("@PORT@", &port.to_string());
-        self.put(&file, &text);
         let path = self.path(&file);
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        program::write(&path, &text);
         path
     }
 

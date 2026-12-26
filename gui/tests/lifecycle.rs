@@ -62,7 +62,6 @@ fn settings_that_cannot_be_written_are_said_once_in_the_window() {
 #[cfg(unix)]
 mod starting {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -76,8 +75,7 @@ mod starting {
             let dir = tempfile::tempdir().unwrap();
             let engine = dir.path().join("engine");
             // It adds which process it is to a file beside it.
-            std::fs::write(&engine, "#!/bin/sh\necho $$ >> \"$0.pids\"\nexec sleep 60\n").unwrap();
-            std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::support::program::write(&engine, "#!/bin/sh\necho $$ >> \"$0.pids\"\nexec sleep 60\n");
             Slow { dir, engine }
         }
 

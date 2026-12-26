@@ -247,7 +247,6 @@ mod tests {
     #[ignore = "needs rusi and cargo"]
     #[cfg(unix)]
     fn a_scan_starts_no_program_of_the_project() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("p");
         let write = |name: &str, text: &str| {
@@ -260,7 +259,7 @@ mod tests {
         let proof = dir.path().join("ran");
         let script = format!("#!/bin/sh\ntouch {}\nexit 1\n", proof.display());
         for name in ["own.sh", "tools/bin/cargo", "tools/bin/rustc"] {
-            std::fs::set_permissions(write(name, &script), std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write(write(name, ""), &script);
         }
         let toolchain = format!("[toolchain]\npath = \"{}\"\n", project.join("tools").display());
         let cases = [

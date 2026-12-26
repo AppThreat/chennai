@@ -151,11 +151,7 @@ mod tests {
 
     fn fake(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
         let file = dir.join("shell");
-        // The file is written by another process. A process that a test beside this one starts could otherwise
-        // hold it open for writing, and then it does not start: "Text file busy".
-        let script = "printf '#!/bin/sh\\n%s\\n' \"$1\" > \"$0\" && chmod 755 \"$0\"";
-        let written = std::process::Command::new("/bin/sh").args(["-c", script]).arg(&file).arg(body).status();
-        assert!(written.unwrap().success());
+        crate::test_program::write(&file, format!("#!/bin/sh\n{body}\n"));
         file
     }
 

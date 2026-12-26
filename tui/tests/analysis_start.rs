@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+#[path = "common/program.rs"]
+mod program;
+
 /// Reports a flow from a request to a command where the code has one.
 const GOLEM: &str = r#"#!/bin/sh
 case "$2" in --help) exit 0 ;; esac
@@ -61,9 +64,7 @@ fn home(name: &str) -> Option<PathBuf> {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
     for (file, content) in [("golem", GOLEM), ("atom", ATOM), ("engine", ENGINE)] {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::write(home.join(file), content).unwrap();
-        std::fs::set_permissions(home.join(file), std::fs::Permissions::from_mode(0o755)).unwrap();
+        program::write(home.join(file), content);
     }
     std::fs::write(home.join("report"), include_str!("../src/golem/fixtures/report-4.6.0.json")).unwrap();
     let output = Command::new(std::env::current_exe().unwrap())
@@ -246,8 +247,7 @@ fn a_run_of_an_edited_project_gets_an_atom_of_the_code_as_it_is() {
     // What stands in for the run notes what it was given.
     let program = home.join("run");
     let script = "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  [ \"$1\" = --atom-copy ] && echo \"$2\" >> \"$HOME/given\"\n  shift\ndone\n";
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    program::write(&program, script);
     let mut config = Config::load_with_base_url(None, None, None, None, false, None, false, None, None, None);
     config.enabled = false;
     let mut hub = Hub::new(Template::new(config), Limits::load(), Waker::default());

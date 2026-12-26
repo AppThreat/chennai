@@ -268,7 +268,6 @@ impl RunArgs {
 mod tests {
     use super::*;
     use clap::Parser;
-    use std::os::unix::fs::PermissionsExt;
 
     #[derive(Parser)]
     struct Cli {
@@ -308,8 +307,7 @@ done
                 log.display()
             );
             let path = dir.path().join("chennai");
-            std::fs::write(&path, script).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write(&path, script);
             Fake { dir }
         }
 
