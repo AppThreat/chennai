@@ -878,12 +878,21 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
           }
       }
 
+  /** Whether a framework gives this parameter its value. Another parameter of the method, such as
+    * the request, says nothing about this one. In Python the tags also cover the parameters of
+    * helpers next to a request, so there the function has to be handed over by a decorator.
+    */
+  private def isInput(method: Method, name: String): Boolean =
+    val tags = method.start.tag.name.l ++ method.parameter.nameExact(name).tag.name.l
+    tags.exists(t => t == "framework-input" || t == "framework-route") &&
+    (!fileOf(method).endsWith(".py") || method.annotation.nonEmpty)
+
   /** The values that the callers give to the parameter that `i` names, when all callers are known.
     */
   private def parameterArguments(i: Identifier): Option[List[Expression]] =
       methodOf(i).flatMap { method =>
-          // A framework calls an entry point too, with values that no call in the project shows.
-          method.parameter.l.find(_.name == i.name && !QueryHandler.isEntry(method)).flatMap { p =>
+          // A framework gives a value too that no call in the project shows.
+          method.parameter.l.find(_.name == i.name && !isInput(method, i.name)).flatMap { p =>
             val calls = Try(Iterator(method).callIn(using NoResolve).l).getOrElse(Nil)
             val values = calls.map { call =>
                 call.argument.l.find(a =>
