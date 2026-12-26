@@ -337,6 +337,23 @@ fn an_atom_in_a_project_that_is_not_to_be_written_is_opened_as_a_copy() {
     assert_eq!(world.snapshot(), before);
 }
 
+#[test]
+fn the_status_is_2_when_an_analyzer_failed_and_nothing_of_its_language_was_analyzed() {
+    let world = World::new(&[("go.mod", "module m\n"), ("main.go", UNSAFE), ("tools/a.py", "import os\n")]);
+    let work = world.at("work");
+    let output = world
+        .chennai()
+        .args(["scan", world.project.to_str().unwrap(), "--json", "--work-dir", work.to_str().unwrap()])
+        .env("FAIL_GOLEM", "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{}", said(&output));
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let left_out = document["coverage"]["not_assessed"].to_string();
+    assert!(left_out.contains("The code in Go was not analyzed") || left_out.contains("golem"), "{left_out}");
+    assert!(only_state_in(&work).join("chennai-reports/report.json").is_file(), "the report is written");
+}
+
 /// Writes what Cargo would where it is told to build, and no lock file.
 const RUSI: &str = r#"#!/bin/sh
 case "$2" in --help) echo ; exit 0 ;; esac

@@ -336,7 +336,8 @@ pub enum CliCommand {
     /// The project is analyzed first, and that analysis is used again until a file changes. The rules then look
     /// at the paths from input to dangerous calls. A finding says that such a path exists. Nobody
     /// has reviewed it, and the report lists the paths that the rules left out. Exit status: 0 when the
-    /// scan ran, 1 when --fail-on applies, 2 when nothing could be assessed.
+    /// scan ran, 1 when --fail-on applies, 2 when nothing could be assessed. It is 2 too, unless it is 1,
+    /// when an analyzer failed and nothing of its language was analyzed.
     Scan {
         /// Project directory, or an .atom file (default: the current directory).
         #[arg()]

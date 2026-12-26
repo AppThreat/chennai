@@ -223,6 +223,12 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
                     shared::run::exit(1);
                 }
             }
+            // After `--fail-on`, so that findings that are there decide the status.
+            if let Some(reason) = &outcome.lost {
+                exit_unreadable(&format!(
+                    "a part of the project was not analyzed: {reason}\nThe report has what the rest gave. `chennai doctor` says what is missing."
+                ));
+            }
             Ok(())
         }
         CliCommand::Surface { path, source, engine, reports_dir, json, rules } => {
