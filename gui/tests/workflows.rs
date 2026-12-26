@@ -8,7 +8,6 @@ use chennai::hub::{Start, Status};
 use chennai_gui::state::workflows::{Content, Item};
 use chennai_gui::state::{Section, State};
 use rune::{Key, Mods, Runtime};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Mutex;
 use support::*;
@@ -55,8 +54,7 @@ fn opener(folder: &Path) -> Result<(), String> {
 /// one run at a time.
 fn window(dir: &Path) -> Runtime<State> {
     let program = dir.join("run.sh");
-    std::fs::write(&program, SCRIPT).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::support::program::write(&program, SCRIPT);
     let root = dir.join("shop");
     std::fs::create_dir(&root).unwrap();
     let mut rt = start(State::default());

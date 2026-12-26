@@ -744,6 +744,23 @@ fn the_reply_of_the_engine_becomes_a_path() {
     assert_eq!(candidate(&flow, "sql", true).input, Input::Parameter);
 }
 
+#[test]
+fn a_path_through_the_classes_of_scala_becomes_a_finding() {
+    let step = |line: u32, code: &str, symbol: &str| json!({"file": "Tools.scala", "line": line, "code": code, "symbol": symbol, "method": "main"});
+    let flow = json!({
+        "sinkArgument": 1,
+        "steps": [
+            step(4, "main(this, java.lang.String[] args)", "args"),
+            step(5, "makeConcatWithConstants(line, \"convert \\u0001 out.png\")", "makeConcatWithConstants"),
+            step(6, "$stack6.exec(args)", "exec"),
+        ],
+    });
+    let read = candidate(&flow, "code-execution", true);
+    assert!(read.builds_text);
+    let found = apply(vec![read], &analyzer("atom"), None, &RuleSet::built_in(), None);
+    assert_eq!(found.findings[0].cwe.as_deref(), Some("CWE-78"));
+}
+
 fn scan_sample(language: &str) {
     let samples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/scan");
     let dir = tempfile::tempdir().unwrap();

@@ -1,7 +1,9 @@
 //! The tools of the MCP server. They have the same names and arguments for every analyzer, so that
 //! the list a client sees does not depend on the project it opens.
 
+use super::Options;
 use super::project::Project;
+use crate::agent::finding::Finding;
 use crate::agent::report::{self, ReportFormat, SchemaVersion, View};
 use crate::agent::threat_model::ThreatModel;
 use crate::agent::{self, dispatch_tool, review};
@@ -16,6 +18,9 @@ const ATOM_KINDS: [&str; 12] = [
     "files", "methods", "externalMethods", "internalMethods", "calls", "namespaces", "annotations",
     "imports", "literals", "configFiles", "overlays", "tags",
 ];
+
+/// The most findings that a scan lists at once.
+const MAX_LISTED: usize = 50;
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str], reads: bool) -> Value {
     json!({
@@ -41,7 +46,7 @@ fn session_tool() -> Value {
     )
 }
 
-pub fn definitions(eval: bool) -> Vec<Value> {
+pub fn definitions(options: &Options) -> Vec<Value> {
     let string = |text: &str| json!({"type": "string", "description": text});
     let number = |text: &str| json!({"type": "integer", "description": text});
     let place = |text: &str| {
@@ -66,7 +71,7 @@ pub fn definitions(eval: bool) -> Vec<Value> {
         "proof_ref": string("With another analyzer: the id of the slice that shows the flow. Or the id of a lead of evidence_query (E-...)"),
         "remediation": string("How to fix it"),
     });
-    if eval {
+    if options.eval {
         report_finding["proof_expr"] = string("With an atom: a data-flow expression, instead of sink_call");
     }
     let mut tools = vec![
@@ -82,6 +87,19 @@ pub fn definitions(eval: bool) -> Vec<Value> {
             }),
             &[],
             true,
+        ),
+        tool(
+            "scan",
+            "Open a project, analyze it when that is needed, and apply the rules of chennai to it. The \
+             findings are recorded in the session with their proof, for review_finding and get_report. \
+             With since it reports only what a change touches, which is how to review a pull request. \
+             It writes into .chen in the project and can take minutes.",
+            json!({
+                "path": string("Directory of the project; the default is the working directory of the server"),
+                "since": string("Only what changed since this revision left the current branch, such as origin/main. Uncommitted and new files count"),
+            }),
+            &[],
+            false,
         ),
         tool("summary", "What the analysis holds: language, counts, entry points and gaps.", json!({}), &[], true),
         tool(
@@ -219,7 +237,10 @@ pub fn definitions(eval: bool) -> Vec<Value> {
             true,
         ),
     ];
-    if eval {
+    if !options.analysis {
+        tools.retain(|tool| tool["name"] != "scan");
+    }
+    if options.eval {
         let mut evaluate = tool(
             "evaluate",
             "Run a chen DSL expression on the open atom, such as \
@@ -457,6 +478,38 @@ fn report_finding(project: &Project, input: &Value) -> Result<String, String> {
     })
 }
 
+/// The asserted findings one a line, and how many others there are.
+pub fn asserted(project: &Project) -> String {
+    let findings = project.ctx.findings.lock().unwrap();
+    let (asserted, others): (Vec<_>, Vec<_>) = findings.findings.iter().partition(|f| f.asserted);
+    let mut lines = vec![format!(
+        "{} asserted finding(s), and {} not asserted. get_findings lists all, and with an id it shows one with its path.",
+        asserted.len(),
+        others.len()
+    )];
+    lines.extend(asserted.iter().take(MAX_LISTED).map(|f| {
+        let line = f.sink.line.map(|l| format!(":{l}")).unwrap_or_default();
+        format!("{} at {}{line}", row(f), agent::markdown::inline(&f.sink.file))
+    }));
+    if asserted.len() > MAX_LISTED {
+        lines.push(format!("and {} more", asserted.len() - MAX_LISTED));
+    }
+    lines.join("\n")
+}
+
+fn row(f: &Finding) -> String {
+    let review = f.review.as_ref().map_or("not reviewed".into(), |r| format!("review: {:?}", r.verdict));
+    format!(
+        "{} {:?} {} {}: {}, {}, {review}",
+        f.id,
+        f.severity,
+        f.cwe.as_deref().unwrap_or("no CWE"),
+        agent::markdown::inline(&f.title),
+        f.proof.state.words(),
+        if f.asserted { "asserted" } else { "not asserted" },
+    )
+}
+
 fn get_findings(project: &Project, id: Option<&str>) -> Result<String, String> {
     let findings = project.ctx.findings.lock().unwrap();
     if let Some(id) = id {
@@ -467,18 +520,7 @@ fn get_findings(project: &Project, id: Option<&str>) -> Result<String, String> {
     if findings.findings.is_empty() {
         return Ok("No finding was recorded in this session.".into());
     }
-    let rows = findings.findings.iter().map(|f| {
-        let review = f.review.as_ref().map_or("not reviewed".into(), |r| format!("review: {:?}", r.verdict));
-        format!(
-            "{} {:?} {} {}: {}, {}, {review}",
-            f.id,
-            f.severity,
-            f.cwe.as_deref().unwrap_or("no CWE"),
-            agent::markdown::inline(&f.title),
-            f.proof.state.words(),
-            if f.asserted { "asserted" } else { "not asserted" },
-        )
-    });
+    let rows = findings.findings.iter().map(row);
     Ok(rows.collect::<Vec<_>>().join("\n"))
 }
 
@@ -488,7 +530,11 @@ fn get_report(project: &Project, input: &Value) -> Result<String, String> {
         report::Report::read(&reports_dir.join("report.json"))?
     } else {
         let path = project.path.to_string_lossy();
-        let document = report::render(SchemaVersion::V2, &project.ctx, "mcp", Some(&path), None);
+        let outcome = project.scanned.map(|status| {
+            let findings = project.ctx.findings.lock().unwrap();
+            crate::scan::run::outcome(status, findings.findings.len(), findings.confirmed_count())
+        });
+        let document = report::render(SchemaVersion::V2, &project.ctx, "mcp", Some(&path), outcome.as_ref());
         (report::Report::parse(document.clone())?, document)
     };
     let format = match input["format"].as_str().unwrap_or("markdown") {

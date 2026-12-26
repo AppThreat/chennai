@@ -87,6 +87,11 @@ No findings to show at these settings.
 The exit status is 0. Coverage says that code the change does not touch was not looked at. If a new finding is
 real and cannot be fixed now, `chennai triage postpone <id> --until <date>` leaves it out until that date.
 
+## Ask your coding agent
+
+A [connected coding agent](../agents.md) does the same scan when you ask it to review your branch against `main`. It
+also reads the code around each finding and looks for what no rule covers, such as a check that was removed.
+
 ## In a pull request
 
 This workflow scans what a pull request changes and shows the findings on its files. On the main branch it scans

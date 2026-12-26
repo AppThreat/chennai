@@ -19,7 +19,7 @@ same tools you can run yourself.
 
 ```bash
 npm install -g @appthreat/chennai
-chennai setup        # installs atom and cdxgen
+chennai setup        # installs atom and cdxgen, and connects your coding agents
 cd your-project
 chennai scan         # prints the findings
 chennai              # opens them in the terminal interface
@@ -27,6 +27,25 @@ chennai              # opens them in the terminal interface
 
 `chennai doctor .` says what a project needs that is missing. The [first lesson](docs/first-finding.md) does all of
 this on a small sample project.
+
+## With your coding agent
+
+Claude Code, Codex, Cursor, Gemini CLI, Kiro, OpenCode and ZCode can do security reviews with chennai. `chennai setup`
+offers to connect the ones you have. To do it later, or again after an update:
+
+```bash
+chennai setup agents --allow-analysis
+```
+
+Then start a new session in a project and ask, for example:
+
+> Review the security of my branch against main.
+
+The agent scans the change, reads the code around each finding and tells you what blocks the merge. It works in the
+same way for a pull request, a full audit, a single suspicion or the findings of another scanner. It uses its own
+model, so chennai needs no key, and an analyzer checks what it claims. `--allow-analysis` lets it start scans without
+asking you. [Use chennai from your coding agent](docs/agents.md) has more to ask, what is changed on your machine, the
+setup for a team, and how to connect any other agent over MCP.
 
 ## The terminal interface
 
@@ -77,7 +96,7 @@ More about it is in [the desktop interface](docs/desktop.md).
 | find out what a dependency does | [Dependencies](docs/lessons/dependencies.md) |
 | let a model look for more, and patch | [Audit and patch](docs/lessons/audit.md) |
 | use a window | [The desktop interface](docs/lessons/desktop.md) |
-| connect another coding agent | [MCP and the plugin](docs/agent.md#chennai-mcp) |
+| review code from Claude Code, Kiro, OpenCode and others | [Use chennai from your coding agent](docs/agents.md) |
 | run analyzers in a sandbox | [The sandbox](docs/sandbox.md) |
 
 ## More
@@ -148,7 +167,7 @@ Kotlin needs `kosi` and a JDK; .NET needs `dosai`; binaries need `blint`. The fu
 
 - [`chennai audit`](docs/audit.md) and [`chennai patch`](docs/audit.md#patches) use a model.
 - [Reports and exports](docs/reports.md): HTML, SARIF, CycloneDX VDR, JSON and `chennai diff`.
-- [`chennai mcp`](docs/agent.md#chennai-mcp) serves the analysis to another agent.
+- [`chennai mcp`](docs/agent.md#chennai-mcp) serves the analysis to another agent. [`chennai setup agents`](docs/agents.md) connects the common ones.
 - [`--sandbox`](docs/sandbox.md) runs the analyzers without a network and with only the files they need.
 - [`chennai session`](docs/project-files.md#cleaning-up-chennai-session) shows and removes what chennai wrote.
 - [Configuration](docs/configuration.md): options, environment variables and the config file.

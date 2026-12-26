@@ -22,7 +22,6 @@ use chennai_gui::state::start::Phase;
 use chennai_gui::state::workflows::Item;
 use chennai_gui::state::{Section, State};
 use rune::Runtime;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 const SCRIPT: &str = r#"#!/bin/sh
@@ -88,8 +87,7 @@ fn write_the_screenshots_of_several_projects() {
     std::fs::create_dir_all(&shots).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("run.sh");
-    std::fs::write(&program, SCRIPT).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::support::program::write(&program, SCRIPT);
     let asking = dir.path().join("payment-gateway");
     std::fs::create_dir(&asking).unwrap();
     let _process = chennai::startup::prepare_process(None, || {}).unwrap();

@@ -24,6 +24,7 @@
 use crate::shared::{field_i64, field_str, pattern_match, ListHeader};
 use std::collections::HashMap;
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// Extract a `(filename, line)` position from a golem entity.
 ///
@@ -322,8 +323,24 @@ pub fn query_callgraph(report: &Value, pattern: Option<&str>, limit: usize) -> S
 
     let pat_lower = pattern.map(|p| p.to_lowercase());
 
+    // Code that nothing in the module starts, such as the body of a handler, is not in the graph, and
+    // the calls in it are still known.
+    if let Some(pattern) = pattern {
+        let calls: Vec<Value> =
+            report["usages"].as_array().into_iter().flatten().filter(|u| u["call"] == true).cloned().collect();
+        let calls = query_usages(&serde_json::json!({ "usages": calls }), Some(pattern), limit);
+        lines.push(format!("  In the code of the project: {}", calls.replace('\n', "\n  ")));
+    }
+
+    // What the project does comes before what happens inside of libraries.
+    let own: HashSet<&str> = cg["nodes"].as_array().into_iter().flatten()
+        .filter(|n| n["local"] == true)
+        .filter_map(|n| n["id"].as_str())
+        .collect();
+    let is_own = |id: &Value| id.as_str().is_some_and(|id| own.contains(id));
+
     if let Some(node_list) = cg["nodes"].as_array() {
-        let matched: Vec<&Value> = node_list
+        let mut matched: Vec<&Value> = node_list
             .iter()
             .filter(|n| match &pat_lower {
                 Some(p) => {
@@ -332,8 +349,9 @@ pub fn query_callgraph(report: &Value, pattern: Option<&str>, limit: usize) -> S
                 }
                 None => true,
             })
-            .take(limit)
             .collect();
+        matched.sort_by_key(|n| !is_own(&n["id"]));
+        matched.truncate(limit);
 
         lines.push(format!("  Matching nodes (showing {}):", matched.len()));
         for n in matched {
@@ -348,7 +366,7 @@ pub fn query_callgraph(report: &Value, pattern: Option<&str>, limit: usize) -> S
     }
 
     if let Some(edge_list) = cg["edges"].as_array() {
-        let matched: Vec<&Value> = edge_list
+        let mut matched: Vec<&Value> = edge_list
             .iter()
             .filter(|e| match &pat_lower {
                 Some(p) => {
@@ -357,8 +375,9 @@ pub fn query_callgraph(report: &Value, pattern: Option<&str>, limit: usize) -> S
                 }
                 None => true,
             })
-            .take(limit)
             .collect();
+        matched.sort_by_key(|e| !is_own(&e["sourceId"]));
+        matched.truncate(limit);
 
         lines.push(format!("  Matching edges (showing {}):", matched.len()));
         for e in matched {

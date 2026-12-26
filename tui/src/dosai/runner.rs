@@ -12,12 +12,14 @@ const PATTERNS: &str = include_str!("patterns.json");
 /// Locate the `dosai` binary. Checks, in order:
 /// 1. `DOSAI_CMD` environment variable
 /// 2. `dosai` on PATH
+/// 3. The plugins of cdxgen
 pub fn find_dosai() -> Result<PathBuf, String> {
-    if let Some(path) = programs::given("DOSAI_CMD").or_else(|| programs::on_path("dosai")) {
+    let installed = || programs::on_path("dosai").or_else(|| programs::beside_cdxgen("dosai"));
+    if let Some(path) = programs::given("DOSAI_CMD").or_else(installed) {
         return Ok(path);
     }
 
-    Err("dosai CLI not found. Set DOSAI_CMD or install the full dosai release from https://github.com/owasp-dep-scan/dosai/releases".to_string())
+    Err("dosai CLI not found. Run `chennai setup`, or set DOSAI_CMD to a full release from https://github.com/owasp-dep-scan/dosai/releases".to_string())
 }
 
 /// Path to the dosai dataflows JSON report inside `source_dir`.

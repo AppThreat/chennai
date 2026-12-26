@@ -115,9 +115,10 @@ impl Machine {
     fn program(&self, path: &str, text: &str) -> PathBuf {
         let path = self.at(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, text).unwrap();
         #[cfg(unix)]
-        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        crate::test_program::write(&path, text);
+        #[cfg(not(unix))]
+        std::fs::write(&path, text).unwrap();
         path
     }
 

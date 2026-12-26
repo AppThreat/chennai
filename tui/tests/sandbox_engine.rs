@@ -2,9 +2,11 @@
 //! ended. A script stands in for safer-exec-rt, so these tests run without it.
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+#[path = "common/program.rs"]
+mod program;
 
 /// Answers as the engine does, in the way that the file `variant` names. A run of golem leaves a
 /// report that is cut short, and what was asked is kept for the test.
@@ -70,8 +72,7 @@ impl Bench {
 
     fn program(&self, name: &str, text: &str) {
         let path = self.path("tools").join(name);
-        std::fs::write(&path, text).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program::write(&path, text);
     }
 
     /// Scan the project, and return what was said.

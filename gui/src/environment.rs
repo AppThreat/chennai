@@ -147,13 +147,11 @@ pub mod shell {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
     fn fake(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
         let file = dir.join("shell");
-        std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&file, format!("#!/bin/sh\n{body}\n"));
         file
     }
 

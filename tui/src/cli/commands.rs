@@ -13,7 +13,9 @@ use chennai::shared::programs::RealPath;
 use chennai::startup::{
     default_reports_dir, fetch_atom_tags, find_atom_file, memory_index, non_atom_prompt, project_root,
 };
+use chennai::setup::{self, Agent};
 use chennai::{analysis, mcp, scan, session, shared};
+use clap::ValueEnum;
 use serde_json::json;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -23,7 +25,35 @@ pub fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>
     match cmd {
         // `main` opens the window, because it takes the options that come before the command.
         CliCommand::Gui { .. } => unreachable!("handled before the other commands"),
-        CliCommand::Setup => {
+        CliCommand::Setup { what: Some(SetupCommand::Agents { agents, allow_analysis, allow_dir, remove, list, dry_run }) } => {
+            let mut arguments = Vec::new();
+            for dir in allow_dir {
+                let dir = dir.real_path().map_err(|e| format!("--allow-dir {}: {e}", dir.display()))?;
+                arguments.extend(["--allow-dir".to_string(), dir.to_string_lossy().into_owned()]);
+            }
+            if *allow_analysis {
+                arguments.push("--allow-analysis".into());
+            }
+            let places = setup::Places::of_user(&arguments)?;
+            if *list {
+                let there = Agent::found(&places);
+                for agent in Agent::value_variants().iter().filter(|a| agents.is_empty() || agents.contains(a)) {
+                    let state = if there.contains(agent) { agent.state(&places) } else { "not found".into() };
+                    println!("{:<12} {state}", agent.title());
+                }
+                return Ok(());
+            }
+            let found = if agents.is_empty() { Agent::found(&places) } else { agents.clone() };
+            if found.is_empty() {
+                return Err("no coding agent was found for this user. Name one, such as `chennai setup agents kiro`, or see `chennai setup agents --help`.".into());
+            }
+            connect(&found, &places, *remove, *dry_run)?;
+            if !remove && !allow_analysis {
+                println!("The agents ask you before they run a scan in a shell. With --allow-analysis they start scans themselves.");
+            }
+            Ok(())
+        }
+        CliCommand::Setup { what: None } => {
             let npm = bom::find_npm()
                 .ok_or_else::<Box<dyn std::error::Error>, _>(|| "npm not found on PATH. Install Node.js first.".into())?;
             eprintln!("Using npm: {}", npm.display());
@@ -33,7 +63,7 @@ pub fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>
                 Ok(_) => {
                     eprintln!("\nSetup complete. You can now run chennai on a project directory.");
                     eprintln!("  chennai /path/to/project");
-                    Ok(())
+                    offer_agents()
                 }
                 Err(e) => Err(format!("npm install failed:\n{e}").into()),
             }
@@ -535,4 +565,83 @@ fn build_template_prompt() -> String {
         SummaryRow { label: "Tags".into(), count: 0 },
     ];
     AgentCtx::build_system_prompt("<language>", "<version>", &rows, None, None, None, None, None)
+}
+
+/// Connect or disconnect each agent. One that fails does not keep the others from it.
+fn connect(agents: &[Agent], places: &setup::Places, remove: bool, dry_run: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let mut failed = 0;
+    for agent in agents {
+        let done = if remove { agent.disconnect(places, dry_run) } else { agent.connect(places, dry_run) };
+        println!("{}", agent.title());
+        match done {
+            Ok(done) => {
+                done.iter().for_each(|line| println!("  {line}"));
+            }
+            Err(e) => {
+                failed += 1;
+                println!("  Failed: {}", e.replace('\n', "\n  "));
+            }
+        }
+    }
+    if !remove && !dry_run && failed < agents.len() {
+        println!("\nStart a new session of the agent in a project and ask: Review the security of my branch against main.");
+    }
+    if failed > 0 { Err(format!("{failed} of {} agents could not be changed", agents.len()).into()) } else { Ok(()) }
+}
+
+/// After the tools: ask whether to connect the coding agents that are found and not connected.
+fn offer_agents() -> Result<(), Box<dyn std::error::Error>> {
+    let mut places = setup::Places::of_user(&[])?;
+    let mut agents = Agent::found(&places);
+    agents.retain(|agent| agent.state(&places) == "not connected");
+    if agents.is_empty() {
+        return Ok(());
+    }
+    let names = agents.iter().map(|a| a.title()).collect::<Vec<_>>().join(", ");
+    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        eprintln!("\nTo use chennai from {names}, run: chennai setup agents");
+        return Ok(());
+    }
+    if !agreed(&format!("\nFound {names}. Give them the skills and the MCP server of chennai?"), true)? {
+        eprintln!("`chennai setup agents` does it later.");
+        return Ok(());
+    }
+    if agreed("May they start scans without asking you? A scan writes the folder .chen into the project.", false)? {
+        places = setup::Places::of_user(&["--allow-analysis".into()])?;
+    } else {
+        eprintln!("`chennai setup agents --allow-analysis` allows it later.");
+    }
+    connect(&agents, &places, false, false)
+}
+
+/// Ask a question in the terminal, where Enter means `default`.
+fn agreed(question: &str, default: bool) -> io::Result<bool> {
+    eprint!("{question} {} ", if default { "[Y/n]" } else { "[y/N]" });
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    Ok(is_yes(&answer, default))
+}
+
+/// Whether a line that was read means yes. The end of the input, which has no line, is a no.
+fn is_yes(line: &str, default: bool) -> bool {
+    match line.trim().to_lowercase().as_str() {
+        "" => default && !line.is_empty(),
+        "y" | "yes" => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_yes;
+
+    #[test]
+    fn enter_gives_the_default_and_the_end_of_the_input_is_a_no() {
+        assert!(is_yes("\n", true) && !is_yes("\n", false));
+        assert!(!is_yes("", true) && !is_yes("", false));
+        for default in [true, false] {
+            assert!(is_yes("Y\r\n", default) && is_yes("yes\n", default));
+            assert!(!is_yes("n\n", default) && !is_yes("what?\n", default));
+        }
+    }
 }

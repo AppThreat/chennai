@@ -82,9 +82,7 @@ fn a_program_planted_in_a_project_is_never_found_while_it_is_open() {
     let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let bin = first.path().join("node_modules/.bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("chennai-planted-tool"), "#!/bin/sh\n").unwrap();
-    let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    std::fs::set_permissions(bin.join("chennai-planted-tool"), executable).unwrap();
+    crate::test_program::write(bin.join("chennai-planted-tool"), "#!/bin/sh\n");
     // In a process of its own, whose `PATH` can be chosen.
     let path = std::env::join_paths(
         [bin].into_iter().chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())),

@@ -772,7 +772,24 @@ pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) ->
         "atom_callsites" | "atom_callgraph" | "atom_controlflow" => {
             match build_traversal_expr(name, input) {
                 Ok(expr) => {
-                    let mut res = engine_request(env, call_id, "eval", &json!({ "expr": expr }));
+                    let sites = named_calls(input).filter(|_| name == "atom_callsites");
+                    let mut res = match sites {
+                        Some(calls) => engine_request(env, call_id, "query", &calls),
+                        None => engine_request(env, call_id, "eval", &json!({ "expr": expr })),
+                    };
+                    // A call that atom could not connect, such as one from a callback, has no caller in
+                    // the graph, and an empty answer would read as if nobody made it.
+                    if name == "atom_callgraph" && input["direction"] == "callers" && !res.is_error
+                        && res.content.contains("(no rows)")
+                        && let Some(calls) = named_calls(input) {
+                        let calls = engine_request(env, call_id, "query", &calls);
+                        if !calls.is_error && !calls.content.contains("(no rows)") {
+                            res.content = format!(
+                                "The call graph connects no caller. These calls have that name:\n\n{}",
+                                calls.content
+                            );
+                        }
+                    }
                     // Nudge at the decision point: having just located call sites, the model tends
                     // to reach for read_file/ripgrep to "check reachability" by reading. Point it at
                     // the proof tool instead — a result-level hint lands better than a prompt rule.
@@ -1095,6 +1112,13 @@ fn traversal_limit(input: &Value) -> i64 {
     input.get("limit").and_then(Value::as_i64).unwrap_or(50).clamp(1, 1000)
 }
 
+/// The query for the calls of `name` in `input`, which gives the file, line and function of each. The
+/// nodes that an expression returns have no file.
+fn named_calls(input: &Value) -> Option<Value> {
+    let name = input.get("name").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    Some(json!({"kind": "namedCalls", "pattern": short_name(name), "limit": traversal_limit(input)}))
+}
+
 /// Build the chen DSL expression for the `atom_callsites` / `atom_callgraph` / `atom_controlflow`
 /// convenience tools. Returns an error string (shown to the model) when required arguments are
 /// missing, so it can correct the call rather than receive an opaque REPL parse error.
@@ -1273,9 +1297,10 @@ fn analysis_unavailable_note(cmd: &str, data: &Value) -> Option<&'static str> {
         return None;
     }
     Some(match cmd {
-        "flows" => "NOTE: No data-flow / reachability paths were found for this query. \
-This atom may lack data-flow analysis. Do NOT claim reachability you cannot trace — \
-present only source-text evidence and mark findings LOW confidence.",
+        "flows" => "NOTE: No path connects the tagged sources and sinks of this query. Not every \
+source and sink has a tag, so this does not contradict a finding that chennai proved. To look at \
+one call, ask for the paths to it by name, such as atom_reaches {name: \"execute\"}. Do NOT claim \
+that input arrives unless such a path or a proven finding shows it.",
         "algo" => "NOTE: The graph algorithm returned no results (the relevant graph \
 projection appears empty). Do NOT infer structural/reachability properties from this.",
         _ => "NOTE: No call-tree data is available for this node. Do NOT infer call \
@@ -2054,6 +2079,13 @@ mod tests {
     }
 
     #[test]
+    fn calls_by_name_are_asked_with_their_place() {
+        let ask = named_calls(&json!({"name": "child_process.exec"})).unwrap();
+        assert_eq!(ask, json!({"kind": "namedCalls", "pattern": "exec", "limit": 50}));
+        assert_eq!(named_calls(&json!({"fullName": "x"})), None);
+    }
+
+    #[test]
     fn build_callsites_by_name_and_fullname() {
         let by_name = build_traversal_expr("atom_callsites", &json!({"name": "system"})).unwrap();
         assert_eq!(by_name, "atom.call.name(\"system\").dedup.take(50)");
@@ -2476,9 +2508,9 @@ mod tests {
     }
 
     #[test]
-    fn empty_flows_get_unavailable_note() {
+    fn flows_that_were_not_found_do_not_contradict_a_proof() {
         let note = analysis_unavailable_note("flows", &serde_json::json!({"flows": []}));
-        assert!(note.unwrap().contains("data-flow"));
+        assert!(note.unwrap().contains("does not contradict a finding that chennai proved"));
         let none = analysis_unavailable_note("flows", &serde_json::json!({"flows": [{"id": 1}]}));
         assert!(none.is_none());
     }

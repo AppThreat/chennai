@@ -228,7 +228,6 @@ fn a_line_of_the_repl_asks_for_a_workflow() {
 #[cfg(unix)]
 mod workflows {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     /// A hub of one session whose scans do what `script` says, with `$events` at hand.
     fn scripted(script: &str, at_once: usize) -> (tempfile::TempDir, Hub, mpsc::Receiver<()>) {
@@ -238,8 +237,7 @@ mod workflows {
         let program = dir.path().join("run.sh");
         let find = "while [ $# -gt 0 ]; do [ \"$1\" = --events ] && events=$2; shift; done\n\
                     say() { echo \"$1\" >> \"$events\"; }";
-        std::fs::write(&program, format!("#!/bin/sh\n{find}\n{script}\n")).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&program, format!("#!/bin/sh\n{find}\n{script}\n"));
         hub.set_program(program);
         hub.limits.workflows = at_once;
         (dir, hub, woken)

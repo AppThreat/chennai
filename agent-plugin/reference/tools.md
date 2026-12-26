@@ -7,6 +7,7 @@ The plugin starts `chennai mcp`, which needs no API key. It may open projects be
 | Tool | What it answers |
 | --- | --- |
 | `open_project` | Opens a project, an `.atom` file, a binary with a blint report or a saved BOM. Call it first. |
+| `scan` | Analyzes a project, applies the rules to it or to what changed `since` a revision, and records the findings. Offered only when the person started the server with `--allow-analysis`. |
 | `summary`, `query` | What the analysis holds, and lists of entities of one kind |
 | `flows` | Whether untrusted input arrives at a dangerous call |
 | `callsites`, `callgraph` | Where a function is called, who calls a method and what it calls |
@@ -34,9 +35,11 @@ Findings live in the session. Opening another project closes the first and forge
 
 ## Commands
 
-These run without a model. `analyze` writes into the project, so ask first.
+These run without a model. `scan` and `analyze` write into the project, so ask first. `scan` prints its findings and leaves the analysis for `open_project`, and `get_report` with `from` set to `saved` reads its report again.
 
 ```bash
+chennai scan /path/to/project
+chennai scan /path/to/project --since origin/main
 chennai analyze /path/to/project
 chennai threat-model init /path/to/project
 chennai report /path/to/report.json --format detailed

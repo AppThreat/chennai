@@ -4,10 +4,12 @@
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
+
+#[path = "common/program.rs"]
+mod program;
 
 /// Listen as a model, hand over the first request and refuse it.
 fn model() -> (String, mpsc::Receiver<String>) {
@@ -45,8 +47,7 @@ fn a_question_on_an_atom_is_asked_with_the_system_prompt_of_the_user() {
     std::fs::write(path("project/app.atom"), "").unwrap();
     std::fs::write(path("prompt.txt"), "Only say made-up words.").unwrap();
     let engine = "#!/bin/sh\nwhile read -r line; do echo '{\"ok\":true,\"data\":{}}'; done\n";
-    std::fs::write(path("engine.sh"), engine).unwrap();
-    std::fs::set_permissions(path("engine.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    program::write(path("engine.sh"), engine);
 
     let (url, requests) = model();
     let mut chennai = Command::new(env!("CARGO_BIN_EXE_chennai"))

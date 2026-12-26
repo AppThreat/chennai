@@ -46,6 +46,51 @@ pub fn own_folders(exe: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// The analyzer `name` that npm installs together with cdxgen, which is not on `PATH`.
+pub fn beside_cdxgen(name: &str) -> Option<PathBuf> {
+    super::context::current()?;
+    let project = super::sandbox::project();
+    let mut modules = super::sandbox::global_modules(project.as_deref());
+    if let Some(cdxgen) = given("CDXGEN_CMD").or_else(|| on_path("cdxgen")) {
+        // A link leads to .../@cdxgen/cdxgen/bin/cdxgen.js. On Windows a script lies beside
+        // node_modules, or in node_modules/.bin.
+        let real = cdxgen.real_path().ok();
+        let package = real.as_deref().and_then(|file| file.ancestors().nth(2)).map(Path::to_path_buf);
+        let scope = package.as_deref().and_then(Path::parent).and_then(Path::parent).map(Path::to_path_buf);
+        let folder = cdxgen.parent().map(Path::to_path_buf);
+        let own = package.map(|p| p.join("node_modules")).into_iter().chain(scope);
+        let beside = folder.into_iter().flat_map(|f| [f.join("node_modules"), f.join("..")]);
+        modules.splice(0..0, own.chain(beside));
+    }
+    let project = project.and_then(|p| p.real_path().ok());
+    in_plugins(&modules, name).filter(|found| {
+        found.real_path().is_ok_and(|real| !project.is_some_and(|p| real.starts_with(p)))
+    })
+}
+
+/// The analyzer `name` in the plugins of cdxgen for this machine, below one of the folders `modules`.
+fn in_plugins(modules: &[PathBuf], name: &str) -> Option<PathBuf> {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    // npm installs only the package for the C library of the machine.
+    let systems: &[&str] = match std::env::consts::OS {
+        "macos" => &["darwin"],
+        "windows" => &["windows"],
+        _ => &["linux", "linuxmusl"],
+    };
+    modules.iter().find_map(|folder| {
+        let places = [folder.join("@cdxgen"), folder.join("@cdxgen/cdxgen/node_modules/@cdxgen")];
+        places.iter().flat_map(|place| systems.iter().map(move |system| (place, system))).find_map(|(place, system)| {
+            let plugins = place.join(format!("cdxgen-plugins-bin-{system}-{arch}")).join("plugins");
+            let file = plugins.join(name).join(format!("{name}-{system}-{arch}{}", std::env::consts::EXE_SUFFIX));
+            file.is_file().then_some(file)
+        })
+    })
+}
+
 /// `PATH` without the folders that are relative or lie in the project or in another project that is
 /// open, whose programs are not the user's. `node_modules/.bin` of a project is often on it.
 pub fn path_outside(project: Option<&Path>) -> Option<OsString> {
@@ -124,6 +169,26 @@ mod tests {
         let own = home.join(".local/bin");
         for root in [home.as_path(), home.parent().unwrap_or(&home)] {
             assert_eq!(outside([own.clone()].into_iter(), Some(root)), std::slice::from_ref(&own));
+        }
+    }
+
+    #[test]
+    fn an_analyzer_is_found_in_the_plugins_that_npm_puts_beside_or_below_cdxgen() {
+        let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" };
+        let system = match std::env::consts::OS {
+            "macos" => "darwin",
+            other => other,
+        };
+        for below in ["@cdxgen", "@cdxgen/cdxgen/node_modules/@cdxgen"] {
+            let dir = tempfile::tempdir().unwrap();
+            let modules = [dir.path().join("empty"), dir.path().to_path_buf()];
+            let folder = dir.path().join(below).join(format!("cdxgen-plugins-bin-{system}-{arch}/plugins/rusi"));
+            std::fs::create_dir_all(&folder).unwrap();
+            assert_eq!(in_plugins(&modules, "rusi"), None);
+            let file = folder.join(format!("rusi-{system}-{arch}{}", std::env::consts::EXE_SUFFIX));
+            std::fs::write(&file, "").unwrap();
+            assert_eq!(in_plugins(&modules, "rusi").and_then(|f| f.real_path().ok()), file.real_path().ok());
+            assert_eq!(in_plugins(&modules, "golem"), None);
         }
     }
 

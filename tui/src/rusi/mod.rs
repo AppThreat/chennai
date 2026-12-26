@@ -165,7 +165,7 @@ Fields: category (unsafe-code, async-model, native-interop, etc.), severity, con
 
 ### callgraph
 Nodes: name, qualified_name, kind, file_path, local/external
-Edges: source_name → target_name, call_type (static, external, trait-dispatch, etc.), position
+Edges: caller → callee by qualified name, call_type (static, external, trait-dispatch, etc.), file and line of the call
 
 ### dataflow
 Slices: source_name, sink_name, source_category, sink_category, rule_name, path_length, purls
@@ -394,11 +394,11 @@ mod tests {
                 "call_graph": {
                     "mode": "static",
                     "nodes": [
-                        { "id": "node-1", "name": "main", "qualified_name": "myapp::main", "kind": "function", "file_path": "src/main.rs", "local": true, "external": false, "position": { "filename": "src/main.rs", "line": 5, "column": 4 } },
-                        { "id": "node-2", "name": "run_command", "qualified_name": "myapp::run_command", "kind": "function", "file_path": "src/lib.rs", "local": true, "external": false, "position": { "filename": "src/lib.rs", "line": 10, "column": 4 } }
+                        { "id": "decl-1", "name": "main", "qualified_name": "myapp::main", "kind": "function", "file_path": "src/main.rs", "local": true, "external": false, "position": { "filename": "src/main.rs", "line": 5, "column": 4 } },
+                        { "id": "decl-2", "name": "run_command", "qualified_name": "myapp::run_command", "kind": "function", "file_path": "src/lib.rs", "local": true, "external": false, "position": { "filename": "src/lib.rs", "line": 10, "column": 4 } }
                     ],
                     "edges": [
-                        { "id": "edge-1", "source_id": "node-1", "target_id": "node-2", "source_name": "main", "target_name": "run_command", "call_type": "static", "position": { "filename": "src/main.rs", "line": 8, "column": 5 } }
+                        { "id": "edge-1", "source_id": "decl-1", "target_id": "decl-2", "call_type": "static", "line": 8, "column": 5, "callee_text": "run_command" }
                     ],
                     "stats": { "node_count": 2, "edge_count": 1 }
                 },
@@ -470,6 +470,14 @@ mod tests {
         let result = ctx.query("usages", Some("env::var"), 50);
         assert!(result.contains("env::var"));
         assert!(result.contains("src/main.rs:6"));
+    }
+
+    #[test]
+    fn the_callers_in_a_report_of_rusi_are_found() {
+        let report: Value = serde_json::from_str(include_str!("fixtures/calls-4.7.0.json")).unwrap();
+        let shown = query::query_callgraph(&report, Some("inner"), 50);
+        assert!(shown.contains("Matching edges (showing 1):"), "{shown}");
+        assert!(shown.contains("go → ") && shown.contains(".rs:7"), "{shown}");
     }
 
     #[test]

@@ -345,7 +345,7 @@ fn candidate(flow: &Value, tag: &str, library: bool) -> Candidate {
             code.trim_start_matches("new ").split(['(', '<']).next().unwrap_or("").to_string()
         }
         // Any `exec` of Java is that of its runtime.
-        name if name == "exec" && last["file"].as_str().is_some_and(|f| f.ends_with(".java")) => {
+        name if name == "exec" && last["file"].as_str().is_some_and(|f| f.ends_with(".java") || f.ends_with(".scala")) => {
             "Runtime.exec".to_string()
         }
         // The rules know calls without a tag by their class or receiver too.
@@ -383,7 +383,8 @@ fn candidate(flow: &Value, tag: &str, library: bool) -> Candidate {
             name.starts_with("<operator>.addition")
                 || name.starts_with("<operator>.formatString")
                 || name.starts_with("<operator>.stringExpression")
-                || matches!(name.as_str(), "append" | "concat" | "format" | "formatted")
+                // atom reads Scala from its classes, where the last one stands for `+` and `s"..."`.
+                || matches!(name.as_str(), "append" | "concat" | "format" | "formatted" | "makeConcatWithConstants")
         }),
     }
 }

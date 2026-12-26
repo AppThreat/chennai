@@ -10,14 +10,12 @@ use chennai_gui::args::Args;
 use rune::QuitReason;
 use std::time::{Duration, Instant};
 use chennai_gui::state::{Section, State};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use support::*;
 
 fn script(path: &Path, text: &str) -> PathBuf {
-    std::fs::write(path, text).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::support::program::write(path, text);
     path.to_path_buf()
 }
 

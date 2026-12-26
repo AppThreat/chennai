@@ -17,6 +17,11 @@ pub const MANIFEST: &str = "MANIFEST.json";
 
 /// Where the archives of this user are kept.
 pub fn directory() -> Option<PathBuf> {
+    Some(data_folder()?.join("archive"))
+}
+
+/// The folder for what chennai keeps outside of projects.
+pub fn data_folder() -> Option<PathBuf> {
     let absolute = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
     let home = absolute("HOME").or_else(|| absolute("USERPROFILE"));
     let data = if cfg!(windows) {
@@ -26,7 +31,7 @@ pub fn directory() -> Option<PathBuf> {
     } else {
         absolute("XDG_DATA_HOME").or_else(|| Some(home?.join(".local").join("share")))
     };
-    Some(data?.join("chennai").join("archive"))
+    Some(data?.join("chennai"))
 }
 
 /// What the name of each archive of a project starts with.

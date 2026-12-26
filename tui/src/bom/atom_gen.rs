@@ -712,13 +712,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_java_version_takes_over_where_the_native_one_fails() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().real_path().unwrap();
         let program = |path: PathBuf, text: &str| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write(&path, format!("#!/bin/sh\n{text}\n"));
             path
         };
         let native = program(root.join("node_modules/@appthreat/atom/index.js"), "exit 1");

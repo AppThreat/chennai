@@ -118,6 +118,35 @@ pub struct Args {
     pub command: Option<CliCommand>,
 }
 
+#[derive(Parser, Debug)]
+pub enum SetupCommand {
+    /// Give coding agents the skills and the MCP server of chennai, for this user.
+    ///
+    /// Claude Code gets a plugin. For the others the skills are written into their skill folder and the
+    /// server into their settings, where nothing else changes. Run it again after an update of chennai.
+    Agents {
+        /// The agents (default: all that are found for this user).
+        #[arg(value_enum)]
+        agents: Vec<chennai::setup::Agent>,
+        /// Let the agents start analyzers and scans, which write into the project.
+        #[arg(long, conflicts_with_all = ["remove", "list"])]
+        allow_analysis: bool,
+        /// A directory whose projects the agents may open (repeatable). The default is the directory
+        /// in which an agent starts the server, mostly that of the project.
+        #[arg(long, conflicts_with_all = ["remove", "list"])]
+        allow_dir: Vec<PathBuf>,
+        /// Take the skills and the server out again.
+        #[arg(long, conflicts_with = "list")]
+        remove: bool,
+        /// Say which agents are found and connected, and change nothing.
+        #[arg(long)]
+        list: bool,
+        /// Say what would change, and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
 /// Subcommands for auxiliary operations.
 #[derive(Parser, Debug)]
 #[allow(clippy::large_enum_variant)]
@@ -145,8 +174,12 @@ pub enum CliCommand {
         #[arg(long)]
         reports_dir: Option<PathBuf>,
     },
-    /// Install or reinstall the analysis tools (cdxgen, atom, atom-parsetools) via npm.
-    Setup,
+    /// Install or reinstall the analysis tools (cdxgen, atom, atom-parsetools) via npm, or connect
+    /// coding agents with `chennai setup agents`.
+    Setup {
+        #[command(subcommand)]
+        what: Option<SetupCommand>,
+    },
     /// Dump the full system prompt as markdown and exit. Optionally write to a file with `-o`.
     #[command(name = "dump-system-prompt")]
     DumpSystemPrompt {

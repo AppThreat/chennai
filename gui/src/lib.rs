@@ -10,3 +10,7 @@ pub mod environment;
 pub mod menu;
 pub mod state;
 pub mod views;
+
+#[cfg(all(test, unix))]
+#[path = "../../tui/tests/common/program.rs"]
+mod test_program;

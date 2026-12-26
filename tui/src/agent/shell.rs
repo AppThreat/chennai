@@ -430,11 +430,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn model_arguments_cannot_become_options() {
-        use std::os::unix::fs::PermissionsExt;
         let (_dir, root) = test_root();
         let script = root.join("pre.sh");
-        std::fs::write(&script, "#!/bin/sh\ntouch ran\n").unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&script, "#!/bin/sh\ntouch ran\n");
         let _ = ripgrep(&root, &serde_json::json!({ "pattern": "--pre=./pre.sh", "path": "." }));
         assert!(!root.join("ran").exists());
 

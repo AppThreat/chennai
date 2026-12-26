@@ -5,6 +5,9 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "common/program.rs"]
+mod program;
+
 /// An analyzer that starts a program of its own, which does not end when it is asked to.
 const ANALYZER: &str = r#"#!/bin/sh
 case "$2" in --help) exit 0 ;; esac
@@ -25,7 +28,6 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         for name in ["tmp", "marks", "home", "project", "empty"] {
             std::fs::create_dir(dir.path().join(name)).unwrap();
@@ -33,8 +35,7 @@ impl Bench {
         std::fs::write(dir.path().join("project/go.mod"), "module example\n").unwrap();
         std::fs::write(dir.path().join("project/main.go"), "package main\n\nfunc main() {}\n").unwrap();
         let analyzer = dir.path().join("golem");
-        std::fs::write(&analyzer, ANALYZER).unwrap();
-        std::fs::set_permissions(&analyzer, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program::write(&analyzer, ANALYZER);
         Bench { dir }
     }
 
@@ -169,15 +170,13 @@ fn caches_stay_while_another_chennai_runs() {
 
 #[test]
 fn a_session_command_does_not_start_the_git_of_the_project() {
-    use std::os::unix::fs::PermissionsExt;
     let bench = Bench::new();
     let bin = bench.path("project/node_modules/.bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(bench.path("project/.git")).unwrap();
     std::fs::create_dir_all(bench.path("project/.chen/chennai-reports")).unwrap();
     std::fs::write(bench.path("project/.chen/chennai-reports/report.json"), "{}").unwrap();
-    std::fs::write(bin.join("git"), format!("#!/bin/sh\ntouch {}\n", bench.path("marks/ran").display())).unwrap();
-    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    program::write(bin.join("git"), format!("#!/bin/sh\ntouch {}\n", bench.path("marks/ran").display()));
     let status = Command::new(env!("CARGO_BIN_EXE_chennai"))
         .args(["session", "list"])
         .arg(bench.path("project"))
