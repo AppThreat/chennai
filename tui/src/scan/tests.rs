@@ -1,5 +1,6 @@
 use crate::shared::programs::RealPath;
-use super::facts::{Call, CALL_RULES, calls_that_match};
+use super::calls::{CALL_RULES, Test};
+use super::facts::{Call, CallRule, calls_that_match};
 use super::graph::{Facts, Guard, GuardCall, Passed, SinkCall, Start};
 use super::own::{RuleSet, copy, marks, rule_of};
 use super::rules::{self, Input, Need, Origin, RULES};
@@ -414,14 +415,25 @@ fn a_call_that_the_value_passes_through_counts() {
     assert_eq!(run("join("), 1);
 }
 
-fn broken(text: &str, name: &str) -> Vec<String> {
+/// A rule of a file, which goes by patterns on the statement.
+const TEXT_RULE: CallRule = CallRule {
+    id: "weak-digest",
+    cwe: "CWE-328",
+    severity: Severity::High,
+    title: "A password is hashed with MD5",
+    calls: &["md5"],
+    test: Test::Text { code: &[r"\bmd5\(", "password"], unless: &["bcrypt"] },
+    remediation: "Use bcrypt.",
+};
+
+/// What the rule says about a call: how often it is broken, and how often something excuses it.
+fn broken(text: &str, name: &str) -> (usize, usize) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.py"), text).unwrap();
     let root = dir.path().to_str();
     let call = Call { name: name.into(), code: text.into(), file: "a.py".into(), line: 1 };
-    let rules: Vec<_> = CALL_RULES.iter().collect();
-    let found = calls_that_match(&[call], &rules, root, &mut source::Sources::new(root));
-    found.0.into_iter().map(|f| f.rule).collect()
+    let found = calls_that_match(&[call], &[&TEXT_RULE], root, &mut source::Sources::new(root));
+    (found.0.len(), found.1.len())
 }
 
 #[test]
@@ -440,8 +452,10 @@ fn a_comment_does_not_change_what_a_statement_does() {
     ] {
         assert_eq!(source::without_comments(code, file), rest, "{code}");
     }
-    assert_eq!(broken("h = hashlib.md5(password)  # TODO: bcrypt", "md5"), ["weak-password-hash"]);
-    assert!(broken("h = hashlib.md5(body)  # not a password", "md5").is_empty());
+    assert_eq!(broken("h = hashlib.md5(password)  # TODO: bcrypt", "md5"), (1, 0));
+    assert_eq!(broken("h = hashlib.md5(body)  # not a password", "md5"), (0, 0));
+    assert_eq!(broken("h = bcrypt(hashlib.md5(password))", "md5"), (0, 1));
+    assert_eq!(broken("h = hashlib.md5(password)", "other"), (0, 0));
 }
 
 #[test]
@@ -477,34 +491,11 @@ fn a_path_through_the_change_counts_when_the_finding_shows_another() {
 }
 
 #[test]
-fn a_call_that_is_weak_by_its_code_is_found() {
-    for (rule, name, weak, strong) in [
-        ("weak-password-hash", "md5", "h = hashlib.md5(password.encode())", "h = hashlib.md5(body)"),
-        ("weak-password-hash", "update", "createHash('sha1').update(user.password)", "createHmac('sha1', k).update(b)"),
-        ("weak-password-hash", "sha256", "k = sha256(passphrase)", "bcrypt.hashpw(sha256(password).digest(), salt)"),
-        ("weak-cipher", "getInstance", "Cipher.getInstance(\"DES/CBC/PKCS5Padding\")", "Cipher.getInstance(\"AES/GCM/NoPadding\")"),
-        ("weak-cipher", "getInstance", "Cipher.getInstance(\"AES\")", "Cipher.getInstance(\"RSA/ECB/OAEPPadding\")"),
-        ("weak-cipher", "createCipheriv", "createCipheriv('aes-128-ecb', k, null)", "createCipheriv('aes-256-gcm', k, iv)"),
-        ("weak-cipher", "new", "AES.new(key, AES.MODE_ECB)", "AES.new(key, AES.MODE_GCM)"),
-        ("weak-cipher", "openssl_encrypt", "openssl_encrypt($d, 'des-cbc', $k)", "openssl_encrypt($d, 'aes-256-gcm', $k)"),
-        ("certificate-check-off", "get", "requests.get(url, verify=False)", "requests.get(url, verify=ca)"),
-        ("certificate-check-off", "request", "request({url, rejectUnauthorized: false})", "request({url})"),
-        ("certificate-check-off", "curl_setopt", "curl_setopt($c, CURLOPT_SSL_VERIFYPEER, false)", "curl_setopt($c, CURLOPT_SSL_VERIFYPEER, true)"),
-        ("token-not-verified", "decode", "jwt.decode(t, options={'verify_signature': False})", "jwt.decode(t, key, algorithms=['ES256'])"),
-        ("predictable-secret", "random", "const token = Math.random().toString(36)", "const jitter = Math.random() * 10"),
-        ("predictable-secret", "choice", "reset_token = random.choice(letters)", "token = secrets.choice(letters)"),
-        ("predictable-secret", "randint", "session_id: str = random.randint(1, 9)", "num_tokens = random.randint(1, 9)"),
-        ("debug-server", "run", "app.run(host='0.0.0.0', debug=True)", "app.run(debug=settings.DEBUG)"),
-    ] {
-        assert_eq!(broken(weak, name), [rule], "{weak}");
-        assert!(broken(strong, name).is_empty(), "{strong}");
-        assert!(broken(weak, "other").is_empty());
-    }
+fn every_rule_has_a_name_of_its_own() {
     let ids: BTreeSet<&str> = RULES.iter().map(|r| r.id).chain(CALL_RULES.iter().map(|r| r.id)).collect();
     assert_eq!(ids.len(), RULES.len() + CALL_RULES.len());
-    for rule in CALL_RULES {
-        assert!(rule.code.iter().chain(rule.unless).all(|p| regex::Regex::new(p).is_ok()), "{}", rule.id);
-    }
+    // Only the rules of a file go by patterns.
+    assert!(CALL_RULES.iter().all(|r| matches!(r.test, Test::Graph(_)) && !r.calls.is_empty()));
 }
 
 #[test]

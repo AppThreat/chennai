@@ -7,6 +7,7 @@
 //! says that a path exists. Nobody has reviewed it.
 
 mod android;
+mod calls;
 mod checks;
 pub mod doctor;
 mod dotnet;
@@ -734,7 +735,7 @@ fn finding(rule: &Rule, mut paths: Vec<Candidate>, analyzer: &Analyzer, root: Op
 /// The built-in rules with their CWE.
 #[cfg(test)]
 pub fn rule_classes() -> impl Iterator<Item = (&'static str, &'static str)> {
-    rules::RULES.iter().map(|r| (r.id, r.cwe)).chain(facts::CALL_RULES.iter().map(|r| (r.id, r.cwe)))
+    rules::RULES.iter().map(|r| (r.id, r.cwe)).chain(calls::CALL_RULES.iter().map(|r| (r.id, r.cwe)))
 }
 
 /// The rules, one line each, for `chennai scan --list-rules`.

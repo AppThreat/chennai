@@ -92,7 +92,7 @@ pub fn grounds(findings: &[Finding]) -> Option<String> {
         return None;
     }
     let rests = |n: usize| if n == 1 { "finding rests" } else { "findings rest" };
-    let mut sentence = format!("{analyzer} {} on an analyzer and {pattern} on a pattern in the text", rests(analyzer));
+    let mut sentence = format!("{analyzer} {} on an analyzer and {pattern} on a pattern or a name in the code", rests(analyzer));
     if unchecked > 0 {
         sentence.push_str(&format!(", and {unchecked} on a claim that nothing checked"));
     }
@@ -419,7 +419,7 @@ fn detailed_finding(out: &mut String, report: &Report, f: &Finding, level: usize
     section(out, "Repeat the check");
     if f.proof.state == ProofState::Matched {
         out.push_str(
-            "Read the line that the sink names. A rule of chennai has a pattern that fits it, and another \
+            "Read the line that the sink names. A rule of chennai fits it, and another \
              `chennai scan` of the same code matches it again.\n\n",
         );
     } else if f.proof.reference.is_empty() {

@@ -188,7 +188,7 @@ fn the_short_form() {
 
 Project: `/work/shop`
 
-2 findings rest on an analyzer and 0 on a pattern in the text, and 1 on a claim that nothing checked.
+2 findings rest on an analyzer and 0 on a pattern or a name in the code, and 1 on a claim that nothing checked.
 
 ## One cause: Queries are built by concatenation (G-0123456789abcdef)
 

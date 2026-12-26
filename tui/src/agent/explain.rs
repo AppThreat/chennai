@@ -191,7 +191,7 @@ pub fn repair_of(f: &Finding) -> Option<&'static str> {
 /// What is left for a person to check.
 pub fn to_check(f: &Finding) -> String {
     if f.proof.state == ProofState::Matched {
-        return "Only a pattern fits here. Check that the rule read the code correctly, whether someone you do not \
+        return "Only a pattern or a name fits here. Check that the rule read the code correctly, whether someone you do not \
                 trust can choose a value that matters there, and whether the code runs in production."
             .into();
     }

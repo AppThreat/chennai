@@ -41,8 +41,8 @@ stages, and "not seen" otherwise.
 ## Proof states
 
 Each finding has a proof with a state. `proven` means that an analyzer showed the claim, as a data-flow path or
-as a record in its report. `matched` means that a rule of chennai has a pattern that fits the code at that place,
-and no analyzer followed anything: it is never written as proven, verified or reachable. `refuted`, `mismatch`,
+as a record in its report. `matched` means that a rule of chennai fits the code at that place
+by a pattern or by a name, such as `password`: it is never written as proven, verified or reachable. `refuted`, `mismatch`,
 `error` and `not_assessed` are described in [findings and their proofs](audit.md#findings-and-their-proofs).
 
 `matched` is a value that was added to `chennai.audit.v2`, in the `state` of a proof and of another sink and in

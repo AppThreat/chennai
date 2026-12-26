@@ -28,7 +28,7 @@ statement, or comes from the person who runs the program. The report names those
 was not assessed, so that you can look at them. Calls in tests and in a folder named `examples` outside the
 source folders are treated the same way.
 
-For the languages that atom reads, a path is left out only when the code property graph shows why. A check
+For the languages that atom reads, the code property graph decides whether a check protects a path. A check
 counts when it is a call that takes a value of the path and either the value passes through it or it is a
 condition that has to hold for the sink to be reached, so a check of another value, a check in the other branch
 and a result that nothing is decided by do not count. A path is also left out when every value of the call comes
@@ -42,14 +42,24 @@ Some guards cannot be judged: a condition whose branch cannot be told, or a func
 check. The path then stays a finding with low confidence, and the reason names the guard. A path also stays a
 finding when anything on the way is not understood.
 
+Some reasons to leave a path out are still patterns on the code of the path: whether a command runs in a shell,
+whether markup is written, whether a template switches its escaping off, and the words of settings that are taken
+as safe, such as `SafeLoader`.
+
 golem has no graph here, so for Go chennai reads the source text for the same questions, and the paths of rusi,
 kosi and dosai are judged from their steps and the text of the lines on them.
 
-A second set of rules needs no path and follows nothing. Each of them matches a pattern, on the statement of a
-call that atom lists or on the text of a file, so its findings have the state `matched` and are never called
-proven. They look for a password hashed with a fast algorithm, an outdated cipher, a certificate
-check that is switched off, an old version of TLS, a key that is too short, a token that is not verified, a secret
-in the code or from a predictable generator, and a debug server. The records of the analyzers are used too, and
+A second set of rules needs no path. They look for a password hashed with a fast algorithm, an outdated cipher, a
+certificate check that is switched off, an old version of TLS, a key that is too short, a token that is not verified,
+a secret in the code or from a predictable generator, and a debug server.
+
+For the languages that atom reads, the rules about calls ask the code property graph which fixed values and settings
+a call gets, also when they come through a variable, a constant or the callers. Where the graph shows the weak value
+itself, such as `verify=False` or the name of a broken cipher, the finding is `proven`. When a call can also get
+another value, the finding has low confidence. For a password that is hashed and for a secret made from predictable
+numbers, the graph shows where the value comes from and goes to, but only its name says what it is, so these findings
+are `matched`. The rules on settings files, secrets in the code, Android and C# match a pattern on the text, and so do
+the rules about calls in your own rule files. The records of the analyzers are used too, and
 findings from them are `proven`, because an analyzer made the record: the
 cryptography findings of dosai, golem, rusi and kosi, the memory errors that atom finds in C, unsafe code in Rust,
 Go and Kotlin, and what blint says about a binary. With an atom, such a finding also names the nearest entry point
@@ -77,9 +87,9 @@ findings are `matched` too.
 ### Which findings come from an analyzer
 
 The findings of the data-flow rules and of the records of atom, golem, rusi, kosi, dosai, blint and the BOM tools
-rest on an analyzer, and their state is `proven`. The findings of chennai's own patterns are `matched`, and so are
+rest on an analyzer, and their state is `proven`. So are the settings and ciphers that the graph shows in a call. Findings that go by a pattern or a name are `matched`, and so are
 those of the templates of pages, which chennai reads as text. The report of a scan says how many of the asserted findings rest on an
-analyzer and how many on a pattern.
+analyzer and how many on a pattern or a name.
 
 A `matched` finding is asserted when its confidence is above Low. A pattern has low confidence when it only
 suspects something that the line does not show: that input reaches the address of a WebView or an intent, that a

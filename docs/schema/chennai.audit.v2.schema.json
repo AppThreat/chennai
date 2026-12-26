@@ -369,7 +369,7 @@
             "error",
             "not_assessed"
           ],
-          "description": "proven means that an analyzer showed the claim or recorded it. matched means that a pattern of a rule of chennai fits the code, and no analyzer followed anything. refuted means the analyzer found nothing, not that the code is safe. error and not_assessed say nothing about the code."
+          "description": "proven means that an analyzer showed the claim or recorded it. matched means that a rule of chennai fits the code by a pattern or by a name, which proves nothing. refuted means the analyzer found nothing, not that the code is safe. error and not_assessed say nothing about the code."
         }
       }
     },
@@ -451,7 +451,7 @@
             "error",
             "not_assessed"
           ],
-          "description": "proven means that an analyzer showed the claim or recorded it. matched means that a pattern of a rule of chennai fits the code, and no analyzer followed anything. refuted means the analyzer found nothing, not that the code is safe. error and not_assessed say nothing about the code."
+          "description": "proven means that an analyzer showed the claim or recorded it. matched means that a rule of chennai fits the code by a pattern or by a name, which proves nothing. refuted means the analyzer found nothing, not that the code is safe. error and not_assessed say nothing about the code."
         },
         "reference": {
           "type": "string",

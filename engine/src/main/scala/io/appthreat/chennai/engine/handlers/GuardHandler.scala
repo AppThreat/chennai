@@ -106,7 +106,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     case m: Method => Some(m)
     case c         => Try(Option(c.method)).toOption.flatten
 
-  private def isOperator(c: Call): Boolean = c.name.startsWith("<operator")
+  private[handlers] def isOperator(c: Call): Boolean = c.name.startsWith("<operator")
 
   private[handlers] def argument(c: Call, at: Int): Option[Expression] =
       c.argument.l.find(_.argumentIndex == at)
@@ -174,11 +174,11 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     "strtoupper"
   )
 
-  private def isAccess(c: Call): Boolean =
+  private[handlers] def isAccess(c: Call): Boolean =
       c.name == "<operator>.fieldAccess" || c.name == "<operator>.indexAccess" ||
           c.name == "<operator>.indirectFieldAccess"
 
-  private def isTemporary(name: String): Boolean =
+  private[handlers] def isTemporary(name: String): Boolean =
       name.startsWith("tmp") || name.startsWith("$obj") || name.startsWith("_tmp")
 
   /** What the path has in each method, and what is made from it there. */
@@ -454,7 +454,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
   /** The functions that a call can run. The graph has no edge for a method that the object of the
     * call inherits, so the class of the method and its bases are asked for one of that name.
     */
-  private def calleesOf(call: Call): List[Method] =
+  private[handlers] def calleesOf(call: Call): List[Method] =
     val resolved = Try(call.callee(using NoResolve).l).getOrElse(Nil)
     if resolved.exists(!_.isExternal) || isOperator(call) ||
       !argument(call, 0).exists(a => OwnObject(a.code))
@@ -610,7 +610,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
         i -= 1
       if i > 0 then code.substring(0, i + 1) else c.name + "("
 
-  private def short(code: String): String = code.replaceAll("\\s+", " ").take(120)
+  private[handlers] def short(code: String): String = code.replaceAll("\\s+", " ").take(120)
 
   private final case class Guard(
     kind: String,
@@ -766,7 +766,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
 
   private val Quote = "^[rRbBuUfF$@]{0,3}(\"\"\"|'''|[\"'`])".r
 
-  private def unquote(code: String): String =
+  private[handlers] def unquote(code: String): String =
       Quote.findPrefixMatchOf(code) match
         case Some(m) => code.drop(m.end).stripSuffix(m.group(1))
         case None    => code.stripPrefix("\"").stripSuffix("\"")
@@ -868,7 +868,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
       )
 
   /** The assignments that give the name of `i` a value there, in its method or else in its file. */
-  private def definitionsFor(i: Identifier): List[Call] =
+  private[handlers] def definitionsFor(i: Identifier): List[Call] =
       methodOf(i).toList.flatMap { method =>
         val (own, _) = reaching(i)
         if own.nonEmpty || method.parameter.name.l.contains(i.name) then own
@@ -889,7 +889,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
 
   /** The values that the callers give to the parameter that `i` names, when all callers are known.
     */
-  private def parameterArguments(i: Identifier): Option[List[Expression]] =
+  private[handlers] def parameterArguments(i: Identifier): Option[List[Expression]] =
       methodOf(i).flatMap { method =>
           // A framework gives a value too that no call in the project shows.
           method.parameter.l.find(_.name == i.name && !isInput(method, i.name)).flatMap { p =>

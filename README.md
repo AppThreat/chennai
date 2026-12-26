@@ -9,7 +9,7 @@ The analysis is real. Analyzers ([atom](https://github.com/AppThreat/atom),
 [rusi, golem, kosi](https://github.com/cdxgen/cdxgen-plugins-bin), [dosai](https://github.com/owasp-dep-scan/dosai)
 and [blint](https://github.com/owasp-dep-scan/blint)) read your code, and a fixed set of rules follows input to
 dangerous calls. Such a finding carries that path as its proof, step by step, so that you can check it. Some rules,
-such as those for a certificate check that is switched off or a password in the code, only match a pattern on the
+such as those for a password in the code or an unescaped value in a page template, only match a pattern or a name in the
 code. Their findings say `matched`, not `proven`, and the report counts both kinds. Scanning needs no
 model, no key and no network, and the same code gives the same report. An agent is there if you want one: with the
 key of an Anthropic or OpenAI compatible model it can answer questions, audit the code and write patches, using the

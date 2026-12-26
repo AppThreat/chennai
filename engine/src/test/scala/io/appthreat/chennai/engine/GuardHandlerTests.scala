@@ -1,6 +1,6 @@
 package io.appthreat.chennai.engine
 
-import io.appthreat.chennai.engine.handlers.{GuardHandler, Guards}
+import io.appthreat.chennai.engine.handlers.{CallHandler, GuardHandler, Guards}
 import io.appthreat.dataflowengineoss.language.Path
 import io.appthreat.x2cpg.passes.controlflow.CfgCreationPass
 import io.appthreat.x2cpg.passes.controlflow.cfgdominator.CfgDominatorPass
@@ -201,4 +201,33 @@ class GuardHandlerTests extends AnyWordSpec with Matchers:
       val json = facts(graph(read, call("use", "use(\"https://a.example/\" + x)", 2, url)))
       json.hcursor.downField("starts").downArray.get[String]("text").toOption shouldBe
           Some("https://a.example/")
+
+  private def assign(name: String, value: String, line: Int) =
+      call("<operator>.assignment", s"$name = $value", line, Name(name, line), Text(value, line))
+
+  /** The values of the first argument of `use`, and whether it can have no other. */
+  private def argumentOf(cpg: Cpg): (List[String], Boolean) =
+    val json = CallHandler.command(cpg, parser.parse("""{"names":["use"]}""").toOption.get.hcursor)
+    val argument = json.toOption.get.hcursor.downField("calls").downArray
+        .downField("arguments").downArray
+    (
+      argument.get[List[String]]("values").toOption.get.sorted,
+      argument.get[Boolean]("complete").toOption.get
+    )
+
+  "The values of a call" should:
+    "come through a variable" in:
+      argumentOf(graph(assign("x", "\"des\"", 2), sink(3))) shouldBe (List("des"), true)
+
+    "be the last ones that the variable got" in:
+      argumentOf(graph(assign("x", "\"des\"", 2), assign("x", "\"aes\"", 3), sink(4))) shouldBe
+          (List("aes"), true)
+
+    "be all that the variable can have" in:
+      val other = If(3, Name("old", 3), List(assign("x", "\"des\"", 3)))
+      argumentOf(graph(assign("x", "\"aes\"", 2), other, sink(4))) shouldBe
+          (List("aes", "des"), true)
+
+    "not be complete when a call makes one" in:
+      argumentOf(graph(read, sink(3)))._2 shouldBe false
 end GuardHandlerTests
