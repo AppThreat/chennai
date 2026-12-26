@@ -1,0 +1,50 @@
+tui/src/scan/run.rs
+  s_7bc4d839f93d80::t_e7677bb1ab9c8c 239,271-274
+  s_7bc4d839f93d80::t_8aafac2b97dea4 275
+tui/src/scan/tests.rs
+  s_7bc4d839f93d80::t_7b101729f65cc9 747-763
+tui/src/shared/sandbox/mod.rs
+  s_7bc4d839f93d80::t_e7677bb1ab9c8c 19
+tui/src/rusi/runner.rs
+  s_7bc4d839f93d80::t_6fcf01d41e7838 12-13,17
+engine/src/test/scala/io/appthreat/chennai/engine/SourceNamesTests.scala
+  s_7bc4d839f93d80::t_715b95df787cad 1-48
+docs/install.md
+  s_7bc4d839f93d80::t_e7677bb1ab9c8c 8,52,89-92,103
+tui/src/golem/runner.rs
+  s_7bc4d839f93d80::t_6fcf01d41e7838 13,15-16,20
+tui/src/dosai/runner.rs
+  s_7bc4d839f93d80::t_6fcf01d41e7838 15,17-18,22
+tui/src/shared/programs.rs
+  s_7bc4d839f93d80::t_6fcf01d41e7838 49-93
+  s_7bc4d839f93d80::t_e7677bb1ab9c8c 176-194
+  s_7bc4d839f93d80::t_9f4524f8147202 175
+engine/src/main/scala/io/appthreat/chennai/engine/AtomSession.scala
+  s_7bc4d839f93d80::t_07a15e2e9cd624 12,50
+engine/src/main/scala/io/appthreat/chennai/engine/SourceNames.scala
+  s_7bc4d839f93d80::t_07a15e2e9cd624 1-23,25-84
+  s_7bc4d839f93d80::t_715b95df787cad 24
+tui/src/scan/mod.rs
+  s_7bc4d839f93d80::t_7b101729f65cc9 348,386-387
+tui/src/shared/sandbox/rt.rs
+  s_7bc4d839f93d80::t_6fcf01d41e7838 116
+tui/src/kosi/runner.rs
+  s_7bc4d839f93d80::t_e7677bb1ab9c8c 9
+  s_7bc4d839f93d80::t_6fcf01d41e7838 11-13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "eddde84bb5e25c776f4b54f9665738a7a1cc8c0c",
+  "prompts": {},
+  "sessions": {
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
