@@ -1,0 +1,25 @@
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/GuardHandler.scala
+  s_8a61dbc465c19a::t_f386046d562e04 424-447,520,588-590,599,761,964,977-986,998-999,1011-1022,1100-1105,1110-1115,1117-1119,1124,1137,1192
+tui/src/scan/graph.rs
+  s_8a61dbc465c19a::t_e67e46d097d7c9 27-28,54-55,218-220,222-229
+tui/src/scan/source.rs
+  s_8a61dbc465c19a::t_d14ceba0dad2a3 56-57,262,287,588-591,665
+tui/src/scan/tests.rs
+  s_8a61dbc465c19a::t_4f53c9fe831b77 80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e129931ac850e9e4fbccb9a7244977491f63d6e7",
+  "prompts": {},
+  "sessions": {
+    "s_8a61dbc465c19a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-af400990e4571e65f",
+        "model": "unknown"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
