@@ -237,7 +237,7 @@ pub fn holds(path: &Path) -> bool {
 }
 
 /// Whether the folder at `path` is a state root.
-pub fn is_root(path: &Path) -> bool {
+fn is_root(path: &Path) -> bool {
     path.file_name().is_some_and(|n| n == layout::CHEN) || path.join(RECORD).symlink_metadata().is_ok()
 }
 
@@ -448,6 +448,10 @@ pub struct Tools {
 /// user has them, except where those cannot be written.
 pub fn tools(source: &Path) -> Tools {
     let place = place(source);
+    // A state root outside of the project is made by `open`, which looks at whose it is.
+    if place.moved() && !place.state.is_dir() {
+        return Tools::default();
+    }
     let below = |name: &str| place.state.join(TOOLS).join(name);
     let moved = place.moved() && place.project.is_dir();
     Tools {

@@ -184,7 +184,11 @@ fn seal(path: &Path, content: &str) -> Option<String> {
 
 /// Refuse to write through a link below a state root, which a project can put into its `.chen`.
 pub fn refuse_links(path: &Path) -> Result<(), String> {
-    let depth = path.ancestors().position(places::is_root).unwrap_or(0);
+    // The farther of `.chen` and the root that has a record, so that a record that a project put
+    // below its `.chen` cannot keep a link above it from being seen.
+    let chen = path.ancestors().position(|p| p.file_name().is_some_and(|n| n == ".chen"));
+    let recorded = path.ancestors().position(|p| p.join(places::RECORD).symlink_metadata().is_ok());
+    let depth = chen.max(recorded).unwrap_or(0);
     let seal = seal_path(path);
     for part in path.ancestors().take(depth + 1).chain([seal.as_path()]) {
         if part.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
