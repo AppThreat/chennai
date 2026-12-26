@@ -191,7 +191,7 @@ copy of a vulnerable case has `fixed_of = "<case>"` and no ground truth.
 | `sink_line` | Sink line number. |
 | `sink_code` | A snippet that the sink line contains. A test checks it against the source. |
 | `line_window` | The finding's line must be within `sink_line - line_window` to `sink_line + line_window`, ends included. Default: 5. |
-| `must_be_reachable` | If true, only a finding whose proof state is `proven` can match. Default: true. |
+| `must_be_reachable` | If true, only a finding whose proof state is `proven` can match, so a `matched` one, which only a pattern found, cannot. Default: true. |
 
 ### Held-out cases
 
