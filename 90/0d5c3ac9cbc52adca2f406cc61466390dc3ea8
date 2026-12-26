@@ -1,0 +1,19 @@
+ci/as_a_user.py
+  s_7bc4d839f93d80::t_a3328c76e4775d 4,16-18,22-23,28,54,56,103-151,153-159,175-176,178,183-192,200,202-219,227-236,246
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "900d5c3ac9cbc52adca2f406cc61466390dc3ea8",
+  "prompts": {},
+  "sessions": {
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
