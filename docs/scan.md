@@ -51,7 +51,7 @@ under a condition, such as a setting of the user, has low confidence and names t
 Templates of pages are read as well: Jinja, Django, Twig, EJS, Handlebars, Pug, Thymeleaf, JSP, ERB, Blade,
 Razor and the templates of Go. Where one writes a value without escaping it, and the code that renders the
 page takes that value from a request or from stored data, the scan reports cross-site scripting. No analyzer
-has shown such a path, so the finding is never called proven (its state is `not_assessed`), and one about stored
+has shown such a path, so the finding is never called proven (its state is `matched`), and one about stored
 data has low confidence.
 Values that could not be connected with the code are listed under what was not assessed. For Haml, FreeMarker
 and Velocity the report only names the lines that may write a value unescaped, and Vue components are not read
@@ -67,8 +67,8 @@ findings are `matched` too.
 ### Which findings come from an analyzer
 
 The findings of the data-flow rules and of the records of atom, golem, rusi, kosi, dosai, blint and the BOM tools
-rest on an analyzer, and their state is `proven`. The findings of chennai's own patterns are `matched`. Those of
-the templates of pages are `not_assessed`. The report of a scan says how many of the asserted findings rest on an
+rest on an analyzer, and their state is `proven`. The findings of chennai's own patterns are `matched`, and so are
+those of the templates of pages, which chennai reads as text. The report of a scan says how many of the asserted findings rest on an
 analyzer and how many on a pattern.
 
 A `matched` finding is asserted when its confidence is above Low. A pattern has low confidence when it only

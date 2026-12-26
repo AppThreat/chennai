@@ -153,11 +153,13 @@ fn proof_rank(state: ProofState) -> u8 {
 
 /// [`proof_rank`] of a finding. Finding no path says nothing about a weakness that a data flow
 /// cannot show, such as a weak cipher, so it does not go before a match of the pattern for it.
+/// A match with low confidence is a guess of a rule, which takes the place of nothing else.
 fn finding_rank(finding: &Finding) -> u8 {
     let unshowable = finding.proof.kind == ProofKind::Dataflow
         && finding.cwe.as_deref().is_some_and(|cwe| !shown_by_data_flow(cwe));
     match finding.proof.state {
         ProofState::Refuted if unshowable => proof_rank(ProofState::Mismatch),
+        ProofState::Matched if finding.confidence == Confidence::Low => proof_rank(ProofState::Error) + 1,
         state => proof_rank(state),
     }
 }
@@ -1075,6 +1077,20 @@ mod tests {
         // A data flow cannot show a weak cipher, so finding no path does not speak against the pattern.
         assert_eq!(kept("CWE-327", ProofState::Refuted), ProofState::Matched);
         assert_eq!(kept("CWE-327", ProofState::Proven), ProofState::Proven);
+    }
+
+    #[test]
+    fn a_guess_of_a_rule_does_not_hide_a_claim_on_the_same_line() {
+        let claim = || finding(Severity::Medium, Confidence::Plausible, "CWE-89", "a.py", 3, ProofState::NotAssessed);
+        let guess = || finding(Severity::High, Confidence::Low, "CWE-89", "a.py", 3, ProofState::Matched);
+        for pair in [[claim(), guess()], [guess(), claim()]] {
+            let mut set = FindingSet::new();
+            pair.into_iter().for_each(|f| {
+                set.add(f);
+            });
+            assert_eq!(set.findings.len(), 1);
+            assert_eq!((set.findings[0].proof.state, set.findings[0].asserted), (ProofState::NotAssessed, true));
+        }
     }
 
     #[test]

@@ -48,7 +48,7 @@ fn every_language_reports_the_marked_lines_of_its_sample_and_no_other() {
 fn a_finding_shows_the_input_the_call_and_the_line_of_the_template_and_is_not_proven() {
     let pages = scan(&samples().join("jinja"));
     let finding = pages.findings.iter().find(|f| f.sink.file == "templates/search.html").unwrap();
-    assert_eq!(finding.proof.state, ProofState::NotAssessed);
+    assert_eq!(finding.proof.state, ProofState::Matched);
     assert!(finding.asserted);
     let witness = finding.proof.witness.as_ref().unwrap();
     let places: Vec<_> = witness.steps.iter().map(|s| (s.file.as_str(), s.line.unwrap())).collect();
