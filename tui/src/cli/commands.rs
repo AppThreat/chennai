@@ -183,7 +183,7 @@ pub fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>
             if let Some(minimum) = fail_on {
                 let count = outcome.at_least(&(*minimum).into());
                 if count > 0 {
-                    eprintln!("[scan] {count} path(s) found that nobody has reviewed; --fail-on applies.");
+                    eprintln!("[scan] {count} finding(s) that nobody has reviewed; --fail-on applies.");
                     shared::run::exit(1);
                 }
             }

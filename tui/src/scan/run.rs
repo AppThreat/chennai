@@ -448,7 +448,7 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
         pipeline: vec!["scan".into()],
         stages: vec![StageResult {
             role: "scan".into(),
-            summary: "Rules on the data flows of the analyzer; no model and no review.".into(),
+            summary: "Rules on the data flows of the analyzer and patterns on the code; no model and no review.".into(),
             findings_delta: total,
             completed: status.is_completed(),
             status,

@@ -16,6 +16,7 @@ pub enum Confidence {
 #[serde(rename_all = "snake_case")]
 pub enum ProofState {
     Proven,
+    Matched,
     Refuted,
     Mismatch,
     Error,
@@ -26,8 +27,9 @@ pub enum ProofState {
 }
 
 impl ProofState {
-    pub const ALL: [ProofState; 6] = [
+    pub const ALL: [ProofState; 7] = [
         ProofState::Proven,
+        ProofState::Matched,
         ProofState::Refuted,
         ProofState::Mismatch,
         ProofState::Error,
@@ -38,6 +40,7 @@ impl ProofState {
     pub fn name(self) -> &'static str {
         match self {
             ProofState::Proven => "proven",
+            ProofState::Matched => "matched",
             ProofState::Refuted => "refuted",
             ProofState::Mismatch => "mismatch",
             ProofState::Error => "error",

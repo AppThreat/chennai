@@ -9,7 +9,7 @@ use crate::evidence::TransitionItem;
 use super::coverage::Coverage;
 use super::cwe::cwe_family;
 use super::finding::{asserted, Finding, Location};
-use super::proof::{FlowPath, FlowStep, ProofKind};
+use super::proof::{FlowPath, FlowStep, ProofKind, ProofState};
 use super::record::{Group, RefutationGround, ReproductionState, Scope, Verdict};
 use super::report::{Report, View, hidden_lines, select};
 
@@ -82,6 +82,24 @@ pub fn detailed(report: &Report, view: &View) -> String {
 const NO_FINDINGS: &str = "No findings were recorded. That covers only what was assessed, which \
                            the Coverage section lists.\n\n";
 
+/// What the asserted findings rest on, in one sentence, or nothing when there are none.
+pub fn grounds(findings: &[Finding]) -> Option<String> {
+    let asserted = || findings.iter().filter(|f| f.asserted);
+    let in_state = |state| asserted().filter(|f| f.proof.state == state).count();
+    let (analyzer, pattern) = (in_state(ProofState::Proven), in_state(ProofState::Matched));
+    let unchecked = asserted().count() - analyzer - pattern;
+    if asserted().count() == 0 {
+        return None;
+    }
+    let rests = |n: usize| if n == 1 { "finding rests" } else { "findings rest" };
+    let mut sentence = format!("{analyzer} {} on an analyzer and {pattern} on a pattern in the text", rests(analyzer));
+    if unchecked > 0 {
+        sentence.push_str(&format!(", and {unchecked} on a claim that nothing checked"));
+    }
+    sentence.push('.');
+    Some(sentence)
+}
+
 fn header(report: &Report) -> String {
     let coverage = &report.coverage;
     let mut out = String::from("# Security report");
@@ -105,6 +123,9 @@ fn header(report: &Report) -> String {
     }
     if let Some(path) = &report.path {
         out.push_str(&format!("Project: {}\n\n", code_span(path)));
+    }
+    if let Some(sentence) = grounds(&report.findings) {
+        out.push_str(&format!("{sentence}\n\n"));
     }
     if let Some(change) = &report.change {
         out.push_str(&format!(
@@ -371,7 +392,9 @@ fn detailed_finding(out: &mut String, report: &Report, f: &Finding, level: usize
         f.proof.state.words(),
         inline(&f.proof.reason)
     ));
-    if let Some(analyzer) = &f.proof.analyzer {
+    if let Some(analyzer) = &f.proof.analyzer
+        && f.proof.state != ProofState::Matched
+    {
         let version = analyzer.version.as_deref().unwrap_or("version not recorded");
         out.push_str(&format!(
             "- **Analyzer:** {} ({}), {} path(s) returned\n",
@@ -394,7 +417,12 @@ fn detailed_finding(out: &mut String, report: &Report, f: &Finding, level: usize
     }
 
     section(out, "Repeat the check");
-    if f.proof.reference.is_empty() {
+    if f.proof.state == ProofState::Matched {
+        out.push_str(
+            "Read the line that the sink names. A rule of chennai has a pattern that fits it, and another \
+             `chennai scan` of the same code matches it again.\n\n",
+        );
+    } else if f.proof.reference.is_empty() {
         out.push_str("No expression or record id was kept for this claim.\n\n");
     } else {
         let atom = f.proof.kind == ProofKind::Dataflow

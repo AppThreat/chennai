@@ -48,7 +48,7 @@ fn facts(finding: &Finding) -> [(&'static str, String); 8] {
         ("Comes from", place(&finding.source)),
         ("Arrives at", place(&finding.sink)),
         ("Steps", if steps == 0 { "no path".into() } else { steps.to_string() }),
-        ("Proof", format!("{:?}", finding.proof.state)),
+        ("Proof", finding.proof.state.words().to_string()),
         ("Decision", finding.triage.as_ref().map(Triage::words).unwrap_or_else(|| "open".into())),
         ("How to fix", finding.remediation.clone().unwrap_or_default()),
     ]
