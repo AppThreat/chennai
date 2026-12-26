@@ -221,7 +221,7 @@ impl App {
         self.findings.looking = Some(REST.into());
         // Where the analyzers write when no folder is named.
         let reports = options.reports_dir.clone().or_else(|| {
-            options.source.as_deref().map(|source| source.join(".chen").join("chennai-reports"))
+            options.source.as_deref().map(crate::shared::places::reports)
         });
         // What this session could not open is left as it is: another chennai may have it.
         let failed = (self.engine.is_none() && self.backend.is_none()).then(|| match &self.findings.progress {

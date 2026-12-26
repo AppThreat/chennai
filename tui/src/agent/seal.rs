@@ -9,6 +9,7 @@
 //! them at a time, and whoever changes what a file holds keeps [`lock`] on it from reading it to
 //! writing it. The lock files are in the user's home directory too.
 
+use crate::shared::places;
 use crate::shared::programs::RealPath;
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -181,10 +182,9 @@ fn seal(path: &Path, content: &str) -> Option<String> {
     Some(outer.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Refuse to write through a link that the project put below `.chen`.
+/// Refuse to write through a link below a state root, which a project can put into its `.chen`.
 pub fn refuse_links(path: &Path) -> Result<(), String> {
-    let is_chen = |p: &&Path| p.file_name().is_some_and(|n| n == ".chen");
-    let depth = path.ancestors().position(|p| is_chen(&p)).unwrap_or(0);
+    let depth = path.ancestors().position(places::is_root).unwrap_or(0);
     let seal = seal_path(path);
     for part in path.ancestors().take(depth + 1).chain([seal.as_path()]) {
         if part.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
@@ -213,7 +213,13 @@ fn key_file() -> Option<PathBuf> {
         return Some(path.into());
     }
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(Path::new(&home).join(".config").join("chennai").join("state.key"))
+    let own = Path::new(&home).join(".config").join("chennai").join("state.key");
+    if own.is_file() || places::can_make(&own) {
+        return Some(own);
+    }
+    // A home folder that cannot be written has no key. It is kept where chennai may write, which is
+    // never inside a project.
+    Some(places::key_folder()?.join("state.key"))
 }
 
 /// Read the key, making it on first use. Of two processes that start together, one creates the

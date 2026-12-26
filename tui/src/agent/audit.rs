@@ -227,7 +227,7 @@ pub fn run_audit_with(
     ctx.run_state().is_an_audit();
     let saved = |name: &str| match &resumed {
         Some(state) => state.file(root, name),
-        None => root.join(".chen").join("agent-state").join(name),
+        None => crate::shared::places::agent_state(root).join(name),
     };
     if resume {
         for name in ["process_note.json", "findings.json", "audit-progress.json"] {
@@ -243,14 +243,14 @@ pub fn run_audit_with(
         if !persisted.is_empty() {
             let mut note = ctx.process_note.lock().unwrap();
             *note = persisted;
-            eprintln!("\n[audit] Restored Process Note from .chen/agent-state/");
+            eprintln!("\n[audit] Restored Process Note from the audit state");
         }
         let loaded = super::finding::FindingSet::read(&saved("findings.json"), ctx.source_root.as_deref());
         if !loaded.findings.is_empty() {
             let mut findings = ctx.findings.lock().unwrap();
             *findings = loaded;
             eprintln!(
-                "[audit] Restored {} finding(s) from .chen/agent-state/",
+                "[audit] Restored {} finding(s) from the audit state",
                 findings.findings.len()
             );
         }

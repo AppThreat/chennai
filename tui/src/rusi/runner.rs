@@ -1,3 +1,4 @@
+use crate::shared::places;
 use crate::shared::offline::{self, knows};
 use crate::shared::programs;
 use crate::shared::run::{Errors, Launch, Tool};
@@ -85,11 +86,28 @@ impl Drop for LockFile {
     }
 }
 
+/// Whether nothing is to be written into the crate at `project`.
+fn only_read(project: &Path) -> bool {
+    places::place(project).moved() || !places::can_write(project)
+}
+
+/// What to add to why rusi failed for a crate that has no lock file and gets none.
+fn needs_lock(project: &Path, said: &str) -> &'static str {
+    let about = said.contains("Cargo.lock") || said.contains("lock file");
+    if about && only_read(project) && !project.join("Cargo.lock").exists() {
+        ". A Cargo.lock is needed, because nothing is written into this project: run `cargo generate-lockfile` \
+         where it can be written, or use a newer rusi"
+    } else {
+        ""
+    }
+}
+
 /// Let Cargo write the lock file of a crate. The sandbox can only grant a file that is there, so it is
 /// made first. A link is not followed.
 fn writes_lock_file(command: &mut Launch, project: &Path) -> LockFile {
     let lock = project.join("Cargo.lock");
-    if lock.is_symlink() {
+    // Nothing is made in a project that is only read. rusi then works without the file.
+    if lock.is_symlink() || (only_read(project) && !lock.exists()) {
         return LockFile(None);
     }
     let made = std::fs::File::create_new(&lock).is_ok();
@@ -158,10 +176,13 @@ pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Resu
     let mut command = offline(if build { Tool::RusiBuild } else { Tool::Rusi }, &find_rusi()?);
     command.reads(source_dir).writes(out_dir);
     command.unfinished(&out);
-    let _target = build.then(|| BuildFolder::of(source_dir));
-    if build {
+    // Where the project is only read, Cargo is told to build elsewhere.
+    let in_project = build && !only_read(source_dir);
+    let _target = in_project.then(|| BuildFolder::of(source_dir));
+    if in_project {
         command.writes(source_dir.join("target"));
-    } else {
+    }
+    if !build {
         without_project_programs(&mut command);
     }
     let _lock = writes_lock_file(&mut command, source_dir);
@@ -178,7 +199,7 @@ pub fn run_memory_safety(source_dir: &Path, out_dir: &Path, build: bool) -> Resu
         return Ok(());
     }
     let _ = std::fs::remove_file(&out);
-    Err(reason(&said))
+    Err(format!("{}{}", reason(&said), needs_lock(source_dir, &said)))
 }
 
 /// Run rusi against `source_dir`, writing the report and graph sidecars into `out_dir`.
@@ -229,7 +250,9 @@ pub fn run_rusi(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
         let _ = std::io::stderr().write_all(&result.stderr);
     }
     if !result.status.success() {
-        return Err(format!("rusi exited with {}: {}", result.status, reason(&String::from_utf8_lossy(&result.stderr))));
+        let said = String::from_utf8_lossy(&result.stderr);
+        let lock = needs_lock(source_dir, &said);
+        return Err(format!("rusi exited with {}: {}{lock}", result.status, reason(&said)));
     }
 
     if out_path.is_file() {

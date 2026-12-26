@@ -17,6 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = Args::parse();
     let _process = startup::prepare_process(args.sandbox, terminal::restore)
         .unwrap_or_else(|e| exit_unreadable(&e));
+    chennai::shared::places::configure(args.work_dir.as_deref()).unwrap_or_else(|e| exit_unreadable(&e));
 
     if let Some(cli::args::CliCommand::Gui { .. }) = &args.command {
         std::process::exit(cli::gui::open(&args)?);
@@ -30,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Check for subcommands before anything else.
     if let Some(cmd) = &args.command {
-        return ended(commands::run_subcommand(cmd));
+        return ended(commands::run_subcommand(cmd, args.work_dir.as_deref()));
     }
     use_rules(&[]);
 

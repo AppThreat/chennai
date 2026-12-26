@@ -101,7 +101,7 @@ impl ProcessNote {
     /// Persist to `<source_root>/.chen/agent-state/process_note.json`.
     pub fn save(&self, source_root: Option<&str>) -> Result<(), String> {
         let base = source_root.ok_or("no source root configured")?;
-        let dir = std::path::Path::new(base).join(".chen").join("agent-state");
+        let dir = crate::shared::places::agent_state(std::path::Path::new(base));
         std::fs::create_dir_all(&dir).map_err(|e| format!("create agent-state dir: {e}"))?;
         let path = dir.join("process_note.json");
         let json = serde_json::to_string_pretty(self).map_err(|e| format!("serialize: {e}"))?;
@@ -113,7 +113,7 @@ impl ProcessNote {
     /// Returns an empty note when the file is missing, unreadable or not written by chennai.
     pub fn load(source_root: Option<&str>) -> Self {
         match source_root {
-            Some(s) => Self::read(&std::path::Path::new(s).join(".chen").join("agent-state").join("process_note.json")),
+            Some(s) => Self::read(&crate::shared::places::agent_state(std::path::Path::new(s)).join("process_note.json")),
             None => Self::default(),
         }
     }

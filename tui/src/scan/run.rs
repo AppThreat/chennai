@@ -1,5 +1,6 @@
 //! Opening a project for a scan, and what follows once its paths are judged.
 
+use crate::shared::places;
 use crate::agent::markdown::{clip, visible};
 use crate::shared::programs::RealPath;
 use super::files::{self, Analyzed};
@@ -148,8 +149,11 @@ fn prepare(options: &Options) -> Result<Prepared, String> {
     if path.is_file() && evidence::is_bom(&path) {
         return Err(format!("{} is a BOM, and the rules need code", path.display()));
     }
-    let reports_dir =
-        options.reports_dir.clone().unwrap_or_else(|| source.join(".chen").join("chennai-reports"));
+    places::open(&source)?;
+    let reports_dir = options.reports_dir.as_deref().map_or_else(|| places::reports(&source), |named| {
+        // Without links, as other commands name the folder. A missing part of the path stays as it is.
+        places::resolved(named)
+    });
     if options.reports_dir.is_none() {
         seal::refuse_links(&reports_dir)?;
     }
@@ -559,7 +563,7 @@ fn open_part(
             [own.clone()].into_iter().chain(left_out.is_file().then_some(left_out)).collect()
         }
     };
-    let made = code.map(|code| current::made(source, part, code));
+    let made = code.map(|code| current::made(source, all_reports, part, code));
     // What was made while the sandbox refused something is not kept for the next scan, which would not
     // say that it is incomplete.
     let remember = || {
@@ -595,7 +599,7 @@ fn open_part(
             }
             None => match crate::analysis::current::atom_copy().filter(|_| part.directory.is_empty()) {
                 Some(copy) => take_copy(copy, &own)?,
-                None => bom::generate_atom(source, &own, part.language).map(drop)?,
+                None => bom::generate_atom(source, &own, part.language, all_reports).map(drop)?,
             },
         }
         remember();

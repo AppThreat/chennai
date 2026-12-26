@@ -1,5 +1,6 @@
 //! A session on an atom: one that is there, or one that has to be made first.
 
+use crate::shared::places;
 use super::agent::provider;
 use super::reading::Read;
 use super::{existing_bom, project_of_own_atom, Host, Notice, Project, StartError};
@@ -27,9 +28,11 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     let reports_dir = options.reports_dir.unwrap_or_else(|| {
         let beside = existing_atom.parent().unwrap_or(Path::new("."));
         match &source_root {
-            Some(source) => PathBuf::from(source).join(".chen").join("chennai-reports"),
-            None if project_of_own_atom(&existing_atom).is_some() => beside.to_path_buf(),
-            None => beside.join(".chen").join("chennai-reports"),
+            Some(source) => places::reports(Path::new(source)),
+            None if project_of_own_atom(&existing_atom).is_some() && !places::keeps_unchanged(beside) => {
+                beside.to_path_buf()
+            }
+            None => places::reports(beside),
         }
     });
 
@@ -191,9 +194,7 @@ pub(super) fn make_atom(project: Project, host: &dyn Host) -> Result<Driver, Sta
     }
 
     let language = bom::atom_gen::detect_language(&source_dir).map(|s| s.to_string());
-    let reports_dir = options.reports_dir.unwrap_or_else(|| {
-        PathBuf::from(&source_dir).join(".chen").join("chennai-reports")
-    });
+    let reports_dir = options.reports_dir.unwrap_or_else(|| places::reports(Path::new(&source_dir)));
     // Where `chennai scan` makes it too.
     let atom_path = spec.reports_dir.join(bom::atom_gen::ATOM_FILENAME);
     let engine_cmd = Engine::resolve_command(options.engine.as_deref()).ok_or(

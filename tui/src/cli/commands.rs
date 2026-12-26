@@ -9,6 +9,7 @@ use chennai::bom::{self, BomStore};
 use chennai::config::Config;
 use chennai::engine::Engine;
 use chennai::model::{OpenInfo, Summary};
+use chennai::shared::places;
 use chennai::shared::programs::RealPath;
 use chennai::startup::{
     default_reports_dir, fetch_atom_tags, find_atom_file, memory_index, non_atom_prompt, project_root,
@@ -21,7 +22,8 @@ use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 /// Dispatch a subcommand and exit.
-pub fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>> {
+/// Run `cmd`. `work_dir` is what `--work-dir` named, which `setup agents` writes down.
+pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
         // `main` opens the window, because it takes the options that come before the command.
         CliCommand::Gui { .. } => unreachable!("handled before the other commands"),
@@ -33,6 +35,10 @@ pub fn run_subcommand(cmd: &CliCommand) -> Result<(), Box<dyn std::error::Error>
             }
             if *allow_analysis {
                 arguments.push("--allow-analysis".into());
+            }
+            // Written only when it is named here. The server reads the config file itself.
+            if let Some(dir) = places::work_dir().filter(|_| work_dir.is_some()) {
+                arguments.extend(["--work-dir".to_string(), dir.to_string_lossy().into_owned()]);
             }
             let places = setup::Places::of_user(&arguments)?;
             if *list {
@@ -452,7 +458,7 @@ fn open_report(
     report: Option<&Path>,
 ) -> Result<(PathBuf, Report, agent::triage::Decisions), String> {
     let root = path.real_path().map_err(|e| format!("{}: {e}", path.display()))?;
-    let in_project = root.join(".chen").join("chennai-reports").join("report.json");
+    let in_project = default_reports_dir(&root).join("report.json");
     let given = report.is_some();
     let mut report = agent::triage::own_report(report.unwrap_or(&in_project))?;
     // A decision about another project would be saved here and never be used.

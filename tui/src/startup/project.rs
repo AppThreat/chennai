@@ -1,5 +1,6 @@
 //! What is read of a project before its session: its folders, SBOM, atom and system prompt.
 
+use crate::shared::places;
 use crate::analysis::BackendCtx;
 use crate::bom::{self, find_existing_boms, BomStore};
 use crate::config::Config;
@@ -43,15 +44,18 @@ pub fn project_root(source: &Path) -> &Path {
 }
 
 pub fn default_reports_dir(source: &Path) -> PathBuf {
-    project_root(source).join(".chen").join("chennai-reports")
+    places::reports(source)
 }
 
 /// The project of an atom that chennai made, which lies in the reports directory of the project.
 /// None for an atom of another place, which is taken to lie in its project.
-pub fn project_of_own_atom(atom: &Path) -> Option<&Path> {
+pub fn project_of_own_atom(atom: &Path) -> Option<PathBuf> {
+    if let Some(project) = places::project_of_state(atom) {
+        return Some(project);
+    }
     let reports = atom.parent().filter(|dir| dir.ends_with(".chen/chennai-reports"))?;
     let project = reports.parent()?.parent()?;
-    Some(if project.as_os_str().is_empty() { Path::new(".") } else { project })
+    Some(if project.as_os_str().is_empty() { ".".into() } else { project.to_path_buf() })
 }
 
 /// The SBOM in the reports directory, or else in the project. It is empty when neither has one.
@@ -286,7 +290,7 @@ pub fn gather_evidence(
     if let Some(missing) = given.iter().find(|p| !p.exists()) {
         return Err(format!("--evidence {}: no such file or directory", missing.display()).into());
     }
-    if reports_dir.ancestors().any(|p| p.ends_with(".chen")) {
+    if places::holds(reports_dir) {
         crate::agent::seal::refuse_links(reports_dir)?;
     }
     std::fs::create_dir_all(reports_dir)?;
@@ -333,7 +337,7 @@ mod tests {
 
     #[test]
     fn an_atom_in_the_reports_directory_belongs_to_the_folder_above() {
-        let project = |atom: &str| project_of_own_atom(Path::new(atom)).map(Path::to_path_buf);
+        let project = |atom: &str| project_of_own_atom(Path::new(atom));
         assert_eq!(project("/work/shop/.chen/chennai-reports/app.atom"), Some("/work/shop".into()));
         assert_eq!(project("./.chen/chennai-reports/app.atom"), Some(".".into()));
         assert_eq!(project(".chen/chennai-reports/app.atom"), Some(".".into()));

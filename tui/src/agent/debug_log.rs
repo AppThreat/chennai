@@ -20,7 +20,7 @@ impl DebugLogger {
         let base = source_root
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::path::PathBuf::from("."));
-        let log_dir = base.join(".chen").join("chennai-debug-logs");
+        let log_dir = crate::shared::places::debug_logs(&base);
         std::fs::create_dir_all(&log_dir).ok()?;
         crate::session::layout::ignore(&base);
         eprintln!("Tool debug logs: {}", log_dir.display());

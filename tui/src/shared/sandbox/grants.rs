@@ -301,6 +301,7 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
     }
     let home = |under: &str| host.home.as_ref().map(|h| h.join(under));
     let mut reads: Vec<PathBuf> = Vec::new();
+    let tools = host.project.as_deref().map(crate::shared::places::tools).unwrap_or_default();
     for need in profile.needs {
         match need {
             Needs::Toolchain => {
@@ -347,7 +348,9 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
                 // not reach the analysis of another one.
                 let shared = host.cache.as_ref().filter(|_| profile.tool != Some(Tool::Tests));
                 let cache = shared.map_or_else(|| request.work.to_path_buf(), |c| c.join("sandbox"));
-                let cache = cache.join("go-build");
+                // Where the project has a state root of its own for that, it is used.
+                let own = shared.and(tools.go_cache.clone());
+                let cache = own.unwrap_or_else(|| cache.join("go-build"));
                 grants.set.insert("GOCACHE".into(), cache.clone().into_os_string());
                 grants.writes.insert(cache);
                 for (name, value) in [("GOENV", "off"), ("GOPROXY", "off"), ("GOTOOLCHAIN", "local")] {
@@ -466,6 +469,16 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
             grants.set.insert("APPDATA".into(), empty.join("AppData").join("Roaming").into_os_string());
         }
         grants.set.insert("HOME".into(), empty.into_os_string());
+    }
+    // chennai names these for the program, which would else write below the project.
+    if let Some(target) = &tools.cargo_target
+        && profile.needs.iter().any(|n| matches!(n, Needs::Rust))
+    {
+        grants.set.insert("CARGO_TARGET_DIR".into(), target.clone().into_os_string());
+        grants.writes.insert(resolved(target));
+    }
+    if tools.astgen.is_some() && matches!(profile.tool, Some(Tool::Atom | Tool::Cdxgen)) {
+        grants.pass.extend(["CHEN_ASTGEN_OUT", "JAVA_TOOL_OPTIONS"].map(String::from));
     }
     let asked = profile.env.iter().map(|name| name.to_string()).filter(|name| host.vars.contains_key(name));
     grants.pass.extend(asked.chain(request.env.iter().cloned()).filter(|name| !is_credential(name)));

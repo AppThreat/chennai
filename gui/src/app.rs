@@ -198,6 +198,7 @@ pub fn run(args: Args) -> Result<(), String> {
         None => None,
     };
     let _process = chennai::startup::prepare_process(args.sandbox, || {})?;
+    chennai::shared::places::configure(args.work_dir.as_deref())?;
     chennai::startup::use_rules(&[])?;
     let path = args.path.clone();
     let mut state = State::new(args);

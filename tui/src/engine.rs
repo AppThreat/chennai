@@ -3,6 +3,7 @@
 use crate::bom::uses::AtomFile;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
+use crate::shared::places;
 use crate::shared::programs;
 use crate::shared::run::{self, Errors, Launch, Running, Tool};
 use std::io::{BufRead, BufReader, Write};
@@ -32,6 +33,9 @@ pub struct Engine {
     pub atom: Option<AtomFile>,
     /// A copy from before the atom was opened, where it cannot be read afterwards.
     copy: Option<tempfile::TempPath>,
+    /// An atom that is not to be written, and the copy that is opened in its place: the engine
+    /// writes to the file that it has open when it closes it.
+    stand_in: Option<(PathBuf, tempfile::TempPath)>,
 }
 
 impl Engine {
@@ -77,13 +81,23 @@ impl Engine {
     pub fn spawn(command: &Path, atom: Option<&Path>, reads: &[&Path]) -> Result<Self, EngineError> {
         let mut launch = Launch::new(Tool::Engine, command);
         launch.arg("--serve");
+        let mut stand_in = None;
         if let Some(atom) = atom {
-            launch.writes(atom);
+            if places::keeps_unchanged(atom) && atom.is_file() {
+                let copy = run::temp_file("atom")?.into_temp_path();
+                std::fs::copy(atom, &copy)?;
+                launch.writes(&copy);
+                stand_in = Some((atom.to_path_buf(), copy));
+            } else {
+                launch.writes(atom);
+            }
         }
         for path in reads {
             launch.reads(path);
         }
-        Self::start(launch)
+        let mut engine = Self::start(launch)?;
+        engine.stand_in = stand_in;
+        Ok(engine)
     }
 
     /// Run `command` as the engine, speaking NDJSON over its stdio.
@@ -102,6 +116,7 @@ impl Engine {
             next_id: 0,
             atom: None,
             copy: None,
+            stand_in: None,
         })
     }
 
@@ -130,7 +145,14 @@ impl Engine {
         }
         self.next_id += 1;
         let id = self.next_id;
-        let req = json!({"id": id, "cmd": cmd, "args": args});
+        let mut req = json!({"id": id, "cmd": cmd, "args": args});
+        let asked = req["args"]["path"].as_str().map(PathBuf::from);
+        if cmd == "open"
+            && let Some((atom, copy)) = &self.stand_in
+            && asked.as_ref() == Some(atom)
+        {
+            req["args"]["path"] = json!(copy.to_path_buf());
+        }
         if let Err(e) = writeln!(self.stdin, "{}", req).and_then(|()| self.stdin.flush()) {
             run::hold_if_stopping();
             return Err(e.into());
@@ -149,7 +171,7 @@ impl Engine {
             if cmd == "open" {
                 let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
                 self.atom = Some(AtomFile {
-                    path: text(&req["args"]["path"]).into(),
+                    path: asked.unwrap_or_default(),
                     language: text(&data["language"]),
                 });
             }

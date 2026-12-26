@@ -123,7 +123,7 @@ pub fn load(
     command.reads(source).writes(work.path());
     command.arg("callsites").arg("--reuse-atom").arg("-l").arg(&atom.language);
     command.arg("-o").arg(&copy).arg("-s").arg(&slice);
-    if let Some(bom) = sbom(reports).or_else(|| sbom(source)) {
+    if let Some(bom) = bom_for(source, reports) {
         command.arg("--bom-file").arg(&bom).reads(&bom);
     }
     let output = command
@@ -156,6 +156,12 @@ fn parse(text: &str) -> Result<Vec<Use>, String> {
     serde_json::from_str::<Slice>(text)
         .map(|slice| slice.callsites)
         .map_err(|e| format!("the callsites slice cannot be read: {e}"))
+}
+
+/// The SBOM that an analysis of the project at `source` is made with: the one in the reports folder,
+/// or else the one in the project.
+pub fn bom_for(source: &Path, reports: &Path) -> Option<PathBuf> {
+    sbom(reports).or_else(|| sbom(source))
 }
 
 /// The SBOM that gives modules their package, which JavaScript and Python need.
@@ -322,7 +328,7 @@ mod tests {
             "const _ = require('lodash');\nmodule.exports = (t) => _.template(t)({});\n",
         )
         .unwrap();
-        let path = crate::bom::generate_atom(dir.path(), &dir.path().join("app.atom"), "js").unwrap();
+        let path = crate::bom::generate_atom(dir.path(), &dir.path().join("app.atom"), "js", dir.path()).unwrap();
         let before = std::fs::read(&path).unwrap();
         let atom = AtomFile { path: path.clone(), language: "JSSRC".into() };
         let uses = load(&atom, dir.path(), &dir.path().join("reports"), |to| {

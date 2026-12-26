@@ -8,6 +8,7 @@
 use super::archive;
 use super::layout::{self, CHEN, Class, IGNORE, LOCK, SESSION};
 use super::{Exclusive, Record, state_of};
+use crate::shared::places;
 use crate::agent::seal;
 use crate::model::{Cell, ResultTable};
 use crate::shared::programs::{self, RealPath};
@@ -185,11 +186,13 @@ pub fn project_of(path: &Path) -> Result<PathBuf, String> {
         Some(parent) if real.is_file() => Ok(parent.to_path_buf()),
         _ => Ok(real),
     }
+    // A folder that chennai keeps the state of a project in stands for that project.
+    .map(|folder| places::project_of_state(&folder).unwrap_or(folder))
 }
 
 /// Why the `.chen` of a project is not looked into at all.
 fn closed(project: &Path) -> Option<String> {
-    let chen = project.join(CHEN);
+    let chen = places::state(project);
     let metadata = chen.symlink_metadata().ok()?;
     if metadata.file_type().is_symlink() {
         return Some(format!("{} is a link", chen.display()));
@@ -199,6 +202,9 @@ fn closed(project: &Path) -> Option<String> {
     }
     if !Ident::at(&chen, &metadata).mine {
         return Some(format!("{} belongs to another user", chen.display()));
+    }
+    if places::place(project).moved() {
+        return None;
     }
     // On a file system without case, another spelling of the name leads here too.
     let spelled = std::fs::read_dir(project).into_iter().flatten().flatten().any(|e| e.file_name() == CHEN);
@@ -241,17 +247,20 @@ fn survey(project: &Path) -> Survey {
         survey.notes.push(format!("Nothing in it is looked at, because {why}."));
         return survey;
     }
-    let chen = project.join(CHEN);
+    let chen = places::state(&project);
     let Ok(metadata) = chen.symlink_metadata() else {
-        survey.notes.push(format!("There is no {CHEN} folder."));
+        survey.notes.push(match places::place(&project).moved() {
+            true => format!("There is no {} folder.", chen.display()),
+            false => format!("There is no {CHEN} folder."),
+        });
         return survey;
     };
     super::note_so_far(&project);
     survey.record = Record::read(&project);
     if survey.record.is_none() {
-        survey.notes.push(format!(
-            "{CHEN}/{SESSION} was not written by chennai for this user, so its list is not used."
-        ));
+        let list = Record::path(&project);
+        let list = list.strip_prefix(&project).unwrap_or(&list).display();
+        survey.notes.push(format!("{list} was not written by chennai for this user, so its list is not used."));
     }
     walk_chen(&mut survey, &chen, Ident::at(&chen, &metadata).device);
     walk_folders(&mut survey);
@@ -358,6 +367,8 @@ fn is_own_folder(parts: &[String], listed: &BTreeMap<String, super::State>) -> b
         first,
         "chennai-reports" | "agent-state" | "chennai-debug-logs" | "facts-memory" | "cache" | "astgen" | "pydeps"
             | "compilers"
+            | places::TOOLS
+            | places::TEMP
     ) || listed.keys().any(|k| k.starts_with(&prefix))
 }
 
@@ -384,7 +395,7 @@ fn walk_folders(survey: &mut Survey) {
             else {
                 continue;
             };
-            if metadata.is_dir() || path.starts_with(survey.project.join(CHEN)) {
+            if metadata.is_dir() || path.starts_with(places::state(&survey.project)) {
                 continue;
             }
             let ident = Ident::at(&path, &metadata);
@@ -548,8 +559,8 @@ pub fn plan(path: &Path, action: Action) -> Result<Plan, String> {
             .into_iter()
             .filter(|(_, path, facts)| match action {
                 Action::Clear => {
-                    let top = path.strip_prefix(project.join(CHEN)).ok().and_then(|p| p.iter().next());
-                    top.is_some_and(|t| ["cache", "astgen", "pydeps", "compilers", "chennai-debug-logs"].iter().any(|c| t == *c))
+                    let top = path.strip_prefix(places::state(&project)).ok().and_then(|p| p.iter().next());
+                    top.is_some_and(|t| ["cache", "astgen", "pydeps", "compilers", "chennai-debug-logs", places::TOOLS, places::TEMP].iter().any(|c| t == *c))
                 }
                 Action::Archive => !facts,
                 Action::Delete { .. } => true,
@@ -597,6 +608,7 @@ pub fn plan(path: &Path, action: Action) -> Result<Plan, String> {
             let why = match name.as_str() {
                 _ if file.held.is_some() => file.held.clone(),
                 LOCK => protection(&file.ident),
+                places::RECORD if !plan.whole => Some("names the project of the files that stay".into()),
                 IGNORE if !plan.whole => Some("stays while other files are in .chen".into()),
                 IGNORE => match std::fs::read_to_string(&file.path) {
                     Ok(text) if layout::is_own_ignore(&text) => protection(&file.ident),
@@ -672,7 +684,7 @@ pub fn apply(plan: &Plan, archives: Option<&Path>) -> Result<Done, String> {
     if let Some(why) = refusal(&plan.project) {
         return Err(format!("nothing is removed, because {why}"));
     }
-    let chen = plan.project.join(CHEN);
+    let chen = places::state(&plan.project);
     let had_lock = chen.join(LOCK).symlink_metadata().is_ok();
     let lock = chen.is_dir().then(|| Exclusive::take(&plan.project)).transpose()?;
 
@@ -777,7 +789,7 @@ fn remove_leftover(leftover: &Leftover, done: &mut Done) {
 
 /// Drop from the list the files that are gone.
 fn forget_removed(project: &Path) {
-    let chen = project.join(CHEN);
+    let chen = places::state(project);
     if Record::path(project).symlink_metadata().is_err() || seal::refuse_links(&Record::path(project)).is_err() {
         return;
     }
@@ -881,6 +893,10 @@ pub fn plan_all(cache: Option<&Path>, runs: bool) -> Plan {
             let ident = Ident::at(&path, &metadata);
             let names: Vec<&str> = parts.iter().map(String::as_str).collect();
             if metadata.is_dir() {
+                // The state of projects that cannot be written, which `clear` of each removes.
+                if names == [places::PROJECTS] {
+                    continue;
+                }
                 if is_cache_folder(&names) {
                     plan.folders.push((cache.to_path_buf(), path.clone()));
                     pending.push((path, parts));
@@ -1152,13 +1168,16 @@ struct Group {
 impl Listing {
     fn groups(&self) -> Vec<Group> {
         let mut groups: BTreeMap<(String, &str, bool), Group> = BTreeMap::new();
+        let place = places::place(&self.project);
+        // A state root outside of the project is named in full.
+        let root = if place.moved() { place.state.display().to_string() } else { CHEN.to_string() };
         for file in &self.files {
             let place = if file.outside {
                 file.base.display().to_string()
             } else if file.parts.len() > 1 {
-                format!("{CHEN}/{}/", file.parts[0])
+                format!("{root}/{}/", file.parts[0])
             } else if file.class == Class::Cache {
-                format!("{CHEN}/*.frag")
+                format!("{root}/*.frag")
             } else {
                 file.shown.clone()
             };

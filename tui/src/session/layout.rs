@@ -10,6 +10,7 @@ use crate::evidence::produce;
 use crate::golem::runner as golem;
 use crate::kosi::runner as kosi;
 use crate::rusi::runner as rusi;
+use crate::shared::places;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -91,7 +92,9 @@ pub fn classify(parts: &[&str]) -> Class {
     }
     let settled: Vec<&str> = parts.iter().map(|p| settled(p)).collect();
     match settled[..] {
-        [IGNORE] | [LOCK] | [SESSION] => Class::Bookkeeping,
+        [IGNORE] | [LOCK] | [SESSION] | [places::RECORD] => Class::Bookkeeping,
+        [name] if name.strip_suffix(".seal") == Some(places::RECORD) => Class::Bookkeeping,
+        [places::TOOLS | places::TEMP, ..] => Class::Cache,
         [name] if name.strip_suffix(".seal") == Some(SESSION) => Class::Bookkeeping,
         ["triage.json" | "triage.json.seal"] => Class::Decision,
         ["facts-memory", name] if name.strip_suffix(".seal").unwrap_or(name).ends_with(".md") => Class::Decision,
@@ -231,7 +234,7 @@ pub const REPORT_FOLDERS: [&str; 4] = ["parts", "patches", "reproducers", "runs"
 const IGNORE_HEADER: &str = "# What chennai writes here. `chennai session` removes it.";
 /// The entries of the ignore file. The ignore file ignores itself, so that a project without one
 /// stays clean.
-const IGNORED: [&str; 16] = [
+const IGNORED: [&str; 18] = [
     "/.gitignore",
     "/chennai-reports/",
     "/agent-state/",
@@ -240,6 +243,8 @@ const IGNORED: [&str; 16] = [
     "/triage.json",
     "/triage.json.seal",
     "/cache/",
+    "/tool/",
+    "/tmp/",
     "/astgen/",
     "/pydeps/",
     "/compilers/",
@@ -258,9 +263,12 @@ pub fn is_own_ignore(text: &str) -> bool {
 }
 
 /// The project that `path` stands for. An atom or a binary stands for the folder that it is in, and
-/// what lies in `.chen` for the project around that.
+/// what lies in a state root for the project that it is of.
 pub fn project_around(path: &Path) -> PathBuf {
     let folder = path.parent().filter(|_| path.is_file()).unwrap_or(path);
+    if let Some(project) = places::project_of_state(folder) {
+        return project;
+    }
     let around = folder.ancestors().find(|a| a.file_name().is_some_and(|n| n == CHEN));
     around.and_then(Path::parent).unwrap_or(folder).to_path_buf()
 }
@@ -268,6 +276,10 @@ pub fn project_around(path: &Path) -> PathBuf {
 /// Make `.chen/.gitignore` of the project complete, keeping the lines that are there. Nothing is
 /// written through a link.
 pub fn ignore(project: &Path) {
+    // A state root outside of the project is in no repository of it.
+    if places::place(project).moved() {
+        return;
+    }
     let file = project.join(CHEN).join(IGNORE);
     if seal::refuse_links(&file).is_err() || std::fs::create_dir_all(project.join(CHEN)).is_err() {
         return;

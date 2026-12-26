@@ -1,5 +1,7 @@
 //! The project a session works on, and the limits on what may be opened.
 
+use crate::session::layout;
+use crate::shared::places;
 use crate::shared::programs::RealPath;
 use super::Options;
 use crate::agent::record::{RunRecord, StageStatus};
@@ -44,13 +46,12 @@ impl Project {
         };
         let context = crate::shared::run::about(&source);
         crate::shared::sandbox::ready()?;
-        let reports_dir = source.join(".chen").join("chennai-reports");
-        for dir in [&source, &reports_dir] {
-            check_links(options, dir)?;
-        }
+        let reports_dir = places::open(&source)?.state.join(layout::REPORTS);
+        check_links(options, &source)?;
+        check_reports(options, &source, &reports_dir)?;
 
         let recording = (options.analysis && !is_bom).then(|| crate::session::Recording::start(&source, &reports_dir));
-        let mut notes = Vec::new();
+        let mut notes: Vec<String> = places::note(&source).into_iter().collect();
         let (mut engine, mut backend) = (None, None);
         if !is_bom {
             let language = analysis::language_without_atom(&path, &source);
@@ -99,9 +100,8 @@ impl Project {
         if !path.is_dir() {
             return Err(format!("{} is not a directory", path.display()));
         }
-        for dir in [path.clone(), path.join(".chen").join("chennai-reports")] {
-            check_links(options, &dir)?;
-        }
+        check_links(options, &path)?;
+        check_reports(options, &path, &places::reports(&path))?;
         let context = crate::shared::run::about(&path);
         crate::shared::sandbox::ready()?;
         let asked = run::Options {
@@ -175,6 +175,15 @@ pub(super) fn allowed(options: &Options, path: &Path) -> Result<PathBuf, String>
     ))
 }
 
+/// [`check_links`] for the reports folder of the project. One in a state root outside of the project
+/// is made by chennai, at a place that the person who starts the server chose or that is theirs.
+fn check_reports(options: &Options, source: &Path, reports_dir: &Path) -> Result<(), String> {
+    match places::place(source).moved() {
+        true => Ok(()),
+        false => check_links(options, reports_dir),
+    }
+}
+
 /// Refuse a directory whose reports are links to somewhere else.
 fn check_links(options: &Options, dir: &Path) -> Result<(), String> {
     if !dir.exists() {
@@ -223,12 +232,12 @@ fn open_atom(
     let found = if path.is_file() {
         is_atom.then(|| path.to_path_buf())
     } else {
-        current::existing_atom(path, &source.join(".chen").join("chennai-reports"))
+        current::existing_atom(path, &places::reports(source))
     };
     let atom = match found {
         Some(atom) => atom,
         None if options.analysis && path.is_dir() => {
-            let output = source.join(".chen").join("chennai-reports").join(crate::bom::atom_gen::ATOM_FILENAME);
+            let output = places::reports(source).join(crate::bom::atom_gen::ATOM_FILENAME);
             let spec = current::Spec::of(path, Some(source), None, None, Some(&output), options.engine.as_deref());
             if let Err(e) = spec.subject().analyze() {
                 notes.push(format!("Not analyzed: {e}"));

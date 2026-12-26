@@ -1,3 +1,4 @@
+use crate::shared::places;
 use crate::bom::store::BomStore;
 use crate::shared::offline;
 use crate::shared::programs;
@@ -272,9 +273,9 @@ pub fn generate_bom(
 
     // Build cdxgen arguments
     let mut cmd = Launch::new(Tool::Cdxgen, &cdxgen);
-    // The atom that cdxgen starts keeps its caches below the project. The sandbox can only grant a
+    // The atom that cdxgen starts keeps its caches below the state root. The sandbox can only grant a
     // folder that is there.
-    let chen = source_dir.join(crate::session::layout::CHEN);
+    let chen = places::open(source_dir)?.state;
     let _ = std::fs::create_dir(&chen);
     cmd.reads(source_dir).writes(output_dir).writes(&chen).unfinished(&output_path);
     cmd.arg("--output")

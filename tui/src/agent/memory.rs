@@ -143,7 +143,7 @@ impl FactStore {
     pub fn open(source_root: Option<&str>) -> Option<Self> {
         let base_path = source_root?;
         let base = Path::new(base_path);
-        let dir = base.join(".chen").join("facts-memory");
+        let dir = crate::shared::places::facts(base);
         std::fs::create_dir_all(&dir).ok()?;
 
         crate::session::layout::ignore(base);

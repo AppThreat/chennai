@@ -6,6 +6,7 @@
 
 use crate::agent::seal;
 use crate::shared::context::{self, ProjectContext};
+use crate::shared::places;
 use crate::shared::sandbox;
 use serde_json::{json, Value};
 use std::ffi::OsStr;
@@ -93,7 +94,9 @@ fn folder() -> io::Result<PathBuf> {
     if let Some(folder) = folder.as_ref().filter(|f| f.path.is_dir()) {
         return Ok(folder.path.clone());
     }
-    let made = new_folder(&std::env::temp_dir())?;
+    let parent = places::run_temp();
+    std::fs::create_dir_all(&parent)?;
+    let made = new_folder(&parent)?;
     let path = made.path.clone();
     *folder = Some(made);
     #[cfg(all(test, unix))]
@@ -211,7 +214,14 @@ pub struct Leftover {
 
 /// The folders of runs that are over.
 pub fn leftovers() -> Vec<Leftover> {
-    leftovers_in(&std::env::temp_dir())
+    temp_folders().iter().flat_map(|temp| leftovers_in(temp)).collect()
+}
+
+/// The folders that runs may have made their temp folder in.
+fn temp_folders() -> Vec<PathBuf> {
+    let (system, own) = (std::env::temp_dir(), places::run_temp());
+    let second = (own != system).then_some(own);
+    [system].into_iter().chain(second).collect()
 }
 
 fn leftovers_in(temp: &Path) -> Vec<Leftover> {
@@ -232,7 +242,7 @@ fn leftovers_in(temp: &Path) -> Vec<Leftover> {
 /// Whether another chennai of this user has programs running.
 pub fn others_run() -> bool {
     let own = held(&FOLDER).as_ref().map(|f| f.path.clone());
-    let entries = std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten();
+    let entries = temp_folders().into_iter().flat_map(|temp| std::fs::read_dir(temp).into_iter().flatten().flatten());
     entries.map(|e| e.path()).any(|path| {
         let named = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(PREFIX));
         let lock = path.join(LOCK);
@@ -525,6 +535,9 @@ impl Launch {
     pub(crate) fn itself(program: &Path) -> Self {
         let mut launch = Launch::new(Tool::Git, program);
         launch.itself = true;
+        if let Some(work) = places::work_dir() {
+            launch.env(places::WORK_DIR_VAR, work);
+        }
         launch
     }
 
@@ -659,6 +672,56 @@ impl Launch {
         }
     }
 
+    /// Point the program at folders below the state root of the project, where it is not to write
+    /// what it keeps elsewhere.
+    fn keep_writes_below_state_root(&mut self) {
+        if self.itself {
+            return;
+        }
+        let Some(root) = context::current().and_then(|c| c.root().map(Path::to_path_buf)) else { return };
+        let tools = places::tools(&root);
+        let java = matches!(self.tool, Tool::Engine | Tool::Atom | Tool::Kosi | Tool::Cdxgen | Tool::Tests);
+        let mut java_options = Vec::new();
+        if let Some(temp) = &tools.temp
+            && std::fs::create_dir_all(temp).is_ok()
+        {
+            for name in ["TMPDIR", "TMP", "TEMP"] {
+                self.command.env(name, temp);
+            }
+            self.writes.push(temp.clone());
+            if java {
+                java_options.push(format!("\"-Djava.io.tmpdir={}\"", temp.display()));
+            }
+        }
+        let folders = [("GOCACHE", &tools.go_cache), ("CARGO_TARGET_DIR", &tools.cargo_target)];
+        for (name, folder) in folders {
+            if let Some(folder) = folder
+                && std::fs::create_dir_all(folder).is_ok()
+            {
+                self.command.env(name, folder);
+                self.writes.push(folder.clone());
+            }
+        }
+        if let Some(astgen) = &tools.astgen
+            && matches!(self.tool, Tool::Atom | Tool::Cdxgen)
+        {
+            self.command.env("CHEN_ASTGEN_OUT", astgen);
+            // The atom that cdxgen starts would keep its caches in the project.
+            if self.tool == Tool::Cdxgen {
+                java_options.push("-Dchen.cache.disabled=true".into());
+            }
+        }
+        if !java_options.is_empty() {
+            let given = self.command.get_envs().find(|(name, _)| *name == "JAVA_TOOL_OPTIONS").map(|(_, v)| v);
+            let given = match given {
+                Some(value) => value.map(|v| v.to_string_lossy().into_owned()),
+                None => crate::shared::environment::var("JAVA_TOOL_OPTIONS"),
+            };
+            java_options.extend(given.filter(|g| !g.is_empty()));
+            self.command.env("JAVA_TOOL_OPTIONS", java_options.join(" "));
+        }
+    }
+
     pub fn spawn(&mut self) -> io::Result<Running> {
         let Some(context) = self.context.clone().or_else(context::current) else {
             return Err(io::Error::other("nothing was started, because this thread works on no project"));
@@ -668,6 +731,7 @@ impl Launch {
 
     fn spawn_here(&mut self) -> io::Result<Running> {
         hold_if_stopping();
+        self.keep_writes_below_state_root();
         let plain = sandbox::Plain {
             tool: self.tool,
             command: &self.command,

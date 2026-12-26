@@ -96,7 +96,7 @@ pub fn examine(path: &Path, engine: Option<&str>) -> Result<Report, String> {
     if !source.is_dir() {
         return Err(format!("{} is not a directory", source.display()));
     }
-    let reports_dir = source.join(".chen").join("chennai-reports");
+    let reports_dir = crate::shared::places::reports(&source);
     sandbox::about(&source);
     let tools: Vec<Tool> = std::thread::scope(|scope| {
         let engine = scope.spawn(crate::shared::run::scoped(|| engine_state(engine)));

@@ -93,7 +93,8 @@ fn open_atom(
     let (engine, summary) = crate::pool::atom(Path::new(&atom), source_root, &command, &reads)?;
     // The project of the atom, for a session without `--source`.
     let atom_path = Path::new(&atom);
-    let project = source_root.map(Path::new).or_else(|| project_of_own_atom(atom_path));
+    let own = project_of_own_atom(atom_path);
+    let project = source_root.map(Path::new).or(own.as_deref());
     let project = project.unwrap_or_else(|| atom_path.parent().unwrap_or(Path::new(".")));
     let mut bom_store = existing_bom(project, reports_dir);
     let mut bom_tip = None;

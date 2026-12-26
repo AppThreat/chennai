@@ -339,7 +339,7 @@ def show():
     let analyze = |root: &Path, reports: &Path| -> Result<Analysis, String> {
         std::fs::create_dir_all(reports).unwrap();
         let atom = reports.join("app.atom");
-        crate::bom::generate_atom(root, &atom, "py")?;
+        crate::bom::generate_atom(root, &atom, "py", root)?;
         let mut engine = Engine::spawn(&command, Some(&atom), &[root]).map_err(|e| e.to_string())?;
         engine.request::<Value>("open", json!({"path": atom, "sourceRoot": root})).map_err(|e| e.to_string())?;
         Ok(with_engine(engine))

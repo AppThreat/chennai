@@ -43,6 +43,12 @@ pub struct Args {
     /// or https://api.deepseek.com/anthropic for Anthropic-compatible).
     #[arg(long)]
     pub base_url: Option<String>,
+    /// Keep what chennai makes for a project in a folder of its own below DIR, and write nothing
+    /// into the project. Also CHENNAI_WORK_DIR, and `work_dir` in ~/.config/chennai/config.toml.
+    /// Without any of them it is `.chen` of the project, or a folder of your caches when the project
+    /// cannot be written.
+    #[arg(long, global = true, value_name = "DIR")]
+    pub work_dir: Option<PathBuf>,
     /// Directory to write markdown reports into. Defaults to `.chen/chennai-reports/`
     /// under the source root (or atom directory when --source is not set).
     #[arg(long)]
