@@ -148,8 +148,23 @@ pub fn render(data: &Value, view: &View, root: Option<&str>) -> String {
         );
     }
     let shown: Vec<&Route> = all.iter().filter(|r| view.holds(r)).collect();
+    let mut unjudged: Vec<String> = Vec::new();
     if !all.is_empty() {
-        let leads: Vec<routes::Lead> = routes::compare(&all)
+        let created: BTreeSet<&str> = unknown
+            .iter()
+            .filter(|u| !left_out.iter().any(|f| u.contains(f)))
+            .flat_map(|u| routes::created_paths(u))
+            .collect();
+        // Who owns a new record says more about its route than what the route lacks.
+        let mut found = routes::chosen_owners(&all, &created);
+        let named: BTreeSet<usize> = found.iter().map(|l| l.routes[0]).collect();
+        found.extend(routes::compare(&all).into_iter().filter(|l| !named.contains(&l.routes[0])));
+        unjudged = created
+            .iter()
+            .filter(|p| !named.iter().any(|&i| routes::title(&all[i]) == code_span(p)))
+            .map(|p| code_span(p))
+            .collect();
+        let leads: Vec<routes::Lead> = found
             .into_iter()
             .filter(|l| l.routes.iter().any(|&i| view.holds(&all[i])))
             .collect();
@@ -201,9 +216,19 @@ pub fn render(data: &Value, view: &View, root: Option<&str>) -> String {
             listed(&unseen)
         ));
     }
-    // What could not be resolved in code that is left out is of no interest either.
-    let unknown: Vec<String> =
-        unknown.iter().filter(|u| !left_out.iter().any(|f| u.contains(f))).map(|u| inline(u)).collect();
+    if !unjudged.is_empty() {
+        out.push_str(&format!(
+            "\nCreate paths that generated code serves, which are not judged: {}.\n",
+            unjudged.join(", ")
+        ));
+    }
+    // What could not be resolved in code that is left out is of no interest either, and the paths of
+    // a generator are named above.
+    let unknown: Vec<String> = unknown
+        .iter()
+        .filter(|u| !left_out.iter().any(|f| u.contains(f)))
+        .map(|u| inline(u.split_once("; it stores the body").map_or(u, |(first, _)| first)))
+        .collect();
     if !unknown.is_empty() {
         out.push_str(&format!("\nNot resolved: {}.\n", listed(&unknown)));
     }
