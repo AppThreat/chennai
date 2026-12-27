@@ -197,8 +197,18 @@ fn file(s: &State, k: &Kit, width: f32) -> El {
     };
     let most = ((if width < 560.0 { width } else { width - 250.0 }) / 7.5) as usize;
     let title = text(common::tail(&visible(path), most)).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0).min_w(0.0).truncate();
+    let in_tab = path.clone();
     let actions = row()
         .gap(8.0)
+        .child(
+            Button::new("New tab  t")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .help("Open this file in a tab of its own")
+                .on_press(move |s: &mut State, tx: &mut Tx| s.file_in_new_tab(&in_tab, tx))
+                .build(k)
+                .key("file-in-tab"),
+        )
         .child(small(k, "Open in editor  e", "edit-file", State::edit_file))
         .child(small(k, "Copy path  c", "copy-file-path", State::copy_file_path));
     // In a narrow pane the path has a line of its own.
@@ -254,14 +264,15 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
     let window = cx.window_size().0;
     let width = if window < 1000.0 { 240.0 } else if window < 1320.0 { 280.0 } else { 340.0 };
     let code = window - width - if s.sidebar.is_open() { 256.0 } else { 16.0 };
-    row()
+    let page = row()
         .key("files-page")
         .w_full()
-        .h_full()
+        .grow(1.0)
         .min_h(0.0)
         .child(tree(s, k, width))
         .child(col().w(1.0).h_full().fill(k.c.border_weak))
-        .child(file(s, k, code))
+        .child(file(s, k, code));
+    col().key("files").w_full().h_full().min_h(0.0).child(col().w_full().px(8.0).pt(8.0).child(super::tabs::view(s, k, cx))).child(page)
 }
 
 /// A key that nothing else took while this section is open. Returns whether it was used.
@@ -288,6 +299,13 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.open_finding_at(line, tx);
             }
             "o" => s.only_with_findings(),
+            "t" => {
+                let Some(path) = s.files.cursor.clone().or_else(|| s.files.file.clone()) else { return true };
+                let file = s.files.tree.as_ref().is_some_and(|t| t.nodes.iter().any(|n| n.path == path && !n.folder));
+                if file {
+                    s.file_in_new_tab(&path, tx);
+                }
+            }
             "e" => s.edit_file(tx),
             "c" => s.copy_file_path(tx),
             "r" => s.reload_files(),

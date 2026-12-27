@@ -2,7 +2,8 @@
 //! the file that is shown with the findings in it.
 
 use super::source::CodePane;
-use super::{Jobs, Open, SectionState, State};
+use super::tabs::{Places, Tabs};
+use super::{Jobs, Open, SectionState, State, Tabbed};
 use chennai::agent::finding::Severity;
 use chennai::agent::markdown::visible;
 use chennai::findings::per_file::{self, Tally};
@@ -53,6 +54,41 @@ pub struct FilesState {
     /// The chosen line is to be scrolled to even when the file was read before.
     scroll: bool,
     root: Option<PathBuf>,
+    pub tabs: Tabs<FileTab>,
+    pub places: Places,
+}
+
+/// What a tab of a file has of its own. The tree and its filter are shared.
+#[derive(Default)]
+pub struct FileTab {
+    pub file: Option<String>,
+    pub doc: CodePane,
+    pub line: Option<u32>,
+    pub cursor: Option<String>,
+    scroll: bool,
+    pub places: Places,
+}
+
+impl Tabbed for FilesState {
+    type Kept = FileTab;
+
+    fn tabs(&self) -> &Tabs<FileTab> {
+        &self.tabs
+    }
+
+    fn tabs_mut(&mut self) -> &mut Tabs<FileTab> {
+        &mut self.tabs
+    }
+
+    fn trade(&mut self, kept: &mut FileTab) {
+        use std::mem::swap;
+        swap(&mut self.file, &mut kept.file);
+        swap(&mut self.doc, &mut kept.doc);
+        swap(&mut self.line, &mut kept.line);
+        swap(&mut self.cursor, &mut kept.cursor);
+        swap(&mut self.scroll, &mut kept.scroll);
+        swap(&mut self.places, &mut kept.places);
+    }
 }
 
 impl FilesState {
@@ -227,6 +263,26 @@ impl State {
         }
     }
 
+    pub(super) fn files_tab_shown(&mut self, tx: &mut Tx) {
+        let Some(project) = self.hub.project(self.shown) else { return };
+        let files = &mut self.files;
+        files.in_file(&project);
+        files.doc.resume(files.root.clone(), &self.jobs, |s| &mut s.files.doc);
+        files.doc.back(tx);
+        if let Some(cursor) = &files.cursor {
+            tx.scroll_into_view_in("tree", cursor.clone());
+        }
+    }
+
+    /// Show a file of the tree in a tab of its own.
+    pub fn file_in_new_tab(&mut self, path: &str, tx: &mut Tx) {
+        self.go(super::Section::Files);
+        if self.files.file.is_some() {
+            self.new_tab(tx);
+        }
+        self.show_file(path, None, tx);
+    }
+
     /// Move the keys `by` rows of the tree, which shows the file that they come to.
     pub fn move_node(&mut self, by: isize, tx: &mut Tx) {
         let Some(tree) = self.files.tree.clone() else { return };
@@ -292,6 +348,7 @@ impl State {
         let Some(project) = self.hub.project(self.shown) else { return };
         self.files.tree = None;
         self.files.doc = CodePane::default();
+        self.files.tabs.waiting_mut().for_each(|tab| tab.doc.stale());
         self.files.read_tree(&project, &self.jobs);
         if let Some(file) = self.files.file.clone() {
             self.files.read(&project, &self.jobs, &file);

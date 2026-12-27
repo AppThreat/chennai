@@ -7,6 +7,7 @@ use crate::state::scrolls::Watched;
 use crate::state::State;
 use crate::state::agent::{Block, SHOWN};
 use chennai::agent::markdown::visible;
+use chennai::app::ChatProgress;
 use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
 
@@ -160,6 +161,9 @@ fn status(s: &State, k: &Kit) -> El {
     let Some(app) = s.app() else { return row() };
     let mut out = row().key("agent-status").w_full().max_w(WIDTH).gap(10.0).items_center();
     let working = app.chat.active.then(|| {
+        if app.chat.progress() == ChatProgress::Waiting {
+            return "Waiting to start".to_string();
+        }
         let doing = app.chat.last_tool.as_deref().unwrap_or("thinking");
         format!("Working: {}", visible(doing))
     });
@@ -318,7 +322,7 @@ fn composer(s: &State, k: &Kit) -> El {
 }
 
 /// The section's page.
-pub fn view(s: &State, k: &Kit, _cx: &mut Cx<State>) -> El {
+pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
     if !s.app().is_some_and(|a| a.agent_enabled) {
         return no_model(k);
     }
@@ -330,6 +334,7 @@ pub fn view(s: &State, k: &Kit, _cx: &mut Cx<State>) -> El {
         .padding(12.0)
         .gap(8.0)
         .items_center()
+        .child(super::tabs::view(s, k, cx))
         .child(transcript(s, k))
         .child(status(s, k));
     if let Some(report) = report(s, k) {
@@ -344,6 +349,7 @@ pub fn view(s: &State, k: &Kit, _cx: &mut Cx<State>) -> El {
 /// A key that nothing else took while this section is open. Returns whether it was used.
 pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match &ev.key {
+        Key::Function(2) => s.rename_conversation(s.agent.tabs.at, tx),
         Key::Text(t) if t == "/" => {
             s.agent.question.focused = true;
             tx.focus(QUESTION, false);

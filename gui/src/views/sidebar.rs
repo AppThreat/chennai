@@ -18,7 +18,7 @@ fn count(s: &State, section: Section) -> Option<String> {
             done.then(|| app.findings.open_count().to_string())
         }
         Section::Components => app.bom_store.as_ref().filter(|b| b.loaded).map(|b| b.total_components.to_string()),
-        Section::Agent => app.chat.active.then(|| "working".to_string()),
+        Section::Agent => app.any_running().then(|| "working".to_string()),
         Section::Workflows => {
             let running = s.workflows_here().filter(|w| matches!(w.status, Status::Running | Status::Stopping)).count();
             (running > 0).then(|| format!("{running} running"))

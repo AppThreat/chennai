@@ -19,6 +19,14 @@ pub enum Own {
     Keys,
     Sidebar,
     Go(Section),
+    NewTab,
+    CloseTab,
+    NextTab,
+    PreviousTab,
+    RenameTab,
+    PinResult,
+    ResultInTab,
+    FileInTab,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +73,14 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
         (Own::Theme, "Change the theme".to_string(), "Light, dark or as the system"),
         (Own::Sidebar, format!("Show or hide the sidebar ({})", super::command_key("B")), "More room for the page"),
         (Own::Keys, "Keys of the window (?)".to_string(), "Every action has a key"),
+        (Own::NewTab, format!("New tab ({})", super::command_key("T")), "A conversation, a result or a file beside this one"),
+        (Own::CloseTab, format!("Close tab ({})", super::command_key("W")), "The conversation, result or file on screen"),
+        (Own::NextTab, format!("Next tab ({})", super::command_key("Shift+]")), "Of Agent, Explore or Files"),
+        (Own::PreviousTab, format!("Previous tab ({})", super::command_key("Shift+[")), "Of Agent, Explore or Files"),
+        (Own::RenameTab, "Rename conversation (F2)".to_string(), "Give the tab of the agent a name"),
+        (Own::PinResult, "Pin or unpin result (p)".to_string(), "New results come in another tab"),
+        (Own::ResultInTab, "Open result in a new tab (o)".to_string(), "Keep it beside the next one"),
+        (Own::FileInTab, "Open file in a new tab (t)".to_string(), "Keep it beside the next one"),
     ]);
     items
 }

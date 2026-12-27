@@ -17,12 +17,14 @@ pub mod projects;
 pub mod scrolls;
 mod commands;
 mod section;
+pub mod tabs;
 pub mod settings;
 pub mod source;
 pub mod start;
 pub mod workflows;
 
 pub use jobs::Jobs;
+pub use tabs::Tabbed;
 
 use chennai::app::{App, InitPhase};
 use chennai::findings::editor::EditorCommand;

@@ -148,6 +148,37 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
             Own::Keys => s.keys_shown = true,
             Own::Sidebar => s.sidebar.toggle(),
             Own::Go(section) => s.go(section),
+            Own::NewTab => {
+                if !s.has_tabs() {
+                    s.go(crate::state::Section::Agent);
+                }
+                s.new_tab(tx);
+            }
+            Own::CloseTab => {
+                if s.can_close_tab() {
+                    s.close_tab(s.tab_at(), tx);
+                } else {
+                    s.toast("There is no tab to close here", tx);
+                }
+            }
+            Own::NextTab => s.step_tab(1, tx),
+            Own::PreviousTab => s.step_tab(-1, tx),
+            Own::RenameTab => {
+                s.go(crate::state::Section::Agent);
+                s.rename_conversation(s.agent.tabs.at, tx);
+            }
+            Own::PinResult => {
+                s.go(crate::state::Section::Explore);
+                s.pin_result();
+            }
+            Own::ResultInTab => {
+                s.go(crate::state::Section::Explore);
+                s.result_in_new_tab(tx);
+            }
+            Own::FileInTab => match s.files.file.clone() {
+                Some(file) => s.file_in_new_tab(&file, tx),
+                None => s.toast("No file is shown in Files", tx),
+            },
         },
         Does::File(file) => s.open_code(&file, None),
         Does::Core(index) => {
@@ -276,6 +307,35 @@ pub fn toasts(s: &State, k: &Kit, layer: &mut Vec<El>) {
     layer.push(region.build(k));
 }
 
+fn close_conversation(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(app) = s.app() else { return };
+    let Some(at) = s.agent.closing.and_then(|id| s.agent.tabs.index_of(id)) else { return };
+    let title = s.agent.title(app, at);
+    Dialog::new("close-conversation", "Stop and close this conversation?")
+        .open(true)
+        .width(480.0)
+        .fit()
+        .body_padded(true)
+        .on_close(|s: &mut State| s.agent.closing = None)
+        .child(text(format!("\"{title}\" is not answered yet. Closing it stops the run, and what has arrived of this answer is not kept.")).font(k.ty.ui).color(k.c.text_base).w_full().wrap())
+        .child(
+            row()
+                .w_full()
+                .pt(14.0)
+                .gap(8.0)
+                .justify_end()
+                .child(Button::new("Keep it open").variant(ButtonVariant::Outline).on_press(|s: &mut State, _: &mut Tx| s.agent.closing = None).build(k).key("close-keep"))
+                .child(
+                    Button::new("Stop and close")
+                        .variant(ButtonVariant::Submit)
+                        .on_press(|s: &mut State, tx: &mut Tx| s.close_asked_conversation(tx))
+                        .build(k)
+                        .key("close-stop"),
+                ),
+        )
+        .build(k, layer);
+}
+
 /// Something that floats above the page and takes the keys for itself while it is open.
 struct Floating {
     open: fn(&State) -> bool,
@@ -284,7 +344,7 @@ struct Floating {
 
 /// Everything that is modal, the last one on top. What is above the page is drawn from here only,
 /// so what the keys are told about is what is seen. [`super::view`] checks that in debug builds.
-const FLOATING: [Floating; 9] = [
+const FLOATING: [Floating; 10] = [
     Floating { open: more_open, draw: |s, k, layer| super::detail::more_menu(s).build_overlay(k, layer) },
     Floating { open: |s| s.findings.reason.is_some(), draw: reason },
     Floating { open: |s| s.link.is_some(), draw: link },
@@ -294,6 +354,7 @@ const FLOATING: [Floating; 9] = [
     Floating { open: |s| s.patching.is_some(), draw: super::compare::confirm },
     Floating { open: |s| s.workflows.ask.is_some(), draw: super::workflows::ask },
     Floating { open: |s| s.closing.is_some(), draw: super::projects::close_question },
+    Floating { open: |s| s.agent.closing.is_some(), draw: close_conversation },
 ];
 
 /// The menu of further actions belongs to a finding that is on screen.

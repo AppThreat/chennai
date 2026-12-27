@@ -36,6 +36,10 @@ enum Chord {
     Step(isize),
     Travel(bool),
     Sidebar,
+    NewTab,
+    CloseTab,
+    /// To the next tab, or the one before.
+    Tab(isize),
 }
 
 fn chord(ev: &KeyEvent) -> Option<Chord> {
@@ -52,6 +56,15 @@ fn chord(ev: &KeyEvent) -> Option<Chord> {
     if ev.mods.alt {
         return None;
     }
+    // Tabs step as in a browser: the brackets with Shift, or the Page keys.
+    let primary = if cfg!(target_os = "macos") { ev.mods.cmd } else { ev.mods.ctrl };
+    let bracket = |a, b| ev.mods.shift && (ev.is_command(a) || ev.is_command(b));
+    if bracket('[', '{') || (primary && ev.key == Key::PageUp) {
+        return Some(Chord::Tab(-1));
+    }
+    if bracket(']', '}') || (primary && ev.key == Key::PageDown) {
+        return Some(Chord::Tab(1));
+    }
     if let Some(at) = (0..9).find(|i| ev.is_command(digit(*i))) {
         return Some(Chord::Project(at));
     }
@@ -59,6 +72,10 @@ fn chord(ev: &KeyEvent) -> Option<Chord> {
         Some(Chord::OpenFolder)
     } else if ev.is_command('k') {
         Some(Chord::Palette)
+    } else if ev.is_command('t') {
+        Some(Chord::NewTab)
+    } else if ev.is_command('w') {
+        Some(Chord::CloseTab)
     } else if ev.is_command('[') || ev.is_command(']') {
         Some(Chord::Travel(ev.is_command(']')))
     } else {
@@ -77,7 +94,13 @@ fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    if chord == Chord::CloseTab {
+        return s.close_tab_or_window(tx);
+    }
     if !s.ready() && !matches!(chord, Chord::OpenFolder | Chord::Project(_) | Chord::Step(_)) {
+        return false;
+    }
+    if matches!(chord, Chord::NewTab | Chord::Tab(_)) && !s.has_tabs() {
         return false;
     }
     match chord {
@@ -88,6 +111,9 @@ fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Chord::Go(section) => s.go(section),
         Chord::Travel(forward) => s.travel(forward, tx),
         Chord::Sidebar => s.sidebar.toggle(),
+        Chord::NewTab => s.new_tab(tx),
+        Chord::Tab(by) => s.step_tab(by, tx),
+        Chord::CloseTab => {}
     }
     true
 }

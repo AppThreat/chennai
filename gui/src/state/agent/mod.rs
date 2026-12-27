@@ -1,12 +1,15 @@
 //! The state of the Agent section: the question that is typed, the conversation and what can be
 //! done with it. The core asks the model; nothing here talks to it.
 
+mod tabs;
 mod transcript;
 
+use super::tabs::Tabs;
 use super::{Jobs, Open, SectionState, State};
 use chennai::present::FileIndex;
 use rune::{TextEdit, Tx};
 
+pub use tabs::{AgentTab, Mark, Meta};
 pub use transcript::{Answer, Block, DRAWN, Tool, Transcript};
 
 /// The commands of the agent that the question field completes.
@@ -35,6 +38,13 @@ pub struct AgentState {
     pub earlier: usize,
     /// Whether the user has scrolled away from the end.
     pub away: bool,
+    /// What the tab is, beside what is on screen of it.
+    pub meta: Meta,
+    pub tabs: Tabs<AgentTab>,
+    /// The new name of the tab on screen, while it is typed.
+    pub renaming: Option<TextEdit>,
+    /// The tab that is to be closed once the question about its run is answered.
+    pub closing: Option<u64>,
 }
 
 impl AgentState {
@@ -50,6 +60,7 @@ impl AgentState {
 
 impl SectionState for AgentState {
     fn refresh(&mut self, project: &mut Open, _jobs: &Jobs) {
+        self.follow(&project.driver.app);
         self.transcript.sync(&project.driver.app);
     }
 }

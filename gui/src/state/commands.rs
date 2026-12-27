@@ -49,6 +49,7 @@ impl State {
         } else {
             None
         };
+        let waits = app.pending.is_some();
         let quit = std::mem::take(&mut app.should_quit);
         // What a typed command asked of the window, such as `:workflows`.
         let asked = app.requested.take();
@@ -62,6 +63,9 @@ impl State {
         if quit {
             self.save_settings();
             tx.quit();
+        }
+        if !before.3 {
+            self.explore.asked_in = waits.then(|| self.explore.tabs.current());
         }
         self.tick(tx);
         self.refresh();

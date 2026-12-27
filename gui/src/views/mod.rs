@@ -15,6 +15,7 @@ mod projects;
 mod result;
 pub mod sidebar;
 pub mod start;
+pub mod tabs;
 pub mod compare;
 pub mod workflows;
 

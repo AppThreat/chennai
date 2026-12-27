@@ -147,6 +147,20 @@ impl CodePane {
         );
     }
 
+    /// Read again what was asked for while the pane was not the one that answers went to.
+    pub fn resume(&mut self, root: Option<PathBuf>, jobs: &Jobs, pane: fn(&mut State) -> &mut CodePane) {
+        if let Some(file) = self.reading.take() {
+            self.read(&file, root, jobs, pane);
+        }
+    }
+
+    /// Forget what was read, so that [`CodePane::resume`] reads it again.
+    pub fn stale(&mut self) {
+        if let Some(doc) = self.doc.take() {
+            self.reading = Some(doc.file.clone());
+        }
+    }
+
     /// Ask for a scroll. It is done when the code has been laid out, a frame from now.
     pub fn center(&mut self, tx: &mut Tx) {
         let at = tx.clock() + 0.03;

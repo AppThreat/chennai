@@ -52,6 +52,26 @@ interface, and the first page offers to open again those that were open when eit
 
 ![The workflows of one project beside the list of several projects](images/desktop-projects.png)
 
+## Tabs
+
+Agent, Explore and Files each have a strip of tabs, and every project has its own. Cmd+T (Ctrl+T on Linux and Windows)
+or the `+` of the strip opens a tab, and Cmd or Ctrl with W, the cross of a tab or a click with the middle button closes
+one. When there is nothing to close, Cmd+W closes the window on macOS as before. Cmd or Ctrl with Shift and `[` or `]`,
+or with Page Up and Page Down, goes to the tab before and after. Tabs can be dragged into another order, and a strip
+with many of them scrolls. Each tab keeps where it was scrolled to, what was chosen and filtered, and what was typed but
+not sent.
+
+Each tab of Agent is a conversation of its own, and several are answered at the same time. A tab says in its title and
+with a mark whether it runs, waits for its turn, has something new or failed. Its title is the first question; a double
+click or F2 gives it another name. Closing a conversation that is not answered yet asks first, stops the run and does not
+keep what has arrived of that answer. How many conversations are answered at once, over all projects, is
+`conversations_at_once` in the [limits](configuration.md#limits-for-several-projects), which is 4 unless you change it.
+
+A result of a new query goes to the tab that asked for it, where Back still reaches the earlier one. Pin the tab (`p`)
+to keep what it shows: the next result then comes in a new tab. `o` copies the shown result into a tab of its own. In
+Files, a click shows a file in the tab on screen and `t`, or the button above the file, opens it in a tab of its own.
+The tree and its filter are the same in every tab.
+
 ## What it shows
 
 ### Overview
