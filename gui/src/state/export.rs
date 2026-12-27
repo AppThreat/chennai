@@ -11,7 +11,7 @@ use chennai::model::{FlowSet, ResultTable};
 use rune::{FileDialogOptions, Tx};
 use serde_json::Value;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// The kinds of rows of the structured queries that are nodes of the code graph.
@@ -90,6 +90,8 @@ pub struct ExportState {
     pub again: Option<(Job, Option<PathBuf>)>,
     /// The file that was saved last.
     pub last: Option<PathBuf>,
+    /// Whether the file being saved was put where nobody was asked about.
+    unasked: bool,
 }
 
 fn group(title: impl Into<String>, source: Source, filtered: bool, formats: &[Format]) -> Group {
@@ -154,6 +156,13 @@ fn table_groups(app: &App, outcome: &Outcome, shown: &TableShown) -> Vec<Group> 
 fn downloads() -> Option<PathBuf> {
     let home = std::env::home_dir()?;
     Some(home.join("Downloads")).filter(|p| p.is_dir()).or(Some(home))
+}
+
+/// A file in `folder` that does not exist yet: `name`, or the same with a number.
+fn unused(folder: &Path, name: &str) -> PathBuf {
+    let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
+    let numbered = (2..).map(|n| folder.join(format!("{stem}-{n}.{extension}")));
+    std::iter::once(folder.join(name)).chain(numbered).find(|p| p.symlink_metadata().is_err()).expect("a free number")
 }
 
 /// Why the engine did not answer, without saying that the engine said it.
@@ -439,7 +448,7 @@ impl State {
         let folder = self.settings.export_folder.clone().filter(|f| f.is_dir()).or_else(downloads);
         let options = FileDialogOptions {
             title: "Export".into(),
-            directory: folder,
+            directory: folder.clone(),
             file_name: Some(job.file_name()),
             ..Default::default()
         }
@@ -452,6 +461,12 @@ impl State {
                 s.write_export(job, path, false);
             }
             Ok(None) => {}
+            // A desktop without a portal has no dialog. The message about the file says where it is.
+            Err(_) if cfg!(target_os = "linux") && folder.is_some() => {
+                let path = unused(folder.as_deref().unwrap_or(Path::new(".")), &job.file_name());
+                s.export.unasked = true;
+                s.write_export(job, path, false);
+            }
             Err(why) => s.toast(format!("The export was not saved: {why}"), tx),
         });
     }
@@ -470,11 +485,18 @@ impl State {
             |s, (made, job, path), tx| match made {
                 Ok(Made::File(file)) => {
                     let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    let place = match std::mem::take(&mut s.export.unasked) {
+                        true => format!(" to {}", file.parent().unwrap_or(&file).display()),
+                        false => String::new(),
+                    };
                     s.export.last = Some(file);
-                    s.toast_file(format!("Exported {name}"), tx);
+                    s.toast_file(format!("Exported {name}{place}"), tx);
                 }
                 Ok(Made::Again) => s.export.again = Some((job, Some(path))),
-                Err(why) => s.toast(format!("The export was not saved: {why}"), tx),
+                Err(why) => {
+                    s.export.unasked = false;
+                    s.toast(format!("The export was not saved: {why}"), tx);
+                }
             },
         );
     }
@@ -503,5 +525,19 @@ impl State {
         if let Err(why) = (self.opener)(folder) {
             self.toast(why, tx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_exists_is_not_the_one_that_is_written_unasked() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(unused(dir.path(), "a.b.md"), dir.path().join("a.b.md"));
+        std::fs::write(dir.path().join("a.b.md"), "").unwrap();
+        std::fs::write(dir.path().join("a.b-2.md"), "").unwrap();
+        assert_eq!(unused(dir.path(), "a.b.md"), dir.path().join("a.b-3.md"));
     }
 }

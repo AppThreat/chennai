@@ -321,9 +321,10 @@ pub fn toasts(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let region = s.toasts.iter().fold(ToastRegion::new(), |region, toast| {
         let id = toast.id;
         let mut shown = Toast::new(format!("toast-{id}"), toast.text.clone())
+            .wrap_title(true)
             .on_close(move |s: &mut State| s.toasts.retain(|t| t.id != id));
         if toast.file {
-            shown = shown.wrap_title(true).action(k, "Show in folder", false, State::show_export);
+            shown = shown.action(k, "Show in folder", false, State::show_export);
         }
         region.toast(shown.build(k))
     });

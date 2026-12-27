@@ -169,7 +169,8 @@ terminal interface. The window never asks for a key.
 
 The Export button, Cmd+E (Ctrl+E on Linux and Windows), the File menu and the palette save what a section shows through
 the system's save dialog. The dialog proposes a name from the project, the query and the time, and starts in the folder
-that was used last. The message afterwards names the file and can show its folder. The menu lists the formats that fit:
+that was used last. The message afterwards names the file and can show its folder. A Linux desktop without a portal has
+no such dialog: the file is then saved in that folder, or in Downloads, and the message says where. The menu lists the formats that fit:
 
 | What is shown | Markdown | JSON | CSV | GraphML |
 | --- | --- | --- | --- | --- |

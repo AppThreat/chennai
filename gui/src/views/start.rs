@@ -14,10 +14,14 @@ use rune_kit::{Button, ButtonVariant, Kit};
 /// Ask for a folder and open it.
 pub fn choose_folder(tx: &mut Tx) {
     let options = FileDialogOptions { title: "Open a project".into(), ..Default::default() };
-    tx.open_folder(options, |s: &mut State, chosen, _| {
-        if let Ok(Some(path)) = chosen {
+    tx.open_folder(options, |s: &mut State, chosen, tx| match chosen {
+        Ok(Some(path)) => {
             s.save_settings();
             bridge::open(s, path);
+        }
+        Ok(None) => {}
+        Err(why) => {
+            s.toast(format!("No folder can be chosen here ({why}). Start the program with one: chennai gui FOLDER"), tx);
         }
     });
 }
