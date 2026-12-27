@@ -22,6 +22,11 @@ pub struct Route {
     pub path: Option<String>,
     #[serde(deserialize_with = "or_default")]
     pub handler: String,
+    /// The files with the functions that handle it.
+    #[serde(deserialize_with = "or_default")]
+    pub handler_files: Vec<String>,
+    /// Whether what stands as the handler hands the request on, as a middleware does.
+    pub handler_is_protection: bool,
     #[serde(deserialize_with = "or_default")]
     pub file: String,
     pub line: Option<i64>,

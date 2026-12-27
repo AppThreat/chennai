@@ -33,6 +33,9 @@ const PARALLEL: usize = 2;
 struct Case {
     name: &'static str,
     expects_marker: bool,
+    /// Whether the test has to say that it came to its end. It stands for a refusal then, and not
+    /// for a test that broke off. With the sink emptied a test often cannot get that far.
+    has_to_end: bool,
     /// Why the claim is not reproduced when the run shows the opposite.
     failed: String,
     overlay: Option<(PathBuf, String)>,
@@ -43,7 +46,7 @@ struct Case {
 
 impl Case {
     fn new(name: &'static str, expects_marker: bool, failed: impl Into<String>) -> Case {
-        Case { name, expects_marker, failed: failed.into(), overlay: None, input: None, role: None }
+        Case { name, expects_marker, has_to_end: !expects_marker, failed: failed.into(), overlay: None, input: None, role: None }
     }
 }
 
@@ -54,6 +57,7 @@ struct Ended {
     timed_out: bool,
     cancelled: bool,
     printed_marker: bool,
+    printed_done: bool,
 }
 
 impl From<&RunOutput> for Ended {
@@ -63,6 +67,7 @@ impl From<&RunOutput> for Ended {
             timed_out: out.timed_out,
             cancelled: out.cancelled,
             printed_marker: out.printed_marker,
+            printed_done: out.printed_done,
         }
     }
 }
@@ -76,7 +81,8 @@ enum Judged {
     Broken(String),
 }
 
-fn judge(expects_marker: bool, ended: Ended, seconds: u64) -> Judged {
+fn judge(case: &Case, ended: Ended, seconds: u64) -> Judged {
+    let expects_marker = case.expects_marker;
     if ended.cancelled {
         return Judged::Broken("the run was cancelled".into());
     }
@@ -90,6 +96,10 @@ fn judge(expects_marker: bool, ended: Ended, seconds: u64) -> Judged {
         // Not started (125 to 127), or ended by a signal.
         Some(code @ 125..) => Judged::Broken(format!("the test did not end by itself (exit {code})")),
         Some(_) if expects_marker => Judged::Failed,
+        Some(code) if case.has_to_end && !ended.printed_done => Judged::Broken(format!(
+            "the test ended with exit {code} and did not print $CHENNAI_DONE as its last thing, so it may have \
+             broken off before the project's code answered"
+        )),
         Some(_) => Judged::Held,
     }
 }
@@ -98,7 +108,7 @@ fn judge(expects_marker: bool, ended: Ended, seconds: u64) -> Judged {
 /// what was expected settles the claim, whatever happened to the others.
 fn verdict(runs: &[(&Case, Ended)], seconds: u64) -> (ReproductionState, Option<String>, Option<usize>) {
     let judged: Vec<Judged> =
-        runs.iter().map(|(case, ended)| judge(case.expects_marker, *ended, seconds)).collect();
+        runs.iter().map(|(case, ended)| judge(case, *ended, seconds)).collect();
     if let Some(at) = judged.iter().position(|j| *j == Judged::Failed) {
         return (ReproductionState::NotReproduced, Some(runs[at].0.failed.clone()), Some(at));
     }
@@ -163,8 +173,13 @@ fn replaced(source: &Path, check: &Value) -> Result<Replaced, String> {
     let in_file: Vec<String> = named.iter().map(|l| trimmed(&String::from_utf8_lossy(l))).collect();
     let claimed: Vec<String> = code.trim().lines().map(trimmed).collect();
     if in_file.join("\n").trim() != claimed.join("\n") {
+        let differs = in_file.iter().zip(&claimed).position(|(a, b)| a != b);
+        let at = match differs {
+            Some(at) => format!("they differ from line {}", from + at + 1),
+            None => format!("'code' has {} line(s) and 'line' to 'end_line' has {}", claimed.len(), in_file.len()),
+        };
         return Err(format!(
-            "'check.code' is not what {} has at these lines; read them and give them as they are",
+            "'check.code' is not what {} has at lines {line} to {end}: {at}. Read them and give them as they are",
             place.file
         ));
     }
@@ -232,7 +247,7 @@ impl Bench<'_> {
             let settled = cases
                 .iter()
                 .zip(&outputs)
-                .any(|(case, out)| judge(case.expects_marker, out.into(), seconds) != Judged::Held);
+                .any(|(case, out)| judge(case, out.into(), seconds) != Judged::Held);
             if settled {
                 break;
             }
@@ -330,9 +345,14 @@ impl Bench<'_> {
                 Some(format!("{}:{line}", place.file))
             }
         };
-        let prepared = self.prepare(input)?;
+        let route = self.route_of(input, reference.as_deref().and_then(|r| r.rsplit_once(':')).map(|(file, _)| file))?;
+        let mut prepared = self.prepare(input)?;
+        if let Some(route) = &route {
+            prepared.keep("route.json", format!("{route:#}").as_bytes())?;
+        }
         let cases = access_cases(&self.sink, logic, reference.as_deref(), (prepared.empty.clone(), self.sink.clone()));
-        let reproduced = access_reason(&self.sink, logic, reference.as_deref());
+        let mut reproduced = access_reason(&self.sink, logic, reference.as_deref());
+        reproduced.push_str(&before::words_of(route.as_ref()));
         self.prove(ReproductionMethod::Access, &prepared, &cases, "attack", reproduced, cancel)
     }
 }
@@ -363,6 +383,7 @@ fn bypass_cases(
              that code does"
         ),
     );
+    control.has_to_end = false;
     control.input = Some(bypass);
     control.overlay = Some(emptied);
     [blocked, open, through, control]
@@ -417,6 +438,7 @@ fn access_cases(sink: &str, logic: bool, reference: Option<&str>, emptied: (Path
         false,
         format!("the attack also printed the marker with {sink} emptied, so it does not show what that code does"),
     );
+    control.has_to_end = false;
     control.overlay = Some(emptied);
     cases.push(control);
     cases
@@ -482,6 +504,7 @@ pub fn for_client(ctx: &AgentCtx, name: &str, input: &Value, image: Option<&str>
         finding_id: finding.id.clone(),
         images: &images,
         timeout: Options::default().timeout,
+        engine: ctx.engine.as_deref(),
     };
     let outcome = match name {
         "prove_finding" => bench.attempt(input, &ctx.cancel),
@@ -502,5 +525,6 @@ pub fn for_client(ctx: &AgentCtx, name: &str, input: &Value, image: Option<&str>
     .to_string())
 }
 
+mod before;
 #[cfg(test)]
 mod tests;

@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 /// The end of the output that is kept.
 pub(super) const MAX_OUTPUT_BYTES: usize = 4 * 1024;
 pub(super) const MARKER_VARIABLE: &str = "CHENNAI_MARKER";
+/// What a test prints as the last thing, so that a run that broke off is not read as a refusal.
+pub(super) const DONE_VARIABLE: &str = "CHENNAI_DONE";
 const INPUT_VARIABLE: &str = "CHENNAI_INPUT";
 const CASE_VARIABLE: &str = "CHENNAI_CASE";
 const INPUT_PATH: &str = "/chennai-input";
@@ -39,6 +41,7 @@ pub(super) struct Sandbox {
     /// The case of an access proof that the test is to play.
     pub(super) case: Option<&'static str>,
     pub(super) marker: String,
+    pub(super) done: String,
     pub(super) command: String,
     pub(super) timeout: Duration,
 }
@@ -80,6 +83,7 @@ pub(super) fn container_args(s: &Sandbox) -> Vec<String> {
     }
     args.push("--env=HOME=/tmp".into());
     args.push(format!("--env={MARKER_VARIABLE}={}", s.marker));
+    args.push(format!("--env={DONE_VARIABLE}={}", s.done));
     if s.input.is_some() {
         args.push(format!("--env={INPUT_VARIABLE}={INPUT_PATH}"));
     }
@@ -204,23 +208,28 @@ pub(super) struct RunOutput {
     pub(super) timed_out: bool,
     pub(super) cancelled: bool,
     pub(super) printed_marker: bool,
+    /// Whether the test said that it came to its end.
+    pub(super) printed_done: bool,
     /// The end of standard output and standard error.
     pub(super) output: String,
 }
 
-/// Read a stream to its end, keeping its last bytes and noting whether `marker` passed by.
-pub(super) fn drain(mut stream: impl Read, marker: &[u8]) -> (bool, Vec<u8>) {
+/// Read a stream to its end, keeping its last bytes and noting which of `marks` passed by.
+pub(super) fn drain<const N: usize>(mut stream: impl Read, marks: &[Vec<u8>; N]) -> ([bool; N], Vec<u8>) {
     let mut tail: Vec<u8> = Vec::new();
-    let mut seen = false;
+    let mut seen = [false; N];
     let mut buffer = [0u8; 8192];
     while let Ok(n) = stream.read(&mut buffer) {
         if n == 0 {
             break;
         }
-        // The tail is longer than the marker, so a marker split between reads is found.
-        let from = tail.len().saturating_sub(marker.len());
+        let before = tail.len();
         tail.extend_from_slice(&buffer[..n]);
-        seen |= tail[from..].windows(marker.len()).any(|w| w == marker);
+        for (seen, mark) in seen.iter_mut().zip(marks) {
+            // The tail is longer than a mark, so one that is split between reads is found.
+            let from = before.saturating_sub(mark.len());
+            *seen |= tail[from..].windows(mark.len()).any(|w| w == mark);
+        }
         let excess = tail.len().saturating_sub(MAX_OUTPUT_BYTES);
         tail.drain(..excess);
     }
@@ -247,10 +256,10 @@ pub(super) fn run_sandbox(runtime: &Runtime, sandbox: &Sandbox, cancel: &AtomicB
         .map_err(|e| format!("cannot start the container runtime: {e}"))?;
     let stdout = child.take_stdout().ok_or("no output")?;
     let stderr = child.take_stderr().ok_or("no output")?;
-    let marker = sandbox.marker.clone().into_bytes();
-    let marker_too = marker.clone();
-    let out = std::thread::spawn(move || drain(stdout, &marker));
-    let err = std::thread::spawn(move || drain(stderr, &marker_too));
+    let marks = [sandbox.marker.clone().into_bytes(), sandbox.done.clone().into_bytes()];
+    let marks_too = marks.clone();
+    let out = std::thread::spawn(move || drain(stdout, &marks));
+    let err = std::thread::spawn(move || drain(stderr, &marks_too));
 
     let start = Instant::now();
     let (mut timed_out, mut cancelled) = (false, false);
@@ -281,7 +290,8 @@ pub(super) fn run_sandbox(runtime: &Runtime, sandbox: &Sandbox, cancel: &AtomicB
         exit,
         timed_out,
         cancelled,
-        printed_marker: seen_out || seen_err,
+        printed_marker: seen_out[0] || seen_err[0],
+        printed_done: seen_out[1] || seen_err[1],
         output: redact_secrets(&output),
     })
 }
@@ -312,6 +322,7 @@ mod tests {
             input: None,
             case: None,
             marker: "CHENNAI-abc".into(),
+            done: "CHENNAI-DONE-abc".into(),
             command: "sh t.sh; --privileged".into(),
             timeout: Duration::from_secs(30),
         }
@@ -350,6 +361,7 @@ mod tests {
             "--env=no_proxy=",
             "--env=HOME=/tmp",
             "--env=CHENNAI_MARKER=CHENNAI-abc",
+            "--env=CHENNAI_DONE=CHENNAI-DONE-abc",
             "--name=chennai-repro-x",
             "--label=chennai.run=chennai-run-x",
             "--mount=type=bind,source=/work/project,target=/src,readonly",
@@ -404,11 +416,12 @@ mod tests {
                 Ok(piece.len())
             }
         }
-        let (seen, tail) = drain(Pieces(vec![b"xx MAR", b"KER yy"]), b"MARKER");
+        let ([seen, done], tail) = drain(Pieces(vec![b"xx MAR", b"KER yy DO", b"NE"]), &[b"MARKER".to_vec(), b"DONE".to_vec()]);
+        assert!(done);
         assert!(seen);
-        assert_eq!(tail, b"xx MARKER yy");
+        assert_eq!(tail, b"xx MARKER yy DONE");
         let long = vec![b'a'; MAX_OUTPUT_BYTES * 3];
-        let (seen, tail) = drain(&long[..], b"MARKER");
+        let ([seen], tail) = drain(&long[..], &[b"MARKER".to_vec()]);
         assert!(!seen);
         assert_eq!(tail.len(), MAX_OUTPUT_BYTES);
     }

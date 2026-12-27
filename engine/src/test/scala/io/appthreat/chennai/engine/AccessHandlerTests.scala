@@ -114,6 +114,7 @@ class AccessHandlerTests extends AnyWordSpec with Matchers:
       val List(route) = routes(access(cpg))
       protections(route) shouldBe List("login")
       route.hcursor.get[String]("method").toOption shouldBe Some("GET")
+      route.hcursor.get[List[String]]("handler_files").toOption shouldBe Some(List("server.js"))
 
   "access" should:
     def function(name: String, line: Int, body: Node*) = Function(

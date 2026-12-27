@@ -351,7 +351,7 @@ fn proof_over_the_protocol_for_a_recorded_finding() {
     let id = answer.split_whitespace().find_map(|w| w.find("F-").map(|at| &w[at..])).expect(&answer);
     let id: String = id.chars().take_while(|c| *c == '-' || c.is_ascii_alphanumeric()).collect();
 
-    let test = "grep -q package /src/run.go && [ \"$CHENNAI_CASE\" = attack ] && echo \"$CHENNAI_MARKER\"; true\n";
+    let test = "grep -q package /src/run.go && [ \"$CHENNAI_CASE\" = attack ] && echo \"$CHENNAI_MARKER\"; echo \"$CHENNAI_DONE\"\n";
     let mut call = json!({"finding_id": id, "kind": "logic", "command": "sh t.sh",
         "files": [{"path": "t.sh", "content": test}]});
     let (text, failed) = self::call(&mut server, "prove_access", call.clone());

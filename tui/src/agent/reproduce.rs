@@ -11,6 +11,7 @@
 //! file and print the marker in its own code. The test's files are kept for a reader to judge.
 
 use crate::shared::programs::RealPath;
+use crate::engine::Engine;
 use crate::shared::run;
 use super::budget::{weighted_tokens, Limits};
 use super::container::{random_hex, run_sandbox, valid_image, Runtime, Sandbox};
@@ -25,6 +26,7 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 const ROLE: &str = include_str!("../../agents/roles/reproducer.md");
@@ -147,6 +149,8 @@ pub(super) struct Bench<'a> {
     /// The images a test may use. The first is used when it names none.
     pub(super) images: &'a [String],
     pub(super) timeout: Duration,
+    /// Tells the routes of the program, where there is an atom.
+    pub(super) engine: Option<&'a Mutex<Engine>>,
 }
 
 /// The files of one call, written and ready to be run.
@@ -194,6 +198,23 @@ impl Prepared {
     }
 }
 
+/// The image for a test that names none: the first one made for the program that the command starts,
+/// or else the first.
+fn image_for<'a>(command: &str, images: &'a [String]) -> &'a String {
+    let words: Vec<&str> = command.split(|c: char| c.is_whitespace() || ";&|()".contains(c)).collect();
+    let made_for: &[&str] = if words.contains(&"node") {
+        &["node"]
+    } else if words.iter().any(|w| w.starts_with("python")) {
+        &["python"]
+    } else if words.iter().any(|w| matches!(*w, "java" | "javac")) {
+        &["eclipse-temurin", "amazoncorretto", "openjdk"]
+    } else {
+        &[]
+    };
+    let name = |image: &str| image.split(':').next().and_then(|n| n.rsplit('/').next()).unwrap_or("").to_string();
+    images.iter().find(|i| made_for.contains(&name(i).as_str())).unwrap_or(&images[0])
+}
+
 /// Paths that a `--mount` argument can express.
 pub(super) fn mount_safe(path: &Path) -> bool {
     !path.to_string_lossy().contains([',', '"', '\n'])
@@ -213,7 +234,7 @@ impl Bench<'_> {
                 .iter()
                 .find(|i| *i == named)
                 .ok_or_else(|| format!("the image must be one of: {}", self.images.join(", ")))?,
-            None => &self.images[0],
+            None => image_for(command, self.images),
         };
 
         std::fs::create_dir_all(self.reports).map_err(|e| format!("cannot create the reports directory: {e}"))?;
@@ -274,6 +295,7 @@ impl Bench<'_> {
             input: None,
             case: None,
             marker: format!("CHENNAI-{}", random_hex()),
+            done: format!("CHENNAI-DONE-{}", random_hex()),
             command: prepared.command.clone(),
             timeout: self.timeout,
         })
@@ -477,6 +499,7 @@ pub fn run(ctx: &AgentCtx, options: &Options, allowance: Option<u64>, max_turns:
             finding_id: finding.id.clone(),
             images: &images,
             timeout: options.timeout,
+            engine: ctx.engine.as_deref(),
         };
         let seed = seed(ctx, finding, &images);
         let stage = reproduce_one(ctx, &bench, &seed, &role, &tools, Limits { max_turns, max_tokens: share });
@@ -593,6 +616,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_test_that_names_no_image_gets_one_with_its_program() {
+        let images = ["eclipse-temurin:25-jdk", "node:24-slim", "python:3.14-slim"].map(String::from);
+        for (command, image) in [
+            ("node --import /repro/load-ts.mjs t.mjs", "node:24-slim"),
+            ("cd /src && python3 -B t.py", "python:3.14-slim"),
+            ("java T.java", "eclipse-temurin:25-jdk"),
+            ("sh t.sh", "eclipse-temurin:25-jdk"),
+        ] {
+            assert_eq!(image_for(command, &images), image, "{command}");
+        }
+        assert_eq!(image_for("node t.js", &images[2..]), "python:3.14-slim");
+    }
+
+    #[test]
     fn test_files_stay_below_their_directory() {
         let file = |path: &str| json!({"files": [{"path": path, "content": "x"}]});
         assert_eq!(test_files(&file("a/b.py")).unwrap().len(), 1);
@@ -655,6 +692,7 @@ mod tests {
             finding_id: "F-test".into(),
             images: &images,
             timeout: Duration::from_secs(60),
+            engine: None,
         };
         let cancel = AtomicBool::new(false);
         let run = |command: &str, bench: &Bench| {

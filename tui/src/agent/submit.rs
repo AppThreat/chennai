@@ -86,7 +86,11 @@ pub fn report_finding(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
     };
     finding.settle(env.source_root);
     let reason = finding.proof.reason.clone();
-    let kept = findings.lock().unwrap().add(finding);
+    let (kept, known) = {
+        let mut findings = findings.lock().unwrap();
+        let known = findings.findings.iter().any(|f| f.is_same(&finding));
+        (findings.add(finding), known)
+    };
 
     let mut content = format!(
         "Finding {} recorded ({:?}, {:?}, {}).\nProof: {}: {reason}.",
@@ -96,6 +100,12 @@ pub fn report_finding(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecRe
         if kept.asserted { "asserted" } else { "not asserted, hidden from the report" },
         state.words(),
     );
+    if known {
+        content.push_str(&format!(
+            "\nAn earlier record names the same weakness at this place, so both are one finding with the id {}.",
+            kept.id
+        ));
+    }
     if kept.refuted() {
         content.push_str("\nThis finding was refuted, and reporting it again does not change that.");
     } else if kept.proof.state != state {

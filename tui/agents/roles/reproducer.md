@@ -27,13 +27,13 @@ Example, for `os.system("ping " + host)` with no check:
 
 ## run_bypass
 
-The test reads the input from the file named in `CHENNAI_INPUT`, gives it to the project's own code, and arranges that the harmful effect prints `CHENNAI_MARKER`. It must not differ between runs in any other way. `check` names the one check to take out: its lines, their code exactly as the file has it, and `without`, what stands there instead so that the program still runs and lets the value through unchanged. chennai runs the plain input with the check (no marker), the plain input without it (marker), the bypass input with it (marker), and the bypass input with the sink's file emptied (no marker). `reasons` says for each check on the path why the bypass input passes it. If the plain input gets through, the check does not stop it: choose the input it was written against.
+The test reads the input from the file named in `CHENNAI_INPUT`, gives it to the project's own code, and arranges that the harmful effect prints `CHENNAI_MARKER`. It must not differ between runs in any other way. Catch the refusal of the check, and print `CHENNAI_DONE` as the last thing in every run: a plain input counts as stopped only when the test came to its end, and not when it broke off. `check` names the one check to take out: its lines, their code exactly as the file has it, and `without`, what stands there instead so that the program still runs and lets the value through unchanged. chennai runs the plain input with the check (no marker), the plain input without it (marker), the bypass input with it (marker), and the bypass input with the sink's file emptied (no marker). `reasons` says for each check on the path why the bypass input passes it. If the plain input gets through, the check does not stop it: choose the input it was written against. The plain input must also do its harm in the container once the check is gone, so aim it at a place that the test can write or read there.
 
 Example, for `name = name.replace("../", "")` on line 12 before `open(os.path.join(BASE, name))`:
 
 ```json
 {"finding_id": "F-1", "command": "python3 -B t.py",
- "files": [{"path": "t.py", "content": "import os, sys\nsys.path.insert(1, '/src')\nimport app\napp.BASE = '/tmp/files'\nos.makedirs(app.BASE, exist_ok=True)\nopen('/tmp/secret', 'w').write(os.environ['CHENNAI_MARKER'])\nprint(app.read(open(os.environ['CHENNAI_INPUT']).read()))\n"}],
+ "files": [{"path": "t.py", "content": "import os, sys\nsys.path.insert(1, '/src')\nimport app\napp.BASE = '/tmp/files'\nos.makedirs(app.BASE, exist_ok=True)\nopen('/tmp/secret', 'w').write(os.environ['CHENNAI_MARKER'])\ntry:\n    print(app.read(open(os.environ['CHENNAI_INPUT']).read()))\nexcept OSError as e:\n    print('refused', e)\nprint(os.environ['CHENNAI_DONE'])\n"}],
  "check": {"file": "app.py", "line": 12, "code": "name = name.replace(\"../\", \"\")", "without": "    pass"},
  "plain": "../secret", "bypass": "....//secret",
  "reasons": [{"check": "replace of ../", "why_passed": "one pass leaves ../ behind"}]}
@@ -41,14 +41,16 @@ Example, for `name = name.replace("../", "")` on line 12 before `open(os.path.jo
 
 ## run_access
 
-The test reads the case from `CHENNAI_CASE`, calls the project's own handler as that caller, and prints `CHENNAI_MARKER` only when the caller gets the protected thing: put the marker in the data that belongs to the rightful user. For `owner`, `role` and `anonymous` play `allowed` (the rightful user), `attack` (another user, a lower role, or nobody signed in) and, when a sibling route checks what this one does not, `reference` (the same attacker on that route, named in `reference`). For `logic` play `normal` (an honest use, which prints nothing) and `attack` (which prints the marker when the rule was broken).
+The test reads the case from `CHENNAI_CASE`, calls the project's own handler as that caller, and prints `CHENNAI_MARKER` only when the caller gets the protected thing: put the marker in the data that belongs to the rightful user. For `owner`, `role` and `anonymous` play `allowed` (the rightful user), `attack` (another user, a lower role, or nobody signed in) and, when a sibling route checks what this one does not, `reference` (the same attacker on that route, named in `reference`). For `logic` play `normal` (an honest use, which prints nothing) and `attack` (which prints the marker when the rule was broken). Print `CHENNAI_DONE` as the last thing in every case, also after a refusal: `reference` and `normal` count only when the test came to its end. Let them show something: `normal` is the honest use that works, and `reference` is the same request on a route that guards data of the same kind.
+
+Calling a handler directly leaves out what the program runs before it. A middleware for a part of the path, such as `app.use("/basket", setUserId())`, may overwrite the very value that the attack changes. So find what stands before the route, with the access map or in the file that sets the routes, and run each access check on the request before the handler, in the order of the program. If one of them does not matter, name it in `left_out` with the reason: `[{"check": "isAuthorized", "why": "it asks only for a login, which the attacker has"}]`. When the analyzer knows the route, a call that leaves out a check without a reason is refused.
 
 Example, for an invoice handler that does not compare the order's owner with the session:
 
 ```json
 {"finding_id": "F-1", "command": "python3 -B t.py", "kind": "owner",
  "reference": {"file": "app.py", "line": 30},
- "files": [{"path": "t.py", "content": "import os, sys\nsys.path.insert(1, '/src')\nimport app\ncase = os.environ['CHENNAI_CASE']\nuser = 1 if case == 'allowed' else 2\nstore = app.memory_store(owner=1, note=os.environ['CHENNAI_MARKER'])\nhandler = app.order if case == 'reference' else app.invoice\nprint(handler(store, {'uid': user}, 1))\n"}]}
+ "files": [{"path": "t.py", "content": "import os, sys\nsys.path.insert(1, '/src')\nimport app\ncase = os.environ['CHENNAI_CASE']\nuser = 1 if case == 'allowed' else 2\nstore = app.memory_store(owner=1, note=os.environ['CHENNAI_MARKER'])\nhandler = app.order if case == 'reference' else app.invoice\nprint(handler(store, {'uid': user}, 1))\nprint(os.environ['CHENNAI_DONE'])\n"}]}
 ```
 
 ## Every test

@@ -53,9 +53,12 @@ object AccessHandler:
           s"only $MaxProtections protections are listed for ${route.file}:${route.line}"
         )
       Json.obj(
-        "method"                -> route.method.fold(Json.Null)(Json.fromString),
-        "path"                  -> route.path.fold(Json.Null)(Json.fromString),
-        "handler"               -> Json.fromString(route.handler),
+        "method"  -> route.method.fold(Json.Null)(Json.fromString),
+        "path"    -> route.path.fold(Json.Null)(Json.fromString),
+        "handler" -> Json.fromString(route.handler),
+        "handler_files" -> Json.arr(
+          route.functions.map(_.filename).distinct.sorted.map(Json.fromString)*
+        ),
         "file"                  -> Json.fromString(route.file),
         "line"                  -> Json.fromInt(route.line),
         "protections"           -> Json.arr(protections.take(MaxProtections).map(project.json)*),

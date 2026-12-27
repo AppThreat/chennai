@@ -204,7 +204,7 @@ pub fn run_bypass_tool() -> Value {
         "name": "run_bypass",
         "description": "Prove that an input gets through a check. The test reads the input from the file \
 named in $CHENNAI_INPUT and drives the project's own code; the claimed effect prints $CHENNAI_MARKER. \
-chennai runs it four times: the plain input (no marker), the plain input with the check replaced by \
+It catches a refusal and prints $CHENNAI_DONE as the last thing in every run. chennai runs it four times: the plain input (no marker), the plain input with the check replaced by \
 `without` (marker), the bypass input (marker), and the bypass input with the sink's file emptied (no \
 marker). Project at /src and files at /repro, both read-only, no network.",
         "input_schema": {
@@ -230,11 +230,20 @@ pub fn run_access_tool() -> Value {
         "properties": { "file": { "type": "string" }, "line": { "type": "integer" } },
         "required": ["file", "line"]
     });
+    properties["left_out"] = json!({
+        "type": "array",
+        "description": "Access checks that the program runs before the handler (middleware of the route or of a part of its path) and that the test does not run, each with why the attacker gets past it with the request unchanged. The others the test runs on the request, in the order of the program",
+        "items": {
+            "type": "object",
+            "properties": { "check": { "type": "string" }, "why": { "type": "string" } },
+            "required": ["check", "why"]
+        }
+    });
     json!({
         "name": "run_access",
         "description": "Prove that a caller gets what an access rule should keep from them. The test reads \
 $CHENNAI_CASE, drives the project's own code as that caller, and prints $CHENNAI_MARKER only when the \
-caller gets the protected thing. For owner, role and anonymous the cases are allowed (the rightful \
+caller gets the protected thing. It prints $CHENNAI_DONE as the last thing in every case. For owner, role and anonymous the cases are allowed (the rightful \
 user, marker), attack (the other one, marker) and reference (no marker); for logic they are normal (no \
 marker) and attack (marker). chennai also runs attack with the sink's file emptied (no marker). \
 Project at /src and files at /repro, both read-only, no network.",

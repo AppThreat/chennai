@@ -3,23 +3,23 @@ use crate::agent::record::StageStatus;
 use std::time::Duration;
 
 fn printed() -> Ended {
-    Ended { exit: Some(0), timed_out: false, cancelled: false, printed_marker: true }
+    Ended { exit: Some(0), timed_out: false, cancelled: false, printed_marker: true, printed_done: false }
 }
 
 fn silent(exit: i32) -> Ended {
-    Ended { exit: Some(exit), timed_out: false, cancelled: false, printed_marker: false }
+    Ended { exit: Some(exit), timed_out: false, cancelled: false, printed_marker: false, printed_done: true }
 }
 
 fn killed() -> Ended {
-    Ended { exit: None, timed_out: false, cancelled: false, printed_marker: false }
+    Ended { exit: None, timed_out: false, cancelled: false, printed_marker: false, printed_done: false }
 }
 
 fn late() -> Ended {
-    Ended { exit: None, timed_out: true, cancelled: false, printed_marker: false }
+    Ended { exit: None, timed_out: true, cancelled: false, printed_marker: false, printed_done: false }
 }
 
 fn cancelled() -> Ended {
-    Ended { exit: None, timed_out: false, cancelled: true, printed_marker: false }
+    Ended { exit: None, timed_out: false, cancelled: true, printed_marker: false, printed_done: false }
 }
 
 fn four() -> [Case; 4] {
@@ -72,11 +72,30 @@ fn a_run_that_did_not_end_by_itself_never_counts_as_stopped() {
     }
     // A marker counts however the run ended after it, and settles the claim over a broken run.
     let marked = Ended { printed_marker: true, ..late() };
-    assert_eq!(judge(true, marked, 1), Judged::Held);
-    assert_eq!(judge(false, marked, 1), Judged::Failed);
+    let case = |expects| Case::new("a", expects, "");
+    assert_eq!(judge(&case(true), marked, 1), Judged::Held);
+    assert_eq!(judge(&case(false), marked, 1), Judged::Failed);
     let (state, why) = of_bypass(&[late(), silent(0)]);
     assert_eq!(state, ReproductionState::NotReproduced);
     assert!(why.contains("this check is not what stops it"), "{why}");
+}
+
+#[test]
+fn a_control_that_broke_off_is_not_a_refusal() {
+    let broke_off = Ended { printed_done: false, ..silent(1) };
+    let (state, why) = of_bypass(&[broke_off, printed(), printed(), silent(1)]);
+    assert_eq!(state, ReproductionState::Error);
+    assert!(why.contains("$CHENNAI_DONE"), "{why}");
+    // With the sink emptied the test may fail to load.
+    let good = [silent(1), printed(), printed(), broke_off];
+    assert_eq!(of_bypass(&good).0, ReproductionState::Reproduced);
+
+    for (logic, reference) in [(true, None), (false, Some("a.py:1"))] {
+        let cases = access_cases("app.py", logic, reference, ("/r/empty".into(), "app.py".into()));
+        let ended = |c: &Case| if c.expects_marker { printed() } else { broke_off };
+        let runs: Vec<(&Case, Ended)> = cases.iter().map(|c| (c, ended(c))).collect();
+        assert_eq!(verdict(&runs, 120).0, ReproductionState::Error);
+    }
 }
 
 #[test]
@@ -248,6 +267,7 @@ fn bench<'a>(
         finding_id: "F-test".into(),
         images,
         timeout: Duration::from_secs(60),
+        engine: None,
     }
 }
 
@@ -322,7 +342,8 @@ fn drive(route: &str) -> String {
          app.BASE = '/tmp/files'\nos.makedirs(app.BASE, exist_ok=True)\n\
          open('/tmp/secret', 'w').write(os.environ['CHENNAI_MARKER'])\n\
          request.args = {{'name': open(os.environ['CHENNAI_INPUT']).read()}}\n\
-         print(app.{route}())\n"
+         try:\n    print(app.{route}())\nexcept (Exception, SystemExit) as e:\n    print('refused', type(e))\n\
+         print(os.environ['CHENNAI_DONE'])\n"
     )
 }
 
@@ -430,7 +451,7 @@ fn visit(handler: &str) -> Value {
          case = os.environ['CHENNAI_CASE']\n\
          uid = 1 if case == 'allowed' else 2\n\
          route = shop.order if case == 'reference' else shop.{handler}\n\
-         row = route(db, {{'uid': uid}}, 1)\nprint(row[0] if row else 'nothing')\n"
+         row = route(db, {{'uid': uid}}, 1)\nprint(row[0] if row else 'nothing')\nprint(os.environ['CHENNAI_DONE'])\n"
     );
     json!({
         "files": [{"path": "t.py", "content": test}],
@@ -523,7 +544,8 @@ fn proof_in_typescript_without_a_build() {
     let images = ["node:24-slim".to_string()];
     let bench = bench(&runtime, &reports, &source, &images, "routes/find.ts");
     let test = "import fs from 'node:fs'\nconst { find } = await import('/src/routes/find.ts')\n\
-                console.log(find({ name: fs.readFileSync(process.env.CHENNAI_INPUT, 'utf8') }))\n";
+                try { console.log(find({ name: fs.readFileSync(process.env.CHENNAI_INPUT, 'utf8') })) } catch (e) { console.log(e.message) }\n\
+                console.log(process.env.CHENNAI_DONE)\n";
     let input = json!({
         "command": "node --experimental-transform-types --import /repro/load-ts.mjs t.mjs",
         "files": [{"path": "t.mjs", "content": test}],

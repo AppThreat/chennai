@@ -166,9 +166,17 @@ compares the runs. Each run is a new container with a new random marker, two at 
 | `access` | an owner, role or login check is missing, or a rule can be broken | the rightful user and the attacker: the marker; the attacker on a route that does check: none; the attack with the sink's file emptied: none. For a broken rule: an honest use: none; the attack: the marker; the attack with the file emptied: none |
 
 A run that takes too long, is killed or cannot start makes the result `error`, so it never counts as
-an input that was stopped. The reason of a result names the expectation that failed. For a bypass the
+an input that was stopped. The same holds for the plain input, the honest use and the route that does
+check when the test did not print `$CHENNAI_DONE` as its last thing: a test that broke off would look
+like a refusal otherwise. The reason of a result names the expectation that failed. For a bypass the
 model names the lines of the check and what replaces them; chennai compares the lines with the file,
 mounts the changed copy over it for one run and leaves the project as it is.
+
+A test that calls a handler directly leaves out the middleware that the program runs before it, and a
+middleware can overwrite the value that the attack changes. With an atom, chennai looks up the route
+of an access proof and refuses a test that names neither an access check that stands before the
+handler nor a reason for leaving it out. The reasons are kept in `route.json`. When no route is
+found, the result says that nothing was compared.
 
 No method shows that the claimed weakness printed the marker. A test can be written to notice which
 case it is in, the replacement of a check is the model's, and the reference case is one only because
