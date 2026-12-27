@@ -21,7 +21,7 @@ use crate::present::csv;
 use chrono::{DateTime, Local};
 use serde_json::{Value, json};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The name of the shape of a JSON export.
 pub const SCHEMA: &str = "chennai.export.v1";
@@ -358,8 +358,18 @@ pub fn file_name(meta: &Meta, format: Format) -> String {
 /// Write `text` to a temporary file beside `path` and rename it there, so that `path` never has a
 /// part of it.
 pub fn write_file(path: &Path, text: &str) -> Result<(), String> {
+    write_as(path, text, true).map(|_| ())
+}
+
+/// As [`write_file`] does, but never over a file: while one has the name, a number is added to it.
+/// Gives the file that was written.
+pub fn write_new_file(path: &Path, text: &str) -> Result<PathBuf, String> {
+    write_as(path, text, false)
+}
+
+fn write_as(path: &Path, text: &str, replace: bool) -> Result<PathBuf, String> {
     let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let write = || -> std::io::Result<()> {
+    let write = || -> std::io::Result<PathBuf> {
         let mut builder = tempfile::Builder::new();
         #[cfg(unix)]
         {
@@ -370,8 +380,22 @@ pub fn write_file(path: &Path, text: &str) -> Result<(), String> {
         let mut file = builder.prefix(".chennai-export-").tempfile_in(folder)?;
         file.write_all(text.as_bytes())?;
         file.as_file().sync_all()?;
-        file.persist(path).map_err(|e| e.error)?;
-        Ok(())
+        if replace {
+            file.persist(path).map_err(|e| e.error)?;
+            return Ok(path.to_path_buf());
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let (stem, extension) = name.rsplit_once('.').unwrap_or((&name, "txt"));
+        let mut to = path.to_path_buf();
+        for number in 2.. {
+            match file.persist_noclobber(&to) {
+                Ok(_) => break,
+                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => file = e.file,
+                Err(e) => return Err(e.error),
+            }
+            to = folder.join(format!("{stem}-{number}.{extension}"));
+        }
+        Ok(to)
     };
     write().map_err(|e| format!("{}: {e}", path.display()))
 }

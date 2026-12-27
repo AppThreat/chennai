@@ -183,6 +183,17 @@ fn closing_a_conversation_that_runs_keeps_what_was_answered() {
 }
 
 #[test]
+fn closing_the_only_conversation_stops_its_run() {
+    let mut s = session();
+    let a = s.ask("q-a");
+    s.until(|s| s.said(a).contains("begun"));
+    let cancel = s.driver.app.chat.cancel.clone();
+    s.driver.app.close_chat(a);
+    assert!(cancel.load(Ordering::SeqCst), "the model is still asked");
+    assert!(!s.driver.app.chat.active && s.driver.app.parked_chats().is_empty());
+}
+
+#[test]
 fn the_fifth_waits_for_a_turn_and_one_that_waits_can_be_withdrawn() {
     let mut s = session();
     let chats: Vec<ChatId> = ["q-a", "q-b", "q-c", "q-d", "q-e", "q-f", "q-g"].map(|q| s.ask(q)).into();

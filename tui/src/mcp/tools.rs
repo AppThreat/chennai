@@ -372,6 +372,9 @@ fn translate(project: &Project, name: &str, input: &Value) -> Result<(String, Va
                 "atom_query"
             }
             "flows" if text("sink").is_some() => {
+                if let Some(name) = ["sink_tags", "passes_through", "not_through"].into_iter().find(|n| text(n).is_some()) {
+                    return Err(format!("{name} cannot be used together with sink"));
+                }
                 copy("sink", "name");
                 copy("source_tags", "sourceTags");
                 copy("source_call", "sourceCall");
@@ -433,6 +436,14 @@ fn translate(project: &Project, name: &str, input: &Value) -> Result<(String, Va
             })?
         }
         "flows" => {
+            // An argument that is dropped would make all flows look like those that were asked for.
+            let atom_only = ["source_tags", "source_call", "sink_tags", "passes_through", "not_through"];
+            if let Some(name) = atom_only.into_iter().find(|name| text(name).is_some()) {
+                return Err(format!(
+                    "{name} needs an atom, and this project was analyzed with {}; sink takes a text to find in the flows",
+                    backend.backend_name()
+                ));
+            }
             copy("sink", "pattern");
             match text("sink") {
                 Some(_) if kinds.iter().any(|k| k == "dataflow") => "dataflow",

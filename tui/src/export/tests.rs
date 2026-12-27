@@ -228,3 +228,18 @@ fn the_tools_of_the_command_line_are_asked_again() {
     assert_eq!(tool_of(":ripgrep pattern=x"), None);
     assert_eq!(tool_of("atom.method"), None);
 }
+
+#[test]
+fn a_new_file_never_replaces_one_even_when_two_are_written_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.b.md");
+    let files: Vec<_> = std::thread::scope(|scope| {
+        let all: Vec<_> = (0..8).map(|n| scope.spawn({ let path = &path; move || (n, write_new_file(path, &n.to_string()).unwrap()) })).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    for (n, file) in &files {
+        assert_eq!(std::fs::read_to_string(file).unwrap(), n.to_string());
+    }
+    assert!(path.is_file() && dir.path().join("a.b-8.md").is_file());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 8);
+}

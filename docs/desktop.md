@@ -182,6 +182,8 @@ no such dialog: the file is then saved in that folder, or in Downloads, and the 
 
 A conversation is saved as its questions and answers only: tool calls, what they were given and gave back, and the
 reasoning are left out, and what looks like a secret is replaced. Findings have secrets replaced too.
+Tables, data flows and graphs are saved with the code as it is in the project, so a password in the code is also in the
+file.
 
 All rows of a result are saved. While a filter is set, the menu also offers the rows that are listed. Every format says
 when a limit left rows out: JSON has `"cut": true`, Markdown and CSV end with a line that says so (remove that last line

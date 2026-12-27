@@ -147,6 +147,8 @@ fn a_claim_is_checked_reviewed_and_reported() {
     let dir = go_project();
     let mut server = opened(&dir);
     assert!(ok(&mut server, "flows", json!({})).contains("Command"));
+    let why = refused(&mut server, "flows", json!({"passes_through": "nothing has this"}));
+    assert!(why.contains("passes_through needs an atom") && why.contains("sink"), "{why}");
     ok(&mut server, "query", json!({"kind": "sinks"}));
     assert!(refused(&mut server, "query", json!({"kind": "nonsense"})).contains("callgraph"));
     refused(&mut server, "guards", json!({"code": "x"}));

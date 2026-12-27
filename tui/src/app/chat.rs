@@ -239,8 +239,8 @@ impl App {
     }
 
     /// Stop the run of the conversation `id`, if one goes on, keep what it has answered so far and
-    /// forget the conversation. The
-    /// current one is followed by a parked one, or by an empty one when there is none.
+    /// forget the conversation. The current one is followed by a parked one, or by an empty one
+    /// when there is none.
     pub fn close_chat(&mut self, id: ChatId) {
         if self.chat.id == id {
             self.keep_unfinished();
@@ -251,12 +251,14 @@ impl App {
         if let Some(at) = self.parked.iter().position(|c| c.id == id) {
             self.parked.remove(at).cancel.store(true, Ordering::SeqCst);
         } else if self.chat.id == id {
-            if self.parked.is_empty() {
+            let closed = if self.parked.is_empty() {
                 self.new_chat();
-                self.parked.clear();
+                self.parked.pop()
             } else {
-                let next = self.parked.pop().unwrap_or_default();
-                std::mem::replace(&mut self.chat, next).cancel.store(true, Ordering::SeqCst);
+                self.parked.pop().map(|next| std::mem::replace(&mut self.chat, next))
+            };
+            if let Some(closed) = closed {
+                closed.cancel.store(true, Ordering::SeqCst);
             }
         }
         self.waker.wake();
