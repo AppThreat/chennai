@@ -47,7 +47,7 @@ impl App {
 
     fn save_shown(&mut self, reports_dir: &std::path::Path) {
         let content = match self.screen() {
-            Screen::Findings => self.findings_markdown(),
+            Screen::Findings => self.listed_findings_markdown(),
             Screen::Agent => transcript_markdown(&self.agent_transcript),
             Screen::Table => self.output.as_deref().map(table_markdown).unwrap_or_default(),
             Screen::Flows => self.flows.as_ref().map(flows_markdown).unwrap_or_default(),
@@ -97,21 +97,12 @@ impl App {
     }
 
     /// The findings that are listed, with their paths, and what was left out.
-    fn findings_markdown(&self) -> String {
+    fn listed_findings_markdown(&self) -> String {
         let findings = &self.findings;
-        let mut out = String::new();
-        for finding in findings.visible.iter().filter_map(|at| findings.all.get(*at)) {
-            out.push_str(&crate::findings::markdown_of(finding));
-            out.push('\n');
-        }
-        if !findings.filter.is_empty() || !findings.severities.is_empty() {
-            out.push_str(&format!("_{} of {} findings: a filter was set._\n\n", findings.visible.len(), findings.all.len()));
-        }
-        if !findings.left_out.is_empty() {
-            out.push_str("### Left out or not assessed\n\n");
-            findings.left_out.iter().for_each(|note| out.push_str(&format!("- {}\n", inline(note))));
-        }
-        out
+        let listed = findings.visible.iter().filter_map(|at| findings.all.get(*at));
+        let filtered = !findings.filter.is_empty() || !findings.severities.is_empty();
+        let filtered = filtered.then_some((findings.visible.len(), findings.all.len()));
+        findings_markdown(listed, filtered, &findings.left_out)
     }
 
     /// Build a condensed console-history string from recent REPL entries and the current
@@ -157,11 +148,33 @@ impl App {
     }
 }
 
-fn transcript_markdown(transcript: &[AgentEntry]) -> String {
+/// Findings with their paths. `filtered` is how many of how many there are, when a filter was
+/// set, and `left_out` is what was not reported or not looked at.
+pub(crate) fn findings_markdown<'a>(
+    findings: impl IntoIterator<Item = &'a crate::agent::finding::Finding>,
+    filtered: Option<(usize, usize)>,
+    left_out: &[String],
+) -> String {
+    let mut out = String::new();
+    for finding in findings {
+        out.push_str(&crate::findings::markdown_of(finding));
+        out.push('\n');
+    }
+    if let Some((shown, all)) = filtered {
+        out.push_str(&format!("_{shown} of {all} findings: a filter was set._\n\n"));
+    }
+    if !left_out.is_empty() {
+        out.push_str("### Left out or not assessed\n\n");
+        left_out.iter().for_each(|note| out.push_str(&format!("- {}\n", inline(note))));
+    }
+    out
+}
+
+pub(crate) fn transcript_markdown(transcript: &[AgentEntry]) -> String {
     let mut content = String::new();
     for entry in transcript {
         match entry {
-            AgentEntry::UserQuery(t) => content.push_str(&format!("## ❯ {}\n\n", t)),
+            AgentEntry::UserQuery(t) => content.push_str(&format!("## ❯ {}\n\n", t.replace('\n', " "))),
             AgentEntry::Text(t) => content.push_str(&format!("{}\n\n", t)),
             AgentEntry::Thinking(t) => {
                 let preview: String = t.chars().take(200).collect();
@@ -194,7 +207,7 @@ fn transcript_markdown(transcript: &[AgentEntry]) -> String {
 }
 
 /// A table with what the project says escaped.
-fn table_markdown(table: &ResultTable) -> String {
+pub(crate) fn table_markdown(table: &ResultTable) -> String {
     let row = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
     let mut out = format!("## {}\n\n", inline(&table.title));
     if !table.columns.is_empty() {
@@ -207,7 +220,7 @@ fn table_markdown(table: &ResultTable) -> String {
     out
 }
 
-fn flows_markdown(flows: &FlowSet) -> String {
+pub(crate) fn flows_markdown(flows: &FlowSet) -> String {
     let mut out = format!("## {}\n\n_Total: {} flow(s)_\n\n", inline(&flows.title), flows.total);
     for flow in &flows.flows {
         out.push_str(&format!("### Flow {}: {} to {}\n\n", flow.id, code_span(&flow.source), code_span(&flow.sink)));

@@ -1,6 +1,6 @@
 //! Serde structs mirroring the engine's NDJSON protocol responses.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// A clickable starter question shown in the empty Output panel.
 #[derive(Debug, Clone)]
@@ -50,7 +50,7 @@ pub struct Cell {
 
 /// A single step in a data flow, as emitted by the engine's `flows` command. `kind` is one of
 /// `source` / `propagation` / `sanitizer` / `external` / `sink` and drives icon + colour.
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct FlowStep {
     #[serde(default)]
     pub kind: String,
@@ -73,7 +73,7 @@ pub struct FlowStep {
 }
 
 /// A single data flow: an ordered list of steps from a source to a sink.
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Flow {
     #[serde(default)]
     #[allow(dead_code)]
