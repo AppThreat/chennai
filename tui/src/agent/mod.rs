@@ -1474,7 +1474,7 @@ const CONTINUED_MAX_TOKENS: u32 = 32_768;
 /// How a built-in stage such as the refuter gives its answer.
 #[derive(Clone, Copy)]
 pub(crate) struct Answering<'a> {
-    pub tool: &'a str,
+    pub tools: &'a [&'a str],
     /// Set once the answer is accepted, which completes the run.
     pub given: &'a std::cell::Cell<bool>,
 }
@@ -1537,8 +1537,7 @@ pub(crate) fn drive(
         used: 0,
         error: None,
     };
-    let answer_tool = turns.answer.map(|a| [a.tool]);
-    let result_tools: &[&str] = answer_tool.as_ref().map_or(RESULT_TOOLS, |t| t);
+    let result_tools: &[&str] = turns.answer.map_or(RESULT_TOOLS, |a| a.tools);
     let mut turn = 0;
     let mut last_turn = false;
     let mut max_tokens = ctx.max_tokens;

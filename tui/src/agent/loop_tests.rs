@@ -499,7 +499,7 @@ fn a_built_in_stage_can_still_answer_at_its_limit() {
         system: "Built-in prompt.",
         tools: vec![json!({"name": "read_file"}), json!({"name": "review_finding"})],
         effort: None,
-        answer_tool: "review_finding",
+        answer_tools: &["review_finding"],
         dispatch: &mut dispatch,
     };
     let result = orchestrator::run_subagent_with(&ctx, "refuter", "The claim.", Limits::turns(2), Some(isolated));

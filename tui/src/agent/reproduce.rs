@@ -29,6 +29,8 @@ use std::time::Duration;
 
 const ROLE: &str = include_str!("../../agents/roles/reproducer.md");
 
+/// The tools that run a test of the model.
+const PROOF_TOOLS: [&str; 3] = ["run_reproducer", "run_bypass", "run_access"];
 const MAX_FILES: usize = 10;
 const MAX_FILE_BYTES: usize = 64 * 1024;
 const MAX_TOTAL_BYTES: usize = 256 * 1024;
@@ -508,7 +510,7 @@ fn reproduce_one(
     let mut runs = 0;
     let mut latest: Option<Reproduction> = None;
     let mut dispatch = |call_id: &str, name: &str, input: &Value| -> (ToolExecResult, bool) {
-        if !["run_reproducer", "run_bypass", "run_access"].contains(&name) {
+        if !PROOF_TOOLS.contains(&name) {
             return (dispatch_read_only(ctx, tools, call_id, name, input), false);
         }
         let reply = |content: String, is_error: bool| ToolExecResult {
@@ -554,7 +556,7 @@ fn reproduce_one(
             system: &role.body,
             tools: tools.to_vec(),
             effort: role.effort.clone(),
-            answer_tool: "run_reproducer",
+            answer_tools: &PROOF_TOOLS,
             dispatch: &mut dispatch,
         }),
     );
