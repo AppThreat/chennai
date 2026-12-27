@@ -1073,6 +1073,21 @@
         "reason": {
           "type": "string"
         },
+        "method": {
+          "description": "How it was made. Absent when nothing ran, and in reports of an earlier chennai.",
+          "enum": [
+            "marker",
+            "bypass",
+            "access"
+          ]
+        },
+        "runs": {
+          "description": "What each run was expected to print and what it did.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/proofRun"
+          }
+        },
         "image": {
           "type": [
             "string",
@@ -1094,6 +1109,34 @@
         "output": {
           "type": [
             "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "proofRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "case",
+        "expected_marker",
+        "printed_marker",
+        "exit"
+      ],
+      "properties": {
+        "case": {
+          "type": "string"
+        },
+        "expected_marker": {
+          "type": "boolean"
+        },
+        "printed_marker": {
+          "type": "boolean"
+        },
+        "exit": {
+          "description": "Null when the run did not end by itself.",
+          "type": [
+            "integer",
             "null"
           ]
         }

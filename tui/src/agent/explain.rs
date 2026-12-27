@@ -6,7 +6,7 @@
 
 use super::cwe::cwe_family;
 use super::finding::{Confidence, Finding, Location};
-use super::markdown::{clip, impact, review_words, visible};
+use super::markdown::{clip, impact, reproduction_words, review_words, visible};
 use super::proof::{FlowStep, ProofState};
 use crate::scan::source::Sources;
 
@@ -351,6 +351,12 @@ pub fn explanation(finding: &Finding, root: Option<&str>, how: &str) -> Vec<Line
     out.heading("What is known");
     out.text(2, format!("Proof: {}. {}.", f.proof.state.words(), f.proof.reason.trim_end_matches('.')));
     out.text(2, format!("Review: {}.", review_words(f)));
+    if let Some(reproduction) = &f.reproduction {
+        out.text(2, format!("Reproduction: {}. {}.", reproduction_words(f), reproduction.reason.trim_end_matches('.')));
+        for run in &reproduction.runs {
+            out.text(4, format!("{}.", run.words()));
+        }
+    }
     if let Some(triage) = &f.triage {
         out.text(2, format!("Decision: {}.", triage.words()));
     } else if !f.reviewed() {

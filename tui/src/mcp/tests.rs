@@ -16,7 +16,7 @@ fn go_project() -> TempDir {
 
 fn server(dirs: &[&Path]) -> Server {
     let allowed = dirs.iter().map(|d| d.real_path().unwrap()).collect();
-    Server::new(Options { allowed, analysis: false, eval: false, engine: None })
+    Server::new(Options { allowed, analysis: false, eval: false, exploits: false, exploit_image: None, engine: None })
 }
 
 fn call(server: &mut Server, name: &str, arguments: Value) -> (String, bool) {
@@ -79,11 +79,11 @@ fn messages_get_one_line_each_and_notifications_none() {
 
 #[test]
 fn free_expressions_are_offered_only_when_allowed() {
-    let options = |allow| Options { allowed: Vec::new(), analysis: allow, eval: allow, engine: None };
+    let options = |allow| Options { allowed: Vec::new(), analysis: allow, eval: allow, exploits: allow, exploit_image: None, engine: None };
     let names = |allow| -> Vec<String> {
         tools::definitions(&options(allow)).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
     };
-    for name in ["evaluate", "scan"].map(String::from) {
+    for name in ["evaluate", "scan", "prove_bypass", "prove_access"].map(String::from) {
         assert!(!names(false).contains(&name) && names(true).contains(&name));
     }
     let mut closed = server(&[]);
@@ -96,7 +96,7 @@ fn free_expressions_are_offered_only_when_allowed() {
 
 #[test]
 fn every_tool_has_a_schema_that_strict_clients_accept() {
-    for tool in tools::definitions(&Options { allowed: Vec::new(), analysis: true, eval: true, engine: None }) {
+    for tool in tools::definitions(&Options { allowed: Vec::new(), analysis: true, eval: true, exploits: true, exploit_image: None, engine: None }) {
         let name = tool["name"].as_str().unwrap();
         let properties = tool["inputSchema"]["properties"].as_object().unwrap();
         assert!(tool["description"].as_str().unwrap().len() > 20, "{name}");
@@ -283,7 +283,7 @@ fn a_prompt_brings_its_steps_and_the_rules() {
 fn a_scan_needs_a_folder_that_is_allowed() {
     let (inside, outside) = (go_project(), go_project());
     let allowed = vec![inside.path().real_path().unwrap()];
-    let mut server = Server::new(Options { allowed, analysis: true, eval: false, engine: None });
+    let mut server = Server::new(Options { allowed, analysis: true, eval: false, exploits: false, exploit_image: None, engine: None });
     let text = refused(&mut server, "scan", json!({"path": outside.path()}));
     assert!(text.contains("--allow-dir"), "{text}");
     assert!(!outside.path().join(".chen").exists());
@@ -312,7 +312,7 @@ fn the_python_sample_is_scanned_through_the_server() {
     fs::write(dir.path().join("new.py"), page("new")).unwrap();
 
     let allowed = vec![dir.path().real_path().unwrap()];
-    let mut server = Server::new(Options { allowed, analysis: true, eval: false, engine: None });
+    let mut server = Server::new(Options { allowed, analysis: true, eval: false, exploits: false, exploit_image: None, engine: None });
     let text = ok(&mut server, "scan", json!({"path": dir.path(), "since": "main"}));
     assert!(text.contains("1 asserted finding(s)") && text.contains("proven") && text.contains("new.py:7"), "{text}");
     assert!(!text.contains("old.py:7"), "{text}");
@@ -320,4 +320,56 @@ fn the_python_sample_is_scanned_through_the_server() {
     assert!(report.contains("scan: completed"), "{report}");
     // The project is open now, so that the other tools answer about it.
     assert!(ok(&mut server, "flows", json!({"sink": "check_output"})).contains("new.py"));
+}
+
+/// Runs real containers: `cargo test proof_ -- --ignored`. It pulls nothing.
+#[test]
+#[ignore = "needs a running docker or podman and a local image"]
+fn proof_over_the_protocol_for_a_recorded_finding() {
+    const IMAGE: &str = "python:3.14-slim";
+    // Below the build directory, which a runtime in a virtual machine can mount.
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    fs::create_dir_all(&base).unwrap();
+    let dir = tempfile::tempdir_in(base).unwrap();
+    for (name, content) in [("go.mod", "module example\n"), ("golem-report.json", GOLEM)] {
+        fs::write(dir.path().join(name), content).unwrap();
+    }
+    for name in ["main.go", "run.go"] {
+        fs::write(dir.path().join(name), "package main\n".repeat(40)).unwrap();
+    }
+    let source = dir.path().real_path().unwrap();
+    let mut server = Server::new(Options {
+        allowed: vec![source.clone()],
+        analysis: false,
+        eval: false,
+        exploits: true,
+        exploit_image: Some(IMAGE.into()),
+        engine: None,
+    });
+    ok(&mut server, "open_project", json!({"path": source}));
+    let answer = ok(&mut server, "report_finding", claim("CWE-78", 17));
+    let id = answer.split_whitespace().find_map(|w| w.find("F-").map(|at| &w[at..])).expect(&answer);
+    let id: String = id.chars().take_while(|c| *c == '-' || c.is_ascii_alphanumeric()).collect();
+
+    let test = "grep -q package /src/run.go && [ \"$CHENNAI_CASE\" = attack ] && echo \"$CHENNAI_MARKER\"; true\n";
+    let mut call = json!({"finding_id": id, "kind": "logic", "command": "sh t.sh",
+        "files": [{"path": "t.sh", "content": test}]});
+    let (text, failed) = self::call(&mut server, "prove_access", call.clone());
+    if failed && text.contains("docker nor podman") || text.contains("is not present") {
+        eprintln!("skipped: {text}");
+        return;
+    }
+    assert!(!failed, "{text}");
+    let proof: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(proof["state"], "reproduced", "{text}");
+    assert_eq!(proof["images"], json!([IMAGE]));
+    let report = ok(&mut server, "get_report", json!({"format": "detailed"}));
+    assert!(report.contains("by an access proof") || report.contains("an access proof"), "{report}");
+
+    call["image"] = json!("alpine:3.22");
+    let text = refused(&mut server, "prove_access", call.clone());
+    assert!(text.contains("must be one of"), "{text}");
+    call["network"] = json!("host");
+    let text = refused(&mut server, "prove_access", call);
+    assert!(text.contains("no argument network"), "{text}");
 }

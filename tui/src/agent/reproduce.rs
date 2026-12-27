@@ -11,22 +11,21 @@
 //! file and print the marker in its own code. The test's files are kept for a reader to judge.
 
 use crate::shared::programs::RealPath;
-use crate::shared::run::{self, Errors, Launch, Tool};
+use crate::shared::run;
 use super::budget::{weighted_tokens, Limits};
+use super::container::{random_hex, run_sandbox, valid_image, Runtime, Sandbox};
 use super::finding::Finding;
 use super::orchestrator::{run_subagent_with, Isolated};
-use super::record::{Reproduction, ReproductionState, StageStatus};
+use super::record::{ProofRun, Reproduction, ReproductionMethod, ReproductionState, StageStatus};
 use super::review::{
     check_citation, claim_json, dispatch_read_only, quoted_places, save, warn_of_role_file, worst, StageRun,
 };
-use super::{redact_secrets, AgentCtx, ToolExecResult};
+use super::{AgentCtx, ToolExecResult};
 use serde_json::{json, Value};
-use std::hash::{BuildHasher, Hasher};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const ROLE: &str = include_str!("../../agents/roles/reproducer.md");
 
@@ -34,12 +33,9 @@ const MAX_FILES: usize = 10;
 const MAX_FILE_BYTES: usize = 64 * 1024;
 const MAX_TOTAL_BYTES: usize = 256 * 1024;
 const MAX_COMMAND_BYTES: usize = 4 * 1024;
-/// The end of the output that is kept.
-const MAX_OUTPUT_BYTES: usize = 4 * 1024;
 /// The most runs of one finding.
 const MAX_RUNS: u32 = 4;
 const MIN_TOKENS_PER_FINDING: u64 = 20_000;
-const MARKER_VARIABLE: &str = "CHENNAI_MARKER";
 
 /// What `--reproduce` and its companions ask for.
 #[derive(Debug, Clone)]
@@ -53,265 +49,6 @@ impl Default for Options {
     fn default() -> Self {
         Options { image: None, timeout: Duration::from_secs(120) }
     }
-}
-
-/// One run of a test in a container.
-#[derive(Debug, Clone)]
-struct Sandbox {
-    /// Podman passes the host's proxy variables into a container unless told not to.
-    podman: bool,
-    name: String,
-    /// The label by which the containers of a run that was killed are found.
-    label: String,
-    image: String,
-    source: PathBuf,
-    files: PathBuf,
-    /// An empty file laid over this file of the source, for the control run.
-    masked: Option<(PathBuf, String)>,
-    marker: String,
-    command: String,
-    timeout: Duration,
-}
-
-/// The arguments for `docker run` or `podman run`. Every restriction of the sandbox is here.
-fn container_args(s: &Sandbox) -> Vec<String> {
-    let seconds = s.timeout.as_secs().max(1);
-    let bind = |from: &Path, to: &str| format!("type=bind,source={},target={to},readonly", from.display());
-    let mut args: Vec<String> = [
-        "run",
-        "--rm",
-        "--pull=never",
-        "--network=none",
-        "--ipc=none",
-        "--read-only",
-        "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=64m,mode=1777",
-        "--cap-drop=ALL",
-        "--security-opt=no-new-privileges",
-        "--user=65534:65534",
-        "--memory=512m",
-        "--memory-swap=512m",
-        "--pids-limit=256",
-        "--cpus=1",
-        "--no-healthcheck",
-        "--log-driver=none",
-    ]
-    .map(String::from)
-    .into();
-    // Bounds a test that keeps running when chennai itself is killed.
-    args.push(format!("--ulimit=cpu={seconds}"));
-    args.push("--ulimit=nofile=1024".into());
-    if s.podman {
-        args.push("--http-proxy=false".into());
-    }
-    // A client configuration can add proxy variables, which would carry their credentials in.
-    for name in ["HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "ALL_PROXY", "NO_PROXY"] {
-        args.push(format!("--env={name}="));
-        args.push(format!("--env={}=", name.to_ascii_lowercase()));
-    }
-    args.push("--env=HOME=/tmp".into());
-    args.push(format!("--env={MARKER_VARIABLE}={}", s.marker));
-    args.push(format!("--name={}", s.name));
-    args.push(format!("--label={}", s.label));
-    args.push(format!("--mount={}", bind(&s.source, "/src")));
-    args.push(format!("--mount={}", bind(&s.files, "/repro")));
-    if let Some((empty, target)) = &s.masked {
-        args.push(format!("--mount={}", bind(empty, &format!("/src/{target}"))));
-    }
-    args.push("--workdir=/repro".into());
-    args.push("--entrypoint=/bin/sh".into());
-    args.push(s.image.clone());
-    args.push("-c".into());
-    args.push(s.command.clone());
-    args
-}
-
-/// A container runtime that answers.
-#[derive(Debug, Clone)]
-struct Runtime {
-    program: PathBuf,
-    podman: bool,
-}
-
-impl Runtime {
-    /// Docker, else podman. Only programs in absolute directories of `PATH` are considered, and
-    /// none inside the analyzed project.
-    fn find(source: &Path) -> Option<Runtime> {
-        let path = crate::shared::environment::var_os("PATH")?;
-        for name in ["docker", "podman"] {
-            let found = std::env::split_paths(&path)
-                .filter(|dir| dir.is_absolute() && !dir.starts_with(source))
-                .map(|dir| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
-                .find(|p| p.is_file());
-            let Some(program) = found else { continue };
-            let runtime = Runtime { program, podman: name == "podman" };
-            if runtime.call(&["info"], Duration::from_secs(20)).is_some() {
-                return Some(runtime);
-            }
-        }
-        None
-    }
-
-    /// The output of a command of the runtime that succeeds within `timeout`.
-    fn call(&self, args: &[&str], timeout: Duration) -> Option<String> {
-        let mut child = Launch::new(Tool::Container, &self.program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Errors::Null)
-            .spawn()
-            .ok()?;
-        let mut stdout = child.take_stdout()?;
-        let reader = std::thread::spawn(move || {
-            let mut out = String::new();
-            let _ = stdout.read_to_string(&mut out);
-            out
-        });
-        let start = Instant::now();
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    let out = reader.join().ok()?;
-                    return status.success().then_some(out);
-                }
-                Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(50)),
-                _ => {
-                    child.kill();
-                    return None;
-                }
-            }
-        }
-    }
-
-    fn has_image(&self, image: &str) -> bool {
-        self.call(&["image", "inspect", image], Duration::from_secs(30)).is_some()
-    }
-
-    /// The local images that are official ones, which say nothing about the user's own work.
-    fn official_images(&self) -> Vec<String> {
-        let listed = self
-            .call(&["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"], Duration::from_secs(30))
-            .unwrap_or_default();
-        let mut images: Vec<String> = listed
-            .lines()
-            .map(str::trim)
-            .filter(|l| {
-                let name = l.strip_prefix("docker.io/library/").unwrap_or(l);
-                !name.contains('/') && !name.contains("<none>") && valid_image(l)
-            })
-            .map(String::from)
-            .collect();
-        images.sort();
-        images.dedup();
-        images.truncate(30);
-        images
-    }
-
-    fn remove(&self, name: &str) {
-        let _ = self.call(&["rm", "--force", name], Duration::from_secs(30));
-    }
-}
-
-/// An image reference that cannot be read as an option.
-fn valid_image(image: &str) -> bool {
-    image.len() <= 255
-        && image.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && image.chars().all(|c| c.is_ascii_alphanumeric() || "._-/:@".contains(c))
-}
-
-#[derive(Debug)]
-struct RunOutput {
-    /// `None` when the runtime did not start or the run was stopped.
-    exit: Option<i32>,
-    timed_out: bool,
-    cancelled: bool,
-    printed_marker: bool,
-    /// The end of standard output and standard error.
-    output: String,
-}
-
-/// Read a stream to its end, keeping its last bytes and noting whether `marker` passed by.
-fn drain(mut stream: impl Read, marker: &[u8]) -> (bool, Vec<u8>) {
-    let mut tail: Vec<u8> = Vec::new();
-    let mut seen = false;
-    let mut buffer = [0u8; 8192];
-    while let Ok(n) = stream.read(&mut buffer) {
-        if n == 0 {
-            break;
-        }
-        // The tail is longer than the marker, so a marker split between reads is found.
-        let from = tail.len().saturating_sub(marker.len());
-        tail.extend_from_slice(&buffer[..n]);
-        seen |= tail[from..].windows(marker.len()).any(|w| w == marker);
-        let excess = tail.len().saturating_sub(MAX_OUTPUT_BYTES);
-        tail.drain(..excess);
-    }
-    (seen, tail)
-}
-
-/// Run one container and remove it, whatever happens.
-fn run_sandbox(runtime: &Runtime, sandbox: &Sandbox, cancel: &AtomicBool) -> Result<RunOutput, String> {
-    run::note_containers(&runtime.program).map_err(|e| format!("cannot note the container: {e}"))?;
-    let mut launch = Launch::new(Tool::Container, &runtime.program);
-    launch.reads(&sandbox.source).reads(&sandbox.files);
-    if let Some((empty, _)) = &sandbox.masked {
-        launch.reads(empty);
-    }
-    let mut child = launch
-        .args(container_args(sandbox))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Errors::Piped)
-        .spawn()
-        .map_err(|e| format!("cannot start the container runtime: {e}"))?;
-    let stdout = child.take_stdout().ok_or("no output")?;
-    let stderr = child.take_stderr().ok_or("no output")?;
-    let marker = sandbox.marker.clone().into_bytes();
-    let marker_too = marker.clone();
-    let out = std::thread::spawn(move || drain(stdout, &marker));
-    let err = std::thread::spawn(move || drain(stderr, &marker_too));
-
-    let start = Instant::now();
-    let (mut timed_out, mut cancelled) = (false, false);
-    let exit = loop {
-        if let Ok(Some(status)) = child.try_wait() {
-            break status.code();
-        }
-        timed_out = start.elapsed() > sandbox.timeout;
-        cancelled = cancel.load(Ordering::Relaxed);
-        if timed_out || cancelled {
-            runtime.remove(&sandbox.name);
-            child.kill();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    // `--rm` removes it after a normal end; this covers a client that died first.
-    runtime.remove(&sandbox.name);
-
-    let (seen_out, tail_out) = out.join().map_err(|_| "cannot read the output")?;
-    let (seen_err, tail_err) = err.join().map_err(|_| "cannot read the output")?;
-    let mut output = String::from_utf8_lossy(&tail_out).into_owned();
-    if !tail_err.is_empty() {
-        output.push_str("\n--- standard error ---\n");
-        output.push_str(&String::from_utf8_lossy(&tail_err));
-    }
-    Ok(RunOutput {
-        exit,
-        timed_out,
-        cancelled,
-        printed_marker: seen_out || seen_err,
-        output: redact_secrets(&output),
-    })
-}
-
-/// A marker no file can contain in advance.
-fn random_hex() -> String {
-    let part = || {
-        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-        hasher.write_u32(std::process::id());
-        format!("{:016x}", hasher.finish())
-    };
-    format!("{}{}", part(), part())[..24].to_string()
 }
 
 struct TestFile {
@@ -383,32 +120,82 @@ fn directory(parent: &Path, name: &Path) -> Result<PathBuf, String> {
     Ok(at)
 }
 
-fn write_new(path: &Path, content: &str) -> Result<(), String> {
+fn write_new(path: &Path, content: &[u8]) -> Result<(), String> {
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
-        .and_then(|mut f| f.write_all(content.as_bytes()))
+        .and_then(|mut f| f.write_all(content))
         .and_then(|()| readable_by_all(path, 0o644))
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 /// What every run of one finding needs.
-struct Bench<'a> {
-    runtime: &'a Runtime,
-    reports: &'a Path,
-    source: &'a Path,
+pub(super) struct Bench<'a> {
+    pub(super) runtime: &'a Runtime,
+    pub(super) reports: &'a Path,
+    pub(super) source: &'a Path,
     /// The file of the sink, relative to the source root.
-    sink: String,
-    finding_id: String,
+    pub(super) sink: String,
+    pub(super) finding_id: String,
     /// The images a test may use. The first is used when it names none.
-    images: &'a [String],
-    timeout: Duration,
+    pub(super) images: &'a [String],
+    pub(super) timeout: Duration,
+}
+
+/// The files of one call, written and ready to be run.
+pub(super) struct Prepared {
+    /// The directory of this call below `reproducers/`.
+    pub(super) run: PathBuf,
+    repro: PathBuf,
+    /// The files that are kept for a reader, relative to the reports directory.
+    pub(super) written: Vec<String>,
+    /// The reports directory, without links.
+    reports: PathBuf,
+    /// An empty file, laid over the sink's file for a control run.
+    pub(super) empty: PathBuf,
+    pub(super) image: String,
+    pub(super) command: String,
+}
+
+impl Prepared {
+    /// Keep a file of chennai's in the directory of the call, and list it with the test's files.
+    pub(super) fn keep(&mut self, name: &str, content: &[u8]) -> Result<PathBuf, String> {
+        let path = self.run.join(name);
+        write_new(&path, content)?;
+        self.written.push(path.strip_prefix(&self.reports).unwrap_or(&path).to_string_lossy().into_owned());
+        Ok(path)
+    }
+
+    pub(super) fn result(
+        &self,
+        method: ReproductionMethod,
+        state: ReproductionState,
+        reason: String,
+        runs: Vec<ProofRun>,
+        output: &str,
+    ) -> Reproduction {
+        Reproduction {
+            state,
+            reason,
+            method: Some(method),
+            runs,
+            image: Some(self.image.clone()),
+            command: Some(self.command.clone()),
+            files: self.written.clone(),
+            output: Some(output.to_string()),
+        }
+    }
+}
+
+/// Paths that a `--mount` argument can express.
+pub(super) fn mount_safe(path: &Path) -> bool {
+    !path.to_string_lossy().contains([',', '"', '\n'])
 }
 
 impl Bench<'_> {
-    /// Run one `run_reproducer` call: the test, and the control when the test printed its marker.
-    fn attempt(&self, input: &Value, cancel: &AtomicBool) -> Result<Reproduction, String> {
+    /// Check the test of a call and write its files.
+    pub(super) fn prepare(&self, input: &Value) -> Result<Prepared, String> {
         let files = test_files(input)?;
         let command = input.get("command").and_then(Value::as_str).unwrap_or_default();
         if command.trim().is_empty() || command.len() > MAX_COMMAND_BYTES {
@@ -435,40 +222,62 @@ impl Bench<'_> {
                 directory(&repro, parent)?;
             }
             let path = repro.join(&file.path);
-            write_new(&path, &file.content)?;
+            write_new(&path, file.content.as_bytes())?;
             written.push(path.strip_prefix(&reports).unwrap_or(&path).to_string_lossy().into_owned());
         }
         let empty = run.join("empty");
-        write_new(&empty, "")?;
+        write_new(&empty, b"")?;
 
-        let mount_safe = |p: &Path| !p.to_string_lossy().contains([',', '"', '\n']);
         if !mount_safe(self.source) || !mount_safe(&repro) || !mount_safe(Path::new(&self.sink)) {
             return Err("a path holds a comma or quote, which a container mount cannot express".into());
         }
-        let mut sandbox = Sandbox {
-            podman: self.runtime.podman,
-            name: format!("chennai-repro-{token}"),
-            label: run::container_label().map_err(|e| format!("no folder for this run: {e}"))?,
+        Ok(Prepared {
+            run,
+            repro,
+            written,
+            reports,
+            empty,
             image: image.clone(),
-            source: self.source.to_path_buf(),
-            files: repro,
-            masked: None,
-            marker: format!("CHENNAI-{}", random_hex()),
             command: command.to_string(),
+        })
+    }
+
+    /// A container for one run, with a marker and a name of its own.
+    pub(super) fn sandbox(&self, prepared: &Prepared) -> Result<Sandbox, String> {
+        Ok(Sandbox {
+            podman: self.runtime.podman,
+            name: format!("chennai-repro-{}", random_hex()),
+            label: run::container_label().map_err(|e| format!("no folder for this run: {e}"))?,
+            image: prepared.image.clone(),
+            source: self.source.to_path_buf(),
+            files: prepared.repro.clone(),
+            overlay: None,
+            input: None,
+            case: None,
+            marker: format!("CHENNAI-{}", random_hex()),
+            command: prepared.command.clone(),
             timeout: self.timeout,
+        })
+    }
+
+    /// Run one `run_reproducer` call: the test, and the control when the test printed its marker.
+    pub(super) fn attempt(&self, input: &Value, cancel: &AtomicBool) -> Result<Reproduction, String> {
+        let prepared = self.prepare(input)?;
+        let sandbox = self.sandbox(&prepared)?;
+        let seen = |case: &str, expected_marker, out: &super::container::RunOutput| ProofRun {
+            case: case.into(),
+            expected_marker,
+            printed_marker: out.printed_marker,
+            exit: out.exit,
         };
-        let result = |state, reason: String, output: &str| Reproduction {
-            state,
-            reason,
-            image: Some(image.clone()),
-            command: Some(command.to_string()),
-            files: written.clone(),
-            output: Some(output.to_string()),
+        let result = |state, reason, runs, output: &str| {
+            prepared.result(ReproductionMethod::Marker, state, reason, runs, output)
         };
 
         let first = run_sandbox(self.runtime, &sandbox, cancel)?;
+        let mut runs = vec![seen("test", true, &first)];
         if first.cancelled {
-            return Ok(result(ReproductionState::Error, "the run was cancelled".into(), &first.output));
+            return Ok(result(ReproductionState::Error, "the run was cancelled".into(), runs, &first.output));
         }
         if !first.printed_marker {
             let (state, reason) = match first.exit {
@@ -486,13 +295,13 @@ impl Bench<'_> {
                     format!("the test ended with exit {code} without printing the marker"),
                 ),
             };
-            return Ok(result(state, reason, &first.output));
+            return Ok(result(state, reason, runs, &first.output));
         }
 
-        sandbox.name = format!("chennai-repro-{}", random_hex());
-        sandbox.marker = format!("CHENNAI-{}", random_hex());
-        sandbox.masked = Some((empty, self.sink.clone()));
-        let control = run_sandbox(self.runtime, &sandbox, cancel)?;
+        let mut masked = self.sandbox(&prepared)?;
+        masked.overlay = Some((prepared.empty.clone(), self.sink.clone()));
+        let control = run_sandbox(self.runtime, &masked, cancel)?;
+        runs.push(seen("test_sink_emptied", false, &control));
         let (state, reason) = if control.cancelled || matches!(control.exit, Some(125)) {
             (
                 ReproductionState::Error,
@@ -518,7 +327,7 @@ impl Bench<'_> {
                 ),
             )
         };
-        Ok(result(state, reason, &first.output))
+        Ok(result(state, reason, runs, &first.output))
     }
 }
 
@@ -526,6 +335,8 @@ fn not_attempted(reason: impl Into<String>) -> Reproduction {
     Reproduction {
         state: ReproductionState::NotAttempted,
         reason: reason.into(),
+        method: None,
+        runs: Vec::new(),
         image: None,
         command: None,
         files: Vec::new(),
@@ -607,6 +418,8 @@ pub fn run(ctx: &AgentCtx, options: &Options, allowance: Option<u64>, max_turns:
     let role = super::parse_frontmatter(ROLE);
     let mut tools = super::tools::read_only_tool_definitions(ctx);
     tools.push(super::tools::run_reproducer_tool());
+    tools.push(super::tools::run_bypass_tool());
+    tools.push(super::tools::run_access_tool());
 
     let started = weighted_tokens(&ctx.token_ledger.lock().unwrap().snapshot());
     let mut status = StageStatus::Completed;
@@ -695,7 +508,7 @@ fn reproduce_one(
     let mut runs = 0;
     let mut latest: Option<Reproduction> = None;
     let mut dispatch = |call_id: &str, name: &str, input: &Value| -> (ToolExecResult, bool) {
-        if name != "run_reproducer" {
+        if !["run_reproducer", "run_bypass", "run_access"].contains(&name) {
             return (dispatch_read_only(ctx, tools, call_id, name, input), false);
         }
         let reply = |content: String, is_error: bool| ToolExecResult {
@@ -709,13 +522,19 @@ fn reproduce_one(
         if runs >= MAX_RUNS {
             return (reply(format!("no more than {MAX_RUNS} runs"), true), true);
         }
-        match bench.attempt(input, &ctx.cancel) {
+        let outcome = match name {
+            "run_bypass" => bench.bypass(input, &ctx.cancel),
+            "run_access" => bench.access(input, &ctx.cancel),
+            _ => bench.attempt(input, &ctx.cancel),
+        };
+        match outcome {
             Ok(outcome) => {
                 runs += 1;
                 let done = outcome.state == ReproductionState::Reproduced;
                 let content = json!({
                     "state": outcome.state,
                     "reason": outcome.reason,
+                    "runs": outcome.runs,
                     "output": outcome.output,
                 })
                 .to_string();
@@ -754,83 +573,6 @@ fn reproduce_one(
 mod tests {
     use super::*;
 
-    fn sandbox() -> Sandbox {
-        Sandbox {
-            podman: false,
-            name: "chennai-repro-x".into(),
-            label: "chennai.run=chennai-run-x".into(),
-            image: "debian:stable-slim".into(),
-            source: "/work/project".into(),
-            files: "/work/reports/reproducers/F-1/run-1/files".into(),
-            masked: None,
-            marker: "CHENNAI-abc".into(),
-            command: "sh t.sh; --privileged".into(),
-            timeout: Duration::from_secs(30),
-        }
-    }
-
-    #[test]
-    fn every_flag_of_the_sandbox() {
-        let expected = [
-            "run",
-            "--rm",
-            "--pull=never",
-            "--network=none",
-            "--ipc=none",
-            "--read-only",
-            "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=64m,mode=1777",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges",
-            "--user=65534:65534",
-            "--memory=512m",
-            "--memory-swap=512m",
-            "--pids-limit=256",
-            "--cpus=1",
-            "--no-healthcheck",
-            "--log-driver=none",
-            "--ulimit=cpu=30",
-            "--ulimit=nofile=1024",
-            "--env=HTTP_PROXY=",
-            "--env=http_proxy=",
-            "--env=HTTPS_PROXY=",
-            "--env=https_proxy=",
-            "--env=FTP_PROXY=",
-            "--env=ftp_proxy=",
-            "--env=ALL_PROXY=",
-            "--env=all_proxy=",
-            "--env=NO_PROXY=",
-            "--env=no_proxy=",
-            "--env=HOME=/tmp",
-            "--env=CHENNAI_MARKER=CHENNAI-abc",
-            "--name=chennai-repro-x",
-            "--label=chennai.run=chennai-run-x",
-            "--mount=type=bind,source=/work/project,target=/src,readonly",
-            "--mount=type=bind,source=/work/reports/reproducers/F-1/run-1/files,target=/repro,readonly",
-            "--workdir=/repro",
-            "--entrypoint=/bin/sh",
-            "debian:stable-slim",
-            "-c",
-            "sh t.sh; --privileged",
-        ];
-        assert_eq!(container_args(&sandbox()), expected);
-
-        let mut other = sandbox();
-        other.podman = true;
-        other.masked = Some(("/work/empty".into(), "src/a.py".into()));
-        let args = container_args(&other);
-        assert!(args.contains(&"--http-proxy=false".to_string()));
-        assert!(args.contains(&"--mount=type=bind,source=/work/empty,target=/src/src/a.py,readonly".to_string()));
-        assert_eq!(args.len(), expected.len() + 2);
-    }
-
-    #[test]
-    fn image_names_cannot_be_options() {
-        assert!(valid_image("docker.io/library/python:3.13@sha256:ab"));
-        for bad in ["--privileged", "-v", "a b", "", "a;b"] {
-            assert!(!valid_image(bad), "{bad}");
-        }
-    }
-
     #[test]
     fn test_files_stay_below_their_directory() {
         let file = |path: &str| json!({"files": [{"path": path, "content": "x"}]});
@@ -854,34 +596,6 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), dir.path().join("reproducers")).unwrap();
         assert!(directory(dir.path(), Path::new("reproducers/F-1")).is_err());
         assert!(std::fs::read_dir(outside.path()).unwrap().next().is_none());
-    }
-
-    #[test]
-    fn the_marker_is_found_across_reads_and_the_output_stays_short() {
-        struct Pieces(Vec<&'static [u8]>);
-        impl Read for Pieces {
-            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-                if self.0.is_empty() {
-                    return Ok(0);
-                }
-                let piece = self.0.remove(0);
-                buffer[..piece.len()].copy_from_slice(piece);
-                Ok(piece.len())
-            }
-        }
-        let (seen, tail) = drain(Pieces(vec![b"xx MAR", b"KER yy"]), b"MARKER");
-        assert!(seen);
-        assert_eq!(tail, b"xx MARKER yy");
-        let long = vec![b'a'; MAX_OUTPUT_BYTES * 3];
-        let (seen, tail) = drain(&long[..], b"MARKER");
-        assert!(!seen);
-        assert_eq!(tail.len(), MAX_OUTPUT_BYTES);
-    }
-
-    #[test]
-    fn markers_differ() {
-        assert_ne!(random_hex(), random_hex());
-        assert_eq!(random_hex().len(), 24);
     }
 
     /// Runs real containers: `cargo test sandbox_holds -- --ignored --nocapture`. It uses an image
@@ -960,10 +674,16 @@ mod tests {
         let stopped = run("sleep 60", &slow);
         assert_eq!(stopped.state, ReproductionState::Error);
         assert!(stopped.reason.contains("longer than"), "{}", stopped.reason);
-        let left = runtime
-            .call(&["ps", "--all", "--filter", "name=chennai-repro-", "--format", "{{.Names}}"], Duration::from_secs(30))
+        let listed = runtime
+            .call(
+                &["ps", "--all", "--no-trunc", "--filter", "name=chennai-repro-", "--format", "{{.Names}} {{.Mounts}}"],
+                Duration::from_secs(30),
+            )
             .unwrap();
-        assert!(left.trim().is_empty(), "{left}");
+        // Other tests run containers at the same time, so only those of this source count.
+        let folder = dir.path().file_name().unwrap().to_string_lossy();
+        let left: Vec<&str> = listed.lines().filter(|l| l.contains(folder.as_ref())).collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 
     /// The whole stage with a scripted model and a real container.

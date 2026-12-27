@@ -34,6 +34,8 @@ pub mod markdown;
 pub mod rate;
 pub mod record;
 pub mod state;
+pub mod container;
+pub mod prove;
 pub mod reproduce;
 pub mod review;
 pub mod threat_model;

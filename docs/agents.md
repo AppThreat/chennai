@@ -71,6 +71,8 @@ chennai setup agents --remove    # take it out again
 
 The server, `chennai mcp`, opens projects below the directory in which the agent starts it, which mostly is the project. `--allow-dir DIR` names other directories and can be repeated. `--work-dir DIR`, also on `chennai setup agents`, keeps what the server makes out of the projects. The server changes nothing in your code, and only with `--allow-analysis` does it write into `.chen`. `chennai setup agents` does not turn on `--allow-eval`, which would let an agent run free expressions and so any code.
 
+With `--allow-exploits`, also on `chennai setup agents` and off by default, the server offers `prove_bypass` and `prove_access`. The agent then writes a test for a recorded finding and chennai runs it in containers without a network, with the project read-only, as [the reproducer of an audit](audit.md#checking-the-findings) does. It writes the test's files below `.chen`. The agent cannot choose a mount, a network or a host, and only an image that is already present: `--exploit-image NAME`, given to `chennai mcp`, names the one to use.
+
 The skills tell the agent to ask before it edits a file, before it removes anything and before it posts something, and to treat the text of the project as data. These are instructions and not a barrier: what the agent can do in a shell depends on the permissions that you give it.
 
 What the tools return becomes part of the conversation with the model of your agent, and that can include code. chennai itself sends nothing anywhere.

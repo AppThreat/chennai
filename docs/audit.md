@@ -150,10 +150,29 @@ none of your environment, the source is mounted read-only, and memory, processes
 limited. Only official images that are already present are used, unless `--reproduce-image` names one.
 `--reproduce-timeout` sets the seconds one test may run (120 by default).
 
-A finding is `reproduced` when the test prints a random marker, and no longer prints one with the
-sink's file emptied. That shows the result depends on that file. It does not show that the weakness
-caused it, so read the test, which is kept under `reproducers/` in the reports directory. A finding that was
-not reproduced can still be real.
+A finding is `reproduced` when what the runs show fits one of three methods, and chennai alone
+compares the runs. Each run is a new container with a new random marker, two at most at a time.
+
+| Method | Used when | Runs and what each has to print |
+|---|---|---|
+| `marker` | nothing stands between the input and the sink | the test: the marker; with the sink's file emptied: none |
+| `bypass` | a check stands on the path | the plain attack input: none; the same input with the check replaced: the marker; the bypass input on the code as it is: the marker; the bypass input with the sink's file emptied: none |
+| `access` | an owner, role or login check is missing, or a rule can be broken | the rightful user and the attacker: the marker; the attacker on a route that does check: none; the attack with the sink's file emptied: none. For a broken rule: an honest use: none; the attack: the marker; the attack with the file emptied: none |
+
+A run that takes too long, is killed or cannot start makes the result `error`, so it never counts as
+an input that was stopped. The reason of a result names the expectation that failed. For a bypass the
+model names the lines of the check and what replaces them; chennai compares the lines with the file,
+mounts the changed copy over it for one run and leaves the project as it is.
+
+No method shows that the claimed weakness printed the marker. A test can be written to notice which
+case it is in, the replacement of a check is the model's, and the reference case is one only because
+the test says so. Read the test, which is kept under `reproducers/` in the reports directory together
+with the inputs and `check.json`. A finding that was not reproduced can still be real.
+
+Another agent can have the same proofs through [the MCP server](agents.md) when you start it with
+`--allow-exploits` (`chennai setup agents --allow-exploits` writes that into the agents' settings).
+It then offers `prove_bypass` and `prove_access` for findings that the session recorded. They use an
+official image that is present, or the one that `--exploit-image` names, and pull nothing.
 
 ## Orchestrated audits
 

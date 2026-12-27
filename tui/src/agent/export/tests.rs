@@ -138,6 +138,8 @@ fn full() -> Report {
     proven.reproduction = Some(Reproduction {
         state: ReproductionState::Reproduced,
         reason: "The marker was printed.".into(),
+        method: None,
+        runs: Vec::new(),
         image: Some("python:3.12".into()),
         command: Some("python test.py".into()),
         files: vec!["reproduce/test.py".into()],
@@ -317,6 +319,8 @@ pub fn hostile() -> Report {
     f.reproduction = Some(Reproduction {
         state: ReproductionState::Reproduced,
         reason: HOSTILE.into(),
+        method: None,
+        runs: Vec::new(),
         image: Some(HOSTILE.into()),
         command: Some(format!("~~~\n```\n{HOSTILE}")),
         files: vec![HOSTILE.into()],

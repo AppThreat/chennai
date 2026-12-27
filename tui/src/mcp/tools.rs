@@ -240,6 +240,10 @@ pub fn definitions(options: &Options) -> Vec<Value> {
     if !options.analysis {
         tools.retain(|tool| tool["name"] != "scan");
     }
+    if options.exploits {
+        tools.push(prove_tool("prove_bypass", agent::tools::run_bypass_tool()));
+        tools.push(prove_tool("prove_access", agent::tools::run_access_tool()));
+    }
     if options.eval {
         let mut evaluate = tool(
             "evaluate",
@@ -258,6 +262,29 @@ pub fn definitions(options: &Options) -> Vec<Value> {
         tools.push(evaluate);
     }
     tools
+}
+
+/// A proof of the reproducer as a tool of the server, for a finding that the session recorded.
+fn prove_tool(name: &str, agent_tool: Value) -> Value {
+    let mut properties = agent_tool["input_schema"]["properties"].clone();
+    properties["finding_id"] = json!({"type": "string", "description": "Id of a finding of this session"});
+    properties["image"] = json!({
+        "type": "string",
+        "description": "One of the local images that the answer lists. The default is the first",
+    });
+    let required: Vec<&str> = agent_tool["input_schema"]["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let description = format!(
+        "{} The finding must be recorded with report_finding first. It runs your test in containers \
+         and writes its files below .chen in the project. The target is only the mounted project, \
+         never an address.",
+        agent_tool["description"].as_str().unwrap_or_default()
+    );
+    tool(name, &description, properties, &required, false)
 }
 
 const REVIEW: &str = "Record the verdict on a finding after trying to disprove it from the code. A \

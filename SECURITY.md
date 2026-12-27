@@ -21,9 +21,10 @@ never a weaker one. Read the threat model of a project that you do not trust bef
 
 chennai does not run the build scripts, tests or package managers of a project unless you ask:
 `--allow-build` compiles Rust code, `patch --test-command` runs your test command on a copy, and
-`--reproduce` runs a test that the model wrote, in a container without network. `--allow-eval` lets an MCP
-client run any code in the engine. Do not use these on a project that you do not trust, except
-`--reproduce`, which keeps its test in the container.
+`--reproduce` runs a test that the model wrote, in a container without network, and `chennai mcp
+--allow-exploits` does the same for tests that the client writes. `--allow-eval` lets an MCP client run any
+code in the engine. Do not use these on a project that you do not trust, except `--reproduce` and
+`--allow-exploits`, which keep their tests in the container.
 
 chennai tells Go, Cargo and the analyzers to download nothing while they look at a project. That keeps an ordinary
 project from causing requests. It does not hold back a tool that a project has taken over; the sandbox does.

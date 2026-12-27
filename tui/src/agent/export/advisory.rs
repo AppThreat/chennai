@@ -5,7 +5,7 @@
 use super::{RootComponent, cwe_number};
 use crate::agent::finding::{Confidence, Finding};
 use crate::agent::markdown::{
-    code_span, fence, impact, inline, place, review_words, reproduction_words, steps,
+    code_span, fence, impact, inline, place, proof_runs, review_words, reproduction_words, steps,
 };
 use crate::agent::record::Verdict;
 use crate::agent::report::{Report, View, select};
@@ -83,6 +83,11 @@ fn draft(report: &Report, f: &Finding, root: Option<&RootComponent>) -> String {
         reproduction_words(f)
     ));
     if let Some(reproduction) = &f.reproduction {
+        let runs = proof_runs(reproduction);
+        if !runs.is_empty() {
+            out.push_str(&runs);
+            out.push('\n');
+        }
         if let Some(command) = &reproduction.command {
             out.push_str(&fence(command));
         }

@@ -85,10 +85,60 @@ pub enum ReproductionState {
     NotAttempted,
 }
 
+/// How a reproduction was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReproductionMethod {
+    /// A test printed the marker, and did not with the sink's file emptied.
+    Marker,
+    /// An input got through a check that stops the plain attack.
+    Bypass,
+    /// A caller got what the access check is there to keep from them.
+    Access,
+}
+
+impl ReproductionMethod {
+    pub fn words(self) -> &'static str {
+        match self {
+            ReproductionMethod::Marker => "a marker test",
+            ReproductionMethod::Bypass => "a bypass of a check",
+            ReproductionMethod::Access => "an access proof",
+        }
+    }
+}
+
+/// What one run of a reproduction was expected to print, and what it did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProofRun {
+    pub case: String,
+    pub expected_marker: bool,
+    pub printed_marker: bool,
+    /// `None` when the run did not end by itself.
+    pub exit: Option<i32>,
+}
+
+impl ProofRun {
+    pub fn words(&self) -> String {
+        let marker = |printed: bool| if printed { "the marker" } else { "no marker" };
+        let exit = self.exit.map_or_else(|| "no exit code".to_string(), |code| format!("exit {code}"));
+        format!(
+            "{}: expected {}, printed {}, {exit}",
+            self.case,
+            marker(self.expected_marker),
+            marker(self.printed_marker)
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reproduction {
     pub state: ReproductionState,
     pub reason: String,
+    /// Absent when nothing ran, and in reports of an earlier chennai.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<ReproductionMethod>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<ProofRun>,
     /// The container image and the command that ran in it.
     pub image: Option<String>,
     pub command: Option<String>,

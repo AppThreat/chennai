@@ -171,6 +171,79 @@ printed by the claimed effect is in $CHENNAI_MARKER.",
     })
 }
 
+/// The `run_bypass` tool, offered to the reproducer only. `prove_bypass` of the MCP server has the
+/// same arguments.
+pub fn run_bypass_tool() -> Value {
+    let mut properties = run_reproducer_tool()["input_schema"]["properties"].clone();
+    properties["check"] = json!({
+        "type": "object",
+        "description": "The one check to take out for a run: its lines, their code as the file has it, and what stands there without it",
+        "properties": {
+            "file": { "type": "string", "description": "Path relative to the source root" },
+            "line": { "type": "integer" },
+            "end_line": { "type": "integer" },
+            "code": { "type": "string", "description": "The code at these lines" },
+            "without": { "type": "string", "description": "What replaces these lines, indented as the file needs it" }
+        },
+        "required": ["file", "line", "code", "without"]
+    });
+    properties["plain"] = json!({ "type": "string", "description": "The plain attack input, which the check stops" });
+    properties["bypass"] = json!({ "type": "string", "description": "The input that gets through the check" });
+    properties["reasons"] = json!({
+        "type": "array",
+        "description": "For each check on the path, why the bypass input passes it",
+        "items": {
+            "type": "object",
+            "properties": { "check": { "type": "string" }, "why_passed": { "type": "string" } },
+            "required": ["check", "why_passed"]
+        }
+    });
+    json!({
+        "name": "run_bypass",
+        "description": "Prove that an input gets through a check. The test reads the input from the file \
+named in $CHENNAI_INPUT and drives the project's own code; the claimed effect prints $CHENNAI_MARKER. \
+chennai runs it four times: the plain input (no marker), the plain input with the check replaced by \
+`without` (marker), the bypass input (marker), and the bypass input with the sink's file emptied (no \
+marker). Project at /src and files at /repro, both read-only, no network.",
+        "input_schema": {
+            "type": "object",
+            "properties": properties,
+            "required": ["finding_id", "files", "command", "check", "plain", "bypass", "reasons"]
+        }
+    })
+}
+
+/// The `run_access` tool, offered to the reproducer only. `prove_access` of the MCP server has the
+/// same arguments.
+pub fn run_access_tool() -> Value {
+    let mut properties = run_reproducer_tool()["input_schema"]["properties"].clone();
+    properties["kind"] = json!({
+        "type": "string",
+        "enum": ["owner", "role", "anonymous", "logic"],
+        "description": "What is missing: an owner check, a role check, a login, or a rule of the program"
+    });
+    properties["reference"] = json!({
+        "type": "object",
+        "description": "The handler of a route that does check this. The test drives it as the same attacker when CHENNAI_CASE is reference. Not for logic",
+        "properties": { "file": { "type": "string" }, "line": { "type": "integer" } },
+        "required": ["file", "line"]
+    });
+    json!({
+        "name": "run_access",
+        "description": "Prove that a caller gets what an access rule should keep from them. The test reads \
+$CHENNAI_CASE, drives the project's own code as that caller, and prints $CHENNAI_MARKER only when the \
+caller gets the protected thing. For owner, role and anonymous the cases are allowed (the rightful \
+user, marker), attack (the other one, marker) and reference (no marker); for logic they are normal (no \
+marker) and attack (marker). chennai also runs attack with the sink's file emptied (no marker). \
+Project at /src and files at /repro, both read-only, no network.",
+        "input_schema": {
+            "type": "object",
+            "properties": properties,
+            "required": ["finding_id", "files", "command", "kind"]
+        }
+    })
+}
+
 // Tool definitions for atom (engine) operations.
 
 fn atom_traversal_docs() -> Value {
