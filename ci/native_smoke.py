@@ -212,6 +212,9 @@ def native_requests(session, name, work):
     send("flows-scoped", "flows",
          {"preset": "dataflows", "sourceTags": "framework-input", "sinkTags": ["sql"],
           "passesThrough": "a", "doesNotPassThrough": "zzzz", "limit": 2, "take": 5})
+    send("trace", "trace", {"sink": {"name": facts["call"]}, "sourceTags": [".*"], "all": True}, ok=None)
+    send("trace-without-sink", "trace", ok=False)
+    send("access", "access")
 
     send("enrich-missing", "enrich", {"bom": str(work / "missing.json")}, ok=False)
     send("enrich", "enrich", {"bom": str(work / "bom.json")})

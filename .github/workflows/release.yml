@@ -115,6 +115,7 @@ jobs:
           cd bench
           cargo run --quiet -- run --mode scan --chennai ../tui/target/release/chennai --results-dir "$RUNNER_TEMP/scan"
           cargo run --quiet -- score --results-dir "$RUNNER_TEMP/scan" --expect scan-expected.toml
+          cargo run --quiet -- facts --chennai ../tui/target/release/chennai
           echo "$modules/.bin" >> "$GITHUB_PATH"
         env:
           CHENNAI_ENGINE: ${{ github.workspace }}/chennai-engine-amd64
