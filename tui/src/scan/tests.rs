@@ -609,6 +609,30 @@ fn a_generated_file_is_set_aside() {
 }
 
 #[test]
+fn a_script_compiled_from_a_source_of_the_project_is_generated() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| {
+        std::fs::create_dir_all(dir.path().join(file).parent().unwrap()).unwrap();
+        std::fs::write(dir.path().join(file), text).unwrap();
+    };
+    let script = |name: &str| format!("run()\n//# sourceMappingURL={name}.js.map\n");
+    write("routes/a.ts", "run()");
+    write("build/routes/a.js", &script("a"));
+    write("build/routes/a.js.map", r#"{"sources":["../../routes/a.ts"]}"#);
+    // Only the compiled file is shipped, or the map is not there, or it names the script itself.
+    write("dist/b.js", &script("b"));
+    write("dist/b.js.map", r#"{"sources":["../src/b.ts"]}"#);
+    write("dist/c.js", &script("c"));
+    write("dist/d.js", &script("d"));
+    write("dist/d.js.map", r#"{"sources":["d.js"]}"#);
+    let mut sources = source::Sources::new(dir.path().to_str());
+    assert!(sources.is_generated("build/routes/a.js"));
+    for file in ["dist/b.js", "dist/c.js", "dist/d.js", "routes/a.ts"] {
+        assert!(!sources.is_generated(file), "{file}");
+    }
+}
+
+#[test]
 fn files_that_were_not_analyzed_are_named() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

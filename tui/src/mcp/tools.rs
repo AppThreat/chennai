@@ -171,6 +171,7 @@ pub fn definitions(options: &Options) -> Vec<Value> {
              after its check. It gives facts and no verdict. Give sink, or file and line.",
             json!({
                 "sink": string("Short name of the sink's call, such as execute"),
+                "name": string("The same as sink, which callsites calls name"),
                 "file": string("File of the sink, relative to the source root"),
                 "line": number("Line of the sink"),
                 "source_tags": string("Tags of the sources, separated by |"),
@@ -444,6 +445,7 @@ fn translate(project: &Project, name: &str, input: &Value) -> Result<(String, Va
                 "atom_controlflow"
             }
             "trace_back" => {
+                copy("name", "name");
                 copy("sink", "name");
                 copy("file", "file");
                 copy("line", "line");

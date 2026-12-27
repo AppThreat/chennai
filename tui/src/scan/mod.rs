@@ -43,7 +43,8 @@ use own::RuleSet;
 use rules::{Origin, Rule};
 pub use rules::{Input, input};
 use serde_json::{Value, json};
-use source::{Around, Sources};
+pub(crate) use source::Sources;
+use source::Around;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -703,7 +704,7 @@ fn is_elsewhere(root: Option<&str>, file: &str) -> bool {
 }
 
 /// Whether a script is in a folder that a server hands out.
-fn runs_in_browser(file: &str) -> bool {
+pub(crate) fn runs_in_browser(file: &str) -> bool {
     let is_script = [".js", ".ts", ".jsx", ".tsx", ".mjs", ".vue", ".svelte"].iter().any(|e| file.ends_with(e));
     // Frameworks run the files of these folders on the server.
     let on_server = file.split('/').any(|d| matches!(d, "api" | "server"));
@@ -716,13 +717,13 @@ fn names_a_request(code: &str) -> bool {
 }
 
 /// Whether a file is in a folder of examples beside the code. In Java the folder can be part of a package.
-fn is_example(file: &str) -> bool {
+pub(crate) fn is_example(file: &str) -> bool {
     let folders = file.rsplit_once('/').map_or("", |(folders, _)| folders).split('/');
     folders.take_while(|d| !matches!(*d, "src" | "java" | "kotlin")).any(|d| d == "examples")
 }
 
 /// Whether a file holds tests, going by the names that test runners look for.
-fn is_test(file: &str) -> bool {
+pub(crate) fn is_test(file: &str) -> bool {
     let mut parts: Vec<&str> = file.split('/').collect();
     let name = parts.pop().unwrap_or("");
     let stem = name.split('.').next().unwrap_or("");

@@ -114,7 +114,7 @@ pub fn access_map(env: &ToolEnv, call_id: &str, input: &Value) -> ToolExecResult
         offset: input["offset"].as_u64().unwrap_or(0) as usize,
         limit: input["limit"].as_u64().unwrap_or(30).clamp(1, 200) as usize,
     };
-    ask(env, call_id, "atom_access_map", "access", json!({}), |data| access::render(data, &view))
+    ask(env, call_id, "atom_access_map", "access", json!({}), |data| access::render(data, &view, env.source_root))
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -225,11 +225,16 @@ fn steps(out: &mut String, shown: &mut BTreeSet<(String, i64)>, trace: &Value) {
                     let address = if step["addressOnly"] == true { " (of the address only)" } else { "" };
                     out.push_str(&format!("   The analyzer can tell this of the value{address}: {}.\n", inline(proves)));
                 }
-                let changes: Vec<String> = list(step, "changesAfter")
+                let mut changes: Vec<String> = list(step, "changesAfter")
                     .iter()
                     .filter_map(|o| number(o.as_i64()?))
                     .map(|n| format!("step {n}"))
                     .collect();
+                if changes.len() > 3 {
+                    let more = changes.len() - 3;
+                    changes.truncate(3);
+                    changes.push(format!("{more} more"));
+                }
                 if !changes.is_empty() {
                     out.push_str(&format!(
                         "   The value is changed after this check, in {}, so what was checked is not what \
@@ -477,18 +482,47 @@ done
     }
 
     #[test]
+    fn a_long_list_of_later_changes_is_cut() {
+        let change = |order: i64| json!({"order": order, "role": "change", "code": "f(x)"});
+        let mut steps: Vec<Value> = (0..5).map(change).collect();
+        steps.push(json!({"order": 5, "role": "check", "code": "ok(x)", "changesAfter": [0, 1, 2, 3, 4]}));
+        let data = json!({"calls": 1, "traces": [{"sink": {}, "source": {}, "steps": steps}]});
+        let text = render_trace(&data, "`f`", 0);
+        assert!(text.contains("in step 1 and step 2 and step 3 and 2 more, so what"), "{text}");
+    }
+
+    #[test]
+    fn the_access_map_leaves_out_what_is_not_the_server_and_stays_short() {
+        let route = |file: &str, i: i64| {
+            let code = "x".repeat(300);
+            json!({"method": "POST", "path": format!("/a{i}"), "handler": format!("h{i}"), "file": file, "line": i,
+                "protections": [], "operations": [{"code": code, "file": file, "line": i}]})
+        };
+        let mut routes: Vec<Value> = (0..200).map(|i| route("app.js", i)).collect();
+        routes.extend([route("test/app.js", 1), route("public/x.js", 2)]);
+        routes.push(json!({"method": "PUT", "path": "/p", "handler": "p", "file": "app.js", "line": 999,
+            "protections": [{"name": "auth", "how": "middleware", "refuses": true}]}));
+        let data = json!({"routes": routes});
+        let view = access::View { path: None, offset: 0, limit: 200 };
+        let text = access::render(&data, &view, None);
+        assert!(text.contains("2 route(s) declared in tests") && !text.contains("public/x.js"), "{text}");
+        assert!(text.len() < 13_000 && text.contains("more; narrow with `path`"), "{}", text.len());
+        assert!(text.contains("## Routes 1 to") && text.contains("ask again with `offset="), "{text}");
+    }
+
+    #[test]
     fn the_access_map_leads_with_the_route_that_lacks_something() {
         let login = json!({"name": "login_required", "how": "annotation", "code": "@login_required", "file": "app.py",
-            "line": 15, "reads": [], "definition": {"name": "login_required", "file": "app.py", "line": 15, "endLine": 20,
+            "line": 15, "reads": [], "refuses": true, "identity": true, "definition": {"name": "login_required", "file": "app.py", "line": 15, "endLine": 20,
             "code": "def login_required(f): ...", "truncated": false}});
         let route = |path: &str, protections: Value| json!({"method": "GET", "path": path, "handler": "h", "file": "app.py",
             "line": 1, "protections": protections, "operations": []});
-        let access = json!({"routes": [route("/files/a", json!([login])), route("/files/b", json!([]))],
+        let access = json!({"routes": [route("/files", json!([login])), route("/files/<id>", json!([]))],
             "global": [], "unknown": ["app.py:40 a blueprint made by a call"], "total": 2});
         let (result, _) = ran(&[("access", access)], "atom_access_map", json!({}));
         let text = result.content;
-        assert!(text.contains("1. `GET /files/b` at `app.py:1` lacks `login_required`"), "{text}");
-        assert!(text.contains("def login_required(f): ...") && text.contains("protections: none found"), "{text}");
+        assert!(text.contains("1. `GET /files/<id>` at `app.py:1` lacks `login_required`"), "{text}");
+        assert!(text.contains("def login_required(f): ...") && text.contains("access checks: none found"), "{text}");
         assert!(text.contains("Not resolved") && text.contains("a blueprint made by a call"), "{text}");
 
         let (result, _) = ran(&[("access", json!({"routes": [], "global": [], "unknown": [], "total": 0}))], "atom_access_map", json!({}));
