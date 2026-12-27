@@ -139,6 +139,35 @@ expression again. The answer of an `:atom_*` tool that was typed in Explore is o
 asked for it once more when it is saved. An engine from an older release cannot give the whole result or the graph of a
 query, and the window says so.
 
+## Code, patches and Markdown
+
+Code is coloured in the language of the file and drawn with indent guides. The lines of the findings and of the steps
+of a path are marked, and marked again beside the scroll bar, where a click goes to the line. Long lines scroll
+sideways, or wrap after `w` or "Wrap long lines" of the palette. Cmd or Ctrl with plus, minus and 0 makes code text
+larger, smaller and as it was. A selection can reach over many lines and is copied as it is in the file. A patch has
+the line numbers of the old and the new file, and marks what changed inside a line.
+
+Answers, explanations and tool calls are drawn as Markdown: prose in a column of about 76 characters, tables and code
+as wide as there is room, each block of code with its language and a button that copies it, and Mermaid blocks as
+diagrams. A diagram that cannot be drawn is shown as its source. A list of records that a tool returns is drawn as a
+table, other data as coloured JSON. No picture or other file is fetched.
+
+## Themes
+
+The theme button of the sidebar, "Choose a theme" of the View menu and the palette open the list of
+themes. The window takes each theme that the arrows move to, Enter keeps it and Escape goes back. The list can be
+searched and narrowed to light or dark themes. `System`, `Light` and `Dark` are the themes of the window itself, and
+`System` is the usual one.
+
+The other themes are [Ghostty](https://ghostty.org/docs/features/theme) themes: files with `background`, `foreground`,
+`palette` and a few more lines. They are read from `~/.config/ghostty/themes` (or below `XDG_CONFIG_HOME`), from
+`~/.config/chennai/themes`, and from an installed Ghostty. Eight are built in: Catppuccin Latte and Mocha, Dracula,
+Nord, One Half Light, Rose Pine and Rose Pine Dawn, and Solarized Light, whose licences are in the notices of a
+release. "As Ghostty" follows the `theme` of the Ghostty config, a light and a dark one included, and the colours that
+the config sets itself. Where a colour of a theme cannot be read on its background, the window uses one that can.
+
+`--theme` takes `light`, `dark`, `system`, `ghostty` or the name of a theme.
+
 ## Keys
 
 `?` lists all keys. Cmd+K, or Ctrl+K on Linux and Windows, searches views, commands, findings and files. `/` goes to the filter of a
@@ -147,7 +176,7 @@ a project.
 
 ## What it keeps
 
-The theme, the size of the window and the section are kept in `~/.config/chennai/gui.json`, the list of projects in
+The theme, the size of code text, whether long lines wrap, the size of the window and the section are kept in `~/.config/chennai/gui.json`, the list of projects in
 `~/.config/chennai/sessions.json`. Decisions go to the
 same file in the project as those of `chennai triage`. The program contacts nothing by itself. The analyzers and the model
 that you configure do what they do for the terminal interface.

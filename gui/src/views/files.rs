@@ -237,7 +237,7 @@ fn file(s: &State, k: &Kit, width: f32) -> El {
                         .map(|line| Mark { line, kind: MarkKind::Chosen, label: String::new() }),
                 )
                 .collect();
-            code::pressable(k, &s.scrolls, CODE, doc.clone(), marks, Some(State::open_finding_at))
+            code::pressable(s, CODE, doc.clone(), marks, Some(State::open_finding_at))
         }
         None => code::message(k, CODE, "Reading the file"),
     };

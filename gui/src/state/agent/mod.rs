@@ -7,7 +7,7 @@ use super::{Jobs, Open, SectionState, State};
 use chennai::present::FileIndex;
 use rune::{TextEdit, Tx};
 
-pub use transcript::{Answer, Block, DRAWN, Tool, Transcript};
+pub use transcript::{Answer, Block, DRAWN, Tool, Transcript, drawn};
 
 /// The commands of the agent that the question field completes.
 pub const SLASH: [(&str, &str); 7] = [

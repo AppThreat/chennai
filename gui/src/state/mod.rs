@@ -14,6 +14,8 @@ pub mod findings;
 pub mod jobs;
 pub mod overview;
 pub mod palette;
+pub mod picker;
+pub mod rich;
 pub mod projects;
 pub mod scrolls;
 mod commands;
@@ -21,6 +23,7 @@ mod section;
 pub mod settings;
 pub mod source;
 pub mod start;
+pub mod themes;
 pub mod workflows;
 
 pub use jobs::Jobs;
@@ -141,6 +144,10 @@ pub struct State {
     pub waker: Waker,
     pub palette: palette::PaletteState,
     pub settings: settings::Settings,
+    /// The chosen colour theme and its picker.
+    pub themes: picker::ThemesState,
+    /// What the window is drawn with, kept until the theme changes.
+    pub look: crate::views::look::Cache,
     /// Where the settings are written. Without one nothing is remembered, as in tests.
     pub settings_file: Option<PathBuf>,
     /// Why the settings were not written, until it has been said in the window.
@@ -194,6 +201,8 @@ impl Default for State {
             waker: Waker::default(),
             palette: Default::default(),
             settings: Default::default(),
+            themes: Default::default(),
+            look: Default::default(),
             settings_file: None,
             unsaved: None,
             toasts: Vec::new(),
@@ -229,6 +238,7 @@ impl State {
         }
         self.shared = Some(shared);
         self.settings_file = Some(file);
+        self.load_theme();
     }
 
     pub fn save_settings(&mut self) {
@@ -427,13 +437,6 @@ impl State {
     fn run_editor(&mut self, editor: EditorCommand, tx: &mut Tx) {
         let said = editor.run().map_or_else(|why| why, |()| "Opened in the editor".into());
         self.toast(said, tx);
-    }
-
-    pub fn next_theme(&mut self, tx: &mut Tx) {
-        self.settings.theme = self.settings.theme.next();
-        self.save_settings();
-        self.toast(format!("Theme: {}", self.settings.theme.words()), tx);
-        self.say_unsaved(tx);
     }
 
     /// Show a short message. It takes the place of the one that the same line of the program, or

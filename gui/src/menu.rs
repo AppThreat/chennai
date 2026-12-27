@@ -57,12 +57,7 @@ pub fn items(recent: &[PathBuf]) -> Vec<MenuItem<State>> {
         items.push(view(key(item, &format!("{chord}+{}", i + 1))));
     }
     let themes = [("As the system", Theme::System), ("Light", Theme::Light), ("Dark", Theme::Dark)].map(|(name, theme)| {
-        MenuItem::with_action(name, move |s: &mut State, tx: &mut Tx| {
-            s.settings.theme = theme;
-            s.save_settings();
-            s.say_unsaved(tx);
-        })
-        .id(format!("theme-{name}"))
+        MenuItem::with_action(name, move |s: &mut State, tx: &mut Tx| s.set_theme(theme, tx)).id(format!("theme-{name}"))
     });
     items.extend([
         view(MenuItem::separator()),
@@ -74,6 +69,18 @@ pub fn items(recent: &[PathBuf]) -> Vec<MenuItem<State>> {
         )),
         view(key(open_only("Show or hide the sidebar", |s, _| s.sidebar.toggle()), "mod+b")),
         view(MenuItem::submenu("Theme", themes)),
+        view(key(
+            MenuItem::new("Choose a theme...", |s: &mut State, tx| {
+                if !s.dialog_open() {
+                    s.open_theme_picker(tx);
+                }
+            }),
+            "mod+t",
+        )),
+        view(key(MenuItem::new("Larger code text", |s: &mut State, tx| s.size_code(1, tx)), "mod+=")),
+        view(key(MenuItem::new("Smaller code text", |s: &mut State, tx| s.size_code(-1, tx)), "mod+-")),
+        view(key(MenuItem::new("Usual code text", |s: &mut State, tx| s.size_code(0, tx)), "mod+0")),
+        view(MenuItem::new("Wrap long lines", |s: &mut State, tx| s.toggle_wrap(tx))),
         go(key(open_only("Back", |s, tx| s.travel(false, tx)), "mod+[")),
         go(key(open_only("Forward", |s, tx| s.travel(true, tx)), "mod+]")),
         MenuItem::new("Keys of the window", |s: &mut State, _| s.keys_shown = true).menu("Help"),

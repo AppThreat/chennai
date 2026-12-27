@@ -47,6 +47,8 @@ pub const KEYS: &[Line] = &[
     line(ALL, "section+1  to 7", "Go to a section", &["alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7"]),
     line(ALL, "mod+[  mod+]", "Back and forward", &["mod+[", "mod+]"]),
     line(ALL, "mod+B", "Show or hide the sidebar", &["mod+b"]),
+    line(ALL, "mod+=  mod+-  mod+0", "Larger, smaller, usual code text", &["mod+=", "mod++", "mod+-", "mod+0"]),
+    line(ALL, "w", "Wrap long lines of code, or not", &[]),
     line(ALL, "?", "This list", &[]),
     line(ALL, "Esc", "Close a dialog or a menu", &[]),
     line(FINDINGS, "Up  Down  j  k", "Choose a finding", &["Up", "Down", "j", "k"]),

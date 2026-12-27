@@ -2,11 +2,14 @@
 //! tool call as a row that opens, and what a run says about itself.
 
 use crate::state::State;
-use crate::state::agent::{Answer, Block, DRAWN, Tool};
+use crate::views::look::Look;
+use crate::views::rich;
+use crate::state::agent::{Answer, Block, Tool, drawn};
 use chennai::present::FileIndex;
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Markdown, MissingImage, TextLink};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Markdown, TextLink};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// The ids of findings in `run`, such as `F-1a2b3c4d`, that the session has.
@@ -30,17 +33,14 @@ struct Links {
     findings: Arc<Vec<String>>,
 }
 
-fn markdown(k: &Kit, links: &Links, src: Markdown, key: String, streaming: bool) -> El {
+fn markdown(look: &Rc<Look>, links: &Links, src: Markdown, key: String, streaming: bool) -> El {
+    let k = &look.kit;
     let (files, findings) = (links.files.clone(), links.findings.clone());
     let version = (files.as_ref().map_or(0, |f| Arc::as_ptr(f) as usize), findings.len());
     let code_files = files.clone();
-    src.key(key)
+    rich::framed(look, rich::reading(src), &key, true)
+        .key(key)
         .streaming(streaming)
-        .selectable(true)
-        // No picture is fetched: an image is its description.
-        .missing_image(MissingImage::AltText)
-        // The menu of a link would offer to open it.
-        .link_menu(false)
         .link_targets(|url| {
             url.starts_with("https://") || url.starts_with("http://") || url.starts_with("chennai:")
         })
@@ -57,41 +57,23 @@ fn markdown(k: &Kit, links: &Links, src: Markdown, key: String, streaming: bool)
             Some(target(&spot.file, spot.line))
         })
         .on_link_tx(|s: &mut State, url, tx| s.answer_link(url, tx))
-        .build(k)
+        .render(&look.prose)
 }
 
-fn answer(s: &State, k: &Kit, at: usize, answer: &Answer, from: usize, live: bool) -> El {
+fn answer(s: &State, at: usize, answer: &Answer, from: usize, live: bool) -> El {
     let links = Links {
         files: s.explore.files.clone(),
         findings: Arc::new(s.app().map_or_else(Vec::new, |a| a.findings.all.iter().map(|f| f.id.clone()).collect())),
     };
-    let mut out = col().key(format!("answer-{at}")).w_full().gap(8.0);
+    let look = s.look.last();
+    // The room between the parts is that between two paragraphs.
+    let mut out = col().key(format!("answer-{at}")).w_full().gap(12.0);
     for (i, part) in answer.parts.iter().enumerate().skip(from) {
-        out = out.child(markdown(k, &links, Markdown::from_shared(part.clone()), format!("answer-{at}-{i}"), false));
+        out = out.child(markdown(&look, &links, Markdown::from_shared(part.clone()), format!("answer-{at}-{i}"), false));
     }
     if !answer.tail.is_empty() {
         let key = format!("answer-{at}-{}", answer.parts.len());
-        out = out.child(markdown(k, &links, Markdown::new(answer.tail.clone()), key, live));
-    }
-    out
-}
-
-/// The first `most` bytes of `text`, with a note when there is more.
-fn drawn(text: &str) -> String {
-    let mut most = DRAWN.min(text.len());
-    while !text.is_char_boundary(most) {
-        most -= 1;
-    }
-    let mut out: String = text[..most]
-        .lines()
-        .map(|l| match l.char_indices().nth(400) {
-            Some((at, _)) => format!("{}...", &l[..at]),
-            None => l.to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    if most < text.len() {
-        out.push_str(&format!("\n... {} more bytes, which Copy takes too", text.len() - most));
+        out = out.child(markdown(&look, &links, Markdown::new(answer.tail.clone()), key, live));
     }
     out
 }
@@ -119,9 +101,9 @@ fn head(k: &Kit, at: usize, open: bool, name: &str, about: &str, state: &str, fa
         .child(text(state.to_string()).font(k.ty.small).color(if failed { k.c.danger.fg } else { k.c.text_muted }))
 }
 
-fn pre(k: &Kit, key: String, title: &str, full: Arc<str>) -> El {
+/// A titled text of a tool or of the model, with a button that copies all of it.
+fn pre(k: &Kit, key: String, title: &str, full: Arc<str>, body: El) -> El {
     let copy = full.clone();
-    let shown = drawn(&full);
     col()
         .key(key.clone())
         .w_full()
@@ -143,7 +125,7 @@ fn pre(k: &Kit, key: String, title: &str, full: Arc<str>) -> El {
                         .key(format!("{key}-copy")),
                 ),
         )
-        .child(text(shown).font(k.ty.mono).color(k.c.text_base).w_full().wrap().selectable(true))
+        .child(body)
 }
 
 fn boxed(k: &Kit, header: El, body: Vec<El>) -> El {
@@ -154,7 +136,8 @@ fn boxed(k: &Kit, header: El, body: Vec<El>) -> El {
     out
 }
 
-fn tool(k: &Kit, at: usize, tool: &Tool) -> El {
+fn tool(look: &Rc<Look>, at: usize, tool: &Tool) -> El {
+    let k = &look.kit;
     let state = match (&tool.result, tool.failed) {
         (None, _) => "running",
         (Some(_), false) => "done",
@@ -163,9 +146,15 @@ fn tool(k: &Kit, at: usize, tool: &Tool) -> El {
     let header = head(k, at, tool.open, &tool.name, &tool.about, state, tool.failed);
     let mut body = Vec::new();
     if tool.open {
-        body.push(pre(k, format!("input-{at}"), "Asked with", tool.input.as_str().into()));
-        if let Some(result) = &tool.result {
-            body.push(pre(k, format!("result-{at}"), "Result", result.clone()));
+        let read = |key: String, markdown: &Arc<str>| {
+            let md = rich::reading(Markdown::from_shared(markdown.clone())).key(key).render(&look.prose);
+            col().w_full().px(10.0).radius(k.radius.md).fill(rich::card_fill(k)).child(md)
+        };
+        let asked = read(format!("input-{at}-text"), &tool.asked);
+        body.push(pre(k, format!("input-{at}"), "Asked with", tool.input.as_str().into(), asked));
+        if let (Some(result), Some(answered)) = (&tool.result, &tool.answered) {
+            let answered = read(format!("result-{at}-text"), answered);
+            body.push(pre(k, format!("result-{at}"), "Result", result.clone(), answered));
         }
     }
     boxed(k, header, body)
@@ -186,15 +175,19 @@ pub fn view(s: &State, k: &Kit, at: usize, block: &Block, from: usize, live: boo
                 .radius(k.radius.md)
                 .fill(k.c.layer_02),
         ),
-        Block::Answer(a) => answer(s, k, at, a, from, live),
+        Block::Answer(a) => answer(s, at, a, from, live),
         Block::Thinking { text: thought, open } => {
             let first = chennai::views::one_line(thought.lines().find(|l| !l.trim().is_empty()).unwrap_or_default());
             let state = if live { "thinking" } else { "" };
             let header = head(k, at, *open, "Thinking", &first, state, false);
-            let body = if *open { vec![pre(k, format!("thought-{at}"), "Reasoning", thought.as_str().into())] } else { Vec::new() };
+            let body = open.then(|| {
+                let words = text(drawn(thought)).font(k.ty.mono).color(k.c.text_base).w_full().wrap().selectable(true);
+                pre(k, format!("thought-{at}"), "Reasoning", thought.as_str().into(), words)
+            });
+            let body = body.into_iter().collect();
             boxed(k, header, body)
         }
-        Block::Tool(t) => tool(k, at, t),
+        Block::Tool(t) => tool(&s.look.last(), at, t),
         Block::Note { text: words, failed } => {
             let mut out = text(words.clone()).key(format!("note-{at}")).font(k.ty.ui).w_full().wrap().selectable(true);
             out = if *failed {

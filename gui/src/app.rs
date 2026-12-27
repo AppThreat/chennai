@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 use crate::args::Args;
-use crate::state::settings::{Settings, Theme};
+use crate::state::settings::Settings;
+use crate::state::themes::Places;
 use crate::state::projects::{self, Sessions};
 use crate::state::{Section, State};
 use crate::{bridge, environment, menu, views};
@@ -37,6 +38,8 @@ enum Chord {
     Travel(bool),
     Sidebar,
     Export,
+    /// Larger or smaller code, or the usual size.
+    CodeSize(i8),
 }
 
 fn chord(ev: &KeyEvent) -> Option<Chord> {
@@ -62,6 +65,12 @@ fn chord(ev: &KeyEvent) -> Option<Chord> {
         Some(Chord::Palette)
     } else if ev.is_command('e') {
         Some(Chord::Export)
+    } else if ev.is_command('=') || ev.is_command('+') {
+        Some(Chord::CodeSize(1))
+    } else if ev.is_command('-') {
+        Some(Chord::CodeSize(-1))
+    } else if ev.is_command('0') {
+        Some(Chord::CodeSize(0))
     } else if ev.is_command('[') || ev.is_command(']') {
         Some(Chord::Travel(ev.is_command(']')))
     } else {
@@ -80,7 +89,8 @@ fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if !s.ready() && !matches!(chord, Chord::OpenFolder | Chord::Project(_) | Chord::Step(_)) {
+    let anywhere = matches!(chord, Chord::OpenFolder | Chord::Project(_) | Chord::Step(_));
+    if !s.ready() && !anywhere {
         return false;
     }
     match chord {
@@ -92,6 +102,7 @@ fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Chord::Go(section) => s.go(section),
         Chord::Travel(forward) => s.travel(forward, tx),
         Chord::Sidebar => s.sidebar.toggle(),
+        Chord::CodeSize(step) => s.size_code(step, tx),
     }
     true
 }
@@ -111,6 +122,10 @@ fn unhandled(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if ev.key == Key::Text("?".into()) {
         s.keys_shown = true;
+        return true;
+    }
+    if ev.key == Key::Text("w".into()) {
+        s.toggle_wrap(tx);
         return true;
     }
     views::key(s, ev, tx)
@@ -197,23 +212,28 @@ pub fn run(args: Args) -> Result<(), String> {
     if cfg!(target_os = "linux") && !has_display(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty())) {
         return Err("there is no display (neither DISPLAY nor WAYLAND_DISPLAY is set). Use `chennai` in a terminal here.".into());
     }
-    let theme = match &args.theme {
-        Some(word) => Some(Theme::parse(word).ok_or("--theme is light, dark or system")?),
-        None => None,
-    };
     let _process = chennai::startup::prepare_process(args.sandbox, || {})?;
     chennai::shared::places::configure(args.work_dir.as_deref())?;
     chennai::startup::use_rules(&[])?;
     let path = args.path.clone();
+    let theme = args.theme.clone();
     let mut state = State::new(args);
+    state.themes.places = Places::of_user();
     state.remember_in(Settings::file());
-    state.settings.theme = theme.unwrap_or(state.settings.theme);
+    if let Some(word) = theme {
+        state.settings.theme_word(&word);
+        state.load_theme();
+        if let Some(why) = state.themes.problem.take() {
+            return Err(format!("--theme is light, dark, system, ghostty or the name of a theme. {why}"));
+        }
+    }
     state.shell = environment::ask_in_background();
     let (width, height) = (state.settings.width, state.settings.height);
     let size = if width >= MIN.0 && height >= MIN.1 { (width, height) } else { SIZE };
     let app = app_sized(state, size);
     let handle = app.handle();
     app.on_ready(move |_| {
+        handle.update(State::say_theme_problem);
         if let Some(path) = path.clone() {
             handle.update(move |s, _| bridge::open(s, path));
         }
