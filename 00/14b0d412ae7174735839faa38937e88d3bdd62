@@ -1,0 +1,47 @@
+engine/src/main/scala/io/appthreat/chennai/engine/Server.scala
+  s_7bc4d839f93d80::t_8c544de6b0ce80 4,15-16,139-140,316-327
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/AccessHandler.scala
+  s_7bc4d839f93d80::t_a481d1859676da 1-203
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/FlowHandler.scala
+  s_7bc4d839f93d80::t_bd638c9c994bf6 19,92,99-100,104,155-196,222-223,227,271-277,542-572,582-583,585,587,594-595,687-688
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/GuardHandler.scala
+  s_7bc4d839f93d80::t_add53cf69ba5a5 9,21-26,29-31,34-38,40-50,52-107,212,253,313,683,713-723,732,746-749,751,760-761,763,787,794-796,1209,1218-1267,1271-1272
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/JavaRoutes.scala
+  s_7bc4d839f93d80::t_4fc20f6d9f67a0 1-145
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/JsModules.scala
+  s_7bc4d839f93d80::t_01d68321745572 1-137
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/JsRoutes.scala
+  s_7bc4d839f93d80::t_adb06747766f18 1-370
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/Operations.scala
+  s_7bc4d839f93d80::t_b070f7708c3330 1-331
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/PathStory.scala
+  s_7bc4d839f93d80::t_58504b6c707039 1-228
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/PythonRoutes.scala
+  s_7bc4d839f93d80::t_7d0cca165414c2 1-392
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/SourceText.scala
+  s_7bc4d839f93d80::t_4f9e3339908fd6 1-83
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/TraceHandler.scala
+  s_7bc4d839f93d80::t_bcd77706dc2336 1-359
+engine/src/test/scala/io/appthreat/chennai/engine/AccessHandlerTests.scala
+  s_7bc4d839f93d80::t_37cc4c38352fcb 1-158
+engine/src/test/scala/io/appthreat/chennai/engine/GraphSketch.scala
+  s_7bc4d839f93d80::t_493032704d51ec 1-139
+engine/src/test/scala/io/appthreat/chennai/engine/TraceHandlerTests.scala
+  s_7bc4d839f93d80::t_dbf58b266278ad 1-165
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0014b0d412ae7174735839faa38937e88d3bdd62",
+  "prompts": {},
+  "sessions": {
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
