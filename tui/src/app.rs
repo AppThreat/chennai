@@ -1,5 +1,5 @@
 //! Central TUI state: three focusable panels — Summary, REPL, Output.
-//! Agent state is managed via `agent_enabled` and `agent_active` flags; the agent loop runs on a
+//! What belongs to one conversation with the agent is a [`Chat`]; the agent loop of each runs on a
 //! background thread and communicates back via an `mpsc` channel.
 //!
 //! [`crate::driver::Driver`] takes what comes back over the channels.
@@ -26,6 +26,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
 
 mod agent;
+mod chat;
 mod analysis;
 pub use analysis::Checking;
 mod command_line;
@@ -34,6 +35,7 @@ mod failure;
 mod flows;
 mod conversation;
 pub(crate) use conversation::FOLDER as CONVERSATIONS;
+pub use conversation::{Saved, saved_conversations};
 mod history;
 mod input;
 mod report;
@@ -51,6 +53,7 @@ pub use completion::{Completing, Question, completion_words};
 pub use failure::Failure;
 pub use flows::{FlowPane, StepRow, step_rows_of};
 pub use history::History;
+pub use chat::{Chat, ChatId, Progress as ChatProgress};
 pub use screen::Screen;
 pub use source::SourceText;
 pub use command_line::{help_text, map_atom_to_backend_tool, parse_flow_command};
@@ -336,63 +339,13 @@ pub struct App {
 
     // Agent state.
     pub agent_enabled: bool,
-    pub agent_active: bool,
-    pub agent_rx: Option<mpsc::Receiver<AgentEvent>>,
-    pub agent_cancel: Option<Arc<AtomicBool>>,
-    /// Rendered transcript entries for the agent view.
-    pub agent_transcript: Vec<AgentEntry>,
-    /// Scroll position in the agent transcript, measured in rendered lines (the
-    /// index of the top visible line).
-    pub agent_scroll: usize,
-    /// Total rendered line count and viewport height of the transcript, recorded
-    /// during render so the scroll handlers can clamp without re-rendering.
-    pub agent_total_lines: usize,
-    pub agent_viewport: usize,
-    /// Whether to auto-scroll to the bottom as new content arrives.
-    pub agent_auto_scroll: bool,
-    /// Whether the last entry of the transcript still grows with what arrives.
-    pub(crate) agent_streaming: bool,
-    /// The lines of the transcript that are made already.
-    pub(crate) agent_lines: crate::ui::agent::Lines,
-    /// The agent's last recorded query text (for scrollback entry update).
-    pub agent_query_text: String,
-    /// Override prompt body loaded from a slash-command template, if any. It is
-    /// appended to the base system prompt rather than replacing it, so the atom
-    /// summary and grounding rules are always present.
-    pub agent_slash_prompt: Option<String>,
-    /// Tool allowlist for the active slash command (`tools:` frontmatter).
-    pub agent_slash_tools: Option<Vec<String>>,
-    /// Effort override for the active slash command (`effort:` frontmatter).
-    pub agent_slash_effort: Option<String>,
-    /// Whether the report has been saved for the current agent run.
-    pub agent_report_saved: bool,
-    /// Where the last report was written.
-    pub report_path: Option<std::path::PathBuf>,
-    /// The call of the agent whose flows are in the flow view.
-    agent_flows: Option<String>,
-    /// How often the transcript was begun anew, which tells one question of the agent from the next.
-    pub(crate) agent_turn: u64,
-    /// Conversation history (LLM messages) carried across prompts so follow-up
-    /// questions retain context from earlier turns. Seeded into each new agent
-    /// run and refreshed when the run completes. Cleared by `clear_session`.
-    pub agent_history: Vec<crate::agent::provider::Message>,
-    /// What is kept of the questions and answers.
-    pub(crate) conversation: conversation::Conversation,
-    /// When true, thinking blocks are shown in full (not collapsed to 120-char preview).
-    pub agent_thinking_expanded: bool,
-    /// Cumulative token usage across the current agent run (for the usage meter).
-    pub agent_total_in: u32,
-    pub agent_total_out: u32,
-    /// Animation frame for the running spinner.
-    pub agent_spinner: usize,
-    /// Name of the most recently invoked tool (shown in the progress footer).
-    pub agent_last_tool: Option<String>,
-    /// When true, the next agent run uses orchestrator mode (triggered by
-    /// `/orchestrate` or `/audit`). Cleared after the run starts.
-    pub orchestrate_once: bool,
-    /// Free-text objective passed after `/orchestrate [objective...]` or
-    /// `/audit [objective...]`. Fed into the orchestrator's seed prompt.
-    pub orchestrate_objective: Option<String>,
+    /// The conversation that is current: what questions go to and what is shown of the agent.
+    pub chat: Chat,
+    /// The other conversations of the session. Their runs go on.
+    parked: Vec<Chat>,
+    /// Whether a parked conversation has been made current for a while to be looked after, so
+    /// that what it finds does not reach what the session shows.
+    pub(crate) away: bool,
 
     // BOM (CycloneDX SBOM) state.
     pub bom_store: Option<BomStore>,
@@ -549,33 +502,9 @@ impl App {
             starter_cancel: None,
             starter_deadline: None,
             agent_enabled: false,
-            agent_active: false,
-            agent_rx: None,
-            agent_cancel: None,
-            agent_transcript: Vec::new(),
-            agent_scroll: 0,
-            agent_total_lines: 0,
-            agent_viewport: 0,
-            agent_auto_scroll: true,
-            agent_streaming: false,
-            agent_lines: Default::default(),
-            agent_query_text: String::new(),
-            agent_slash_prompt: None,
-            agent_slash_tools: None,
-            agent_slash_effort: None,
-            agent_report_saved: false,
-            report_path: None,
-            agent_flows: None,
-            agent_turn: 0,
-            agent_history: Vec::new(),
-            conversation: Default::default(),
-            agent_thinking_expanded: false,
-            agent_total_in: 0,
-            agent_total_out: 0,
-            agent_spinner: 0,
-            agent_last_tool: None,
-            orchestrate_once: false,
-            orchestrate_objective: None,
+            chat: Chat::default(),
+            parked: Vec::new(),
+            away: false,
             bom_store: None,
             bom_generated: false,
             backend: None,

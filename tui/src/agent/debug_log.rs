@@ -31,8 +31,6 @@ impl DebugLogger {
     /// The file is named `<tool>-<YYYYmmdd-HHMMSSfff>.json`.
     pub fn log(&self, tool_name: &str, input: &Value, output: &str, is_error: bool) {
         let ts = chrono::Local::now().format("%Y%m%d-%H%M%S%3f");
-        let filename = format!("{}-{}.json", tool_name, ts);
-        let path = self.log_dir.join(filename);
         let entry = serde_json::json!({
             "tool": tool_name,
             "input": input,
@@ -41,7 +39,18 @@ impl DebugLogger {
             "timestamp": ts.to_string(),
         });
         if let Ok(json) = serde_json::to_string_pretty(&entry) {
-            let _ = std::fs::write(&path, json);
+            // Calls of the same millisecond, of one run or of several, are files of their own.
+            for number in 1..100 {
+                let name = match number {
+                    1 => format!("{tool_name}-{ts}.json"),
+                    n => format!("{tool_name}-{ts}-{n}.json"),
+                };
+                match std::fs::File::create_new(self.log_dir.join(name)) {
+                    Ok(mut file) => return drop(std::io::Write::write_all(&mut file, json.as_bytes())),
+                    Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return,
+                    Err(_) => {}
+                }
+            }
         }
     }
 

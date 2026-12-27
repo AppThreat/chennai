@@ -46,6 +46,7 @@ fn context(provider: Recorder, cancel: Arc<AtomicBool>, root: &std::path::Path) 
         findings: Arc::new(Mutex::new(FindingSet::new())),
         token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
         process_note: Arc::new(Mutex::new(ProcessNote::default())),
+        note: None,
         run_profile: Arc::new(Mutex::new(RunProfile::new())),
         run: Default::default(),
         max_subagents: 8,

@@ -232,10 +232,10 @@ fn write_the_screenshots_of_explore_and_agent() {
             s.agent.question.text.clear();
             if let Some(driver) = s.app_mut() {
                 let app = driver;
-                app.agent_transcript = conversation(&file);
-                app.agent_total_in = 18_234;
-                app.agent_total_out = 1_204;
-                app.report_path = Some(root.join(".chen/chennai-reports/chennai_report_20261225_101500.md"));
+                app.chat.transcript = conversation(&file);
+                app.chat.total_in = 18_234;
+                app.chat.total_out = 1_204;
+                app.chat.report_path = Some(root.join(".chen/chennai-reports/chennai_report_20261225_101500.md"));
             }
             s.refresh();
         });

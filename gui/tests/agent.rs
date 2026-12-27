@@ -127,7 +127,7 @@ fn agent(address: Option<String>) -> (tempfile::TempDir, Runtime<State>) {
 fn ask(rt: &mut Runtime<State>, question: &str) {
     let before = ends(rt);
     send(rt, question);
-    wait(rt, move |rt| ends(rt) > before && !rt.state.app().unwrap().agent_active);
+    wait(rt, move |rt| ends(rt) > before && !rt.state.app().unwrap().chat.active);
 }
 
 fn send(rt: &mut Runtime<State>, question: &str) {
@@ -237,7 +237,7 @@ fn a_run_is_stopped_and_clear_forgets_the_conversation() {
     wait(&mut rt, |rt| tree(rt).contains("Working on it."));
     assert!(has(&rt, "stop") && has(&rt, "working"));
     click(&mut rt, "stop");
-    wait(&mut rt, |rt| !rt.state.app().unwrap().agent_active);
+    wait(&mut rt, |rt| !rt.state.app().unwrap().chat.active);
     wait(&mut rt, |rt| tree(rt).contains("Stopped.") && has(rt, "send"));
     send(&mut rt, "/cle");
     // The first Return completes the command, the second one sends it.
@@ -257,7 +257,7 @@ fn commands_are_offered_and_reasoning_is_a_row_that_opens() {
     let handle = rt.state.jobs.handle().unwrap();
     handle.update(|s, _| {
         if let Some(app) = s.app_mut() {
-            app.agent_transcript.push(AgentEntry::Thinking("First the sources.\nThen the sinks.".into()));
+            app.chat.transcript.push(AgentEntry::Thinking("First the sources.\nThen the sinks.".into()));
         }
         s.refresh();
     });

@@ -167,7 +167,7 @@ fn new_block(entry: &AgentEntry, app: &App) -> Block {
             "cancelled" => Block::Note { text: "Stopped.".into(), failed: false },
             other => Block::Note { text: format!("The answer ended early: {}", visible(other)), failed: false },
         },
-        AgentEntry::Done => Block::End { input: app.agent_total_in, output: app.agent_total_out },
+        AgentEntry::Done => Block::End { input: app.chat.total_in, output: app.chat.total_out },
         AgentEntry::Usage { .. } => Block::Nothing,
     }
 }
@@ -177,13 +177,13 @@ impl Transcript {
     pub fn sync(&mut self, app: &App) {
         if app.agent_turn() != self.turn {
             self.turn = app.agent_turn();
-            if app.agent_transcript.is_empty() && app.agent_history.is_empty() {
+            if app.chat.transcript.is_empty() && app.chat.history.is_empty() {
                 // The session was cleared.
                 self.blocks.clear();
             }
             self.base = self.blocks.len();
         }
-        for (i, entry) in app.agent_transcript.iter().enumerate() {
+        for (i, entry) in app.chat.transcript.iter().enumerate() {
             let at = self.base + i;
             if at == self.blocks.len() {
                 self.blocks.push(new_block(entry, app));

@@ -215,7 +215,7 @@ impl App {
     /// empty-state is still showing (no agent run started, no output displacing it).
     pub fn apply_refined_starter_questions(&mut self, questions: Vec<StarterQuestion>) {
         if questions.is_empty() { return; }
-        if self.agent_active || !self.agent_transcript.is_empty() { return; }
+        if self.chat.active || !self.chat.transcript.is_empty() { return; }
         self.starter_questions = questions;
     }
 

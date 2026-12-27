@@ -43,10 +43,6 @@ pub struct Driver {
     /// What a thread opens at the end of a start in the background.
     finishing: Option<mpsc::Receiver<startup::Opened>>,
     reading: Option<mpsc::Receiver<startup::Read>>,
-    /// The context of the next run of the agent, which a thread is making.
-    /// Where the conversation keeps its state.
-    run_state: RunState,
-    preparing: Option<mpsc::Receiver<AgentCtx>>,
     /// The background tasks as the last tick saw them.
     tasks: Vec<BgTaskInfo>,
     /// Held until the session ends.
@@ -63,7 +59,7 @@ impl Driver {
         let debug_logger = debug_logger(&config, source_root.as_deref());
         crate::shared::keep_screen_clean();
         let mut app = app;
-        app.conversation.kept = config.conversations;
+        app.chat.kept.kept = config.conversations;
         Driver {
             app,
             config,
@@ -74,8 +70,6 @@ impl Driver {
             debug_logger,
             finishing: None,
             reading: None,
-            run_state: RunState::default(),
-            preparing: None,
             tasks,
             _recording: None,
         }
@@ -137,15 +131,7 @@ impl Driver {
         self.refine_starter_questions();
         changed |= self.take_starter_questions();
 
-        if self.app.agent_active && self.app.agent_rx.is_some() {
-            changed |= self.app.drain_agent_events();
-            // Auto-save report when agent transitions from running to done.
-            if !self.app.agent_active && !self.app.agent_report_saved {
-                self.app.save_answer(&self.reports_dir);
-            }
-        }
-
-        changed |= self.start_agent();
+        changed |= self.tick_chats(true);
 
         changed |= self.app.poll_result();
         changed |= self.app.run_waiting();
@@ -156,8 +142,33 @@ impl Driver {
 
         // A run that waited for the engine would otherwise wait for a wake that does not come,
         // when the last one was for the result that was just taken.
-        changed |= self.start_agent();
+        changed |= self.tick_chats(false);
 
+        changed
+    }
+
+    /// Look after the run of each conversation: the current one, then the parked ones. With
+    /// `events` what arrived is taken first.
+    fn tick_chats(&mut self, events: bool) -> bool {
+        let mut changed = self.tick_chat(events);
+        for id in self.app.parked_chats() {
+            let Some(away) = self.app.step_into(id) else { continue };
+            changed |= self.tick_chat(events);
+            self.app.step_back(away);
+        }
+        changed
+    }
+
+    fn tick_chat(&mut self, events: bool) -> bool {
+        let mut changed = false;
+        if events && self.app.chat.active && self.app.chat.rx.is_some() {
+            changed |= self.app.drain_agent_events();
+            // Auto-save report when agent transitions from running to done.
+            if !self.app.chat.active && !self.app.chat.report_saved {
+                self.app.save_answer(&self.reports_dir);
+            }
+        }
+        changed |= self.start_agent();
         changed
     }
 
@@ -279,35 +290,35 @@ impl Driver {
     /// not over and for the engine, have a thread make the context, and start the run. Returns
     /// whether something that is shown changed.
     fn start_agent(&mut self) -> bool {
-        // `execute` set `agent_active`, and there are no events to receive yet.
-        if !self.app.agent_active || self.app.agent_rx.is_some() {
+        // `execute` set `chat.active`, and there are no events to receive yet.
+        if !self.app.chat.active || self.app.chat.rx.is_some() {
             return false;
         }
-        if self.app.agent_cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
+        if self.app.chat.cancel.load(Ordering::SeqCst) {
             // The thread that may still make a context has no one to give it to.
-            self.preparing = None;
-            self.app.orchestrate_once = false;
-            self.app.orchestrate_objective = None;
-            self.app.agent_slash_prompt = None;
-            self.app.agent_slash_tools = None;
-            self.app.agent_slash_effort = None;
-            self.app.agent_active = false;
-            self.app.agent_transcript.push(AgentEntry::StopReason("cancelled".into()));
+            self.app.chat.preparing = None;
+            self.app.chat.orchestrate_once = false;
+            self.app.chat.orchestrate_objective = None;
+            self.app.chat.slash_prompt = None;
+            self.app.chat.slash_tools = None;
+            self.app.chat.slash_effort = None;
+            self.app.chat.active = false;
+            self.app.chat.transcript.push(AgentEntry::StopReason("cancelled".into()));
             self.app.mark_question("cancelled", false);
             return true;
         }
-        if let Some(preparing) = &self.preparing {
+        if let Some(preparing) = &self.app.chat.preparing {
             let ctx = match preparing.try_recv() {
                 Ok(ctx) => ctx,
                 Err(mpsc::TryRecvError::Empty) => return false,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.preparing = None;
-                    self.app.agent_active = false;
+                    self.app.chat.preparing = None;
+                    self.app.chat.active = false;
                     self.app.status = "the question could not be prepared".into();
                     return true;
                 }
             };
-            self.preparing = None;
+            self.app.chat.preparing = None;
             self.run(ctx);
             return true;
         }
@@ -327,7 +338,9 @@ impl Driver {
         }
         let Some(provider) = self.provider.clone() else { return false };
         self.prepare(provider);
-        self.app.status = PREPARING.into();
+        if !self.app.away {
+            self.app.status = PREPARING.into();
+        }
         true
     }
 
@@ -346,24 +359,31 @@ impl Driver {
         let language = app.project_language.clone().filter(|_| app.non_atom);
         let engine = app.engine.clone();
         let backend = app.backend.as_ref().map(|b| b.clone_box());
-        let cancel = Arc::new(AtomicBool::new(false));
-        app.agent_cancel = Some(cancel.clone());
+        // A new flag, unless this run was asked for by a session that never enabled the agent.
+        let cancel = app.chat.cancel.clone();
+        let resume = (!app.chat.history.is_empty() || app.chats().nth(1).is_some()).then_some(());
         let ctx = AgentCtx {
             source_root: source_root.clone(),
             reports_dir: Some(self.reports_dir.clone()),
-            orchestrate: self.config.orchestrate || app.orchestrate_once,
+            orchestrate: self.config.orchestrate || app.chat.orchestrate_once,
             cancel: cancel.clone(),
             debug_logger: self.debug_logger.clone(),
             ..AgentCtx::new(provider, &self.config)
         };
         // One conversation is one run.
-        if app.agent_history.is_empty() {
-            self.run_state = RunState::default();
+        if app.chat.history.is_empty() {
+            app.chat.run_state = RunState::default();
         }
-        ctx.run.lock().unwrap().state = self.run_state.clone();
+        ctx.run.lock().unwrap().state = app.chat.run_state.clone();
+        // A conversation that goes on, or has others beside it, takes up its own working note
+        // and not the one that another wrote last.
+        let note = resume.zip(source_root.as_deref()).map(|(_, root)| {
+            app.chat.run_state.file(Path::new(root), "process_note.json")
+        });
+        let ctx = AgentCtx { note, ..ctx };
         let waker = app.waker.clone();
         let (tx, rx) = mpsc::channel();
-        self.preparing = Some(rx);
+        app.chat.preparing = Some(rx);
         app.context.spawn(move || {
             let _wake = waker.on_drop();
             let tx = tx;
@@ -405,26 +425,26 @@ impl Driver {
         let app = &mut self.app;
         // For /orchestrate and /audit, use the stashed objective as the
         // question; otherwise use the raw query text.
-        let question = app.orchestrate_objective.take()
-            .unwrap_or_else(|| app.agent_query_text.clone());
+        let question = app.chat.orchestrate_objective.take()
+            .unwrap_or_else(|| app.chat.query_text.clone());
         // Clear the one-shot flag now that it's been consumed.
-        app.orchestrate_once = false;
+        app.chat.orchestrate_once = false;
         // The system prompt of a conversation is fixed, so a slash command's task goes
         // with the question.
-        let question = match app.agent_slash_prompt.take() {
+        let question = match app.chat.slash_prompt.take() {
             Some(body) => format!("# Task\n{body}\n\n{question}"),
             None => question,
         };
-        ctx.allowed_tools = app.agent_slash_tools.take();
-        if let Some(effort) = app.agent_slash_effort.take() {
+        ctx.allowed_tools = app.chat.slash_tools.take();
+        if let Some(effort) = app.chat.slash_effort.take() {
             ctx.effort = effort;
         }
-        if app.status == PREPARING || app.status == WAITING {
+        if !app.away && [PREPARING, WAITING].contains(&app.status.as_str()) {
             app.status = "agent thinking...".into();
         }
-        let history = app.agent_history.clone();
+        let history = app.chat.history.clone();
         let (tx, rx) = mpsc::channel::<AgentEvent>();
-        app.agent_rx = Some(rx);
+        app.chat.rx = Some(rx);
         let waker = app.waker.clone();
         let (events, from_run) = mpsc::channel::<AgentEvent>();
         app.context.spawn(move || agent::run_agent(&ctx, &question, history, events));
@@ -455,5 +475,7 @@ fn labels(questions: &[StarterQuestion]) -> Vec<(String, String)> {
 
 #[cfg(all(test, unix))]
 pub(crate) mod question_tests;
+#[cfg(test)]
+mod chat_tests;
 #[cfg(test)]
 mod tests;

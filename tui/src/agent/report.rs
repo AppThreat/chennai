@@ -844,6 +844,7 @@ pub mod tests {
             findings: Arc::new(Mutex::new(findings)),
             token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
             process_note: Arc::new(Mutex::new(Default::default())),
+            note: None,
             run_profile: Arc::new(Mutex::new(profile)),
             run: Default::default(),
             max_subagents: 1,

@@ -14,8 +14,8 @@ use ratatui::Frame;
 pub(super) const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub(super) fn render_agent_transcript(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, focused: bool) {
-    let title = if app.agent_active {
-        let spin = SPINNER_FRAMES[app.agent_spinner % SPINNER_FRAMES.len()];
+    let title = if app.chat.active {
+        let spin = SPINNER_FRAMES[app.chat.spinner % SPINNER_FRAMES.len()];
         format!(" Agent Transcript {spin} running… ")
     } else {
         " Agent Transcript ".to_string()
@@ -27,7 +27,7 @@ pub(super) fn render_agent_transcript(frame: &mut Frame, app: &mut App, theme: &
     if outer_inner.height == 0 || outer_inner.width == 0 { return; }
 
     // Reserve the bottom row for a progress/usage footer once a run has started.
-    let show_footer = app.agent_active || !app.agent_transcript.is_empty();
+    let show_footer = app.chat.active || !app.chat.transcript.is_empty();
     let (inner, footer) = if show_footer && outer_inner.height >= 2 {
         (
             Rect { height: outer_inner.height - 1, ..outer_inner },
@@ -50,11 +50,11 @@ pub(super) fn render_agent_transcript(frame: &mut Frame, app: &mut App, theme: &
     if content_area.height == 0 || content_area.width == 0 { return; }
 
     let viewport = inner.height as usize;
-    app.agent_viewport = viewport;
-    let total = app.agent_transcript.len();
+    app.chat.viewport = viewport;
+    let total = app.chat.transcript.len();
 
     if total == 0 {
-        let hint = if app.agent_active {
+        let hint = if app.chat.active {
             "Waiting for agent response…"
         } else {
             "Type a question in the REPL or use a /slash command to start the agent.\n\nExample: /security-review, /explain, what does this codebase do?"
@@ -71,16 +71,16 @@ pub(super) fn render_agent_transcript(frame: &mut Frame, app: &mut App, theme: &
     let width = content_area.width as usize;
     update_lines(app, theme, width);
     // Set aside, so that the transcript can be read while the cache is changed.
-    let mut cache = std::mem::take(&mut app.agent_lines);
+    let mut cache = std::mem::take(&mut app.chat.lines);
     let window =
-        cache.window(&Source::of(app, theme, width), viewport, app.agent_auto_scroll, app.agent_scroll);
-    app.agent_lines = cache;
+        cache.window(&Source::of(app, theme, width), viewport, app.chat.auto_scroll, app.chat.scroll);
+    app.chat.lines = cache;
     frame.render_widget(Paragraph::new(window.lines).wrap(Wrap { trim: false }), content_area);
 
     // Record the extent so the scroll handlers can clamp on the next event.
-    app.agent_auto_scroll = window.follow;
-    app.agent_total_lines = window.total;
-    app.agent_scroll = window.top;
+    app.chat.auto_scroll = window.follow;
+    app.chat.total_lines = window.total;
+    app.chat.scroll = window.top;
 
     render_scrollbar(frame, area, theme, window.total, window.top, viewport);
 }
@@ -147,12 +147,12 @@ struct Source<'a> {
 impl<'a> Source<'a> {
     fn of(app: &'a App, theme: &'a Theme, width: usize) -> Self {
         Source {
-            transcript: &app.agent_transcript,
+            transcript: &app.chat.transcript,
             theme,
             width,
-            expanded: app.agent_thinking_expanded,
-            spinner: app.agent_spinner % SPINNER_FRAMES.len(),
-            streaming: app.agent_streaming,
+            expanded: app.chat.thinking_expanded,
+            spinner: app.chat.spinner % SPINNER_FRAMES.len(),
+            streaming: app.chat.streaming,
         }
     }
 
@@ -327,17 +327,17 @@ fn stamp_of(entry: &AgentEntry, spinner: usize) -> Stamp {
 
 /// Note which entries are new or have changed. Their lines are made when they are shown.
 fn update_lines(app: &mut App, theme: &Theme, width: usize) {
-    let made_for = (width, app.agent_thinking_expanded, theme.clone());
-    let cache = &mut app.agent_lines;
+    let made_for = (width, app.chat.thinking_expanded, theme.clone());
+    let cache = &mut app.chat.lines;
     if cache.made_for.as_ref() != Some(&made_for) {
         cache.rescale = cache.entries.get(cache.top.0).filter(|e| e.exact).map(|e| e.height);
         cache.entries.clear();
         cache.made_for = Some(made_for);
     }
-    cache.entries.truncate(app.agent_transcript.len());
-    let spinner = app.agent_spinner % SPINNER_FRAMES.len();
-    for (i, entry) in app.agent_transcript.iter().enumerate() {
-        let grows = app.agent_streaming && i + 1 == app.agent_transcript.len();
+    cache.entries.truncate(app.chat.transcript.len());
+    let spinner = app.chat.spinner % SPINNER_FRAMES.len();
+    for (i, entry) in app.chat.transcript.iter().enumerate() {
+        let grows = app.chat.streaming && i + 1 == app.chat.transcript.len();
         if !grows && let Some(kept) = cache.entries.get_mut(i) {
             kept.head.text = String::new();
         }
@@ -613,28 +613,28 @@ pub(super) fn humanize_count(n: u32) -> String {
 /// while running, a running token meter, and key hints.
 pub(super) fn agent_footer_line<'a>(app: &App, theme: &Theme) -> Line<'a> {
     let mut spans: Vec<Span> = Vec::new();
-    if app.agent_active {
-        let spin = SPINNER_FRAMES[app.agent_spinner % SPINNER_FRAMES.len()];
+    if app.chat.active {
+        let spin = SPINNER_FRAMES[app.chat.spinner % SPINNER_FRAMES.len()];
         spans.push(Span::styled(format!("{spin} working "), Style::default().fg(theme.accent)));
-        if let Some(tool) = &app.agent_last_tool {
+        if let Some(tool) = &app.chat.last_tool {
             spans.push(Span::styled(format!("· ⚙ {tool} "), Style::default().fg(theme.muted)));
         }
-    } else if matches!(app.agent_transcript.last(), Some(AgentEntry::StopReason(r)) if r == "cancelled") {
+    } else if matches!(app.chat.transcript.last(), Some(AgentEntry::StopReason(r)) if r == "cancelled") {
         spans.push(Span::styled("cancelled ", Style::default().fg(theme.muted)));
     } else {
         spans.push(Span::styled("✓ done ", Style::default().fg(theme.num)));
     }
-    if app.agent_total_in > 0 || app.agent_total_out > 0 {
+    if app.chat.total_in > 0 || app.chat.total_out > 0 {
         spans.push(Span::styled(
             format!(
                 "· Σ {} in / {} out ",
-                humanize_count(app.agent_total_in),
-                humanize_count(app.agent_total_out)
+                humanize_count(app.chat.total_in),
+                humanize_count(app.chat.total_out)
             ),
             Style::default().fg(theme.muted),
         ));
     }
-    let hint = if app.agent_active { "· Esc stops it" } else { "· [t] thinking" };
+    let hint = if app.chat.active { "· Esc stops it" } else { "· [t] thinking" };
     spans.push(Span::styled(hint.to_string(), Style::default().fg(theme.muted)));
     Line::from(spans)
 }
@@ -661,26 +661,26 @@ mod tests {
 
     fn running() -> App {
         let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
-        app.agent_active = true;
+        app.chat.active = true;
         app.focus = Panel::Output;
-        app.agent_transcript.push(AgentEntry::UserQuery("what is here?".into()));
+        app.chat.transcript.push(AgentEntry::UserQuery("what is here?".into()));
         app
     }
 
     fn made_to_the_end(app: &mut App, theme: &Theme, width: usize) {
         update_lines(app, theme, width);
-        let mut cache = std::mem::take(&mut app.agent_lines);
-        cache.make(&Source::of(app, theme, width), app.agent_transcript.len() - 1);
-        app.agent_lines = cache;
+        let mut cache = std::mem::take(&mut app.chat.lines);
+        cache.make(&Source::of(app, theme, width), app.chat.transcript.len() - 1);
+        app.chat.lines = cache;
     }
 
     /// A transcript of entries of several heights, also none.
     fn long() -> App {
         let mut app = running();
-        app.agent_active = false;
+        app.chat.active = false;
         for i in 0..400 {
-            app.agent_transcript.push(AgentEntry::Text(format!("answer {i}\n").repeat(1 + i % 7) + &"wide ".repeat(i % 50)));
-            app.agent_transcript.push(AgentEntry::ToolCall {
+            app.chat.transcript.push(AgentEntry::Text(format!("answer {i}\n").repeat(1 + i % 7) + &"wide ".repeat(i % 50)));
+            app.chat.transcript.push(AgentEntry::ToolCall {
                 _id: format!("call{i}"),
                 name: "read_file".into(),
                 input: serde_json::json!({}),
@@ -693,7 +693,7 @@ mod tests {
 
     /// Every line of the transcript, made at once.
     fn all_lines(app: &App, width: usize) -> Vec<String> {
-        app.agent_transcript
+        app.chat.transcript
             .iter()
             .flat_map(|e| entry_lines(e, &Theme::dark(), width, false, 0))
             .map(|line| line.to_string())
@@ -704,11 +704,11 @@ mod tests {
     fn frame(app: &mut App, width: usize) -> Vec<String> {
         let theme = Theme::dark();
         update_lines(app, &theme, width);
-        let mut cache = std::mem::take(&mut app.agent_lines);
-        let window = cache.window(&Source::of(app, &theme, width), 20, app.agent_auto_scroll, app.agent_scroll);
-        app.agent_lines = cache;
-        (app.agent_scroll, app.agent_total_lines, app.agent_viewport) = (window.top, window.total, 20);
-        app.agent_auto_scroll = window.follow;
+        let mut cache = std::mem::take(&mut app.chat.lines);
+        let window = cache.window(&Source::of(app, &theme, width), 20, app.chat.auto_scroll, app.chat.scroll);
+        app.chat.lines = cache;
+        (app.chat.scroll, app.chat.total_lines, app.chat.viewport) = (window.top, window.total, 20);
+        app.chat.auto_scroll = window.follow;
         window.lines.iter().map(|line| line.to_string()).collect()
     }
 
@@ -726,10 +726,10 @@ mod tests {
             app.agent_scroll_lines(-step);
             at = at.saturating_sub(*step as usize);
             assert_eq!(frame(&mut app, 60), all[at..at + 20], "up to {at}");
-            assert!(!app.agent_auto_scroll);
+            assert!(!app.chat.auto_scroll);
         }
         for step in [1isize, 3, 19, 250].iter().cycle() {
-            if app.agent_auto_scroll {
+            if app.chat.auto_scroll {
                 break;
             }
             app.agent_scroll_lines(*step);
@@ -743,18 +743,18 @@ mod tests {
     fn lines_are_made_and_kept_for_what_is_on_screen_only() {
         let mut app = long();
         frame(&mut app, 60);
-        assert!(app.agent_lines.made < 40, "{}", app.agent_lines.made);
-        app.agent_scroll = 0;
-        app.agent_auto_scroll = false;
+        assert!(app.chat.lines.made < 40, "{}", app.chat.lines.made);
+        app.chat.scroll = 0;
+        app.chat.auto_scroll = false;
         assert!(frame(&mut app, 60)[0].contains("what is here?"));
-        let holding = app.agent_lines.entries.iter().filter(|e| !e.lines.is_empty()).count();
+        let holding = app.chat.lines.entries.iter().filter(|e| !e.lines.is_empty()).count();
         assert!(holding < 20, "{holding}");
         // The same frame again makes nothing, and another width only what is shown.
-        let made = app.agent_lines.made;
+        let made = app.chat.lines.made;
         frame(&mut app, 60);
-        assert_eq!(app.agent_lines.made, made);
+        assert_eq!(app.chat.lines.made, made);
         frame(&mut app, 100);
-        assert!(app.agent_lines.made - made < 20, "{}", app.agent_lines.made - made);
+        assert!(app.chat.lines.made - made < 20, "{}", app.chat.lines.made - made);
     }
 
     #[test]
@@ -781,8 +781,8 @@ mod tests {
             assert!(screen.contains("It is a web shop"), "{width}x{height}");
             assert!(!screen.contains('\u{1b}'));
             app.apply_agent_event(AgentEvent::Done);
-            assert_eq!(app.agent_transcript.len(), 4, "query, thinking, text, done");
-            assert!(!app.agent_active && !app.agent_streaming);
+            assert_eq!(app.chat.transcript.len(), 4, "query, thinking, text, done");
+            assert!(!app.chat.active && !app.chat.streaming);
         }
     }
 
@@ -790,22 +790,22 @@ mod tests {
     fn the_lines_of_finished_entries_are_made_once() {
         let mut app = running();
         for i in 0..20 {
-            app.agent_transcript.push(AgentEntry::Text(format!("answer {i}")));
+            app.chat.transcript.push(AgentEntry::Text(format!("answer {i}")));
         }
         app.apply_agent_event(AgentEvent::TextDelta("more".into()));
         drawn(&mut app, &Theme::dark(), 80, 24);
-        let first = app.agent_lines.made;
-        assert!(first > 0 && first <= app.agent_transcript.len());
+        let first = app.chat.lines.made;
+        assert!(first > 0 && first <= app.chat.transcript.len());
         drawn(&mut app, &Theme::dark(), 80, 24);
-        assert_eq!(app.agent_lines.made, first);
+        assert_eq!(app.chat.lines.made, first);
         app.apply_agent_event(AgentEvent::TextDelta(" and more".into()));
         drawn(&mut app, &Theme::dark(), 80, 24);
-        assert_eq!(app.agent_lines.made, first + 1);
+        assert_eq!(app.chat.lines.made, first + 1);
         // Another width or theme needs other lines, and only for what is on screen.
         drawn(&mut app, &Theme::dark(), 120, 40);
-        assert!(app.agent_lines.made > first + 1 && app.agent_lines.made <= first + 1 + app.agent_transcript.len());
+        assert!(app.chat.lines.made > first + 1 && app.chat.lines.made <= first + 1 + app.chat.transcript.len());
         app.clear_transcript();
-        app.agent_transcript.push(AgentEntry::Text("new".into()));
+        app.chat.transcript.push(AgentEntry::Text("new".into()));
         assert!(text_of(&drawn(&mut app, &Theme::dark(), 120, 40)).contains("new"));
     }
 
@@ -824,11 +824,11 @@ mod tests {
                 let theme = Theme::dark();
                 made_to_the_end(&mut app, &theme, 40);
                 let whole = entry_lines(&AgentEntry::Text(text.clone()), &Theme::dark(), 40, false, 0);
-                assert_eq!(app.agent_lines.entries.last().unwrap().lines, whole, "{step}: {text:?}");
+                assert_eq!(app.chat.lines.entries.last().unwrap().lines, whole, "{step}: {text:?}");
             }
             app.apply_agent_event(AgentEvent::Done);
             made_to_the_end(&mut app, &Theme::dark(), 40);
-            assert!(app.agent_lines.entries.iter().all(|e| e.head.text.is_empty()));
+            assert!(app.chat.lines.entries.iter().all(|e| e.head.text.is_empty()));
         }
     }
 
@@ -838,7 +838,7 @@ mod tests {
         app.apply_agent_event(AgentEvent::TextDelta("a line of the answer\n".repeat(1000)));
         app.apply_agent_event(AgentEvent::TextDelta("and the end".into()));
         made_to_the_end(&mut app, &Theme::dark(), 80);
-        let head = &app.agent_lines.entries.last().unwrap().head;
+        let head = &app.chat.lines.entries.last().unwrap().head;
         assert_eq!((head.text.len(), head.lines), (21_000, 1000));
     }
 

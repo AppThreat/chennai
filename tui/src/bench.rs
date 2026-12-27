@@ -296,14 +296,14 @@ fn transcript(app: &mut App, bytes: usize) {
     let result = "src/f1.go:12: value := read()\n".repeat(1000);
     let mut size = 0;
     let mut i = 0;
-    app.agent_transcript.push(AgentEntry::UserQuery("what is here?".into()));
+    app.chat.transcript.push(AgentEntry::UserQuery("what is here?".into()));
     while size < bytes {
         if i % 4 == 0 {
             size += answer.len();
-            app.agent_transcript.push(AgentEntry::Text(answer.clone()));
+            app.chat.transcript.push(AgentEntry::Text(answer.clone()));
         } else {
             size += result.len();
-            app.agent_transcript.push(AgentEntry::ToolCall {
+            app.chat.transcript.push(AgentEntry::ToolCall {
                 _id: format!("call{i}"),
                 name: "read_file".into(),
                 input: serde_json::json!({"path": "src/f1.go"}),
@@ -321,20 +321,20 @@ fn a_transcript_of_fifty_megabytes() {
     let mut screen = Screen::new();
     let mut app = empty_app();
     transcript(&mut app, 50 * 1024 * 1024);
-    app.agent_active = true;
-    println!("transcript of 50 MB, {} entries (memory with it {} MB)", app.agent_transcript.len(), resident());
+    app.chat.active = true;
+    println!("transcript of 50 MB, {} entries (memory with it {} MB)", app.chat.transcript.len(), resident());
     once("first frame", || screen.draw(&mut app));
     println!("  memory after the first frame {} MB", resident());
     frames("spinner", &mut app, &mut screen, 100, |app, _| app.advance_spinner());
     frames("scroll up a line", &mut app, &mut screen, 100, |app, _| app.agent_scroll_up());
     frames("a page up, far from the end", &mut app, &mut screen, 100, |app, _| app.agent_page_up());
-    frames("a new width there", &mut app, &mut screen, 20, |app, i| app.agent_thinking_expanded = i % 2 == 0);
-    app.agent_scroll = 0;
-    app.agent_auto_scroll = false;
+    frames("a new width there", &mut app, &mut screen, 20, |app, i| app.chat.thinking_expanded = i % 2 == 0);
+    app.chat.scroll = 0;
+    app.chat.auto_scroll = false;
     once("to the top", || screen.draw(&mut app));
     frames("a page down from the top", &mut app, &mut screen, 100, |app, _| app.agent_page_down());
-    app.agent_auto_scroll = true;
-    app.agent_transcript.push(AgentEntry::ToolCall {
+    app.chat.auto_scroll = true;
+    app.chat.transcript.push(AgentEntry::ToolCall {
         _id: "huge".into(),
         name: "read_file".into(),
         input: serde_json::json!({"path": "src/f1.go"}),
@@ -342,7 +342,7 @@ fn a_transcript_of_fifty_megabytes() {
         is_error: false,
     });
     once("a frame after a tool result of 20 MB", || screen.draw(&mut app));
-    frames("a new width with it", &mut app, &mut screen, 20, |app, i| app.agent_thinking_expanded = i % 2 == 0);
+    frames("a new width with it", &mut app, &mut screen, 20, |app, i| app.chat.thinking_expanded = i % 2 == 0);
     frames("a delta of the answer arrives", &mut app, &mut screen, 200, |app, i| {
         app.apply_agent_event(AgentEvent::TextDelta(format!("word{i} of the answer. ")))
     });
@@ -366,7 +366,7 @@ fn a_transcript_of_fifty_megabytes() {
             app.apply_agent_event(AgentEvent::TextDelta("more ".into()))
         });
     }
-    frames("a new width with an answer of 2 MB on screen", &mut app, &mut screen, 4, |app, i| app.agent_thinking_expanded = i % 2 == 0);
+    frames("a new width with an answer of 2 MB on screen", &mut app, &mut screen, 4, |app, i| app.chat.thinking_expanded = i % 2 == 0);
     println!("  memory {} MB", resident());
     once("clear the transcript", || app.clear_transcript());
     println!("  memory after it is cleared {} MB", resident());
@@ -418,7 +418,7 @@ fn an_agent_that_goes_on_after_a_large_flow_result() {
     let result = format!(r#"{{"title":"Flows","total":3000,"flows":[{}]}}"#, vec![flow; 3000].join(","));
     println!("a flow result of {} KB, then 50 other tool calls", result.len() / 1024);
     let mut app = empty_app();
-    app.agent_active = true;
+    app.chat.active = true;
     let call = |app: &mut App, id: String, name: &str, content: String| {
         let (input, is_error) = (serde_json::json!({}), false);
         app.apply_agent_event(AgentEvent::ToolCall { id: id.clone(), name: name.into(), input });

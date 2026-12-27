@@ -200,7 +200,7 @@ fn names_of_sessions_are_told_apart_and_work_is_known_by_session() {
     assert_eq!(hub.sessions().last().map(Session::name), Some("q#2"));
     assert!(hub.sessions().iter().all(|s| !hub.loses_work(s.id)));
     let State::Open(driver) = &mut hub.sessions[1].state else { panic!() };
-    driver.app.agent_active = true;
+    driver.app.chat.active = true;
     let busy: Vec<bool> = hub.sessions().iter().map(|s| hub.loses_work(s.id)).collect();
     assert_eq!(busy, [false, true, false, false, false]);
 }

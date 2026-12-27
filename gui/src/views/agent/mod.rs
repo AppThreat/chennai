@@ -126,7 +126,7 @@ fn conversation(s: &State, k: &Kit) -> El {
             ),
         );
     }
-    let live = s.app().is_some_and(|a| a.agent_active);
+    let live = s.app().is_some_and(|a| a.chat.active);
     for (i, block) in blocks.iter().enumerate().skip(first) {
         let from = if i == first { first_part } else { 0 };
         if let Some(el) = blocks::view(s, k, i, block, from, live && i + 1 == blocks.len()) {
@@ -159,8 +159,8 @@ fn transcript(s: &State, k: &Kit) -> El {
 fn status(s: &State, k: &Kit) -> El {
     let Some(app) = s.app() else { return row() };
     let mut out = row().key("agent-status").w_full().max_w(WIDTH).gap(10.0).items_center();
-    let working = app.agent_active.then(|| {
-        let doing = app.agent_last_tool.as_deref().unwrap_or("thinking");
+    let working = app.chat.active.then(|| {
+        let doing = app.chat.last_tool.as_deref().unwrap_or("thinking");
         format!("Working: {}", visible(doing))
     });
     if let Some(working) = working {
@@ -168,8 +168,8 @@ fn status(s: &State, k: &Kit) -> El {
             text(working.clone()).key("working").role("status").label(working).font(k.ty.ui).color(k.c.text_accent).shrink().truncate(),
         );
     }
-    if app.agent_total_in + app.agent_total_out > 0 {
-        let tokens = format!("{} tokens in, {} out", app.agent_total_in, app.agent_total_out);
+    if app.chat.total_in + app.chat.total_out > 0 {
+        let tokens = format!("{} tokens in, {} out", app.chat.total_in, app.chat.total_out);
         out = out.child(text(tokens).key("tokens").font(k.ty.small).color(k.c.text_muted));
     }
     out = out.child(col().grow(1.0));
@@ -199,8 +199,8 @@ fn status(s: &State, k: &Kit) -> El {
 }
 
 fn report(s: &State, k: &Kit) -> Option<El> {
-    let app = s.app().filter(|a| !a.agent_active)?;
-    let path = app.report_path.as_ref()?.display().to_string();
+    let app = s.app().filter(|a| !a.chat.active)?;
+    let path = app.chat.report_path.as_ref()?.display().to_string();
     let shown = format!("Report saved at {}", visible(&path));
     Some(
         row()
@@ -230,7 +230,7 @@ fn question_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Up if !commands.is_empty() => s.agent.slash = at.saturating_sub(1),
         Key::Tab | Key::Enter if !commands.is_empty() && !ev.mods.shift => s.complete_command(at),
         Key::Escape if !commands.is_empty() => s.agent.slash_closed = true,
-        Key::Escape if s.app().is_some_and(|a| a.agent_active) => s.stop_agent(tx),
+        Key::Escape if s.app().is_some_and(|a| a.chat.active) => s.stop_agent(tx),
         _ => return false,
     }
     true
@@ -283,7 +283,7 @@ fn commands(s: &State, k: &Kit) -> Option<El> {
 }
 
 fn composer(s: &State, k: &Kit) -> El {
-    let active = s.app().is_some_and(|a| a.agent_active);
+    let active = s.app().is_some_and(|a| a.chat.active);
     let placeholder = if s.agent.transcript.is_empty() { "Ask about the code, or / for commands" } else { "Ask a follow-up question" };
     let field = TextArea::new(&s.agent.question)
         .label("Question")
@@ -348,7 +348,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.agent.question.focused = true;
             tx.focus(QUESTION, false);
         }
-        Key::Escape if s.app().is_some_and(|a| a.agent_active) => s.stop_agent(tx),
+        Key::Escape if s.app().is_some_and(|a| a.chat.active) => s.stop_agent(tx),
         Key::End => {
             s.agent.away = false;
             tx.scroll_to_bottom("transcript");

@@ -121,7 +121,7 @@ fn a_tick_does_not_wait_for_the_engine_and_the_question_waits_for_the_atom() {
     assert!(noted.asked.lock().unwrap().is_empty());
 
     std::fs::remove_file(dir.path().join("hold-open")).unwrap();
-    tick_until(&mut driver, &woken, |d| !d.app.agent_active);
+    tick_until(&mut driver, &woken, |d| !d.app.chat.active);
     let system = noted.asked.lock().unwrap()[0].0.clone();
     assert!(system.contains("MADEUPLANG") && system.contains("made-up-tag(3)"), "{system}");
 }
@@ -141,7 +141,7 @@ fn a_question_is_cancelled_while_its_context_is_prepared() {
 
     driver.app.cancel_agent();
     assert!(quick(|| driver.tick()));
-    assert!(!driver.app.agent_active);
+    assert!(!driver.app.chat.active);
     assert!(noted.asked.lock().unwrap().is_empty());
     // The interface can close while the engine still works.
     quick(|| drop(driver));
@@ -164,7 +164,7 @@ fn a_question_after_a_background_start_is_asked_with_what_the_session_holds_then
     .unwrap();
     tick_until(&mut driver, &woken, |d| d.app.init_phase == InitPhase::Ready);
     driver.app.execute("what is in here?");
-    tick_until(&mut driver, &woken, |d| !d.app.agent_active);
+    tick_until(&mut driver, &woken, |d| !d.app.chat.active);
     let system = noted.asked.lock().unwrap()[0].0.clone();
     assert!(system.contains("made-up-crate") && system.contains("rust"), "{system}");
 }
@@ -200,7 +200,7 @@ fn an_atom_session_without_source_keeps_the_folder_it_found() {
     for question in ["what is in here?", "and what else?"] {
         noted.asked.lock().unwrap().clear();
         driver.app.execute(question);
-        tick_until(&mut driver, &woken, |d| !d.app.agent_active);
+        tick_until(&mut driver, &woken, |d| !d.app.chat.active);
         let conversation = noted.asked.lock().unwrap().last().unwrap().1.clone();
         assert!(conversation.contains("made-up-content"), "{question}: {conversation}");
     }
@@ -226,7 +226,7 @@ fn a_system_prompt_of_the_user_is_used_for_every_question() {
         for question in ["what is in here?", "and what else?"] {
             noted.asked.lock().unwrap().clear();
             driver.app.execute(question);
-            tick_until(&mut driver, &woken, |d| !d.app.agent_active);
+            tick_until(&mut driver, &woken, |d| !d.app.chat.active);
             let system = noted.asked.lock().unwrap()[0].0.clone();
             assert!(system.starts_with("Only say made-up words."), "{file}, {question}: {system}");
         }

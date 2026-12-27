@@ -100,7 +100,7 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
                         let failure = Failure { what: "a command".into(), message: "it failed".into(), scroll: 0 };
                         s.app_mut().unwrap().failure = Some(failure);
                     }
-                    Section::Agent => s.app_mut().unwrap().agent_active = true,
+                    Section::Agent => s.app_mut().unwrap().chat.active = true,
                     // A patch is open, whose files and lines have keys.
                     // And an earlier run that was partial is chosen, for its coverage.
                     Section::Workflows => {

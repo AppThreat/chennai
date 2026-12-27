@@ -280,6 +280,7 @@ fn beside(ctx: &AgentCtx, root: &Path, analysis: &Analysis) -> AgentCtx {
         findings: ctx.findings.clone(),
         token_ledger: ctx.token_ledger.clone(),
         process_note: ctx.process_note.clone(),
+        note: None,
         run_profile: ctx.run_profile.clone(),
         run: ctx.run.clone(),
         max_subagents: ctx.max_subagents,

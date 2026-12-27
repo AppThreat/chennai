@@ -161,7 +161,8 @@ impl Session {
             State::Failed(why) => format!("failed: {why}"),
             State::Open(driver) => match working {
                 Some("agent") => {
-                    format!("agent: {}", driver.app.agent_last_tool.as_deref().unwrap_or("thinking"))
+                    let busy = driver.app.chats().find(|c| c.active);
+                    format!("agent: {}", busy.and_then(|c| c.last_tool.as_deref()).unwrap_or("thinking"))
                 }
                 // What is there is said while the other parts of the project are looked at.
                 Some(LOOKING) => match &driver.app.findings.looking {
@@ -227,7 +228,7 @@ fn failure_of(app: &App) -> Option<String> {
 
 /// What `app` works on now, in the words of a list of sessions.
 fn work_of(app: &App) -> Option<&'static str> {
-    if app.agent_active {
+    if app.any_running() {
         Some("agent")
     } else if app.init_phase == InitPhase::Starting {
         let making = app.bg_progress.lock().is_ok_and(|tasks| {
@@ -560,7 +561,7 @@ impl Hub {
         let mut session = self.sessions.remove(at);
         let mut workflows = self.take_workflows(session.id);
         if let State::Open(driver) = &mut session.state {
-            driver.app.cancel_agent();
+            driver.app.cancel_all();
             driver.app.cancel_flow();
         }
         let ending = std::thread::spawn(move || {

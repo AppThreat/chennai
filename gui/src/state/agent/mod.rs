@@ -58,7 +58,7 @@ impl State {
     /// Put a question to the agent. Returns whether it was taken.
     pub fn ask(&mut self, question: &str, tx: &mut Tx) -> bool {
         let text = question.trim().to_string();
-        let free = self.app().is_some_and(|a| a.agent_enabled && !a.agent_active);
+        let free = self.app().is_some_and(|a| a.agent_enabled && !a.chat.active);
         if text.is_empty() || (!free && text != "/clear") {
             return false;
         }
@@ -89,7 +89,7 @@ impl State {
     }
 
     pub fn stop_agent(&mut self, tx: &mut Tx) {
-        if self.app().is_some_and(|a| a.agent_active) {
+        if self.app().is_some_and(|a| a.chat.active) {
             self.explore_command(tx, |app| app.cancel_agent());
         }
     }

@@ -167,7 +167,7 @@ fn a_hidden_project_that_asks_waits_at_its_entry() {
 fn a_project_with_something_running_is_closed_after_a_question() {
     let (_dir, mut rt) = two();
     update(&mut rt, |s, tx| {
-        s.app_mut().unwrap().agent_active = true;
+        s.app_mut().unwrap().chat.active = true;
         s.tick(tx);
     });
     update(&mut rt, |s, tx| s.shut(tx));

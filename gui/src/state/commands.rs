@@ -36,10 +36,10 @@ impl State {
     pub fn command(&mut self, tx: &mut Tx, change: impl FnOnce(&mut App)) {
         let Some(project) = self.hub.project(self.shown) else { return };
         let app = &mut project.driver.app;
-        let before = (app.agent_active, app.output.is_some(), app.flows.is_some(), app.pending.is_some());
+        let before = (app.chat.active, app.output.is_some(), app.flows.is_some(), app.pending.is_some());
         let said = app.status.clone();
         change(app);
-        let led_to = if app.agent_active && !before.0 {
+        let led_to = if app.chat.active && !before.0 {
             Some(Section::Agent)
         } else if (app.output.is_some() && !before.1)
             || (app.flows.is_some() && !before.2)
