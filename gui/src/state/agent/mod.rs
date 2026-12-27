@@ -38,6 +38,9 @@ pub struct AgentState {
     pub earlier: usize,
     /// Whether the user has scrolled away from the end.
     pub away: bool,
+    /// A block was opened or closed, so what the user looks at stays where it is and the end is
+    /// not followed until they go there.
+    pub held: bool,
     /// What the tab is, beside what is on screen of it.
     pub meta: Meta,
     pub tabs: Tabs<AgentTab>,
@@ -50,6 +53,11 @@ pub struct AgentState {
 }
 
 impl AgentState {
+    pub fn follow_end(&mut self) {
+        self.away = false;
+        self.held = false;
+    }
+
     /// The commands that fit what is typed.
     pub fn commands(&self) -> Vec<(&'static str, &'static str)> {
         let typed = self.question.text.as_str();
@@ -78,7 +86,7 @@ impl State {
         let toasts = self.toasts.len();
         self.command(tx, |app| app.question(&text));
         self.toasts.truncate(toasts);
-        self.agent.away = false;
+        self.agent.follow_end();
         self.agent.earlier = 0;
         tx.scroll_to_bottom_instant("transcript");
         true
@@ -112,8 +120,9 @@ impl State {
         match self.agent.transcript.blocks.get_mut(at) {
             Some(Block::Tool(tool)) => tool.open = !tool.open,
             Some(Block::Thinking { open, .. }) => *open = !*open,
-            _ => {}
+            _ => return,
         }
+        self.agent.held = true;
     }
 
     /// Follow a link of an answer. A place of the project opens its code, a finding its page, and

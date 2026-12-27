@@ -5,7 +5,7 @@
 use super::State;
 use super::explore::Data;
 use super::export::Job;
-use super::layout::{self, Input};
+use chennai::layout::{self, Input};
 use chennai::agent::markdown::visible;
 use chennai::graph::{Graph, Node};
 use chennai::model::FlowSet;
@@ -341,6 +341,9 @@ pub struct GraphShown {
     /// Without one the places are being worked out.
     pub view: Option<Arc<View>>,
     pub camera: ZoomPan,
+    /// The size of the place that the graph was opened in and the view that this gave. While the
+    /// user has not moved it, a place that turns out to have another size gives it anew.
+    opened: Option<([f32; 2], ZoomPanView)>,
     /// The id of the chosen item.
     pub chosen: Option<String>,
     pub over: Option<Over>,
@@ -367,6 +370,7 @@ impl GraphShown {
             open: BTreeSet::new(),
             view: None,
             camera: ZoomPan::new_unbounded(),
+            opened: None,
             chosen: None,
             over: None,
             find: TextEdit::default(),
@@ -393,6 +397,11 @@ impl GraphShown {
     /// Show the whole graph in a place of this size, or its start when all of it would be too
     /// small to read.
     fn open_view(&mut self, place: [f32; 2], tx: &mut Tx) {
+        self.move_to_start(place, tx);
+        self.opened = Some((place, self.camera.view()));
+    }
+
+    fn move_to_start(&mut self, place: [f32; 2], tx: &mut Tx) {
         let Some(view) = self.view.clone() else { return };
         let fit = ((place[0] - 40.0) / view.size[0].max(1.0)).min((place[1] - 40.0) / view.size[1].max(1.0));
         if fit >= READABLE {
@@ -610,6 +619,7 @@ impl State {
                 (geometry.content, geometry.viewport) = (view.size.map(|v| v.max(1.0)), place);
                 shown.camera.measure(geometry);
                 shown.view = Some(Arc::new(view));
+                shown.opened = None;
                 if fitted {
                     shown.open_view(place, tx);
                 }
@@ -750,9 +760,18 @@ impl State {
         self.lay_out_graph();
     }
 
+    /// The place of the graph was drawn with this size.
+    pub fn place_graph(&mut self, place: [f32; 2], tx: &mut Tx) {
+        let Some(shown) = self.graph_shown_mut() else { return };
+        if shown.opened.is_some_and(|(size, view)| size != place && view == shown.camera.view()) {
+            shown.open_view(place, tx);
+        }
+    }
+
     /// Fit the whole graph into its place.
     pub fn fit_graph(&mut self, tx: &mut Tx) {
         if let Some(shown) = self.graph_shown_mut() {
+            shown.opened = None;
             shown.camera.fit(tx);
         }
     }

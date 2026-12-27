@@ -24,6 +24,7 @@ pub mod highlight;
 pub mod hub;
 mod golem;
 pub mod graph;
+pub mod layout;
 pub mod keys;
 mod kosi;
 mod machine;

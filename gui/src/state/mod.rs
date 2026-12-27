@@ -13,7 +13,6 @@ pub mod files;
 pub mod findings;
 pub mod graph;
 pub mod jobs;
-pub mod layout;
 pub mod overview;
 pub mod palette;
 pub mod picker;

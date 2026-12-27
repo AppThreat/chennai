@@ -295,6 +295,62 @@ pub fn layered(input: &Input) -> Layout {
     Layout { at, bends, size, down: vertical }
 }
 
+/// As [`layered`], with each part that no edge connects to the others laid out by itself, and
+/// the parts beside and below each other, the largest first. For a picture of the whole.
+pub fn packed(input: &Input) -> Layout {
+    let Input { nodes, edges, node, gap, aspect } = *input;
+    let mut part: Vec<usize> = (0..nodes).collect();
+    fn root(part: &mut [usize], mut n: usize) -> usize {
+        while part[n] != n {
+            part[n] = part[part[n]];
+            n = part[n];
+        }
+        n
+    }
+    for &(a, b) in edges {
+        let (a, b) = (root(&mut part, a), root(&mut part, b));
+        part[a.max(b)] = a.min(b);
+    }
+    // The place of each node in its part, and the edges of the part with their places in all.
+    let mut parts: Vec<(Vec<usize>, Vec<usize>)> = vec![Default::default(); nodes];
+    let mut within = vec![0; nodes];
+    for n in 0..nodes {
+        let of = root(&mut part, n);
+        within[n] = parts[of].0.len();
+        parts[of].0.push(n);
+    }
+    for (i, &(a, _)) in edges.iter().enumerate() {
+        parts[root(&mut part, a)].1.push(i);
+    }
+    let mut laid: Vec<_> = parts
+        .into_iter()
+        .filter(|(members, _)| !members.is_empty())
+        .map(|(members, own)| {
+            let edges: Vec<_> = own.iter().map(|&i| (within[edges[i].0], within[edges[i].1])).collect();
+            (layered(&Input { nodes: members.len(), edges: &edges, node, gap, aspect }), members, own)
+        })
+        .collect();
+    // The order of parts of one height is that of their first nodes.
+    laid.sort_by(|a, b| b.0.size[1].total_cmp(&a.0.size[1]));
+    let apart = gap[0].max(gap[1]);
+    let area: f32 = laid.iter().map(|(l, ..)| (l.size[0] + apart) * (l.size[1] + apart)).sum();
+    let widest = laid.iter().map(|(l, ..)| l.size[0]).fold((area * aspect).sqrt(), f32::max);
+    let mut whole = Layout { at: vec![[0.0; 2]; nodes], bends: vec![Vec::new(); edges.len()], ..Layout::default() };
+    let (mut x, mut y, mut row) = (0.0, 0.0, 0.0f32);
+    for (l, members, own) in laid {
+        if x > 0.0 && x + l.size[0] > widest {
+            (x, y, row) = (0.0, y + row + apart, 0.0);
+        }
+        let moved = |[a, b]: [f32; 2]| [a + x, b + y];
+        members.iter().zip(l.at).for_each(|(&n, at)| whole.at[n] = moved(at));
+        own.iter().zip(l.bends).for_each(|(&i, bends)| whole.bends[i] = bends.into_iter().map(moved).collect());
+        whole.size = [whole.size[0].max(x + l.size[0]), whole.size[1].max(y + l.size[1])];
+        x += l.size[0] + apart;
+        row = row.max(l.size[1]);
+    }
+    whole
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,5 +420,17 @@ mod tests {
         edges.extend((2..n).map(|i| (0, i)));
         let l = lay(n, &edges);
         assert!(l.bends.iter().map(Vec::len).sum::<usize>() <= MOST_WAYPOINTS);
+    }
+
+    #[test]
+    fn parts_are_packed_without_overlaps() {
+        // Forty nodes that nothing connects, two chains, and a node that leads to itself.
+        let edges = [(1, 40), (40, 7), (3, 2), (5, 5), (1, 7)];
+        let l = packed(&Input { nodes: 41, edges: &edges, node: [200.0, 50.0], gap: [20.0, 60.0], aspect: 1.5 });
+        assert_eq!(overlaps(&l), 0);
+        assert_eq!(l.bends.iter().map(Vec::len).collect::<Vec<_>>(), [0, 0, 0, 0, 1]);
+        let ratio = l.size[0] / l.size[1];
+        assert!((0.5..4.0).contains(&ratio), "{:?}", l.size);
+        assert_eq!(packed(&Input { nodes: 0, edges: &[], node: [1.0; 2], gap: [1.0; 2], aspect: 1.0 }), Layout::default());
     }
 }

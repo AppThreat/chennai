@@ -152,8 +152,11 @@ fn transcript(s: &State, k: &Kit) -> El {
         .grow(1.0)
         .min_h(0.0)
         .items_center()
-        .scroll(ScrollSpec::stick_bottom()).watched(&s.scrolls, "transcript")
-        .on_scroll_tail_gap(80.0, |s: &mut State, away| s.agent.away = away)
+        .scroll(ScrollSpec { stick_bottom: !s.agent.held }).watched(&s.scrolls, "transcript")
+        .on_scroll_tail_gap(80.0, |s: &mut State, away| {
+            s.agent.away = away;
+            s.agent.held &= away;
+        })
         .child(inside);
     let id = s.app().map_or(0, |a| a.chat.id());
     crate::views::arrives(s, col().key(format!("conversation-{id}")).w_full().grow(1.0).min_h(0.0).child(area))
@@ -180,11 +183,11 @@ fn status(s: &State, k: &Kit) -> El {
         out = out.child(text(tokens).key("tokens").font(k.ty.small).color(k.c.text_muted));
     }
     out = out.child(col().grow(1.0));
-    if s.agent.away {
+    if s.agent.away || (s.agent.held && app.chat.active) {
         out = out.child(
             small("Jump to the end  End")
                 .on_press(|s: &mut State, tx: &mut Tx| {
-                    s.agent.away = false;
+                    s.agent.follow_end();
                     tx.scroll_to_bottom("transcript");
                 })
                 .build(k)
@@ -361,7 +364,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Escape if s.app().is_some_and(|a| a.chat.active) => s.stop_agent(tx),
         Key::End => {
-            s.agent.away = false;
+            s.agent.follow_end();
             tx.scroll_to_bottom("transcript");
         }
         Key::Home => tx.scroll_to_y("transcript", 0.0),

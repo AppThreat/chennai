@@ -158,6 +158,9 @@ fn a_large_graph_starts_with_its_files_closed_and_a_click_opens_one() {
     assert_eq!(items(&rt), 8);
     assert!(tree(&rt).contains("Grouped by file"));
     assert!(tree(&rt).contains("f0.go, 50 nodes"), "{}", tree(&rt));
+    // The whole is too tall to be read when it is fitted, so its first group is in sight.
+    let ([_, top, _, height], [_, y, _, h]) = (rect(&rt, "graph"), rect(&rt, "gn-0"));
+    assert!(y >= top + 10.0 && y + h < top + height / 2.0, "{y} in {top} and {height}");
     click(&mut rt, "gn-0");
     wait(&mut rt, |rt| items(rt) == 57);
     // `o` closes the group of the chosen node again.

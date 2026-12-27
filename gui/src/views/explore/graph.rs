@@ -415,6 +415,7 @@ fn pane(k: &Kit, cx: &mut Cx<State>, shown: &GraphShown, view: Arc<View>, fallba
         .on_wheel(wheel)
         .on_magnify(pinch)
         .on_pointer_move_local(moved)
+        .on_layout_tx(|s: &mut State, [_, _, w, h], tx| s.place_graph([w, h], tx))
         .on_hover_change(|s: &mut State, on: bool, _: &mut Tx| {
             if !on {
                 s.over_graph(None);

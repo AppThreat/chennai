@@ -191,8 +191,9 @@ query, the project, the time, the version of chennai, the `total` and `cut`. For
 also has in `result` everything that the engine returned, not only the columns of the table. A CSV cell that a
 spreadsheet would run as a formula starts with a `'`.
 
-In GraphML, nodes have `label`, `kind`, `file`, `line` and `code`, and edges have `kind`. Gephi, yEd and networkx read
-it. For data flows the steps are the nodes, equal places are one node, and the kind says which is a source, a sink or a
+In GraphML, nodes have `label`, `kind`, `file`, `line` and `code`, and edges have `kind`. yEd shows it laid out, with
+the label and the place of each node, and with sources, sinks and sanitizers in colours and shapes of their own. Gephi,
+networkx and igraph read it too. Gephi joins edges between the same two nodes unless the import dialog is told not to. For data flows the steps are the nodes, equal places are one node, and the kind says which is a source, a sink or a
 sanitizer. For the nodes of a query the edges are those that the code graph has among them (AST, CFG, CALL,
 REACHING_DEF, ARGUMENT, CONTAINS and others), and `CALLS` from a method to a method that it calls, up to 5000 nodes.
 

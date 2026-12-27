@@ -91,6 +91,29 @@ fn graphml_escapes_its_text_and_holds_no_character_that_xml_forbids() {
 }
 
 #[test]
+fn graphml_has_a_place_a_shape_and_a_text_for_each_node_as_yed_reads_them() {
+    let mut set = flows();
+    set.flows[0].steps[0].code = format!("first <\n   second {}", "x".repeat(80));
+    let text = render(&Content::Flows(set), Format::GraphMl, &meta("dataflows")).unwrap();
+    assert!(text.contains("xmlns:y=\"http://www.yworks.com/xml/graphml\""));
+    for on in ["node", "edge"] {
+        assert!(text.contains(&format!("for=\"{on}\" yfiles.type=\"{on}graphics\"")), "{text}");
+    }
+    let nodes = text.matches("<node ").count();
+    let places: std::collections::BTreeSet<&str> =
+        text.lines().filter_map(|l| l.split_once("<y:Geometry ")?.1.split_once(" width")).map(|(at, _)| at).collect();
+    assert_eq!(places.len(), nodes, "each node has a place of its own");
+    assert_eq!(text.matches("<y:PolyLineEdge>").count(), text.matches("<edge ").count());
+    // Long code is one shortened line in the drawing and whole in the data.
+    let label = text.split_once("<y:NodeLabel").unwrap().1.split_once('>').unwrap().1;
+    assert!(label.starts_with("first &lt; second xxx") && label.lines().next().unwrap().ends_with('\u{2026}'), "{label}");
+    assert!(text.contains(&"x".repeat(80)));
+    // A reader that takes the last text as the label gets the whole one.
+    let node = text.split_once("<node ").unwrap().1;
+    assert!(node.find("y:NodeLabel") < node.find("<data key=\"label\">"));
+}
+
+#[test]
 fn a_conversation_has_questions_and_answers_without_secrets() {
     let secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
     let turns = vec![

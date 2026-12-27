@@ -35,6 +35,7 @@ pub struct AgentTab {
     slash_closed: bool,
     earlier: usize,
     away: bool,
+    held: bool,
 }
 
 /// What a tab says about its conversation.
@@ -99,6 +100,7 @@ impl Tabbed for AgentState {
         swap(&mut self.slash_closed, &mut kept.slash_closed);
         swap(&mut self.earlier, &mut kept.earlier);
         swap(&mut self.away, &mut kept.away);
+        swap(&mut self.held, &mut kept.held);
     }
 }
 
