@@ -1,6 +1,7 @@
 package io.appthreat.chennai.engine
 
 import io.appthreat.chennai.engine.handlers.{
+    AccessHandler,
     AlgoHandler,
     CallHandler,
     DetailHandler,
@@ -11,7 +12,8 @@ import io.appthreat.chennai.engine.handlers.{
     GraphHandler,
     GuardHandler,
     QueryHandler,
-    SummaryHandler
+    SummaryHandler,
+    TraceHandler
 }
 import io.circe.Json
 import io.shiftleft.codepropertygraph.generated.nodes.StoredNode
@@ -134,6 +136,8 @@ final class Server(
         case "enrich"   => handleEnrich(req)
         case "guards"   => handleGuards(req)
         case "calls"    => handleCalls(req)
+        case "trace"    => handleTrace(req)
+        case "access"   => handleAccess(req)
         case "ping"     => Response.ok(req.id, Json.obj("pong" -> Json.True))
         case other      => Response.error(req.id, s"unknown command: $other")
 
@@ -307,6 +311,18 @@ final class Server(
           CallHandler.command(cpg, req.args.hcursor) match
             case Right(json) => Response.ok(req.id, json)
             case Left(err)   => Response.error(req.id, err)
+      )
+
+  private def handleTrace(req: Request): Json =
+      withCpg(req)(cpg =>
+          TraceHandler.command(cpg, req.args.hcursor, session.sourceRoot, session.path) match
+            case Right(json) => Response.ok(req.id, json)
+            case Left(err)   => Response.error(req.id, err)
+      )
+
+  private def handleAccess(req: Request): Json =
+      withCpg(req)(cpg =>
+          Response.ok(req.id, AccessHandler.command(cpg, session.sourceRoot, session.path))
       )
 
   private def handleAlgo(req: Request): Json =

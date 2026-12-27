@@ -7,6 +7,7 @@
 //! 3. If the model requests tool calls, execute them and feed results back.
 //! 4. Repeat until the model produces a final answer (end_turn / stop).
 
+pub mod access;
 pub mod anthropic;
 pub mod cwe;
 pub mod fingerprint;
@@ -34,9 +35,13 @@ pub mod markdown;
 pub mod rate;
 pub mod record;
 pub mod state;
+pub mod container;
+pub mod prove;
 pub mod reproduce;
+pub mod routes;
 pub mod review;
 pub mod threat_model;
+pub mod trace;
 pub mod triage;
 pub mod orchestrator;
 pub mod transcript;
@@ -78,6 +83,7 @@ const ROLE_CHANGE_REVIEWER: &str = include_str!("../../agents/roles/change-revie
 const ROLE_SINK_HUNTER: &str = include_str!("../../agents/roles/sink-hunter.md");
 const ROLE_TAINT_PROVER: &str = include_str!("../../agents/roles/taint-prover.md");
 const ROLE_AUTH_BOUNDARY: &str = include_str!("../../agents/roles/auth-boundary.md");
+const ROLE_BYPASS_HUNTER: &str = include_str!("../../agents/roles/bypass-hunter.md");
 const ROLE_SUPPLY_CHAIN: &str = include_str!("../../agents/roles/supply-chain.md");
 const ROLE_CRYPTO: &str = include_str!("../../agents/roles/crypto.md");
 const ROLE_SERVICES_AI: &str = include_str!("../../agents/roles/services-ai.md");
@@ -155,6 +161,7 @@ pub fn builtin_role(name: &str) -> Option<&'static str> {
         "sink-hunter" => Some(ROLE_SINK_HUNTER),
         "taint-prover" => Some(ROLE_TAINT_PROVER),
         "auth-boundary" => Some(ROLE_AUTH_BOUNDARY),
+        "bypass-hunter" => Some(ROLE_BYPASS_HUNTER),
         "supply-chain" => Some(ROLE_SUPPLY_CHAIN),
         "crypto" => Some(ROLE_CRYPTO),
         "services-ai" => Some(ROLE_SERVICES_AI),
@@ -286,6 +293,7 @@ pub const ROLE_TURN_DEFAULTS: &[(&str, u32)] = &[
     ("sink-hunter", 20),
     ("taint-prover", 20),
     ("auth-boundary", 15),
+    ("bypass-hunter", 20),
     ("supply-chain", 10),
     ("crypto", 10),
     ("services-ai", 12),
@@ -590,6 +598,8 @@ Version: {version}
 - atom_callsites — where a function is CALLED (call sites), not where it is declared. Use instead of querying `atom.method...` when you want usage.
 - atom_callgraph — callers / callees / outgoing calls of a method (call-graph navigation; resolver handled for you).
 - atom_controlflow — control-dependence & dominance around a statement (is a sink guarded? what must run first?).
+- atom_trace_back: from a sink back to its source: every check and change of the value, in order, with the code of the project's own functions.
+- atom_access_map: the routes with their protections and operations, and where similar routes differ.
 - atom_reaches — PROVE untrusted input reaches a specific sink (builds (sink).reachableByFlows(source)); use instead of hand-tracing caller chains.
 - atom_detail — properties, children, call tree, and real source for a node.
 - atom_algorithms — pagerank, scc, dominators, toposort, shortest-path, reachable-by.
@@ -647,6 +657,9 @@ bounds + dedups the result automatically. Reserve atom_dsl_eval for traversals t
   atom_controlflow {{code: ".*sink.*", relation: "controlledBy" | "controls" | "dominates" |
   "dominatedBy" | "postDominates" | "postDominatedBy"}}. Use `controlledBy` to check whether an
   auth/validation check dominates a dangerous call.
+- "Does the check on this path hold?" → atom_trace_back {{name: "<sinkName>"}} (or file and line).
+  Read what each check does exactly; a check that exists is not a check that is enough.
+- "Which route lacks the check that similar routes have?" → atom_access_map.
 - "Can untrusted input actually REACH this sink (is it exploitable)?" → atom_reaches
   {{name: "<sinkName>"}} (or code: "<sinkCode>"). This PROVES the source→sink taint path. Do NOT
   substitute a hand-built chain of atom_callgraph(callers) + read_file — caller edges show the call
@@ -774,6 +787,10 @@ pub fn dispatch_tool(env: &ToolEnv, call_id: &str, name: &str, input: &Value) ->
         // Convenience tools that compile to a chen DSL expression evaluated via `eval`. They save
         // the model from hand-writing call-graph / control-flow traversals (and remembering the
         // `using NoResolve` resolver) — the single place agents most often got the DSL wrong.
+        "atom_trace_back" => trace::trace_back(env, call_id, input),
+        "atom_access_map" => trace::access_map(env, call_id, input),
+        // The engine names the conditions with the value each has, which a traversal does not.
+        "atom_controlflow" if input["relation"] == "controlledBy" => trace::guards(env, call_id, input),
         "atom_callsites" | "atom_callgraph" | "atom_controlflow" => {
             match build_traversal_expr(name, input) {
                 Ok(expr) => {
@@ -1472,7 +1489,7 @@ const CONTINUED_MAX_TOKENS: u32 = 32_768;
 /// How a built-in stage such as the refuter gives its answer.
 #[derive(Clone, Copy)]
 pub(crate) struct Answering<'a> {
-    pub tool: &'a str,
+    pub tools: &'a [&'a str],
     /// Set once the answer is accepted, which completes the run.
     pub given: &'a std::cell::Cell<bool>,
 }
@@ -1535,8 +1552,7 @@ pub(crate) fn drive(
         used: 0,
         error: None,
     };
-    let answer_tool = turns.answer.map(|a| [a.tool]);
-    let result_tools: &[&str] = answer_tool.as_ref().map_or(RESULT_TOOLS, |t| t);
+    let result_tools: &[&str] = turns.answer.map_or(RESULT_TOOLS, |a| a.tools);
     let mut turn = 0;
     let mut last_turn = false;
     let mut max_tokens = ctx.max_tokens;
@@ -2473,7 +2489,7 @@ mod tests {
 
     #[test]
     fn builtin_roles_parse_and_have_tools() {
-        for name in &["recon", "sink-hunter", "taint-prover", "auth-boundary", "supply-chain", "reporter"] {
+        for name in &["recon", "sink-hunter", "taint-prover", "auth-boundary", "bypass-hunter", "supply-chain", "reporter"] {
             let r = role(name).unwrap_or_else(|| panic!("role {name} should exist"));
             assert!(!r.body.is_empty(), "role {name} body must not be empty");
             assert!(r.tools.is_some(), "role {name} must have tools frontmatter");

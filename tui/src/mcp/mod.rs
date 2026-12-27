@@ -35,6 +35,10 @@ pub struct Options {
     pub analysis: bool,
     /// Evaluate free DSL expressions, which can run any code.
     pub eval: bool,
+    /// Run tests that the client writes, in containers, to prove a recorded finding.
+    pub exploits: bool,
+    /// The one image those tests run in. Without it, an official image that is present.
+    pub exploit_image: Option<String>,
     pub engine: Option<String>,
 }
 
@@ -43,7 +47,7 @@ pub fn analyze(path: &Path, engine: Option<String>) -> Result<String, String> {
     let path = path.real_path().map_err(|e| format!("{}: {e}", path.display()))?;
     let directory = if path.is_file() { path.parent().unwrap_or(&path) } else { &path };
     let allowed = vec![directory.to_path_buf()];
-    let options = Options { allowed, analysis: true, eval: false, engine };
+    let options = Options { allowed, analysis: true, eval: false, exploits: false, exploit_image: None, engine };
     let (project, mut text) = Project::open(&options, &json!({"path": path}))?;
     if project.ctx.engine.is_none() && project.ctx.backend.is_none() {
         return Err(text);
@@ -153,6 +157,10 @@ impl Server {
             return session(&self.options, self.project.as_ref(), input);
         }
         let project = self.project.as_ref().ok_or("no project is open; call open_project first")?;
+        if matches!(name, "prove_finding" | "prove_bypass" | "prove_access") {
+            let image = self.options.exploit_image.as_deref();
+            return project.context.run(|| crate::agent::prove::for_client(&project.ctx, name, input, image));
+        }
         project.context.run(|| tools::run(project, name, input))
     }
 }

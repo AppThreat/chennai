@@ -137,6 +137,9 @@ pub enum SetupCommand {
         /// Let the agents start analyzers and scans, which write into the project.
         #[arg(long, conflicts_with_all = ["remove", "list"])]
         allow_analysis: bool,
+        /// Let the agents run tests that they write, in containers, to prove a finding.
+        #[arg(long, conflicts_with_all = ["remove", "list"])]
+        allow_exploits: bool,
         /// A directory whose projects the agents may open (repeatable). The default is the directory
         /// in which an agent starts the server, mostly that of the project.
         #[arg(long, conflicts_with_all = ["remove", "list"])]
@@ -208,7 +211,7 @@ pub enum CliCommand {
     /// `audit` runs a code-driven pipeline so the orchestration shape is
     /// deterministic and the run is scriptable in CI.
     ///
-    /// Default fixed pipeline: recon → sink-hunter → taint-prover → auth-boundary → supply-chain → reporter
+    /// Default fixed pipeline: recon → sink-hunter → taint-prover → auth-boundary → bypass-hunter → supply-chain → reporter
     ///
     /// Only the pipeline shape and cost envelope are deterministic; the LLM's
     /// per-stage text is not. Recommend `--effort high` (or `--effort max`) and
@@ -525,6 +528,13 @@ pub enum CliCommand {
         /// Let the client evaluate free expressions. They can run any code on this machine.
         #[arg(long, default_value_t = false)]
         allow_eval: bool,
+        /// Let the client run tests that it writes, in containers without a network, to prove a
+        /// finding. The project is mounted read-only.
+        #[arg(long, default_value_t = false)]
+        allow_exploits: bool,
+        /// The one image for those tests. The default is any official image that is present.
+        #[arg(long, value_name = "NAME", requires = "allow_exploits")]
+        exploit_image: Option<String>,
         /// Path to the chennai-engine binary.
         #[arg(long)]
         engine: Option<String>,

@@ -1,7 +1,7 @@
 ---
 name: finding-refuter
 description: Tries to disprove one security finding that chennai recorded, from the code and without knowing why anyone believes it, and records its verdict. Give it the finding id only. Use after report_finding asserted a weakness and before it goes into a report.
-tools: Read, Grep, Glob, mcp__plugin_chennai_chennai__get_findings, mcp__plugin_chennai_chennai__review_finding, mcp__plugin_chennai_chennai__callsites, mcp__plugin_chennai_chennai__callgraph, mcp__plugin_chennai_chennai__flows, mcp__plugin_chennai_chennai__guards, mcp__plugin_chennai_chennai__detail, mcp__plugin_chennai_chennai__evidence_query
+tools: Read, Grep, Glob, mcp__plugin_chennai_chennai__get_findings, mcp__plugin_chennai_chennai__review_finding, mcp__plugin_chennai_chennai__callsites, mcp__plugin_chennai_chennai__callgraph, mcp__plugin_chennai_chennai__flows, mcp__plugin_chennai_chennai__guards, mcp__plugin_chennai_chennai__trace_back, mcp__plugin_chennai_chennai__access_map, mcp__plugin_chennai_chennai__detail, mcp__plugin_chennai_chennai__evidence_query
 disallowedTools: Write, Edit, NotebookEdit, Bash
 maxTurns: 20
 color: yellow

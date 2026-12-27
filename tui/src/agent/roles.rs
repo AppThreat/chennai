@@ -22,6 +22,7 @@ const BUILTIN_ROLE_NAMES: &[&str] = &[
     "sink-hunter",
     "taint-prover",
     "auth-boundary",
+    "bypass-hunter",
     "supply-chain",
     "crypto",
     "services-ai",

@@ -175,6 +175,25 @@
     "coverage": {
       "$ref": "#/$defs/coverage"
     },
+    "checked_paths": {
+      "type": "array",
+      "description": "Paths of the rules that have a check or a change by the project's own code. No verdict on whether it is enough. Left out when there is none.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "line", "check", "check_file", "check_line", "rule", "cwe", "reported"],
+        "properties": {
+          "file": {"type": "string"},
+          "line": {"type": ["integer", "null"]},
+          "check": {"type": "string"},
+          "check_file": {"type": ["string", "null"]},
+          "check_line": {"type": ["integer", "null"]},
+          "rule": {"type": "string"},
+          "cwe": {"type": "string"},
+          "reported": {"type": "boolean"}
+        }
+      }
+    },
     "evidence": {
       "description": "What BOM tools looked for, and how much they recorded. null when no evidence was read. A kind that is not assessed was not looked for, which does not mean that there is none.",
       "type": [
@@ -1073,6 +1092,21 @@
         "reason": {
           "type": "string"
         },
+        "method": {
+          "description": "How it was made. Absent when nothing ran, and in reports of an earlier chennai.",
+          "enum": [
+            "marker",
+            "bypass",
+            "access"
+          ]
+        },
+        "runs": {
+          "description": "What each run was expected to print and what it did.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/proofRun"
+          }
+        },
         "image": {
           "type": [
             "string",
@@ -1094,6 +1128,34 @@
         "output": {
           "type": [
             "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "proofRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "case",
+        "expected_marker",
+        "printed_marker",
+        "exit"
+      ],
+      "properties": {
+        "case": {
+          "type": "string"
+        },
+        "expected_marker": {
+          "type": "boolean"
+        },
+        "printed_marker": {
+          "type": "boolean"
+        },
+        "exit": {
+          "description": "Null when the run did not end by itself.",
+          "type": [
+            "integer",
             "null"
           ]
         }

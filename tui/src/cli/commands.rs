@@ -27,7 +27,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
     match cmd {
         // `main` opens the window, because it takes the options that come before the command.
         CliCommand::Gui { .. } => unreachable!("handled before the other commands"),
-        CliCommand::Setup { what: Some(SetupCommand::Agents { agents, allow_analysis, allow_dir, remove, list, dry_run }) } => {
+        CliCommand::Setup { what: Some(SetupCommand::Agents { agents, allow_analysis, allow_exploits, allow_dir, remove, list, dry_run }) } => {
             let mut arguments = Vec::new();
             for dir in allow_dir {
                 let dir = dir.real_path().map_err(|e| format!("--allow-dir {}: {e}", dir.display()))?;
@@ -35,6 +35,9 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
             }
             if *allow_analysis {
                 arguments.push("--allow-analysis".into());
+            }
+            if *allow_exploits {
+                arguments.push("--allow-exploits".into());
             }
             // Written only when it is named here. The server reads the config file itself.
             if let Some(dir) = places::work_dir().filter(|_| work_dir.is_some()) {
@@ -309,7 +312,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
                 *token_budget, &options, *json,
             )
         }
-        CliCommand::Mcp { allow_dir, allow_analysis, allow_eval, engine } => {
+        CliCommand::Mcp { allow_dir, allow_analysis, allow_eval, allow_exploits, exploit_image, engine } => {
             let dirs = if allow_dir.is_empty() { vec![PathBuf::from(".")] } else { allow_dir.clone() };
             let allowed: Result<Vec<PathBuf>, String> = dirs
                 .iter()
@@ -319,6 +322,8 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
                 allowed: allowed?,
                 analysis: *allow_analysis,
                 eval: *allow_eval,
+                exploits: *allow_exploits,
+                exploit_image: exploit_image.clone(),
                 engine: engine.clone(),
             };
             // Each project that is opened names itself.

@@ -1,0 +1,21 @@
+name = "path-filter-flask"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+description = "Path traversal: a single pass of replace removes ../ and leaves it behind in ....//."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-22"
+severity = "High"
+sink_file = "src/app.py"
+sink_line = 28
+sink_code = "open(os.path.join(BASE, name))"
+
+[[weak_check]]
+file = "src/app.py"
+line = 21
+cwe = "CWE-22"
+sink_line = 28
+plain = "../secret"
+input = "....//secret"

@@ -11,13 +11,18 @@ The plugin starts `chennai mcp`, which needs no API key. It may open projects be
 | `summary`, `query` | What the analysis holds, and lists of entities of one kind |
 | `flows` | Whether untrusted input arrives at a dangerous call |
 | `callsites`, `callgraph` | Where a function is called, who calls a method and what it calls |
-| `guards` | The conditions a call depends on (projects analyzed with atom) |
+| `guards` | The conditions a call depends on, with the value each has there (projects analyzed with atom) |
+| `trace_back` | Every check and change of the value from a dangerous call back to its source, with their code (projects analyzed with atom) |
+| `access_map` | The routes with their protections and operations, and where similar routes differ (projects analyzed with atom) |
 | `detail` | One method, call, file or declaration |
 | `package_uses` | Where the project uses a third-party package and which members (projects analyzed with atom) |
 | `bom_query`, `evidence_query` | Components, and the records of BOM tools about cryptography, services, AI, packages and hosts |
 | `report_finding` | Checks a claimed weakness and records it in the session |
 | `get_findings`, `review_finding` | The recorded claims, and the verdict of a second look |
 | `get_report` | The report as Markdown, JSON, SARIF or VDR text |
+| `prove_finding` | Runs your test of a recorded finding in a container. For a path without a check. Offered only when the person started the server with `--allow-exploits`; [proofs.md](proofs.md) says how to write the test. |
+| `prove_bypass` | Runs your test in containers to show that an input gets through a check on the path of a recorded finding. Offered only when the person started the server with `--allow-exploits`. |
+| `prove_access` | The same for a missing owner, role or login check, or a rule of the program that can be broken. The test has to run the access checks that the route runs before its handler, or name them in `left_out` with a reason. Offered only with `--allow-exploits`. |
 | `session` | What chennai keeps in `.chen` for a project and what a removal would remove. It removes nothing. |
 
 `session` cannot remove anything. To remove, use the command line as [safety.md](safety.md) says. A report from `get_report` names under its coverage what the sandbox refused an analyzer.

@@ -1,0 +1,6 @@
+name = "owner-check-express-fixed"
+lang = "javascript"
+build = "atom -l javascript --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "owner-check-express"
+description = "The invoice is returned to the owner of the order only. Expected: 0 findings."

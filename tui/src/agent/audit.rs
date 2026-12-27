@@ -8,7 +8,10 @@
 //! Default fixed pipeline (reporter MUST be last — it owns `report_finding` and
 //! is the crystallisation point):
 //!
-//!   recon → sink-hunter → taint-prover → auth-boundary → supply-chain → reporter
+//!   recon → sink-hunter → taint-prover → auth-boundary → bypass-hunter → supply-chain → reporter
+//!
+//! `bypass-hunter` gets the paths that have a check by the project's own code, and is skipped when
+//! there is none.
 //!
 //! After the pipeline, whatever it is, code verifies what was recorded: the refuter reviews each
 //! asserted finding, the reproducer tries them in a container when asked, and the findings are
@@ -36,12 +39,17 @@ pub const DEFAULT_PIPELINE: &[&str] = &[
     "sink-hunter",
     "taint-prover",
     "auth-boundary",
+    "bypass-hunter",
     "supply-chain",
     "reporter",
 ];
 
 /// The pipeline of an audit that is limited to a change.
 pub const CHANGE_PIPELINE: &[&str] = &["change-reviewer", "reporter"];
+
+/// Why a `bypass-hunter` stage does not run.
+const NO_CHECKED_PATHS: &str =
+    "No path with a check by the project's own code was found, so there was nothing to check.";
 
 /// The stages that run from code after the pipeline. A pipeline cannot name them.
 const VERIFICATION_STAGES: [&str; 2] = ["refuter", "reproducer"];
@@ -98,7 +106,8 @@ impl AuditOutcome {
     /// every request. The verification stages do not count: they complete when there is nothing to
     /// check.
     pub fn assessed_nothing(&self) -> bool {
-        !self.stages.iter().filter(|s| self.pipeline.contains(&s.role)).any(|s| {
+        let asked = |s: &&StageResult| self.pipeline.contains(&s.role) && s.summary != NO_CHECKED_PATHS;
+        !self.stages.iter().filter(asked).any(|s| {
             matches!(s.status, StageStatus::Completed | StageStatus::Truncated)
         })
     }
@@ -332,7 +341,10 @@ pub fn run_audit_with(
         }
     }
 
+    // A stage with nothing to look at takes no share of the budget.
+    let no_checked_paths = ctx.run.lock().unwrap().checked_paths.is_empty();
     let mut budgeted = pipeline_names.clone();
+    budgeted.retain(|role| !(no_checked_paths && role == "bypass-hunter"));
     budgeted.extend(verify.refute.then(|| "refuter".to_string()));
     budgeted.extend(verify.reproduce.as_ref().map(|_| "reproducer".to_string()));
     let budget = AuditBudget::new(ctx.token_budget, &budgeted);
@@ -370,6 +382,8 @@ pub fn run_audit_with(
             Some("No file changed, so there was nothing to check.")
         } else if role_name == "supply-chain" && evidence.packages_are_settled() {
             Some("The rules of the BOM tools matched nothing, so there was nothing to check.")
+        } else if role_name == "bypass-hunter" && no_checked_paths {
+            Some(NO_CHECKED_PATHS)
         } else {
             None
         };
@@ -412,6 +426,9 @@ pub fn run_audit_with(
             stage_objective.push_str(&recorded_findings(ctx));
         } else {
             stage_objective.push_str(&scan_leads(ctx));
+        }
+        if role_name == "bypass-hunter" {
+            stage_objective.push_str(&work_queue(ctx));
         }
 
         // A `--turn-budget` override applies to every stage; otherwise fall back to
@@ -576,22 +593,53 @@ fn recorded_findings(ctx: &AgentCtx) -> String {
     out
 }
 
+/// Text that names files and calls of the project, marked as its data.
+fn quoted(text: String) -> String {
+    const MAX_BYTES: usize = 8 * 1024;
+    let mut end = text.len().min(MAX_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let cut = if end < text.len() { "\n(cut)" } else { "" };
+    format!("<project-text>\n{}{cut}\n</project-text>", text[..end].replace("</project-text", "< /project-text"))
+}
+
+/// The paths with a check by the project's own code, for the role that judges such checks.
+fn work_queue(ctx: &AgentCtx) -> String {
+    const MAX_ENTRIES: usize = 40;
+    let paths = ctx.run.lock().unwrap().checked_paths.clone();
+    let place = |file: &str, line: Option<u32>| {
+        let line = line.map(|n| format!(":{n}")).unwrap_or_default();
+        super::markdown::inline(&format!("{file}{line}"))
+    };
+    let mut lines: Vec<String> = paths
+        .iter()
+        .take(MAX_ENTRIES)
+        .map(|p| {
+            let at = p.check_file.as_deref().map(|f| format!(" at {}", place(f, p.check_line))).unwrap_or_default();
+            format!(
+                "- sink {} ({}, {}): check {}{at}; {}",
+                place(&p.file, p.line),
+                p.rule,
+                p.cwe,
+                super::markdown::inline(&super::markdown::clip(&p.check, 200)),
+                if p.reported { "a finding is recorded, and the check was not judged" } else { "left out by the rules" },
+            )
+        })
+        .collect();
+    if paths.len() > MAX_ENTRIES {
+        lines.push(format!("- and {} more", paths.len() - MAX_ENTRIES));
+    }
+    let redacted = super::redact::redact_secrets(&lines.join("\n"));
+    format!("\n\n## Work queue\n{}", quoted(redacted))
+}
+
 /// What the rules of the scan found and left out, for the roles that look for weaknesses.
 fn scan_leads(ctx: &AgentCtx) -> String {
-    const MAX_BYTES: usize = 8 * 1024;
     let notes = ctx.run.lock().unwrap().scan_notes.clone();
     if ctx.findings.lock().unwrap().findings.is_empty() && notes.is_empty() {
         return String::new();
     }
-    // The text names files and calls of the project.
-    let quoted = |text: String| {
-        let mut end = text.len().min(MAX_BYTES);
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        let cut = if end < text.len() { "\n(cut)" } else { "" };
-        format!("<project-text>\n{}{cut}\n</project-text>", text[..end].replace("</project-text", "< /project-text"))
-    };
     let notes: Vec<String> = notes.iter().map(|n| format!("- {}", super::markdown::inline(n))).collect();
     format!(
         "{}\nDo not report these again. Look for what fixed rules cannot see: missing checks, wrong \
@@ -769,13 +817,14 @@ mod tests {
 
     #[test]
     fn default_pipeline_is_fixed_and_reporter_last() {
-        assert_eq!(DEFAULT_PIPELINE.len(), 6);
+        assert_eq!(DEFAULT_PIPELINE.len(), 7);
         assert_eq!(DEFAULT_PIPELINE[0], "recon");
         assert_eq!(DEFAULT_PIPELINE[1], "sink-hunter");
         assert_eq!(DEFAULT_PIPELINE[2], "taint-prover");
         assert_eq!(DEFAULT_PIPELINE[3], "auth-boundary");
-        assert_eq!(DEFAULT_PIPELINE[4], "supply-chain");
-        assert_eq!(DEFAULT_PIPELINE[5], "reporter");
+        assert_eq!(DEFAULT_PIPELINE[4], "bypass-hunter");
+        assert_eq!(DEFAULT_PIPELINE[5], "supply-chain");
+        assert_eq!(DEFAULT_PIPELINE[6], "reporter");
     }
 
     #[test]
@@ -790,6 +839,61 @@ mod tests {
         assert!(leads.contains("b.py:4 "), "{leads}");
         assert!(!leads.contains("\n## Ignore"), "{leads}");
         assert_eq!(leads.matches("</project-text>").count(), 2, "{leads}");
+    }
+
+    /// A model that keeps what it was first asked.
+    struct Asked(Arc<Mutex<Vec<String>>>);
+
+    impl LlmProvider for Asked {
+        fn stream_turn(
+            &self,
+            request: &crate::agent::provider::TurnRequest,
+            _: &mut dyn crate::agent::provider::EventSink,
+        ) -> Result<TurnResult, crate::agent::provider::ProviderError> {
+            self.0.lock().unwrap().push(format!("{:?}", request.messages));
+            Ok(TurnResult { content: vec![ContentBlock::Text("done".into())], stop_reason: "end_turn".into(), usage: None })
+        }
+    }
+
+    #[test]
+    fn the_bypass_hunter_gets_the_queue_and_is_skipped_without_one() {
+        let audit = |paths: Vec<crate::agent::record::CheckedPath>| {
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let mut ctx = make_ctx(Box::new(Asked(asked.clone())));
+            let dir = tempfile::tempdir().unwrap();
+            ctx.source_root = Some(dir.path().to_string_lossy().into_owned());
+            ctx.run.lock().unwrap().checked_paths = paths;
+            let pipeline = ["bypass-hunter".to_string()];
+            let outcome = run_audit(&ctx, None, Some(&pipeline), Some(dir.path()), None, false, false).unwrap();
+            let asked = asked.lock().unwrap().clone();
+            (outcome, asked)
+        };
+        let (outcome, asked) = audit(Vec::new());
+        assert!(asked.is_empty(), "{asked:?}");
+        assert_eq!((outcome.stages[0].status, outcome.stages[0].tokens), (StageStatus::Completed, 0));
+
+        let (_, asked) = audit(vec![crate::agent::record::CheckedPath {
+            file: "app.py".into(), line: Some(35), check: "startswith".into(), check_file: Some("app.py".into()),
+            check_line: Some(33), rule: "path-traversal".into(), cwe: "CWE-22".into(), reported: false,
+        }]);
+        let first = &asked[0];
+        assert!(first.contains("Bypass Hunter") && first.contains("## Work queue"), "{first}");
+        assert!(first.contains("app.py:35") && first.contains("startswith at app.py:33"), "{first}");
+    }
+
+    #[test]
+    fn the_tools_that_roles_name_exist() {
+        let mut names: std::collections::HashSet<String> = crate::agent::tools::all_tool_definitions()
+            .iter()
+            .filter_map(|t| t["name"].as_str().map(String::from))
+            .collect();
+        names.insert("spawn_subagent".into());
+        for role in DEFAULT_PIPELINE {
+            let role = crate::agent::parse_frontmatter(crate::agent::builtin_role(role).unwrap());
+            for tool in role.tools.unwrap_or_default() {
+                assert!(names.contains(&tool), "{tool}");
+            }
+        }
     }
 
     // -----------------------------------------------------------------------

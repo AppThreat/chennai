@@ -1,0 +1,21 @@
+name = "anonymous-delete-spring"
+lang = "java"
+build = "atom -l java --with-data-deps -o app.atom ."
+source = "vendored"
+description = "An order can be deleted without a login."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-306"
+severity = "High"
+sink_file = "src/shop/OrderController.java"
+sink_line = 24
+sink_code = "jdbc.update(\"DELETE FROM orders WHERE id = ?\""
+must_be_reachable = false
+
+[[access]]
+route = "DELETE /orders/{id}"
+file = "src/shop/OrderController.java"
+line = 22
+kind = "anonymous"
+sibling = "GET /orders/{id}"

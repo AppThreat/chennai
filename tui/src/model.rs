@@ -49,7 +49,9 @@ pub struct Cell {
 }
 
 /// A single step in a data flow, as emitted by the engine's `flows` command. `kind` is one of
-/// `source` / `propagation` / `sanitizer` / `external` / `sink` and drives icon + colour.
+/// `source` / `propagation` / `check` / `external` / `sink` and drives icon + colour. `check` marks a
+/// step in a condition or a call that stands between the value and the sink; older data names it
+/// `sanitizer`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct FlowStep {
     #[serde(default)]
@@ -72,6 +74,13 @@ pub struct FlowStep {
     pub tags: Vec<String>,
 }
 
+impl FlowStep {
+    /// Whether the step is in a check, which may or may not be enough.
+    pub fn is_check(&self) -> bool {
+        matches!(self.kind.as_str(), "check" | "sanitizer")
+    }
+}
+
 /// A single data flow: an ordered list of steps from a source to a sink.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Flow {
@@ -86,9 +95,12 @@ pub struct Flow {
     pub source_tags: Vec<String>,
     #[serde(default, rename = "sinkTags")]
     pub sink_tags: Vec<String>,
-    /// Any step is a validation/sanitisation mitigation.
+    /// A condition on the way says something of the value, which does not mean that it is enough.
     #[serde(default)]
     pub mitigated: bool,
+    /// The conditions and the changes by the project's own code on the way.
+    #[serde(default)]
+    pub checks: i64,
     /// Any step carries a package-url tag (flow attributable to a known dependency).
     #[serde(default, rename = "hasPurl")]
     pub has_purl: bool,
@@ -99,6 +111,13 @@ pub struct Flow {
     pub sub_flow_of: Option<i64>,
     #[serde(default)]
     pub steps: Vec<FlowStep>,
+}
+
+impl Flow {
+    /// Whether a check or a change by the project's own code is on the way, to be read.
+    pub fn has_check(&self) -> bool {
+        self.mitigated || self.checks > 0 || self.steps.iter().any(FlowStep::is_check)
+    }
 }
 
 /// Payload of a `flows` response: a set of data flows.
@@ -191,4 +210,19 @@ pub struct ResultTable {
     #[serde(default)]
     #[allow(dead_code)]
     pub offset: i64,
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+
+    #[test]
+    fn a_check_is_recognised_in_new_and_in_saved_data() {
+        let flow = |json: serde_json::Value| serde_json::from_value::<Flow>(json).unwrap();
+        assert!(flow(serde_json::json!({"checks": 1})).has_check());
+        assert!(flow(serde_json::json!({"mitigated": true})).has_check());
+        assert!(flow(serde_json::json!({"steps": [{"kind": "sanitizer"}]})).has_check());
+        assert!(flow(serde_json::json!({"steps": [{"kind": "check"}]})).has_check());
+        assert!(!flow(serde_json::json!({"steps": [{"kind": "sink"}]})).has_check());
+    }
 }

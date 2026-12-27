@@ -161,8 +161,8 @@ pub struct Isolated<'a> {
     pub system: &'a str,
     pub tools: Vec<Value>,
     pub effort: Option<String>,
-    /// The tool that takes the sub-agent's answer. It can still be called at the limit.
-    pub answer_tool: &'a str,
+    /// The tools that take the answer of the sub-agent. They can still be called at the limit.
+    pub answer_tools: &'a [&'a str],
     /// Runs one tool call. The second value says that the sub-agent has given its answer.
     pub dispatch: &'a mut dyn FnMut(&str, &str, &Value) -> (ToolExecResult, bool),
 }
@@ -256,7 +256,7 @@ pub fn run_subagent_with(
 
     let env = ctx.tool_env();
     let answered = Cell::new(false);
-    let answer = isolated.as_ref().map(|i| Answering { tool: i.answer_tool, given: &answered });
+    let answer = isolated.as_ref().map(|i| Answering { tools: i.answer_tools, given: &answered });
     let system = isolated.as_ref().map_or(ctx.system_prompt.as_str(), |i| i.system);
     let shared_memory = isolated.is_none();
     let mut run = |calls: &[ToolCall]| {

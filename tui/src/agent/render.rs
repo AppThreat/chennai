@@ -167,8 +167,9 @@ fn render_flows(data: &Value) -> Option<String> {
         out.push_str(&format!("\n### Flow {}: {} → {}\n", i + 1, source, sink));
 
         let mut tags = Vec::new();
-        if flow.get("mitigated").and_then(Value::as_bool).unwrap_or(false) {
-            tags.push("mitigated/sanitized");
+        let checks = flow.get("checks").and_then(Value::as_i64).unwrap_or(0);
+        if checks > 0 || flow.get("mitigated").and_then(Value::as_bool).unwrap_or(false) {
+            tags.push("has a check or change on the way, not judged: read it with atom_trace_back");
         }
         if flow.get("hasPurl").and_then(Value::as_bool).unwrap_or(false) {
             tags.push("attributable-to-dependency");

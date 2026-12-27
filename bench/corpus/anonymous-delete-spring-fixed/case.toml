@@ -1,0 +1,6 @@
+name = "anonymous-delete-spring-fixed"
+lang = "java"
+build = "atom -l java --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "anonymous-delete-spring"
+description = "An order is deleted by its signed-in owner only. Expected: 0 findings."

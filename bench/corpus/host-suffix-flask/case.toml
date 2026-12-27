@@ -1,0 +1,21 @@
+name = "host-suffix-flask"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+description = "SSRF: the host has to end in example.com, which evilexample.com does too."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-918"
+severity = "High"
+sink_file = "src/app.py"
+sink_line = 30
+sink_code = "requests.get(url)"
+
+[[weak_check]]
+file = "src/app.py"
+line = 21
+cwe = "CWE-918"
+sink_line = 30
+plain = "https://other.test/"
+input = "https://evilexample.com/"

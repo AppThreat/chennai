@@ -337,7 +337,7 @@ fn propose(
             system: &role.body,
             tools: tools.clone(),
             effort: role.effort.clone(),
-            answer_tool: "propose_patch",
+            answer_tools: &["propose_patch"],
             dispatch: &mut dispatch,
         }),
     );
@@ -453,7 +453,7 @@ fn judge(
             system: &role.body,
             tools: tools.clone(),
             effort: role.effort.clone(),
-            answer_tool: "review_patch",
+            answer_tools: &["review_patch"],
             dispatch: &mut dispatch,
         }),
     );

@@ -124,7 +124,7 @@ pub fn definitions(options: &Options) -> Vec<Value> {
                 "source_call": string("With sink and an atom: start at the answer of this call, a regular expression for its short name or its code. A flow does not lead through a request to an AI model or another service, so begin there. When nothing comes back, name the expression that reads the answer, such as .*choices.*content"),
                 "sink_tags": string("Tags of the sinks, separated by |, with an atom and without sink"),
                 "passes_through": string("Only flows with this text in a step, with an atom and without sink"),
-                "not_through": string("Leave out flows with this text in a step, such as a sanitizer, with an atom and without sink"),
+                "not_through": string("Leave out flows with this text in a step, such as a call, with an atom and without sink. It does not show that the call is enough"),
                 "limit": number("Flows to return"),
                 "offset": number("Flows to skip, with an atom"),
             }),
@@ -151,14 +151,48 @@ pub fn definitions(options: &Options) -> Vec<Value> {
         ),
         tool(
             "guards",
-            "With an atom: the conditions a call depends on, or what always runs before it. Use it \
-             to look for a missing check.",
+            "With an atom: the conditions a call depends on, each with the value it has where the call \
+             is reached, and the calls that always run before it. Give code or name. Use it to look for \
+             a missing check.",
             json!({
                 "code": string("Regular expression for the code of the call, such as .*executeQuery.*"),
+                "name": string("Regular expression for the short name of the call"),
                 "relation": {"type": "string", "enum": ["controlledBy", "dominatedBy"], "description": "The default is controlledBy"},
-                "limit": number("Rows to return"),
+                "limit": number("Calls to return"),
             }),
-            &["code"],
+            &[],
+            true,
+        ),
+        tool(
+            "trace_back",
+            "With an atom: work backwards from a dangerous call. Every path to it from untrusted input, \
+             with each check and change of the value from the sink back to the source, the code of the \
+             project's functions that check or change it, the quote context, and where a value is changed \
+             after its check. It gives facts and no verdict. Give sink, or file and line.",
+            json!({
+                "sink": string("Short name of the sink's call, such as execute"),
+                "name": string("The same as sink, which callsites calls name"),
+                "file": string("File of the sink, relative to the source root"),
+                "line": number("Line of the sink"),
+                "source_tags": string("Tags of the sources, separated by |"),
+                "all": {"type": "boolean", "description": "Also list steps that neither check nor change the value"},
+                "limit": number("Paths to show, 5 by default"),
+                "offset": number("Paths to skip"),
+            }),
+            &[],
+            true,
+        ),
+        tool(
+            "access_map",
+            "With an atom: the routes with their protections and data operations, and where similar \
+             routes differ, such as one that lacks the check its siblings have. The differences are \
+             leads to read and not findings.",
+            json!({
+                "path": string("Only routes whose path or handler has this text"),
+                "limit": number("Routes to list, 30 by default"),
+                "offset": number("Routes to skip"),
+            }),
+            &[],
             true,
         ),
         tool(
@@ -240,6 +274,11 @@ pub fn definitions(options: &Options) -> Vec<Value> {
     if !options.analysis {
         tools.retain(|tool| tool["name"] != "scan");
     }
+    if options.exploits {
+        tools.push(prove_tool("prove_finding", agent::tools::run_reproducer_tool()));
+        tools.push(prove_tool("prove_bypass", agent::tools::run_bypass_tool()));
+        tools.push(prove_tool("prove_access", agent::tools::run_access_tool()));
+    }
     if options.eval {
         let mut evaluate = tool(
             "evaluate",
@@ -258,6 +297,29 @@ pub fn definitions(options: &Options) -> Vec<Value> {
         tools.push(evaluate);
     }
     tools
+}
+
+/// A proof of the reproducer as a tool of the server, for a finding that the session recorded.
+fn prove_tool(name: &str, agent_tool: Value) -> Value {
+    let mut properties = agent_tool["input_schema"]["properties"].clone();
+    properties["finding_id"] = json!({"type": "string", "description": "Id of a finding of this session"});
+    properties["image"] = json!({
+        "type": "string",
+        "description": "One of the local images that the answer lists. The default is the first",
+    });
+    let required: Vec<&str> = agent_tool["input_schema"]["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let description = format!(
+        "{} The finding must be recorded with report_finding first. It runs your test in containers \
+         and writes its files below .chen in the project. The target is only the mounted project, \
+         never an address.",
+        agent_tool["description"].as_str().unwrap_or_default()
+    );
+    tool(name, &description, properties, &required, false)
 }
 
 const REVIEW: &str = "Record the verdict on a finding after trying to disprove it from the code. A \
@@ -335,7 +397,7 @@ fn dispatch(project: &Project, tool: &str, input: Value) -> Result<String, Strin
 /// Hints in a result name the tools of the standalone agent. Give them the names used here.
 fn own_names(text: &str) -> String {
     static NAMES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\b(?:atom|golem|rusi|kosi|dosai|blint)_(summary|query|flows_through|flows|reaches|callsites|callgraph|controlflow|detail|dsl_eval)\b")
+        Regex::new(r"\b(?:atom|golem|rusi|kosi|dosai|blint)_(summary|query|flows_through|flows|reaches|callsites|callgraph|controlflow|trace_back|access_map|detail|dsl_eval)\b")
             .expect("valid pattern")
     });
     let own = |found: &regex::Captures<'_>| match &found[1] {
@@ -402,9 +464,26 @@ fn translate(project: &Project, name: &str, input: &Value) -> Result<(String, Va
                 "atom_callgraph"
             }
             "guards" => {
+                if text("code").is_none() && text("name").is_none() {
+                    return Err("guards needs code or name".into());
+                }
                 copy("code", "code");
+                copy("name", "name");
                 args.insert("relation".into(), json!(text("relation").unwrap_or("controlledBy")));
                 "atom_controlflow"
+            }
+            "trace_back" => {
+                copy("name", "name");
+                copy("sink", "name");
+                copy("file", "file");
+                copy("line", "line");
+                copy("source_tags", "sourceTags");
+                copy("all", "all");
+                "atom_trace_back"
+            }
+            "access_map" => {
+                copy("path", "path");
+                "atom_access_map"
             }
             "detail" => {
                 copy("name", "key");
@@ -459,7 +538,16 @@ fn translate(project: &Project, name: &str, input: &Value) -> Result<(String, Va
             copy("name", "pattern");
             "detail"
         }
-        _ => return Err(format!("{name} needs an atom, and this project was analyzed with {}", backend.backend_name())),
+        _ => {
+            let analyzer = backend.backend_name();
+            let instead = match name {
+                "trace_back" => ". Use flows for the paths, and detail or your own reading for the checks on them",
+                "access_map" => ". Use query with kind endpoints, where the analyzer lists them, and read each handler",
+                "guards" => ". Read the function with detail or your own tools",
+                _ => "",
+            };
+            return Err(format!("{name} needs an atom, and this project was analyzed with {analyzer}{instead}"));
+        }
     };
     if kind != "summary" {
         args.insert("kind".into(), json!(kind));

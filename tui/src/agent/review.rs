@@ -276,7 +276,7 @@ fn review_one(
             system: &role.body,
             tools: tools.to_vec(),
             effort: role.effort.clone(),
-            answer_tool: "review_finding",
+            answer_tools: &["review_finding"],
             dispatch: &mut dispatch,
         }),
     );

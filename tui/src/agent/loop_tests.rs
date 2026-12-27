@@ -417,6 +417,11 @@ fn default_audit_turns(token_budget: u64) -> Vec<(String, u64, u64)> {
     .with_usage(2_000, 1_000, 30_000);
     let mut ctx = context(provider, Default::default(), dir.path());
     ctx.token_budget = token_budget;
+    // So that no stage of the pipeline is without work.
+    ctx.run.lock().unwrap().checked_paths = vec![crate::agent::record::CheckedPath {
+        file: "a.py".into(), line: Some(2), check: "clean".into(), check_file: None, check_line: None,
+        rule: "sql-injection".into(), cwe: "CWE-89".into(), reported: false,
+    }];
     let outcome = audit::run_audit(&ctx, None, None, None, None, false, false).unwrap();
     let profile = ctx.run_profile.lock().unwrap();
     // The refuter comes after the pipeline and has nothing to review here.
@@ -499,7 +504,7 @@ fn a_built_in_stage_can_still_answer_at_its_limit() {
         system: "Built-in prompt.",
         tools: vec![json!({"name": "read_file"}), json!({"name": "review_finding"})],
         effort: None,
-        answer_tool: "review_finding",
+        answer_tools: &["review_finding"],
         dispatch: &mut dispatch,
     };
     let result = orchestrator::run_subagent_with(&ctx, "refuter", "The claim.", Limits::turns(2), Some(isolated));

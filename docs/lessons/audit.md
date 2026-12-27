@@ -28,8 +28,8 @@ nothing:
 [audit] 6 finding(s) after the rules of `chennai scan`.
 ```
 
-Then one line starts and one ends each stage: recon, sink-hunter, taint-prover, auth-boundary, supply-chain and
-reporter. A stage that has nothing to look at is skipped. The refuter comes last and prints for each finding
+Then one line starts and one ends each stage: recon, sink-hunter, taint-prover, auth-boundary, bypass-hunter,
+supply-chain and reporter. A stage that has nothing to look at is skipped. The refuter comes last and prints for each finding
 whether it was upheld, refuted or not assessed. At the end a table shows tokens, turns, findings and time per role,
 and the reports are in `.chen/chennai-reports`.
 

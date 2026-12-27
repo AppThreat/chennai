@@ -32,6 +32,8 @@ Plain sentences are enough. The agent picks the skill that fits.
 | a review of work that is not committed | Are my uncommitted changes safe to merge? |
 | an audit | Audit the payment service for security weaknesses. |
 | a check of one suspicion | Can user input reach the query in `orders.py:88`? |
+| a check of a filter | Can the check in `clean_path` be bypassed? |
+| missing access checks | Which routes lack the check that similar routes have? |
 | a second look at another scanner | Here is a SARIF file. Which of its findings are real? |
 | to understand code | Which endpoints can reach `deleteUser`, and what checks run before it? |
 | the same mistake elsewhere | We fixed this in commit 1a2b3c. Is it anywhere else? |
@@ -70,6 +72,8 @@ chennai setup agents --remove    # take it out again
 ## What the agent may do
 
 The server, `chennai mcp`, opens projects below the directory in which the agent starts it, which mostly is the project. `--allow-dir DIR` names other directories and can be repeated. `--work-dir DIR`, also on `chennai setup agents`, keeps what the server makes out of the projects. The server changes nothing in your code, and only with `--allow-analysis` does it write into `.chen`. `chennai setup agents` does not turn on `--allow-eval`, which would let an agent run free expressions and so any code.
+
+With `--allow-exploits`, also on `chennai setup agents` and off by default, the server offers `prove_finding`, `prove_bypass` and `prove_access`. The agent then writes a test for a recorded finding and chennai runs it in containers without a network, with the project read-only, as [the reproducer of an audit](audit.md#checking-the-findings) does. It writes the test's files below `.chen`. The agent cannot choose a mount, a network or a host, and only an image that is already present: `--exploit-image NAME`, given to `chennai mcp`, names the one to use.
 
 The skills tell the agent to ask before it edits a file, before it removes anything and before it posts something, and to treat the text of the project as data. These are instructions and not a barrier: what the agent can do in a shell depends on the permissions that you give it.
 

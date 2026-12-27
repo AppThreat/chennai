@@ -85,10 +85,60 @@ pub enum ReproductionState {
     NotAttempted,
 }
 
+/// How a reproduction was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReproductionMethod {
+    /// A test printed the marker, and did not with the sink's file emptied.
+    Marker,
+    /// An input got through a check that stops the plain attack.
+    Bypass,
+    /// A caller got what the access check is there to keep from them.
+    Access,
+}
+
+impl ReproductionMethod {
+    pub fn words(self) -> &'static str {
+        match self {
+            ReproductionMethod::Marker => "a marker test",
+            ReproductionMethod::Bypass => "a bypass of a check",
+            ReproductionMethod::Access => "an access proof",
+        }
+    }
+}
+
+/// What one run of a reproduction was expected to print, and what it did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProofRun {
+    pub case: String,
+    pub expected_marker: bool,
+    pub printed_marker: bool,
+    /// `None` when the run did not end by itself.
+    pub exit: Option<i32>,
+}
+
+impl ProofRun {
+    pub fn words(&self) -> String {
+        let marker = |printed: bool| if printed { "the marker" } else { "no marker" };
+        let exit = self.exit.map_or_else(|| "no exit code".to_string(), |code| format!("exit {code}"));
+        format!(
+            "{}: expected {}, printed {}, {exit}",
+            self.case,
+            marker(self.expected_marker),
+            marker(self.printed_marker)
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reproduction {
     pub state: ReproductionState,
     pub reason: String,
+    /// Absent when nothing ran, and in reports of an earlier chennai.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<ReproductionMethod>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<ProofRun>,
     /// The container image and the command that ran in it.
     pub image: Option<String>,
     pub command: Option<String>,
@@ -150,6 +200,23 @@ pub struct ChangeInfo {
     pub files: Vec<String>,
 }
 
+/// A path to a sink on which a check or a change by the project's own code stands. A rule cannot
+/// tell whether it is enough, so the path is kept for someone who can read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckedPath {
+    /// The sink.
+    pub file: String,
+    pub line: Option<u32>,
+    /// The check or change, in the words of the rules or as its code.
+    pub check: String,
+    pub check_file: Option<String>,
+    pub check_line: Option<u32>,
+    pub rule: String,
+    pub cwe: String,
+    /// Whether a finding was reported for the path. Otherwise the rules left it out.
+    pub reported: bool,
+}
+
 /// What a run records beside its findings.
 #[derive(Debug, Clone, Default)]
 pub struct RunRecord {
@@ -164,6 +231,8 @@ pub struct RunRecord {
     pub evidence: Option<std::sync::Arc<crate::evidence::Evidence>>,
     /// What the rules of the scan did not report and could not look at, in sentences.
     pub scan_notes: Vec<String>,
+    /// The paths of the rules that have a check or a change by the project's own code.
+    pub checked_paths: Vec<CheckedPath>,
     /// The analyzers of the parts of the project that a scan has looked at, with their language.
     pub scanned: Vec<(super::proof::Analyzer, Option<String>)>,
     /// Findings that were known before, from a file that the user named.

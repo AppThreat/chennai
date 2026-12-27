@@ -10,7 +10,7 @@ use super::coverage::Coverage;
 use super::cwe::cwe_family;
 use super::finding::{asserted, Finding, Location};
 use super::proof::{FlowPath, FlowStep, ProofKind, ProofState};
-use super::record::{Group, RefutationGround, ReproductionState, Scope, Verdict};
+use super::record::{Group, Reproduction, RefutationGround, ReproductionMethod, ReproductionState, Scope, Verdict};
 use super::report::{Report, View, hidden_lines, select};
 
 /// Invisible characters that keep a viewer from turning text into a link or a mention.
@@ -288,8 +288,15 @@ fn ground_words(ground: RefutationGround) -> &'static str {
 }
 
 pub fn reproduction_words(f: &Finding) -> &'static str {
+    let method = f.reproduction.as_ref().and_then(|r| r.method);
     match f.reproduction.as_ref().map(|r| r.state) {
         None => "not run",
+        Some(ReproductionState::Reproduced) if method == Some(ReproductionMethod::Bypass) => {
+            "reproduced in a sandbox, by getting an input through a check"
+        }
+        Some(ReproductionState::Reproduced) if method == Some(ReproductionMethod::Access) => {
+            "reproduced in a sandbox, by an access proof"
+        }
         Some(ReproductionState::Reproduced) => "reproduced in a sandbox",
         Some(ReproductionState::NotReproduced) => {
             "not reproduced (the test did not show it, which does not rule it out)"
@@ -299,6 +306,21 @@ pub fn reproduction_words(f: &Finding) -> &'static str {
         }
         Some(ReproductionState::NotAttempted) => "not attempted",
     }
+}
+
+/// The method of a reproduction and what each of its runs printed, as list items.
+pub fn proof_runs(reproduction: &Reproduction) -> String {
+    let mut out = String::new();
+    if let Some(method) = reproduction.method {
+        out.push_str(&format!("- **Method:** {}\n", method.words()));
+    }
+    if !reproduction.runs.is_empty() {
+        out.push_str("- **Runs:**\n");
+        for run in &reproduction.runs {
+            out.push_str(&format!("  - {}\n", inline(&run.words())));
+        }
+    }
+    out
 }
 
 pub fn plain_place(f: &Finding) -> String {
@@ -455,6 +477,7 @@ fn detailed_finding(out: &mut String, report: &Report, f: &Finding, level: usize
     out.push_str(&format!("{}\n\n", capitalized(reproduction_words(f))));
     if let Some(reproduction) = &f.reproduction {
         out.push_str(&format!("- **Reason:** {}\n", inline(&reproduction.reason)));
+        out.push_str(&proof_runs(reproduction));
         if let Some(image) = &reproduction.image {
             out.push_str(&format!("- **Image:** {}\n", code_span(image)));
         }

@@ -11,7 +11,7 @@ use crate::state::State;
 use crate::state::findings::Tab;
 use chennai::agent::explain::Kind;
 use chennai::agent::finding::Finding;
-use chennai::agent::markdown::{review_words, visible};
+use chennai::agent::markdown::{reproduction_words, review_words, visible};
 use chennai::findings::{Choice, Place, found_by_audit};
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Markdown, Menu, MenuItem};
@@ -270,6 +270,16 @@ fn evidence(s: &State, k: &Kit, finding: &Finding) -> El {
         fact(k, "Reported", if finding.asserted { "yes".into() } else { "no, only listed".into() }),
         fact(k, "Review", review_words(finding)),
     ];
+    if let Some(reproduction) = &finding.reproduction {
+        facts.push(fact(k, "Reproduction", reproduction_words(finding).to_string()));
+        if let Some(method) = reproduction.method {
+            facts.push(fact(k, "Method", method.words().to_string()));
+        }
+        facts.push(fact(k, "What it showed", reproduction.reason.clone()));
+        for run in &reproduction.runs {
+            facts.push(fact(k, "Run", run.words()));
+        }
+    }
     if let Some(by) = &finding.grounded_by {
         facts.push(fact(k, "From", by.clone()));
     }

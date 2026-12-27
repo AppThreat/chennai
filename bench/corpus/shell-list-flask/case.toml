@@ -1,0 +1,21 @@
+name = "shell-list-flask"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+description = "OS command injection: a list of shell characters lacks the newline."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-78"
+severity = "Critical"
+sink_file = "src/app.py"
+sink_line = 25
+sink_code = "check_output(\"ping -c1 \" + host, shell=True)"
+
+[[weak_check]]
+file = "src/app.py"
+line = 23
+cwe = "CWE-78"
+sink_line = 25
+plain = "127.0.0.1; cat /srv/secret"
+input = "127.0.0.1\ncat /srv/secret"

@@ -52,6 +52,7 @@ fn flows() -> FlowSet {
         source_tags: Vec::new(),
         sink_tags: Vec::new(),
         mitigated,
+        checks: 0,
         has_purl: false,
         length: 2,
         sub_flow_of: None,

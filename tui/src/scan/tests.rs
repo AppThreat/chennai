@@ -16,7 +16,7 @@ fn step(file: &str, line: u32, code: &str) -> FlowStep {
 /// A path from line 1 to the last line of `text`, with the ends an analyzer gives it.
 fn path(ends: Ends, codes: &[&str]) -> Candidate {
     let steps = codes.iter().zip(1..).map(|(code, line)| step("app.js", line, code)).collect();
-    Candidate { path: FlowPath { id: None, steps }, input: rules::input(&ends.source), ends, builds_text: true, facts: None, doubt: None }
+    Candidate { path: FlowPath { id: None, steps }, input: rules::input(&ends.source), ends, builds_text: true, facts: None, doubt: None, checks: Vec::new() }
 }
 
 fn ends(source: &str, sink: &str, call: &str, argument: Option<(i64, Option<&str>)>) -> Ends {
@@ -241,7 +241,7 @@ fn paths_to_one_call_are_one_finding_with_the_shortest_as_proof() {
     let at = |source: &str, codes: &[(u32, &str)]| {
         let steps = codes.iter().map(|(line, code)| step("app.js", *line, code)).collect();
         let ends = ends(source, "sql", "query", Some((1, None)));
-        Candidate { path: FlowPath { id: None, steps }, input: rules::input(source), ends, builds_text: true, facts: None, doubt: None }
+        Candidate { path: FlowPath { id: None, steps }, input: rules::input(source), ends, builds_text: true, facts: None, doubt: None, checks: Vec::new() }
     };
     let candidates = || {
         vec![
@@ -339,7 +339,7 @@ fn a_shell_counts_only_for_the_program_it_starts() {
         let steps = vec![step("app.js", 1, "a"), step("app.js", line, "x")];
         let ends = ends("cli", "process-exec", call, None);
         let candidate =
-            Candidate { path: FlowPath { id: None, steps }, input: Input::Local, ends, builds_text: false, facts: None, doubt: None };
+            Candidate { path: FlowPath { id: None, steps }, input: Input::Local, ends, builds_text: false, facts: None, doubt: None, checks: Vec::new() };
         judge_text("rusi", text, vec![candidate]).findings.len()
     };
     let chain = "fn f() {\n    Command::new(\"sh\")\n        .arg(\"-c\")\n        .arg(line)\n        .status();\n}\n";
@@ -359,7 +359,7 @@ fn a_shell_can_be_named_by_a_constant_and_the_context_of_go_is_no_program() {
         let steps = vec![step("app.js", 1, "a"), step("app.js", line, "x")];
         let ends = ends("http", "command-execution", call, Some((at, None)));
         let candidate =
-            Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: false, facts: None, doubt: None };
+            Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: false, facts: None, doubt: None, checks: Vec::new() };
         judge_text("golem", text, vec![candidate])
     };
     let text = "const shell = \"/bin/sh\"\nfunc f() {\n  exec.Command(shell, \"-c\", v)\n}\n";
@@ -606,6 +606,30 @@ fn a_generated_file_is_set_aside() {
     let mut sources = source::Sources::new(dir.path().to_str());
     assert!(sources.is_generated("a.go") && sources.is_generated("x.pb.go"));
     assert!(!sources.is_generated("b.go"));
+}
+
+#[test]
+fn a_script_compiled_from_a_source_of_the_project_is_generated() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| {
+        std::fs::create_dir_all(dir.path().join(file).parent().unwrap()).unwrap();
+        std::fs::write(dir.path().join(file), text).unwrap();
+    };
+    let script = |name: &str| format!("run()\n//# sourceMappingURL={name}.js.map\n");
+    write("routes/a.ts", "run()");
+    write("build/routes/a.js", &script("a"));
+    write("build/routes/a.js.map", r#"{"sources":["../../routes/a.ts"]}"#);
+    // Only the compiled file is shipped, or the map is not there, or it names the script itself.
+    write("dist/b.js", &script("b"));
+    write("dist/b.js.map", r#"{"sources":["../src/b.ts"]}"#);
+    write("dist/c.js", &script("c"));
+    write("dist/d.js", &script("d"));
+    write("dist/d.js.map", r#"{"sources":["d.js"]}"#);
+    let mut sources = source::Sources::new(dir.path().to_str());
+    assert!(sources.is_generated("build/routes/a.js"));
+    for file in ["dist/b.js", "dist/c.js", "dist/d.js", "routes/a.ts"] {
+        assert!(!sources.is_generated(file), "{file}");
+    }
 }
 
 #[test]
@@ -929,7 +953,7 @@ fn python_with(text: &str, steps: &[(u32, &str)], sink: &str, call: &str, argume
     let steps: Vec<_> = steps.iter().map(|(line, code)| step("a.py", *line, code)).collect();
     let ends = ends("framework-input", sink, call, Some((argument, None)));
     let path = FlowPath { id: None, steps };
-    judge_file("a.py", "atom", text, vec![Candidate { path, input: Input::Remote, ends, builds_text: false, facts, doubt: None }])
+    judge_file("a.py", "atom", text, vec![Candidate { path, input: Input::Remote, ends, builds_text: false, facts, doubt: None, checks: Vec::new() }])
 }
 
 #[test]
@@ -988,7 +1012,7 @@ fn a_query_object_needs_a_document_database() {
         }
         let steps = vec![step(file, 1, "req.query.id"), step(file, 1, call)];
         let ends = ends("framework-input", super::own::ANY_TAG, "find", Some((1, None)));
-        let candidate = Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: false, facts: None, doubt: None };
+        let candidate = Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: false, facts: None, doubt: None, checks: Vec::new() };
         let scan = apply(vec![candidate], &analyzer("atom"), dir.path().to_str(), &RuleSet::built_in(), None);
         assert_eq!(scan.findings.len() + scan.left_out.len(), 1, "{:?}", scan.left_out);
         scan.findings.len()
@@ -1036,7 +1060,7 @@ fn a_statement_with_numbered_placeholders_can_still_hold_input() {
         let last = text.lines().last().unwrap().trim();
         let steps = vec![step("a.go", 1, "net/http.(*Request)"), step("a.go", line, last)];
         let ends = ends("untrusted-input", "data", "database/sql.DB.Query", None);
-        let candidate = Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: true, facts: None, doubt: None };
+        let candidate = Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: true, facts: None, doubt: None, checks: Vec::new() };
         judge_file("a.go", "golem", text, vec![candidate])
     };
     let safe = run("func f(r *http.Request) {\n\tq := fmt.Sprintf(\"a = $%d\", n)\n\trows, err := db.Query(q, args...)");
@@ -1102,4 +1126,51 @@ fn a_value_of_go_is_proven_only_where_the_check_holds() {
     assert!(run(&format!("\tif x != \"/a\" {{\n\t\treturn\n\t}}\n{go}")) || run(&format!("\tif x == \"/a\" {{\n\t{go}\n\t}}")));
     assert!(!run(go));
     assert!(!run(&format!("\tif x == \"//evil\" {{\n\t\treturn\n\t}}\n{go}")));
+}
+
+#[test]
+fn a_path_with_a_check_is_kept_as_a_lead() {
+    let check = |line| super::graph::Check { what: "clean(q)".into(), file: Some("app.js".into()), line: Some(line) };
+    let candidate = |checks: Vec<super::graph::Check>, facts: Option<Facts>| {
+        let steps = vec![step("app.js", 1, "req.query.q"), step("app.js", 2, SQL)];
+        let ends = ends("framework-input", "sql", "query", Some((1, None)));
+        Candidate { path: FlowPath { id: None, steps }, input: Input::Remote, ends, builds_text: true, facts, doubt: None, checks }
+    };
+    let run = |candidates| apply(candidates, &analyzer("atom"), None, &RuleSet::built_in(), None);
+
+    let reported = run(vec![candidate(vec![check(2)], None)]);
+    assert_eq!((reported.findings.len(), reported.checked.len()), (1, 1));
+    let lead = &reported.checked[0];
+    assert_eq!((lead.file.as_str(), lead.line, lead.check_line, lead.reported), ("app.js", Some(2), Some(2), true));
+    assert_eq!((lead.rule.as_str(), lead.cwe.as_str()), ("sql-injection", "CWE-89"));
+
+    assert!(run(vec![candidate(Vec::new(), None)]).checked.is_empty());
+
+    // One entry for a call, whatever stands on its paths.
+    let check = |what: &str, line| super::graph::Check { what: what.into(), file: Some("a.py".into()), line: Some(line) };
+    let merged = run(vec![candidate(vec![check("a(x)", 3)], None), candidate(vec![check("b(x)", 4), check("a(x)", 3)], None)]);
+    assert_eq!(merged.checked.len(), 1, "{:?}", merged.checked);
+    assert_eq!((merged.checked[0].check.as_str(), merged.checked[0].check_line), ("a(x); b(x)", Some(3)));
+
+    // Left out by the rules for a check that may not be enough.
+    let facts = Facts { guards: vec![condition("ALLOWED.test(", Some(true))], ..Facts::default() };
+    let left = run(vec![candidate(Vec::new(), Some(facts))]);
+    assert!(left.findings.is_empty(), "{:?}", left.left_out);
+    assert_eq!(left.checked.len(), 1, "{:?}", left.left_out);
+    assert!(!left.checked[0].reported && left.checked[0].check_line == Some(2), "{:?}", left.checked);
+}
+
+#[test]
+fn the_checks_of_a_flow_are_read_from_its_steps_and_its_count() {
+    let flow = json!({"checks": 1, "steps": [{"kind": "source", "code": "a"}, {"kind": "check", "code": "ok(a)", "file": "a.py", "line": 4}]});
+    assert_eq!(checks_of(&flow), [super::graph::Check { what: "ok(a)".into(), file: Some("a.py".into()), line: Some(4) }]);
+    assert_eq!(checks_of(&json!({"checks": 2, "steps": []})).len(), 1);
+    let names = checks_of(&json!({"checks": 2, "steps": [{"kind": "check", "code": "a", "line": 2}, {"kind": "check", "code": "a.b"}]}));
+    assert!(names.len() == 1 && names[0].line.is_none(), "a name is not a check: {names:?}");
+    let condition = json!({"kind": "condition", "code": "!ok(a)", "file": "a.py", "line": 3});
+    let passed = json!({"kind": "statement", "code": "log(a)", "file": "a.py", "line": 2});
+    let flow = json!({"checks": 1, "steps": [{"kind": "check", "code": "a"}], "facts": {"guards": [passed, condition]}});
+    assert_eq!(checks_of(&flow), [super::graph::Check { what: "!ok(a)".into(), file: Some("a.py".into()), line: Some(3) }]);
+    assert_eq!(checks_of(&json!({"steps": [{"kind": "sanitizer", "code": "x"}]})).len(), 1);
+    assert!(checks_of(&json!({"checks": 0, "steps": [{"kind": "sink", "code": "x"}]})).is_empty());
 }

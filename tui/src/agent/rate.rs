@@ -59,8 +59,8 @@ fn rating(finding: &Finding, model: Option<&ThreatModel>) -> Rating {
             .as_ref()
             .is_some_and(|r| r.state == ReproductionState::Reproduced);
         reasons.push(if reproduced {
-            "reliable triggering was not shown: the race was triggered in one sandbox run, and how \
-             often it succeeds was not measured"
+            "reliable triggering was not shown: the race was triggered in a sandbox, and how often it \
+             succeeds was not measured"
                 .into()
         } else {
             "reliable triggering was not shown: nothing triggered the race".into()

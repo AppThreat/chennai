@@ -10,7 +10,7 @@ runs the same specialist roles in a fixed order that the code sets, so a run is 
 to script in CI:
 
 ```
-recon → sink-hunter → taint-prover → auth-boundary → supply-chain → reporter → refuter
+recon → sink-hunter → taint-prover → auth-boundary → bypass-hunter → supply-chain → reporter → refuter
 ```
 
 ```bash
@@ -19,6 +19,12 @@ chennai audit ./app --json --objective "Audit for command injection and path tra
 
 The rules of [`chennai scan`](scan.md) run first and cost no tokens. The roles get their findings and the paths that
 the rules left out, and look for what fixed rules cannot see. The refuter reviews those findings like any other.
+
+Some paths pass a check or a change by the project's own code, such as a filter or a test of a host, which a fixed
+rule cannot judge. The scan keeps these as a work queue, with the line of the sink and of the check, and
+`bypass-hunter` decides for each one from the code whether input gets past the check. The stage is skipped at no
+cost when the queue is empty. The JSON document lists the queue as `checked_paths`. It states no verdict: a path on
+it may be safe.
 
 The audit works on every supported target. For Rust, Go, Kotlin and .NET it runs the analyzer of that
 language first, and it fails when the analyzer does, because no finding could be proven without one.
@@ -150,10 +156,37 @@ none of your environment, the source is mounted read-only, and memory, processes
 limited. Only official images that are already present are used, unless `--reproduce-image` names one.
 `--reproduce-timeout` sets the seconds one test may run (120 by default).
 
-A finding is `reproduced` when the test prints a random marker, and no longer prints one with the
-sink's file emptied. That shows the result depends on that file. It does not show that the weakness
-caused it, so read the test, which is kept under `reproducers/` in the reports directory. A finding that was
-not reproduced can still be real.
+A finding is `reproduced` when what the runs show fits one of three methods, and chennai alone
+compares the runs. Each run is a new container with a new random marker, two at most at a time.
+
+| Method | Used when | Runs and what each has to print |
+|---|---|---|
+| `marker` | nothing stands between the input and the sink | the test: the marker; with the sink's file emptied: none |
+| `bypass` | a check stands on the path | the plain attack input: none; the same input with the check replaced: the marker; the bypass input on the code as it is: the marker; the bypass input with the sink's file emptied: none |
+| `access` | an owner, role or login check is missing, or a rule can be broken | the rightful user and the attacker: the marker; the attacker on a route that does check: none; the attack with the sink's file emptied: none. For a broken rule: an honest use: none; the attack: the marker; the attack with the file emptied: none |
+
+A run that takes too long, is killed or cannot start makes the result `error`, so it never counts as
+an input that was stopped. The same holds for the plain input, the honest use and the route that does
+check when the test did not print `$CHENNAI_DONE` as its last thing: a test that broke off would look
+like a refusal otherwise. The reason of a result names the expectation that failed. For a bypass the
+model names the lines of the check and what replaces them; chennai compares the lines with the file,
+mounts the changed copy over it for one run and leaves the project as it is.
+
+A test that calls a handler directly leaves out the middleware that the program runs before it, and a
+middleware can overwrite the value that the attack changes. With an atom, chennai looks up the route
+of an access proof and refuses a test that names neither an access check that stands before the
+handler nor a reason for leaving it out. The reasons are kept in `route.json`. When no route is
+found, the result says that nothing was compared.
+
+No method shows that the claimed weakness printed the marker. A test can be written to notice which
+case it is in, the replacement of a check is the model's, and the reference case is one only because
+the test says so. Read the test, which is kept under `reproducers/` in the reports directory together
+with the inputs and `check.json`. A finding that was not reproduced can still be real.
+
+Another agent can have the same proofs through [the MCP server](agents.md) when you start it with
+`--allow-exploits` (`chennai setup agents --allow-exploits` writes that into the agents' settings).
+It then offers `prove_finding`, `prove_bypass` and `prove_access` for findings that the session recorded. They use an
+official image that is present, or the one that `--exploit-image` names, and pull nothing.
 
 ## Orchestrated audits
 
@@ -164,7 +197,8 @@ single job and a minimal toolset:
 - recon: maps entrypoints, frameworks, untrusted-input tags, and candidate sinks.
 - sink-hunter: locates dangerous sink call sites and proves reachability.
 - taint-prover: proves end-to-end source to sink data-flow paths.
-- auth-boundary: checks whether reachable sinks are guarded by auth/validation.
+- auth-boundary: compares the routes and their protections, and looks for missing and wrong access checks.
+- bypass-hunter: works backwards from sinks whose paths have a check, and says whether input gets past it.
 - supply-chain: reviews dependencies for known-vulnerable or suspicious usage.
 - reporter: records the findings that no other role has recorded yet and writes the summary.
 

@@ -818,6 +818,9 @@ impl Launch {
             command,
             sys::CREATE_NEW_PROCESS_GROUP | crate::shared::console::window_flags(),
         );
+        // The program can write a part of a file before this run says who leads the group, and this
+        // run can be killed in between.
+        let begun = Begun::note(&self.unfinished);
         let mut children = held(&CHILDREN);
         // The process can have begun to end while this thread waited.
         if stopping() {
@@ -841,7 +844,11 @@ impl Launch {
             job,
         });
         drop(children);
-        let note = note(command, child.id(), &self.unfinished);
+        // A job ends what was started, so only a group is noted.
+        #[cfg(unix)]
+        let note = note(command, child.id());
+        #[cfg(not(unix))]
+        let note = None;
         let mut errors: Option<Box<dyn Read + Send>> = match (child.stderr.take(), &after) {
             (Some(pipe), Some(after)) => Some(until_ended(after.observe(pipe), child.id())),
             (Some(pipe), None) => Some(Box::new(pipe)),
@@ -852,6 +859,7 @@ impl Launch {
             child,
             ended: false,
             note,
+            _begun: begun,
             errors,
             forwarding,
             after: after.map(Box::new),
@@ -943,32 +951,42 @@ fn forward_errors(mut from: Box<dyn Read + Send>, to: Errors) -> std::thread::Jo
     })
 }
 
-/// Write down who leads the group, for the next run in case this one is killed.
-fn note(command: &Command, group: u32, unfinished: &[PathBuf]) -> Option<PathBuf> {
-    #[cfg(unix)]
-    {
-        let (start, leader) = sys::identity(group)?;
-        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
-        let note = json!({
-            "group": group, "start": start, "command": leader, "args": args.join(" "),
-            "unfinished": unfinished,
-        });
-        let path = folder().ok()?.join(format!("group-{group}.json"));
-        seal::write(&path, &note.to_string()).ok()?;
-        Some(path)
-    }
-    // A job ends what was started. What is left to note is what was not finished.
-    #[cfg(not(unix))]
-    {
-        let _ = command;
+/// The note of the files that a program is about to begin, which goes when the program has ended or
+/// was not started.
+struct Begun(Option<PathBuf>);
+
+impl Begun {
+    fn note(unfinished: &[PathBuf]) -> Begun {
+        static NUMBER: AtomicU64 = AtomicU64::new(0);
         if unfinished.is_empty() {
-            return None;
+            return Begun(None);
         }
-        let note = json!({ "unfinished": unfinished });
-        let path = folder().ok()?.join(format!("group-{group}.json"));
-        seal::write(&path, &note.to_string()).ok()?;
-        Some(path)
+        let name = format!("group-begun-{}.json", NUMBER.fetch_add(1, Ordering::Relaxed));
+        let note = json!({ "unfinished": unfinished }).to_string();
+        let path = folder().ok().map(|folder| folder.join(name));
+        Begun(path.filter(|path| seal::write(path, &note).is_ok()))
     }
+}
+
+impl Drop for Begun {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = seal::remove(path);
+        }
+    }
+}
+
+/// Write down who leads the group, for the next run in case this one is killed.
+#[cfg(unix)]
+fn note(command: &Command, group: u32) -> Option<PathBuf> {
+    let (start, leader) = sys::identity(group)?;
+    let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
+    let note = json!({
+        "group": group, "start": start, "command": leader, "args": args.join(" "),
+    });
+    let path = folder().ok()?.join(format!("group-{group}.json"));
+    seal::write(&path, &note.to_string()).ok()?;
+    Some(path)
 }
 
 struct Tracked {
@@ -987,6 +1005,8 @@ pub struct Running {
     child: Child,
     ended: bool,
     note: Option<PathBuf>,
+    /// Goes after `drop` has ended the program.
+    _begun: Begun,
     /// The errors of the program, when they are piped to the caller.
     errors: Option<Box<dyn Read + Send>>,
     /// Passes the errors of a program in a sandbox on.
@@ -1951,7 +1971,7 @@ mod tests {
             .unfinished(&half)
             .spawn()
             .unwrap();
-        let note: Value = serde_json::from_str(&seal::read(running.note.as_deref().unwrap()).unwrap()).unwrap();
+        let note: Value = serde_json::from_str(&seal::read(running._begun.0.as_deref().unwrap()).unwrap()).unwrap();
         drop(running);
 
         std::fs::write(&half, "{").unwrap();
@@ -1959,6 +1979,30 @@ mod tests {
         seal::write(&dead.join("group-1.json"), &note.to_string()).unwrap();
         remove_leftover(&leftovers_in(temp.path())[0]).unwrap();
         assert!(!dead.exists() && !half.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_finds_its_unfinished_files_already_noted() {
+        let target = tempfile::tempdir().unwrap();
+        let half = target.path().join("report.json");
+        let notes = folder().unwrap();
+        let begun = || {
+            let files = std::fs::read_dir(&notes).unwrap().flatten().map(|e| e.path());
+            files
+                .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("group-begun-"))
+                .filter(|p| std::fs::read_to_string(p).is_ok_and(|n| n.contains(half.to_str().unwrap())))
+                .count()
+        };
+        let mut launch = Launch::new(Tool::Tests, Path::new("/bin/sh"));
+        launch.args(["-c", "cat \"$1\"/group-begun-*.json", "sh", notes.to_str().unwrap()]);
+        let said = launch.unfinished(&half).output().unwrap();
+        assert!(String::from_utf8_lossy(&said.stdout).contains(half.to_str().unwrap()), "{said:?}");
+        assert_eq!(begun(), 0);
+
+        let missing = Launch::new(Tool::Tests, &target.path().join("missing")).unfinished(&half).spawn();
+        assert!(missing.is_err());
+        assert_eq!(begun(), 0);
     }
 
     /// The part of the test below that runs with an interface open.
