@@ -2,72 +2,137 @@
 //! and every text as lines of which only those on screen are built.
 
 use crate::state::State;
-use crate::state::diff::{Change, File};
+use super::code::columns;
+use super::look::{CHANGED, INSIDE, Look, over};
+use crate::state::diff::{Change, File, Line};
 use crate::state::scrolls::Watched;
 use crate::state::workflows::{Content, Patch, Shown};
 use chennai::agent::markdown::visible;
-use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
+use rune::text::TextHighlight;
+use rune::{El, GrowthSpec, ScrollSpec, Span, TextStyle, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use std::borrow::Cow;
+use std::rc::Rc;
 use std::sync::Arc;
-
-const LINE: f32 = 19.0;
 
 fn small(label: impl Into<String>) -> Button {
     Button::new(label.into()).variant(ButtonVariant::Outline).control_size(ControlSize::Small)
 }
 
-/// Lines of which only those on screen are built.
-fn lines(s: &State, k: &Kit, key: &'static str, content: Arc<Content>, file: usize) -> El {
-    fn line_of(content: &Content, file: usize, i: usize) -> (Change, &str) {
-        match content {
-            Content::Text(lines) => (Change::Kept, &lines[i]),
-            Content::Patch(Patch { files, notes, .. }) => match files.get(file) {
-                Some(file) if i < file.lines.len() => (file.lines[i].0, &file.lines[i].1),
-                // What was found out about the patch follows its lines.
-                file => (Change::Kept, &notes[i - file.map_or(0, |f| f.lines.len())]),
-            },
-        }
+/// What the lines of a run's text or patch are drawn from.
+fn line_of(content: &Content, file: usize, i: usize) -> (Option<&Line>, &str) {
+    match content {
+        Content::Text(lines) => (None, &lines[i]),
+        Content::Patch(Patch { files, notes, .. }) => match files.get(file) {
+            Some(file) if i < file.lines.len() => (Some(&file.lines[i]), &file.lines[i].text),
+            // What was found out about the patch follows its lines.
+            file => (None, &notes[i - file.map_or(0, |f| f.lines.len())]),
+        },
     }
+}
+
+/// The two numbers of a line of a patch.
+fn numbers(look: &Look, line: Option<&Line>, width: f32) -> El {
+    let number = |n: Option<u32>| {
+        let font = TextStyle { size: look.mono.size - 1.0, ..look.mono };
+        let text = text(n.map(|n| n.to_string()).unwrap_or_default()).font(font).color(look.kit.c.text_faint);
+        row().w(width).justify_end().child(text)
+    };
+    row().h(look.line).items_center().gap(8.0).child(number(line.and_then(|l| l.old))).child(number(line.and_then(|l| l.new)))
+}
+
+/// One line of a patch or of a text.
+fn one(look: &Look, content: &Content, file: usize, i: usize, number: f32, width: f32, wrap: bool) -> El {
+    let k = &look.kit;
+    let (line, words) = line_of(content, file, i);
+    let change = line.map_or(Change::Kept, |l| l.change);
+    let hue = match change {
+        Change::Added => Some(k.c.success.fg),
+        Change::Removed => Some(k.c.danger.fg),
+        Change::Head | Change::Kept => None,
+    };
+    let mut spans = line.map(|l| look.syntax.spans(&l.paints, 1)).unwrap_or_default();
+    if let Some(hue) = hue {
+        // The `+` or `-` says what the colour says.
+        let mut mark = Span::new(0, 1);
+        mark.color = Some(hue);
+        spans.insert(0, mark);
+    }
+    let color = if change == Change::Head { k.c.text_muted } else { k.c.text_base };
+    let mut code = text(words.to_string())
+        .font(look.mono)
+        .color(color)
+        .spans(spans)
+        .selectable(true)
+        .selection_style(look.selection)
+        .px(8.0);
+    if let (Some(hue), Some(changed)) = (hue, line.and_then(|l| l.inside.clone())) {
+        code = code.text_highlight(TextHighlight::new(changed, over(hue, k.c.bg_base, INSIDE)));
+    }
+    if wrap {
+        code = code.wrap().grow(1.0).shrink().min_w(0.0);
+    }
+    let mut out = row().w_full().min_w(width).min_h(look.line).items_start();
+    if matches!(content, Content::Patch(_)) {
+        out = out.child(numbers(look, line, number).pl(8.0));
+    }
+    out = out.child(code);
+    match hue {
+        Some(hue) => out.fill(hue.alpha(CHANGED)),
+        // Where a piece begins is set apart from the code.
+        None if words.starts_with("@@") && line.is_some() => out.fill(k.c.layer_01),
+        None => out,
+    }
+}
+
+/// Lines of which only those on screen are built.
+fn lines(s: &State, look: &Rc<Look>, key: &'static str, content: Arc<Content>, file: usize) -> El {
+    let k = &look.kit;
     let count = match content.as_ref() {
         Content::Text(lines) => lines.len(),
         Content::Patch(Patch { files, notes, .. }) => files.get(file).map_or(0, |f| f.lines.len()) + notes.len(),
     };
-    let kit = k.clone();
-    let rows = col().key(format!("{key}-rows")).w_full().growth(GrowthSpec::default()).virtual_rows(
-        count,
-        LINE,
-        move |_: &State, i| Cow::Owned(format!("line-{i}")),
-        move |_: &State, i| {
-            let (change, line) = line_of(&content, file, i);
-            let (color, fill) = match change {
-                Change::Added => (kit.c.text_base, Some(kit.c.success.fg.alpha(0.14))),
-                Change::Removed => (kit.c.text_base, Some(kit.c.danger.fg.alpha(0.14))),
-                Change::Head => (kit.c.text_muted, None),
-                Change::Kept => (kit.c.text_base, None),
-            };
-            let mut out = row()
-                .w_full()
-                .h(LINE)
-                .px(8.0)
-                .items_center()
-                .child(text(line.to_string()).font(kit.ty.mono).color(color).truncate());
-            if let Some(fill) = fill {
-                out = out.fill(fill);
-            }
-            out
-        },
-    );
-    col()
-        .key(key)
+    let wrap = s.settings.wrap;
+    let shown = match content.as_ref() {
+        Content::Patch(patch) => patch.files.get(file),
+        Content::Text(_) => None,
+    };
+    let most = shown.and_then(|f| f.lines.iter().filter_map(|l| l.old.max(l.new)).max()).unwrap_or(0);
+    let number = most.to_string().len().max(3) as f32 * look.advance;
+    let widest = (0..count).map(|i| columns(line_of(&content, file, i).1)).max().unwrap_or(0);
+    let width = match (wrap, shown.is_some()) {
+        (true, _) => 0.0,
+        (false, patch) => widest as f32 * look.advance + 32.0 + if patch { 2.0 * number + 16.0 } else { 0.0 },
+    };
+    let (of, text_of, line) = (look.clone(), content.clone(), look.line);
+    let revision = Arc::as_ptr(&content) as u64 ^ file as u64;
+    let rows = col()
+        .key(format!("{key}-rows"))
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .radius(k.radius.md)
-        .border(1.0, k.c.border_weak)
-        .scroll(ScrollSpec::default())
-        .watched(&s.scrolls, key)
-        .child(rows)
+        .min_w(width)
+        .py(4.0)
+        .selection_group(true)
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            count,
+            line,
+            move |_: &State, i| Cow::Owned(format!("line-{i}")),
+            move |_: &State, i| one(&of, &content, file, i, number, width, wrap),
+        )
+        .virtual_document_copy(revision, move |range| {
+            let (start, end) = (range.start(), range.end());
+            let mut out = Vec::new();
+            for i in start.row_index()..=end.row_index().min(count.saturating_sub(1)) {
+                let words = line_of(&text_of, file, i).1;
+                let from = if i == start.row_index() { start.byte_offset() } else { 0 };
+                let to = if i == end.row_index() { end.byte_offset() } else { words.len() };
+                out.push(words.get(from..to)?);
+            }
+            Some(out.join("\n"))
+        });
+    let lines = col().key(key).w_full().grow(1.0).min_h(0.0).radius(k.radius.md).border(1.0, k.c.border_weak).child(rows);
+    let lines = if wrap { lines.scroll(ScrollSpec::default()) } else { lines.scroll_xy() };
+    lines.watched(&s.scrolls, key)
 }
 
 fn file_row(k: &Kit, i: usize, file: &File, chosen: bool) -> El {
@@ -162,5 +227,5 @@ pub fn view(s: &State, k: &Kit, shown: &Shown, title: String) -> El {
             out = out.child(text("Nothing was changed in the project. Apply the diff yourself.").font(k.ty.small).color(k.c.text_muted));
         }
     }
-    out.child(lines(s, k, key, content.clone(), shown.file))
+    out.child(lines(s, &s.look.last(), key, content.clone(), shown.file))
 }
