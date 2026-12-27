@@ -19,6 +19,7 @@ use std::sync::atomic::AtomicU64;
 
 pub use console::Suggestions;
 pub use flows::FlowsShown;
+use super::graph::GraphShown;
 pub use table::TableShown;
 
 /// The most results that are kept.
@@ -39,6 +40,9 @@ pub struct Outcome {
     pub asked: String,
     pub view: Option<View>,
     pub data: Data,
+    /// The graph of the result, made when it is first shown, and whether it is shown.
+    pub graph: Option<Box<GraphShown>>,
+    pub as_graph: bool,
 }
 
 impl Outcome {
@@ -128,7 +132,7 @@ impl ExploreState {
         if let Data::Table(table) = &mut data {
             table.key_by(number);
         }
-        self.results.push(Outcome { number, asked, view, data });
+        self.results.push(Outcome { number, asked, view, data, graph: None, as_graph: false });
         let mut rows: usize = self.results.iter().map(Outcome::rows).sum();
         while self.results.len() > 1 && (self.results.len() > KEPT || rows > KEPT_ROWS) {
             rows -= self.results.remove(0).rows();

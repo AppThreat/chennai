@@ -320,6 +320,7 @@ fn detail(s: &State, k: &Kit, item: &Item) -> El {
                 .gap(10.0)
                 .items_center()
                 .child(text(run.title()).font(k.ty.body_medium).color(k.c.text_base))
+                .children((run.status == Status::Running.words()).then(|| crate::views::running(k)))
                 .child(text(run.status.clone()).key("run-status").font(k.ty.ui_medium).color(k.c.text_muted)),
         );
     if !run.about.is_empty() {

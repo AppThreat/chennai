@@ -3,6 +3,7 @@
 
 use super::common;
 use crate::bridge;
+use crate::state::scrolls::Watched;
 use crate::state::start::{Phase, StepState};
 use crate::state::{State, command_key};
 use chennai::agent::markdown::visible;
@@ -209,5 +210,6 @@ pub fn view(s: &State, k: &Kit) -> El {
         .pt(56.0)
         .pb(16.0)
         .scroll(ScrollSpec::default())
+        .faded(&s.scrolls)
         .child(col().key(page).w(520.0).max_w_full().px(16.0).gap(12.0).children(parts))
 }

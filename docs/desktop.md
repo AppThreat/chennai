@@ -79,6 +79,18 @@ copied as CSV. Data flows are shown as steps beside the code. Back and forward r
 
 ![A data flow with its steps marked in the code](images/desktop-flows.png)
 
+A result that has a graph, such as the data flows, can be shown as one with the switch beside its title or with `g`.
+Each node has its label, its kind and its `file:line`. Sources, sinks and sanitizers are named and differ in colour and
+shape. The code of the chosen node is beside the graph, its neighbours are marked, and Enter opens it in Files. The
+wheel, a pinch and `+` and `-` zoom, dragging pans, `0` shows the whole graph and `f` finds a node by its label or file.
+The arrow keys that point the way the edges go follow them, the other two step across a layer, and Shift with an arrow
+pans. Pointing at a node or an edge dims what is not connected with it. A graph too large to be read when fitted opens
+at its start, with a small map of the whole.
+
+A graph of more than 150 nodes starts with the nodes of each file, or of each method when there is one file, closed
+into a group. A click, Enter or `o` opens a group, and `o` closes it again. At most 800 nodes are drawn, and at most 20,000
+are made from data flows. The view says when nodes are left out, and the list stays.
+
 ### Components
 
 Components lists the software bill of materials with licences, package URLs, the vulnerabilities that the BOM names and the
@@ -108,6 +120,14 @@ terminal interface. The window never asks for a key.
 `?` lists all keys. Cmd+K, or Ctrl+K on Linux and Windows, searches views, commands, findings and files. `/` goes to the filter of a
 section. Cmd+Option with 1 to 7 on macOS, or Alt on Linux and Windows, goes to a section; Cmd or Ctrl with a number goes to
 a project.
+
+## Effects
+
+The window behind a dialog or the command palette is softly blurred, as is what is behind a menu. Scrolling areas fade
+at an edge where more follows, a section and an opened block fade in, and a small light turns beside what runs. None of
+this delays a key or a click, and a window in which nothing changes draws no frames. Blur, fades and the added motion
+are off when the system asks for reduced motion or reduced transparency, and when there is no graphics processor that
+can blur.
 
 ## What it keeps
 

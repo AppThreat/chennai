@@ -19,6 +19,9 @@ pub enum Own {
     Keys,
     Sidebar,
     Go(Section),
+    Graph,
+    Fit,
+    Find,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +68,9 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
         (Own::Theme, "Change the theme".to_string(), "Light, dark or as the system"),
         (Own::Sidebar, format!("Show or hide the sidebar ({})", super::command_key("B")), "More room for the page"),
         (Own::Keys, "Keys of the window (?)".to_string(), "Every action has a key"),
+        (Own::Graph, "Graph or list of the result (g)".to_string(), "Show the nodes and edges of a result"),
+        (Own::Fit, "Fit the graph (0)".to_string(), "Show the whole graph"),
+        (Own::Find, "Find a node in the graph (f)".to_string(), "Go to a node by its label or file"),
     ]);
     items
 }

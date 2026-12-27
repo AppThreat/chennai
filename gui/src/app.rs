@@ -173,6 +173,8 @@ pub fn app_sized(mut state: State, size: (f32, f32)) -> App<State> {
     let entries = state.menu.clone();
     let app = App::new(spec)
         .with_state(state)
+        // Without a graphics processor, or with a slow one, nothing is blurred.
+        .blur_policy(rune::BlurPolicy::Auto)
         // The command line is chennai's own and was read already.
         .args(Vec::<String>::new())
         .on_quit(quit)

@@ -1,6 +1,7 @@
 //! The open projects, and the sections of the one on screen with what there is in each.
 
 use super::projects;
+use crate::state::scrolls::Watched;
 use crate::state::{Section, State, command_key};
 use chennai::findings::Progress;
 use chennai::hub::Status;
@@ -93,7 +94,7 @@ pub fn view(s: &State, k: &Kit) -> El {
     let short = short_list(s);
     let mut open = projects::rows(s, k, short.is_some());
     if let Some(height) = short {
-        let list = col().key("project-list").w_full().gap(2.0).max_h(height).scroll(ScrollSpec::default()).children(open);
+        let list = col().key("project-list").w_full().gap(2.0).max_h(height).scroll(ScrollSpec::default()).faded(&s.scrolls).children(open);
         open = vec![list];
     }
     let button = Button::new(format!("Open another  {}", command_key("O")))
