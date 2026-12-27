@@ -201,7 +201,7 @@ fn file(s: &State, k: &Kit, width: f32) -> El {
     let actions = row()
         .gap(8.0)
         .child(
-            Button::new("New tab  t")
+            Button::new("Open in a new tab  t")
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Small)
                 .help("Open this file in a tab of its own")
