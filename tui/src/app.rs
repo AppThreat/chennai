@@ -35,7 +35,7 @@ mod failure;
 mod flows;
 mod conversation;
 pub(crate) use conversation::FOLDER as CONVERSATIONS;
-pub use conversation::{Saved, saved_conversations};
+pub use conversation::{Opened, Saved, read_conversation, saved_conversations};
 mod history;
 mod input;
 mod report;

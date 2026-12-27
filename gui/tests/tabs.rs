@@ -6,6 +6,7 @@ mod support;
 mod model;
 
 use chennai::config::Config;
+use chennai::app::{Outcome, Pending};
 use chennai::model::{Cell, ResultTable};
 use chennai_gui::state::agent::{Block, Mark};
 use chennai_gui::state::{Section, State};
@@ -51,6 +52,11 @@ fn answered(rt: &Runtime<State>) -> bool {
     rt.state.agent.transcript.blocks.iter().any(|b| matches!(b, Block::End { .. }))
 }
 
+/// The words of the tab of this name, as a screen reader has them.
+fn said(rt: &Runtime<State>, mark: &str, name: &str) -> bool {
+    tree(rt).contains(&format!("\"description\":\"{mark}\",\"key\":\"pill\",\"name\":\"{name}\""))
+}
+
 fn marks(rt: &Runtime<State>) -> Vec<Option<Mark>> {
     let app = rt.state.app().unwrap();
     (0..rt.state.agent.tabs.list.len()).map(|at| rt.state.agent.mark(app, at)).collect()
@@ -88,8 +94,7 @@ fn conversations_run_beside_each_other_and_keep_what_is_typed() {
     // The second ends while another tab is shown, which it says until it is looked at.
     wait(&mut rt, |rt| marks(rt)[1] == Some(Mark::New));
     assert_eq!(marks(&rt), [Some(Mark::Running), Some(Mark::New), None]);
-    let shown = tree(&rt);
-    assert!(shown.contains("Running: never end, first") && shown.contains("New: slow second"), "{shown}");
+    assert!(said(&rt, "Running", "never end, first") && said(&rt, "New", "slow second"), "{}", tree(&rt));
     step(&mut rt, false);
     assert!(answered(&rt) && tree(&rt).contains("A short answer."));
     assert_eq!(marks(&rt), [Some(Mark::Running), None, None]);
@@ -138,7 +143,7 @@ fn a_conversation_that_waits_says_so_until_its_turn() {
     command(&mut rt, 't');
     send(&mut rt, "second");
     wait(&mut rt, |rt| marks(rt)[1] == Some(Mark::Waiting));
-    assert!(tree(&rt).contains("Waits: second") && tree(&rt).contains("Waiting to start"));
+    assert!(said(&rt, "Waits", "second") && tree(&rt).contains("Waiting to start"), "{}", tree(&rt));
     step(&mut rt, false);
     command(&mut rt, 'w');
     click(&mut rt, "close-stop");
@@ -240,6 +245,47 @@ fn results_are_kept_in_tabs_of_their_own() {
     command(&mut rt, 'w');
     command(&mut rt, 'w');
     assert!(rt.state.explore.results.is_empty() && !rt.state.can_close_tab());
+}
+
+/// Leave the core waiting for the engine, and give back what answers it.
+fn ask_the_engine(rt: &mut Runtime<State>) -> std::sync::mpsc::Sender<Outcome> {
+    let (answer, waiting) = std::sync::mpsc::channel();
+    let handle = rt.state.jobs.handle().expect("a connected app");
+    handle.update(move |s, tx| {
+        s.command(tx, |app| {
+            app.asked = "atom.method".into();
+            app.pending = Some(Pending { entry_idx: None, focus: true });
+            app.result_rx = Some(waiting);
+        })
+    });
+    settle(rt);
+    answer
+}
+
+fn answer(rt: &mut Runtime<State>, answer: std::sync::mpsc::Sender<Outcome>, name: &str) {
+    answer.send(Outcome::Table(table(name), None)).unwrap();
+    rt.state.waker.wake();
+    wait(rt, |rt| rt.state.app().unwrap().pending.is_none());
+}
+
+#[test]
+fn a_late_result_goes_to_the_tab_that_asked_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = start(State::default());
+    open(&mut rt, scanned(dir.path()));
+    section(&mut rt, '4');
+    let late = ask_the_engine(&mut rt);
+    command(&mut rt, 't');
+    add(&mut rt, "other");
+    answer(&mut rt, late, "late");
+    assert_eq!(asked(&rt), ["other"], "it came into the tab on screen");
+    step(&mut rt, false);
+    assert_eq!(asked(&rt), ["atom.method"]);
+    // The tab that asked was closed: its result is not put into another one.
+    let late = ask_the_engine(&mut rt);
+    command(&mut rt, 'w');
+    answer(&mut rt, late, "later");
+    assert_eq!(asked(&rt), ["other"]);
 }
 
 #[test]

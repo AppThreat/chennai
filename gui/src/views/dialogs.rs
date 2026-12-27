@@ -315,13 +315,17 @@ fn close_conversation(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(app) = s.app() else { return };
     let Some(at) = s.agent.closing.and_then(|id| s.agent.tabs.index_of(id)) else { return };
     let title = s.agent.title(app, at);
+    let kept = match app.keeps_conversations() {
+        true => "what has arrived of the answer is kept with the conversation",
+        false => "what has arrived of the answer is not kept",
+    };
     Dialog::new("close-conversation", "Stop and close this conversation?")
         .open(true)
         .width(480.0)
         .fit()
         .body_padded(true)
         .on_close(|s: &mut State| s.agent.closing = None)
-        .child(text(format!("\"{title}\" is not answered yet. Closing it stops the run, and what has arrived of this answer is not kept.")).font(k.ty.ui).color(k.c.text_base).w_full().wrap())
+        .child(text(format!("\"{title}\" is not answered yet. Closing it stops the run, and {kept}.")).font(k.ty.ui).color(k.c.text_base).w_full().wrap())
         .child(
             row()
                 .w_full()

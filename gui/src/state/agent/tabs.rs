@@ -5,7 +5,7 @@ use super::super::tabs::{Places, Tabs};
 use super::{AgentState, State, Transcript};
 use crate::state::Tabbed;
 use chennai::agent::markdown::visible;
-use chennai::app::{App, ChatId, ChatProgress, Saved, saved_conversations};
+use chennai::app::{App, ChatId, ChatProgress, Opened, Saved, read_conversation, saved_conversations};
 use rune::{TextEdit, Tx};
 use std::path::Path;
 use std::sync::Arc;
@@ -252,15 +252,47 @@ impl State {
             self.select_tab(tab, tx);
             return;
         }
+        let Some(root) = self.app().and_then(|a| a.findings.root()).map(Path::to_path_buf) else { return };
         if !self.agent.is_fresh() {
             self.new_tab(tx);
         }
-        let mut failed = None;
-        self.with_chats(tx, |app| failed = app.open_conversation(&file).err());
+        let tab = self.agent.tabs.current();
+        self.jobs.run(
+            move || read_conversation(&root, &file),
+            move |s, read, tx| match read {
+                Ok(opened) => s.take_kept(tab, opened, tx),
+                Err(why) => s.toast(why, tx),
+            },
+        );
+    }
+
+    /// Put a conversation that was read into the tab `tab`, which may not be on screen any more.
+    fn take_kept(&mut self, tab: u64, opened: Opened, tx: &mut Tx) {
+        let Some(mut at) = self.agent.tabs.index_of(tab) else { return };
+        let chat = self.agent.meta_of(at).chat;
+        // Something was asked there while the file was read.
+        if self.app().and_then(|a| a.chat_of(chat)).is_some_and(|c| !c.transcript.is_empty()) {
+            self.new_conversation(tx);
+            at = self.agent.tabs.at;
+        }
+        let chat = self.agent.meta_of(at).chat;
+        let back = self.agent.meta.chat;
+        let Some(project) = self.hub.project(self.shown) else { return };
+        let app = &mut project.driver.app;
+        app.show_chat(chat);
+        let failed = app.take_conversation(opened).err();
+        if at == self.agent.tabs.at {
+            self.agent.transcript.sync(app);
+            tx.scroll_to_bottom_instant("transcript");
+        } else {
+            self.agent.tabs.list[at].kept.transcript.sync(app);
+        }
+        app.show_chat(back);
         if let Some(why) = failed {
             self.toast(why, tx);
         }
-        tx.scroll_to_bottom_instant("transcript");
+        self.tick(tx);
+        self.refresh();
     }
 
     /// Type a new name for the conversation at `at`.

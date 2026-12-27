@@ -242,7 +242,7 @@ impl State {
     /// the window does not wait for.
     pub fn end_project(&mut self, id: SessionId) {
         let Some(at) = self.hub.index_of(id) else { return };
-        self.save_tabs_of(id);
+        let tabs = self.tabs_write_of(id);
         if self.shown == Some(id) {
             self.shown = None;
             let mut gone = Desk::default();
@@ -255,6 +255,9 @@ impl State {
         let closing = self.hub.take_closing();
         let before = self.ending.take();
         self.ending = Some(std::thread::spawn(move || {
+            if let Some(write) = tabs {
+                write();
+            }
             for thread in before.into_iter().chain(closing) {
                 thread.join().ok();
             }

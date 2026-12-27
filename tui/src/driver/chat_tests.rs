@@ -165,6 +165,24 @@ fn stopping_or_closing_a_conversation_leaves_the_others_alone() {
 }
 
 #[test]
+fn closing_a_conversation_that_runs_keeps_what_was_answered() {
+    let mut s = session();
+    let a = s.ask("q-a");
+    let b = s.ask("q-b");
+    s.until(|s| s.said(a).contains("begun") && s.said(b).contains("begun"));
+    // The one that is not current, and then the one that is.
+    s.driver.app.close_chat(a);
+    assert_eq!(crate::app::saved_conversations(s.dir.path()).len(), 1);
+    assert_eq!(s.progress(b), ChatProgress::Running);
+    s.driver.app.close_chat(b);
+    let saved = crate::app::saved_conversations(s.dir.path());
+    assert_eq!(saved.len(), 2);
+    s.driver.app.open_conversation(&saved[1].file).unwrap();
+    let said = s.said(s.driver.app.chat.id());
+    assert!(said.starts_with("begun q-a.") && said.contains("Stopped before the answer"), "{said}");
+}
+
+#[test]
 fn the_fifth_waits_for_a_turn_and_one_that_waits_can_be_withdrawn() {
     let mut s = session();
     let chats: Vec<ChatId> = ["q-a", "q-b", "q-c", "q-d", "q-e", "q-f", "q-g"].map(|q| s.ask(q)).into();

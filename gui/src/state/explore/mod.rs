@@ -183,12 +183,16 @@ impl ExploreState {
         self.taken = number;
         // The core keeps the last view after a command that is not one.
         let view = app.view.filter(|v| app.asked == v.title());
-        // A result belongs to the tab that asked for it.
+        // A result belongs to the tab that asked for it, and goes with it when that was closed.
         let shown = self.tabs.current();
-        let asked = self.asked_in.and_then(|id| self.tabs.index_of(id));
+        let asked = self.asked_in.map(|id| self.tabs.index_of(id));
         if app.pending.is_none() {
             self.asked_in = None;
         }
+        if asked == Some(None) {
+            return false;
+        }
+        let asked = asked.flatten();
         let elsewhere = asked.is_some_and(|at| self.select(at));
         self.add(number, app.asked.clone(), view, data);
         if elsewhere && let Some(at) = self.tabs.index_of(shown) {

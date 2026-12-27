@@ -89,6 +89,21 @@ pub struct Saved {
     pub questions: usize,
 }
 
+/// A kept conversation as it was read from its file, which can be done on another thread.
+pub struct Opened {
+    file: PathBuf,
+    turns: Vec<Turn>,
+}
+
+/// Read the conversation of `file` of the project at `root`. Only a file that chennai wrote is
+/// read.
+pub fn read_conversation(root: &Path, file: &Path) -> Result<Opened, String> {
+    let kept = file.parent() == Some(folder(root).as_path());
+    let turns = kept.then(|| seal::read(file)).flatten().and_then(|t| serde_json::from_str(&t).ok());
+    let turns = turns.ok_or("this conversation cannot be read")?;
+    Ok(Opened { file: file.to_path_buf(), turns })
+}
+
 /// The conversations of the project at `root` that this user's chennai wrote, the latest first.
 pub fn saved_conversations(root: &Path) -> Vec<Saved> {
     let saved = |(file, turns): (PathBuf, Vec<Turn>)| {
@@ -193,15 +208,32 @@ impl App {
     /// Show the kept conversation of `file` in the current conversation, whose next question takes
     /// it up. Only a file that chennai wrote is read.
     pub fn open_conversation(&mut self, file: &Path) -> Result<(), String> {
+        let root = self.findings.root().map(Path::to_path_buf).ok_or("there is no project folder to look in yet")?;
+        self.take_conversation(read_conversation(&root, file)?)
+    }
+
+    /// [`App::open_conversation`] with what [`read_conversation`] read.
+    pub fn take_conversation(&mut self, opened: Opened) -> Result<(), String> {
         if self.chat.active {
             return Err("the agent is still answering".into());
         }
-        let root = self.findings.root().map(Path::to_path_buf).ok_or("there is no project folder to look in yet")?;
-        let kept = file.parent() == Some(folder(&root).as_path());
-        let turns = kept.then(|| seal::read(file)).flatten().and_then(|t| serde_json::from_str(&t).ok());
-        let turns = turns.ok_or("this conversation cannot be read")?;
-        self.take_up(file.to_path_buf(), turns);
+        self.take_up(opened.file, opened.turns);
         Ok(())
+    }
+
+    /// Keep what a run of the current conversation has answered so far, when it is ended before
+    /// it is done.
+    pub(crate) fn keep_unfinished(&mut self) {
+        if !self.chat.active {
+            return;
+        }
+        // What has arrived and was not taken yet. A run that turns out to be over is kept by that.
+        self.drain_agent_events();
+        let said = |e: &AgentEntry| matches!(e, AgentEntry::Text(_) | AgentEntry::ToolCall { .. });
+        if self.chat.active && self.chat.transcript.iter().any(said) {
+            self.chat.transcript.push(AgentEntry::Text("\n\n(Stopped before the answer was finished.)".into()));
+            self.keep_conversation();
+        }
     }
 
     fn take_up(&mut self, file: PathBuf, turns: Vec<Turn>) {

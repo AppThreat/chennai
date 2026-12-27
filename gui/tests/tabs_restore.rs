@@ -86,6 +86,8 @@ fn leave(root: &Path, config: &Path, kept: bool) {
         s.finish_rename();
         s.select_tab(0, tx);
     });
+    // Typed and not sent.
+    change(&mut rt, |s, _| s.agent.question = rune::TextEdit::new("half a question".to_string()));
     section(&mut rt, '3');
     change(&mut rt, |s, tx| {
         s.show_file("app.go", Some(30), tx);
@@ -99,6 +101,7 @@ fn leave(root: &Path, config: &Path, kept: bool) {
         s.new_tab(tx);
         s.explore.add_table("usage of a component", Default::default(), None);
         s.select_tab(0, tx);
+        s.explore.line = rune::TextEdit::new("call".to_string());
     });
     rt.state.save_settings();
     rt.state.save_all_tabs();
@@ -124,6 +127,7 @@ fn tabs_come_back_and_nothing_runs_by_itself() {
     assert_eq!(rt.state.section, Section::Explore);
     assert!(rt.state.explore.results.is_empty() && rt.state.explore.pinned);
     assert_eq!(rt.state.explore.tabs.list.len(), 2);
+    assert_eq!(rt.state.explore.line.text, "call");
     assert!(has(&rt, "restored") && tree(&rt).contains("Nothing was run"));
     assert_eq!(titles(&rt), ["first question", "Named"]);
     assert!(!rt.state.app().unwrap().any_running());
@@ -132,6 +136,7 @@ fn tabs_come_back_and_nothing_runs_by_itself() {
     let shown = tree(&rt);
     assert!(shown.contains("first question") && shown.contains("A short answer."), "{shown}");
     assert!(!shown.contains("second question"));
+    assert_eq!(rt.state.agent.question.text, "half a question");
     change(&mut rt, |s, tx| s.select_tab(1, tx));
     assert!(tree(&rt).contains("second question"));
 
@@ -155,8 +160,25 @@ fn conversations_that_are_not_kept_do_not_come_back() {
     let config = tempfile::tempdir().unwrap();
     leave(dir.path(), config.path(), false);
     let kept = std::fs::read_to_string(config.path().join("tabs.json")).unwrap();
-    assert!(!kept.contains("Named") && !kept.contains("question"), "{kept}");
+    assert!(!kept.contains("Named") && !kept.contains("first question"), "{kept}");
     assert!(kept.contains("app.go"));
+}
+
+#[test]
+fn closing_a_project_writes_its_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let mut rt = window(config.path());
+    open(&mut rt, scanned(dir.path()));
+    section(&mut rt, '3');
+    change(&mut rt, |s, tx| {
+        s.show_file("app.go", None, tx);
+        s.close();
+    });
+    if let Some(ending) = rt.state.ending.take() {
+        ending.join().unwrap();
+    }
+    assert!(std::fs::read_to_string(config.path().join("tabs.json")).unwrap().contains("app.go"));
 }
 
 #[test]
@@ -183,6 +205,7 @@ fn an_earlier_conversation_is_found_in_a_list_and_opened() {
     text(&mut rt, "shell");
     press(&mut rt, Key::Enter, Mods::default());
     assert!(rt.state.agent.kept_list.is_none());
+    wait(&mut rt, |rt| !rt.state.agent.transcript.is_empty());
     // The empty tab takes it, and opening it again goes there.
     assert_eq!(titles(&rt), ["where is the shell"]);
     assert!(tree(&rt).contains("and the redirect"));

@@ -226,9 +226,16 @@ impl App {
         true
     }
 
-    /// Stop the run of the conversation `id`, if one goes on, and forget the conversation. The
+    /// Stop the run of the conversation `id`, if one goes on, keep what it has answered so far and
+    /// forget the conversation. The
     /// current one is followed by a parked one, or by an empty one when there is none.
     pub fn close_chat(&mut self, id: ChatId) {
+        if self.chat.id == id {
+            self.keep_unfinished();
+        } else if let Some(away) = self.step_into(id) {
+            self.keep_unfinished();
+            self.step_back(away);
+        }
         if let Some(at) = self.parked.iter().position(|c| c.id == id) {
             self.parked.remove(at).cancel.store(true, Ordering::SeqCst);
         } else if self.chat.id == id {

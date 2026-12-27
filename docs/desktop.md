@@ -61,21 +61,22 @@ or with Page Up and Page Down, goes to the tab before and after. Tabs can be dra
 with many of them scrolls. Each tab keeps where it was scrolled to, what was chosen and filtered, and what was typed but
 not sent.
 
-Each tab of Agent is a conversation of its own, and several are answered at the same time. A tab says in its title and
-with a mark whether it runs, waits for its turn, has something new or failed. Its title is the first question; a double
-click or F2 gives it another name. Closing a conversation that is not answered yet asks first, stops the run and does not
-keep what has arrived of that answer. How many conversations are answered at once, over all projects, is
+Each tab of Agent is a conversation of its own, and several are answered at the same time. The mark of a tab shows with its
+shape whether it runs (a triangle), waits for its turn (a clock), has something new (a dot) or failed (a cross), and
+the tooltip and the name for a screen reader say it in words. Its title is the first question; a double
+click or F2 gives it another name. Closing a conversation that is not answered yet asks first and stops the run. What had
+arrived of the answer is kept with the conversation, marked as stopped. How many conversations are answered at once, over all projects, is
 `conversations_at_once` in the [limits](configuration.md#limits-for-several-projects), which is 4 unless you change it.
 
 A result of a new query goes to the tab that asked for it, where Back still reaches the earlier one. Pin the tab (`p`)
-to keep what it shows: the next result then comes in a new tab. `o` copies the shown result into a tab of its own. In
+to keep what it shows: the next result then comes in a new tab. `o` opens the shown result in a new tab. In
 Files, a click shows a file in the tab on screen and `t`, or the button above the file, opens it in a tab of its own.
 The tree and its filter are the same in every tab.
 
 The tabs of each project come back when it is opened again. Conversations are read from those that are kept in the
 project, files by their paths, and a result only as the command or view that gave it, with "Run again": nothing is
-run, sent to a model or evaluated by itself. A question for a model is not offered to be run again, and text that was
-typed but not sent is not kept. With `conversations = false` no conversation is named in what is remembered. "Earlier"
+run, sent to a model or evaluated by itself. A question for a model is not offered to be run again. Text that was
+typed but not sent comes back too, unless it looks like a secret. With `conversations = false` no conversation is named in what is remembered. "Earlier"
 (`h`) lists the conversations that are kept for the project, filtered by the words of their first question, and opens
 one in a tab.
 

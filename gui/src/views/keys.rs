@@ -70,7 +70,7 @@ pub const KEYS: &[Line] = &[
     line(EXPLORE, "/", "Go to the command line", &["/"]),
     line(EXPLORE, "Tab  Up  Down", "In the command line: complete, earlier lines", &[]),
     line(EXPLORE, "[  ]", "Go through the results", &["[", "]"]),
-    line(EXPLORE, "p  o", "Pin the tab, copy the result to a tab of its own", &["p", "o"]),
+    line(EXPLORE, "p  o", "Pin the tab, open the result in a new tab", &["p", "o"]),
     line(EXPLORE, "c  C", "Copy the row or the steps, copy all rows", &["c", "C"]),
     line(EXPLORE, "e", "Show the code in Files", &["e"]),
     line(EXPLORE, "Up  Down  Left  Right", "Choose a flow and its step", &["Up", "Down", "Left", "Right"]),

@@ -4,8 +4,8 @@ use super::explore::button;
 use crate::state::{Section, State, command_key};
 use crate::state::agent::Mark;
 use chennai::agent::markdown::visible;
-use rune::{Cx, El, Icon, Key, KeyEvent, Tx, col, row};
-use rune_kit::shell::{TabItem, TabItemStatus, TabOrientation, TabOverflow, TabReorder, TabStrip, TabWords};
+use rune::{Cx, El, Icon, Key, KeyEvent, Tx, col, icon, row};
+use rune_kit::shell::{TabItem, TabOrientation, TabOverflow, TabReorder, TabStrip};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 
 const KEY: &str = "tabs";
@@ -26,18 +26,32 @@ static PINNED: Icon = glyph(
     "chennai-pinned",
     r#"<path d="M6 2.5h4l-.5 4 2 2.5h-7l2-2.5zM8 9v4.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>"#,
 );
+static RUNNING: Icon = glyph("chennai-running", r#"<path d="M5 3.5l8 4.5-8 4.5z" fill="currentColor"/>"#);
+static WAITING: Icon = glyph(
+    "chennai-waiting",
+    r#"<path d="M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11M8 5v3.5h2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+);
+static FAILED: Icon = glyph(
+    "chennai-failed",
+    r#"<path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
+);
+static NEW: Icon = glyph("chennai-new", r#"<path d="M8 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8z" fill="currentColor"/>"#);
 static FILE: Icon = glyph(
     "chennai-file",
     r#"<path d="M4 2.5h5l3 3v8h-8zM9 2.5v3h3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>"#,
 );
 
-fn status(mark: Mark) -> TabItemStatus {
-    match mark {
-        Mark::Running => TabItemStatus::Busy,
-        Mark::Waiting => TabItemStatus::Attention,
-        Mark::Failed => TabItemStatus::Failed,
-        Mark::New => TabItemStatus::Unread,
-    }
+/// The mark of a conversation in the place of its icon: a shape of its own for each, and a
+/// colour.
+fn mark_icon(mark: Option<Mark>, k: &Kit) -> El {
+    let (shape, color) = match mark {
+        Some(Mark::Running) => (&RUNNING, k.c.text_accent),
+        Some(Mark::Waiting) => (&WAITING, k.c.warning.fg),
+        Some(Mark::Failed) => (&FAILED, k.c.danger.fg),
+        Some(Mark::New) => (&NEW, k.c.text_accent),
+        None => (&CONVERSATION, k.c.icon_muted),
+    };
+    icon(shape, 16.0).color(color)
 }
 
 fn name_keys(s: &mut State, ev: &KeyEvent, _: &mut Tx) -> bool {
@@ -55,12 +69,12 @@ fn conversations(s: &State, k: &Kit) -> Vec<TabItem<'static, State>> {
     let items = (0..tabs.list.len()).map(|at| {
         let mark = s.agent.mark(app, at);
         let title = s.agent.title(app, at);
-        // The mark is said in words too.
-        let shown = match mark {
-            Some(mark) => format!("{}: {title}", mark.word()),
-            None => title.clone(),
+        // The mark is said in words to those who do not see it.
+        let mut item = TabItem::new(tabs.list[at].id.to_string(), title).avatar(mark_icon(mark, k));
+        item = match mark {
+            Some(mark) => item.description(mark.word()).help_detail(format!("{}. F2 renames", mark.word())),
+            None => item.help_detail("F2 renames"),
         };
-        let mut item = TabItem::new(tabs.list[at].id.to_string(), shown).icon(&CONVERSATION).status(mark.map(status)).help_detail("F2 renames");
         if let Some(name) = s.agent.renaming.as_ref().filter(|_| at == tabs.at) {
             let field = TextInput::new(name)
                 .label("Name of the conversation")
@@ -113,7 +127,7 @@ fn result_actions(s: &State, k: &Kit) -> [El; 2] {
     let pin = if s.explore.pinned { "Unpin  p" } else { "Pin  p" };
     [
         button(pin, |s, _| s.pin_result()).help("A pinned tab keeps its result: the next one comes in another tab").build(k).key("pin"),
-        button("Copy to a tab  o", State::result_in_new_tab).help("Open this result in a tab of its own").build(k).key("result-in-tab"),
+        button("Open in a new tab  o", State::result_in_new_tab).help("Open this result in a tab of its own").build(k).key("result-in-tab"),
     ]
 }
 
@@ -132,7 +146,8 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
         .tabs(items)
         .active(Some(&active))
         .overflow(TabOverflow::ShrinkThenScroll { min_width: 180.0, max_width: 240.0, pinned_width: 36.0, fade_width: 24.0 })
-        .words(TabWords { busy: "running", attention: "waits for its turn", unread: "has something new", failed: "failed", ..TabWords::default() })
+        // The page behind the strip, so that the close button and the scroll buttons stand on it.
+        .fill(k.c.bg_base)
         .drag_state(drag, |s: &mut State| s.tab_drag())
         .on_select(|s: &mut State, id: &str, tx: &mut Tx| {
             if let Some(at) = s.tab_index(id) {

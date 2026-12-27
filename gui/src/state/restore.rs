@@ -1,18 +1,23 @@
 //! The tabs of each project as they were left, kept in chennai's own configuration folder.
 //! Conversations are named by the files that the core keeps in the project, files by their
 //! paths, and results only by what asked for them: nothing is run or sent to a model when they
-//! come back.
+//! come back. Text that was typed and not sent comes back too, unless it looks like a secret.
 
 use super::State;
 use super::explore::{Data, ExploreTab, Restored};
 use super::source::CodePane;
 use super::tabs::Tabbed;
-use chennai::app::{App, looks_like_dsl_or_command};
+use chennai::app::{App, Opened, looks_like_dsl_or_command, read_conversation};
 use chennai::hub::SessionId;
 use chennai::views::View;
+use rune::TextEdit;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+/// Puts the tabs of one project into the file.
+pub(super) type Write = Box<dyn FnOnce() + Send>;
 
 /// The most projects whose tabs are kept.
 const PROJECTS: usize = 64;
@@ -29,6 +34,8 @@ struct Strip<T> {
 struct Conversation {
     file: Option<PathBuf>,
     name: Option<String>,
+    /// What was typed and not sent.
+    question: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -45,6 +52,8 @@ struct Query {
     /// The command of the view, when a view gave the result.
     view: Option<String>,
     pinned: bool,
+    /// The command line, as it was not yet run.
+    line: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -57,9 +66,30 @@ pub(super) struct Project {
 
 type All = BTreeMap<String, Project>;
 
+/// One writer at a time reads the file, changes its project and puts it back.
+static WRITING: Mutex<()> = Mutex::new(());
+
 fn read(file: &Path) -> All {
     let text = std::fs::read_to_string(file).unwrap_or_default();
     serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Put the tabs of the project at `path` into the file. Without conversations to look at, those
+/// of the file stay.
+fn put(file: &Path, path: String, mut project: Project, keep_conversations: bool) {
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut all = read(file);
+    let before = all.remove(&path);
+    if keep_conversations && let Some(before) = before {
+        project.agent = before.agent;
+    }
+    while all.len() >= PROJECTS {
+        all.pop_first();
+    }
+    all.insert(path, project);
+    if let Err(why) = write(file, &all) {
+        eprintln!("chennai-gui: the tabs were not saved in {}: {why}", file.display());
+    }
 }
 
 fn write(file: &Path, all: &All) -> std::io::Result<()> {
@@ -80,7 +110,14 @@ fn query(asked: &str, view: Option<View>) -> Query {
         asked: (command && clean).then(|| asked.to_string()),
         view: view.map(|v| v.command().to_string()),
         pinned: false,
+        line: None,
     }
+}
+
+/// Typed text that may be kept: some words, with nothing that looks like a secret.
+fn unsent(text: &str) -> Option<String> {
+    let clean = chennai::agent::redact::redact_secrets(text) == text;
+    (clean && !text.trim().is_empty()).then(|| text.to_string())
 }
 
 impl State {
@@ -96,13 +133,23 @@ impl State {
             return;
         };
         let path = session.path.display().to_string();
+        let root = self.app().and_then(|a| a.findings.root()).map(Path::to_path_buf);
         self.jobs.run(
-            move || read(&file).remove(&path),
+            move || {
+                let kept = read(&file).remove(&path)?;
+                let opened: Vec<Option<Opened>> = kept
+                    .agent
+                    .tabs
+                    .iter()
+                    .map(|tab| read_conversation(root.as_deref()?, tab.file.as_deref()?).ok())
+                    .collect();
+                Some((kept, opened))
+            },
             |s, kept, tx| {
-                if let Some(kept) = kept {
+                if let Some((kept, opened)) = kept {
                     s.restore_files(kept.files);
                     s.restore_results(kept.explore);
-                    s.restore_conversations(kept.agent);
+                    s.restore_conversations(kept.agent, opened);
                     s.go(s.section);
                     s.tick(tx);
                     s.refresh();
@@ -144,11 +191,14 @@ impl State {
             let view = tab.view.and_then(|word| View::ALL.into_iter().find(|v| v.command() == word));
             self.explore.restored = tab.asked.map(|asked| Restored { asked, view });
             self.explore.pinned = tab.pinned;
+            if let Some(line) = tab.line {
+                self.explore.line = TextEdit::new(line);
+            }
         }
         self.explore.select(kept.at);
     }
 
-    fn restore_conversations(&mut self, kept: Strip<Conversation>) {
+    fn restore_conversations(&mut self, kept: Strip<Conversation>, opened: Vec<Option<Opened>>) {
         let takes = self.app().is_some_and(|a| a.agent_enabled && a.keeps_conversations());
         if !takes || self.agent.tabs.list.len() > 1 || !self.agent.is_fresh() {
             return;
@@ -157,10 +207,10 @@ impl State {
         let app = &mut project.driver.app;
         let mut shown = 0;
         let mut taken = 0;
-        for (i, tab) in kept.tabs.into_iter().enumerate() {
+        for (i, (tab, opened)) in kept.tabs.into_iter().zip(opened).enumerate() {
             let chat = if taken == 0 { app.chat.id() } else { app.new_chat() };
-            let opened = tab.file.as_deref().is_some_and(|file| app.open_conversation(file).is_ok());
-            if !opened && tab.name.is_none() {
+            let opened = opened.is_some_and(|opened| app.take_conversation(opened).is_ok());
+            if !opened && tab.name.is_none() && tab.question.is_none() {
                 // It was deleted, or there is nothing to it.
                 if taken > 0 {
                     app.close_chat(chat);
@@ -172,6 +222,9 @@ impl State {
             }
             self.agent.meta.chat = chat;
             self.agent.meta.name = tab.name;
+            if let Some(question) = tab.question {
+                self.agent.question = TextEdit::new(question);
+            }
             self.agent.transcript.sync(app);
             if i <= kept.at {
                 shown = taken;
@@ -183,20 +236,20 @@ impl State {
     }
 
     /// What the tabs of the project on screen are.
-    fn kept_tabs(&self, app: &App, before: Project) -> Project {
-        let agent = match (app.agent_enabled, app.keeps_conversations()) {
-            (_, false) => Strip::default(),
-            // Without a model the conversations cannot be looked at, and stay as they were.
-            (false, true) => before.agent,
-            (true, true) => {
-                let tabs = (0..self.agent.tabs.list.len()).map(|at| {
-                    let meta = self.agent.meta_of(at);
-                    let file = app.chat_of(meta.chat).and_then(|c| c.saved_in()).map(Path::to_path_buf);
-                    let name = meta.name.as_deref().map(chennai::agent::redact::redact_secrets);
-                    Conversation { file, name }
-                });
-                Strip { at: self.agent.tabs.at, tabs: tabs.collect() }
-            }
+    fn kept_tabs(&self, app: &App) -> Project {
+        let tabs = (0..self.agent.tabs.list.len()).map(|at| {
+            let meta = self.agent.meta_of(at);
+            let file = app.chat_of(meta.chat).and_then(|c| c.saved_in()).map(Path::to_path_buf);
+            let name = meta.name.as_deref().map(chennai::agent::redact::redact_secrets);
+            let question = match at == self.agent.tabs.at {
+                true => &self.agent.question,
+                false => &self.agent.tabs.list[at].kept.question,
+            };
+            Conversation { file, name, question: unsent(&question.text) }
+        });
+        let agent = match app.keeps_conversations() {
+            true => Strip { at: self.agent.tabs.at, tabs: tabs.collect() },
+            false => Strip::default(),
         };
         let files = (0..self.files.tabs.list.len()).map(|at| {
             let tab = &self.files.tabs.list[at].kept;
@@ -209,9 +262,9 @@ impl State {
         let explore = (0..self.explore.tabs.list.len()).map(|at| {
             let tab: &ExploreTab = &self.explore.tabs.list[at].kept;
             let explore = &self.explore;
-            let (result, restored, pinned) = match at == explore.tabs.at {
-                true => (explore.shown_result(), &explore.restored, explore.pinned),
-                false => (tab.results.get(tab.at), &tab.restored, tab.pinned),
+            let (result, restored, line, pinned) = match at == explore.tabs.at {
+                true => (explore.shown_result(), &explore.restored, &explore.line, explore.pinned),
+                false => (tab.results.get(tab.at), &tab.restored, &tab.line, tab.pinned),
             };
             let kept = match (result, restored) {
                 // Only the core's own results can be asked for again.
@@ -219,7 +272,7 @@ impl State {
                 (_, Some(r)) => query(&r.asked, r.view),
                 _ => Query::default(),
             };
-            Query { pinned, ..kept }
+            Query { pinned, line: unsent(&line.text), ..kept }
         });
         Project {
             agent,
@@ -228,34 +281,30 @@ impl State {
         }
     }
 
-    /// Write down the tabs of the project on screen.
-    fn save_tabs(&mut self) {
+    /// What writes down the tabs of the project on screen, which can be done on another thread.
+    fn tabs_write(&mut self) -> Option<Write> {
         if !self.tabs_restored || !self.ready() {
-            return;
+            return None;
         }
-        let (Some(file), Some(session)) = (self.tabs_file(), self.session()) else { return };
-        let path = session.path.display().to_string();
-        let Some(app) = self.app() else { return };
-        let mut all = read(&file);
-        let before = all.remove(&path).unwrap_or_default();
-        let project = self.kept_tabs(app, before);
-        while all.len() >= PROJECTS {
-            all.pop_first();
-        }
-        all.insert(path, project);
-        if let Err(why) = write(&file, &all) {
-            eprintln!("chennai-gui: the tabs were not saved in {}: {why}", file.display());
-        }
+        let (file, path) = (self.tabs_file()?, self.session()?.path.display().to_string());
+        let app = self.app()?;
+        // Without a model the conversations cannot be looked at, and stay as they were.
+        let keep = !app.agent_enabled && app.keeps_conversations();
+        let project = self.kept_tabs(app);
+        Some(Box::new(move || put(&file, path, project, keep)))
     }
 
-    pub(super) fn save_tabs_of(&mut self, id: SessionId) {
-        self.at_desk(id, State::save_tabs);
+    pub(super) fn tabs_write_of(&mut self, id: SessionId) -> Option<Write> {
+        self.at_desk(id, State::tabs_write).flatten()
     }
 
+    /// Write down the tabs of every project, for when the window is gone.
     pub fn save_all_tabs(&mut self) {
         let ids: Vec<SessionId> = self.hub.sessions().iter().map(|s| s.id).collect();
         for id in ids {
-            self.save_tabs_of(id);
+            if let Some(write) = self.tabs_write_of(id) {
+                write();
+            }
         }
     }
 }
