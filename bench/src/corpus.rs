@@ -61,6 +61,56 @@ fn default_true() -> bool {
     true
 }
 
+/// A check of an input that another input gets through. `ci/verify_labels.py` shows both in a
+/// container.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WeakCheck {
+    /// The source file, relative to the case root.
+    pub file: String,
+    /// The line of the check.
+    pub line: u32,
+    pub cwe: String,
+    /// The line of the call that the check is meant to protect, in the same file.
+    pub sink_line: u32,
+    /// An input that the check stops.
+    pub plain: String,
+    /// An input that gets through it.
+    pub input: String,
+    /// The line of a call that changes the value after the check, when that is why it fails.
+    #[serde(default)]
+    pub changed_after: Option<u32>,
+}
+
+/// What a route gets wrong about who may do what.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessKind {
+    /// No question whose data it is.
+    Owner,
+    /// No login.
+    Anonymous,
+    /// The role is taken from the request.
+    Role,
+    /// Another value is taken from the request that the server has to decide. No difference between
+    /// routes shows it.
+    Logic,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AccessFlaw {
+    /// The method and the path as the framework writes it, such as `GET /orders/:id`.
+    pub route: String,
+    pub file: String,
+    /// The line that declares the route.
+    pub line: u32,
+    pub kind: AccessKind,
+    /// A route of the same case that does right what this one does not.
+    #[serde(default)]
+    pub sibling: Option<String>,
+}
+
 /// A benchmark corpus case.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CorpusCase {
@@ -84,6 +134,12 @@ pub struct CorpusCase {
     /// Known ground-truth vulnerabilities.
     #[serde(default)]
     pub ground_truth: Vec<GroundTruth>,
+    /// Weak checks that `facts` expects `trace_back` to show.
+    #[serde(default)]
+    pub weak_check: Vec<WeakCheck>,
+    /// Routes that `facts` expects `access_map` to tell apart.
+    #[serde(default)]
+    pub access: Vec<AccessFlaw>,
 }
 
 impl CorpusCase {
@@ -150,8 +206,11 @@ fn check_fixed_of(cases: &[CorpusCase]) -> Result<(), String> {
         let Some(original) = &case.fixed_of else {
             continue;
         };
-        if !case.ground_truth.is_empty() {
-            return Err(format!("case {}: a fixed case has no ground truth", case.name));
+        if !(case.ground_truth.is_empty() && case.weak_check.is_empty() && case.access.is_empty()) {
+            return Err(format!(
+                "case {}: a fixed case has no ground truth and no labels",
+                case.name
+            ));
         }
         if !cases
             .iter()
@@ -213,13 +272,13 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 12);
+        assert_eq!(checked, 23);
     }
 
     #[test]
     fn every_vulnerable_case_has_a_fixed_sibling() {
         let cases: Vec<CorpusCase> = all_cases().into_iter().map(|(_, case)| case).collect();
-        assert_eq!(cases.len(), 26);
+        assert_eq!(cases.len(), 48);
         for case in cases.iter().filter(|c| !c.ground_truth.is_empty()) {
             let fixed = cases
                 .iter()
@@ -227,6 +286,43 @@ mod tests {
                 .count();
             assert_eq!(fixed, 1, "{}", case.name);
         }
+    }
+
+    #[test]
+    fn every_label_names_lines_of_its_case() {
+        let mut checked = 0;
+        for (directory, case) in all_cases() {
+            let line = |file: &str, line: u32| {
+                let text = std::fs::read_to_string(directory.join(file)).unwrap();
+                let found = text.lines().nth(line as usize - 1).map(|l| l.trim().to_string());
+                found.unwrap_or_else(|| panic!("{}: {file}:{line} is past the end", case.name))
+            };
+            let sinks: Vec<(&str, u32)> = case
+                .ground_truth
+                .iter()
+                .map(|g| (g.sink_file.as_str(), g.sink_line))
+                .collect();
+            for check in &case.weak_check {
+                assert!(!line(&check.file, check.line).is_empty(), "{}", case.name);
+                assert!(sinks.contains(&(check.file.as_str(), check.sink_line)), "{}", case.name);
+                assert_ne!(check.plain, check.input, "{}", case.name);
+                if let Some(changed) = check.changed_after {
+                    assert!(changed > check.line, "{}", case.name);
+                    line(&check.file, changed);
+                }
+                checked += 1;
+            }
+            for flaw in &case.access {
+                let (method, path) = flaw.route.split_once(' ').unwrap();
+                let declared = line(&flaw.file, flaw.line);
+                assert!(declared.contains(path), "{}: {declared}", case.name);
+                assert!(declared.to_uppercase().contains(method), "{}: {declared}", case.name);
+                // Only what no other route shows may go without one that does it right.
+                assert_eq!(flaw.sibling.is_none(), flaw.kind == AccessKind::Logic, "{}", case.name);
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 11);
     }
 
     fn files(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
@@ -270,8 +366,13 @@ mod tests {
                 let name = path.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
                 let text = std::fs::read_to_string(&path).unwrap();
                 // Jinja's `safe` filter turns escaping off: it is the weakness, not a label.
-                // Addresses and the name of a database are no hints either.
-                let text = text.replace("|safe", "").replace("://", "").replace("sqlite", "");
+                // Addresses, the name of a database and the packages of Java are no hints either.
+                let text = text
+                    .replace("|safe", "")
+                    .replace("://", "")
+                    .replace("sqlite", "")
+                    .replace("springframework.security", "")
+                    .replace("java.security", "");
                 let lower = format!("{name}\n{text}").to_lowercase();
                 for word in WORDS {
                     assert!(!lower.contains(word), "{}/{name} says `{word}`", case.name);

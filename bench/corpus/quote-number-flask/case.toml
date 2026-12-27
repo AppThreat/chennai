@@ -1,0 +1,21 @@
+name = "quote-number-flask"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+description = "SQL injection: quotes are doubled in a value that stands where a number does."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-89"
+severity = "High"
+sink_file = "src/app.py"
+sink_line = 19
+sink_code = "execute(\"SELECT * FROM items WHERE id = \" + item_id)"
+
+[[weak_check]]
+file = "src/app.py"
+line = 13
+cwe = "CWE-89"
+sink_line = 19
+plain = "0' OR '1'='1"
+input = "0 OR 1=1"

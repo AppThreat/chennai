@@ -20,7 +20,10 @@
         "ground_truth": 6,
         "found": 5,
         "precision": 0.5555555555555556,
-        "recall": 0.8333333333333334
+        "recall": 0.8333333333333334,
+        "proven_bypass": 0,
+        "proven_access": 0,
+        "false_claims": 0
       },
       "precision_by_severity": [
         {
@@ -154,7 +157,10 @@
             "ground_truth": 0,
             "found": 0,
             "precision": null,
-            "recall": null
+            "recall": null,
+            "proven_bypass": 0,
+            "proven_access": 0,
+            "false_claims": 0
           }
         },
         {
@@ -177,7 +183,10 @@
             "ground_truth": 1,
             "found": 1,
             "precision": 1.0,
-            "recall": 1.0
+            "recall": 1.0,
+            "proven_bypass": 0,
+            "proven_access": 0,
+            "false_claims": 0
           }
         },
         {
@@ -200,7 +209,10 @@
             "ground_truth": 0,
             "found": 0,
             "precision": 0.0,
-            "recall": null
+            "recall": null,
+            "proven_bypass": 0,
+            "proven_access": 0,
+            "false_claims": 0
           }
         },
         {
@@ -223,7 +235,10 @@
             "ground_truth": 1,
             "found": 1,
             "precision": 0.5,
-            "recall": 1.0
+            "recall": 1.0,
+            "proven_bypass": 0,
+            "proven_access": 0,
+            "false_claims": 0
           }
         },
         {
@@ -260,7 +275,10 @@
             "ground_truth": 1,
             "found": 1,
             "precision": 1.0,
-            "recall": 1.0
+            "recall": 1.0,
+            "proven_bypass": 0,
+            "proven_access": 0,
+            "false_claims": 0
           }
         },
         {
@@ -276,7 +294,10 @@
             "ground_truth": 1,
             "found": 0,
             "precision": 0.0,
-            "recall": 0.0
+            "recall": 0.0,
+            "proven_bypass": 0,
+            "proven_access": 0,
+            "false_claims": 0
           }
         },
         {
@@ -292,7 +313,10 @@
             "ground_truth": 0,
             "found": 0,
             "precision": null,
-            "recall": null
+            "recall": null,
+            "proven_bypass": 0,
+            "proven_access": 0,
+            "false_claims": 0
           }
         },
         {
@@ -315,7 +339,10 @@
             "ground_truth": 1,
             "found": 1,
             "precision": 1.0,
-            "recall": 1.0
+            "recall": 1.0,
+            "proven_bypass": 0,
+            "proven_access": 0,
+            "false_claims": 0
           }
         },
         {
@@ -331,7 +358,10 @@
             "ground_truth": 1,
             "found": 1,
             "precision": 0.5,
-            "recall": 1.0
+            "recall": 1.0,
+            "proven_bypass": 0,
+            "proven_access": 0,
+            "false_claims": 0
           }
         },
         {

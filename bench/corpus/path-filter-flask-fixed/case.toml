@@ -1,0 +1,6 @@
+name = "path-filter-flask-fixed"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "path-filter-flask"
+description = "Repaired path traversal: the resolved path has to stay below the folder. Expected: 0 findings."

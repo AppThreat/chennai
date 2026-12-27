@@ -1,16 +1,31 @@
 # What `chennai scan` finds in the corpus. `chennai-bench score --expect scan-expected.toml` fails when
 # an entry is lost or a case has more false positives than here.
 #
-# Not found: overflow-c, because `atom memory-safety` does not follow the length to the copy.
+# Not found: overflow-c, because `atom memory-safety` does not follow the length to the copy;
+# path-prefix-spring, because a `startsWith` counts as a check whether or not the path is normalized;
+# and anonymous-delete-spring, owner-check-express, price-client-flask and role-body-express, because
+# no rule asks who may do what.
+#
+# False positive: decode-order-flask-fixed, because the check for `..` that follows the decoding is not
+# recognized.
 mode = "scan"
 found = [
     "cmdi-node GT-001",
     "cmdi-rust GT-001",
+    "decode-order-flask GT-001",
+    "host-pattern-express GT-001",
+    "host-suffix-flask GT-001",
     "model-output-python GT-001",
     "password-hash-python GT-001",
+    "path-filter-flask GT-001",
     "path-traversal-dotnet GT-001",
     "path-traversal-go GT-001",
+    "quote-number-flask GT-001",
+    "shell-list-flask GT-001",
     "sqli-java GT-001",
     "sqli-kotlin GT-001",
     "xss-python GT-001",
 ]
+
+[false_positives]
+decode-order-flask-fixed = 1

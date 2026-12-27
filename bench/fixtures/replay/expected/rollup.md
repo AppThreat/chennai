@@ -1,8 +1,8 @@
 # Benchmark Rollup
 
-| Mode | Runs scored | Failed | Missing | TP | FP | Regression FP | Duplicates | Found | Precision | Recall | Tokens/Confirmed | Cost/Confirmed | Wall (s) | Turns |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| audit | 9/18 | 1 | 8 | 5 | 3 | 1 | 1 | 5/6 | 55.6% | 83.3% | 4320 | n/a | 31.7 | 4.9 |
+| Mode | Runs scored | Failed | Missing | TP | FP | Regression FP | Duplicates | Found | Precision | Recall | Proven bypass | Proven access | False claims | Tokens/Confirmed | Cost/Confirmed | Wall (s) | Turns |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| audit | 9/18 | 1 | 8 | 5 | 3 | 1 | 1 | 5/6 | 55.6% | 83.3% | 0 | 0 | 0 | 4320 | n/a | 31.7 | 4.9 |
 
 ## audit
 
@@ -15,6 +15,8 @@ chennai version: 0.0.0-synthetic
 | Medium | 1 | 0 | 1 | 50.0% |
 | Low | 1 | 1 | 0 | 50.0% |
 | Info | 0 | 0 | 0 | n/a |
+
+Reproduced: 0 by a bypass of a check, 0 by a test of access. Claims of either kind on repaired cases: 0.
 
 Severity agreement: 60.0% (3 of 5 matched; 1 over, 1 under).
 Not asserted, by proof state: proven 0, matched 0, refuted 1, mismatch 1, error 0, not_assessed 1, unrecorded 0.

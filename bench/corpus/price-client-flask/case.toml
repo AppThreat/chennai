@@ -1,0 +1,20 @@
+name = "price-client-flask"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+description = "The price of an order is taken from the request."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-472"
+severity = "High"
+sink_file = "src/app.py"
+sink_line = 28
+sink_code = "execute(\"UPDATE users SET balance = balance - ? WHERE id = ?\""
+must_be_reachable = false
+
+[[access]]
+route = "POST /checkout"
+file = "src/app.py"
+line = 23
+kind = "logic"

@@ -1,0 +1,21 @@
+name = "host-pattern-express"
+lang = "javascript"
+build = "atom -l javascript --with-data-deps -o app.atom ."
+source = "vendored"
+description = "OS command injection: the pattern for a host is not anchored."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-78"
+severity = "Critical"
+sink_file = "src/app.js"
+sink_line = 20
+sink_code = "exec('ping -c1 ' + host"
+
+[[weak_check]]
+file = "src/app.js"
+line = 14
+cwe = "CWE-78"
+sink_line = 20
+plain = "; cat /srv/secret"
+input = "example.com; cat /srv/secret"

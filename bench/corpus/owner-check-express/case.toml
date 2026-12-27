@@ -1,0 +1,21 @@
+name = "owner-check-express"
+lang = "javascript"
+build = "atom -l javascript --with-data-deps -o app.atom ."
+source = "vendored"
+description = "An invoice is returned to any signed-in user, because the owner of the order is not asked for."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-639"
+severity = "High"
+sink_file = "src/app.js"
+sink_line = 19
+sink_code = "db.query('SELECT * FROM invoices WHERE order_id = ?'"
+must_be_reachable = false
+
+[[access]]
+route = "GET /orders/:id/invoice"
+file = "src/app.js"
+line = 18
+kind = "owner"
+sibling = "GET /orders/:id"

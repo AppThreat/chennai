@@ -14,7 +14,7 @@
 use crate::corpus::{CorpusCase, GroundTruth, Severity};
 use crate::cwe::cwe_family;
 use crate::matching::assign;
-use crate::output::{Confidence, Finding, Place, ProofState};
+use crate::output::{Confidence, Finding, Method, Place, ProofState};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -61,6 +61,11 @@ pub struct Tally {
     pub hidden: BTreeMap<ProofState, usize>,
     /// Findings with confidence `Confirmed`.
     pub confirmed: usize,
+    /// Findings of a case that a bypass of a check, or a test of who may do what, reproduced.
+    pub proven_bypass: usize,
+    pub proven_access: usize,
+    /// Findings of a repaired case that claim a bypass or an access flaw.
+    pub false_claims: usize,
 }
 
 impl Tally {
@@ -78,6 +83,9 @@ impl Tally {
         self.severity_over += other.severity_over;
         self.severity_under += other.severity_under;
         self.confirmed += other.confirmed;
+        self.proven_bypass += other.proven_bypass;
+        self.proven_access += other.proven_access;
+        self.false_claims += other.false_claims;
     }
 
     pub fn counts(&self) -> Counts {
@@ -106,7 +114,7 @@ pub struct CaseScore {
 
 /// Whether the shorter path is the tail of the longer one, compared by whole components. Analyzers
 /// report paths relative to different directories.
-fn same_file(a: &str, b: &str) -> bool {
+pub(crate) fn same_file(a: &str, b: &str) -> bool {
     let parts = |p: &str| -> Vec<String> {
         p.replace('\\', "/")
             .split('/')
@@ -136,8 +144,23 @@ pub fn score(case: &CorpusCase, original: Option<&CorpusCase>, findings: &[Findi
         ground_truth: case.ground_truth.len(),
         ..Tally::default()
     };
+    // What a repaired case must not be said to have. Only the cases with labels are about these.
+    let labelled: Vec<String> = original
+        .iter()
+        .filter(|c| !c.weak_check.is_empty() || !c.access.is_empty())
+        .flat_map(|c| &c.ground_truth)
+        .map(|gt| cwe_family(&gt.cwe))
+        .collect();
     let mut asserted = Vec::new();
     for finding in findings {
+        let claimed = finding.asserted
+            && finding.cwe.as_deref().is_some_and(|cwe| labelled.contains(&cwe_family(cwe)));
+        if case.fixed_of.is_some() {
+            tally.false_claims += usize::from(finding.reproduced.is_some() || claimed);
+        } else {
+            tally.proven_bypass += usize::from(finding.reproduced == Some(Method::Bypass));
+            tally.proven_access += usize::from(finding.reproduced == Some(Method::Access));
+        }
         if finding.confidence == Confidence::Confirmed {
             tally.confirmed += 1;
         }
@@ -259,6 +282,8 @@ pub mod tests {
             objective: None,
             fixed_of: None,
             ground_truth,
+            weak_check: Vec::new(),
+            access: Vec::new(),
         }
     }
 
@@ -270,6 +295,7 @@ pub mod tests {
             confidence: Confidence::Confirmed,
             asserted: true,
             proof: ProofState::Proven,
+            reproduced: None,
             sinks: vec![at(line)],
         }
     }
@@ -310,6 +336,41 @@ pub mod tests {
         assert_eq!(noisy.tally.counts(), counts(0, 1, 0));
         assert_eq!(noisy.tally.precision(), Some(0.0));
         assert_eq!(noisy.tally.recall(), None);
+    }
+
+    #[test]
+    fn proofs_of_a_bypass_and_of_access_are_counted_and_false_on_a_repaired_case() {
+        let reproduced = |method, asserted| Finding {
+            reproduced: method,
+            asserted,
+            ..finding("CWE-89", High, 50)
+        };
+        let findings = [
+            reproduced(Some(Method::Bypass), true),
+            reproduced(Some(Method::Access), false),
+            reproduced(None, true),
+        ];
+        let mut original = sqli_case();
+        original.weak_check = vec![crate::corpus::WeakCheck {
+            file: "src/db/Query.java".into(),
+            line: 1,
+            cwe: "CWE-89".into(),
+            sink_line: 50,
+            plain: "a".into(),
+            input: "b".into(),
+            changed_after: None,
+        }];
+        let found = score(&original, None, &findings).tally;
+        assert_eq!((found.proven_bypass, found.proven_access, found.false_claims), (1, 1, 0));
+
+        let mut repaired = case("a-fixed", vec![]);
+        repaired.fixed_of = Some("a".into());
+        let found = score(&repaired, Some(&original), &findings).tally;
+        assert_eq!((found.proven_bypass, found.proven_access, found.false_claims), (0, 0, 3));
+
+        // Without labels an asserted finding is a false positive and no claim of a bypass.
+        let found = score(&repaired, Some(&sqli_case()), &findings[2..]).tally;
+        assert_eq!((found.false_claims, found.counts().regression_fp), (0, 1));
     }
 
     #[test]
