@@ -554,7 +554,7 @@ jobs:
           gh release upload ${{ github.ref_name }} chennai-windows-amd64.zip chennai-windows-amd64.zip.sha256 --clobber
 
   # ──────────────────────────────────────────────────────────────
-  # Desktop program chennai-gui. A job of its own that nothing needs: a
+  # Desktop program chennai-gui. A job of its own that no release step needs: a
   # failure turns the run red and does not hold back the release of the
   # terminal program. Release builds use no cache.
   # ──────────────────────────────────────────────────────────────
@@ -642,6 +642,40 @@ jobs:
           gh release create ${{ github.ref_name }} --notes "" --verify-tag || true
           shopt -s nullglob
           gh release upload ${{ github.ref_name }} chennai-gui-*.tar.gz* chennai-gui-*.zip* --clobber
+
+  # ──────────────────────────────────────────────────────────────
+  # The check that main requires: every build above has passed
+  # ──────────────────────────────────────────────────────────────
+  all-checks:
+    needs:
+      - build-linux-amd64
+      - build-linux-arm64
+      - build-linux-musl-amd64
+      - build-darwin-arm64
+      - build-windows-amd64
+      - build-gui
+    # Without this the job is skipped when a build fails, and a skipped check counts as passed.
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      # The merge queue runs only build-linux-amd64. A pull request has to run them all.
+      - name: Every build has passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          LINUX: ${{ needs.build-linux-amd64.result }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          echo "$EVENT: $RESULTS"
+          for result in $RESULTS; do
+            case "$EVENT $result" in
+              *" success") ;;
+              "pull_request skipped") exit 1 ;;
+              *" skipped") ;;
+              *) exit 1 ;;
+            esac
+          done
+          if [ "$EVENT" = merge_group ]; then test "$LINUX" = success; fi
 
   # ──────────────────────────────────────────────────────────────
   # NPM Publish: assemble all packages and publish
