@@ -1,0 +1,45 @@
+gui/tests/graph.rs
+  s_7bc4d839f93d80::t_e1927fa7c90edd 161-163
+docs/desktop.md
+  s_7bc4d839f93d80::t_b83e40e8a91253 194-196
+gui/src/state/agent/mod.rs
+  s_7bc4d839f93d80::t_c5685cd8e73a28 41-43,56-60,89,123,125
+tui/src/export/tests.rs
+  s_7bc4d839f93d80::t_7debac9fed60bd 94-115
+  s_7bc4d839f93d80::t_29ca97baad2cf3 93
+tui/src/export/graphml.rs
+  s_7bc4d839f93d80::t_4e0a5c77b28dea 1-2,5-6,9-12,49-77,90-91,106-108,119,121-133,135-136,150,152-158
+gui/src/state/agent/tabs.rs
+  s_7bc4d839f93d80::t_c5685cd8e73a28 38,103
+tui/src/lib.rs
+  s_7bc4d839f93d80::t_4e0a5c77b28dea 27
+gui/src/views/agent/mod.rs
+  s_7bc4d839f93d80::t_c5685cd8e73a28 155-159,186,190,367
+gui/src/state/graph.rs
+  s_7bc4d839f93d80::t_4e0a5c77b28dea 8
+  s_7bc4d839f93d80::t_e1927fa7c90edd 344-346,373,400-404,622,763-770,774
+gui/src/views/explore/graph.rs
+  s_7bc4d839f93d80::t_e1927fa7c90edd 418
+gui/tests/agent.rs
+  s_7bc4d839f93d80::t_c5685cd8e73a28 89,92-101,147-156
+  s_7bc4d839f93d80::t_e1927fa7c90edd 252
+  s_7bc4d839f93d80::t_5caec8322d31e3 249-251
+tui/src/layout.rs
+  s_7bc4d839f93d80::t_4e0a5c77b28dea 1-436
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9759b0d37d300b3edf2d40a2a05bf06bae68c9ad",
+  "prompts": {},
+  "sessions": {
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
