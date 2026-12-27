@@ -103,6 +103,8 @@ pub struct Scan {
 
 /// The most entries of [`Scan::checked`].
 const MAX_CHECKED: usize = 200;
+/// The most checks that one of them names. `trace_back` gives all.
+const MAX_CHECKS_NAMED: usize = 4;
 
 /// What the analyzer of the open project lists.
 struct Listed {
@@ -400,27 +402,31 @@ fn candidate(flow: &Value, tag: &str, library: bool) -> Candidate {
     }
 }
 
-/// The checks of a flow of the engine: the steps of kind `check` (`sanitizer` from an older
-/// engine), and the number of checks and changes when no step is marked.
+/// The checks of a flow of the engine: the conditions on the value, else the steps that are part of
+/// a check or change, else only how many there are.
 fn checks_of(flow: &Value) -> Vec<graph::Check> {
-    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
-    let mut found: Vec<graph::Check> = flow["steps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|s| matches!(s["kind"].as_str(), Some("check" | "sanitizer")))
-        .map(|s| graph::Check {
-            what: text(&s["code"]),
-            file: s["file"].as_str().map(String::from),
-            line: s["line"].as_u64().and_then(|l| u32::try_from(l).ok()).filter(|l| *l > 0),
-        })
-        .collect();
-    let count = flow["checks"].as_u64().unwrap_or(0);
-    if found.is_empty() && count > 0 {
-        let what = format!("{count} check(s) or change(s) by the project's own code");
-        found.push(graph::Check { what, file: None, line: None });
+    let listed = |all: &Value, wanted: &dyn Fn(&Value) -> bool| -> Vec<graph::Check> {
+        let made = all.as_array().into_iter().flatten().filter(|c| wanted(c)).map(|c| graph::Check {
+            what: c["code"].as_str().unwrap_or_default().to_string(),
+            file: c["file"].as_str().map(String::from),
+            line: c["line"].as_u64().and_then(|l| u32::try_from(l).ok()).filter(|l| *l > 0),
+        });
+        made.collect()
+    };
+    let conditions = listed(&flow["facts"]["guards"], &|g| {
+        matches!(g["kind"].as_str(), Some("condition" | "replaces" | "after"))
+    });
+    if !conditions.is_empty() {
+        return conditions;
     }
-    found
+    // A name on such a step is only the value that the check or change is given.
+    let mut steps = listed(&flow["steps"], &|s| matches!(s["kind"].as_str(), Some("check" | "sanitizer")));
+    let has_checks = !steps.is_empty() || flow["checks"].as_u64().unwrap_or(0) > 0;
+    steps.retain(|s| s.what.ends_with(')'));
+    if steps.is_empty() && has_checks {
+        return vec![graph::Check { what: "a check or change by the project's own code".into(), file: None, line: None }];
+    }
+    steps
 }
 
 /// Why a path is not a finding.
@@ -519,26 +525,32 @@ fn apply(
             }
         }
     }
-    let mut seen = BTreeSet::new();
-    for (rule, (id, file, line), check) in checked {
-        let check_file = check.file.map(|f| relative_file(root, &f));
-        let line = (line > 0).then_some(line);
-        if seen.insert((id, file.clone(), line, check_file.clone(), check.line, check.what.clone()))
-            && result.checked.len() < MAX_CHECKED
-        {
-            result.checked.push(CheckedPath {
-                reported: line.is_some_and(|l| groups.contains_key(&(id, file.clone(), l)))
-                    || line.is_none() && groups.contains_key(&(id, file.clone(), 0)),
-                file,
-                line,
-                check: check.what,
-                check_file,
-                check_line: check.line,
-                rule: id.to_string(),
-                cwe: rule.cwe.to_string(),
-            });
+    // One entry for a call, with what stands on any path to it.
+    let mut queue: BTreeMap<Place, (&'static Rule, Vec<graph::Check>)> = BTreeMap::new();
+    for (rule, key, check) in checked {
+        let (_, checks) = queue.entry(key).or_insert_with(|| (rule, Vec::new()));
+        if !checks.contains(&check) {
+            checks.push(check);
         }
     }
+    result.checked.extend(queue.into_iter().take(MAX_CHECKED).map(|(key, (rule, checks))| {
+        let first = checks.iter().find(|c| c.line.is_some()).or(checks.first());
+        let mut names: Vec<&str> = checks.iter().filter(|c| c.line.is_some()).map(|c| c.what.as_str()).collect();
+        names.dedup();
+        if names.is_empty() {
+            names.extend(checks.first().map(|c| c.what.as_str()));
+        }
+        CheckedPath {
+            reported: groups.contains_key(&key),
+            check: names.into_iter().take(MAX_CHECKS_NAMED).collect::<Vec<_>>().join("; "),
+            check_file: first.and_then(|c| c.file.as_ref()).map(|f| relative_file(root, f)),
+            check_line: first.and_then(|c| c.line),
+            rule: rule.id.to_string(),
+            cwe: rule.cwe.to_string(),
+            line: (key.2 > 0).then_some(key.2),
+            file: key.1,
+        }
+    }));
     for (rule, paths) in groups.into_values() {
         let changed = change.is_some_and(|change| {
             paths.iter().flat_map(|c| &c.path.steps).any(|step| change.holds(&step.file, step.line))

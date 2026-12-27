@@ -1146,6 +1146,12 @@ fn a_path_with_a_check_is_kept_as_a_lead() {
 
     assert!(run(vec![candidate(Vec::new(), None)]).checked.is_empty());
 
+    // One entry for a call, whatever stands on its paths.
+    let check = |what: &str, line| super::graph::Check { what: what.into(), file: Some("a.py".into()), line: Some(line) };
+    let merged = run(vec![candidate(vec![check("a(x)", 3)], None), candidate(vec![check("b(x)", 4), check("a(x)", 3)], None)]);
+    assert_eq!(merged.checked.len(), 1, "{:?}", merged.checked);
+    assert_eq!((merged.checked[0].check.as_str(), merged.checked[0].check_line), ("a(x); b(x)", Some(3)));
+
     // Left out by the rules for a check that may not be enough.
     let facts = Facts { guards: vec![condition("ALLOWED.test(", Some(true))], ..Facts::default() };
     let left = run(vec![candidate(Vec::new(), Some(facts))]);
@@ -1159,6 +1165,12 @@ fn the_checks_of_a_flow_are_read_from_its_steps_and_its_count() {
     let flow = json!({"checks": 1, "steps": [{"kind": "source", "code": "a"}, {"kind": "check", "code": "ok(a)", "file": "a.py", "line": 4}]});
     assert_eq!(checks_of(&flow), [super::graph::Check { what: "ok(a)".into(), file: Some("a.py".into()), line: Some(4) }]);
     assert_eq!(checks_of(&json!({"checks": 2, "steps": []})).len(), 1);
+    let names = checks_of(&json!({"checks": 2, "steps": [{"kind": "check", "code": "a", "line": 2}, {"kind": "check", "code": "a.b"}]}));
+    assert!(names.len() == 1 && names[0].line.is_none(), "a name is not a check: {names:?}");
+    let condition = json!({"kind": "condition", "code": "!ok(a)", "file": "a.py", "line": 3});
+    let passed = json!({"kind": "statement", "code": "log(a)", "file": "a.py", "line": 2});
+    let flow = json!({"checks": 1, "steps": [{"kind": "check", "code": "a"}], "facts": {"guards": [passed, condition]}});
+    assert_eq!(checks_of(&flow), [super::graph::Check { what: "!ok(a)".into(), file: Some("a.py".into()), line: Some(3) }]);
     assert_eq!(checks_of(&json!({"steps": [{"kind": "sanitizer", "code": "x"}]})).len(), 1);
     assert!(checks_of(&json!({"checks": 0, "steps": [{"kind": "sink", "code": "x"}]})).is_empty());
 }
