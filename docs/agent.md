@@ -86,7 +86,9 @@ The atom traversal tools match with anchored regular expressions on their `name`
 the source, with the code of the project's own functions, the quote context at the sink, and where a value is changed
 after its check. `atom_access_map` lists the routes of a web application and compares similar ones, such as a route
 that lacks the check its siblings have. It compares only protections that are about access, gives a route one lead at
-most, and leaves out routes declared in tests, examples, generated, compiled and served files. Both tools give facts
+most, and leaves out routes declared in tests, examples, generated, compiled and served files. It also names a record
+that a signed-in caller picks by id without a comparison with that user, and a generated create path on which the
+caller can name the owner. Both tools give facts
 and leads, and neither says that a check is enough.
 
 The backend tools (`blint_*`, `rusi_*`, `golem_*`, `kosi_*`, `dosai_*`) instead filter with a case-insensitive substring `pattern` (not regex):
