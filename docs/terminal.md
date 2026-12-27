@@ -145,6 +145,7 @@ How much runs at once is set in the `[limits]` table of `~/.config/chennai/confi
 | `engine_memory_percent` | 25                         | The share of the memory that engines may take                         |
 | `analyzers`             | 1, and 2 from 32 GB on     | Analyzers at once                                                     |
 | `model_calls`           | 4                          | Calls to the model at once                                            |
+| `conversations_at_once` | 4                          | Questions to the agent answered at once, over all projects            |
 | `workflows`             | 2                          | Workflows at once. The others wait                                    |
 
 ## Keys

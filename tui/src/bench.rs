@@ -443,7 +443,7 @@ fn eight_sessions_and_the_switch_between_them() {
     config.enabled = false;
     config.debug = false;
     let template = crate::hub::Template { config, engine: None, system_prompt: None, min_severity: None, export: Vec::new() };
-    let limits = crate::config::Limits { engines: 4, engine_memory_percent: 25, analyzers: 1, model_calls: 4, workflows: 2 };
+    let limits = crate::config::Limits { engines: 4, engine_memory_percent: 25, analyzers: 1, model_calls: 4, workflows: 2, conversations: 4 };
     let mut hub = crate::hub::Hub::new(template, limits, crate::wake::Waker::default());
     println!("sessions of 1,000 findings (memory before {} MB)", resident());
     for n in 0..8 {

@@ -1,5 +1,5 @@
 //! Several conversations of a session at once: what each is answered with, that one that is
-//! stopped or closed leaves the others alone.
+//! stopped or closed leaves the others alone, and that they take their turns.
 
 use super::*;
 use crate::agent::provider::{ContentBlock, EventSink, ProviderError, TurnRequest, TurnResult};
@@ -106,6 +106,10 @@ impl Session {
         self.driver.app.chat_of(id).expect("the conversation").progress()
     }
 
+    fn asked(&self, question: &str) -> bool {
+        self.model.asked.lock().unwrap().iter().any(|q| q == question)
+    }
+
     fn stopped(&self, id: ChatId) -> bool {
         let chat = self.driver.app.chat_of(id).unwrap();
         matches!(chat.transcript.last(), Some(AgentEntry::StopReason(r)) if r == "cancelled")
@@ -158,6 +162,49 @@ fn stopping_or_closing_a_conversation_leaves_the_others_alone() {
     s.driver.app.close_chat(a);
     s.driver.app.close_chat(c);
     assert!(s.driver.app.chat.transcript.is_empty() && s.driver.app.chats().count() == 1);
+}
+
+#[test]
+fn the_fifth_waits_for_a_turn_and_one_that_waits_can_be_withdrawn() {
+    let mut s = session();
+    let chats: Vec<ChatId> = ["q-a", "q-b", "q-c", "q-d", "q-e", "q-f", "q-g"].map(|q| s.ask(q)).into();
+    s.until(|s| chats[..4].iter().all(|id| s.said(*id).contains("begun")));
+    for id in &chats[4..] {
+        assert_eq!(s.progress(*id), ChatProgress::Waiting);
+    }
+    assert!(!s.asked("q-e"));
+    // The sixth is withdrawn and the seventh closed while they wait.
+    s.driver.app.show_chat(chats[5]);
+    s.driver.app.cancel_agent();
+    s.driver.app.show_chat(chats[0]);
+    s.driver.app.close_chat(chats[6]);
+    s.until(|s| s.progress(chats[5]) == ChatProgress::Idle);
+    assert!(s.stopped(chats[5]));
+    s.release("q-b");
+    s.until(|s| s.said(chats[4]).contains("begun"));
+    for q in ["q-a", "q-c", "q-d", "q-e"] {
+        s.release(q);
+    }
+    s.until(|s| !s.driver.app.any_running());
+    assert!(!s.asked("q-f") && !s.asked("q-g"));
+}
+
+#[test]
+fn sessions_take_their_turns_from_the_same_places() {
+    let places = Places::new(1);
+    let (mut one, mut two) = (session(), session());
+    one.driver.set_places(places.clone());
+    two.driver.set_places(places.clone());
+    let a = one.ask("q-a");
+    let b = two.ask("q-b");
+    one.until(|s| s.said(a).contains("begun"));
+    two.driver.tick();
+    assert_eq!(two.progress(b), ChatProgress::Waiting);
+    assert_eq!(two.driver.app.status, NO_TURN);
+    // More places at once let it begin without anything ending.
+    places.set_most(2);
+    two.until(|s| s.said(b).contains("begun"));
+    assert_eq!(one.progress(a), ChatProgress::Running);
 }
 
 #[test]

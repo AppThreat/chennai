@@ -12,7 +12,7 @@ mod jobs;
 pub mod recent;
 pub mod workflow;
 
-use crate::app::{App, InitPhase};
+use crate::app::{App, InitPhase, Places};
 use crate::config::{Config, Limits};
 use crate::driver::Driver;
 use crate::engine::Engine;
@@ -296,6 +296,8 @@ pub struct Hub {
     before: Option<SessionId>,
     template: Template,
     pub limits: Limits,
+    /// Whose turn it is to have a question answered, over all sessions.
+    places: Places,
     waker: Waker,
     next: SessionId,
     /// In the order in which they were asked for, which is the order in which queued ones start.
@@ -320,6 +322,7 @@ impl Hub {
             before: None,
             template,
             limits,
+            places: Places::new(limits.conversations),
             waker,
             next: 0,
             workflows: Vec::new(),
@@ -329,6 +332,15 @@ impl Hub {
             past_loaded: Default::default(),
             closing: Vec::new(),
         }
+    }
+
+    /// Change how much is done at once. Analyzers and calls of the model keep the limits that the
+    /// process began with.
+    pub fn set_limits(&mut self, limits: Limits) {
+        self.places.set_most(limits.conversations);
+        self.limits = limits;
+        self.start_queued();
+        self.waker.wake();
     }
 
     pub fn template(&self) -> &Template {
@@ -414,7 +426,8 @@ impl Hub {
 
     /// Add a session that the caller has started itself, such as the first one, whose questions
     /// are asked on the command line.
-    pub fn adopt(&mut self, reserved: Reserved, driver: Driver) -> SessionId {
+    pub fn adopt(&mut self, reserved: Reserved, mut driver: Driver) -> SessionId {
+        driver.set_places(self.places.clone());
         let id = self.add(reserved, State::Open(Box::new(driver)));
         if self.sessions.len() == 1 {
             self.current = 0;
@@ -695,7 +708,10 @@ impl Hub {
                         session.opening = None;
                         session.dirty.store(true, Ordering::SeqCst);
                         session.state = match result {
-                            Ok(driver) => State::Open(driver),
+                            Ok(mut driver) => {
+                                driver.set_places(self.places.clone());
+                                State::Open(driver)
+                            }
                             Err(why) => State::Failed(crate::agent::markdown::visible(&why)),
                         };
                     }

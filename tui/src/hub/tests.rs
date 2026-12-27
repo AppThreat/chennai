@@ -17,7 +17,7 @@ fn hub(engines: usize) -> (Hub, mpsc::Receiver<()>) {
             tx.send(()).ok();
         }
     });
-    let limits = Limits { engines, engine_memory_percent: 100, analyzers: 1, model_calls: 4, workflows: 2 };
+    let limits = Limits { engines, engine_memory_percent: 100, analyzers: 1, model_calls: 4, workflows: 2, conversations: 4 };
     (Hub::new(template(), limits, waker), woken)
 }
 

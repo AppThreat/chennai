@@ -91,6 +91,9 @@ pub struct Limits {
     pub model_calls: usize,
     /// Workflows that run at once. The others wait in a queue.
     pub workflows: usize,
+    /// Conversations with the agent that are answered at once, over all open projects. The
+    /// others wait their turn.
+    pub conversations: usize,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -106,6 +109,7 @@ struct LimitsTable {
     analyzers: Option<usize>,
     model_calls: Option<usize>,
     workflows: Option<usize>,
+    conversations_at_once: Option<usize>,
 }
 
 impl Limits {
@@ -125,6 +129,7 @@ impl Limits {
             analyzers: file.analyzers.unwrap_or(if large { 2 } else { 1 }).max(1),
             model_calls: file.model_calls.unwrap_or(crate::shared::slots::MODEL_CALLS_AT_ONCE).max(1),
             workflows: file.workflows.unwrap_or(2).max(1),
+            conversations: file.conversations_at_once.unwrap_or(crate::app::CONVERSATIONS_AT_ONCE).max(1),
         }
     }
 }

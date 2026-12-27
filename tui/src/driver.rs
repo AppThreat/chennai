@@ -9,7 +9,7 @@
 use crate::agent::state::RunState;
 use crate::agent::provider::{AgentEvent, LlmProvider};
 use crate::agent::{self, AgentCtx, DebugLogger};
-use crate::app::{AgentEntry, App, BgStatus, BgTaskInfo, InitPhase};
+use crate::app::{AgentEntry, App, BgStatus, BgTaskInfo, InitPhase, Places};
 use crate::config::Config;
 use crate::model::StarterQuestion;
 use crate::session::Recording;
@@ -27,6 +27,7 @@ const STARTER_TIME: Duration = Duration::from_secs(12);
 const OPENING: &str = "opening the analysis...";
 const WAITING: &str = "the question waits for the analysis";
 const PREPARING: &str = "preparing the question";
+const NO_TURN: &str = "the question waits for a turn";
 
 type Provider = Arc<dyn LlmProvider + Send + Sync>;
 
@@ -43,6 +44,8 @@ pub struct Driver {
     /// What a thread opens at the end of a start in the background.
     finishing: Option<mpsc::Receiver<startup::Opened>>,
     reading: Option<mpsc::Receiver<startup::Read>>,
+    /// How many conversations are answered at once, over all sessions that share it.
+    places: Places,
     /// The background tasks as the last tick saw them.
     tasks: Vec<BgTaskInfo>,
     /// Held until the session ends.
@@ -70,6 +73,7 @@ impl Driver {
             debug_logger,
             finishing: None,
             reading: None,
+            places: Places::default(),
             tasks,
             _recording: None,
         }
@@ -90,6 +94,11 @@ impl Driver {
             _recording: Some(recording),
             ..Driver::new(app, config, source_root, reports_dir)
         }
+    }
+
+    /// Share the places for runs of the agent with other sessions.
+    pub fn set_places(&mut self, places: Places) {
+        self.places = places;
     }
 
     pub fn config(&self) -> &Config {
@@ -169,6 +178,9 @@ impl Driver {
             }
         }
         changed |= self.start_agent();
+        if !self.app.chat.active {
+            self.app.chat.ticket = None;
+        }
         changed
     }
 
@@ -337,6 +349,15 @@ impl Driver {
             self.provider = agent::create_provider(&self.config).ok();
         }
         let Some(provider) = self.provider.clone() else { return false };
+        let chat = &mut self.app.chat;
+        let ticket = chat.ticket.get_or_insert_with(|| self.places.enter(chat.asked, self.app.waker.clone()));
+        if !ticket.go() {
+            let said = self.app.status != NO_TURN;
+            if !self.app.away {
+                self.app.status = NO_TURN.into();
+            }
+            return said && !self.app.away;
+        }
         self.prepare(provider);
         if !self.app.away {
             self.app.status = PREPARING.into();
@@ -439,7 +460,7 @@ impl Driver {
         if let Some(effort) = app.chat.slash_effort.take() {
             ctx.effort = effort;
         }
-        if !app.away && [PREPARING, WAITING].contains(&app.status.as_str()) {
+        if !app.away && [PREPARING, WAITING, NO_TURN].contains(&app.status.as_str()) {
             app.status = "agent thinking...".into();
         }
         let history = app.chat.history.clone();

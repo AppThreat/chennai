@@ -2,6 +2,7 @@
 //! other. One of them is current. The runs of all of them go on, and [`crate::driver::Driver`]
 //! looks after each.
 
+use super::turns::Ticket;
 use super::*;
 use crate::agent::provider::{AgentEvent, Message};
 use crate::agent::state::RunState;
@@ -21,7 +22,7 @@ fn number() -> u64 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Progress {
     Idle,
-    /// The question waits: for the analysis or for the engine.
+    /// The question waits: for a turn, for the analysis or for the engine.
     Waiting,
     Running,
 }
@@ -92,6 +93,9 @@ pub struct Chat {
     pub(crate) run_state: RunState,
     /// The context of the next run of the agent, which a thread is making.
     pub(crate) preparing: Option<mpsc::Receiver<AgentCtx>>,
+    /// The number of the question, which is its place in the line for a turn.
+    pub(crate) asked: u64,
+    pub(crate) ticket: Option<Ticket>,
 }
 
 impl Default for Chat {
@@ -128,6 +132,8 @@ impl Default for Chat {
             orchestrate_objective: None,
             run_state: RunState::default(),
             preparing: None,
+            asked: 0,
+            ticket: None,
         }
     }
 }
@@ -145,11 +151,13 @@ impl Chat {
         }
     }
 
-    /// Make the run of this conversation due, for a new question.
+    /// Take the number of a new question, which makes the run of this conversation due.
     pub(crate) fn begin(&mut self) {
         self.active = true;
         self.rx = None;
         self.preparing = None;
+        self.ticket = None;
+        self.asked = number();
         // A run that was stopped may still look at the flag that it was given.
         self.cancel = Default::default();
     }
@@ -254,6 +262,7 @@ impl App {
     pub fn cancel_all(&mut self) {
         for chat in std::iter::once(&mut self.chat).chain(&mut self.parked) {
             chat.cancel.store(true, Ordering::SeqCst);
+            chat.ticket = None;
         }
         self.waker.wake();
     }
