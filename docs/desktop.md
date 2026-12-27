@@ -61,7 +61,7 @@ or with Page Up and Page Down, goes to the tab before and after. Tabs can be dra
 with many of them scrolls. Each tab keeps where it was scrolled to, what was chosen and filtered, and what was typed but
 not sent.
 
-Each tab of Agent is a conversation of its own, and several are answered at the same time. The mark of a tab shows with its
+Each tab of Agent is a conversation of its own, and several are answered at the same time. Views and queries of the project can be opened meanwhile. The mark of a tab shows with its
 shape whether it runs (a triangle), waits for its turn (a clock), has something new (a dot) or failed (a cross), and
 the tooltip and the name for a screen reader say it in words. Its title is the first question; a double
 click or F2 gives it another name. Closing a conversation that is not answered yet asks first and stops the run. What had
@@ -128,6 +128,8 @@ callees, dominators and the nodes of a query or of a CPGQL expression, which are
 used. When the engine no longer has the result of an expression, the window asks before it evaluates the expression
 again. The call tree of the chosen method is shown with `t`. Each node has its label, its kind and its `file:line`.
 Sources, sinks and sanitizers are named and differ in colour and shape.
+
+![Data flows as a graph, with the code of the chosen step](images/desktop-graph.png)
 
 The code of the chosen node is beside the graph, its neighbours are marked, and Enter opens it in Files. A small window
 shows the graph alone until `v` adds the code below it. The wheel, a pinch and `+` and `-` zoom, dragging pans, `0`
