@@ -314,9 +314,9 @@ pub fn packed(input: &Input) -> Layout {
     // The place of each node in its part, and the edges of the part with their places in all.
     let mut parts: Vec<(Vec<usize>, Vec<usize>)> = vec![Default::default(); nodes];
     let mut within = vec![0; nodes];
-    for n in 0..nodes {
+    for (n, within) in within.iter_mut().enumerate() {
         let of = root(&mut part, n);
-        within[n] = parts[of].0.len();
+        *within = parts[of].0.len();
         parts[of].0.push(n);
     }
     for (i, &(a, _)) in edges.iter().enumerate() {

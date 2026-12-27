@@ -194,9 +194,12 @@ spreadsheet would run as a formula starts with a `'`.
 
 In GraphML, nodes have `label`, `kind`, `file`, `line` and `code`, and edges have `kind`. yEd shows it laid out, with
 the label and the place of each node, and with sources, sinks and sanitizers in colours and shapes of their own. Gephi,
-networkx and igraph read it too. Gephi joins edges between the same two nodes unless the import dialog is told not to. For data flows the steps are the nodes, equal places are one node, and the kind says which is a source, a sink or a
+networkx and igraph read it too. Gephi joins edges between the same two nodes unless the import dialog is told not to.
+For data flows the steps are the nodes, equal places are one node, and the kind says which is a source, a sink or a
 sanitizer. For the nodes of a query the edges are those that the code graph has among them (AST, CFG, CALL,
 REACHING_DEF, ARGUMENT, CONTAINS and others), and `CALLS` from a method to a method that it calls, up to 5000 nodes.
+
+![Exported data flows in yEd](images/graph-yed.png)
 
 The engine holds the results of the last expressions. When it no longer has one, the window asks before it evaluates the
 expression again. The answer of an `:atom_*` tool that was typed in Explore is only text on screen, so the engine is

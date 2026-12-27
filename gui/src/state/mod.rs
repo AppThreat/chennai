@@ -367,7 +367,8 @@ impl State {
             return;
         }
         if app.engine.is_none() && app.backend.is_none() && !app.non_atom {
-            let why = chennai::agent::markdown::visible(&app.status);
+            // The terminal names its key for the reason, which the list of steps gives here.
+            let why = chennai::agent::markdown::visible(app.status.trim_end_matches("; f shows why"));
             self.hub.fail(at, why.clone());
             self.start.failed(why);
             return;
