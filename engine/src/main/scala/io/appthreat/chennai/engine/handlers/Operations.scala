@@ -47,7 +47,10 @@ final class Operations(project: AccessProject):
     "first",
     "getbyid",
     "getreferencebyid",
-    "getone"
+    "getone",
+    "aggregate",
+    "distinct",
+    "countdocuments"
   )
   private val Writes = Set(
     "create",
@@ -69,8 +72,12 @@ final class Operations(project: AccessProject):
     "upsert",
     "increment",
     "decrement",
+    "insert",
     "insertone",
     "insertmany",
+    "replaceone",
+    "findoneanddelete",
+    "findoneandreplace",
     "get_or_create",
     "update_or_create",
     "add",
@@ -83,7 +90,7 @@ final class Operations(project: AccessProject):
     */
   private val Model =
       """^([A-Z]\w*(Model)?|\w*(Model|Repository|Repo|Dao)|entityManager)$|\.objects\b|""" +
-          """\bdb\.session\b|^prisma\.|\.query\b"""
+          """\bdb\.session\b|^prisma\.|\.query\b|(?i:collection)$|\.collection\("""
   private val ModelReceiver = Model.r
   private val NoModel =
       Set(
@@ -131,9 +138,41 @@ final class Operations(project: AccessProject):
       }
       receiver.exists(r =>
           !NoModel(r.takeWhile(_ != '.')) && ModelReceiver.findFirstIn(r).isDefined
-      )
+      ) || argument(call, 0).exists(isCollection(_, fileOf(call), 0))
     }
   end model
+
+  private val Creation = """^new\s+([\w.]+\.)?(Collection|Datastore)\b""".r
+
+  private val collections = mutable.Map.empty[(String, String), Boolean]
+
+  /** Whether a value is a collection that the project creates, here or in a file that it imports.
+    */
+  private def isCollection(e: AstNode, file: String, depth: Int): Boolean =
+    lazy val modules = JsModules(project)
+    def created(name: String, in: String): Boolean =
+        depth < 3 && collections.getOrElseUpdate(
+          (name, in),
+          modules.assigned(name, in).exists(v =>
+              Creation.findFirstIn(v.code).isDefined || v.ast.isCall.name("<operator>.new")
+                  .code.l.exists(Creation.findFirstIn(_).isDefined)
+          )
+        )
+    modules.isScript(file) && (e match
+      case i: Identifier if guards.isTemporary(i.name) =>
+          guards.definitionsFor(i).flatMap(argument(_, 2)).exists(isCollection(_, file, depth + 1))
+      case i: Identifier => created(i.name, file) || modules.imported(i.name, file).exists {
+              case (from, Some(member)) => created(member, from)
+              case _                    => false
+          }
+      case c: Call if isAccess(c) =>
+          (argument(c, 1), argument(c, 2)) match
+            case (Some(owner: Identifier), Some(member)) =>
+                modules.imported(owner.name, file).exists((from, _) => created(member.code, from))
+            case _ => false
+      case _ => false
+    )
+  end isCollection
 
   private def sql(call: Call): Boolean =
       SqlCalls(call.name) && call.argument.l.filter(_.argumentIndex > 0).exists(a =>
@@ -184,11 +223,14 @@ final class Operations(project: AccessProject):
     seen.values.map(_._1).toList
   end reached
 
-  /** Whether data of the request, and of the signed-in user, reach an expression. */
+  /** Whether data of the request, and of the signed-in user, reach an expression. `ofUser` are the
+    * parts of the request that a protection of the route has set from the signed-in user.
+    */
   private def reaching(
     expression: AstNode,
     frame: Frame,
-    handlers: Set[Method]
+    handlers: Set[Method],
+    ofUser: Set[String]
   ): (Boolean, Boolean) =
     var input     = false
     var principal = false
@@ -196,19 +238,25 @@ final class Operations(project: AccessProject):
     val seen      = mutable.Set.empty[AstNode]
     def walk(node: AstNode, at: Frame): Unit =
       steps += 1
-      if steps <= MaxSteps && seen.add(node) then
-        node.ast.l.foreach {
-            case c: Call if isAccess(c) || !isOperator(c) =>
-                val code = readable(c)
-                if isAccess(c) then
-                  if DataNames.input(code) then input = true
-                  if DataNames.principal(code) then principal = true
-                else if PrincipalCall.findFirstIn(code.takeWhile(_ != '(')).isDefined then
-                  principal = true
-                else if DataNames.input(code.takeWhile(_ != '(')) then input = true
-            case i: Identifier => follow(i, at)
-            case _             =>
-        }
+      if steps <= MaxSteps && seen.add(node) then visit(node, at, 0)
+    def visit(node: AstNode, at: Frame, depth: Int): Unit =
+      var whole = false
+      node match
+        case c: Call if isAccess(c) || !isOperator(c) =>
+            val code = project.names.of(c)
+            if isAccess(c) then
+              if ofUser.exists(f => code == f || code.startsWith(f + ".")) then
+                principal = true
+                whole = true
+              else
+                if DataNames.input(code) then input = true
+                if DataNames.principal(code) then principal = true
+            else if PrincipalCall.findFirstIn(code.takeWhile(_ != '(')).isDefined then
+              principal = true
+            else if DataNames.input(code.takeWhile(_ != '(')) then input = true
+        case i: Identifier => follow(i, at)
+        case _             =>
+      if !whole && depth < 200 then node.astChildren.l.foreach(visit(_, at, depth + 1))
     def follow(i: Identifier, at: Frame): Unit =
       if i.name == "current_user" then principal = true
       at.method.parameter.l.find(p => p.name == i.name && p.name != "this") match
@@ -263,9 +311,74 @@ final class Operations(project: AccessProject):
       p.code.contains("@") || p.tag.name.l.contains("framework-input")
     else false
 
-  private def operation(call: Call, found: List[String], frame: Frame, roots: Set[Method]): Json =
-    val (input, principal) = reaching(call, frame, roots)
+  private val KeyName = """(?i:^_?id$|^pk$|uid$)|[a-z]Id$|_id$""".r
+
+  /** The calls whose first argument is the id of a record. */
+  private val ByKey = Set(
+    "findbypk",
+    "findbyid",
+    "getbyid",
+    "getreferencebyid",
+    "findbyidandupdate",
+    "findbyidanddelete",
+    "deletebyid"
+  )
+
+  /** The calls whose first argument says which records are meant. */
+  private val Filtered = Set(
+    "find",
+    "findone",
+    "update",
+    "updateone",
+    "remove",
+    "delete",
+    "deleteone",
+    "findoneandupdate",
+    "findoneanddelete",
+    "findoneandreplace",
+    "replaceone"
+  )
+
+  private val SqlKey = """(?is)\bwhere\b.*?\b(\w*id|pk)\s*=""".r
+
+  /** The values that the fields of an object literal are given, at any depth. */
+  private def fields(object_ : AstNode): List[(String, Expression)] =
+      object_.ast.isCall.name("<operator>.assignment").l.flatMap { a =>
+          argument(a, 1).collect { case c: Call if isAccess(c) => argument(c, 2) }.flatten
+              .map(_.code).zip(argument(a, 2))
+      }
+
+  /** Whether a call picks its record by an id that is made from the request. */
+  private def byId(call: Call, found: List[String], input: Expression => Boolean): Boolean =
+    val name   = call.name.toLowerCase
+    val passed = call.argument.l.filter(_.argumentIndex > 0).sortBy(_.argumentIndex)
+    def keyed(all: List[(String, Expression)]) =
+        all.exists((field, value) => KeyName.findFirstIn(field).isDefined && input(value))
+    if found.contains("sql") then
+      passed.exists(a => SqlKey.findFirstIn(a.code).isDefined) && passed.exists(input)
+    else if !found.exists(_.startsWith("model-")) then false
+    else
+      // `get(id=oid)` and `filter(pk=oid)` name the field with the argument.
+      passed.exists(a => a.argumentName.exists(KeyName.findFirstIn(_).isDefined) && input(a)) ||
+      passed.headOption.exists { first =>
+        val entries = fields(first)
+        if entries.isEmpty then ByKey(name) && input(first)
+        else
+          val where = entries.filter(_._1 == "where").flatMap(w => fields(w._2))
+          keyed(where) || Filtered(name) && !entries.exists(_._1 == "where") && keyed(entries)
+      }
+
+  private def operation(
+    call: Call,
+    found: List[String],
+    frame: Frame,
+    roots: Set[Method],
+    ofUser: Set[String]
+  ): Json =
+    val (input, principal)         = reaching(call, frame, roots, ofUser)
+    def fromRequest(e: Expression) = reaching(e, frame, roots, ofUser)._1
     Json.obj(
+      "byId"      -> Json.fromBoolean(!principal && byId(call, found, fromRequest)),
       "code"      -> Json.fromString(guards.shownCode(call)),
       "file"      -> Json.fromString(fileOf(call)),
       "line"      -> Json.fromInt(lineOf(call)),
@@ -278,11 +391,13 @@ final class Operations(project: AccessProject):
   def of(route: Route): List[Json] =
     val roots = route.functions.toSet
     val found = mutable.LinkedHashMap.empty[Call, Json]
+    val ofUser =
+        route.protections.flatMap(_.definition).flatMap(project.conducts.setFromUser).toSet
     reached(route.functions).foreach { frame =>
         frame.method.ast.isCall.l.foreach { c =>
             if !found.contains(c) then
               val of = tags(c)
-              if of.nonEmpty then found(c) = operation(c, of, frame, roots)
+              if of.nonEmpty then found(c) = operation(c, of, frame, roots, ofUser)
         }
     }
     // Of a chain such as `query(..).filter(..).first()` the whole is listed.
@@ -306,28 +421,24 @@ final class Operations(project: AccessProject):
   private val Refusal =
       """\b40[13]\b|(?i)unauthori[sz]ed|forbidden|accessdenied|permissiondenied""".r
 
-  /** Whether a condition is about who sends the request, itself or through what it reads. */
-  private def identity(method: Method, condition: Expression): Boolean =
-    val names = condition.ast.isIdentifier.name.l.toSet
-    val values = guards.definitionsOf(method).collect {
-        case (name, a) if names(name) => argument(a, 2).map(readable)
-    }.flatten
-    (readable(condition) :: values).exists(project.conducts.identity)
-
   /** The conditions of a handler that leave it early and read the signed-in user, or refuse the
-    * request.
+    * request, and those without whose signed-in user it does not go on.
     */
   def bodyChecks(method: Method): List[Protection] =
       method.ast.isControlStructure.l.filter(_.controlStructureType == "IF").flatMap { s =>
           guards.conditionOf(s).flatMap { condition =>
             val branches = s.astChildren.l.filter(_.order > 1)
             val leaving  = branches.filter(guards.leaves)
-            val read     = project.readsOf(condition.ast.l)
-            val refuses = leaving.exists(b =>
-                b.ast.l.exists(n => Refusal.findFirstIn(n.code).isDefined)
+            val inside   = guards.methodOf(condition).getOrElse(method)
+            val required = project.conducts.requiresUser(s, inside)
+            val refuses = required || leaving.exists(b =>
+                b.ast.l.exists(n =>
+                    Refusal.findFirstIn(n.code).isDefined || project.conducts.refuses(n.code)
+                )
             )
             Option.when(
-              leaving.nonEmpty && (refuses || DataNames.principal(readable(condition)))
+              required || leaving.nonEmpty &&
+                  (refuses || DataNames.principal(project.names.of(condition)))
             )(
               Protection(
                 SourceText.line(condition.code, 120),
@@ -336,10 +447,11 @@ final class Operations(project: AccessProject):
                 fileOf(condition),
                 lineOf(condition),
                 None,
-                reads = read,
+                reads = project.readsOf(condition.ast.l),
                 conduct = Conduct(
                   Some(refuses),
-                  Some(identity(method, condition)),
+                  Some(project.conducts.signedIn(condition, inside) ||
+                      project.conducts.identity(project.names.of(condition))),
                   None
                 )
               )

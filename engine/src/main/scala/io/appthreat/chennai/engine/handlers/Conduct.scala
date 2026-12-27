@@ -33,8 +33,64 @@ final class Conducts(project: AccessProject):
     ("""(?i)\b(throw|raise)\b[^;\n]*(unauthori[sz]ed|forbidden|permissiondenied|accessdenied|""" +
         """notauthenticated|authenticationfailed)""").r,
     """(?i)\bredirect\w*\s*\([^)]*(log_?in|sign_?in|sign-in|/sso\b|/auth\b)""".r,
-    """\bredirect_to_login\b""".r
+    """\bredirect_to_login\b""".r,
+    // `next(new Error(..))` in place of going on.
+    """\bnext\s*\(\s*(new\s+)?\w*(Error|Exception)\b""".r
   )
+
+  /** A value that says who is signed in. */
+  private val SignedIn =
+      ("""\b(jwt|jws)\b[\w.\s()]*\.(verify|decode)\b|\bauthenticatedUsers\b|""" +
+          """\bSecurityContextHolder\b|\bgetUserPrincipal\b""").r
+
+  private val Missing = """^\s*(!|not\s)|(===?|is)\s*(null|undefined|None)\b""".r
+
+  private val ErrorStatus = """\bstatus\s*\(\s*[45]\d\d\b""".r
+
+  /** Whether the value of an expression is of the signed-in user, as it is written or through what
+    * it is read from.
+    */
+  def signedIn(expression: AstNode, method: Method): Boolean =
+    lazy val assigned = guards.definitionsOf(method)
+    def walk(node: AstNode, depth: Int, seen: Set[String]): Boolean =
+      val code = project.names.of(node)
+      SignedIn.findFirstIn(code).isDefined || DataNames.principal(code) || depth < 3 &&
+      node.ast.isIdentifier.name.l.distinct.filterNot(seen).exists(name =>
+          assigned.filter(_._1 == name).flatMap(a => argument(a._2, 2))
+              .exists(walk(_, depth + 1, seen + name))
+      )
+    walk(expression, 0, Set.empty)
+
+  private def ends(branch: AstNode): Boolean =
+      branch.ast.isCall.code.l.exists(c => refuses(c) || ErrorStatus.findFirstIn(c).isDefined)
+
+  /** Whether a condition keeps a function from going on without a signed-in user: it asks for one,
+    * and a branch fails, or leaves where the user is missing.
+    */
+  def requiresUser(statement: ControlStructure, method: Method): Boolean =
+      guards.conditionOf(statement).exists { condition =>
+        val branches = statement.astChildren.l.filter(_.order > 1)
+        signedIn(condition, method) && (branches.exists(ends) ||
+            Missing.findFirstIn(condition.code).isDefined && branches.exists(guards.leaves))
+      }
+
+  /** The parts of the request that a function sets to a value of the signed-in user. */
+  def setFromUser(method: Method): Set[String] = fromUser.getOrElseUpdate(
+    method,
+    reached(method).flatMap { m =>
+        m.ast.isCall.name("<operator>.assignment").l.flatMap { a =>
+            for
+              target <- argument(a, 1)
+              value  <- argument(a, 2)
+              written = project.names.of(target)
+              if written.matches("^req(uest)?\\.(body|params|query|headers)\\.\\w+$")
+              if signedIn(value, m)
+            yield written
+        }
+    }.toSet
+  )
+
+  private val fromUser = mutable.Map.empty[Method, Set[String]]
 
   private val Identity =
       ("""(?i)\b(session\w*|cookies|signedCookies|authorization|\w*token\w*|current_?user|logged_?in_?user|""" +
@@ -88,7 +144,7 @@ final class Conducts(project: AccessProject):
 
   /** Whether a call is made on something that the function was given, as `res.json(..)` is. */
   private def onParameter(c: Call, method: Method): Boolean =
-    val parameters = method.parameter.name.l.toSet
+    val parameters = method.parameter.name.l.toSet - "this"
     def root(node: AstNode, depth: Int): Boolean = node match
       case i: Identifier =>
           parameters(i.name) || guards.isTemporary(i.name) && depth < 20 &&
@@ -100,7 +156,7 @@ final class Conducts(project: AccessProject):
   /** What a function returns from a library, also through functions of the project. */
   private def returned(method: Method, depth: Int): Option[String] =
       method.ast.isReturn.l.filter(r => Try(r.method).toOption.contains(method))
-          .flatMap(_.astChildren.l).iterator.flatMap {
+          .flatMap(_.astChildren.l).map(bare).iterator.flatMap {
               case c: Call if !isOperator(c) && !onParameter(c, method) =>
                   external(c).orElse(
                     if depth >= MaxDepth then None
@@ -108,6 +164,12 @@ final class Conducts(project: AccessProject):
                   )
               case _ => None
           }.nextOption()
+
+  /** A call without the cast or `await` around it. */
+  private def bare(node: AstNode): AstNode = node match
+    case c: Call if c.name == "<operator>.cast" || c.name == "<operator>.await" =>
+        c.argument.l.lastOption.fold(node)(bare)
+    case _ => node
 
   /** The function, what is written in it and what it calls. */
   private def reached(method: Method): List[Method] =
@@ -139,7 +201,13 @@ final class Conducts(project: AccessProject):
         // A function of a library may do either, and its code is not here.
         def told(found: Boolean) = Option.when(found || library.isEmpty)(found)
         Conduct(
-          told(calls.exists(refuses)),
+          told(
+            calls.exists(refuses) || functions.exists(f =>
+                f.ast.isControlStructure.l.exists(s =>
+                    s.controlStructureType == "IF" && requiresUser(s, f)
+                )
+            )
+          ),
           told(
             calls.exists(identity) ||
                 functions.flatMap(_.parameter.l).exists(p =>

@@ -149,8 +149,12 @@ final class AccessProject(val cpg: Cpg, val guards: Guards, val source: SourceTe
     readsOf(in(method, 0))
 
   def readsOf(nodes: List[AstNode]): List[String] =
-    val found = nodes.collect {
-        case c: Call if guards.isAccess(c) && DataNames.request(c.code) => c.code
+    // What is assigned to is not read.
+    val written = nodes.collect {
+        case c: Call if c.name == "<operator>.assignment" => guards.argument(c, 1)
+    }.flatten.flatMap(_.ast.l).toSet[AstNode]
+    val found = nodes.filterNot(written).collect {
+        case c: Call if guards.isAccess(c) && DataNames.request(names.of(c)) => names.of(c)
         // Python's `session` is a name of its own, also without a key.
         case i: Identifier if i.name == "session" && guards.fileOf(i).endsWith(".py") => i.name
     }.distinct
@@ -161,6 +165,8 @@ final class AccessProject(val cpg: Cpg, val guards: Guards, val source: SourceTe
         .take(20)
 
   lazy val conducts: Conducts = Conducts(this)
+
+  lazy val names: RequestNames = RequestNames(this)
 
   private def conduct(p: Protection): Conduct =
       p.definition.fold(

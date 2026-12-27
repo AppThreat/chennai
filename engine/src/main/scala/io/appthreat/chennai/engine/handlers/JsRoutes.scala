@@ -221,18 +221,67 @@ final class JsRoutes(project: AccessProject) extends RouteFinder:
             case _ => Nil
       }
 
+  /** The fields of an object literal that is written out, with their values. */
+  private def fields(e: AstNode): List[(String, Expression)] =
+      e.ast.isCall.name("<operator>.assignment").l.flatMap { a =>
+          argument(a, 1).collect { case c: Call if guards.isAccess(c) => argument(c, 2) }.flatten
+              .map(_.code).zip(argument(a, 2))
+      }
+
+  /** The texts that a name has in the turns of a loop over a list that is written out: what each
+    * object of the list has in the field of that name.
+    */
+  private def turns(name: String, at: Call): List[String] =
+      guards.methodOf(at).toList.flatMap { method =>
+        val lists = method.ast.isCall.name("<operator>.iterator").l.flatMap(argument(_, 1))
+            .collect { case i: Identifier => i.name }
+        guards.definitionsOf(method).filter(d => lists.contains(d._1))
+            .flatMap(d => argument(d._2, 2)).flatMap(fields)
+            .collect { case (`name`, value) => project.literal(value) }.flatten
+      }.distinct
+
+  /** The paths on which `finale.resource` creates a record from the body of a request: the first of
+    * its endpoints.
+    */
+  private def creates(c: Call): List[String] =
+    val options = argument(c, 1).toList.flatMap(fields)
+    val without = options.exists(o => o._1 == "actions") && !c.code.contains("create")
+    val first = options.collectFirst { case ("endpoints", list) => elements(list) }.flatten
+        .flatMap(_.headOption)
+    if without || !c.code.startsWith("finale.") then Nil
+    else
+      first.toList.flatMap {
+          case t: Call if t.name == "<operator>.formatString" =>
+              t.argument.l.sortBy(_.argumentIndex).foldLeft(List("")) { (texts, part) =>
+                val values = part match
+                  case i: Identifier => turns(i.name, c)
+                  case other         => project.literal(other).toList
+                for text <- texts; value <- values yield text + value
+              }
+          case other => project.literal(other).toList
+      }
+
   def routes: List[Route] =
     val all = calls.filter(c => Verbs(c.name) || c.name == "use").flatMap(registration)
     calls.filter(c =>
         c.code.matches("(?s)^finale\\.resource\\(.*") ||
             c.code.matches("(?s)^\\w*(fastify|server)\\.register\\(.*")
     )
-        .foreach(c =>
-            cannot(
-              s"the routes that ${c.code.takeWhile(_ != '(')} makes at ${fileOf(c)}:${lineOf(c)} " +
-                  "are not listed"
-            )
-        )
+        .foreach { c =>
+          val stored = creates(c)
+          val also =
+              if stored.isEmpty then ""
+              else
+                stored.map("POST " + _).mkString(
+                  "; it stores the body of a request as a new record on ",
+                  ", ",
+                  ""
+                )
+          cannot(
+            s"the routes that ${c.code.takeWhile(_ != '(')} makes at ${fileOf(c)}:${lineOf(c)} " +
+                "are not listed" + also
+          )
+        }
     val uses  = all.filter(_.verb == "use")
     val verbs = all.filter(_.verb != "use")
     val mounts: List[(Registration, Given, Receiver)] =

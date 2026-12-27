@@ -1,8 +1,9 @@
 package io.appthreat.chennai.engine
 
-import io.appthreat.chennai.engine.handlers.AccessHandler
+import io.appthreat.chennai.engine.handlers.{AccessHandler, AccessProject, Guards, SourceText}
 import io.circe.Json
 import io.shiftleft.codepropertygraph.generated.Cpg
+import io.shiftleft.semanticcpg.language.*
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 
@@ -66,9 +67,9 @@ class AccessHandlerTests extends AnyWordSpec with Matchers:
           ) :: more*
     )
     // The object of a call is its argument 0.
-    val diff = overflowdb.BatchedUpdate.DiffGraphBuilder()
-    import io.shiftleft.semanticcpg.language.*
-    cpg.call.filter(c => c.argument.l.headOption.exists(a => a.code == "app" || a.code == "this"))
+    val diff    = overflowdb.BatchedUpdate.DiffGraphBuilder()
+    val objects = Set("app", "this", "Order", "reviewsCollection")
+    cpg.call.filter(c => c.argument.l.headOption.exists(a => objects(a.code)))
         .filterNot(_.name.startsWith("<operator")).l.foreach(c =>
             c.argument.l.foreach(a =>
                 diff.setNodeProperty(
@@ -182,6 +183,154 @@ class AccessHandlerTests extends AnyWordSpec with Matchers:
       val operation   = route.hcursor.downField("operations").downArray
       operation.get[List[String]]("tags").toOption shouldBe Some(List("shell-exec"))
       operation.get[Int]("depth").toOption shouldBe Some(1)
+
+  "access on a handler that takes the request apart" should:
+    def member(code: String, line: Int) =
+      val (owner, field) = (code.take(code.lastIndexOf('.')), code.split('.').last)
+      val of = if owner.contains('.') then
+        Call(
+          "<operator>.fieldAccess",
+          owner,
+          line,
+          List(Name(owner.takeWhile(_ != '.'), line), Text(owner.split('.').last, line))
+        )
+      else Name(owner, line)
+      Call("<operator>.fieldAccess", code, line, List(of, Text(field, line)))
+
+    def assign(target: Node, value: Node, code: String, line: Int) =
+        Call("<operator>.assignment", code, line, List(target, value))
+
+    def route(handler: Function, protections: Function*) =
+        expressWith(
+          handler :: protections.toList,
+          register(
+            3,
+            "post",
+            "/a",
+            (protections.toList :+ handler).map(f => Ref(f.fullName, 3))*
+          )
+        )
+
+    def handler(parameter: String, body: Node*) = Function(
+      "handle",
+      "server.js",
+      body.toList,
+      "server.js::program:handle",
+      parameters = List(parameter, "res"),
+      line = 50
+    )
+
+    def operation(cpg: Cpg) =
+        routes(access(cpg)).head.hcursor.downField("operations").downArray
+
+    "take its parts for input and say that a record is picked by an id from it" in:
+      val cpg = route(handler(
+        "p|{ params }: Request",
+        assign(Name("params", 51), member("p.params", 51), "params = p.params", 51),
+        Call(
+          "findByPk",
+          "Order.findByPk(params.id)",
+          52,
+          List(Name("Order", 52), member("params.id", 52))
+        )
+      ))
+      operation(cpg).get[Boolean]("input").toOption shouldBe Some(true)
+      operation(cpg).get[Boolean]("byId").toOption shouldBe Some(true)
+
+    "list what is done with a collection" in:
+      val cpg = route(handler(
+        "req",
+        Call(
+          "insert",
+          "reviewsCollection.insert(req.body)",
+          52,
+          List(Name("reviewsCollection", 52), member("req.body", 52))
+        )
+      ))
+      operation(cpg).get[List[String]]("tags").toOption shouldBe Some(List("model-write"))
+
+    "take a field that a protection sets from the signed-in user for that user" in:
+      val sets = Function(
+        "owner",
+        "server.js",
+        List(
+          assign(
+            member("req.body.UserId", 61),
+            Call("get", "authenticatedUsers.get(req)", 61, List(Name("req", 61))),
+            "req.body.UserId = authenticatedUsers.get(req)",
+            61
+          ),
+          Call("next", "next()", 62, Nil)
+        ),
+        "server.js::program:owner",
+        parameters = List("req", "res", "next"),
+        line = 60
+      )
+      val cpg = route(
+        handler(
+          "req",
+          Call(
+            "findAll",
+            "Order.findAll(req.body.UserId)",
+            52,
+            List(Name("Order", 52), member("req.body.UserId", 52))
+          )
+        ),
+        sets
+      )
+      operation(cpg).get[Boolean]("principal").toOption shouldBe Some(true)
+      operation(cpg).get[Boolean]("input").toOption shouldBe Some(false)
+      val protection = routes(access(cpg)).head.hcursor.downField("protections").downArray
+      protection.get[List[String]]("reads").toOption.get should not contain "req.body.UserId"
+
+    "list a check without whose signed-in user the handler does not go on" in:
+      val cpg = route(handler(
+        "req",
+        assign(
+          Name("user", 51),
+          Call("get", "authenticatedUsers.get(req)", 51, List(Name("req", 51))),
+          "user = authenticatedUsers.get(req)",
+          51
+        ),
+        If(
+          52,
+          Call("<operator>.logicalNot", "!user", 52, List(Name("user", 52))),
+          List(Call("next", "next(new Error('no'))", 53, Nil), Return(54))
+        )
+      ))
+      val check = routes(access(cpg)).head.hcursor.downField("protections").downArray
+      check.get[String]("how").toOption shouldBe Some("body")
+      check.get[Boolean]("refuses").toOption shouldBe Some(true)
+
+    "not let a cast hide the function of a library" in:
+      val returned = Call(
+        "<operator>.cast",
+        "jwt() as any",
+        2,
+        List(Text("any", 2), Call("jwt", "jwt()", 2, Nil, fullName = "express-jwt:jwt"))
+      )
+      val cpg     = graph("JSSRC", Function("f", "a.js", List(Return(2, List(returned)))))
+      val project = AccessProject(cpg, Guards(cpg), SourceText(cpg, None, None))
+      val does    = project.conducts.of(cpg.method.name("f").head)
+      does.library shouldBe Some("express-jwt:jwt")
+      does.refuses shouldBe None
+
+    "say on which paths a resource generator stores a body" in:
+      val list = Block(
+        List(
+          Call("__ecma.Array.factory", "__ecma.Array.factory()", 3, Nil),
+          Call("", "t.push('/api/Things')", 3, List(Text("\"/api/Things\"", 3)))
+        ),
+        3
+      )
+      val options = Block(
+        List(assign(member("o.endpoints", 3), list, "o.endpoints = []", 3)),
+        3
+      )
+      val cpg = express(Call("resource", "finale.resource({})", 3, List(options)))
+      access(cpg).hcursor.get[List[String]]("unknown").toOption.get.mkString should include(
+        "stores the body of a request as a new record on POST /api/Things"
+      )
 
   "access on Spring" should:
     "take the annotations of the class and its path" in:
