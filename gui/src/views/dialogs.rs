@@ -148,8 +148,13 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
             Own::Theme => s.next_theme(tx),
             Own::Keys => s.keys_shown = true,
             Own::Sidebar => s.sidebar.toggle(),
+            Own::Export => s.open_export(tx),
+            Own::ShowExport => s.show_export(tx),
             Own::Go(section) => s.go(section),
             Own::Graph => s.palette_graph(tx),
+            Own::Tree if s.has_call_tree() => s.show_call_tree(tx),
+            Own::Tree => s.toast("Choose a method that calls others, in a table of methods.", tx),
+            Own::Code => s.toggle_graph_code(tx),
             Own::Fit => s.fit_graph(tx),
             Own::Find => {
                 if let Some(shown) = s.graph_shown_mut() {
@@ -277,11 +282,12 @@ pub fn toasts(s: &State, k: &Kit, layer: &mut Vec<El>) {
     }
     let region = s.toasts.iter().fold(ToastRegion::new(), |region, toast| {
         let id = toast.id;
-        region.toast(
-            Toast::new(format!("toast-{id}"), toast.text.clone())
-                .on_close(move |s: &mut State| s.toasts.retain(|t| t.id != id))
-                .build(k),
-        )
+        let mut shown = Toast::new(format!("toast-{id}"), toast.text.clone())
+            .on_close(move |s: &mut State| s.toasts.retain(|t| t.id != id));
+        if toast.file {
+            shown = shown.wrap_title(true).action(k, "Show in folder", false, State::show_export);
+        }
+        region.toast(shown.build(k))
     });
     layer.push(region.build(k));
 }
@@ -294,8 +300,10 @@ struct Floating {
 
 /// Everything that is modal, the last one on top. What is above the page is drawn from here only,
 /// so what the keys are told about is what is seen. [`super::view`] checks that in debug builds.
-const FLOATING: [Floating; 9] = [
+const FLOATING: [Floating; 11] = [
     Floating { open: more_open, draw: |s, k, layer| super::detail::more_menu(s).build_overlay(k, layer) },
+    Floating { open: super::export::menu_open, draw: |s, k, layer| super::export::menu(s).build_overlay(k, layer) },
+    Floating { open: |s| s.export.again.is_some(), draw: super::export::again },
     Floating { open: |s| s.findings.reason.is_some(), draw: reason },
     Floating { open: |s| s.link.is_some(), draw: link },
     Floating { open: |s| s.keys_shown, draw: keys },
@@ -331,8 +339,8 @@ fn blur(s: &State, k: &Kit, layer: &mut Vec<El>) {
 }
 
 pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
-    // The first of the floating things is a menu.
-    if s.effects.get() && FLOATING[1..].iter().any(|f| (f.open)(s)) {
+    // The first two of the floating things are menus.
+    if s.effects.get() && FLOATING[2..].iter().any(|f| (f.open)(s)) {
         blur(s, k, layer);
     }
     for floating in FLOATING.iter().filter(|f| (f.open)(s)) {

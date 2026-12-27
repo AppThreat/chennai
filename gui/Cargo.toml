@@ -20,7 +20,7 @@ serde_json = "1"
 # updates and the tooling flags.
 rune = { git = "https://github.com/anomalyco/rune", rev = "971740b05952707cc204abb5fdd891bf2bf5d7e7", default-features = false, features = [
     "accessibility", "cpu-boot", "css-grid", "dbus", "desktop-shell", "full-runtime",
-    "headless", "icons", "layer-effects", "macos-standard-menus", "metal-backend", "metal-wgsl-compiler", "partial-damage",
+    "headless", "icons", "layer-effects", "macos-standard-menus", "metal-backend", "native-file-dialog", "metal-wgsl-compiler", "partial-damage",
     "png", "retained-paint", "text-edit", "text-full", "text-selection", "uber-shaders", "virtual-list",
     "wayland-csd-frame", "wayland-csd-title", "wgsl-compiler", "x11",
 ] }

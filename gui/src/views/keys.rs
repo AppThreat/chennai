@@ -41,6 +41,7 @@ const AGENT: Option<Section> = Some(Section::Agent);
 pub const KEYS: &[Line] = &[
     line(ALL, "mod+K", "Search everything that can be done", &["mod+k"]),
     line(ALL, "mod+O", "Open a folder", &["mod+o"]),
+    line(ALL, "mod+E", "Export what is shown to a file", &["mod+e"]),
     line(ALL, "mod+1  to 9", "Go to a project", &["mod+1", "mod+2", "mod+3", "mod+4", "mod+5", "mod+6", "mod+7", "mod+8", "mod+9"]),
     line(ALL, "Ctrl+Tab  Ctrl+Shift+Tab", "Next and previous project", &[]),
     line(ALL, "section+1  to 7", "Go to a section", &["alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7"]),
@@ -74,6 +75,8 @@ pub const KEYS: &[Line] = &[
     line(EXPLORE, "Esc", "Close what failed or the row, cancel a request", &["Escape"]),
     line(EXPLORE, "g", "Show a result as a graph, or as its list", &["g"]),
     line(EXPLORE, "Up  Down  Left  Right", "In a graph: follow edges or step aside, Shift pans", &[]),
+    line(EXPLORE, "t", "Show the call tree of the chosen method as a graph", &[]),
+    line(EXPLORE, "v", "In a graph: show or hide the code", &["v"]),
     line(EXPLORE, "+  -  0", "In a graph: zoom in, out, fit", &["+", "-", "0"]),
     line(EXPLORE, "f  o  Enter", "In a graph: find a node, open or close a group, open the code", &["f", "o", "Enter"]),
     line(COMPONENTS, "Up  Down  j  k", "Choose a component", &["Up", "Down", "j", "k"]),

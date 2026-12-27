@@ -50,6 +50,8 @@ pub struct Settings {
     pub section: String,
     /// The projects that were opened, the last one first.
     pub recent: Vec<PathBuf>,
+    /// Where the last export was saved.
+    pub export_folder: Option<PathBuf>,
 }
 
 impl Settings {

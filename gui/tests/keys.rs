@@ -87,7 +87,7 @@ fn taken_by_a_graph(rt: &mut Runtime<State>) -> Vec<String> {
     wait(rt, |rt| rt.state.graph().is_some_and(|g| g.view.is_some()));
     let (tx_taken, taken) = std::sync::mpsc::channel();
     rt.state.jobs.handle().unwrap().update(move |s, tx| {
-        for key in ["+", "-", "0", "f", "o", "g"].map(|k| Key::Text(k.into())).into_iter().chain([Key::Enter]) {
+        for key in ["+", "-", "0", "f", "o", "g", "v"].map(|k| Key::Text(k.into())).into_iter().chain([Key::Enter]) {
             s.go(Section::Explore);
             s.show_as_graph(true, tx);
             s.choose_node(Some(0), tx);

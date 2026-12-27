@@ -79,17 +79,21 @@ copied as CSV. Data flows are shown as steps beside the code. Back and forward r
 
 ![A data flow with its steps marked in the code](images/desktop-flows.png)
 
-A result that has a graph, such as the data flows, can be shown as one with the switch beside its title or with `g`.
-Each node has its label, its kind and its `file:line`. Sources, sinks and sanitizers are named and differ in colour and
-shape. The code of the chosen node is beside the graph, its neighbours are marked, and Enter opens it in Files. The
-wheel, a pinch and `+` and `-` zoom, dragging pans, `0` shows the whole graph and `f` finds a node by its label or file.
-The arrow keys that point the way the edges go follow them, the other two step across a layer, and Shift with an arrow
-pans. Pointing at a node or an edge dims what is not connected with it. A graph too large to be read when fitted opens
-at its start, with a small map of the whole.
+A result that has a graph can be shown as one with the switch beside its title or with `g`: data flows, callers,
+callees, dominators and the nodes of a query or of a CPGQL expression, which are asked of the engine when the switch is
+used. When the engine no longer has the result of an expression, the window asks before it evaluates the expression
+again. The call tree of the chosen method is shown with `t`. Each node has its label, its kind and its `file:line`.
+Sources, sinks and sanitizers are named and differ in colour and shape.
+
+The code of the chosen node is beside the graph, its neighbours are marked, and Enter opens it in Files. A small window
+shows the graph alone until `v` adds the code below it. The wheel, a pinch and `+` and `-` zoom, dragging pans, `0`
+shows the whole graph and `f` finds a node by its label or file. The arrow keys that point the way the edges go follow
+them, the other two step across a layer, and Shift with an arrow pans. Pointing at a node or an edge dims what is not
+connected with it. A graph too large to be read when fitted opens at its start, with a small map of the whole.
 
 A graph of more than 150 nodes starts with the nodes of each file, or of each method when there is one file, closed
-into a group. A click, Enter or `o` opens a group, and `o` closes it again. At most 800 nodes are drawn, and at most 20,000
-are made from data flows. The view says when nodes are left out, and the list stays.
+into a group. A click, Enter or `o` opens a group, and `o` closes it again. At most 800 nodes are drawn. The view says
+when nodes are left out, and the list stays.
 
 ### Components
 
@@ -114,6 +118,42 @@ of `~/.config/chennai/config.toml`, as for the terminal interface. There are no 
 Agent answers questions about the code while you watch. Tool calls can be opened, a `file:line` in an answer opens the
 code, and a web link shows its full address and asks first. The keys of the model come from the environment, as for the
 terminal interface. The window never asks for a key.
+
+## Saving to a file
+
+The Export button, Cmd+E (Ctrl+E on Linux and Windows), the File menu and the palette save what a section shows through
+the system's save dialog. The dialog proposes a name from the project, the query and the time, and starts in the folder
+that was used last. The message afterwards names the file and can show its folder. The menu lists the formats that fit:
+
+| What is shown | Markdown | JSON | CSV | GraphML |
+| --- | --- | --- | --- | --- |
+| Conversation | yes | yes | no | no |
+| Table of a query or view | yes | yes | yes | when the rows are nodes of the code graph or name relations |
+| Callers, callees, call tree, dominators and other relations | yes | yes | yes | yes |
+| Data flows | yes | yes | no | yes |
+| Findings, all or one | yes | yes | no | no |
+
+A conversation is saved as its questions and answers only: tool calls, what they were given and gave back, and the
+reasoning are left out, and what looks like a secret is replaced. Findings have secrets replaced too.
+
+All rows of a result are saved. While a filter is set, the menu also offers the rows that are listed. Every format says
+when a limit left rows out: JSON has `"cut": true`, Markdown and CSV end with a line that says so (remove that last line
+before the CSV is read as data), and GraphML has `cut` on the graph.
+
+JSON has `"schema": "chennai.export.v1"`, the `kind` (`conversation`, `table`, `flows`, `findings` or `graph`), the
+query, the project, the time, the version of chennai, the `total` and `cut`. For an expression that was evaluated, it
+also has in `result` everything that the engine returned, not only the columns of the table. A CSV cell that a
+spreadsheet would run as a formula starts with a `'`.
+
+In GraphML, nodes have `label`, `kind`, `file`, `line` and `code`, and edges have `kind`. Gephi, yEd and networkx read
+it. For data flows the steps are the nodes, equal places are one node, and the kind says which is a source, a sink or a
+sanitizer. For the nodes of a query the edges are those that the code graph has among them (AST, CFG, CALL,
+REACHING_DEF, ARGUMENT, CONTAINS and others), and `CALLS` from a method to a method that it calls, up to 5000 nodes.
+
+The engine holds the results of the last expressions. When it no longer has one, the window asks before it evaluates the
+expression again. The answer of an `:atom_*` tool that was typed in Explore is only text on screen, so the engine is
+asked for it once more when it is saved. An engine from an older release cannot give the whole result or the graph of a
+query, and the window says so.
 
 ## Keys
 

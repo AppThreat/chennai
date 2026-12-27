@@ -18,10 +18,14 @@ pub enum Own {
     Theme,
     Keys,
     Sidebar,
+    Export,
+    ShowExport,
     Go(Section),
     Graph,
     Fit,
     Find,
+    Tree,
+    Code,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,9 +72,13 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
         (Own::Theme, "Change the theme".to_string(), "Light, dark or as the system"),
         (Own::Sidebar, format!("Show or hide the sidebar ({})", super::command_key("B")), "More room for the page"),
         (Own::Keys, "Keys of the window (?)".to_string(), "Every action has a key"),
+        (Own::Export, format!("Export to a file ({})", super::command_key("E")), "Save what is shown"),
+        (Own::ShowExport, "Show the last export in the file manager".to_string(), "Open its folder"),
         (Own::Graph, "Graph or list of the result (g)".to_string(), "Show the nodes and edges of a result"),
         (Own::Fit, "Fit the graph (0)".to_string(), "Show the whole graph"),
         (Own::Find, "Find a node in the graph (f)".to_string(), "Go to a node by its label or file"),
+        (Own::Tree, "Call tree as a graph (t)".to_string(), "The calls below the chosen method"),
+        (Own::Code, "Show or hide the code of the graph (v)".to_string(), "Room for the graph or its code"),
     ]);
     items
 }

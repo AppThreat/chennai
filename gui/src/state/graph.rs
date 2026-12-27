@@ -3,10 +3,11 @@
 //! The places are worked out on a thread.
 
 use super::State;
-use super::explore::{Data, Outcome};
+use super::explore::Data;
+use super::export::Job;
 use super::layout::{self, Input};
 use chennai::agent::markdown::visible;
-use chennai::graph::{Edge, Graph, Node};
+use chennai::graph::{Graph, Node};
 use chennai::model::FlowSet;
 use chennai::present::Spot;
 use rune::{TextEdit, Tx};
@@ -18,13 +19,11 @@ use std::time::{Duration, Instant};
 
 /// The size of every node, and the room between them.
 pub const NODE: [f32; 2] = [208.0, 50.0];
-pub const GAP: [f32; 2] = [22.0, 54.0];
+pub const GAP: [f32; 2] = [14.0, 54.0];
 /// Above this many nodes, those of a file or method start as one.
 pub const GROUP_ABOVE: usize = 150;
 /// The most that are drawn at once. The rest is said to be left out, and the list has all.
 pub const MOST_SHOWN: usize = 800;
-/// The most nodes that are read from a result.
-const MOST_READ: usize = 20_000;
 /// A graph that fits only below this scale is shown at it, from its start, since its words would
 /// not be read. `0` shows all of it.
 const READABLE: f32 = 0.75;
@@ -62,68 +61,29 @@ impl Role {
     }
 }
 
-/// The data flows of a result as a graph: one node for each line that a flow passes, and an edge
-/// where a flow goes from one to the next.
-///
-/// This is the only place that makes a graph of a result.
-fn of_flows(set: &FlowSet, listed: &[usize]) -> Graph {
-    let mut graph = Graph { title: set.title.clone(), cut: set.capped, ..Graph::default() };
-    let mut at: HashMap<String, usize> = HashMap::new();
-    let mut joined: HashSet<(usize, usize)> = HashSet::new();
-    for flow in listed.iter().filter_map(|&i| set.flows.get(i)) {
-        let mut last = None;
-        for step in &flow.steps {
-            let id = match step.file.is_empty() {
-                true => format!("?{}", step.code),
-                false => format!("{}:{}", step.file, step.line),
-            };
-            let line = step.code.lines().next().unwrap_or_default().trim();
-            let label = if line.is_empty() { step.symbol.clone() } else { line.to_string() };
-            let node = match at.get(&id) {
-                Some(&node) => {
-                    // Of the steps of one line, the one that matters most names it.
-                    let old: &mut Node = &mut graph.nodes[node];
-                    if Role::of(&step.kind) > Role::of(&old.kind) {
-                        (old.kind, old.label) = (step.kind.clone(), label);
-                    }
-                    node
-                }
-                None if graph.nodes.len() >= MOST_READ => {
-                    graph.cut = true;
-                    last = None;
-                    continue;
-                }
-                None => {
-                    at.insert(id.clone(), graph.nodes.len());
-                    graph.nodes.push(Node {
-                        id,
-                        label,
-                        kind: step.kind.clone(),
-                        file: step.file.clone(),
-                        line: u32::try_from(step.line).unwrap_or(0),
-                        more: vec![("method".into(), step.method.clone())],
-                    });
-                    graph.nodes.len() - 1
-                }
-            };
-            if let Some(last) = last
-                && last != node
-                && joined.insert((last, node))
-            {
-                let (from, to) = (graph.nodes[last].id.clone(), graph.nodes[node].id.clone());
-                graph.edges.push(Edge { from, to, kind: "flow".into() });
-            }
-            last = Some(node);
-        }
-    }
-    graph
-}
-
 /// Where the graph of a result comes from.
 #[derive(Clone)]
 pub enum Source {
     Flows(Arc<FlowSet>, Vec<usize>),
     Given(Arc<Graph>),
+    /// Made as for a file of the result, which may ask the engine.
+    Asked(Box<Job>),
+}
+
+/// The graph of the listed flows.
+fn of_listed(set: &FlowSet, listed: &[usize]) -> Graph {
+    let flows = listed.iter().filter_map(|&i| set.flows.get(i)).cloned().collect();
+    let mut graph = Graph::of_flows(&FlowSet { title: set.title.clone(), flows, ..set.clone() });
+    graph.cut = set.capped;
+    graph
+}
+
+/// The node at this line of a graph of flows, the one with this code when the line has several.
+fn node_at(graph: &Graph, (file, line, code): &(String, u32, String)) -> Option<String> {
+    let mut here = graph.nodes.iter().filter(|n| n.file == *file && n.line == *line);
+    let first = here.next()?;
+    let same = std::iter::once(first).chain(here).find(|n| n.label == *code);
+    Some(same.unwrap_or(first).id.clone())
 }
 
 /// A node as it is drawn: one of the graph, or several as one.
@@ -195,7 +155,9 @@ fn name_with_folder(file: &str) -> &str {
     &file[from..]
 }
 
+/// The first line of a label, no longer than a node can use.
 fn short(label: &str) -> String {
+    let label = label.trim().lines().next().unwrap_or_default();
     let mut out: String = label.chars().take(LABEL).collect();
     if label.chars().count() > LABEL {
         out.push('\u{2026}');
@@ -387,6 +349,12 @@ pub struct GraphShown {
     found: usize,
     /// Counts the layouts asked for, so that a late one is told apart.
     asked: u64,
+    /// Set once the user has said that an expression may be evaluated again for the graph.
+    rerun: bool,
+    /// The step of the list of flows that was chosen, until its node is known.
+    at_step: Option<(String, u32, String)>,
+    /// Whether this is the call tree of a method of the result, rather than its graph.
+    pub tree: bool,
     /// How long the last layout took.
     pub took: Duration,
 }
@@ -404,6 +372,9 @@ impl GraphShown {
             find: TextEdit::default(),
             found: 0,
             asked: 0,
+            rerun: false,
+            at_step: None,
+            tree: false,
             took: Duration::ZERO,
         }
     }
@@ -447,13 +418,6 @@ impl GraphShown {
     }
 }
 
-impl Outcome {
-    /// Whether the result can be shown as a graph.
-    pub fn has_graph(&self) -> bool {
-        self.graph.is_some() || matches!(&self.data, Data::Flows(f) if !f.listed.is_empty())
-    }
-}
-
 impl State {
     pub fn graph(&self) -> Option<&GraphShown> {
         let outcome = self.explore.shown_result()?;
@@ -469,25 +433,37 @@ impl State {
     /// Show the result as a graph, or as its list again.
     pub fn show_as_graph(&mut self, as_graph: bool, tx: &mut Tx) {
         let at = self.explore.at;
-        let Some(outcome) = self.explore.results.get_mut(at).filter(|o| o.has_graph()) else { return };
-        if outcome.as_graph == as_graph && outcome.graph.is_some() == as_graph {
-            return;
-        }
-        outcome.as_graph = as_graph;
         if !as_graph {
-            tx.focus("explore-line", false);
+            if let Some(outcome) = self.explore.results.get_mut(at) {
+                outcome.as_graph = false;
+            }
             return;
         }
-        if outcome.graph.is_none()
-            && let Data::Flows(f) = &outcome.data
-        {
-            outcome.graph = Some(Box::new(GraphShown::new(Source::Flows(f.set.clone(), f.listed.clone()))));
+        if !self.has_graph() || self.graph().is_some_and(|g| !g.tree) {
+            return;
         }
-        let chosen = self.explore.flows().and_then(|f| f.chosen_step()).map(|s| format!("{}:{}", s.file, s.line));
-        if let Some(shown) = self.graph_shown_mut() {
+        // The call tree of a method gives way to the graph of the result.
+        let kept = self.explore.results.get(at).and_then(|o| o.graph.as_deref()).is_some_and(|g| !g.tree);
+        let source = match self.explore.flows() {
+            _ if kept => None,
+            Some(f) => Some(Source::Flows(f.set.clone(), f.listed.clone())),
+            None => self.graph_job().map(|job| Source::Asked(Box::new(job))),
+        };
+        let at_step = self.explore.flows().and_then(|f| f.chosen_step()).map(|s| {
+            let line = u32::try_from(s.line).unwrap_or(0);
+            (s.file.clone(), line, s.code.clone())
+        });
+        let Some(outcome) = self.explore.results.get_mut(at) else { return };
+        if !kept {
+            let Some(source) = source else { return };
+            outcome.graph = Some(Box::new(GraphShown::new(source)));
+        }
+        outcome.as_graph = true;
+        if let Some(shown) = outcome.graph.as_deref_mut() {
             // The step of the list is the node of the graph of the flows.
-            if matches!(shown.source, Source::Flows(..)) {
-                shown.chosen = shown.chosen.take().or(chosen);
+            if matches!(shown.source, Source::Flows(..)) && shown.chosen.is_none() {
+                shown.at_step = at_step;
+                shown.chosen = shown.graph.as_ref().zip(shown.at_step.as_ref()).and_then(|(g, at)| node_at(g, at));
             }
             if shown.view.is_none() {
                 self.lay_out_graph();
@@ -497,9 +473,30 @@ impl State {
         tx.focus(crate::views::explore::GRAPH, false);
     }
 
+    /// Whether the chosen method of the table has a call tree to show.
+    pub fn has_call_tree(&self) -> bool {
+        self.explore.table().and_then(|t| t.detail.as_ref()).is_some_and(|d| d.call_tree.len() > 1)
+    }
+
+    /// Show the call tree of the chosen method as a graph.
+    pub fn show_call_tree(&mut self, tx: &mut Tx) {
+        let Some(tree) = self.explore.table().and_then(|t| t.detail.as_ref()).map(|d| &d.call_tree) else { return };
+        let Some(first) = tree.first().filter(|_| tree.len() > 1) else { return };
+        let graph = Graph::of_call_tree(&format!("Call tree of {}", first.label), tree);
+        self.set_graph(graph, tx);
+        if let Some(shown) = self.graph_shown_mut() {
+            shown.tree = true;
+        }
+    }
+
+    /// Show or hide the code beside the graph.
+    pub fn toggle_graph_code(&mut self, _: &mut Tx) {
+        self.explore.code_flipped = !self.explore.code_flipped;
+    }
+
     /// What the palette does: the other way of showing the result, in Explore.
     pub fn palette_graph(&mut self, tx: &mut Tx) {
-        if !self.explore.shown_result().is_some_and(Outcome::has_graph) {
+        if !self.has_graph() {
             self.toast("The result that Explore shows has no graph.", tx);
             return;
         }
@@ -512,8 +509,24 @@ impl State {
     pub fn set_graph(&mut self, graph: Graph, tx: &mut Tx) {
         let Some(outcome) = self.explore.results.get_mut(self.explore.at) else { return };
         outcome.graph = Some(Box::new(GraphShown::new(Source::Given(Arc::new(graph)))));
-        outcome.as_graph = false;
-        self.show_as_graph(true, tx);
+        outcome.as_graph = true;
+        self.lay_out_graph();
+        tx.focus(crate::views::explore::GRAPH, false);
+    }
+
+    /// The user has said that the expression may be evaluated again for the graph.
+    pub(super) fn evaluate_for_graph(&mut self) {
+        if let Some(shown) = self.graph_shown_mut() {
+            shown.rerun = true;
+            self.lay_out_graph();
+        }
+    }
+
+    /// Go back to the list, and make the graph anew when it is asked for again.
+    pub(super) fn drop_graph(&mut self) {
+        if let Some(outcome) = self.explore.results.get_mut(self.explore.at) {
+            (outcome.graph, outcome.as_graph) = (None, false);
+        }
     }
 
     /// The listed flows changed, and so did their graph.
@@ -522,7 +535,8 @@ impl State {
         let (Data::Flows(f), Some(graph)) = (&outcome.data, outcome.graph.as_deref_mut()) else { return };
         if matches!(graph.source, Source::Flows(..)) {
             graph.source = Source::Flows(f.set.clone(), f.listed.clone());
-            (graph.graph, graph.view) = (None, None);
+            // The nodes are numbered anew, so none of them is chosen.
+            (graph.graph, graph.view, graph.chosen, graph.at_step) = (None, None, None, None);
             if outcome.as_graph {
                 self.lay_out_graph();
                 tx.focus(crate::views::explore::GRAPH, false);
@@ -541,20 +555,40 @@ impl State {
         shown.asked += 1;
         shown.over = None;
         let (asked, source, open) = (shown.asked, shown.source.clone(), shown.open.clone());
-        let read = shown.graph.clone();
+        let (read, rerun) = (shown.graph.clone(), shown.rerun);
         self.jobs.run(
             move || {
                 let started = Instant::now();
-                let graph = read.unwrap_or_else(|| match source {
-                    Source::Flows(set, listed) => Arc::new(of_flows(&set, &listed)),
-                    Source::Given(graph) => graph,
-                });
-                let view = lay_out(&graph, &open, aspect);
-                (graph, view, started.elapsed())
+                let graph = match (read, source) {
+                    (Some(graph), _) | (None, Source::Given(graph)) => Ok(Some(graph)),
+                    (None, Source::Flows(set, listed)) => Ok(Some(Arc::new(of_listed(&set, &listed)))),
+                    (None, Source::Asked(job)) => job.graph(rerun).map(|g| g.map(Arc::new)),
+                };
+                let made = graph.map(|g| g.map(|graph| (lay_out(&graph, &open, aspect), graph)));
+                (made, started.elapsed())
             },
-            move |s, (graph, view, took), tx| {
+            move |s, (made, took), tx| {
+                let shows = s.explore.shown_result().is_some_and(|o| o.number == number);
                 let Some(outcome) = s.explore.results.iter_mut().find(|o| o.number == number) else { return };
                 let Some(shown) = outcome.graph.as_deref_mut().filter(|g| g.asked == asked) else { return };
+                let (view, graph) = match made {
+                    Ok(Some(made)) => made,
+                    // The engine no longer has the result, and only the user says to evaluate
+                    // the expression again. Nothing is asked about a result that was left.
+                    Ok(None) if shows && outcome.as_graph => {
+                        if let Source::Asked(job) = &shown.source {
+                            s.export.again = Some(((**job).clone(), None));
+                        }
+                        return;
+                    }
+                    failed => {
+                        (outcome.graph, outcome.as_graph) = (None, false);
+                        if let Err(why) = failed {
+                            s.toast(format!("The graph was not made: {why}"), tx);
+                        }
+                        return;
+                    }
+                };
                 let first = shown.view.is_none();
                 shown.graph = Some(graph);
                 shown.took = took;
@@ -569,6 +603,11 @@ impl State {
                 if fitted {
                     shown.open_view(place, tx);
                 }
+                // The step of the list that was chosen is found in the graph that has come.
+                if shown.chosen.is_none() {
+                    shown.chosen = shown.graph.as_ref().zip(shown.at_step.as_ref()).and_then(|(g, at)| node_at(g, at));
+                    s.follow_node(tx);
+                }
                 s.reveal_chosen(tx);
             },
         );
@@ -578,15 +617,7 @@ impl State {
     fn follow_node(&mut self, tx: &mut Tx) {
         let Some(shown) = self.graph() else { return };
         let item = shown.chosen_item().and_then(|i| shown.view.as_ref().map(|v| &v.items[i]));
-        // Before the places are there, the chosen node is found in the graph itself.
-        let spot = match item {
-            Some(item) if item.members == 0 => Some((item.file.clone(), item.line)),
-            Some(_) => None,
-            None => shown.chosen.as_ref().and_then(|id| {
-                let (file, line) = id.rsplit_once(':')?;
-                Some((file.to_string(), line.parse().ok()?))
-            }),
-        };
+        let spot = item.filter(|i| i.members == 0).map(|i| (i.file.clone(), i.line));
         let Some((file, line)) = spot.filter(|(file, _)| !file.is_empty()) else { return };
         let Some(project) = self.hub.project(self.shown) else { return };
         let spot = Spot { file, line: (line > 0).then_some(line) };
@@ -783,6 +814,7 @@ fn first_node(view: &View) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chennai::graph::Edge;
     use chennai::model::{Flow, FlowStep};
 
     fn step(kind: &str, file: &str, line: i64, code: &str) -> FlowStep {
@@ -790,7 +822,7 @@ mod tests {
     }
 
     #[test]
-    fn flows_become_one_node_for_each_line_and_shared_steps_are_shared() {
+    fn the_graph_of_flows_has_those_listed_and_finds_the_step_of_the_list() {
         let flow = |steps| Flow { steps, ..Flow::default() };
         let set = FlowSet {
             flows: vec![
@@ -805,10 +837,12 @@ mod tests {
             capped: false,
             next_offset: None,
         };
-        let graph = of_flows(&set, &[0, 1]);
-        assert_eq!(graph.nodes.len(), 4);
-        assert_eq!(graph.edges.len(), 4);
-        assert_eq!(of_flows(&set, &[1]).nodes.len(), 3);
+        let graph = of_listed(&set, &[0, 1]);
+        assert_eq!((graph.nodes.len(), graph.edges.len()), (4, 4));
+        assert_eq!(of_listed(&set, &[1]).nodes.len(), 3);
+        let found = node_at(&graph, &("a.go".into(), 3, "clean(q)".into()));
+        assert_eq!(graph.nodes.iter().find(|n| Some(&n.id) == found.as_ref()).unwrap().label, "clean(q)");
+        assert_eq!(node_at(&graph, &("a.go".into(), 4, String::new())), None);
     }
 
     /// `files` files of `each` methods, where each calls the next.

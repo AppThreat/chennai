@@ -239,10 +239,24 @@ fn intro(k: &Kit) -> El {
     )
 }
 
-/// The switch between the list and the graph of a result that has one.
+/// The switch between the list of a result, its graph and the call tree of the chosen method.
 fn switch(s: &State, k: &Kit) -> El {
-    let chosen = usize::from(s.graph().is_some());
-    common::tabs(k, "as", "Show the result as", &["List", "Graph  g"], chosen, |s, i, tx| s.show_as_graph(i == 1, tx))
+    let tree = s.graph().is_some_and(|g| g.tree);
+    let chosen = match s.graph() {
+        Some(_) if tree => 1 + usize::from(s.has_graph_of_result()),
+        Some(_) => 1,
+        None => 0,
+    };
+    let names: &[&str] = match (s.has_graph_of_result(), s.has_call_tree() || tree) {
+        (true, true) => &["List", "Graph  g", "Call tree  t"],
+        (false, true) => &["List", "Call tree  t"],
+        _ => &["List", "Graph  g"],
+    };
+    common::tabs(k, "as", "Show the result as", names, chosen, |s, i, tx| match i {
+        0 => s.show_as_graph(false, tx),
+        1 if s.has_graph_of_result() => s.show_as_graph(true, tx),
+        _ => s.show_call_tree(tx),
+    })
 }
 
 /// The section's page.
@@ -255,7 +269,7 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
             (Some(g), _) => graph::view(s, k, cx, g, narrow, height),
             (None, Data::Table(t)) => {
                 let table = table::view(s, k, t, shown.number, narrow, height);
-                match shown.has_graph() {
+                match s.has_graph() || s.has_call_tree() {
                     true => col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(row().child(switch(s, k))).child(table),
                     false => table,
                 }
@@ -287,9 +301,8 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     match &ev.key {
-        Key::Text(t) if t == "g" && s.explore.shown_result().is_some_and(|r| r.has_graph()) => {
-            s.show_as_graph(s.graph().is_none(), tx)
-        }
+        Key::Text(t) if t == "g" && s.has_graph() => s.show_as_graph(s.graph().is_none(), tx),
+        Key::Text(t) if t == "t" && s.has_call_tree() => s.show_call_tree(tx),
         Key::Text(t) if t == "/" => {
             s.explore.line.focused = true;
             tx.focus(INPUT, false);
@@ -362,6 +375,7 @@ fn graph_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(t) if t == "-" => s.zoom_graph(std::f32::consts::FRAC_1_SQRT_2, tx),
         Key::Text(t) if t == "0" => s.fit_graph(tx),
         Key::Text(t) if t == "g" => s.show_as_graph(false, tx),
+        Key::Text(t) if t == "v" => s.toggle_graph_code(tx),
         Key::Text(t) if t == "f" => {
             if let Some(shown) = s.graph_shown_mut() {
                 shown.find.focused = true;

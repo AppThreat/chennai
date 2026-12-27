@@ -6,7 +6,6 @@
 const MOST_WAYPOINTS: usize = 4_000;
 /// The sweeps that order the layers, and those that place their nodes.
 const ORDERINGS: usize = 6;
-const PLACINGS: usize = 6;
 
 /// Where everything went.
 #[derive(Debug, Default, PartialEq)]
@@ -140,7 +139,7 @@ fn crossings(layers: &[Vec<usize>], next: &[Vec<usize>], at: &[usize]) -> u64 {
                 let mut i = end + 1;
                 while i < tree.len() {
                     tree[i] += 1;
-                    i += i & i.wrapping_neg();
+                    i = (i | (i - 1)) + 1;
                 }
                 seen += 1;
             }
@@ -188,36 +187,6 @@ fn order(layers: &mut Vec<Vec<usize>>, next: &[Vec<usize>], previous: &[Vec<usiz
         }
     }
     *layers = best.1;
-}
-
-/// Places along a layer that are as near as they can be to `wanted`, keep their order and are
-/// apart by at least `apart`. Neighbours that would overlap are joined and moved as one.
-fn spread(wanted: &[f32], widths: &[f32], gap: f32) -> Vec<f32> {
-    // The offset of each from the first if all were packed; subtracting it leaves a sequence that
-    // only has to be non-decreasing.
-    let mut offsets = Vec::with_capacity(wanted.len());
-    let mut offset = 0.0;
-    for (i, width) in widths.iter().enumerate() {
-        if i > 0 {
-            offset += (widths[i - 1] + width) / 2.0 + gap;
-        }
-        offsets.push(offset);
-    }
-    let mut blocks: Vec<(f32, usize)> = Vec::new();
-    for (wanted, offset) in wanted.iter().zip(&offsets) {
-        let (mut sum, mut count) = (wanted - offset, 1);
-        while let Some(&(before, n)) = blocks.last() {
-            if before / (n as f32) < sum / (count as f32) {
-                break;
-            }
-            sum += before;
-            count += n;
-            blocks.pop();
-        }
-        blocks.push((sum, count));
-    }
-    let means = blocks.iter().flat_map(|&(sum, n)| std::iter::repeat_n(sum / n as f32, n));
-    means.zip(offsets).map(|(mean, offset)| mean + offset).collect()
 }
 
 pub fn layered(input: &Input) -> Layout {
@@ -280,32 +249,17 @@ pub fn layered(input: &Input) -> Layout {
     let vertical = scale(true) >= scale(false);
     let (across, along) = if vertical { (0, 1) } else { (1, 0) };
 
-    // Across a layer: first packed around the middle, then moved toward the neighbours.
+    // Across a layer the nodes are packed and the layer is centred, so that no room is left
+    // empty between them.
     let width = |n: usize| if n < nodes { node[across] } else { 0.0 };
     let mut middle = vec![0.0f32; total];
     for layer in &layers {
-        let widths: Vec<f32> = layer.iter().map(|&n| width(n)).collect();
-        let packed = spread(&vec![0.0; layer.len()], &widths, gap[0]);
-        let half = packed.iter().sum::<f32>() / packed.len().max(1) as f32;
-        layer.iter().zip(packed).for_each(|(&n, at)| middle[n] = at - half);
-    }
-    for sweep in 0..PLACINGS {
-        let downward = sweep % 2 == 0;
-        let neighbours = if downward { &previous } else { &next };
-        for step in 0..depth {
-            let layer = &layers[if downward { step } else { depth - 1 - step }];
-            let wanted: Vec<f32> = layer
-                .iter()
-                .map(|&n| match neighbours[n].len() {
-                    0 => middle[n],
-                    count => neighbours[n].iter().map(|&o| middle[o]).sum::<f32>() / count as f32,
-                })
-                .collect();
-            let widths: Vec<f32> = layer.iter().map(|&n| width(n)).collect();
-            for (&n, at) in layer.iter().zip(spread(&wanted, &widths, gap[0])) {
-                middle[n] = at;
-            }
+        let mut end = -gap[0];
+        for &n in layer {
+            middle[n] = end + gap[0] + width(n) / 2.0;
+            end = middle[n] + width(n) / 2.0;
         }
+        layer.iter().for_each(|&n| middle[n] -= end / 2.0);
     }
     let low = (0..total).map(|n| middle[n] - width(n) / 2.0).fold(f32::MAX, f32::min);
     let high = (0..total).map(|n| middle[n] + width(n) / 2.0).fold(f32::MIN, f32::max);

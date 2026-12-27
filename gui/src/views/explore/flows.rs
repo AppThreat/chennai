@@ -217,6 +217,7 @@ fn bar(s: &State, k: &Kit, shown: &FlowsShown) -> El {
         .child(toggle("subflows", "Parts of longer flows  s", shown.show_subflows, State::toggle_subflows))
         .child(toggle("mitigated", "Hide checked  m", shown.hide_mitigated, State::toggle_mitigated))
         .child(button("Copy steps  c", State::copy_steps).disabled(listed == 0).build(k).key("copy-steps"))
+        .child(crate::views::export::button(s, k))
 }
 
 pub fn view(s: &State, k: &Kit, shown: &FlowsShown, narrow: bool, height: f32) -> El {

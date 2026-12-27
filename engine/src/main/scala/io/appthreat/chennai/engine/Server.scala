@@ -6,12 +6,15 @@ import io.appthreat.chennai.engine.handlers.{
     DetailHandler,
     EnrichHandler,
     EvalHandler,
+    EvalResults,
     FlowHandler,
+    GraphHandler,
     GuardHandler,
     QueryHandler,
     SummaryHandler
 }
 import io.circe.Json
+import io.shiftleft.codepropertygraph.generated.nodes.StoredNode
 
 import java.io.{BufferedReader, PrintStream}
 import scala.util.{Failure, Success, Try}
@@ -30,6 +33,9 @@ final class Server(
 ):
 
   private var jvmEngine: Option[JvmEngine] = None
+
+  /** The whole results of the latest evaluations on the open atom. */
+  private val results = EvalResults()
 
   /** The atom open in the JVM engine, to take back if it stops. */
   private var handedOver: Option[Server.Atom] = None
@@ -62,6 +68,7 @@ final class Server(
   private def needsRepl(req: Request): Boolean =
       req.cmd match
         case "eval" | "complete" => true
+        case "raw" | "graph"     => req.args.hcursor.get[Boolean]("rerun").contains(true)
         case "flows"             => FlowHandler.needsRepl(req.args.hcursor)
         case _                   => false
 
@@ -110,13 +117,18 @@ final class Server(
 
   private def dispatch(req: Request): Json =
       req.cmd match
-        case "open"     => handleOpen(req)
-        case "close"    => session.close(); Response.ok(req.id, Json.obj("closed" -> Json.True))
+        case "open" => handleOpen(req)
+        case "close" =>
+            session.close()
+            results.clear()
+            Response.ok(req.id, Json.obj("closed" -> Json.True))
         case "summary"  => withCpg(req)(cpg => Response.ok(req.id, SummaryHandler.summary(cpg)))
         case "query"    => handleQuery(req)
         case "flows"    => handleFlows(req)
         case "complete" => handleComplete(req)
         case "eval"     => handleEval(req)
+        case "raw"      => handleRaw(req)
+        case "graph"    => handleGraph(req)
         case "detail"   => handleDetail(req)
         case "algo"     => handleAlgo(req)
         case "enrich"   => handleEnrich(req)
@@ -132,6 +144,7 @@ final class Server(
     pathOpt match
       case None => Response.error(req.id, "open requires 'path' argument")
       case Some(path) =>
+          results.clear()
           session.open(path, sourceRoot) match
             case Success(cpg) =>
                 Response.ok(
@@ -191,9 +204,60 @@ final class Server(
           session.replBridge match
             case None => Response.error(req.id, "no atom open; send 'open' first")
             case Some(bridge) =>
-                EvalHandler.eval(bridge, e) match
+                EvalHandler.eval(bridge, e, results) match
                   case Right(table) => Response.ok(req.id, table)
                   case Left(err)    => Response.error(req.id, err)
+
+  /** The whole result of an expression: the one that was kept when it was evaluated, or, only with
+    * `rerun`, that of evaluating it again. Nothing when neither is there.
+    */
+  private def whole(req: Request): Either[String, Option[Json]] =
+      req.args.hcursor.get[String]("expr").toOption.map(_.trim).filter(_.nonEmpty) match
+        case None => Left(s"${req.cmd} requires a non-empty 'expr' argument")
+        case Some(expr) =>
+            if session.cpg.isEmpty then Left("no atom open; send 'open' first")
+            else
+              results.get(expr) match
+                case Some(json) => Right(Some(json))
+                case None =>
+                    session.replBridge.filter(_ =>
+                        req.args.hcursor.get[Boolean]("rerun").contains(true)
+                    ) match
+                      case None         => Right(None)
+                      case Some(bridge) => EvalHandler.whole(bridge, expr, results).map(Some(_))
+
+  private def notKept(req: Request): Json =
+      Response.ok(req.id, Json.obj("kept" -> Json.False))
+
+  private def handleRaw(req: Request): Json =
+      whole(req) match
+        case Left(err)   => Response.error(req.id, err)
+        case Right(None) => notKept(req)
+        case Right(Some(json)) =>
+            Response.ok(req.id, Json.obj("kept" -> Json.True, "result" -> json))
+
+  /** The nodes and edges of a structured query (`kind`, `pattern`) or of an expression (`expr`). */
+  private def handleGraph(req: Request): Json =
+    val c     = req.args.hcursor
+    val limit = c.get[Int]("limit").getOrElse(GraphHandler.DefaultLimit)
+    session.cpg match
+      case None => Response.error(req.id, "no atom open; send 'open' first")
+      case Some(cpg) =>
+          def answer(nodes: Either[String, Iterator[StoredNode]]): Json =
+              nodes match
+                case Left(err)    => Response.error(req.id, err)
+                case Right(found) => Response.ok(req.id, GraphHandler.graph(found, limit))
+          withCpg(req)(_ =>
+              c.get[String]("kind").toOption match
+                case Some(kind) =>
+                    answer(GraphHandler.nodesOf(cpg, kind, c.get[String]("pattern").toOption))
+                case None =>
+                    whole(req) match
+                      case Left(err)         => Response.error(req.id, err)
+                      case Right(None)       => notKept(req)
+                      case Right(Some(json)) => answer(GraphHandler.nodesOf(cpg, json))
+          )
+  end handleGraph
 
   private def handleDetail(req: Request): Json =
     val c    = req.args.hcursor

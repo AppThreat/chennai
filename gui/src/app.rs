@@ -36,6 +36,7 @@ enum Chord {
     Step(isize),
     Travel(bool),
     Sidebar,
+    Export,
 }
 
 fn chord(ev: &KeyEvent) -> Option<Chord> {
@@ -59,6 +60,8 @@ fn chord(ev: &KeyEvent) -> Option<Chord> {
         Some(Chord::OpenFolder)
     } else if ev.is_command('k') {
         Some(Chord::Palette)
+    } else if ev.is_command('e') {
+        Some(Chord::Export)
     } else if ev.is_command('[') || ev.is_command(']') {
         Some(Chord::Travel(ev.is_command(']')))
     } else {
@@ -85,6 +88,7 @@ fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Chord::Step(by) => s.step_project(by, tx),
         Chord::OpenFolder => views::start::choose_folder(tx),
         Chord::Palette => s.open_palette(),
+        Chord::Export => s.open_export(tx),
         Chord::Go(section) => s.go(section),
         Chord::Travel(forward) => s.travel(forward, tx),
         Chord::Sidebar => s.sidebar.toggle(),

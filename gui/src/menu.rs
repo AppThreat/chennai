@@ -45,6 +45,7 @@ pub fn items(recent: &[PathBuf]) -> Vec<MenuItem<State>> {
             s.save_settings();
             s.shut(tx);
         })),
+        file(key(open_only("Export...", |s, tx| s.open_export(tx)), "mod+e")),
         file(MenuItem::new("Save a report", |s: &mut State, tx| {
             let Some(reports) = s.driver().map(|d| d.reports_dir().to_path_buf()) else { return };
             s.command(tx, |app| app.save_report(&reports));

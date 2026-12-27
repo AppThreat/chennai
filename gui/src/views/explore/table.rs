@@ -14,7 +14,7 @@ use std::borrow::Cow;
 const CHARACTER: f32 = 7.9;
 
 /// Words that the core made to say something, such as why a view has nothing.
-fn prose(k: &Kit, shown: &TableShown) -> El {
+fn prose(s: &State, k: &Kit, shown: &TableShown) -> El {
     let words = shown.table.rows.iter().filter_map(|r| r.first()).map(|c| c.v.as_str());
     let answer = shown.table.columns[0] == "Answer";
     let lines = words.take(2000).map(|line| {
@@ -31,11 +31,19 @@ fn prose(k: &Kit, shown: &TableShown) -> El {
         .min_h(0.0)
         .gap(2.0)
         .scroll(ScrollSpec::default())
-        .child(text(visible(&shown.table.title)).font(k.ty.body_medium).color(k.c.text_base))
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(text(visible(&shown.table.title)).font(k.ty.body_medium).color(k.c.text_base).grow(1.0))
+                // Only an answer is a result; other words say why there is none.
+                .children(answer.then(|| crate::views::export::button(s, k))),
+        )
         .children(lines)
 }
 
-fn bar(k: &Kit, shown: &TableShown) -> El {
+fn bar(s: &State, k: &Kit, shown: &TableShown) -> El {
     let (all, listed) = (shown.table.rows.len(), shown.order.len());
     let count = match (shown.ordering, listed == all) {
         (true, _) => "Sorting...".to_string(),
@@ -67,6 +75,7 @@ fn bar(k: &Kit, shown: &TableShown) -> El {
         .child(text(count).key("row-count").font(k.ty.small).color(k.c.text_muted).grow(1.0))
         .child(button("Copy row  c", State::copy_row).disabled(shown.chosen.is_none()).build(k).key("copy-row"))
         .child(button("Copy all  C", State::copy_table).disabled(listed == 0).build(k).key("copy-all"))
+        .child(crate::views::export::button(s, k))
 }
 
 fn grid(s: &State, k: &Kit, shown: &TableShown, number: u64) -> El {
@@ -281,7 +290,7 @@ fn code_of_row(s: &State, k: &Kit, shown: &TableShown) -> Option<El> {
 
 pub fn view(s: &State, k: &Kit, shown: &TableShown, number: u64, narrow: bool, height: f32) -> El {
     if shown.prose() {
-        return prose(k, shown);
+        return prose(s, k, shown);
     }
     let hint = text(keys_of_table()).font(k.ty.small).color(k.c.text_faint).w_full().truncate();
     let main = col()
@@ -290,7 +299,7 @@ pub fn view(s: &State, k: &Kit, shown: &TableShown, number: u64, narrow: bool, h
         .min_h(0.0)
         .w_full()
         .gap(8.0)
-        .child(bar(k, shown))
+        .child(bar(s, k, shown))
         .child(grid(s, k, shown, number));
     let details = details(s, k, shown, narrow);
     let body = match details {

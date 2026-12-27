@@ -18,6 +18,7 @@ pub mod driver;
 pub mod engine;
 pub mod events;
 pub mod evidence;
+pub mod export;
 pub mod findings;
 pub mod highlight;
 pub mod hub;

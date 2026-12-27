@@ -321,12 +321,25 @@ fn map(k: &Kit, shown: &GraphShown, view: &View, size: [f32; 2]) -> El {
     let high = [0, 1].map(|a| (origin[a] + to[a] * fit).clamp(1.0, of[a] - 1.0));
     let frame = vec![low, [high[0], low[1]], high, [low[0], high[1]], low];
     shape = shape.stroke(frame, 1.5, k.c.text_base);
+    // The corner that covers the fewest nodes, the lower right one when none covers any.
+    let right = [size[0] - of[0] - 8.0, size[1] - of[1] - 8.0];
+    let corners = [right, [8.0, right[1]], [right[0], 8.0], [8.0, 8.0]];
+    let covered = |corner: &[f32; 2]| {
+        let under = view.items.iter().filter(|item| {
+            let from = shown.camera.world_to_screen(item.at);
+            let to = shown.camera.world_to_screen([item.at[0] + NODE[0], item.at[1] + NODE[1]]);
+            (0..2).all(|a| from[a] < corner[a] + of[a] && to[a] > corner[a])
+        });
+        under.count()
+    };
+    let corner = corners.into_iter().min_by_key(covered).unwrap_or(right);
     el().key("graph-map")
-        .absolute(size[0] - of[0] - 8.0, size[1] - of[1] - 8.0)
+        .absolute(corner[0], corner[1])
         .size(of[0], of[1])
         .radius(k.radius.md)
-        .border(1.0, k.c.border_base)
-        .fill(k.c.layer_01.alpha(0.94))
+        .border(1.0, k.c.border_strong)
+        // Nothing behind the map shows through it.
+        .fill(rune_kit::over(k.c.layer_01, k.c.bg_base.alpha(1.0)))
         .role("button")
         .label("Map of the graph. Press a place to go there.")
         .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
@@ -483,14 +496,15 @@ fn bar(s: &State, k: &Kit, shown: &GraphShown, narrow: bool) -> El {
         let found = format!("{} found", matches.len());
         out = out.child(text(found).key("graph-found").font(k.ty.small).color(k.c.text_muted));
     }
-    out.child(button("Fit  0", State::fit_graph).build(k).key("graph-fit"))
+    out.child(button("Code  v", State::toggle_graph_code).build(k).key("graph-code"))
+        .child(button("Fit  0", State::fit_graph).build(k).key("graph-fit"))
         .child(button("\u{2212}", |s, tx| s.zoom_graph(std::f32::consts::FRAC_1_SQRT_2, tx)).help("Zoom out  -").build(k).key("graph-out"))
         .child(button("+", |s, tx| s.zoom_graph(std::f32::consts::SQRT_2, tx)).help("Zoom in  +").build(k).key("graph-in"))
 }
 
 /// The code of the chosen node, with the other nodes of its file marked.
 fn code_of_node(s: &State, k: &Kit, shown: &GraphShown) -> El {
-    let chosen = shown.chosen_item().and_then(|i| shown.view.as_ref().map(|v| (v, i)));
+    let chosen = shown.view.as_ref().zip(shown.chosen_item());
     // Without the places there is no node to check the code against yet.
     let known = shown.view.is_none() || chosen.is_some_and(|(v, i)| v.items[i].members == 0);
     let Some(spot) = s.explore.spot.as_ref().filter(|_| known) else {
@@ -529,26 +543,33 @@ fn code_of_node(s: &State, k: &Kit, shown: &GraphShown) -> El {
 pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>, shown: &GraphShown, narrow: bool, height: f32) -> El {
     let out = col().key("graph-view").w_full().grow(1.0).min_h(0.0).gap(8.0).child(bar(s, k, shown, narrow));
     let Some(view) = shown.view.clone() else {
-        return out.child(common::empty(k, "graph-working", "Drawing the graph", "The places of the nodes are being worked out."));
+        let working = common::empty(k, "graph-working", "Drawing the graph", "The nodes are being read and placed.");
+        return out.child(row().w_full().justify_center().child(crate::views::running(k))).child(working);
     };
     if view.items.is_empty() {
         return out.child(common::empty(k, "graph-none", "Nothing to draw", "The result has no node."));
     }
     let (width, _) = s.window.get();
-    let side = if narrow { width - 240.0 } else { width - 640.0 };
-    let below = if narrow { height * 0.4 } else { height - 260.0 };
+    // A small window starts with the graph alone, a wide one with the code beside it.
+    let coded = narrow == s.explore.code_flipped;
+    let side = match (narrow, coded) {
+        (false, true) => width - 640.0,
+        _ => width - 240.0,
+    };
+    let below = if narrow { height * if coded { 0.3 } else { 0.55 } } else { height - 260.0 };
     let note = note(&view);
     let graph = pane(k, cx, shown, view, [side.max(240.0), below.max(160.0)]);
     let graph = col().grow(1.0).min_w(0.0).min_h(0.0).w_full().h_full().child(graph);
-    let code = code_of_node(s, k, shown);
     let body = match narrow {
         true => {
-            let code = col().w_full().h((height * 0.24).max(100.0)).min_h(0.0).child(code);
-            col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(graph).child(code)
+            let code = coded.then(|| col().w_full().h((height * 0.24).max(100.0)).min_h(0.0).child(code_of_node(s, k, shown)));
+            col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(graph).children(code)
         }
         false => {
-            let code = col().w((width * 0.28).clamp(300.0, 460.0)).h_full().min_h(0.0).child(code);
-            row().w_full().grow(1.0).min_h(0.0).gap(10.0).child(graph).child(code)
+            let code = coded.then(|| {
+                col().w((width * 0.28).clamp(300.0, 460.0)).h_full().min_h(0.0).child(code_of_node(s, k, shown))
+            });
+            row().w_full().grow(1.0).min_h(0.0).gap(10.0).child(graph).children(code)
         }
     };
     let mut out = out;
@@ -560,5 +581,5 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>, shown: &GraphShown, narrow: 
         .color(k.c.text_faint)
         .w_full()
         .truncate();
-    out.child(body.key("graph-body")).child(hint.key("graph-hint"))
+    out.child(body.key("graph-body")).children((!narrow).then(|| hint.key("graph-hint")))
 }

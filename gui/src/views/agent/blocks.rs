@@ -151,7 +151,7 @@ fn boxed(k: &Kit, header: El, body: Vec<El>) -> El {
     let mut out = col().w_full().radius(k.radius.md).border(1.0, k.c.border_weak).child(header);
     if !body.is_empty() {
         // What opens fades in.
-        out = out.child(col().w_full().padding(10.0).gap(8.0).transition(Transition::opacity()).children(body));
+        out = out.child(col().w_full().padding(10.0).gap(8.0).key("body").transition(Transition::opacity()).children(body));
     }
     out
 }

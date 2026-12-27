@@ -12,6 +12,8 @@ For type-based filtering the DSL provides `.isCall`, `.isLiteral`, `.isIdentifie
 
 A step that goes from a method to its callers or callees needs a call resolver in the query language. Write `.caller(using NoResolve)` and `.callee(using NoResolve)`, as in `atom.method.name("find_user").caller(using NoResolve).fullName.l`.
 
+The desktop interface saves the result of a query to a file, with the whole JSON of an expression and, for nodes of the code graph, the edges among them as GraphML: see [saving to a file](desktop.md#saving-to-a-file).
+
 ## Data flows
 
 chennai supports three flow presets accessible from the REPL or the summary panel:

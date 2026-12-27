@@ -267,3 +267,73 @@ fn commands_are_offered_and_reasoning_is_a_row_that_opens() {
     click(&mut rt, "block-0");
     assert!(tree(&rt).contains("Then the sinks."));
 }
+
+/// How many frames are drawn after what the user did, until the window rests.
+fn moves(rt: &mut Runtime<State>, done: impl FnOnce(&mut Runtime<State>)) -> usize {
+    for _ in 0..180 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(!rt.frame(1.0 / 60.0), "the window does not rest");
+    done(rt);
+    (0..200).filter(|_| rt.frame(1.0 / 60.0)).count()
+}
+
+fn open_block(rt: &mut Runtime<State>, at: usize) {
+    let [x, y, w, h] = rect(rt, &format!("block-{at}"));
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+}
+
+/// The chord of a section, as [`section`] types it, with no frame after it.
+fn go(rt: &mut Runtime<State>, number: char) {
+    let mut mods = Mods { alt: true, ..Mods::default() };
+    mods.cmd = cfg!(target_os = "macos");
+    rt.key(rune::KeyEvent { key: Key::Command(number), mods });
+}
+
+/// Nothing asks for the next frame. A wake seconds away is the end of a message.
+fn rests(rt: &mut Runtime<State>) -> bool {
+    !rt.frame(1.0 / 60.0) && rt.next_wake().is_none_or(|w| w.as_millis() > 500)
+}
+
+#[test]
+fn a_block_and_a_section_fade_in_unless_less_motion_is_wanted() {
+    let (_dir, mut rt) = agent(Some(server()));
+    ask(&mut rt, "read the file");
+    let at = rt.state.agent.transcript.blocks.iter().position(|b| matches!(b, Block::Tool(_))).unwrap();
+    // A spring draws some forty frames. What the kit fades by itself under less motion is over in ten.
+    assert!(moves(&mut rt, |rt| open_block(rt, at)) > 20, "a block opened at once");
+    assert!(moves(&mut rt, |rt| go(rt, '3')) > 20, "a section changed at once");
+    assert_eq!(rt.state.section, Section::Files);
+    rt.set_system_reduced_motion(true);
+    assert!(moves(&mut rt, |rt| go(rt, '7')) <= 12, "a section faded");
+    assert_eq!(moves(&mut rt, |rt| open_block(rt, at)), 0, "a block faded");
+}
+
+#[test]
+fn the_light_of_a_running_call_draws_frames_only_while_it_runs() {
+    let (_dir, mut rt) = agent(Some(server()));
+    ask(&mut rt, "read the file");
+    for _ in 0..180 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rests(&mut rt), "frames without anything running");
+    let set = |rt: &mut Runtime<State>, running: bool| {
+        let handle = rt.state.jobs.handle().expect("a connected app");
+        handle.update(move |s, _| {
+            for block in &mut s.agent.transcript.blocks {
+                if let Block::Tool(tool) = block {
+                    tool.result = (!running).then(|| "done".into());
+                }
+            }
+        });
+        for _ in 0..180 {
+            rt.frame(1.0 / 60.0);
+        }
+    };
+    set(&mut rt, true);
+    assert!(!rests(&mut rt), "nothing moves beside what runs");
+    set(&mut rt, false);
+    assert!(rests(&mut rt), "the light goes on turning");
+}

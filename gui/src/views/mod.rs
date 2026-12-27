@@ -7,6 +7,7 @@ pub mod components;
 mod detail;
 pub mod dialogs;
 pub mod explore;
+pub mod export;
 pub mod files;
 pub mod findings;
 pub mod keys;

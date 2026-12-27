@@ -4,6 +4,8 @@ import io.appthreat.chennai.engine.ReplBridge
 import io.circe.Json
 import io.circe.parser.parse
 
+import scala.collection.mutable
+
 /** Converts the JSON produced by a REPL `.toJson` evaluation into the same generic, paged table
   * shape the TUI already renders for `query` results.
   */
@@ -38,12 +40,20 @@ object EvalHandler:
     val v = j.asString.getOrElse(if j.isNull then "" else j.noSpaces)
     Json.obj("v" -> Json.fromString(v), "k" -> Json.fromString(kind))
 
-  /** Evaluate `expr` via the REPL and shape the result into a table, or return an error string. */
-  def eval(bridge: ReplBridge, expr: String): Either[String, Json] =
+  /** Evaluate `expr` via the REPL and shape the result into a table, or return an error string. The
+    * whole result is kept in `results`, for an export to ask for without a second evaluation.
+    */
+  def eval(bridge: ReplBridge, expr: String, results: EvalResults): Either[String, Json] =
+      whole(bridge, expr, results).map(toTable(expr, _))
+
+  /** Evaluate `expr` and keep its JSON. */
+  def whole(bridge: ReplBridge, expr: String, results: EvalResults): Either[String, Json] =
       bridge.eval(expr).flatMap { jsonStr =>
           parse(jsonStr) match
-            case Left(err)   => Left(s"could not parse REPL output: ${err.getMessage}")
-            case Right(json) => Right(toTable(expr, json))
+            case Left(err) => Left(s"could not parse REPL output: ${err.getMessage}")
+            case Right(json) =>
+                results.put(expr, jsonStr)
+                Right(json)
       }
 
   private def toTable(expr: String, json: Json): Json =
@@ -74,3 +84,25 @@ object EvalHandler:
     )
   end toTable
 end EvalHandler
+
+/** The JSON of the latest evaluations, as the REPL gave it. Older ones are let go of when there are
+  * many or they are large; the newest is always kept.
+  */
+final class EvalResults(maxEntries: Int = 32, maxChars: Long = 64L * 1024 * 1024):
+  private val kept  = mutable.LinkedHashMap.empty[String, String]
+  private var chars = 0L
+
+  def put(expr: String, json: String): Unit =
+    kept.remove(expr).foreach(old => chars -= old.length)
+    kept(expr) = json
+    chars += json.length
+    while kept.size > 1 && (kept.size > maxEntries || chars > maxChars) do
+      val (oldest, value) = kept.head
+      kept.remove(oldest)
+      chars -= value.length
+
+  def get(expr: String): Option[Json] = kept.get(expr).flatMap(parse(_).toOption)
+
+  def clear(): Unit =
+    kept.clear()
+    chars = 0

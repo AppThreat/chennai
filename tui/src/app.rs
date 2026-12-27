@@ -54,6 +54,8 @@ pub use history::History;
 pub use screen::Screen;
 pub use source::SourceText;
 pub use command_line::{help_text, map_atom_to_backend_tool, parse_flow_command};
+pub(crate) use command_line::parse_tool_args;
+pub(crate) use report::{findings_markdown, flows_markdown, table_markdown, transcript_markdown};
 #[cfg(test)]
 pub use command_line::map_atom_to_rusi_tool;
 
