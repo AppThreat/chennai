@@ -40,7 +40,7 @@ impl Limits {
 fn weight(stage: &str) -> u64 {
     match stage {
         "refuter" | "reporter" => 3,
-        "sink-hunter" | "taint-prover" => 2,
+        "sink-hunter" | "taint-prover" | "bypass-hunter" => 2,
         _ => 1,
     }
 }

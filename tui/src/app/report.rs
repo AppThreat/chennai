@@ -224,8 +224,8 @@ pub(crate) fn flows_markdown(flows: &FlowSet) -> String {
     let mut out = format!("## {}\n\n_Total: {} flow(s)_\n\n", inline(&flows.title), flows.total);
     for flow in &flows.flows {
         out.push_str(&format!("### Flow {}: {} to {}\n\n", flow.id, code_span(&flow.source), code_span(&flow.sink)));
-        if flow.mitigated {
-            out.push_str("This flow has a step that checks or cleans the value.\n\n");
+        if flow.has_check() {
+            out.push_str("A check or a change of the value is on this flow. Whether it is enough was not judged.\n\n");
         }
         for step in &flow.steps {
             let place = code_span(&format!("{}:{}", step.file, step.line));

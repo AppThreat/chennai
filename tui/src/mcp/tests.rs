@@ -321,3 +321,37 @@ fn the_python_sample_is_scanned_through_the_server() {
     // The project is open now, so that the other tools answer about it.
     assert!(ok(&mut server, "flows", json!({"sink": "check_output"})).contains("new.py"));
 }
+
+#[cfg(unix)]
+#[test]
+fn an_atom_is_traced_back_and_its_routes_compared() {
+    use crate::agent::trace::tests::engine_with;
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.py"), "x = 1\n").unwrap();
+    fs::write(dir.path().join("app.atom"), "").unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    let engine = engine_with(tools.path(), &[
+        ("trace", json!({"calls": 0, "traces": [], "total": 0})),
+        ("guards", json!({"calls": [], "total": 0, "shown": 0})),
+        ("access", json!({"routes": [], "global": [], "unknown": [], "total": 0})),
+    ]);
+    let mut server = server(&[dir.path()]);
+    server.options.engine = Some(engine.to_string_lossy().into_owned());
+    ok(&mut server, "open_project", json!({"path": dir.path()}));
+    assert!(ok(&mut server, "trace_back", json!({"sink": "open", "source_tags": "framework-input"})).starts_with("No call matched"));
+    assert!(ok(&mut server, "guards", json!({"name": "open"})).starts_with("No call matched"));
+    assert!(ok(&mut server, "access_map", json!({})).contains("No route was recognised"));
+    assert!(refused(&mut server, "guards", json!({})).contains("code or name"));
+    let asked = fs::read_to_string(tools.path().join("asked")).unwrap();
+    assert!(asked.contains(r#""sourceTags":["framework-input"]"#) && asked.contains(r#""cmd":"access""#), "{asked}");
+}
+
+#[test]
+fn tools_of_an_atom_say_so_for_other_analyzers() {
+    let dir = go_project();
+    let mut server = opened(&dir);
+    for (tool, instead) in [("trace_back", "Use flows"), ("access_map", "endpoints")] {
+        let why = refused(&mut server, tool, json!({}));
+        assert!(why.contains("needs an atom") && why.contains(instead), "{why}");
+    }
+}

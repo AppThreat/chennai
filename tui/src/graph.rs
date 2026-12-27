@@ -39,7 +39,12 @@ pub struct Graph {
 
 /// The kinds of the places of flows, the most telling last. A place that is several of them in
 /// different flows has the most telling one.
-const STEP_KINDS: [&str; 4] = ["external", "source", "sanitizer", "sink"];
+const STEP_KINDS: [&str; 4] = ["external", "source", "check", "sink"];
+
+/// Older data names the step of a check `sanitizer`.
+fn named_now(kind: &str) -> &str {
+    if kind == "sanitizer" { "check" } else { kind }
+}
 
 /// A graph that nodes and edges are added to once each.
 #[derive(Default)]
@@ -88,10 +93,11 @@ impl Graph {
             for step in &flow.steps {
                 let file = if step.file.is_empty() { &step.method } else { &step.file };
                 let next = places.len() + 1;
+                let kind = named_now(&step.kind);
                 let id = places.entry((file, step.line, &step.code)).or_insert_with(|| format!("p{next}")).clone();
                 let node = builder.node(&id, || Node {
                     label: step.code.clone(),
-                    kind: step.kind.clone(),
+                    kind: kind.to_string(),
                     file: step.file.clone(),
                     line: u32::try_from(step.line).unwrap_or(0),
                     more: [("code", &step.code), ("method", &step.method)]
@@ -101,8 +107,8 @@ impl Graph {
                         .collect(),
                     ..Default::default()
                 });
-                if rank(&step.kind) > rank(&node.kind) {
-                    node.kind = step.kind.clone();
+                if rank(kind) > rank(&node.kind) {
+                    node.kind = kind.to_string();
                 }
                 if let Some(before) = before.replace(id.clone()).filter(|b| *b != id) {
                     builder.edge(&before, &id, "flow");
@@ -206,7 +212,7 @@ impl Graph {
         let nodes = list("nodes")?.iter().map(|n| Node {
             id: text(&n["id"]),
             label: text(&n["label"]),
-            kind: text(&n["kind"]),
+            kind: named_now(&text(&n["kind"])).to_string(),
             file: text(&n["file"]),
             line: n["line"].as_u64().and_then(|l| u32::try_from(l).ok()).unwrap_or(0),
             more: n["more"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), text(v))).collect(),

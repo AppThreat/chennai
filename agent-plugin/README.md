@@ -27,6 +27,7 @@ Install chennai first, with `npm install -g @appthreat/chennai` or another way f
 | `chennai-malicious-code` | Backdoors and planted code |
 | `chennai-indicators` | Is this project affected by a report or advisory? |
 | `chennai-prove` | Is this one claim true? |
+| `chennai-bypass` | Does this check hold, or can input get past it? |
 | `chennai-refute` | A second, skeptical look at recorded findings |
 | `chennai-crypto` | Overview of a project's cryptography |
 | `chennai-crypto-keys` | Keys, passwords and randomness |

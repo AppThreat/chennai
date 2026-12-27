@@ -89,6 +89,8 @@ pub struct Looked {
     pub findings: FindingSet,
     /// What was not looked at, in sentences.
     pub left_out: Vec<String>,
+    /// Paths with a check that someone has to judge.
+    pub checked_paths: Vec<crate::agent::record::CheckedPath>,
     pub complete: bool,
     pub status: StageStatus,
     /// The parts that could not be analyzed, by name.
@@ -117,8 +119,9 @@ pub fn for_interface(
     let findings = std::mem::take(&mut *prepared.ctx.findings.lock().unwrap());
     let mut run = prepared.ctx.run.lock().unwrap();
     let (left_out, change) = (std::mem::take(&mut run.scan_notes), run.change.take());
+    let checked_paths = std::mem::take(&mut run.checked_paths);
     drop(run);
-    Ok(Looked { findings, left_out, complete: status.is_completed(), status, missed, change })
+    Ok(Looked { findings, left_out, checked_paths, complete: status.is_completed(), status, missed, change })
 }
 
 /// A project that is ready to be analyzed.
@@ -390,6 +393,7 @@ fn gather(
                     run.scan_notes.push(note);
                 }
             }
+            run.checked_paths.extend(part.checked_paths);
             run.changed_paths.extend(part.changed_paths);
             Ok(())
         });
@@ -544,6 +548,7 @@ pub fn add_findings(ctx: &AgentCtx) -> Result<bool, String> {
     }
     let mut run = ctx.run.lock().unwrap();
     run.scan_notes = result.left_out;
+    run.checked_paths = result.checked;
     run.changed_paths = result.changed_paths;
     Ok(result.complete)
 }

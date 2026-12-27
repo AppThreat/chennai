@@ -38,6 +38,22 @@ pub struct Facts {
     pub source: Option<Source>,
 }
 
+/// A check or a change that stands on a path, with its place when that is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    pub what: String,
+    pub file: Option<String>,
+    pub line: Option<u32>,
+}
+
+impl Check {
+    /// From the words for a place that the facts give, such as `a.py:3`.
+    pub fn at(what: String, place: &str) -> Check {
+        let found = place.rsplit_once(':').and_then(|(file, line)| Some((file, line.parse().ok()?)));
+        Check { what, file: found.map(|f| f.0.to_string()), line: found.map(|f| f.1) }
+    }
+}
+
 /// A condition or a call that stands between the value and the sink.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -209,9 +225,10 @@ impl Facts {
     }
 
     /// Why nothing that gets to the call can be dangerous, in words for the report.
-    pub fn proven(&self, rule: &Rule, validators: &[&str]) -> Option<String> {
+    pub fn proven(&self, rule: &Rule, validators: &[&str]) -> Option<(String, Vec<Check>)> {
         let class = class(rule.id)?;
         let mut notes = BTreeSet::new();
+        let mut used = Vec::new();
         for value in self.origin.as_ref()? {
             let guard = value.iter().find(|guard| {
                 let shown = guard.proves.is_some() && (!guard.address || class == Class::Address);
@@ -228,12 +245,14 @@ impl Facts {
                 (None, None) => "a check".to_string(),
             };
             notes.insert(format!("{what} ({})", place(&guard.file, guard.line)));
+            used.push(Check { what, file: Some(guard.file.clone()), line: Some(guard.line) });
         }
         if notes.is_empty() {
-            return Some("the program makes every value of the call itself".to_string());
+            return Some(("the program makes every value of the call itself".to_string(), Vec::new()));
         }
         let notes: Vec<_> = notes.into_iter().take(MAX_NOTES).collect();
-        Some(format!("every value of the call is checked or made by the program first, by {}", notes.join(" and ")))
+        let reason = format!("every value of the call is checked or made by the program first, by {}", notes.join(" and "));
+        Some((reason, used))
     }
 
     /// A guard on the value that does not leave the path out, though it may be meant to: a function

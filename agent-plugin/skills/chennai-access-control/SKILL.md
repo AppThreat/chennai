@@ -9,9 +9,11 @@ Read [../../reference/safety.md](../../reference/safety.md) first and follow its
 
 Data flows do not show a check that is absent. This work rests on comparing places that should be alike.
 
+With an atom, call `access_map` first. It lists the routes with their protections and data operations, and leads with where similar routes differ. Its leads are places to read and not findings, and what it lists as not resolved is not unprotected. Then go through the steps below for the leads and for what the map does not know.
+
 1. List all entry points: `query` with kind `endpoints`, or kind `tags` with an atom, and also queue consumers, scheduled jobs, websocket handlers, GraphQL resolvers and internal RPC.
 2. Learn how the project does it right. Read two or three handlers that check well, and write down the pattern: middleware, annotation, or a call in the body.
-3. Compare every handler with this pattern. `guards` on the operation that reads or changes data shows its conditions. The one that differs is the lead. Check these in particular:
+3. Compare every handler with this pattern. `guards` on the operation that reads or changes data shows its conditions, and `trace_back` shows how a value from the request reaches it. The one that differs is the lead. Check these in particular:
    - an identifier from the request that goes to a lookup without the current user or tenant in the query
    - the read is protected and the update, export, bulk or older version of the route is not
    - middleware that depends on order, on the exact path or on the HTTP method
