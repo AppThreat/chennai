@@ -28,7 +28,7 @@ Custom flow queries use the `reachableByFlows` or `df` steps. For example:
 atom.call.name(".*execute.*").reachableByFlows(atom.call.name(".*getInput.*"))
 ```
 
-The flow view groups results by source-sink pair, shows each step in the path, and indicates methods that have sanitization or validation tags. The engine supports two reaching-definitions solvers: the default Flux solver (low-allocation, fast on large methods) and a classic solver for comparison.
+The flow view groups results by source-sink pair, shows each step in the path, and marks the steps that are in a check or a change by the project's own code. A mark does not say that the check is enough; `:atom_trace_back` shows its code. The engine supports two reaching-definitions solvers: the default Flux solver (low-allocation, fast on large methods) and a classic solver for comparison.
 
 ## Data flows in Rust mode
 

@@ -90,7 +90,7 @@ Shows the findings until there is another result. The other results have these d
 
 Table view: Query results are shown as a scrollable, sortable table. Columns are sorted by pressing 1 through 9 or with a click on the heading. Filter rows with /. Press Enter to open a detail pane for a row. The detail pane shows node properties, a child table (arguments, parameters, locals), and source code side by side.
 
-Flow view: Data-flow paths are displayed as master-detail groups. Each group represents a source to sink path. Enter goes into the steps of a flow, where the arrow keys choose a step and Enter opens the steps on the same line. The code around the chosen step is shown with it. Sub-flows are shown with `s` and mitigated flows (passing through sanitizers or validators) can be hidden with `m`.
+Flow view: Data-flow paths are displayed as master-detail groups. Each group represents a source to sink path. Enter goes into the steps of a flow, where the arrow keys choose a step and Enter opens the steps on the same line. The code around the chosen step is shown with it. Sub-flows are shown with `s` and flows with a check or change on the way, marked `?`, can be hidden with `m`. The mark does not say that the check is enough.
 
 Agent view: The answer of the AI agent appears as it is written, in a transcript with thinking blocks, tool calls, and results. Tool results that return flow data can be installed into the flow view for further exploration.
 
@@ -176,7 +176,7 @@ How much runs at once is set in the `[limits]` table of `~/.config/chennai/confi
 | /                            | Filter the findings or the table                            |
 | 1-9                          | Sort table by column                                        |
 | s                            | Toggle sub-flows in flow view                               |
-| m                            | Toggle mitigated flows in flow view                         |
+| m                            | Show or hide flows with a check in flow view                |
 | d / r                        | Run dataflows or reachables preset                          |
 | Ctrl+S                       | Save report to markdown file                                |
 | q                            | Quit, after asking when there is something to lose          |

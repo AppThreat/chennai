@@ -32,6 +32,8 @@ Plain sentences are enough. The agent picks the skill that fits.
 | a review of work that is not committed | Are my uncommitted changes safe to merge? |
 | an audit | Audit the payment service for security weaknesses. |
 | a check of one suspicion | Can user input reach the query in `orders.py:88`? |
+| a check of a filter | Can the check in `clean_path` be bypassed? |
+| missing access checks | Which routes lack the check that similar routes have? |
 | a second look at another scanner | Here is a SARIF file. Which of its findings are real? |
 | to understand code | Which endpoints can reach `deleteUser`, and what checks run before it? |
 | the same mistake elsewhere | We fixed this in commit 1a2b3c. Is it anywhere else? |

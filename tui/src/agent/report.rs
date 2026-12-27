@@ -14,7 +14,7 @@ use super::export::{self, RootComponent};
 use super::finding::{regrade_record, Finding, FindingSet, RunProfile, Severity};
 use super::markdown;
 use super::proof::{Analyzer, ProofState};
-use super::record::{ChangeInfo, Group, Scope, ThreatModelInfo, Verdict};
+use super::record::{ChangeInfo, CheckedPath, Group, Scope, ThreatModelInfo, Verdict};
 use super::redact::redact_value;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -217,6 +217,9 @@ pub struct Report {
     pub threat_model: Option<ThreatModelInfo>,
     #[serde(default)]
     pub coverage: Coverage,
+    /// Paths with a check or a change by the project's own code, which nobody may have judged.
+    #[serde(default)]
+    pub checked_paths: Vec<CheckedPath>,
     /// Set when the run was limited to a change.
     #[serde(default)]
     pub change: Option<ChangeInfo>,
@@ -321,6 +324,7 @@ impl Report {
             groups: Vec::new(),
             threat_model: None,
             coverage: Coverage::default(),
+            checked_paths: Vec::new(),
             change: None,
             post_quantum: None,
         }
@@ -386,7 +390,7 @@ pub fn render(
                     change.info.since
                 ));
             }
-            json!({
+            let mut document = json!({
                 "schema": "chennai.audit.v2",
                 "tool": {"name": "chennai", "version": env!("CARGO_PKG_VERSION")},
                 "mode": mode,
@@ -403,7 +407,12 @@ pub fn render(
                 "totals": totals(&findings),
                 "stages": stages,
                 "profile": profile.to_json(),
-            })
+            });
+            // Left out when there is none, so that other documents do not change.
+            if !run.checked_paths.is_empty() {
+                document["checked_paths"] = json!(run.checked_paths);
+            }
+            document
         }
         SchemaVersion::V1 => {
             let old: Vec<Value> = findings.findings.iter().map(v1_finding).collect();
@@ -889,6 +898,24 @@ pub mod tests {
         assert_valid(&read);
         let v1 = v1_finding(found);
         assert_eq!((&v1["reachable"], &v1["proof"]["verified"]), (&json!(false), &json!(false)));
+    }
+
+    #[test]
+    fn a_document_with_checked_paths_matches_the_schema_and_is_read_again() {
+        let ctx = run();
+        let without = render(SchemaVersion::V2, &ctx, "audit", Some("/p"), None);
+        assert!(without.get("checked_paths").is_none());
+        ctx.run.lock().unwrap().checked_paths = vec![
+            CheckedPath { file: "a.py".into(), line: Some(3), check: "startswith".into(), check_file: Some("a.py".into()),
+                check_line: Some(2), rule: "path-traversal".into(), cwe: "CWE-22".into(), reported: false },
+            CheckedPath { file: "b.py".into(), line: None, check: "1 check".into(), check_file: None, check_line: None,
+                rule: "ssrf".into(), cwe: "CWE-918".into(), reported: true },
+        ];
+        let document = render(SchemaVersion::V2, &ctx, "audit", Some("/p"), None);
+        assert_valid(&document);
+        let report = Report::parse(document).unwrap();
+        assert_eq!(report.checked_paths, ctx.run.lock().unwrap().checked_paths);
+        assert!(Report::parse(without).unwrap().checked_paths.is_empty());
     }
 
     #[test]

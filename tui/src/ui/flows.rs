@@ -21,7 +21,7 @@ fn step_decoration(kind: &str, theme: &Theme) -> (&'static str, Style) {
     match kind {
         "source" => ("⊙", bold.fg(theme.header)),
         "sink" => ("◎", bold.fg(theme.error)),
-        "sanitizer" => ("✓", bold.fg(theme.num)),
+        "check" | "sanitizer" => ("?", bold.fg(theme.num)),
         "external" => ("⌘", Style::default().fg(theme.accent)),
         _ => ("·", Style::default().fg(theme.muted)),
     }
@@ -37,7 +37,7 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
         shown,
         fs.total,
         if app.show_subflows { "" } else { " · sub-flows hidden" },
-        if app.hide_mitigated { " · mitigated hidden" } else { "" },
+        if app.hide_mitigated { " · flows with a check hidden" } else { "" },
     );
     let total = fs.total;
     let block = panel_block(title, focused, theme);
@@ -51,7 +51,7 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
         let msg = if total == 0 {
             "No Reachable Flows found. Check if cdxgen SBOMs were included during atom generation."
         } else {
-            "No flows match the current filters. Press s to show sub-flows or m to show mitigated."
+            "No flows match the current filters. Press s to show sub-flows or m to show flows with a check."
         };
         let hint = Paragraph::new(Line::from(Span::styled(msg, Style::default().fg(theme.muted))));
         frame.render_widget(hint.wrap(Wrap { trim: true }), inner);
@@ -117,8 +117,8 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, fo
         .enumerate()
         .map(|(i, &fi)| {
             let f = &fs.flows[fi];
-            let badge = if f.mitigated { "✓" } else { " " };
-            let badge_style = if f.mitigated {
+            let badge = if f.has_check() { "?" } else { " " };
+            let badge_style = if f.has_check() {
                 Style::default().fg(theme.num).add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(theme.muted)
@@ -201,9 +201,9 @@ fn render_steps(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, foc
             Span::styled(tag_str(&flow.sink_tags), Style::default().fg(theme.num)),
         ]),
     ];
-    if flow.mitigated {
+    if flow.has_check() {
         lines.push(Line::from(Span::styled(
-            "✓ This flow has a validation/sanitisation step.",
+            "? A check or change is on the way. Read it: it may not be enough.",
             Style::default().fg(theme.num).add_modifier(Modifier::BOLD),
         )));
     }
@@ -332,6 +332,7 @@ mod tests {
             source_tags: vec!["framework-input".into()],
             sink_tags: vec!["framework-output".into()],
             mitigated: true,
+            checks: 1,
             has_purl: true,
             length: 3,
             sub_flow_of: None,
@@ -373,7 +374,7 @@ mod tests {
         // Detail caption + tags + mitigation banner.
         assert!(text.contains("Source:"));
         assert!(text.contains("framework-input"));
-        assert!(text.contains("validation/sanitisation"));
+        assert!(text.contains("it may not be enough"));
     }
 
     #[test]

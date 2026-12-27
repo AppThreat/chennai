@@ -661,6 +661,8 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
             s.push_str("  :atom_callgraph name=main    Call graph around a method\n");
             s.push_str("  :atom_callsites name=foo     Where a method is called\n");
             s.push_str("  :atom_controlflow name=foo   Control-flow of a method\n");
+            s.push_str("  :atom_trace_back name=open   Checks on the paths to a call\n");
+            s.push_str("  :atom_access_map             Routes and their protections\n");
             s.push_str("  :atom_package_uses package=x Where the project uses a package\n");
             s.push_str("  :atom_algorithms             Detected algorithms / crypto\n");
             s.push_str("  :atom_query kind=tags        Run a structured atom query\n");

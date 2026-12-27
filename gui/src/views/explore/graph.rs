@@ -216,7 +216,7 @@ fn node(k: &Kit, view: &View, at: usize, chosen: Option<usize>, dim: bool) -> El
     let is_chosen = chosen == Some(at);
     let near = chosen.is_some_and(|c| c != at && (item.next.contains(&c) || item.before.contains(&c)));
     let role = role_color(k, item.role);
-    // A source is round, a sink is square and heavily edged, and a sanitizer is in between.
+    // A source is round, a sink is square and heavily edged, and a check is in between.
     let radius = match item.role {
         Role::Source => NODE[1] / 2.0,
         Role::Sink => 2.0,

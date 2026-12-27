@@ -84,7 +84,7 @@ fn a_flow_is_shown_as_a_graph_with_its_code_and_the_keys_follow_its_edges() {
     assert!(has(&rt, "graph") && has(&rt, "gn-0") && has(&rt, "gn-2"));
     let told = tree(&rt);
     assert!(told.contains("source r.URL.Query().Get(\\\"host\\\"), app.go:4. Leads to clean(host)"), "{told}");
-    assert!(told.contains("sanitizer clean(host)") && told.contains("Comes from clean(host)"), "{told}");
+    assert!(told.contains("check clean(host)") && told.contains("Comes from clean(host)"), "{told}");
     // A character that is not seen is made visible.
     assert!(!told.contains('\u{202e}') && told.contains("exec.Command(cmd) // U+202Ehidden"), "{told}");
     // The chosen step of the list is the chosen node: the sink.

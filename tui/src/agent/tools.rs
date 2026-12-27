@@ -57,6 +57,8 @@ pub fn all_tool_definitions() -> Vec<Value> {
         atom_callgraph(),
         atom_controlflow(),
         atom_reaches(),
+        atom_trace_back(),
+        atom_access_map(),
         atom_detail(),
         atom_algorithms(),
         project_memory(),
@@ -95,9 +97,9 @@ pub fn non_atom_tool_definitions() -> Vec<Value> {
 /// the model's in the engine (`atom_dsl_eval`, `atom_flows`, `atom_algorithms`).
 pub fn read_only_tool_definitions(ctx: &crate::agent::AgentCtx) -> Vec<Value> {
     // Every definition is sent with every turn, so only what one claim needs is here.
-    const READ_ONLY: [&str; 9] = [
+    const READ_ONLY: [&str; 11] = [
         "evidence_query", "atom_query", "atom_callsites", "atom_callgraph", "atom_controlflow",
-        "atom_reaches", "atom_detail", "ripgrep", "read_file",
+        "atom_reaches", "atom_trace_back", "atom_access_map", "atom_detail", "ripgrep", "read_file",
     ];
     session_tool_definitions(ctx)
         .into_iter()
@@ -307,7 +309,7 @@ fn atom_flows() -> Value {
 fn atom_flows_through() -> Value {
     json!({
         "name": "atom_flows_through",
-        "description": "Find data flows that pass through (or exclude) specific method calls, files, or code patterns. Returns only flows where at least one step matches the 'passesThrough' pattern and no step matches 'doesNotPassThrough'. Use this whenever you have a suspect method/sink (e.g. from atom_query or ripgrep) and need to confirm it is actually on a tainted path — it turns a name match into proven reachability, and 'doesNotPassThrough' lets you rule out sanitized flows. Prefer this over re-running ripgrep to 'check' a finding.",
+        "description": "Find data flows that pass through (or exclude) specific method calls, files, or code patterns. Returns only flows where at least one step matches the 'passesThrough' pattern and no step matches 'doesNotPassThrough'. Use this whenever you have a suspect method/sink (e.g. from atom_query or ripgrep) and need to confirm it is actually on a tainted path; it turns a name match into proven reachability, and 'doesNotPassThrough' sets aside flows through a method, which says nothing about whether that method is enough. Prefer this over re-running ripgrep to 'check' a finding.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -317,7 +319,7 @@ fn atom_flows_through() -> Value {
                 },
                 "doesNotPassThrough": {
                     "type": "string",
-                    "description": "Case-insensitive substring match: exclude flows where any step's method name, code snippet, or file path contains this string. Use to filter out sanitizer methods. Example: 'escape', 'encode'."
+                    "description": "Case-insensitive substring match: exclude flows where any step's method name, code snippet, or file path contains this string. Use to leave out flows through a method. A flow that is left out for a call is not shown to be safe. Example: 'escape', 'encode'."
                 },
                 "preset": {
                     "type": "string",
@@ -411,7 +413,7 @@ fn atom_controlflow() -> Value {
                 },
                 "relation": {
                     "type": "string",
-                    "description": "Which relation to compute from the anchor:\n- 'controls' — nodes whose execution the anchor decides (the anchor is a guard/condition).\n- 'controlledBy' — guard/condition nodes the anchor is control-dependent on (what must be true to reach the anchor; check for missing auth/validation here).\n- 'dominates' / 'dominatedBy' — nodes the anchor must precede / that must precede the anchor on every path.\n- 'postDominates' / 'postDominatedBy' — nodes the anchor must follow / that must follow the anchor on every path.",
+                    "description": "Which relation to compute from the anchor:\n- 'controls': nodes whose execution the anchor decides (the anchor is a guard/condition).\n- 'controlledBy': guard/condition nodes the anchor is control-dependent on with the value each condition has where the anchor is reached, and the calls that always run before it (check for missing auth/validation here).\n- 'dominates' / 'dominatedBy': nodes the anchor must precede / that must precede the anchor on every path.\n- 'postDominates' / 'postDominatedBy': nodes the anchor must follow / that must follow the anchor on every path.",
                     "enum": ["controls", "controlledBy", "dominates", "dominatedBy", "postDominates", "postDominatedBy"]
                 },
                 "limit": {
@@ -453,6 +455,41 @@ fn atom_reaches() -> Value {
                     "description": "Max flow paths to return (default 20).",
                     "default": 20
                 }
+            }
+        }
+    })
+}
+
+fn atom_trace_back() -> Value {
+    json!({
+        "name": "atom_trace_back",
+        "description": "Work backwards from a dangerous call: every path to it from untrusted input, with each check and change of the value in order from the sink to the source, the code of the project's own functions that check or change it, the quote context at the sink, and where a value is changed after its check. Use it after atom_reaches shows a path and before deciding whether a check on it holds. It gives facts and no verdict. Name the sink by 'name' or by 'file' and 'line'.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Short name of the sink's call, such as 'open' or 'execute'"},
+                "file": {"type": "string", "description": "File of the sink, relative to the source root"},
+                "line": {"type": "integer", "description": "Line of the sink"},
+                "sourceTags": {"type": "string", "description": "'|'- or ','-delimited source tags; the default is framework-input, framework-route and cli-source"},
+                "offset": {"type": "integer", "description": "Paths to skip (default 0)"},
+                "limit": {"type": "integer", "description": "Paths to show (default 5)"},
+                "take": {"type": "integer", "description": "Cap on the paths enumerated (default 100)"},
+                "all": {"type": "boolean", "description": "Also list the steps that neither check nor change the value"}
+            }
+        }
+    })
+}
+
+fn atom_access_map() -> Value {
+    json!({
+        "name": "atom_access_map",
+        "description": "List the routes of a web application with their protections (decorators, annotations, middleware) and the data operations they run, and compare similar routes: what one lacks that its siblings have, operations that take request input without the signed-in user, and protections that read a role or owner from the request. The differences are leads to read, not findings. Use it to look for missing access checks.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Only routes whose path or handler has this text"},
+                "offset": {"type": "integer", "description": "Routes to skip (default 0)"},
+                "limit": {"type": "integer", "description": "Routes to list (default 30)"}
             }
         }
     })
@@ -922,7 +959,7 @@ returning its plain-text summary. The sub-agent shares the same findings pool an
                 "role": {
                     "type": "string",
                     "description": "Which sub-agent role to spawn",
-                    "enum": ["recon", "sink-hunter", "taint-prover", "auth-boundary", "supply-chain", "reporter"]
+                    "enum": ["recon", "sink-hunter", "taint-prover", "auth-boundary", "bypass-hunter", "supply-chain", "reporter"]
                 },
                 "objective": {
                     "type": "string",
