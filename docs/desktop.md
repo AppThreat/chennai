@@ -80,6 +80,22 @@ typed but not sent comes back too, unless it looks like a secret. With `conversa
 (`h`) lists the conversations that are kept for the project, filtered by the words of their first question, and opens
 one in a tab.
 
+## Settings
+
+Cmd or Ctrl and the comma open the settings page, as do the File menu and the command palette, also while no project
+is open. It shows and changes what `~/.config/chennai/config.toml` says about how much happens at once, whether
+conversations are kept, and the provider, model and effort ([configuration](configuration.md)), and it has the theme
+of the window. Each line says when a change applies: conversations and workflows at once and keeping conversations
+apply at once, model calls and analyzers at once after chennai is started again, and provider, model and effort to
+projects and workflows that are started afterwards. Where a command-line option or an environment variable wins over
+the file, the line says which. A key of a model is never shown or written: the page names the variable that it comes
+from and says whether it is set.
+
+The file is read each time the page is opened. A change keeps its comments, its order and the keys that the page does
+not show, and is written to another file that then takes its place. A file that chennai cannot read is left as it is,
+with what is wrong with it on the page. "Open the file" opens it in the editor of `VISUAL` or `EDITOR` when that one
+has a window of its own, and otherwise in what the system opens a text file with.
+
 ## What it shows
 
 ### Overview

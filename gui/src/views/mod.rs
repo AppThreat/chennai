@@ -13,6 +13,7 @@ pub mod keys;
 pub mod overview;
 mod projects;
 mod result;
+pub mod settings;
 pub mod sidebar;
 pub mod start;
 pub mod tabs;

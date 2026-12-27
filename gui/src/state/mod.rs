@@ -16,6 +16,7 @@ pub mod palette;
 pub mod projects;
 pub mod scrolls;
 mod commands;
+pub mod preferences;
 mod restore;
 mod section;
 pub mod tabs;
@@ -145,6 +146,9 @@ pub struct State {
     pub settings: settings::Settings,
     /// Where the settings are written. Without one nothing is remembered, as in tests.
     pub settings_file: Option<PathBuf>,
+    /// The settings page, while it is open.
+    pub preferences: Option<preferences::Preferences>,
+    writes: preferences::Writes,
     /// Why the settings were not written, until it has been said in the window.
     unsaved: Option<String>,
     pub toasts: Vec<Toast>,
@@ -197,6 +201,8 @@ impl Default for State {
             palette: Default::default(),
             settings: Default::default(),
             settings_file: None,
+            preferences: None,
+            writes: Default::default(),
             unsaved: None,
             toasts: Vec::new(),
             menu: Vec::new(),

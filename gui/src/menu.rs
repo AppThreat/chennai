@@ -51,6 +51,11 @@ pub fn items(recent: &[PathBuf]) -> Vec<MenuItem<State>> {
             }),
             "mod+w",
         )),
+        file(key(MenuItem::new("Settings...", |s: &mut State, _| {
+            if s.preferences.is_some() || !s.dialog_open() {
+                s.show_preferences();
+            }
+        }), "mod+,")),
         file(MenuItem::new("Close project", |s: &mut State, tx| {
             s.save_settings();
             s.shut(tx);

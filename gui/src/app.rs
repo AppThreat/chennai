@@ -36,6 +36,7 @@ enum Chord {
     Step(isize),
     Travel(bool),
     Sidebar,
+    Preferences,
     NewTab,
     CloseTab,
     /// To the next tab, or the one before.
@@ -72,6 +73,8 @@ fn chord(ev: &KeyEvent) -> Option<Chord> {
         Some(Chord::OpenFolder)
     } else if ev.is_command('k') {
         Some(Chord::Palette)
+    } else if ev.is_command(',') {
+        Some(Chord::Preferences)
     } else if ev.is_command('t') {
         Some(Chord::NewTab)
     } else if ev.is_command('w') {
@@ -92,12 +95,15 @@ fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if chord == Chord::Palette {
             s.palette.open = None;
         }
+        if chord == Chord::Preferences {
+            s.preferences = None;
+        }
         return true;
     }
     if chord == Chord::CloseTab {
         return s.close_tab_or_window(tx);
     }
-    if !s.ready() && !matches!(chord, Chord::OpenFolder | Chord::Project(_) | Chord::Step(_)) {
+    if !s.ready() && !matches!(chord, Chord::OpenFolder | Chord::Project(_) | Chord::Step(_) | Chord::Preferences) {
         return false;
     }
     if matches!(chord, Chord::NewTab | Chord::Tab(_)) && !s.has_tabs() {
@@ -111,6 +117,7 @@ fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Chord::Go(section) => s.go(section),
         Chord::Travel(forward) => s.travel(forward, tx),
         Chord::Sidebar => s.sidebar.toggle(),
+        Chord::Preferences => s.show_preferences(),
         Chord::NewTab => s.new_tab(tx),
         Chord::Tab(by) => s.step_tab(by, tx),
         Chord::CloseTab => {}

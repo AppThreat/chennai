@@ -47,6 +47,7 @@ pub const KEYS: &[Line] = &[
     line(ALL, "mod+[  mod+]", "Back and forward", &["mod+[", "mod+]"]),
     line(ALL, "mod+T  mod+W", "New tab, close the tab (Agent, Explore, Files)", &["mod+t", "mod+w"]),
     line(ALL, "mod+Shift+[  mod+Shift+]", "Previous and next tab, also with mod+PageUp and mod+PageDown", &[]),
+    line(ALL, "mod+,", "Settings", &["mod+,"]),
     line(ALL, "mod+B", "Show or hide the sidebar", &["mod+b"]),
     line(ALL, "?", "This list", &[]),
     line(ALL, "Esc", "Close a dialog or a menu", &[]),

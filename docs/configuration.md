@@ -16,6 +16,8 @@ conversations = false
 workflows = 1
 ```
 
+The [desktop interface](desktop.md#settings) has a page that changes the file and keeps its comments.
+
 The file holds `provider`, `model`, `base_url`, `effort`, `compaction_tokens`, `conversations`, `sandbox` and the `[limits]` table. It holds no API key: set the key in the environment or pass `--api-key`. `compaction_tokens` sets the size at which a long conversation with a model is replaced by a summary.
 
 ## Limits for several projects

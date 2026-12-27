@@ -119,6 +119,11 @@ impl Limits {
         Self::read(&written, crate::machine::memory())
     }
 
+    /// From the text of a config file.
+    pub fn from_text(text: &str) -> Self {
+        Self::read(text, crate::machine::memory())
+    }
+
     /// From the text of a config file, on a machine with `memory` bytes where that is known.
     fn read(text: &str, memory: Option<u64>) -> Self {
         let file = toml::from_str::<LimitsFile>(text).unwrap_or_default().limits;
@@ -265,6 +270,12 @@ impl Config {
         let conversations = file_cfg.conversations.unwrap_or(true);
 
         Config { conversations, provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, compaction_tokens, role_models, role_efforts, debug: false, orchestrate, max_subagents, turn_budget, token_budget, requested_token_budget }
+    }
+
+    /// Why chennai would not read `text` as its config file, and so would go by none of it.
+    pub fn problem(text: &str) -> Option<String> {
+        let why = toml::from_str::<FileConfig>(text).err().or_else(|| toml::from_str::<LimitsFile>(text).err())?;
+        Some(why.to_string().trim().to_string())
     }
 
     /// Read the config file at `~/.config/chennai/config.toml`.

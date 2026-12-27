@@ -146,6 +146,7 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
             Own::Close => s.shut(tx),
             Own::Theme => s.next_theme(tx),
             Own::Keys => s.keys_shown = true,
+            Own::Preferences => s.show_preferences(),
             Own::Sidebar => s.sidebar.toggle(),
             Own::Go(section) => s.go(section),
             Own::NewTab => {
@@ -445,7 +446,7 @@ struct Floating {
 
 /// Everything that is modal, the last one on top. What is above the page is drawn from here only,
 /// so what the keys are told about is what is seen. [`super::view`] checks that in debug builds.
-const FLOATING: [Floating; 11] = [
+const FLOATING: [Floating; 12] = [
     Floating { open: more_open, draw: |s, k, layer| super::detail::more_menu(s).build_overlay(k, layer) },
     Floating { open: |s| s.findings.reason.is_some(), draw: reason },
     Floating { open: |s| s.link.is_some(), draw: link },
@@ -457,6 +458,7 @@ const FLOATING: [Floating; 11] = [
     Floating { open: |s| s.closing.is_some(), draw: super::projects::close_question },
     Floating { open: |s| s.agent.closing.is_some(), draw: close_conversation },
     Floating { open: |s| s.agent.kept_list.is_some(), draw: kept_conversations },
+    Floating { open: |s| s.preferences.is_some(), draw: super::settings::view },
 ];
 
 /// The menu of further actions belongs to a finding that is on screen.

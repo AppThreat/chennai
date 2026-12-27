@@ -54,8 +54,25 @@ impl Jobs {
         work: impl FnOnce() -> T + Send + 'static,
         then: impl FnOnce(&mut State, T, &mut Tx) + Send + 'static,
     ) {
+        self.run_for(self.project(), work, then);
+    }
+
+    /// [`Jobs::run`] for what is of the window and of no project.
+    pub fn run_for_window<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+        then: impl FnOnce(&mut State, T, &mut Tx) + Send + 'static,
+    ) {
+        self.run_for(0, work, then);
+    }
+
+    fn run_for<T: Send + 'static>(
+        &self,
+        asked: SessionId,
+        work: impl FnOnce() -> T + Send + 'static,
+        then: impl FnOnce(&mut State, T, &mut Tx) + Send + 'static,
+    ) {
         let Some(handle) = self.handle() else { return };
-        let asked = self.project();
         let job = chennai::shared::run::scoped(move || {
             let answer = std::panic::catch_unwind(AssertUnwindSafe(work));
             handle.update(move |s, tx| {

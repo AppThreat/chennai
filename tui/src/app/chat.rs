@@ -204,6 +204,13 @@ impl App {
         self.chat.kept.kept
     }
 
+    /// Keep the conversations of the session from here on, or do not.
+    pub fn set_keeps_conversations(&mut self, keep: bool) {
+        for chat in std::iter::once(&mut self.chat).chain(&mut self.parked) {
+            chat.kept.kept = keep;
+        }
+    }
+
     /// Begin another conversation and make it current.
     pub fn new_chat(&mut self) -> ChatId {
         let mut chat = Chat::default();

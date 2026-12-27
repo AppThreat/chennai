@@ -1,4 +1,4 @@
-//! Pictures of the strip of tabs, for looking at. They are not compared with anything, so they
+//! Pictures of the strip of tabs and of the settings page, for looking at. They are not compared with anything, so they
 //! are only made when asked for:
 //!
 //! ```text
@@ -162,6 +162,33 @@ fn write_the_pictures_of_the_tabs() {
         picture!(stepper, shots, format!("explore-{tag}"));
         // Runs that never end keep their turns with the model, which the whole program shares.
         act!(stepper, |s, _| s.end_projects().into_iter().for_each(|t| drop(t.join())));
+    }
+}
+
+#[test]
+#[ignore = "writes pictures"]
+fn write_the_pictures_of_the_settings() {
+    let shots = PathBuf::from(std::env::var_os("CHENNAI_GUI_SHOTS").expect("CHENNAI_GUI_SHOTS"));
+    let config = tempfile::tempdir().unwrap();
+    let file = config.path().join("config.toml");
+    for (size, tag) in [(SIZE, "normal"), (MIN, "small")] {
+        std::fs::write(&file, "model = \"claude-opus-5-5\"\n").unwrap();
+        let mut state = State::default();
+        state.remember_in(config.path().join("gui.json"));
+        let mut stepper = app_sized(state, size).headless_stepper(Default::default()).unwrap();
+        frames!(stepper);
+        act!(stepper, |s, _| s.show_preferences());
+        until!(stepper, |s| s.preferences.as_ref().is_some_and(|p| p.read.is_some()));
+        picture!(stepper, shots, format!("settings-{tag}"));
+        act!(stepper, |_, tx| tx.scroll_to_instant("settings-body", 0.0, 2000.0));
+        picture!(stepper, shots, format!("settings-end-{tag}"));
+        std::fs::write(&file, "model = [\n").unwrap();
+        act!(stepper, |s, _| {
+            s.show_preferences();
+            s.show_preferences();
+        });
+        until!(stepper, |s| s.preferences.as_ref().is_some_and(|p| p.read.is_some()));
+        picture!(stepper, shots, format!("settings-broken-{tag}"));
     }
 }
 
