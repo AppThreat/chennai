@@ -1,0 +1,206 @@
+tui/src/agent/patch/mod.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 283
+tui/src/findings/list.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 295
+gui/tests/keys.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 103
+gui/src/views/dialogs.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 151,156-190,320-445,454,466-468
+  s_7bc4d839f93d80::t_b819b3ff3a9560 469-470
+gui/tests/preferences.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 1-95
+  s_34b6354e32c842::t_254bdac0c76ad9 96-99
+gui/src/state/restore.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 1-325
+gui/src/state/preferences.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 1-8,10-426
+  s_7bc4d839f93d80::t_df31950e83ad5c 9
+tui/src/app/history.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 155,176,224,363
+gui/src/views/keys.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 49-51,72,77,95-96
+tui/src/driver/tests.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 103-104,111-112,170-171,174,178-179
+tui/src/many_sessions_tests.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 247
+tui/src/app/command_line.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 18-26,146,163,168-169,173,189-192,194-195,197-202,215,219,224,227,234,237-239,244,246,248-253,454,519,529-530,532,534-539,583,770
+gui/src/state/scrolls.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 37-46
+gui/tests/support/model.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 1-99
+tui/src/findings/tests.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 375-376,382,385
+gui/src/state/commands.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 39,41,43,53-55,70-71
+  s_7bc4d839f93d80::t_a7ae1f0b0b7b6e 72
+tui/src/palette.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 78
+gui/src/state/agent/tabs.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 1-315
+tui/src/app/waiting.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 64
+tui/src/driver/question_tests.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 124,144,167,203,229
+tui/src/keys.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 676-678,680,682-683,713,732,759
+gui/src/views/explore/mod.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 238-251,253,257,270,305-306
+tui/src/app/turns.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 1-116
+gui/src/state/jobs.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 56-73
+tui/src/app/agent.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 13,20,29,33-34,46,59-60,63,66-67,70,73-75,82,94-97,100-101,104-106,110,113-115,119-120,129-130,140-141,146-151,157,162,167,173-181,188,194,209,215-217,220,234,239,252
+gui/src/views/settings.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 1-73,77-160
+  s_7bc4d839f93d80::t_df31950e83ad5c 74-75
+  s_7bc4d839f93d80::t_3568c5088ec19d 76
+tui/src/agent/mod.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 362-364,447,481,1793,2295,2418
+tui/src/app/screen.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 31,34
+docs/configuration.md
+  s_7bc4d839f93d80::t_2baf7de6ff8226 19-20,25-34,36
+gui/src/state/source.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 209-227
+tui/src/app/input.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 22
+tui/src/app/requests.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 28
+tui/src/bench.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 299,303,306,324-325,331-333,336-337,345,369,421,446
+tui/src/agent/debug_log.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 42-53
+gui/tests/session_shots.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 233,240
+docs/terminal.md
+  s_7bc4d839f93d80::t_2baf7de6ff8226 148
+gui/src/state/agent/mod.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 4,7,12,41-49,65,74,105
+tui/src/findings/editor.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 48-52
+gui/tests/tabs_restore.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 1-217
+gui/tests/tabs_shots.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 1-197
+tui/src/app/analysis.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 136
+gui/src/app.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 43-47,64-72,88-93,110-112,115-121,134-137,197
+gui/tests/agent.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 5-6,13,43,153,173
+gui/tests/shots_explore.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 235-238
+tui/src/agent/state.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 12,126-136,155
+gui/src/state/tabs.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 1-341
+tui/src/cli/sessions/tests.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 13
+tui/src/agent/audit.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 757
+gui/tests/tabs.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 1-346
+tui/src/driver/chat_tests.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 1-241
+tui/src/driver.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 12,30,47-48,65,76,99-103,143,154-157,159-183,305-306,309,311-318,322,327-328,333,352-360,362-364,383-385,389,395-396,398-404,407,449-450,452,455,459-460,463,466,468,500
+  s_7bc4d839f93d80::t_e7cc873aabc5d9 501
+tui/src/agent/loop_tests.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 49
+gui/src/state/explore/table.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 61-68,124
+docs/desktop.md
+  s_7bc4d839f93d80::t_2baf7de6ff8226 55-98
+  s_7bc4d839f93d80::t_eee61e93ac34ce 223-225
+gui/src/state/projects.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 97,126,245,258-260
+tui/src/app/conversation.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 12,43-50,82-120,135-136,140,149-150,153,156-160,200,204-239,242-244,246-250,263,269-270,287-288,290
+gui/src/menu.rs
+  s_7bc4d839f93d80::t_eee61e93ac34ce 87-91
+  s_7bc4d839f93d80::t_2baf7de6ff8226 44-58,96-97
+gui/tests/projects.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 170
+gui/src/views/files.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 200,203-211,267,270,274-275,302-308
+gui/Cargo.toml
+  s_7bc4d839f93d80::t_2baf7de6ff8226 16-17
+gui/src/views/tabs.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 1-193
+tui/src/agent/review.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 793
+tui/src/config.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 94-96,112,122-126,137,275-279
+  s_7bc4d839f93d80::t_937c2ea7902a1f 280
+tui/src/keys/tests.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 70,512,516,538-539,555
+tui/src/hub/tests.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 20,203
+gui/src/state/files.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 5-6,57-91,266-285,351
+gui/src/state/palette.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 25,27-35,88-97
+tui/src/ui/agent.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 17-18,30,53-54,57,74,76-77,81-83,150,153-155,330-331,337-340,616-617,619,622,627,631-632,637,664,666,672-674,680,682-683,696,707-711,729,732,746-748,750,753,755,757,784-785,793,797-798,800,803,806,808,827,831,841
+gui/src/views/agent/mod.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 10,130,163-167,175-176,207-208,238,291,326,338,353-354,359
+gui/tests/export.rs
+  s_7bc4d839f93d80::t_d63788966757b8 159
+tui/src/findings/scan.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 97-98,103,135,365-366
+gui/src/state/agent/transcript.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 200,210,216
+tui/src/app/report.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 19,21,51,65-66,89,254,256,260,277
+gui/src/views/mod.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 20,23
+tui/src/app.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 2,29,38,47,57-59,347-353,510-512
+tui/src/app/chat.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 1-294
+gui/src/state/mod.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 22-23,25,33,146-148,160-162,210,218-219,380
+tui/src/agent/report.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 847
+gui/src/views/sidebar.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 21
+tui/src/app/starters.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 218
+tui/src/agent/orchestrator.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 678,1042
+gui/src/state/explore/mod.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 12-13,71-132,186-196,198-201,206-208,212,236-249,323-366
+  s_7bc4d839f93d80::t_b000ba3d0a252b 367
+tui/src/hub/mod.rs
+  s_7bc4d839f93d80::t_2baf7de6ff8226 15,164-165,231,299-300,325,337-345,429-430,577,711-714
+gui/Cargo.lock
+  s_7bc4d839f93d80::t_43673379ae10e7 290,297,2893-2905,3374-3376
+gui/tests/shots_look.rs
+  s_34b6354e32c842::t_08834427d2cdbf 306
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "750f21efbc59ba555290e90795d36533dcb4238d",
+  "prompts": {},
+  "sessions": {
+    "s_34b6354e32c842": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "80d61050-a316-4f5b-9b1a-2a088d3f2583",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    },
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
