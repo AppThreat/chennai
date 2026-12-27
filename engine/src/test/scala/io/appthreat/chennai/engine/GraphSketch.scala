@@ -28,9 +28,11 @@ object GraphSketch:
     case Ref(function: String, line: Int)
     case Block(statements: List[Node], line: Int)
     case If(line: Int, condition: Node, body: List[Node])
-    case Return(line: Int)
+    case Return(line: Int, values: List[Node] = Nil)
 
-  /** A function. `annotations` are of the function, `typeAnnotations` of its class. */
+  /** A function. `annotations` are of the function, `typeAnnotations` of its class. A parameter
+    * that is taken apart is written as `name|code`.
+    */
   final case class Function(
     name: String,
     file: String,
@@ -61,8 +63,8 @@ object GraphSketch:
         diff.addEdge(method, exit, EdgeTypes.AST)
         diff.addEdge(method, cpg.file.name(f.file).head, EdgeTypes.SOURCE_FILE)
         f.parameters.zipWithIndex.foreach { (name, i) =>
-          val p = NewMethodParameterIn().name(name).code(name).index(i + 1).order(i + 1)
-              .lineNumber(f.line)
+          val p = NewMethodParameterIn().name(name.takeWhile(_ != '|'))
+              .code(name.drop(name.indexOf('|') + 1)).index(i + 1).order(i + 1).lineNumber(f.line)
           diff.addNode(p)
           diff.addEdge(method, p, EdgeTypes.AST)
         }
@@ -102,7 +104,7 @@ object GraphSketch:
             case If(line, _, _) =>
                 NewControlStructure().controlStructureType("IF").code("if").lineNumber(line)
                     .order(order).argumentIndex(order)
-            case Return(line) =>
+            case Return(line, _) =>
                 NewReturn().code("return").lineNumber(line).order(order).argumentIndex(order)
           diff.addNode(node)
           diff.addEdge(parent, node, EdgeTypes.AST)
@@ -116,6 +118,8 @@ object GraphSketch:
                   diff.addNode(tag)
                   diff.addEdge(node, tag, EdgeTypes.TAGGED_BY)
                 }
+            case Return(_, values) =>
+                values.zipWithIndex.foreach((v, i) => add(v, node, i + 1))
             case Block(statements, _) =>
                 statements.zipWithIndex.foreach((s, i) => add(s, node, i + 1))
             case If(line, condition, statements) =>
