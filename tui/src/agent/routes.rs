@@ -29,8 +29,6 @@ pub struct Route {
     pub protections: Vec<Protection>,
     #[serde(deserialize_with = "or_default")]
     pub operations: Vec<Operation>,
-    /// The handler is itself a protection, so the registration only guards the path.
-    pub handler_is_protection: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -137,7 +135,8 @@ pub enum Access {
 }
 
 pub fn access_of(p: &Protection) -> Access {
-    let texts = [Some(&p.name), p.code.as_ref(), p.library.as_ref()];
+    // A function of the project can be made of a library function, as `() => expressJwt(..)` is.
+    let texts = [Some(p.name.as_str()), p.code.as_deref(), p.library.as_deref(), p.definition["code"].as_str()];
     let has = |pattern: &Regex| texts.iter().flatten().any(|t| pattern.is_match(t));
     // A check in the body of a handler can also be one of the input, so it has to look at the caller.
     if p.how.as_deref() == Some("body") {
@@ -146,12 +145,13 @@ pub fn access_of(p: &Protection) -> Access {
     if has(&AUTHENTICATES) {
         return Access::Yes;
     }
-    if p.identity != Some(true) && OTHER_PURPOSE.is_match(&p.name) {
+    if OTHER_PURPOSE.is_match(&p.name) {
         return Access::No;
     }
+    // What never turns a request away checks nothing, even when it looks at who sends it.
     match (p.refuses, p.identity) {
-        (Some(true), _) | (_, Some(true)) => Access::Yes,
         (Some(false), _) => Access::No,
+        (Some(true), _) | (_, Some(true)) => Access::Yes,
         (None, _) => Access::Unknown,
     }
 }
@@ -290,7 +290,7 @@ fn known(routes: &[Route]) -> Vec<Known> {
             }),
             // What every route has tells no route apart from another.
             checks: own.iter().filter(|k| routes.len() == 1 || having[*k] < routes.len()).cloned().collect(),
-            checked: !own.is_empty() || r.handler_is_protection == Some(true),
+            checked: !own.is_empty(),
         })
         .collect()
 }
@@ -324,20 +324,40 @@ fn protection_words(p: &Protection) -> String {
     format!("{} ({how}{})", super::markdown::code_span(&p.name), at(file, p.line))
 }
 
+fn denies_all(route: &Route) -> bool {
+    route.protections.iter().any(|p| DENIES_ALL.is_match(&p.name))
+}
+
+/// The access check of a route that is compared as `kind`.
+fn check_of<'a>(route: &'a Route, kind: &str) -> Option<&'a Protection> {
+    route.protections.iter().find(|p| access_of(p) == Access::Yes && kind_of(p) == kind)
+}
+
+fn picks_by_id(route: &Route) -> bool {
+    route.path.as_deref().is_some_and(|p| PARAMETER.is_match(p))
+}
+
+/// Whether the function of a protection gives a value to this part of the request itself, as a
+/// middleware that puts the signed-in user there does.
+fn sets(p: &Protection, part: &str) -> bool {
+    let set = regex(&format!(r"{}\s*=(?:[^=]|$)", regex::escape(part)));
+    p.definition["code"].as_str().is_some_and(|code| set.is_match(code))
+}
+
 /// Whether a route reads something that the caller picks by its id.
 fn reads_by_id(route: &Route) -> bool {
-    route.path.as_deref().is_some_and(|p| PARAMETER.is_match(p))
-        && near(route).any(|o| o.input == Some(true) && data_of(o).is_some())
+    picks_by_id(route) && near(route).any(|o| o.input == Some(true) && data_of(o).is_some())
 }
 
 /// What one route may lack, and by how much that stands out.
 fn lead_for(routes: &[Route], known: &[Known], i: usize) -> Option<Lead> {
     let (route, own) = (&routes[i], &known[i]);
-    if route.handler_is_protection == Some(true) {
+    // A route that turns everyone away lacks nothing, and is no example of what another needs.
+    if denies_all(route) {
         return None;
     }
     let mut siblings: Vec<(u8, bool, usize, String)> = (0..routes.len())
-        .filter(|&j| j != i)
+        .filter(|&j| j != i && !denies_all(&routes[j]))
         .filter_map(|j| {
             let (strength, why) = kinship(own, &known[j])?;
             Some((strength, routes[j].method != route.method, j, why))
@@ -348,10 +368,10 @@ fn lead_for(routes: &[Route], known: &[Known], i: usize) -> Option<Lead> {
     let other = |j: usize| format!("{} at {}", title(&routes[j]), place(&routes[j]));
 
     let lacking = siblings.iter().find_map(|(strength, _, j, why)| {
-        let missing = known[*j].checks.difference(&own.checks);
-        let has = missing
-            .filter_map(|k| routes[*j].protections.iter().find(|p| &kind_of(p) == k))
-            .find(|p| !DENIES_ALL.is_match(&p.name))?;
+        let has = known[*j].checks.difference(&own.checks).find_map(|k| check_of(&routes[*j], k)).filter(|p| {
+            // A check in a handler is written for its records, so only a route that picks one needs it.
+            p.how.as_deref() != Some("body") || (*strength == 0 && picks_by_id(route))
+        })?;
         let text = format!("{subject} lacks {}, which {} has; {why}.", protection_words(has), other(*j));
         Some(Lead { rank: 1 + strength, routes: vec![i, *j], text })
     });
@@ -359,10 +379,11 @@ fn lead_for(routes: &[Route], known: &[Known], i: usize) -> Option<Lead> {
     let unbound = near(route).filter(|o| !owns && o.input == Some(true) && o.principal == Some(false)).find_map(|op| {
         let data = data_of(op);
         siblings.iter().find_map(|(strength, _, j, why)| {
+            let near_by = own.section.is_some() && own.section == known[*j].section;
             let bound = |o: &&Operation| o.principal == Some(true);
             let same = near(&routes[*j]).filter(bound).find(|o| data.is_none() || data_of(o) == data);
             // Under one path, any operation that names the user shows the pattern.
-            let theirs = same.or_else(|| near(&routes[*j]).find(bound).filter(|_| *strength == 1))?;
+            let theirs = same.or_else(|| near(&routes[*j]).find(bound).filter(|_| near_by))?;
             let text = format!(
                 "{subject}: {} takes request input and nothing of the signed-in user, unlike {} in {}; {why}.",
                 operation_words(op),
@@ -378,11 +399,9 @@ fn lead_for(routes: &[Route], known: &[Known], i: usize) -> Option<Lead> {
             return None;
         }
         // A sibling is the best example of a route that has a check.
-        let guarded = |j: &usize| *j != i && !known[*j].checks.is_empty();
+        let guarded = |j: &usize| *j != i && !known[*j].checks.is_empty() && !denies_all(&routes[*j]);
         let j = siblings.iter().map(|s| s.2).find(guarded).or_else(|| (0..routes.len()).find(guarded))?;
-        let has = routes[j].protections.iter().find(|p| {
-            !DENIES_ALL.is_match(&p.name) && known[j].checks.contains(&kind_of(p))
-        })?;
+        let has = known[j].checks.iter().find_map(|k| check_of(&routes[j], k))?;
         let what = if writes { "changes data" } else { "reads by an id from the request" };
         let text = format!(
             "{subject} {what} and has no access check, while {} has {}.",
@@ -404,7 +423,8 @@ fn rights_from_the_request(routes: &[Route]) -> Vec<Lead> {
     let mut reading: BTreeMap<(&str, &str), (&Protection, Vec<usize>)> = BTreeMap::new();
     for (i, route) in routes.iter().enumerate() {
         for p in route.protections.iter().filter(|p| access_of(p) == Access::Yes) {
-            for read in p.reads.iter().filter(|r| ABOUT_RIGHTS.is_match(r) && !OF_THE_USER.is_match(r)) {
+            let chosen = |r: &&String| ABOUT_RIGHTS.is_match(r) && !OF_THE_USER.is_match(r) && !sets(p, r);
+            for read in p.reads.iter().filter(chosen) {
                 let users = reading.entry((&p.name, read)).or_insert((p, Vec::new()));
                 users.1.push(i);
             }
@@ -522,6 +542,28 @@ mod tests {
         assert!(found.is_empty(), "{found:?}");
         let passport = serde_json::from_value(json!({"name": "passport.authenticate('jwt')"})).unwrap();
         assert_eq!(access_of(&passport), Access::Yes);
+    }
+
+    #[test]
+    fn a_function_made_of_a_known_library_is_a_check_and_a_hook_is_not() {
+        let made: Protection = serde_json::from_value(json!({"name": "security.signedIn()", "refuses": false,
+            "identity": false, "definition": {"code": "const signedIn = () => expressJwt({ secret }) as any"}}))
+        .unwrap();
+        assert_eq!(access_of(&made), Access::Yes);
+        let hook = json!({"name": "verify.feedbackChallenge()", "how": "middleware", "refuses": false, "identity": true});
+        assert_eq!(access_of(&serde_json::from_value(hook).unwrap()), Access::No);
+    }
+
+    #[test]
+    fn a_route_that_turns_everyone_away_lacks_nothing_and_a_value_that_is_set_is_not_read() {
+        let found = compare(&routes(json!([
+            {"method": "PUT", "path": "/u/:id", "handler": "a", "file": "a.js", "line": 1,
+             "protections": [middleware("denyAll", "res.sendStatus(401)")]},
+            {"method": "GET", "path": "/u/:id", "handler": "b", "file": "a.js", "line": 2,
+             "protections": [json!({"name": "addUser", "how": "middleware", "refuses": true, "reads": ["req.body.userId"],
+                "definition": {"name": "addUser", "code": "req.body.userId = users.of(req).id"}})]},
+        ])));
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]

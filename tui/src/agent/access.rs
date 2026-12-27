@@ -49,11 +49,7 @@ fn names<'a>(protections: impl Iterator<Item = &'a Protection>) -> Vec<String> {
 fn route_lines(route: &Route) -> String {
     let access = names(route.protections.iter().filter(|p| routes::access_of(p) == Access::Yes));
     let others = route.protections.iter().filter(|p| routes::access_of(p) != Access::Yes).count();
-    let mut checks = match route.handler_is_protection {
-        Some(true) => "its handler".to_string(),
-        _ if access.is_empty() => "none found".to_string(),
-        _ => access.join(", "),
-    };
+    let mut checks = if access.is_empty() { "none found".to_string() } else { access.join(", ") };
     if others > 0 {
         checks.push_str(&format!(" (and {others} other)"));
     }
