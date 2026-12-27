@@ -17,8 +17,10 @@ pub mod overview;
 mod projects;
 mod result;
 mod themes;
+pub mod settings;
 pub mod sidebar;
 pub mod start;
+pub mod tabs;
 pub mod compare;
 pub mod workflows;
 

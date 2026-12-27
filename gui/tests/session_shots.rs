@@ -230,14 +230,14 @@ fn write_the_screenshots_of_several_projects() {
         shot!("ask-audit");
         act!(|s, tx| {
             s.workflows.ask = None;
-            s.app_mut().unwrap().agent_active = true;
+            s.app_mut().unwrap().chat.active = true;
             s.tick(tx);
             s.shut(tx);
         });
         shot!("close-question");
         act!(|s, tx| {
             s.closing = None;
-            s.app_mut().unwrap().agent_active = false;
+            s.app_mut().unwrap().chat.active = false;
             s.switch_project(1, tx);
             s.go(Section::Overview);
         });

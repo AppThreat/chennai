@@ -45,6 +45,11 @@ fn chosen_editor() -> Option<String> {
     ["VISUAL", "EDITOR"].into_iter().filter_map(|v| std::env::var(v).ok()).find(|v| !v.trim().is_empty())
 }
 
+/// The command that opens `file` with the chosen editor, when that one has a window of its own.
+pub fn window_editor(file: &Path) -> Option<EditorCommand> {
+    command(&chosen_editor()?, file, None, find).ok().filter(|editor| !editor.in_terminal)
+}
+
 /// The program that the first word of the editor names. A bare name is looked for on `PATH`
 /// outside of the analyzed project, and a relative path is not taken.
 fn find(word: &str) -> Option<PathBuf> {

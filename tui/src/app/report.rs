@@ -16,9 +16,9 @@ impl App {
         }
 
         // Agent transcript output.
-        if !self.agent_transcript.is_empty() {
+        if !self.chat.transcript.is_empty() {
             body.push_str("## Agent Response\n\n");
-            for entry in &self.agent_transcript {
+            for entry in &self.chat.transcript {
                 match entry {
                     AgentEntry::Text(t) => { body.push_str(t); body.push_str("\n\n"); }
                     AgentEntry::ToolCall { name, result, .. } => {
@@ -48,7 +48,7 @@ impl App {
     fn save_shown(&mut self, reports_dir: &std::path::Path) {
         let content = match self.screen() {
             Screen::Findings => self.listed_findings_markdown(),
-            Screen::Agent => transcript_markdown(&self.agent_transcript),
+            Screen::Agent => transcript_markdown(&self.chat.transcript),
             Screen::Table => self.output.as_deref().map(table_markdown).unwrap_or_default(),
             Screen::Flows => self.flows.as_ref().map(flows_markdown).unwrap_or_default(),
             Screen::Start | Screen::Failure => String::new(),
@@ -62,8 +62,8 @@ impl App {
 
     /// Write the answer of the agent, whatever is shown now. This is done once for each answer.
     pub fn save_answer(&mut self, reports_dir: &std::path::Path) {
-        let content = transcript_markdown(&self.agent_transcript);
-        self.agent_report_saved = self.write_report(reports_dir, &content);
+        let content = transcript_markdown(&self.chat.transcript);
+        self.chat.report_saved = self.write_report(reports_dir, &content);
     }
 
     fn write_report(&mut self, reports_dir: &std::path::Path, content: &str) -> bool {
@@ -86,7 +86,7 @@ impl App {
             Ok(name) => {
                 // The line is short, so the name of the file comes first.
                 self.status = format!("report saved: {name} in {}", reports_dir.display());
-                self.report_path = Some(reports_dir.join(name));
+                self.chat.report_path = Some(reports_dir.join(name));
                 true
             }
             Err(e) => {
@@ -251,13 +251,13 @@ mod tests {
     fn a_report_has_what_is_shown_and_not_an_answer_from_before() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new(None, String::new(), Default::default(), None);
-        app.agent_transcript.push(AgentEntry::Text("the answer".into()));
+        app.chat.transcript.push(AgentEntry::Text("the answer".into()));
         app.save_answer(dir.path());
-        assert!(app.agent_report_saved);
+        assert!(app.chat.report_saved);
         app.output = Some(table("a|b").into());
         app.choose(Screen::Table);
         app.save_report(dir.path());
-        let text = std::fs::read_to_string(app.report_path.as_ref().unwrap()).unwrap();
+        let text = std::fs::read_to_string(app.chat.report_path.as_ref().unwrap()).unwrap();
         assert!(text.contains("| a\\|b |") && !text.contains("the answer"), "{text}");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
@@ -274,7 +274,7 @@ mod tests {
         app.findings.open = true;
         app.findings.set_filter("first");
         app.save_report(dir.path());
-        let text = std::fs::read_to_string(app.report_path.as_ref().unwrap()).unwrap();
+        let text = std::fs::read_to_string(app.chat.report_path.as_ref().unwrap()).unwrap();
         assert!(text.contains("run(x)") && !text.contains("go(y)") && text.contains("1 of 2 findings"), "{text}");
     }
 

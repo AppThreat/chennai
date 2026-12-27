@@ -16,11 +16,24 @@ conversations = false
 workflows = 1
 ```
 
+The [desktop interface](desktop.md#settings) has a page that changes the file and keeps its comments.
+
 The file holds `provider`, `model`, `base_url`, `effort`, `compaction_tokens`, `conversations`, `sandbox` and the `[limits]` table. It holds no API key: set the key in the environment or pass `--api-key`. `compaction_tokens` sets the size at which a long conversation with a model is replaced by a summary.
 
 ## Limits for several projects
 
+The `[limits]` table says how much the interfaces do at once, over all open projects. Every value is at least 1.
 
+| Key                     | Default                    | What it limits                                                        |
+| ----------------------- | -------------------------- | --------------------------------------------------------------------- |
+| `conversations_at_once` | 4                          | Questions to the agent that are answered at once. The others wait     |
+| `model_calls`           | 4                          | Calls to the model at once, of all conversations and workflows        |
+| `workflows`             | 2                          | Workflows at once. The others wait                                    |
+| `analyzers`             | 1, and 2 from 32 GB on     | Analyzers and atom builds at once                                     |
+| `engines`               | 4                          | Engines that are open at once                                         |
+| `engine_memory_percent` | 25                         | The part of the memory that the engines may hold together             |
+
+A conversation that waits for its turn begins when another one ends, in the order in which the questions were asked, and can be withdrawn before that. A run holds a place of the model only while one call is answered, so conversations and their sub-agents cannot keep each other waiting for ever. The key `conversations` outside this table is another setting: whether conversations are kept.
 
 ## Options
 

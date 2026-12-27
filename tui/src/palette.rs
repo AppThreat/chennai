@@ -75,7 +75,7 @@ impl Entry {
                 // The result is what the user asked for, wherever the focus was.
                 if let Some(pending) = &mut app.pending {
                     pending.focus = true;
-                } else if app.output.is_some() || app.agent_active {
+                } else if app.output.is_some() || app.chat.active {
                     app.focus = Panel::Output;
                 }
             }

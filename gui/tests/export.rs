@@ -156,7 +156,7 @@ fn a_conversation_is_saved_without_its_tools_and_reasoning() {
     add(&mut rt, |s| {
         if let Some(app) = s.app_mut() {
             app.agent_enabled = true;
-            app.agent_transcript.extend([
+            app.chat.transcript.extend([
                 AgentEntry::UserQuery("Where is the input read?".into()),
                 AgentEntry::Thinking("secretreasoning".into()),
                 AgentEntry::ToolCall {

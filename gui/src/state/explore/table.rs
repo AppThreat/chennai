@@ -58,6 +58,14 @@ impl TableShown {
         }
     }
 
+    /// The same table, with its filter and order, for another tab.
+    pub(super) fn again(&self) -> Self {
+        let mut again = TableShown::new(self.table.clone(), self.kind.clone());
+        again.filter = TextEdit::new(self.filter.text.clone());
+        again.sort = self.sort;
+        again
+    }
+
     /// Give the table its own place to remember where it was scrolled.
     pub(super) fn key_by(&mut self, number: u64) {
         self.grid = TableState::new().key(format!("explore-table-{number}"));
@@ -113,8 +121,7 @@ impl ExploreState {
                     // A table that was left while its rows were ordered is ordered again.
                     return;
                 }
-                let found = s.explore.results.iter_mut().find(|r| r.number == number);
-                if let Some(Data::Table(shown)) = found.map(|r| &mut r.data) {
+                if let Some(Data::Table(shown)) = s.explore.outcome_mut(number).map(|r| &mut r.data) {
                     shown.order = Arc::new(order);
                     shown.ordering = false;
                 }

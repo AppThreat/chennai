@@ -235,12 +235,26 @@ fn intro(k: &Kit) -> El {
     )
 }
 
+/// A tab of the last time, whose result was not kept.
+fn earlier(k: &Kit, asked: &str) -> El {
+    col()
+        .key("restored")
+        .w_full()
+        .gap(8.0)
+        .pt(24.0)
+        .items_center()
+        .child(text("This tab showed the result of").font(k.ty.ui).color(k.c.text_muted))
+        .child(text(visible(asked)).font(k.ty.mono).color(k.c.text_base).max_w(600.0).wrap().selectable(true))
+        .child(text("Nothing was run when the window opened.").font(k.ty.small).color(k.c.text_muted))
+        .child(row().child(button("Run again", State::query_again).build(k).key("run-again")))
+}
+
 /// The section's page.
-pub fn view(s: &State, k: &Kit, _cx: &mut Cx<State>) -> El {
+pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
     let (width, height) = s.window.get();
     let narrow = width < NARROW;
     let body = failure(s, k).unwrap_or_else(|| match s.explore.shown_result() {
-        None => intro(k),
+        None => s.explore.restored.as_ref().map_or_else(|| intro(k), |r| earlier(k, &r.asked)),
         Some(shown) => match &shown.data {
             Data::Table(t) => table::view(s, k, t, shown.number, narrow, height),
             Data::Flows(f) => flows::view(s, k, f, narrow, height),
@@ -253,6 +267,7 @@ pub fn view(s: &State, k: &Kit, _cx: &mut Cx<State>) -> El {
         .min_h(0.0)
         .padding(12.0)
         .gap(8.0)
+        .child(super::tabs::view(s, k, cx))
         .child(command_line(s, k));
     if let Some(list) = suggestions(s, k) {
         page = page.child(list);
@@ -287,6 +302,8 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(t) if t == "s" && s.explore.flows().is_some() => s.toggle_subflows(tx),
         Key::Text(t) if t == "m" && s.explore.flows().is_some() => s.toggle_mitigated(tx),
         Key::Text(t) if t == "e" => open_in_files(s),
+        Key::Text(t) if t == "p" && !s.explore.results.is_empty() => s.pin_result(),
+        Key::Text(t) if t == "o" && !s.explore.results.is_empty() => s.result_in_new_tab(tx),
         Key::Up | Key::Down if s.explore.flows().is_some() => s.move_flow(if ev.key == Key::Up { -1 } else { 1 }, tx),
         Key::Left | Key::Right if s.explore.flows().is_some() => {
             s.move_flow_step(if ev.key == Key::Left { -1 } else { 1 }, tx)

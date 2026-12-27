@@ -303,7 +303,7 @@ fn write_the_pictures_of_the_look() {
         }
         press(stepper.runtime_mut(), rune::Key::Enter, Default::default());
         until!(stepper, |rt| {
-            !rt.state.app().unwrap().agent_active && !rt.state.agent.transcript.answer_before(usize::MAX).is_empty()
+            !rt.state.app().unwrap().chat.active && !rt.state.agent.transcript.answer_before(usize::MAX).is_empty()
         });
         shot!(stepper, &to("answer-end"));
         act!(stepper, |_, tx| tx.scroll_to("transcript", 0.0, 0.0));

@@ -9,7 +9,8 @@ mod flows;
 mod table;
 
 use super::source::CodePane;
-use super::{Jobs, Open, SectionState, State};
+use super::tabs::{Places, Tabs};
+use super::{Jobs, Open, SectionState, State, Tabbed};
 use chennai::model::{FlowSet, ResultTable};
 use chennai::present::{FileIndex, Spot};
 use chennai::views::View;
@@ -67,6 +68,68 @@ pub struct ExploreState {
     taken: u64,
     /// The files of the project, to find the file that a row names.
     pub files: Option<Arc<FileIndex>>,
+    pub tabs: Tabs<ExploreTab>,
+    /// New results go to another tab, so that the one that is shown stays.
+    pub pinned: bool,
+    /// What gave the result that this tab had when the program was left. Nothing is run by
+    /// itself.
+    pub restored: Option<Restored>,
+    pub places: Places,
+    /// The tab whose command the engine works on.
+    pub(super) asked_in: Option<u64>,
+}
+
+/// What a tab of results has of its own.
+#[derive(Default)]
+pub struct ExploreTab {
+    pub line: TextEdit,
+    pub results: Vec<Outcome>,
+    pub at: usize,
+    pub spot: Option<Spot>,
+    pub doc: CodePane,
+    pub pinned: bool,
+    pub places: Places,
+    pub restored: Option<Restored>,
+}
+
+/// A query of an earlier time, which the user can run again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Restored {
+    /// The command line, or the title of the view.
+    pub asked: String,
+    pub view: Option<View>,
+}
+
+impl Tabbed for ExploreState {
+    type Kept = ExploreTab;
+
+    fn tabs(&self) -> &Tabs<ExploreTab> {
+        &self.tabs
+    }
+
+    fn tabs_mut(&mut self) -> &mut Tabs<ExploreTab> {
+        &mut self.tabs
+    }
+
+    fn trade(&mut self, kept: &mut ExploreTab) {
+        use std::mem::swap;
+        swap(&mut self.line, &mut kept.line);
+        swap(&mut self.results, &mut kept.results);
+        swap(&mut self.at, &mut kept.at);
+        swap(&mut self.spot, &mut kept.spot);
+        swap(&mut self.doc, &mut kept.doc);
+        swap(&mut self.pinned, &mut kept.pinned);
+        swap(&mut self.places, &mut kept.places);
+        swap(&mut self.restored, &mut kept.restored);
+        self.suggestions = None;
+        // The details of a row that is left would not be taken, so it is not chosen any more.
+        if let Some(Data::Table(table)) = kept.results.get_mut(kept.at).map(|r| &mut r.data)
+            && table.waiting
+        {
+            table.waiting = false;
+            table.chosen = None;
+        }
+    }
 }
 
 impl ExploreState {
@@ -120,14 +183,33 @@ impl ExploreState {
         self.taken = number;
         // The core keeps the last view after a command that is not one.
         let view = app.view.filter(|v| app.asked == v.title());
+        // A result belongs to the tab that asked for it, and goes with it when that was closed.
+        let shown = self.tabs.current();
+        let asked = self.asked_in.map(|id| self.tabs.index_of(id));
+        if app.pending.is_none() {
+            self.asked_in = None;
+        }
+        if asked == Some(None) {
+            return false;
+        }
+        let asked = asked.flatten();
+        let elsewhere = asked.is_some_and(|at| self.select(at));
         self.add(number, app.asked.clone(), view, data);
+        if elsewhere && let Some(at) = self.tabs.index_of(shown) {
+            self.select(at);
+            return false;
+        }
         true
     }
 
     fn add(&mut self, number: u64, asked: String, view: Option<View>, mut data: Data) {
+        if self.pinned && !self.results.is_empty() {
+            self.add_tab();
+        }
         if let Data::Table(table) = &mut data {
             table.key_by(number);
         }
+        self.restored = None;
         self.results.push(Outcome { number, asked, view, data });
         let mut rows: usize = self.results.iter().map(Outcome::rows).sum();
         while self.results.len() > 1 && (self.results.len() > KEPT || rows > KEPT_ROWS) {
@@ -151,7 +233,20 @@ impl ExploreState {
 
     /// Numbers for those results, apart from the ones of the core.
     fn next_own(&self) -> u64 {
-        self.results.iter().map(|r| r.number).fold(1 << 62, |a, b| a.max(b + 1))
+        let kept = self.tabs.list.iter().flat_map(|t| &t.kept.results);
+        self.results.iter().chain(kept).map(|r| r.number).fold(1 << 62, |a, b| a.max(b + 1))
+    }
+
+    /// The result with this number, in whichever tab it is.
+    pub(super) fn outcome_mut(&mut self, number: u64) -> Option<&mut Outcome> {
+        let kept = self.tabs.list.iter_mut().flat_map(|t| &mut t.kept.results);
+        self.results.iter_mut().chain(kept).find(|r| r.number == number)
+    }
+
+    /// The key that the rows of the shown table scroll under.
+    pub(super) fn table_key(&self) -> Vec<String> {
+        let table = self.shown_result().filter(|r| matches!(r.data, Data::Table(_)));
+        table.map(|r| TableShown::viewport(r.number)).into_iter().collect()
     }
 
     fn forget_place(&mut self) {
@@ -223,6 +318,51 @@ impl State {
         if self.section == super::Section::Explore {
             self.toasts.truncate(before);
         }
+    }
+
+    pub(super) fn explore_tab_shown(&mut self, tx: &mut Tx) {
+        let Some(project) = self.hub.project(self.shown) else { return };
+        let explore = &mut self.explore;
+        explore.doc.resume(project.root(), &self.jobs, |s| &mut s.explore.doc);
+        explore.doc.back(tx);
+        if explore.table().is_some_and(|t| t.ordering) {
+            explore.reorder(&self.jobs);
+        }
+    }
+
+    /// Put the shown result into a tab of its own too.
+    pub fn result_in_new_tab(&mut self, tx: &mut Tx) {
+        let Some(shown) = self.explore.shown_result() else { return };
+        let asked = shown.asked.clone();
+        let view = shown.view;
+        let data = match &shown.data {
+            Data::Table(t) => Data::Table(Box::new(t.again())),
+            Data::Flows(f) => Data::Flows(FlowsShown::new((*f.set).clone())),
+        };
+        let number = self.explore.next_own();
+        self.new_tab(tx);
+        self.explore.add(number, asked, view, data);
+        if let Some(project) = self.hub.project(self.shown) {
+            let spot = self.explore.flows().map_or_else(|| self.explore.table().and_then(TableShown::spot), FlowsShown::spot);
+            self.explore.show(spot, &project, &self.jobs);
+        }
+        if self.explore.table().is_some_and(|t| !t.filter.text.is_empty() || t.sort.is_some()) {
+            self.explore.reorder(&self.jobs);
+        }
+    }
+
+    /// Run the query that the tab had before the program was last left.
+    pub fn query_again(&mut self, tx: &mut Tx) {
+        let Some(restored) = self.explore.restored.clone() else { return };
+        self.explore_command(tx, |app| match restored.view {
+            Some(view) => app.show_view(view),
+            None => app.execute(&restored.asked),
+        });
+    }
+
+    /// Keep the shown tab as it is: the next result comes in another one.
+    pub fn pin_result(&mut self) {
+        self.explore.pinned = !self.explore.pinned;
     }
 
     /// Go to the result before the one that is shown, or after it.

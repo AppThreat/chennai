@@ -52,6 +52,50 @@ interface, and the first page offers to open again those that were open when eit
 
 ![The workflows of one project beside the list of several projects](images/desktop-projects.png)
 
+## Tabs
+
+Agent, Explore and Files each have a strip of tabs, and every project has its own. Cmd+T (Ctrl+T on Linux and Windows)
+or the `+` of the strip opens a tab, and Cmd or Ctrl with W, the cross of a tab or a click with the middle button closes
+one. When there is nothing to close, Cmd+W closes the window on macOS as before. Cmd or Ctrl with Shift and `[` or `]`,
+or with Page Up and Page Down, goes to the tab before and after. Tabs can be dragged into another order, and a strip
+with many of them scrolls. Each tab keeps where it was scrolled to, what was chosen and filtered, and what was typed but
+not sent.
+
+Each tab of Agent is a conversation of its own, and several are answered at the same time. The mark of a tab shows with its
+shape whether it runs (a triangle), waits for its turn (a clock), has something new (a dot) or failed (a cross), and
+the tooltip and the name for a screen reader say it in words. Its title is the first question; a double
+click or F2 gives it another name. Closing a conversation that is not answered yet asks first and stops the run. What had
+arrived of the answer is kept with the conversation, marked as stopped. How many conversations are answered at once, over all projects, is
+`conversations_at_once` in the [limits](configuration.md#limits-for-several-projects), which is 4 unless you change it.
+
+A result of a new query goes to the tab that asked for it, where Back still reaches the earlier one. Pin the tab (`p`)
+to keep what it shows: the next result then comes in a new tab. `o` opens the shown result in a new tab. In
+Files, a click shows a file in the tab on screen and `t`, or the button above the file, opens it in a tab of its own.
+The tree and its filter are the same in every tab.
+
+The tabs of each project come back when it is opened again. Conversations are read from those that are kept in the
+project, files by their paths, and a result only as the command or view that gave it, with "Run again": nothing is
+run, sent to a model or evaluated by itself. A question for a model is not offered to be run again. Text that was
+typed but not sent comes back too, unless it looks like a secret. With `conversations = false` no conversation is named in what is remembered. "Earlier"
+(`h`) lists the conversations that are kept for the project, filtered by the words of their first question, and opens
+one in a tab.
+
+## Settings
+
+Cmd or Ctrl and the comma open the settings page, as do the File menu and the command palette, also while no project
+is open. It shows and changes what `~/.config/chennai/config.toml` says about how much happens at once, whether
+conversations are kept, and the provider, model and effort ([configuration](configuration.md)), and it has the theme
+of the window. Each line says when a change applies: conversations and workflows at once and keeping conversations
+apply at once, model calls and analyzers at once after chennai is started again, and provider, model and effort to
+projects and workflows that are started afterwards. Where a command-line option or an environment variable wins over
+the file, the line says which. A key of a model is never shown or written: the page names the variable that it comes
+from and says whether it is set.
+
+The file is read each time the page is opened. A change keeps its comments, its order and the keys that the page does
+not show, and is written to another file that then takes its place. A file that chennai cannot read is left as it is,
+with what is wrong with it on the page. "Open the file" opens it in the editor of `VISUAL` or `EDITOR` when that one
+has a window of its own, and otherwise in what the system opens a text file with.
+
 ## What it shows
 
 ### Overview
@@ -176,7 +220,8 @@ a project.
 
 ## What it keeps
 
-The theme, the size of code text, whether long lines wrap, the size of the window and the section are kept in `~/.config/chennai/gui.json`, the list of projects in
-`~/.config/chennai/sessions.json`. Decisions go to the
+The theme, the size of code text, whether long lines wrap, the size of the window and the section are kept in
+`~/.config/chennai/gui.json`, the list of projects in `~/.config/chennai/sessions.json`, and the tabs of each project in
+`~/.config/chennai/tabs.json`. Decisions go to the
 same file in the project as those of `chennai triage`. The program contacts nothing by itself. The analyzers and the model
 that you configure do what they do for the terminal interface.

@@ -41,6 +41,21 @@ pub fn items(recent: &[PathBuf]) -> Vec<MenuItem<State>> {
     let mut items = vec![
         file(key(MenuItem::new("Open folder...", |_, tx| views::start::choose_folder(tx)), "mod+o")),
         file(MenuItem::submenu("Open recent", projects).enabled(!recent.is_empty())),
+        file(key(open_only("New tab", |s, tx| s.new_tab(tx)), "mod+t")),
+        // It takes the chord of the system's entry, and does the same without a tab to close.
+        file(key(
+            MenuItem::new("Close tab", |s: &mut State, tx| {
+                if !s.dialog_open() {
+                    s.close_tab_or_window(tx);
+                }
+            }),
+            "mod+w",
+        )),
+        file(key(MenuItem::new("Settings...", |s: &mut State, _| {
+            if s.preferences.is_some() || !s.dialog_open() {
+                s.show_preferences();
+            }
+        }), "mod+,")),
         file(MenuItem::new("Close project", |s: &mut State, tx| {
             s.save_settings();
             s.shut(tx);
@@ -69,18 +84,17 @@ pub fn items(recent: &[PathBuf]) -> Vec<MenuItem<State>> {
         )),
         view(key(open_only("Show or hide the sidebar", |s, _| s.sidebar.toggle()), "mod+b")),
         view(MenuItem::submenu("Theme", themes)),
-        view(key(
-            MenuItem::new("Choose a theme...", |s: &mut State, tx| {
-                if !s.dialog_open() {
-                    s.open_theme_picker(tx);
-                }
-            }),
-            "mod+t",
-        )),
+        view(MenuItem::new("Choose a theme...", |s: &mut State, tx| {
+            if !s.dialog_open() {
+                s.open_theme_picker(tx);
+            }
+        })),
         view(key(MenuItem::new("Larger code text", |s: &mut State, tx| s.size_code(1, tx)), "mod+=")),
         view(key(MenuItem::new("Smaller code text", |s: &mut State, tx| s.size_code(-1, tx)), "mod+-")),
         view(key(MenuItem::new("Usual code text", |s: &mut State, tx| s.size_code(0, tx)), "mod+0")),
         view(MenuItem::new("Wrap long lines", |s: &mut State, tx| s.toggle_wrap(tx))),
+        view(key(open_only("Previous tab", |s, tx| s.step_tab(-1, tx)), "mod+shift+[")),
+        view(key(open_only("Next tab", |s, tx| s.step_tab(1, tx)), "mod+shift+]")),
         go(key(open_only("Back", |s, tx| s.travel(false, tx)), "mod+[")),
         go(key(open_only("Forward", |s, tx| s.travel(true, tx)), "mod+]")),
         MenuItem::new("Keys of the window", |s: &mut State, _| s.keys_shown = true).menu("Help"),

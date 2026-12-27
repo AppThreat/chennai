@@ -675,13 +675,7 @@ pub fn run_orchestrator_async(
     tx: mpsc::Sender<AgentEvent>,
 ) {
     // Load persisted Process Note so interrupted runs resume with working memory.
-    {
-        let persisted = ProcessNote::load(ctx.source_root.as_deref());
-        if !persisted.is_empty() {
-            let mut note = ctx.process_note.lock().unwrap();
-            *note = persisted;
-        }
-    }
+    ctx.take_up_note();
 
     // Build the orchestrator prompt with the dynamically discovered role menu.
     let base = ctx.source_root.as_ref()
@@ -1045,6 +1039,7 @@ mod tests {
             findings: Arc::new(Mutex::new(FindingSet::new())),
             token_ledger: Arc::new(Mutex::new(TokenLedger::default())),
             process_note: Arc::new(Mutex::new(ProcessNote::default())),
+            note: None,
             run_profile: Arc::new(Mutex::new(RunProfile::new())),
             run: Default::default(),
             max_subagents: 8,

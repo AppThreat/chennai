@@ -133,7 +133,7 @@ impl App {
                 Err(mpsc::TryRecvError::Empty) => break,
             }
         }
-        let in_use = self.agent_active || self.scan_is_running() || self.whole.is_busy() || self.result_rx.is_some() || self.pending.is_some();
+        let in_use = self.any_running() || self.scan_is_running() || self.whole.is_busy() || self.result_rx.is_some() || self.pending.is_some();
         // A check that runs may have looked before the new analysis was there.
         if self.analysis.due && self.analysis.job.is_none() {
             self.analysis.due = false;

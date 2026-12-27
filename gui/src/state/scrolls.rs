@@ -34,6 +34,16 @@ impl Scrolls {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).keys().cloned().collect()
     }
 
+    pub fn get(&self, key: &str) -> Option<(f32, f32)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).get(key).copied()
+    }
+
+    /// Scroll `key` to a place that was noted before.
+    pub fn put(&self, key: &str, at: (f32, f32), tx: &mut Tx) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(key.to_string(), at);
+        tx.scroll_to_instant(key.to_string(), at.0, at.1);
+    }
+
     /// Scroll to the places of this project, and to the start where another one had scrolled.
     pub fn restore(&self, others: Vec<String>, tx: &mut Tx) {
         let places = self.0.lock().unwrap_or_else(PoisonError::into_inner);

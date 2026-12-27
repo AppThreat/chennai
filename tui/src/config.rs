@@ -91,6 +91,9 @@ pub struct Limits {
     pub model_calls: usize,
     /// Workflows that run at once. The others wait in a queue.
     pub workflows: usize,
+    /// Conversations with the agent that are answered at once, over all open projects. The
+    /// others wait their turn.
+    pub conversations: usize,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -106,6 +109,7 @@ struct LimitsTable {
     analyzers: Option<usize>,
     model_calls: Option<usize>,
     workflows: Option<usize>,
+    conversations_at_once: Option<usize>,
 }
 
 impl Limits {
@@ -113,6 +117,11 @@ impl Limits {
     pub fn load() -> Self {
         let written = std::fs::read_to_string(Config::config_path()).unwrap_or_default();
         Self::read(&written, crate::machine::memory())
+    }
+
+    /// From the text of a config file.
+    pub fn from_text(text: &str) -> Self {
+        Self::read(text, crate::machine::memory())
     }
 
     /// From the text of a config file, on a machine with `memory` bytes where that is known.
@@ -125,6 +134,7 @@ impl Limits {
             analyzers: file.analyzers.unwrap_or(if large { 2 } else { 1 }).max(1),
             model_calls: file.model_calls.unwrap_or(crate::shared::slots::MODEL_CALLS_AT_ONCE).max(1),
             workflows: file.workflows.unwrap_or(2).max(1),
+            conversations: file.conversations_at_once.unwrap_or(crate::app::CONVERSATIONS_AT_ONCE).max(1),
         }
     }
 }
@@ -260,6 +270,12 @@ impl Config {
         let conversations = file_cfg.conversations.unwrap_or(true);
 
         Config { conversations, provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, compaction_tokens, role_models, role_efforts, debug: false, orchestrate, max_subagents, turn_budget, token_budget, requested_token_budget }
+    }
+
+    /// Why chennai would not read `text` as its config file, and so would go by none of it.
+    pub fn problem(text: &str) -> Option<String> {
+        let why = toml::from_str::<FileConfig>(text).err().or_else(|| toml::from_str::<LimitsFile>(text).err())?;
+        Some(why.to_string().trim().to_string())
     }
 
     /// Read the config file at `~/.config/chennai/config.toml`.

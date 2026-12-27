@@ -244,7 +244,7 @@ fn two_sessions_that_save_at_once_leave_two_reports() {
     let dir = tempfile::tempdir().unwrap();
     for text in ["first", "second"] {
         let mut app = crate::app::App::new(None, "x.atom".into(), Default::default(), None);
-        app.agent_transcript.push(crate::app::AgentEntry::Text(text.into()));
+        app.chat.transcript.push(crate::app::AgentEntry::Text(text.into()));
         app.save_report(dir.path());
     }
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2, "one answer was written over the other");

@@ -13,6 +13,8 @@ publish = false
 
 [dependencies]
 chennai = { path = "../tui" }
+chrono = "0.4"
+toml_edit = "0.25"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

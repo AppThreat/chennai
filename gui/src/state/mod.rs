@@ -19,7 +19,10 @@ pub mod rich;
 pub mod projects;
 pub mod scrolls;
 mod commands;
+pub mod preferences;
+mod restore;
 mod section;
+pub mod tabs;
 pub mod settings;
 pub mod source;
 pub mod start;
@@ -27,6 +30,7 @@ pub mod themes;
 pub mod workflows;
 
 pub use jobs::Jobs;
+pub use tabs::Tabbed;
 
 use chennai::app::{App, InitPhase};
 use chennai::findings::editor::EditorCommand;
@@ -139,6 +143,9 @@ pub struct State {
     pub patching: Option<(Vec<String>, usize)>,
     /// Where the pages of the project were scrolled to.
     pub scrolls: scrolls::Scrolls,
+    /// Whether the tabs of the last time were brought back, or none were kept. Until then they
+    /// are not written over.
+    tabs_restored: bool,
     pub sidebar: PaneState,
     /// Called by the threads of the core, set at the start of the app.
     pub waker: Waker,
@@ -150,6 +157,9 @@ pub struct State {
     pub look: crate::views::look::Cache,
     /// Where the settings are written. Without one nothing is remembered, as in tests.
     pub settings_file: Option<PathBuf>,
+    /// The settings page, while it is open.
+    pub preferences: Option<preferences::Preferences>,
+    writes: preferences::Writes,
     /// Why the settings were not written, until it has been said in the window.
     unsaved: Option<String>,
     pub toasts: Vec<Toast>,
@@ -197,6 +207,7 @@ impl Default for State {
             compare: false,
             patching: None,
             scrolls: Default::default(),
+            tabs_restored: false,
             sidebar: PaneState::default(),
             waker: Waker::default(),
             palette: Default::default(),
@@ -204,6 +215,8 @@ impl Default for State {
             themes: Default::default(),
             look: Default::default(),
             settings_file: None,
+            preferences: None,
+            writes: Default::default(),
             unsaved: None,
             toasts: Vec::new(),
             menu: Vec::new(),
@@ -364,6 +377,7 @@ impl State {
         self.save_settings();
         self.go(self.section);
         self.tick(tx);
+        self.restore_tabs();
     }
 
     /// Take the news of the starts, also of those of projects that are not on screen.

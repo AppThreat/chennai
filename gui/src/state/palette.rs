@@ -22,7 +22,17 @@ pub enum Own {
     Sidebar,
     Export,
     ShowExport,
+    Preferences,
     Go(Section),
+    NewTab,
+    CloseTab,
+    NextTab,
+    PreviousTab,
+    RenameTab,
+    PinResult,
+    ResultInTab,
+    FileInTab,
+    Earlier,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +85,16 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
         (Own::Keys, "Keys of the window (?)".to_string(), "Every action has a key"),
         (Own::Export, format!("Export to a file ({})", super::command_key("E")), "Save what is shown"),
         (Own::ShowExport, "Show the last export in the file manager".to_string(), "Open its folder"),
+        (Own::Preferences, format!("Settings ({})", super::command_key(",")), "Limits, conversations, model and theme"),
+        (Own::NewTab, format!("New tab ({})", super::command_key("T")), "A conversation, a result or a file beside this one"),
+        (Own::CloseTab, format!("Close tab ({})", super::command_key("W")), "The conversation, result or file on screen"),
+        (Own::NextTab, format!("Next tab ({})", super::command_key("Shift+]")), "Of Agent, Explore or Files"),
+        (Own::PreviousTab, format!("Previous tab ({})", super::command_key("Shift+[")), "Of Agent, Explore or Files"),
+        (Own::RenameTab, "Rename conversation (F2)".to_string(), "Give the tab of the agent a name"),
+        (Own::PinResult, "Pin or unpin result (p)".to_string(), "New results come in another tab"),
+        (Own::ResultInTab, "Open result in a new tab (o)".to_string(), "Keep it beside the next one"),
+        (Own::Earlier, "Open an earlier conversation (h)".to_string(), "Those that are kept for this project"),
+        (Own::FileInTab, "Open file in a new tab (t)".to_string(), "Keep it beside the next one"),
     ]);
     items
 }

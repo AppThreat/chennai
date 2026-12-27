@@ -673,14 +673,14 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         (Context::Agent, Action::PageUp) => app.agent_page_up(),
         (Context::Agent, Action::PageDown) => app.agent_page_down(),
         (Context::Agent, Action::Top) => {
-            app.agent_scroll = 0;
-            app.agent_lines.moved = 0;
-            app.agent_auto_scroll = false;
+            app.chat.scroll = 0;
+            app.chat.lines.moved = 0;
+            app.chat.auto_scroll = false;
         }
-        (Context::Agent, Action::Bottom) => app.agent_auto_scroll = true,
+        (Context::Agent, Action::Bottom) => app.chat.auto_scroll = true,
         (_, Action::Thinking) => {
-            app.agent_thinking_expanded = !app.agent_thinking_expanded;
-            let how = if app.agent_thinking_expanded { "expanded" } else { "collapsed" };
+            app.chat.thinking_expanded = !app.chat.thinking_expanded;
+            let how = if app.chat.thinking_expanded { "expanded" } else { "collapsed" };
             app.status = format!("thinking: {how}");
         }
         (_, Action::ClearAnswer) => {
@@ -710,7 +710,7 @@ fn has_work(app: &App) -> bool {
         || app.backend.is_some()
         || !app.findings.all.is_empty()
         || app.pending.is_some()
-        || app.agent_active
+        || app.chat.active
         || app.scan_is_running()
         || app.init_phase == InitPhase::Starting && !app.bg_progress.lock().unwrap().is_empty()
 }
@@ -729,7 +729,7 @@ fn go_back(app: &mut App) {
     if stop(app) {
         return;
     }
-    let other_view = app.output.is_some() || app.flows.is_some() || !app.agent_transcript.is_empty();
+    let other_view = app.output.is_some() || app.flows.is_some() || !app.chat.transcript.is_empty();
     if app.focus == Panel::Repl {
         if app.repl.text().is_empty() {
             app.focus = Panel::Output;
@@ -756,7 +756,7 @@ fn stop(app: &mut App) -> bool {
     if app.flow_cancel.is_some() {
         app.cancel_flow();
         app.status = "cancelled".into();
-    } else if app.agent_active {
+    } else if app.chat.active {
         app.cancel_agent();
         app.status = "agent cancelled".into();
     } else {
