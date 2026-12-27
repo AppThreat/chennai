@@ -392,7 +392,7 @@ impl GraphShown {
         if fit >= READABLE {
             return self.camera.fit(tx);
         }
-        let start = self.chosen_item().or_else(|| first_node(&view));
+        let start = first_node(&view);
         let Some(start) = start.map(|i| &view.items[i]) else { return self.camera.fit(tx) };
         let along = usize::from(view.down);
         let pan = [0, 1].map(|a| {
@@ -551,7 +551,10 @@ impl State {
         let Some(number) = self.explore.shown_result().map(|o| o.number) else { return };
         let Some(shown) = self.graph_shown_mut() else { return };
         // The place of the graph before it has been drawn once.
-        let size = [(width - 660.0).max(240.0), (height - 260.0).max(160.0)];
+        let size = match width < crate::views::explore::NARROW {
+            true => [(width - 240.0).max(240.0), (height * 0.6).max(160.0)],
+            false => [(width - 600.0).max(240.0), (height - 200.0).max(160.0)],
+        };
         shown.asked += 1;
         shown.over = None;
         let (asked, source, open) = (shown.asked, shown.source.clone(), shown.open.clone());
@@ -608,7 +611,11 @@ impl State {
                     shown.chosen = shown.graph.as_ref().zip(shown.at_step.as_ref()).and_then(|(g, at)| node_at(g, at));
                     s.follow_node(tx);
                 }
-                s.reveal_chosen(tx);
+                // A graph opens at its start, wherever the chosen node is. A later layout keeps
+                // that node in sight.
+                if !first && s.graph().is_some_and(|g| !g.camera.fitted()) {
+                    s.reveal_chosen(tx);
+                }
             },
         );
     }

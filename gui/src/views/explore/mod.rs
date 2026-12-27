@@ -21,7 +21,7 @@ pub use graph::GRAPH;
 pub const CODE: &str = "explore-code";
 const INPUT: &str = "explore-line";
 /// In a narrower window the details go under the result.
-const NARROW: f32 = 1040.0;
+pub const NARROW: f32 = 1040.0;
 
 /// A small button with its key.
 pub(super) fn button(label: impl Into<String>, act: impl Fn(&mut State, &mut Tx) + 'static) -> Button {
