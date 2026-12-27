@@ -1,0 +1,20 @@
+tui/src/setup/plugin.rs
+  s_7bc4d839f93d80::t_5901086fa413e7 9
+  s_7bc4d839f93d80::t_755b62356f91b2 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c5377ac91da82be0ca61ae4207c63a04d4831a14",
+  "prompts": {},
+  "sessions": {
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
