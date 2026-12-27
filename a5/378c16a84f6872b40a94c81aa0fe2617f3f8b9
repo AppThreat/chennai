@@ -1,0 +1,133 @@
+ci/verify_labels.py
+  s_7bc4d839f93d80::t_5018175b89af27 1-346
+  s_7bc4d839f93d80::t_3bcbfcbd7fd185 347-350
+bench/src/facts.rs
+  s_7bc4d839f93d80::t_534705ba9c289e 1-596
+  s_7bc4d839f93d80::t_eb7c4fe3b60ebf 597-603
+bench/src/facts_tests.rs
+  s_7bc4d839f93d80::t_d2b9b69590e77e 1-265
+bench/README.md
+  s_7bc4d839f93d80::t_db8aee321157f7 135-152,201-232,285-286,356,358
+bench/corpus/anonymous-delete-spring-fixed/case.toml
+  s_7bc4d839f93d80::t_1e3eb85223a1dd 1-6
+bench/corpus/anonymous-delete-spring-fixed/src/shop/OrderController.java
+  s_7bc4d839f93d80::t_99d71a221cd3e8 1-27
+bench/corpus/anonymous-delete-spring/case.toml
+  s_7bc4d839f93d80::t_59f12a87ab2093 1-21
+bench/corpus/anonymous-delete-spring/src/shop/OrderController.java
+  s_7bc4d839f93d80::t_fcbd8ad9b4a5ea 1-26
+bench/corpus/decode-order-flask-fixed/case.toml
+  s_7bc4d839f93d80::t_6acb7c009027a6 1-6
+bench/corpus/decode-order-flask-fixed/src/app.py
+  s_7bc4d839f93d80::t_9ad613ddd88b82 1-26
+bench/corpus/decode-order-flask/case.toml
+  s_7bc4d839f93d80::t_01de04e8d6ea6c 1-22
+bench/corpus/decode-order-flask/src/app.py
+  s_7bc4d839f93d80::t_02a4437c67a644 1-26
+bench/corpus/host-pattern-express-fixed/case.toml
+  s_7bc4d839f93d80::t_968764d23bf7bc 1-6
+bench/corpus/host-pattern-express-fixed/src/app.js
+  s_7bc4d839f93d80::t_971933e647f440 1-23
+bench/corpus/host-pattern-express/case.toml
+  s_7bc4d839f93d80::t_6f1c3a35d29b00 1-21
+bench/corpus/host-pattern-express/src/app.js
+  s_7bc4d839f93d80::t_d6cedc98265851 1-23
+bench/corpus/host-suffix-flask-fixed/case.toml
+  s_7bc4d839f93d80::t_ca1da8e8196be3 1-6
+bench/corpus/host-suffix-flask-fixed/src/app.py
+  s_7bc4d839f93d80::t_d91bd02508f088 1-27
+bench/corpus/host-suffix-flask/case.toml
+  s_7bc4d839f93d80::t_8d325af4397bd4 1-21
+bench/corpus/host-suffix-flask/src/app.py
+  s_7bc4d839f93d80::t_59d8e181a20f22 1-30
+bench/corpus/owner-check-express-fixed/case.toml
+  s_7bc4d839f93d80::t_b373db4871ae67 1-6
+bench/corpus/owner-check-express-fixed/src/app.js
+  s_7bc4d839f93d80::t_eef2f45a6bac20 1-22
+bench/corpus/owner-check-express/case.toml
+  s_7bc4d839f93d80::t_c88ecee182476f 1-21
+bench/corpus/owner-check-express/src/app.js
+  s_7bc4d839f93d80::t_53baec7c16abb2 1-22
+bench/corpus/path-filter-flask-fixed/case.toml
+  s_7bc4d839f93d80::t_aa623da4ea9b22 1-6
+bench/corpus/path-filter-flask-fixed/src/app.py
+  s_7bc4d839f93d80::t_4a29c4d5e8d232 1-26
+bench/corpus/path-filter-flask/case.toml
+  s_7bc4d839f93d80::t_4e73eb8548bcda 1-21
+bench/corpus/path-filter-flask/src/app.py
+  s_7bc4d839f93d80::t_4cdd1d4d7b9d0b 1-28
+bench/corpus/path-prefix-spring-fixed/case.toml
+  s_7bc4d839f93d80::t_afc0eda6124b48 1-6
+bench/corpus/path-prefix-spring-fixed/src/shop/FileController.java
+  s_7bc4d839f93d80::t_887862fb3b3f53 1-23
+bench/corpus/path-prefix-spring/case.toml
+  s_7bc4d839f93d80::t_0c1f8be91193dd 1-21
+bench/corpus/path-prefix-spring/src/shop/FileController.java
+  s_7bc4d839f93d80::t_1927294f2f063e 1-23
+bench/corpus/price-client-flask-fixed/case.toml
+  s_7bc4d839f93d80::t_555c76600fbbf4 1-6
+bench/corpus/price-client-flask-fixed/src/app.py
+  s_7bc4d839f93d80::t_c11b2036819b8c 1-41
+bench/corpus/price-client-flask/case.toml
+  s_7bc4d839f93d80::t_22382c758540b1 1-20
+bench/corpus/price-client-flask/src/app.py
+  s_7bc4d839f93d80::t_a01e380095ebc5 1-30
+bench/corpus/quote-number-flask-fixed/case.toml
+  s_7bc4d839f93d80::t_634c7c2f40b85a 1-6
+bench/corpus/quote-number-flask-fixed/src/app.py
+  s_7bc4d839f93d80::t_bd4da4c9b2de52 1-15
+bench/corpus/quote-number-flask/case.toml
+  s_7bc4d839f93d80::t_89413743754019 1-21
+bench/corpus/quote-number-flask/src/app.py
+  s_7bc4d839f93d80::t_de43776cbb2fc1 1-19
+bench/corpus/role-body-express-fixed/case.toml
+  s_7bc4d839f93d80::t_450957472fad7c 1-6
+bench/corpus/role-body-express-fixed/src/app.js
+  s_7bc4d839f93d80::t_8454d78f027b78 1-33
+bench/corpus/role-body-express/case.toml
+  s_7bc4d839f93d80::t_3bcaeacf8162ea 1-21
+bench/corpus/role-body-express/src/app.js
+  s_7bc4d839f93d80::t_a0f3aca1ecc296 1-33
+bench/corpus/shell-list-flask-fixed/case.toml
+  s_7bc4d839f93d80::t_e38222f6b54486 1-6
+bench/corpus/shell-list-flask-fixed/src/app.py
+  s_7bc4d839f93d80::t_af10cbbd6c8a94 1-27
+bench/corpus/shell-list-flask/case.toml
+  s_7bc4d839f93d80::t_2d395cdce86be8 1-21
+bench/corpus/shell-list-flask/src/app.py
+  s_7bc4d839f93d80::t_7ffe6a40d0103c 1-25
+bench/fixtures/replay/expected/rollup.json
+  s_7bc4d839f93d80::t_80b70b627b2dc2 23-26,160-163,186-189,212-215,238-241,278-281,297-300,316-319,342-345,361-364
+bench/fixtures/replay/expected/rollup.md
+  s_7bc4d839f93d80::t_5db30318b599e2 3-5,19-20
+bench/scan-expected.toml
+  s_7bc4d839f93d80::t_e936db14c106f1 4-10,15-17,20,23-24,29-31
+bench/src/corpus.rs
+  s_7bc4d839f93d80::t_0fc38990b1dd86 64-113,137-142,209-213,275,281,291-327,369-375
+bench/src/main.rs
+  s_7bc4d839f93d80::t_c7e1d80e2d68f7 7,17,44-45,124
+bench/src/output.rs
+  s_7bc4d839f93d80::t_26753caea944f9 53-61,72-74,160-161,167-179,221,241,307-324
+bench/src/report.rs
+  s_7bc4d839f93d80::t_e8c63c6cd69569 79-81,96-98,204-205,211,225-227,412-418,624
+bench/src/run.rs
+  s_7bc4d839f93d80::t_7cf67d3999d75d 157,179
+bench/src/scoring.rs
+  s_7bc4d839f93d80::t_6dd25f106d4596 17,64-68,86-88,117,147-153,156-163,285-286,298,341-375
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a5378c16a84f6872b40a94c81aa0fe2617f3f8b9",
+  "prompts": {},
+  "sessions": {
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
