@@ -1,0 +1,121 @@
+gui/Cargo.lock
+  s_7bc4d839f93d80::t_909f0d2f2a337d 1923,1971-1983
+gui/Cargo.toml
+  s_7bc4d839f93d80::t_c15aa34cdc37c2 27
+"gui/assets/themes/Catppuccin Latte"
+  s_7bc4d839f93d80::t_47b545b2ff6fd8 1-22
+"gui/assets/themes/Catppuccin Mocha"
+  s_7bc4d839f93d80::t_87e37dadb20629 1-22
+gui/assets/themes/Catppuccin-LICENSE.txt
+  s_7bc4d839f93d80::t_244ed9b2c09f53 1-21
+gui/assets/themes/Dracula
+  s_7bc4d839f93d80::t_9c3de83ea64587 1-22
+gui/assets/themes/Dracula-LICENSE.txt
+  s_7bc4d839f93d80::t_a5a6ee9dfb09d9 1-21
+gui/assets/themes/Nord
+  s_7bc4d839f93d80::t_24d2c95dc73b5f 1-22
+gui/assets/themes/Nord-LICENSE.txt
+  s_7bc4d839f93d80::t_46a83cb21d4f7d 1-21
+"gui/assets/themes/One Half Light"
+  s_7bc4d839f93d80::t_6e669ea94b35ba 1-22
+gui/assets/themes/OneHalf-LICENSE.txt
+  s_34b6354e32c842::t_9dfe989e53d340 1-21
+"gui/assets/themes/Rose Pine"
+  s_7bc4d839f93d80::t_2ad2138d0b1a30 1-22
+"gui/assets/themes/Rose Pine Dawn"
+  s_7bc4d839f93d80::t_9feda1071c3c7c 1-22
+gui/assets/themes/RosePine-LICENSE.txt
+  s_7bc4d839f93d80::t_0f25c1b5504beb 1-21
+gui/assets/themes/Solarized-LICENSE.txt
+  s_34b6354e32c842::t_8365b366087f21 1-20
+"gui/assets/themes/iTerm2 Solarized Light"
+  s_7bc4d839f93d80::t_06aa2276d8115a 1-22
+gui/assets/themes/iTerm2ColorSchemes-LICENSE.txt
+  s_34b6354e32c842::t_50c374fc758bdf 1-25
+gui/src/app.rs
+  s_7bc4d839f93d80::t_5c41b203d12e94 5-6,40-42,66-73,92-93,104-105,127-130,219,221,223-229,236
+gui/src/args.rs
+  s_7bc4d839f93d80::t_098010557d63c5 42
+gui/src/menu.rs
+  s_7bc4d839f93d80::t_df05d5a2d24ab4 59,71-82
+gui/src/state/agent/mod.rs
+  s_7bc4d839f93d80::t_5498f59cd0df4c 10
+gui/src/state/agent/transcript.rs
+  s_7bc4d839f93d80::t_849471d57d1396 5,118-122,150-169,183-185,232
+gui/src/state/mod.rs
+  s_7bc4d839f93d80::t_a24749fab3500d 16-17,25,143-146,199-200,236
+gui/src/state/palette.rs
+  s_7bc4d839f93d80::t_ad5c734c18a4b4 19-20,67-71
+gui/src/state/picker.rs
+  s_7bc4d839f93d80::t_9c54c7e4cd8dd4 1-238
+gui/src/state/rich.rs
+  s_7bc4d839f93d80::t_8d5dbf338e2e97 1-154
+gui/src/state/settings.rs
+  s_7bc4d839f93d80::t_7303dfe6dc10ac 39-45,85-92,119-131
+gui/src/state/source.rs
+  s_7bc4d839f93d80::t_91f7d52558fce2 5-6,23-25,34,36-37,40-42,74-102,105,108,144-165,241,250-259
+gui/src/state/themes.rs
+  s_7bc4d839f93d80::t_dc7a9f983e49ca 1-448
+gui/src/views/agent/blocks.rs
+  s_7bc4d839f93d80::t_3c27a685f81337 5-7,10,12,36-37,41-42,60,63,68-70,72,76,104-105,128,139-140,149-157,178,183-187,190
+gui/src/views/agent/mod.rs
+  s_7bc4d839f93d80::t_4b67a5faac2f5d 15
+gui/src/views/code.rs
+  s_7bc4d839f93d80::t_8f50cec3a07fc4 4,6-7,10,15-18,44-51,53,60-75,77-78,80,83-86,88-90,93-118,120-123,126,129,134-186,188-189,193-194,198-199,202-205,210-213,215-233,245-250
+gui/src/views/detail.rs
+  s_7bc4d839f93d80::t_ba11ef8bc51ec0 7-8,17,188,242-246,249-254,257,259-260,289
+gui/src/views/dialogs.rs
+  s_7bc4d839f93d80::t_0f7d6494d33049 147-149,289,295
+gui/src/views/explore/flows.rs
+  s_7bc4d839f93d80::t_c51663ac24a49b 182
+gui/src/views/explore/table.rs
+  s_7bc4d839f93d80::t_a6b4041e790b23 248
+gui/src/views/files.rs
+  s_7bc4d839f93d80::t_3b8b1cc028f159 240
+gui/src/views/keys.rs
+  s_7bc4d839f93d80::t_eb2eaf9e5c2b48 49-51
+gui/src/views/look.rs
+  s_7bc4d839f93d80::t_2514dbfbc37f19 1-408
+gui/src/views/mod.rs
+  s_7bc4d839f93d80::t_dd14cfdec5a600 13-14,18,29-30,32-45,82-83,87,91,94,96,99,101-102
+gui/src/views/rich.rs
+  s_7bc4d839f93d80::t_88acf596a8a18d 1-62
+gui/src/views/sidebar.rs
+  s_7bc4d839f93d80::t_4cf1196b26b14e 41-48,65-79,86,88
+gui/src/views/themes.rs
+  s_7bc4d839f93d80::t_c931fc938323c0 1-153
+gui/tests/agent.rs
+  s_7bc4d839f93d80::t_b8e2f252bf2aa9 64,271-281
+gui/tests/look.rs
+  s_7bc4d839f93d80::t_947a99fa436505 1-79
+gui/tests/themes.rs
+  s_7bc4d839f93d80::t_1b90009c21c7c5 1-118
+scripts/notices.py
+  s_7bc4d839f93d80::t_d4049283a2aefc 2,156-161,193
+tui/src/cli/gui.rs
+  s_7bc4d839f93d80::t_a66c03ef33f3f6 58-59,61-62,246-252
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bc5729909dcd91a454ac41f374afc53378494790",
+  "prompts": {},
+  "sessions": {
+    "s_34b6354e32c842": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "80d61050-a316-4f5b-9b1a-2a088d3f2583",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    },
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
