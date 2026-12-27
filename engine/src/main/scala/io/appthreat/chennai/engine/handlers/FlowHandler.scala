@@ -16,7 +16,7 @@ import scala.util.Try
   * `Path` into a structured `FlowSet` the TUI renders as a master/detail flow view.
   *
   * Unlike [[QueryHandler]] (flat tables), flows are inherently hierarchical: a list of flows, each
-  * an ordered list of steps. Steps are classified (source / propagation / sanitizer / external /
+  * an ordered list of steps. Steps are classified (source / propagation / check / external /
   * sink) and tainted symbols / tags surfaced so the TUI can highlight without re-deriving anything.
   *
   * The actual reachability is evaluated through the REPL bridge (so arbitrary chen DSL works), but
@@ -24,30 +24,6 @@ import scala.util.Try
   * `EngineContext` is needed once the paths exist.
   */
 object FlowHandler:
-
-  /** Method/tag substrings that mark a step as a validation/sanitisation mitigation. Ported from
-    * chen 2.x `Path.isCheckLike` + the chenpy check-label list.
-    */
-  private val checkLabels = List(
-    "valid",
-    "check",
-    "sanit",
-    "escape",
-    "clean",
-    "safe",
-    "serialize",
-    "convert",
-    "authenti",
-    "authori",
-    "encode",
-    "encrypt",
-    "decrypt",
-    "transform"
-  )
-
-  private def isCheckLike(s: String): Boolean =
-    val l = s.toLowerCase
-    checkLabels.exists(l.contains)
 
   private def tagsOf(node: AstNode): List[String] =
       Try(node.tag.name.l).getOrElse(Nil).distinct
@@ -113,20 +89,19 @@ object FlowHandler:
     def fingerprint: String = s"$file|$method|$symbol|$line"
   end Step
 
-  private def buildSteps(path: Path): List[Step] =
+  private def buildSteps(path: Path, checked: AstNode => Boolean): List[Step] =
     val elems = path.elements
     val n     = elems.size
     elems.zipWithIndex.flatMap { case (node, idx) =>
         node match
           case _: MethodReturn => None // mirrors chen 2.x: method returns are noise in flows
           case _ =>
-              val tags    = tagsOf(node)
-              val method  = methodOf(node)
-              val checkly = isCheckLike(method) || tags.exists(isCheckLike)
+              val tags   = tagsOf(node)
+              val method = methodOf(node)
               val kind =
                   if idx == 0 then "source"
                   else if idx == n - 1 then "sink"
-                  else if checkly then "sanitizer"
+                  else if checked(node) then "check"
                   else if isExternalCall(node) then "external"
                   else "propagation"
               Some(Step(
@@ -174,27 +149,51 @@ object FlowHandler:
   ):
     val sourceLabel: String = steps.headOption.map(_.code).getOrElse("")
     val sinkLabel: String   = steps.lastOption.map(_.code).getOrElse("")
-    val mitigated: Boolean  = steps.exists(_.kind == "sanitizer")
     // A flow is "reachable" (library-attributable) when any step carries a package-url tag.
     val hasPurl: Boolean    = steps.exists(_.tags.exists(_.startsWith("pkg:")))
     val fingerprint: String = steps.map(_.fingerprint).mkString(">")
-    def flowJson(id: Int, subFlowOf: Option[Int], guards: Option[Guards]): Json = Json.obj(
-      "id"               -> Json.fromInt(id),
-      "source"           -> Json.fromString(sourceLabel),
-      "sink"             -> Json.fromString(sinkLabel),
-      "sourceTags"       -> Json.arr(srcTags.map(Json.fromString)*),
-      "sinkTags"         -> Json.arr(sinkTags.map(Json.fromString)*),
-      "mitigated"        -> Json.fromBoolean(mitigated),
-      "hasPurl"          -> Json.fromBoolean(hasPurl),
-      "sinkName"         -> Json.fromString(sinkName),
-      "sinkArgument"     -> argument.map(a => Json.fromInt(a._1)).getOrElse(Json.Null),
-      "sinkArgumentName" -> argument.flatMap(_._2).map(Json.fromString).getOrElse(Json.Null),
-      "length"           -> Json.fromInt(steps.size),
-      "subFlowOf"        -> subFlowOf.map(Json.fromInt).getOrElse(Json.Null),
-      "steps"            -> Json.arr(steps.map(_.stepJson)*)
-    ).deepMerge(
-      (for g <- guards; p <- path yield Json.obj("facts" -> g.facts(p))).getOrElse(Json.obj())
-    )
+    def flowJson(
+      id: Int,
+      subFlowOf: Option[Int],
+      stories: Option[PathStories],
+      guards: Option[Guards]
+    ): Json =
+      // What the graph says about the checks on the path; `checks` is `null` where it cannot.
+      val story =
+          for
+            all <- stories
+            p   <- path
+            told <- Try {
+                val s = all.of(p)
+                (
+                  s.checks.exists(k => k.guard.proves.isDefined && !k.guard.address),
+                  s.checks.size + s.events.count(_.byProject),
+                  buildSteps(p, all.partOfCheck(s))
+                )
+            }.toOption
+          yield told
+      val mitigated = story.exists(_._1)
+      val checks    = story.map(_._2)
+      val shown     = story.fold(steps)(_._3)
+      Json.obj(
+        "id"               -> Json.fromInt(id),
+        "source"           -> Json.fromString(sourceLabel),
+        "sink"             -> Json.fromString(sinkLabel),
+        "sourceTags"       -> Json.arr(srcTags.map(Json.fromString)*),
+        "sinkTags"         -> Json.arr(sinkTags.map(Json.fromString)*),
+        "mitigated"        -> Json.fromBoolean(mitigated),
+        "checks"           -> checks.fold(Json.Null)(Json.fromInt),
+        "hasPurl"          -> Json.fromBoolean(hasPurl),
+        "sinkName"         -> Json.fromString(sinkName),
+        "sinkArgument"     -> argument.map(a => Json.fromInt(a._1)).getOrElse(Json.Null),
+        "sinkArgumentName" -> argument.flatMap(_._2).map(Json.fromString).getOrElse(Json.Null),
+        "length"           -> Json.fromInt(steps.size),
+        "subFlowOf"        -> subFlowOf.map(Json.fromInt).getOrElse(Json.Null),
+        "steps"            -> Json.arr(shown.map(_.stepJson)*)
+      ).deepMerge(
+        (for g <- guards; p <- path yield Json.obj("facts" -> g.facts(p))).getOrElse(Json.obj())
+      )
+    end flowJson
   end Flow
 
   /** Shape raw paths into a deduped, sub-flow-annotated `FlowSet` JSON object.
@@ -220,11 +219,12 @@ object FlowHandler:
     passesThrough: Option[String] = None,
     doesNotPassThrough: Option[String] = None,
     subFlows: Boolean = true,
-    guards: Option[Guards] = None
+    guards: Option[Guards] = None,
+    cpg: Option[Cpg] = None
   ): Json =
     // Build flows, dropping ones with too few visible steps to be interesting.
     val built = paths.map { p =>
-      val steps = buildSteps(p)
+      val steps = buildSteps(p, _ => false)
       Flow(
         steps,
         steps.headOption.map(_.tags).getOrElse(Nil),
@@ -268,10 +268,13 @@ object FlowHandler:
     val total = filtered.size
     val off   = offset.max(0)
     val lim   = limit.max(0)
-    val window =
-        withIds.slice(off, off + lim).map { case (f, i) =>
-            f.flowJson(i, subOf.get(i), guards)
-        }
+    // The checks are only looked for in the flows that are shown.
+    val window = withIds.slice(off, off + lim) match
+      case rows if rows.isEmpty => Nil
+      case rows =>
+          val graph   = guards.orElse(cpg.map(Guards(_)))
+          val stories = graph.map(PathStories(_))
+          rows.map { case (f, i) => f.flowJson(i, subOf.get(i), stories, guards) }
     // A further page exists when the window stops short of the (post-filter) total.
     val nextOffset = if off + window.size < total then Some(off + window.size) else None
 
@@ -537,6 +540,37 @@ object FlowHandler:
     publicParameters: Boolean,
     sourceNames: Seq[String]
   ): List[Path] =
+    val named = isNamed(sinkNames)
+    val tagged = () =>
+        if sinkTags == AnyTag then cpg.call else cpg.tag.name(tagRegex(sinkTags)).call
+    paths(
+      cpg,
+      take,
+      srcTags,
+      () => tagged().filter(c => sinkNames.isEmpty || named(c)),
+      publicParameters,
+      sourceNames
+    )
+  end computeSinks
+
+  /** The paths that end at one of `calls` and start at what carries one of `srcTags`. */
+  private[handlers] def pathsTo(
+    cpg: Cpg,
+    take: Int,
+    srcTags: Seq[String],
+    calls: List[Call],
+    sourceNames: Seq[String]
+  ): List[Path] =
+      paths(cpg, take, srcTags, () => calls.iterator, publicParameters = false, sourceNames)
+
+  private def paths(
+    cpg: Cpg,
+    take: Int,
+    srcTags: Seq[String],
+    sinks: () => Iterator[Call],
+    publicParameters: Boolean,
+    sourceNames: Seq[String]
+  ): List[Path] =
     given EngineContext = EngineContexts.forGraph(cpg)
     // An empty answer from such a graph would look like code without a path.
     if !cpg.method.isExternal(false).hasNext then
@@ -545,24 +579,20 @@ object FlowHandler:
       throw IllegalStateException(
         "the atom has no data dependencies (made without --with-data-deps)"
       )
-    val srcRe  = tagRegex(srcTags)
-    val named  = isNamed(sinkNames)
-    val tagged = if sinkTags == AnyTag then cpg.call else cpg.tag.name(tagRegex(sinkTags)).call
-    val sinks = tagged
-        .filter(c => sinkNames.isEmpty || named(c))
-    val paths =
+    val srcRe = tagRegex(srcTags)
+    val found =
         if publicParameters then
-          sinks.reachableByFlows(cpg.method.isExternal(false).isPublic.parameter.indexGt(0))
+          sinks().reachableByFlows(cpg.method.isExternal(false).isPublic.parameter.indexGt(0))
         else
-          sinks.reachableByFlows(
+          sinks().reachableByFlows(
             cpg.tag.name(srcRe).parameter,
             cpg.tag.name(srcRe).identifier,
             cpg.tag.name(srcRe).call,
             cpg.call.nameExact(sourceNames*),
             if srcTags.contains(ModelCallTag) then answerFields(cpg) else Iterator.empty[Call]
           )
-    paths.take(take.max(0)).toList
-  end computeSinks
+    found.take(take.max(0)).toList
+  end paths
 
   /** Compute the `cryptos` flows (crypto-algorithm → crypto-generate), language-aware. */
   private def computeCryptos(cpg: Cpg, take: Int): List[Path] =
@@ -654,7 +684,8 @@ object FlowHandler:
           passesThrough,
           doesNotPassThrough,
           subFlows,
-          guards
+          guards,
+          Some(cpg)
         )
 
     (expr, preset, source, sink) match

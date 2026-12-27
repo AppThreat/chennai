@@ -6,6 +6,7 @@ import io.shiftleft.codepropertygraph.Cpg
 import io.shiftleft.codepropertygraph.generated.nodes.*
 import io.shiftleft.semanticcpg.language.*
 
+import java.util.regex.Pattern
 import scala.collection.mutable
 import scala.util.Try
 
@@ -17,26 +18,93 @@ import scala.util.Try
   */
 object GuardHandler:
 
+  /** The most calls that one request by `code` or `name` answers. */
+  private val DefaultCalls = 100
+
+  /** The most conditions and calls listed for one call. */
+  private val MaxPerCall = 40
+
   /** `guards` with `records`, each `{kind, file, line, name}`, answers for each record of a memory
     * error in C the line of the check that rules it out, or `null`.
+    *
+    * With `code` or `name`, regular expressions that a whole call has to match, it answers for each
+    * such call the conditions on the way to it and the calls that happen before it.
     */
   def command(cpg: Cpg, args: io.circe.HCursor): Either[String, Json] =
+      args.get[List[Json]]("records").toOption match
+        case Some(records) => Right(checks(cpg, records))
+        case None          => conditionsOfCalls(cpg, args)
+
+  private def checks(cpg: Cpg, records: List[Json]): Json =
     val guards = MemoryGuards(cpg, Guards(cpg))
-    args.get[List[Json]]("records").left.map(_ => "guards requires 'records'").map { records =>
-      val lines = records.map { record =>
-        val c = record.hcursor
-        val found =
-            for
-              kind <- c.get[String]("kind").toOption
-              file <- c.get[String]("file").toOption
-              line <- c.get[Int]("line").toOption
-              name <- c.get[String]("name").toOption
-              at   <- Try(guards.memory(kind, file, line, name)).toOption.flatten
-            yield at
-        found.fold(Json.Null)(Json.fromInt)
-      }
-      Json.obj("checks" -> Json.arr(lines*))
+    val lines = records.map { record =>
+      val c = record.hcursor
+      val found =
+          for
+            kind <- c.get[String]("kind").toOption
+            file <- c.get[String]("file").toOption
+            line <- c.get[Int]("line").toOption
+            name <- c.get[String]("name").toOption
+            at   <- Try(guards.memory(kind, file, line, name)).toOption.flatten
+          yield at
+      found.fold(Json.Null)(Json.fromInt)
     }
+    Json.obj("checks" -> Json.arr(lines*))
+
+  private def conditionsOfCalls(cpg: Cpg, args: io.circe.HCursor): Either[String, Json] =
+    def text(key: String) = args.get[String](key).toOption.filter(_.nonEmpty)
+    val code              = text("code")
+    val name              = text("name")
+    if code.isEmpty && name.isEmpty then
+      return Left("guards requires 'records', or 'code' or 'name' of a call")
+    def pattern(p: Option[String]) =
+        p.map(Pattern.compile(_, Pattern.DOTALL))
+    Try((pattern(code), pattern(name))).toEither.left
+        .map(e => s"not a regular expression: ${e.getMessage}")
+        .map { (codes, names) =>
+          val guards = Guards(cpg)
+          val limit  = args.get[Int]("limit").getOrElse(DefaultCalls).max(0)
+          val found = cpg.call.l.filter { c =>
+              (code.isEmpty || !guards.isAccess(c)) && codes.forall(p =>
+                  p.matcher(c.code).matches || p.matcher(SourceText.readable(c.code)).matches
+              ) && names.forall(_.matcher(c.name).matches)
+          }
+          val shown = found.take(limit)
+          Json.obj(
+            "calls" -> Json.arr(shown.map(callJson(guards, _))*),
+            "total" -> Json.fromInt(found.size),
+            "shown" -> Json.fromInt(shown.size)
+          )
+        }
+  end conditionsOfCalls
+
+  private def callJson(guards: Guards, call: Call): Json =
+    def place(node: AstNode, more: (String, Json)*) = Json.obj(
+      Seq(
+        "code" -> Json.fromString(node match
+          case c: Call => guards.shownCode(c)
+          case n       => SourceText.line(n.code)
+        ),
+        "file" -> Json.fromString(guards.fileOf(node)),
+        "line" -> Json.fromInt(guards.lineOf(node))
+      ) ++ more*
+    )
+    val conditions = guards.conditions(call).sortBy(c => guards.lineOf(c.root)).take(MaxPerCall)
+    val before = guards.callsOnEveryWay(call).filter(c =>
+        !guards.isOperator(c) && c.name != "import" && c.name.nonEmpty && !guards.inside(c, call) &&
+            !guards.inside(call, c) && !guards.isInCondition(c)
+    ).take(MaxPerCall)
+    Json.obj(
+      "call" -> place(
+        call,
+        "method" -> Json.fromString(guards.methodOf(call).fold("")(_.name))
+      ),
+      "conditions" -> Json.arr(conditions.map(c =>
+          place(c.root, "holds" -> c.value.fold(Json.Null)(Json.fromBoolean))
+      )*),
+      "before" -> Json.arr(before.map(place(_))*)
+    )
+  end callJson
 
 end GuardHandler
 
@@ -141,7 +209,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
   // ------------------------------------------------------------------ tracked values
 
   /** The names and expressions under which one method has the value of a path. */
-  private final case class Tracked(names: Set[String], codes: Set[String]):
+  private[handlers] final case class Tracked(names: Set[String], codes: Set[String]):
     def nonEmpty: Boolean = names.nonEmpty || codes.nonEmpty
 
     def uses(node: AstNode): Boolean =
@@ -182,7 +250,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
       name.startsWith("tmp") || name.startsWith("$obj") || name.startsWith("_tmp")
 
   /** What the path has in each method, and what is made from it there. */
-  private def tracked(elements: List[AstNode]): Map[Method, Tracked] =
+  private[handlers] def tracked(elements: List[AstNode]): Map[Method, Tracked] =
     val named = elements.flatMap {
         case i: Identifier if !Common(i.name) && !isTemporary(i.name) =>
             methodOf(i).map(m => (m, Some(i.name), None))
@@ -242,7 +310,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
   private[handlers] final case class Cond(root: Expression, value: Option[Boolean])
 
   /** Whether a statement never goes on to what comes after its block. */
-  private def leaves(node: AstNode): Boolean = node match
+  private[handlers] def leaves(node: AstNode): Boolean = node match
     case _: Return => true
     case c: Call => LeaveCalls(c.name) || c.code.startsWith("sys.exit(") ||
         c.code.startsWith("process.exit(")
@@ -612,7 +680,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
 
   private[handlers] def short(code: String): String = code.replaceAll("\\s+", " ").take(120)
 
-  private final case class Guard(
+  private[handlers] final case class Guard(
     kind: String,
     file: String,
     line: Int,
@@ -642,6 +710,17 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     )
   end Guard
 
+  /** Where a guard was read: the condition or call, the value that the condition has there, and the
+    * calls in it with the value that each has.
+    */
+  private[handlers] final case class Read(
+    root: CfgNode,
+    holds: Option[Boolean],
+    calls: List[(Call, Option[Boolean])]
+  )
+
+  private val reads = mutable.Map.empty[Guard, Read]
+
   /** Whether an access such as `a.startsWith` is only what a call calls. */
   private def isCallee(access: Call): Boolean =
       parent(access).exists {
@@ -650,7 +729,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
       }
 
   /** Whether `node` is part of what an `if`, a loop or a `?:` decides by. */
-  private def isInCondition(node: AstNode): Boolean =
+  private[handlers] def isInCondition(node: AstNode): Boolean =
       Iterator.iterate(Option(node))(_.flatMap(parent)).takeWhile(_.isDefined).take(100).flatten
           .exists(n =>
               parent(n).exists {
@@ -664,12 +743,12 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
   private def guard(kind: String, cond: Cond, on: Tracked): Option[Guard] =
     val root = cond.root
     Option.when(on.uses(root)) {
-        val calls = parts(root, cond.value).collect {
-            case (c, holds) if (!isOperator(c) || isAccess(c) && !isCallee(c)) && on.uses(c) =>
-                (head(c), short(c.code), holds)
-        }
+        val found = parts(root, cond.value).filter((c, _) =>
+            (!isOperator(c) || isAccess(c) && !isCallee(c)) && on.uses(c)
+        )
+        val calls = found.map((c, holds) => (head(c), short(c.code), holds))
         val proof = cond.value.flatMap(proves(root, _, on))
-        Guard(
+        val made = Guard(
           kind,
           fileOf(root),
           lineOf(root),
@@ -678,7 +757,10 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
           proof.map(_.why),
           proof.exists(_.address)
         )
+        reads.getOrElseUpdate(made, Read(root, cond.value, found.distinct))
+        made
     }
+  end guard
 
   /** The guards of one node in its method, over what `on` has there. */
   private def guardsOf(node: CfgNode, on: Tracked): List[Guard] =
@@ -702,14 +784,16 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
             assertion(c).flatMap((a, value) => guard("condition", Cond(a, Some(value)), on))
           else
             val statement = parent(c).exists(_.isInstanceOf[Block])
-            Some(Guard(
+            val made = Guard(
               if statement then "statement" else "before",
               fileOf(c),
               lineOf(c),
               short(c.code),
               List((head(c), short(c.code), None)),
               None
-            ))
+            )
+            reads.getOrElseUpdate(made, Read(c, None, List(c -> None)))
+            Some(made)
       }
 
   private[handlers] def callsOnEveryWay(node: CfgNode): List[Call] =
@@ -1122,7 +1206,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
   /** The code of a call. A dictionary of Python is taken apart into statements, so its braces are
     * put back.
     */
-  private def asWritten(call: Call): String =
+  private[handlers] def asWritten(call: Call): String =
       call.argument.l.collect { case b: Block => b }.foldLeft(call.code) { (code, block) =>
         val entries = block.astChildren.l.collect {
             case c: Call if c.name == "<operator>.assignment" => c.code
@@ -1131,21 +1215,61 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
         else code.replace(block.code, "{ " + entries.mkString(", ") + " }")
       }
 
+  /** The places where a path passes: the sink, and each step in another statement. */
+  private def places(elements: List[AstNode], sink: Option[Call]): List[CfgNode] =
+      elements.collect {
+          case c: CfgNode
+              if !c.isInstanceOf[MethodParameterIn] && !c.isInstanceOf[Method] &&
+                  !c.isInstanceOf[MethodReturn] && (sink.contains(c) || !isInCondition(c)) => c
+      }.distinct
+
+  private val found = mutable.Map.empty[Path, List[(Guard, CfgNode)]]
+
+  /** The guards of a path, each with the place on the path that it is a guard of. */
+  private def guardsAt(path: Path): List[(Guard, CfgNode)] =
+      found.getOrElseUpdate(
+        path, {
+            val sink = path.elements.lastOption.collect { case c: Call => c }
+            val on   = tracked(path.elements)
+            def onIn(node: CfgNode): Tracked =
+                methodOf(node).flatMap(on.get).getOrElse(Tracked(Set.empty, Set.empty))
+            val on_way = places(path.elements, sink)
+                .flatMap(n => guardsOf(n, onIn(n)).map(_ -> n))
+            val after = sink.toList.flatMap(s => checksAfter(s).map(_ -> s))
+            (on_way ++ after).distinctBy(_._1).take(MaxEntries)
+        }
+      )
+
+  /** The guards of a path with where each was read and what on the path it guards. */
+  private[handlers] def checksOf(path: Path): List[(Guard, Read, CfgNode)] =
+      guardsAt(path).flatMap((g, at) => reads.get(g).map((g, _, at)))
+
+  /** The code of a call on one line, without the names that the frontend made up in it. */
+  private[handlers] def shownCode(c: Call, max: Int = 400): String =
+      SourceText.line(wholeCode(c, 0), max)
+
+  /** The code of a call with what was assigned to a name that stands for its object, such as `tmp0
+    * \= Order.objects` before `tmp0.filter(..)`.
+    */
+  private def wholeCode(c: Call, depth: Int): String =
+    val read     = SourceText.readable(c.code)
+    val receiver = argument(c, 0).orElse(Option.when(isAccess(c))(argument(c, 1)).flatten)
+    receiver match
+      case Some(i: Identifier)
+          if depth < 6 && isTemporary(i.name) && read.startsWith(i.name + ".") =>
+          val assigned = definitionsFor(i).flatMap(argument(_, 2)).headOption.map {
+              case made: Call => wholeCode(made, depth + 1)
+              case other      => SourceText.readable(other.code)
+          }
+          assigned.fold(read)(_ + read.drop(i.name.length))
+      case _ =>
+          if read.matches("(?s).*\\b_?tmp_?\\d+\\b.*") then asWritten(c) else read
+
   def facts(path: Path): Json =
     val elements = path.elements
     val sink     = elements.lastOption.collect { case c: Call => c }
-    val on       = tracked(elements)
-    def onIn(node: CfgNode): Tracked =
-        methodOf(node).flatMap(on.get).getOrElse(Tracked(Set.empty, Set.empty))
-
-    // The places where the path passes: the sink, and each step in another statement.
-    val nodes = elements.collect {
-        case c: CfgNode
-            if !c.isInstanceOf[MethodParameterIn] && !c.isInstanceOf[Method] &&
-                !c.isInstanceOf[MethodReturn] && (sink.contains(c) || !isInCondition(c)) => c
-    }.distinct
-    val guards = (nodes.flatMap(n => guardsOf(n, onIn(n))) ++ sink.toList.flatMap(checksAfter))
-        .distinct.take(MaxEntries)
+    val nodes    = places(elements, sink)
+    val guards   = guardsAt(path).map(_._1)
 
     val passed = elements.dropRight(1).collect {
         case c: Call if !isOperator(c) || c.name == "<operator>.cast" => c
