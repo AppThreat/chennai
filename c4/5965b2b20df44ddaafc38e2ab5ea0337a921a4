@@ -1,0 +1,101 @@
+docs/desktop.md
+  s_7bc4d839f93d80::t_b20a6dca7200dc 82-92,95-96,122-157
+docs/queries.md
+  s_7bc4d839f93d80::t_3801231c8167a1 15-16
+engine/src/main/scala/io/appthreat/chennai/engine/Server.scala
+  s_7bc4d839f93d80::t_157d17aab4b9e0 9,11,17,37-39,71,120-124,130-131,147,207,211-261
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/EvalHandler.scala
+  s_7bc4d839f93d80::t_d671402594bae7 7-8,43-50,53-56,87-108
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/GraphHandler.scala
+  s_7bc4d839f93d80::t_2e26ba3403556f 1-131
+engine/src/test/scala/io/appthreat/chennai/engine/GraphHandlerTests.scala
+  s_7bc4d839f93d80::t_44c8faf26e3f8b 1-87
+gui/Cargo.toml
+  s_7bc4d839f93d80::t_f80e284e78c3ef 23
+gui/src/app.rs
+  s_7bc4d839f93d80::t_1e3ca7815e9847 39,63-64,91
+gui/src/menu.rs
+  s_7bc4d839f93d80::t_8bd7f6515a3309 48
+gui/src/state/agent/transcript.rs
+  s_7bc4d839f93d80::t_be1f8e7423b67c 7,232-255
+gui/src/state/explore/mod.rs
+  s_7bc4d839f93d80::t_fc6ed7cf9cf46f 46-47,67-68,139
+gui/src/state/export.rs
+  s_7bc4d839f93d80::t_3b6a3d0fca40e7 1-507
+gui/src/state/graph.rs
+  s_7bc4d839f93d80::t_151cfd054d6c14 6-7,10,22,69-86,158,160,352-357,375-377,436-439,442,445-459,461-462,464-466,476-496,499,512-529,538-539,558,562-568,570-571,574-591,606-610,620,817,825,840-845
+gui/src/state/layout.rs
+  s_7bc4d839f93d80::t_2eb7a8ac7d882f 142,252-253,257-260,262
+gui/src/state/mod.rs
+  s_7bc4d839f93d80::t_e95bcde79f0b3a 11,55-56,134,195,459,464-473
+gui/src/state/palette.rs
+  s_7bc4d839f93d80::t_4dbfab6a6a41ba 21-22,27-28,75-76,80-81
+gui/src/state/settings.rs
+  s_7bc4d839f93d80::t_bfbed79fc1a48b 53-54
+gui/src/views/agent/blocks.rs
+  s_7bc4d839f93d80::t_6b5631e9636ca6 154
+gui/src/views/agent/mod.rs
+  s_7bc4d839f93d80::t_86efe21955fff5 197
+gui/src/views/dialogs.rs
+  s_7bc4d839f93d80::t_d3b416a2c2b087 151-152,155-157,285-290,303,305-306,342-343
+gui/src/views/explore/flows.rs
+  s_7bc4d839f93d80::t_e46c3feef5441e 220
+gui/src/views/explore/graph.rs
+  s_7bc4d839f93d80::t_5604e3aa87a801 324-335,337,340-342,499-500,507,546-547,553-559,565-566,569-572,584
+gui/src/views/explore/mod.rs
+  s_7bc4d839f93d80::t_d057c825d10ccf 242,244-259,272,304-305,378
+gui/src/views/explore/table.rs
+  s_7bc4d839f93d80::t_11e62db5269a7e 17,34-42,46,78,293,302
+gui/src/views/export.rs
+  s_7bc4d839f93d80::t_9bb5cbcec45186 1-95
+gui/src/views/findings.rs
+  s_7bc4d839f93d80::t_8569c71066e292 287-289
+gui/src/views/keys.rs
+  s_7bc4d839f93d80::t_27f456590f7230 44,78-79
+gui/src/views/mod.rs
+  s_7bc4d839f93d80::t_09ce97f90c0290 10
+gui/tests/agent.rs
+  s_7bc4d839f93d80::t_252ec37dcbbdde 270-339
+gui/tests/export.rs
+  s_7bc4d839f93d80::t_9a851f271050ee 1-265
+gui/tests/graph.rs
+  s_7bc4d839f93d80::t_781822760662d9 6-15,66-72,91,96,99,107-109,118,231-394
+gui/tests/keys.rs
+  s_7bc4d839f93d80::t_db38260bd61e35 90
+tui/src/agent/mod.rs
+  s_7bc4d839f93d80::t_90bcea10367fc6 1095,1111,1117,1128
+tui/src/app.rs
+  s_7bc4d839f93d80::t_76eb225b61931a 57-58
+tui/src/app/report.rs
+  s_7bc4d839f93d80::t_affa0933a8e89f 50,100,102-105,151-173,177,210,223
+tui/src/export/engine.rs
+  s_7bc4d839f93d80::t_15ccf180fe86d6 1-116
+tui/src/export/graphml.rs
+  s_7bc4d839f93d80::t_34a99eb3a49707 1-108
+tui/src/export/mod.rs
+  s_7bc4d839f93d80::t_73d3e17fb61b97 1-377
+tui/src/export/tests.rs
+  s_7bc4d839f93d80::t_1cc86d2fa53692 1-207
+tui/src/graph.rs
+  s_7bc4d839f93d80::t_645c8d392a2691 6-9,39-217
+tui/src/lib.rs
+  s_7bc4d839f93d80::t_a6ecae3b0ac91e 21
+tui/src/model.rs
+  s_7bc4d839f93d80::t_e6bfa8fb425010 3,53,76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c45965b2b20df44ddaafc38e2ab5ea0337a921a4",
+  "prompts": {},
+  "sessions": {
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
