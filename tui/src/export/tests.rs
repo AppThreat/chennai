@@ -41,7 +41,7 @@ fn flows() -> FlowSet {
 fn equal_places_of_flows_are_one_node_with_the_most_telling_kind() {
     let graph = Graph::of_flows(&flows());
     let kinds: Vec<&str> = graph.nodes.iter().map(|n| n.kind.as_str()).collect();
-    assert_eq!(kinds, ["source", "propagation", "sink", "sanitizer"]);
+    assert_eq!(kinds, ["source", "propagation", "sink", "check"]);
     assert_eq!(graph.edges.len(), 4);
     assert!(!graph.cut);
     let cut = FlowSet { capped: true, ..flows() };

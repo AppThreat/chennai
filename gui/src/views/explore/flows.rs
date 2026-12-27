@@ -34,8 +34,8 @@ fn flow_row(k: &Kit, i: usize, flow: &Flow, chosen: bool, wide: usize) -> El {
     let from = end(flow.steps.first(), &source);
     let to = end(flow.steps.last(), &sink);
     let mut notes = format!("{} steps", flow.steps.len());
-    if flow.mitigated {
-        notes.push_str(", has a check");
+    if flow.has_check() {
+        notes.push_str(", has a check to read");
     }
     let mut out = col()
         .key(format!("flow-{i}"))
@@ -93,7 +93,12 @@ fn list(s: &State, k: &Kit, shown: &FlowsShown, wide: usize) -> El {
 fn step_row(k: &Kit, i: usize, step: &FlowStep, chosen: bool, inset: bool, more: Option<(usize, bool, usize)>) -> El {
     let place = format!("{}:{}", file_name(&step.file), step.line);
     let code_line = visible(step.code.lines().next().unwrap_or_default().trim());
-    let kind = if step.kind.is_empty() { "step".to_string() } else { visible(&step.kind) };
+    let kind = match step.kind.as_str() {
+        "" => "step".to_string(),
+        // As older data names it.
+        "sanitizer" => "check".to_string(),
+        kind => visible(kind),
+    };
     let tone = if kind == "sink" { k.c.danger.fg } else { k.c.text_muted };
     let mut top = row()
         .w_full()

@@ -1,0 +1,6 @@
+name = "quote-number-flask-fixed"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "quote-number-flask"
+description = "Repaired SQL injection: the value is read as a number and bound. Expected: 0 findings."

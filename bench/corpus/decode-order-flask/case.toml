@@ -1,0 +1,22 @@
+name = "decode-order-flask"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+description = "Path traversal: the name is checked for .. and decoded afterwards."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-22"
+severity = "High"
+sink_file = "src/app.py"
+sink_line = 26
+sink_code = "open(BASE + \"/\" + unquote(name))"
+
+[[weak_check]]
+file = "src/app.py"
+line = 24
+cwe = "CWE-22"
+sink_line = 26
+plain = "../secret"
+input = "%2e%2e/secret"
+changed_after = 26

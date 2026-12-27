@@ -43,7 +43,7 @@ impl FlowsShown {
             .flows
             .iter()
             .enumerate()
-            .filter(|(_, f)| (self.show_subflows || f.sub_flow_of.is_none()) && !(self.hide_mitigated && f.mitigated))
+            .filter(|(_, f)| (self.show_subflows || f.sub_flow_of.is_none()) && !(self.hide_mitigated && f.has_check()))
             .map(|(i, _)| i)
             .collect();
         self.choose(0);

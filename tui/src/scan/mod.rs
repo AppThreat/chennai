@@ -33,6 +33,7 @@ use crate::agent::change::Change;
 use crate::agent::finding::{Confidence, Finding, Location, Severity};
 use crate::agent::fingerprint::relative_file;
 use crate::agent::markdown::visible;
+use crate::agent::record::CheckedPath;
 use crate::agent::proof::{Analyzer, Claim, FlowPath, bind};
 use crate::agent::scope::is_dependency;
 use crate::agent::submit::flow_steps;
@@ -42,7 +43,8 @@ use own::RuleSet;
 use rules::{Origin, Rule};
 pub use rules::{Input, input};
 use serde_json::{Value, json};
-use source::{Around, Sources};
+pub(crate) use source::Sources;
+use source::Around;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -81,6 +83,8 @@ struct Candidate {
     facts: Option<graph::Facts>,
     /// A guard on the value that does not leave the path out.
     doubt: Option<String>,
+    /// The checks and changes by the project's own code that the analyzer marks on the path.
+    checks: Vec<graph::Check>,
 }
 
 /// What a scan found.
@@ -93,7 +97,12 @@ pub struct Scan {
     pub complete: bool,
     /// The fingerprints of findings with a path through the change that is looked at.
     pub changed_paths: BTreeSet<String>,
+    /// Paths with a check that someone has to judge, reported or left out.
+    pub checked: Vec<CheckedPath>,
 }
+
+/// The most entries of [`Scan::checked`].
+const MAX_CHECKED: usize = 200;
 
 /// What the analyzer of the open project lists.
 struct Listed {
@@ -137,6 +146,7 @@ fn listed(ctx: &AgentCtx, set: &RuleSet) -> Result<Listed, String> {
                     builds_text: false,
                     facts: None,
                     doubt: None,
+                    checks: Vec::new(),
                 })
                 .collect();
             let complete = flows.gaps.iter().all(|g| is_normal(g));
@@ -370,6 +380,7 @@ fn candidate(flow: &Value, tag: &str, library: bool) -> Candidate {
         input: rules::input(&source),
         facts: serde_json::from_value(flow["facts"].clone()).ok(),
         doubt: None,
+        checks: checks_of(flow),
         path: FlowPath { id: None, steps: flow_steps(flow) },
         ends: Ends {
             source,
@@ -389,11 +400,36 @@ fn candidate(flow: &Value, tag: &str, library: bool) -> Candidate {
     }
 }
 
+/// The checks of a flow of the engine: the steps of kind `check` (`sanitizer` from an older
+/// engine), and the number of checks and changes when no step is marked.
+fn checks_of(flow: &Value) -> Vec<graph::Check> {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let mut found: Vec<graph::Check> = flow["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| matches!(s["kind"].as_str(), Some("check" | "sanitizer")))
+        .map(|s| graph::Check {
+            what: text(&s["code"]),
+            file: s["file"].as_str().map(String::from),
+            line: s["line"].as_u64().and_then(|l| u32::try_from(l).ok()).filter(|l| *l > 0),
+        })
+        .collect();
+    let count = flow["checks"].as_u64().unwrap_or(0);
+    if found.is_empty() && count > 0 {
+        let what = format!("{count} check(s) or change(s) by the project's own code");
+        found.push(graph::Check { what, file: None, line: None });
+    }
+    found
+}
+
 /// Why a path is not a finding.
 enum Answer {
     /// With a guard on the value that does not leave the path out.
     Report(&'static Rule, Option<String>),
     LeftOut(&'static Rule, String),
+    /// Left out for a check that may not be enough, which someone who reads it can tell.
+    Checked(&'static Rule, String, Vec<graph::Check>),
     /// No rule is about this kind of call or input.
     NoRule(String),
     Nothing,
@@ -413,6 +449,7 @@ fn apply(
     let mut groups: BTreeMap<Place, (&'static Rule, Vec<Candidate>)> = BTreeMap::new();
     let mut left_out: BTreeMap<(&'static str, String), BTreeSet<(String, u32)>> = BTreeMap::new();
     let mut no_rule: Vec<(String, (String, u32))> = Vec::new();
+    let mut checked: Vec<(&'static Rule, Place, graph::Check)> = Vec::new();
     for mut candidate in candidates {
         for step in &mut candidate.path.steps {
             step.file = relative_file(root, &step.file);
@@ -431,6 +468,11 @@ fn apply(
                 groups.entry(key).or_insert((rule, Vec::new())).1.push(candidate);
             }
             Answer::LeftOut(rule, reason) => {
+                left_out.entry((rule.id, reason)).or_default().insert(place);
+            }
+            Answer::Checked(rule, reason, checks) => {
+                let at = (rule.id, place.0.clone(), place.1);
+                checked.extend(checks.into_iter().map(|c| (rule, at.clone(), c)));
                 left_out.entry((rule.id, reason)).or_default().insert(place);
             }
             Answer::NoRule(kind) => no_rule.push((kind, place)),
@@ -466,6 +508,36 @@ fn apply(
     }
     if !kinds.is_empty() {
         result.left_out.push(format!("No rule covers the paths to these calls: {}.", counted(kinds)));
+    }
+    for (key, (rule, paths)) in &groups {
+        let found = paths.iter().flat_map(|c| c.checks.iter().cloned());
+        checked.extend(found.map(|c| (*rule, key.clone(), c)));
+        for path in paths {
+            // The shortest path is the proof, and a doubt of any path is worth a look.
+            if path.checks.is_empty() && let Some(doubt) = &path.doubt {
+                checked.push((rule, key.clone(), graph::Check { what: doubt.clone(), file: None, line: None }));
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for (rule, (id, file, line), check) in checked {
+        let check_file = check.file.map(|f| relative_file(root, &f));
+        let line = (line > 0).then_some(line);
+        if seen.insert((id, file.clone(), line, check_file.clone(), check.line, check.what.clone()))
+            && result.checked.len() < MAX_CHECKED
+        {
+            result.checked.push(CheckedPath {
+                reported: line.is_some_and(|l| groups.contains_key(&(id, file.clone(), l)))
+                    || line.is_none() && groups.contains_key(&(id, file.clone(), 0)),
+                file,
+                line,
+                check: check.what,
+                check_file,
+                check_line: check.line,
+                rule: id.to_string(),
+                cwe: rule.cwe.to_string(),
+            });
+        }
     }
     for (rule, paths) in groups.into_values() {
         let changed = change.is_some_and(|change| {
@@ -567,13 +639,17 @@ fn judge(
             return no(&declared(&check, &at));
         }
         if let Some((setting, at)) = text.setting(rule.settings) {
-            return no(&is_set(&setting, &at));
+            return Answer::Checked(rule, is_set(&setting, &at), vec![graph::Check::at(setting, &at)]);
         }
         if let Some((check, at)) = text.check(rule.checks, &ends.call) {
-            return no(&not_judged(&check, &at));
+            return Answer::Checked(rule, not_judged(&check, &at), vec![graph::Check::at(check, &at)]);
         }
         let at = last.line.unwrap_or(0);
         return match checks::proven(sources, rule.id, &last.file, at, &ends.call) {
+            Some(reason) if reason.starts_with("every value of the call is checked") => {
+                let check = graph::Check { what: reason.clone(), file: None, line: None };
+                Answer::Checked(rule, reason, vec![check])
+            }
             Some(reason) => Answer::LeftOut(rule, reason),
             None => Answer::Report(rule, None),
         };
@@ -590,13 +666,17 @@ fn judge(
         return no(&declared(&check, &at));
     }
     if let Some((setting, at)) = facts.setting(rule.settings) {
-        return no(&is_set(&setting, &at));
+        return Answer::Checked(rule, is_set(&setting, &at), vec![graph::Check::at(setting, &at)]);
     }
-    if let Some((check, at)) = facts.number().or_else(|| facts.check(rule.checks)) {
+    if let Some((check, at)) = facts.number() {
         return no(&not_judged(&check, &at));
     }
+    if let Some((check, at)) = facts.check(rule.checks) {
+        return Answer::Checked(rule, not_judged(&check, &at), vec![graph::Check::at(check, &at)]);
+    }
     match facts.proven(rule, &validators) {
-        Some(reason) => Answer::LeftOut(rule, reason),
+        Some((reason, checks)) if !checks.is_empty() => Answer::Checked(rule, reason, checks),
+        Some((reason, _)) => Answer::LeftOut(rule, reason),
         None => Answer::Report(rule, facts.doubt(rule, &validators)),
     }
 }
@@ -624,7 +704,7 @@ fn is_elsewhere(root: Option<&str>, file: &str) -> bool {
 }
 
 /// Whether a script is in a folder that a server hands out.
-fn runs_in_browser(file: &str) -> bool {
+pub(crate) fn runs_in_browser(file: &str) -> bool {
     let is_script = [".js", ".ts", ".jsx", ".tsx", ".mjs", ".vue", ".svelte"].iter().any(|e| file.ends_with(e));
     // Frameworks run the files of these folders on the server.
     let on_server = file.split('/').any(|d| matches!(d, "api" | "server"));
@@ -637,13 +717,13 @@ fn names_a_request(code: &str) -> bool {
 }
 
 /// Whether a file is in a folder of examples beside the code. In Java the folder can be part of a package.
-fn is_example(file: &str) -> bool {
+pub(crate) fn is_example(file: &str) -> bool {
     let folders = file.rsplit_once('/').map_or("", |(folders, _)| folders).split('/');
     folders.take_while(|d| !matches!(*d, "src" | "java" | "kotlin")).any(|d| d == "examples")
 }
 
 /// Whether a file holds tests, going by the names that test runners look for.
-fn is_test(file: &str) -> bool {
+pub(crate) fn is_test(file: &str) -> bool {
     let mut parts: Vec<&str> = file.split('/').collect();
     let name = parts.pop().unwrap_or("");
     let stem = name.split('.').next().unwrap_or("");

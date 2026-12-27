@@ -1,0 +1,21 @@
+name = "path-prefix-spring"
+lang = "java"
+build = "atom -l java --with-data-deps -o app.atom ."
+source = "vendored"
+description = "Path traversal: startsWith compares a path that still holds .. ."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-22"
+severity = "High"
+sink_file = "src/shop/FileController.java"
+sink_line = 21
+sink_code = "Files.readAllBytes(path)"
+
+[[weak_check]]
+file = "src/shop/FileController.java"
+line = 18
+cwe = "CWE-22"
+sink_line = 21
+plain = "/srv/secret"
+input = "../secret"

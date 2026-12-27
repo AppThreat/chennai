@@ -115,6 +115,7 @@ impl Project {
         let mut record = project.ctx.run.lock().unwrap();
         record.change = looked.change;
         record.scan_notes = looked.left_out.clone();
+        record.checked_paths = looked.checked_paths;
         drop(record);
         *project.ctx.findings.lock().unwrap() = looked.findings;
         project.scanned = Some(looked.status);

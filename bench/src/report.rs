@@ -76,6 +76,9 @@ pub struct Totals {
     pub found: usize,
     pub precision: Option<f64>,
     pub recall: Option<f64>,
+    pub proven_bypass: usize,
+    pub proven_access: usize,
+    pub false_claims: usize,
 }
 
 impl Totals {
@@ -90,6 +93,9 @@ impl Totals {
             found: tally.found,
             precision: tally.precision(),
             recall: tally.recall(),
+            proven_bypass: tally.proven_bypass,
+            proven_access: tally.proven_access,
+            false_claims: tally.false_claims,
         }
     }
 }
@@ -195,14 +201,14 @@ impl Rollup {
         }
         md.push_str(
             "| Mode | Runs scored | Failed | Missing | TP | FP | Regression FP | Duplicates | Found | \
-             Precision | Recall | Tokens/Confirmed | Cost/Confirmed | Wall (s) | Turns |\n\
-             |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+             Precision | Recall | Proven bypass | Proven access | False claims | Tokens/Confirmed | Cost/Confirmed | Wall (s) | Turns |\n\
+             |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
         );
         for m in &self.modes {
             let t = &m.totals;
             let _ = writeln!(
                 md,
-                "| {} | {}/{} | {} | {} | {} | {} | {} | {} | {}/{} | {} | {} | {} | {} | {} | {} |",
+                "| {} | {}/{} | {} | {} | {} | {} | {} | {} | {}/{} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
                 m.mode,
                 m.runs.scored,
                 m.runs.expected,
@@ -216,6 +222,9 @@ impl Rollup {
                 t.ground_truth,
                 percent(t.precision),
                 percent(t.recall),
+                t.proven_bypass,
+                t.proven_access,
+                t.false_claims,
                 number(m.tokens_per_confirmed, 0),
                 number(m.cost_per_confirmed, 4),
                 number(m.mean_wall_secs, 1),
@@ -400,6 +409,13 @@ impl ModeStats {
                 percent(b.precision)
             );
         }
+        let t = &self.totals;
+        let _ = writeln!(
+            md,
+            "\nReproduced: {} by a bypass of a check, {} by a test of access. Claims of either kind \
+             on repaired cases: {}.",
+            t.proven_bypass, t.proven_access, t.false_claims
+        );
         let a = &self.severity_agreement;
         let _ = writeln!(
             md,
@@ -605,7 +621,7 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&rollup.to_json().unwrap()).unwrap();
         assert!(json["modes"][0]["totals"]["precision"].is_null());
         let md = rollup.to_markdown();
-        assert!(md.contains("| audit | 0/2 | 1 | 1 | 0 | 0 | 0 | 0 | 0/0 | n/a | n/a |"), "{md}");
+        assert!(md.contains("| audit | 0/2 | 1 | 1 | 0 | 0 | 0 | 0 | 0/0 | n/a | n/a | 0 | 0 | 0 |"), "{md}");
         assert!(md.contains("failed: exit code 2"), "{md}");
         assert!(md.contains("| a | 2 | missing |"), "{md}");
     }

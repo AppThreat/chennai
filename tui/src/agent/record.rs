@@ -200,6 +200,23 @@ pub struct ChangeInfo {
     pub files: Vec<String>,
 }
 
+/// A path to a sink on which a check or a change by the project's own code stands. A rule cannot
+/// tell whether it is enough, so the path is kept for someone who can read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckedPath {
+    /// The sink.
+    pub file: String,
+    pub line: Option<u32>,
+    /// The check or change, in the words of the rules or as its code.
+    pub check: String,
+    pub check_file: Option<String>,
+    pub check_line: Option<u32>,
+    pub rule: String,
+    pub cwe: String,
+    /// Whether a finding was reported for the path. Otherwise the rules left it out.
+    pub reported: bool,
+}
+
 /// What a run records beside its findings.
 #[derive(Debug, Clone, Default)]
 pub struct RunRecord {
@@ -214,6 +231,8 @@ pub struct RunRecord {
     pub evidence: Option<std::sync::Arc<crate::evidence::Evidence>>,
     /// What the rules of the scan did not report and could not look at, in sentences.
     pub scan_notes: Vec<String>,
+    /// The paths of the rules that have a check or a change by the project's own code.
+    pub checked_paths: Vec<CheckedPath>,
     /// The analyzers of the parts of the project that a scan has looked at, with their language.
     pub scanned: Vec<(super::proof::Analyzer, Option<String>)>,
     /// Findings that were known before, from a file that the user named.

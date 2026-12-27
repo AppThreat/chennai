@@ -211,7 +211,7 @@ pub enum CliCommand {
     /// `audit` runs a code-driven pipeline so the orchestration shape is
     /// deterministic and the run is scriptable in CI.
     ///
-    /// Default fixed pipeline: recon → sink-hunter → taint-prover → auth-boundary → supply-chain → reporter
+    /// Default fixed pipeline: recon → sink-hunter → taint-prover → auth-boundary → bypass-hunter → supply-chain → reporter
     ///
     /// Only the pipeline shape and cost envelope are deterministic; the LLM's
     /// per-stage text is not. Recommend `--effort high` (or `--effort max`) and

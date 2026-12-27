@@ -306,6 +306,8 @@ fn tool_words(name: &str) -> Option<&'static str> {
         "callsites" => "Where a function is called, with the arguments",
         "controlflow" => "Which checks are around a call",
         "reaches" => "Whether untrusted input reaches a function",
+        "trace_back" => "Every check on the paths to a dangerous call",
+        "access_map" => "Routes, their protections and where they differ",
         "algorithms" => "Graph algorithms, such as the most central functions",
         "package_uses" => "Where the project uses a package",
         "bom_query" => "Search the software bill of materials",

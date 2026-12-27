@@ -10,7 +10,7 @@ runs the same specialist roles in a fixed order that the code sets, so a run is 
 to script in CI:
 
 ```
-recon → sink-hunter → taint-prover → auth-boundary → supply-chain → reporter → refuter
+recon → sink-hunter → taint-prover → auth-boundary → bypass-hunter → supply-chain → reporter → refuter
 ```
 
 ```bash
@@ -19,6 +19,12 @@ chennai audit ./app --json --objective "Audit for command injection and path tra
 
 The rules of [`chennai scan`](scan.md) run first and cost no tokens. The roles get their findings and the paths that
 the rules left out, and look for what fixed rules cannot see. The refuter reviews those findings like any other.
+
+Some paths pass a check or a change by the project's own code, such as a filter or a test of a host, which a fixed
+rule cannot judge. The scan keeps these as a work queue, with the line of the sink and of the check, and
+`bypass-hunter` decides for each one from the code whether input gets past the check. The stage is skipped at no
+cost when the queue is empty. The JSON document lists the queue as `checked_paths`. It states no verdict: a path on
+it may be safe.
 
 The audit works on every supported target. For Rust, Go, Kotlin and .NET it runs the analyzer of that
 language first, and it fails when the analyzer does, because no finding could be proven without one.
@@ -183,7 +189,8 @@ single job and a minimal toolset:
 - recon: maps entrypoints, frameworks, untrusted-input tags, and candidate sinks.
 - sink-hunter: locates dangerous sink call sites and proves reachability.
 - taint-prover: proves end-to-end source to sink data-flow paths.
-- auth-boundary: checks whether reachable sinks are guarded by auth/validation.
+- auth-boundary: compares the routes and their protections, and looks for missing and wrong access checks.
+- bypass-hunter: works backwards from sinks whose paths have a check, and says whether input gets past it.
 - supply-chain: reviews dependencies for known-vulnerable or suspicious usage.
 - reporter: records the findings that no other role has recorded yet and writes the summary.
 

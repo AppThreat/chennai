@@ -1,0 +1,21 @@
+name = "role-body-express"
+lang = "javascript"
+build = "atom -l javascript --with-data-deps -o app.atom ."
+source = "vendored"
+description = "The role that allows a promotion is read from the body of the request."
+
+[[ground_truth]]
+id = "GT-001"
+cwe = "CWE-863"
+severity = "High"
+sink_file = "src/app.js"
+sink_line = 30
+sink_code = "db.query('UPDATE users SET admin = 1"
+must_be_reachable = false
+
+[[access]]
+route = "POST /users/:id/promote"
+file = "src/app.js"
+line = 29
+kind = "role"
+sibling = "POST /users/:id/lock"

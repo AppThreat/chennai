@@ -42,6 +42,11 @@ Some guards cannot be judged: a condition whose branch cannot be told, or a func
 check. The path then stays a finding with low confidence, and the reason names the guard. A path also stays a
 finding when anything on the way is not understood.
 
+A path that is left out because a rule cannot tell whether a check is enough is not forgotten. It is named in the
+coverage notes, and the JSON document lists it under `checked_paths`, together with the findings whose path passes
+a check or a change by the project's own code. [`chennai audit`](audit.md) gives this list to a role that reads
+each check.
+
 Some reasons to leave a path out are still patterns on the code of the path: whether a command runs in a shell,
 whether markup is written, whether a template switches its escaping off, and the words of settings that are taken
 as safe, such as `SafeLoader`.

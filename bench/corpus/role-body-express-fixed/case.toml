@@ -1,0 +1,6 @@
+name = "role-body-express-fixed"
+lang = "javascript"
+build = "atom -l javascript --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "role-body-express"
+description = "The role that allows a promotion is read from the session. Expected: 0 findings."

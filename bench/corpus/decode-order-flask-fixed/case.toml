@@ -1,0 +1,6 @@
+name = "decode-order-flask-fixed"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "decode-order-flask"
+description = "Repaired path traversal: the name is decoded before it is checked. Expected: 0 findings."

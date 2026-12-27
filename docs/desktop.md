@@ -127,7 +127,7 @@ A result that has a graph can be shown as one with the switch beside its title o
 callees, dominators and the nodes of a query or of a CPGQL expression, which are asked of the engine when the switch is
 used. When the engine no longer has the result of an expression, the window asks before it evaluates the expression
 again. The call tree of the chosen method is shown with `t`. Each node has its label, its kind and its `file:line`.
-Sources, sinks and sanitizers are named and differ in colour and shape.
+Sources, sinks and checks are named and differ in colour and shape.
 
 ![Data flows as a graph, with the code of the chosen step](images/desktop-graph.png)
 
@@ -195,10 +195,10 @@ also has in `result` everything that the engine returned, not only the columns o
 spreadsheet would run as a formula starts with a `'`.
 
 In GraphML, nodes have `label`, `kind`, `file`, `line` and `code`, and edges have `kind`. yEd shows it laid out, with
-the label and the place of each node, and with sources, sinks and sanitizers in colours and shapes of their own. Gephi,
+the label and the place of each node, and with sources, sinks and checks in colours and shapes of their own. Gephi,
 networkx and igraph read it too. Gephi joins edges between the same two nodes unless the import dialog is told not to.
 For data flows the steps are the nodes, equal places are one node, and the kind says which is a source, a sink or a
-sanitizer. For the nodes of a query the edges are those that the code graph has among them (AST, CFG, CALL,
+check. For the nodes of a query the edges are those that the code graph has among them (AST, CFG, CALL,
 REACHING_DEF, ARGUMENT, CONTAINS and others), and `CALLS` from a method to a method that it calls, up to 5000 nodes.
 
 ![Exported data flows in yEd](images/graph-yed.png)

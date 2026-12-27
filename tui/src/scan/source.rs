@@ -118,7 +118,8 @@ impl<'a> Sources<'a> {
         digest
     }
 
-    /// Whether a tool wrote the file, going by its name and the usual words at its start.
+    /// Whether a tool wrote the file, going by its name, the usual words at its start and, for a
+    /// script, a source map that names what it was compiled from.
     pub fn is_generated(&mut self, file: &str) -> bool {
         const NAMES: [&str; 7] =
             [".min.js", ".pb.go", "_pb2.py", "_pb2_grpc.py", ".g.cs", ".Designer.cs", ".generated.cs"];
@@ -127,6 +128,41 @@ impl<'a> Sources<'a> {
         }
         let lines = self.lines(file);
         lines.iter().take(10).any(|l| l.contains("@generated") || l.contains("DO NOT EDIT"))
+            || self.is_compiled(file)
+    }
+
+    /// Whether a script ends with the name of a source map beside it, and the map names a source that
+    /// is in the project. Without that source the script is all there is to read.
+    fn is_compiled(&mut self, file: &str) -> bool {
+        if ![".js", ".mjs", ".cjs"].iter().any(|e| file.ends_with(e)) {
+            return false;
+        }
+        let lines = self.lines(file);
+        let last = lines.iter().rev().find(|l| !l.trim().is_empty());
+        let Some(map) = last.and_then(|l| l.trim().strip_prefix("//# sourceMappingURL=")) else { return false };
+        // A map written into the script, or one somewhere else, is not looked at.
+        if map.contains(['/', '\\', ':']) {
+            return false;
+        }
+        let folder = Path::new(file).parent().unwrap_or(Path::new(""));
+        let Some(root) = self.root.map(Path::new) else { return false };
+        let read = || {
+            let path = confine_path(root, folder.join(map).to_str()?).ok()?;
+            let metadata = path.metadata().ok()?;
+            if !metadata.is_file() || metadata.len() > MAX_BYTES {
+                return None;
+            }
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).ok()?).ok()
+        };
+        let Some(json) = read() else { return false };
+        let prefix = json["sourceRoot"].as_str().unwrap_or_default();
+        let sources = json["sources"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str);
+        let own = confine_path(root, file).ok();
+        sources.take(100).any(|source| {
+            let named = folder.join(prefix).join(source);
+            let named = named.to_str().and_then(|n| confine_path(root, n).ok());
+            named.is_some_and(|p| p.is_file() && Some(&p) != own.as_ref())
+        })
     }
 
     /// The lines of a file inside the source root. None when it cannot be read.

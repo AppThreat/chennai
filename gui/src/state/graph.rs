@@ -55,7 +55,7 @@ impl Role {
         match self {
             Role::Source => Some("source"),
             Role::Sink => Some("sink"),
-            Role::Check => Some("sanitizer"),
+            Role::Check => Some("check"),
             Role::Other => None,
         }
     }
@@ -214,7 +214,7 @@ fn items_of(graph: &Graph, open: &BTreeSet<String>) -> (Vec<Item>, HashMap<usize
             continue;
         }
         if closed {
-            // A file with a sanitizer in it is not one.
+            // A file with a check in it is not one.
             let role = members.iter().map(|&i| Role::of(&nodes[i].kind)).max().filter(|r| *r >= Role::Source).unwrap_or_default();
             let sinks = members.iter().filter(|&&i| Role::of(&nodes[i].kind) == Role::Sink).count();
             let sources = members.iter().filter(|&&i| Role::of(&nodes[i].kind) == Role::Source).count();

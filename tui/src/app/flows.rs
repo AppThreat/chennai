@@ -28,7 +28,7 @@ fn rank(step: &FlowStep) -> (u8, i64) {
     let kind = match step.kind.as_str() {
         "sink" => 0,
         "source" => 1,
-        "sanitizer" => 2,
+        "check" | "sanitizer" => 2,
         "external" => 3,
         _ => 4,
     };
@@ -73,7 +73,7 @@ impl App {
         self.repl.clear();
     }
 
-    /// Recompute which flows are visible after applying the sub-flow / mitigation filters.
+    /// Recompute which flows are visible after applying the sub-flow and check filters.
     pub(crate) fn recompute_flow_visible(&mut self) {
         self.flow_visible.clear();
         if let Some(fs) = &self.flows {
@@ -81,7 +81,7 @@ impl App {
                 if !self.show_subflows && f.sub_flow_of.is_some() {
                     continue;
                 }
-                if self.hide_mitigated && f.mitigated {
+                if self.hide_mitigated && f.has_check() {
                     continue;
                 }
                 self.flow_visible.push(i);
@@ -111,7 +111,7 @@ impl App {
         );
     }
 
-    /// Toggle hiding mitigated flows (those with a validation/sanitisation step).
+    /// Toggle hiding flows with a check on the way.
     pub fn toggle_mitigated(&mut self) {
         if self.flows.is_none() {
             return;
@@ -119,7 +119,7 @@ impl App {
         self.hide_mitigated = !self.hide_mitigated;
         self.recompute_flow_visible();
         self.status = format!(
-            "mitigated flows {} — {} flow(s) shown",
+            "flows with a check {}, {} flow(s) shown",
             if self.hide_mitigated { "hidden" } else { "shown" },
             self.flow_visible.len()
         );

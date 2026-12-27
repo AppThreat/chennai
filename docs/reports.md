@@ -63,7 +63,7 @@ chennai ./app --ask "Audit for SQL injection" --json > result.json
 Its main keys are `mode` (`audit`, `scan`, `orchestrate` or `single`), `analyzers`, `findings` (a flat
 list, each with `asserted`, `fingerprint` and a `proof` carrying `state`, `reason` and the
 `witness` path, and where they ran a `review`, `reproduction` (with its `method` and `runs`) and `rating`), `groups` (findings with
-one cause), `coverage`, `evidence` and `post_quantum` (see [evidence from BOMs](audit.md#evidence-from-boms)), `totals` (with a count per proof state), `stages` and `profile`. Read `asserted`
+one cause), `coverage`, `checked_paths` (paths with a check or change by the project's own code, left out when there is none), `evidence` and `post_quantum` (see [evidence from BOMs](audit.md#evidence-from-boms)), `totals` (with a count per proof state), `stages` and `profile`. Read `asserted`
 to decide which findings to act on.
 
 `--schema v1` prints the previous `chennai.audit.v1` shape, where `proof.verified` and

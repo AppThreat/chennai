@@ -25,7 +25,7 @@ Free text input (without a slash) is also routed to the agent for ad hoc questio
 
 The agent's available tools depend on the analysis mode. These are the same tools a human can run with `:tool` (see below).
 
-Atom mode (21 tools): atom_traversal_docs, atom_summary, atom_query, atom_dsl_eval, atom_flows, atom_flows_through, atom_callsites, atom_callgraph, atom_controlflow, atom_reaches, atom_detail, atom_algorithms, atom_package_uses, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
+Atom mode (23 tools): atom_traversal_docs, atom_summary, atom_query, atom_dsl_eval, atom_flows, atom_flows_through, atom_callsites, atom_callgraph, atom_controlflow, atom_reaches, atom_trace_back, atom_access_map, atom_detail, atom_algorithms, atom_package_uses, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
 
 Rust mode (15 tools): rusi_endpoints, rusi_summary, rusi_query, rusi_callgraph, rusi_flows, rusi_detail, rusi_crypto, project_memory, bom_query, evidence_query, ripgrep, read_file, git_diff, git_log, git_show.
 
@@ -76,9 +76,18 @@ The atom traversal tools match with anchored regular expressions on their `name`
 | `:atom_callsites name=(?i).*exec.*`                             | any call whose name contains `exec`, case-insensitive |
 | `:atom_callsites fullName=java\.sql\.Statement\.execute.*`      | match on the fully-qualified callee                   |
 | `:atom_callgraph name=(?i).*handler.* direction=callers`        | methods that call any `*handler*` method              |
-| `:atom_controlflow code=.*executeQuery.* relation=controlledBy` | guards that must hold to reach an `executeQuery` call |
+| `:atom_controlflow code=.*executeQuery.* relation=controlledBy` | the conditions on the way to each `executeQuery` call |
 | `:atom_reaches name=(?i).*(system\|popen\|exec)`                | prove untrusted input reaches an exec-like sink       |
+| `:atom_trace_back name=executeQuery`                            | every check and change on the paths to `executeQuery` |
+| `:atom_access_map path=/orders`                                 | routes under `/orders`, their protections and leads   |
 | `:atom_query kind=tags pattern=framework.*`                     | tags matching the regex `framework.*`                 |
+
+`atom_trace_back` works backwards from a dangerous call: it lists each check and change of the value from the sink to
+the source, with the code of the project's own functions, the quote context at the sink, and where a value is changed
+after its check. `atom_access_map` lists the routes of a web application and compares similar ones, such as a route
+that lacks the check its siblings have. It compares only protections that are about access, gives a route one lead at
+most, and leaves out routes declared in tests, examples, generated, compiled and served files. Both tools give facts
+and leads, and neither says that a check is enough.
 
 The backend tools (`blint_*`, `rusi_*`, `golem_*`, `kosi_*`, `dosai_*`) instead filter with a case-insensitive substring `pattern` (not regex):
 
