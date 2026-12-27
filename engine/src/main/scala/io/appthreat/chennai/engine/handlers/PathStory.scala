@@ -31,6 +31,106 @@ final class PathStories(val guards: Guards):
   /** One entry of the history of a value: a check, or an event. */
   final case class Entry(check: Option[Check], event: Option[Event], changesAfter: List[Int])
 
+  /** Names that hold a value, such as the application that it is stored on, and are not it. */
+  private val Holders = Set("app", "router", "next")
+
+  private val Registrations =
+      Set("use", "get", "post", "put", "patch", "delete", "all", "route", "add_url_rule")
+
+  /** Whether the value itself is in this expression: the value, or what is computed from it. A
+    * function that is handed over is not a use of the value.
+    */
+  private def holds(value: Tracked, node: AstNode, depth: Int = 0): Boolean =
+      depth < 40 && (node match
+        case i: Identifier =>
+            value.names(i.name) || isTemporary(i.name) &&
+            definitionsFor(i).flatMap(argument(_, 2)).exists(holds(value, _, depth + 1))
+        case c: Call =>
+            value.codes(c.code) || c.argument.l.exists(holds(value, _, depth + 1))
+        case b: Block => b.astChildren.l.exists(holds(value, _, depth + 1))
+        case _        => false
+      )
+
+  /** Whether the value is an argument of the call, or what it is called on. */
+  private def takes(value: Tracked, c: Call): Boolean = c.argument.l.exists(holds(value, _))
+
+  /** Whether a call sets up a route: it says what to run for a request and takes no value. */
+  private def registers(c: Call): Boolean =
+      Registrations(c.name) && (argument(c, 0).map(_.code).exists(r =>
+          r == "app" || r == "router"
+      ) || c.argument.isMethodRef.nonEmpty)
+
+  /** The calls of a check with what each gives, when the condition has the value `value`. A call
+    * that is compared with something, or is an argument of another one, gives a value that this
+    * does not tell.
+    */
+  private def answers(node: AstNode, value: Option[Boolean]): List[(Call, Option[Boolean])] =
+      node match
+        case c: Call =>
+            val args    = c.argument.l
+            def unknown = c.ast.isCall.l.filter(_ != c).map(_ -> None)
+            c.name match
+              case "<operator>.logicalNot" => args.flatMap(answers(_, value.map(!_)))
+              case "<operator>.logicalAnd" =>
+                  args.flatMap(answers(_, value.filter(_ == true)))
+              case "<operator>.logicalOr" =>
+                  args.flatMap(answers(_, value.filter(_ == false)))
+              case "<operator>.await" | "<operator>.cast" => args.flatMap(answers(_, value))
+              case "<operator>.equals" | "<operator>.notEquals" | "<operator>.is" |
+                  "<operator>.isNot" =>
+                  val (literals, others) = args.partition(booleanLiteral(_).isDefined)
+                  val same = literals.flatMap(booleanLiteral).headOption
+                      .map(_ != c.name.matches(".*(notEquals|isNot)"))
+                  others.flatMap(answers(_, same.flatMap(s => value.map(_ == s))))
+              case _ if isOperator(c) && !isAccess(c) => (c, None) :: unknown
+              case _                                  => (c, value) :: unknown
+        case _ => Nil
+
+  private def booleanLiteral(e: AstNode): Option[Boolean] = e match
+    case l: Literal if l.code.equalsIgnoreCase("true")  => Some(true)
+    case l: Literal if l.code.equalsIgnoreCase("false") => Some(false)
+    case _                                              => None
+
+  /** `a?.b` and `a.b` are one. */
+  private def plain(code: String): String = code.replace("?.", ".")
+
+  /** The test of a `for .. of` loop, which the program does not write out. */
+  private def iterates(root: AstNode): Boolean =
+      root.ast.isIdentifier.name("_iterator_.*").nonEmpty
+
+  /** An access such as `a.match` that is only what a call calls. */
+  private def isCalled(access: Call): Boolean =
+      isAccess(access) && parent(access).exists {
+          case c: Call =>
+              !isOperator(c) && argument(access, 2).exists(f => plain(f.code) == c.name)
+          case _ => false
+      }
+
+  /** A check as far as it is one of the value: the value itself is in its condition or its call.
+    */
+  private def ofValue(check: Check, value: Map[Method, Tracked]): Option[Check] =
+    val root = check.read.root
+    methodOf(root).flatMap(value.get).flatMap { here =>
+      val counts = root match
+        case c: Call if check.guard.kind == "before" || check.guard.kind == "statement" =>
+            takes(here, c) && !registers(c)
+        case other => holds(here, other)
+      Option.when(counts) {
+          val told = answers(root, check.read.holds).toMap
+          val once = check.read.calls
+              .filter((c, _) => !isCalled(c) && (takes(here, c) || isAccess(c)))
+              .distinctBy((c, _) => plain(c.code))
+          check.copy(read =
+              check.read.copy(calls =
+                  once.map((c, held) =>
+                      c -> told.getOrElse(c, held)
+                  )
+              )
+          )
+      }
+    }
+  end ofValue
+
   /** The history of one path, from the source to the sink. */
   final case class Story(
     checks: List[Check],
@@ -53,7 +153,13 @@ final class PathStories(val guards: Guards):
 
     /** The changes of `all` that happen between a check and the sink. */
     def changesAfter(check: Check, all: List[Event]): List[Event] =
-        all.filter(e => e.isChange && after(this, e, check))
+        all.filter(e => e.isChange && after(this, e, check) && !afterSink(e))
+
+    private def afterSink(event: Event): Boolean =
+        elements.lastOption.collect { case sink: Call => sink }.exists { sink =>
+          val node = event.call.getOrElse(event.node)
+          methodOf(node) == methodOf(sink) && later(node, sink)
+        }
   end Story
 
   private def columnOf(node: AstNode): Int = node.columnNumber.map(_.toInt).getOrElse(0)
@@ -126,7 +232,14 @@ final class PathStories(val guards: Guards):
             )
         )
     )
-    def carries(call: Call): Boolean = methodOf(call).flatMap(whole.get).exists(_.uses(call))
+    val value = whole.map((method, v) => method -> v.copy(names = v.names -- Holders))
+    // Where the path reads `entry.path`, what is done with `entry` is not done with the value.
+    val parents = elements.collect { case c: Call if isAccess(c) => argument(c, 1) }.collect {
+        case Some(i: Identifier) if !isTemporary(i.name) => i.name
+    }.toSet
+    def carries(call: Call): Boolean = methodOf(call).flatMap(value.get).exists(here =>
+        takes(here, call) && !registers(call) || here.codes(call.code) && elements.contains(call)
+    )
 
     // A function that is handed to the sink runs after the sink was called.
     val detour: Set[Method] = sink.toList.flatMap(_.argument.l).collect { case r: MethodRef =>
@@ -134,6 +247,14 @@ final class PathStories(val guards: Guards):
     }.flatMap(r => Try(r.referencedMethod).toOption).toSet
 
     val source = elements.headOption
+
+    /** A function that is written inside the one of the sink, and is not where the value comes
+      * from, runs beside the way of the value.
+      */
+    val sinkIn   = sink.flatMap(methodOf)
+    val sourceIn = source.collect { case c: CfgNode => methodOf(c) }.flatten
+    def aside(method: Method): Boolean = !sinkIn.contains(method) && !sourceIn.contains(method) &&
+        sinkIn.exists(inside(method, _))
     def fromSource(c: Call): Boolean =
         source.exists(s => s == c || s.isInstanceOf[Call] && inside(c, s))
 
@@ -148,7 +269,8 @@ final class PathStories(val guards: Guards):
             if isCallOfCode(c) && !sink.contains(c) && !fromSource(c) && carries(c) &&
                 // A call into the function of the sink hands the value in; its result does not.
                 !definitionOf(c).exists(m => sink.flatMap(methodOf).contains(m)) &&
-                !isInCondition(c) && !isStatement(c) && !methodOf(c).exists(detour.contains) =>
+                !isInCondition(c) && !isStatement(c) &&
+                !methodOf(c).exists(m => detour.contains(m) || aside(m)) =>
             rank += 1
             found.getOrElseUpdate(c, (at, rank))
         case _ =>
@@ -174,7 +296,15 @@ final class PathStories(val guards: Guards):
     def indexOf(node: CfgNode): Int =
       val i = elements.indexOf(node)
       if i >= 0 then i else last
-    val checks = read.map((g, r, at) => Check(g, r, indexOf(at)))
+    val checks = read.flatMap((g, r, at) =>
+        if methodOf(r.root).exists(aside) || iterates(r.root) then None
+        else
+          val own =
+              if g.kind == "before" || g.kind == "statement" then
+                value.map((m, v) => m -> v.copy(names = v.names -- parents))
+              else value
+          ofValue(Check(g, r, indexOf(at)), own)
+    )
 
     // A call of a condition is part of that check, and what it runs changes nothing.
     val conditions = checks.filterNot(k => k.guard.kind == "before" || k.guard.kind == "statement")
@@ -193,7 +323,8 @@ final class PathStories(val guards: Guards):
     val others = elements.zipWithIndex.collect {
         case (n: CfgNode, i)
             if i > 0 && i < last && !n.isInstanceOf[MethodReturn] && !n.isInstanceOf[Block] &&
-                !changeCalls.exists(_ == n) && !methodOf(n).exists(detour.contains) =>
+                !changeCalls.exists(_ == n) &&
+                !methodOf(n).exists(m => detour.contains(m) || aside(m)) =>
             ((i, Int.MaxValue), Event(n, i, None, None))
     }.filterNot((_, e) =>
         e.node match

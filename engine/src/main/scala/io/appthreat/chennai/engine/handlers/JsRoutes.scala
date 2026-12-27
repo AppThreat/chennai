@@ -184,7 +184,8 @@ final class JsRoutes(project: AccessProject) extends RouteFinder:
         fileOf(g.node),
         lineOf(g.node),
         g.factory.orElse(g.method),
-        wide
+        wide,
+        conduct = Conduct(None, None, project.conducts.external(g.node))
       )
 
   private def segments(path: String): List[String] =
@@ -318,7 +319,8 @@ final class JsRoutes(project: AccessProject) extends RouteFinder:
               fileOf(r.call),
               r.line,
               outer ++ before(r, path) ++
-                  (earlier ++ own).map(protection(_, "middleware", false))
+                  (earlier ++ own).map(protection(_, "middleware", false)),
+              guardsOthers(handler)
             )
         }
     }

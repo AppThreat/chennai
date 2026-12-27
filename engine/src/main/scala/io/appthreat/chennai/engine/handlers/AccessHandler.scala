@@ -53,13 +53,14 @@ object AccessHandler:
           s"only $MaxProtections protections are listed for ${route.file}:${route.line}"
         )
       Json.obj(
-        "method"      -> route.method.fold(Json.Null)(Json.fromString),
-        "path"        -> route.path.fold(Json.Null)(Json.fromString),
-        "handler"     -> Json.fromString(route.handler),
-        "file"        -> Json.fromString(route.file),
-        "line"        -> Json.fromInt(route.line),
-        "protections" -> Json.arr(protections.take(MaxProtections).map(project.json)*),
-        "operations"  -> Json.arr(operations.of(route)*)
+        "method"                -> route.method.fold(Json.Null)(Json.fromString),
+        "path"                  -> route.path.fold(Json.Null)(Json.fromString),
+        "handler"               -> Json.fromString(route.handler),
+        "file"                  -> Json.fromString(route.file),
+        "line"                  -> Json.fromInt(route.line),
+        "protections"           -> Json.arr(protections.take(MaxProtections).map(project.json)*),
+        "operations"            -> Json.arr(operations.of(route)*),
+        "handler_is_protection" -> Json.fromBoolean(route.handlerIsProtection)
       )
     }
     val unknown = project.unknown.toList
@@ -86,7 +87,9 @@ final case class Protection(
   definition: Option[Method],
   wide: Boolean = false,
   /** The parts of a request that are read, where there is no function to read them from. */
-  reads: List[String] = Nil
+  reads: List[String] = Nil,
+  /** What it does about access, where there is no function to read that from. */
+  conduct: Conduct = Conduct(None, None, None)
 )
 
 /** A route. `functions` are the functions that handle it. */
@@ -97,7 +100,9 @@ final case class Route(
   functions: List[Method],
   file: String,
   line: Int,
-  protections: List[Protection]
+  protections: List[Protection],
+  /** Whether what is given as the handler hands the request on, as a protection does. */
+  handlerIsProtection: Boolean = false
 )
 
 trait RouteFinder:
@@ -155,17 +160,30 @@ final class AccessProject(val cpg: Cpg, val guards: Guards, val source: SourceTe
     )
         .take(20)
 
-  def json(p: Protection): Json = Json.obj(
-    "name" -> Json.fromString(p.name),
-    "how"  -> Json.fromString(p.how),
-    "code" -> Json.fromString(p.code),
-    "file" -> Json.fromString(p.file),
-    "line" -> Json.fromInt(p.line),
-    "reads" -> Json.arr(
-      (p.reads ++ p.definition.toList.flatMap(reads)).distinct.map(Json.fromString)*
-    ),
-    "definition" -> source.definition(p.definition)
-  )
+  lazy val conducts: Conducts = Conducts(this)
+
+  private def conduct(p: Protection): Conduct =
+      p.definition.fold(
+        if p.how == "body" then p.conduct
+        else p.conduct.copy(library = p.conduct.library.orElse(conducts.imported(p.name, p.file)))
+      )(conducts.of)
+
+  def json(p: Protection): Json =
+    val does = conduct(p)
+    Json.obj(
+      "refuses"  -> does.refuses.fold(Json.Null)(Json.fromBoolean),
+      "identity" -> does.identity.fold(Json.Null)(Json.fromBoolean),
+      "library"  -> does.library.fold(Json.Null)(Json.fromString),
+      "name"     -> Json.fromString(p.name),
+      "how"      -> Json.fromString(p.how),
+      "code"     -> Json.fromString(p.code),
+      "file"     -> Json.fromString(p.file),
+      "line"     -> Json.fromInt(p.line),
+      "reads" -> Json.arr(
+        (p.reads ++ p.definition.toList.flatMap(reads)).distinct.map(Json.fromString)*
+      ),
+      "definition" -> source.definition(p.definition)
+    )
 
   /** The only function of the project with this name, preferring one in `file`. */
   def function(name: String, file: String): Option[Method] =
@@ -181,7 +199,16 @@ final class AccessProject(val cpg: Cpg, val guards: Guards, val source: SourceTe
     definition: Option[Method],
     wide: Boolean = false
   ): Protection =
-      Protection(name, how, code(at), guards.fileOf(at), guards.lineOf(at), definition, wide)
+      Protection(
+        name,
+        how,
+        code(at),
+        guards.fileOf(at),
+        guards.lineOf(at),
+        definition,
+        wide,
+        conduct = Conduct(None, None, conducts.external(at))
+      )
 end AccessProject
 
 /** The names by which data of a request and of the signed-in user are read. */

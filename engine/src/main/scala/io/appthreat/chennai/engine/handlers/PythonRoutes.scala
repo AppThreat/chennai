@@ -276,7 +276,16 @@ final class PythonRoutes(project: AccessProject) extends RouteFinder:
                 (m.name == "__call__" || m.name == "process_request" ||
                     m.name == "process_view") && m.typeDecl.name.l.contains(name)
             )
-            Protection(dotted, "middleware", l.code, fileOf(l), lineOf(l), own, wide = true)
+            Protection(
+              dotted,
+              "middleware",
+              l.code,
+              fileOf(l),
+              lineOf(l),
+              own,
+              wide = true,
+              conduct = Conduct(None, None, Option.when(own.isEmpty)(dotted))
+            )
           }
       }
 

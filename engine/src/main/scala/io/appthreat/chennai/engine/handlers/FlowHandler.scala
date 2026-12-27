@@ -16,8 +16,8 @@ import scala.util.Try
   * `Path` into a structured `FlowSet` the TUI renders as a master/detail flow view.
   *
   * Unlike [[QueryHandler]] (flat tables), flows are inherently hierarchical: a list of flows, each
-  * an ordered list of steps. Steps are classified (source / propagation / check / external /
-  * sink) and tainted symbols / tags surfaced so the TUI can highlight without re-deriving anything.
+  * an ordered list of steps. Steps are classified (source / propagation / check / external / sink)
+  * and tainted symbols / tags surfaced so the TUI can highlight without re-deriving anything.
   *
   * The actual reachability is evaluated through the REPL bridge (so arbitrary chen DSL works), but
   * the resulting `List[Path]` is captured out-of-band and formatted here in plain Scala — no
