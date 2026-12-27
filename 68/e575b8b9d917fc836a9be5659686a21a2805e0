@@ -1,0 +1,69 @@
+docs/desktop.md
+  s_7bc4d839f93d80::t_9b97cf81b42163 55-74
+gui/src/app.rs
+  s_7bc4d839f93d80::t_bb6c78c476ac07 39-42,59-67,75-78,97-99,103-105,114-116
+gui/src/menu.rs
+  s_7bc4d839f93d80::t_db6720eab8a5fb 44-53,86-87
+gui/src/state/agent/mod.rs
+  s_7bc4d839f93d80::t_de8ce7b7386d08 4,7,12,41-47,63
+gui/src/state/agent/tabs.rs
+  s_7bc4d839f93d80::t_2e97b884148684 1-219
+gui/src/state/commands.rs
+  s_7bc4d839f93d80::t_4d083623bae0f3 52,67-69
+gui/src/state/explore/mod.rs
+  s_7bc4d839f93d80::t_7b6330ba28caa8 12-13,71-119,173-179,181-184,189-191,218-231,305-340
+gui/src/state/explore/table.rs
+  s_7bc4d839f93d80::t_3a82b5e54e7128 61-68,124
+gui/src/state/files.rs
+  s_7bc4d839f93d80::t_87b7d11148e614 5-6,57-91,266-285,351
+gui/src/state/mod.rs
+  s_7bc4d839f93d80::t_b2bf98cbd91d06 20,27
+gui/src/state/palette.rs
+  s_7bc4d839f93d80::t_af5d4b4266f616 22-29,76-83
+gui/src/state/scrolls.rs
+  s_7bc4d839f93d80::t_d1c28455821d4b 37-46
+gui/src/state/source.rs
+  s_7bc4d839f93d80::t_9dd651ff42cb68 150-163
+gui/src/state/tabs.rs
+  s_7bc4d839f93d80::t_392662b4aa3d98 1-341
+gui/src/views/agent/mod.rs
+  s_7bc4d839f93d80::t_b2f416ce614fb7 10,164-166,325,337,352
+gui/src/views/dialogs.rs
+  s_7bc4d839f93d80::t_275433e41701d6 151-181,310-338,347,357
+gui/src/views/explore/mod.rs
+  s_7bc4d839f93d80::t_b350ea9f7e02ab 239,256,291-292
+gui/src/views/files.rs
+  s_7bc4d839f93d80::t_18df3bfa72eb63 200,203-211,267,270,274-275,302-308
+gui/src/views/keys.rs
+  s_7bc4d839f93d80::t_9846fe8d8d6746 48-49,68,73,91
+gui/src/views/mod.rs
+  s_7bc4d839f93d80::t_5707a5fbc44501 18
+gui/src/views/sidebar.rs
+  s_7bc4d839f93d80::t_0b648fbb185c96 21
+gui/src/views/tabs.rs
+  s_7bc4d839f93d80::t_9e12a111db1e64 1-173
+gui/tests/agent.rs
+  s_7bc4d839f93d80::t_da904c3a584aea 5-6,13
+gui/tests/support/model.rs
+  s_7bc4d839f93d80::t_28b3e88d844a70 1-98
+gui/tests/tabs.rs
+  s_7bc4d839f93d80::t_2e8c7ed16dea38 1-300
+gui/tests/tabs_shots.rs
+  s_7bc4d839f93d80::t_d115443df0cb92 1-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "68e575b8b9d917fc836a9be5659686a21a2805e0",
+  "prompts": {},
+  "sessions": {
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
