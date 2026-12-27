@@ -26,9 +26,9 @@ pub mod workflows;
 
 use crate::state::settings::Theme;
 use crate::state::{Section, State};
-use rune::{Cx, El, KeyEvent, Tx, col};
+use rune::{Cx, El, KeyEvent, Transition, Tx, col};
 use rune_kit::shell::SplitView;
-use rune_kit::{Kit, root};
+use rune_kit::{Kit, Spinner, root};
 use look::Look;
 use std::rc::Rc;
 
@@ -45,7 +45,12 @@ fn look(s: &State, cx: &mut Cx<State>) -> Rc<Look> {
         },
         |c| c.dark(),
     );
-    s.look.of(colors, dark, s.settings.code_size)
+    s.look.of(colors, dark, s.settings.code_size, s.effects.get())
+}
+
+/// A light that moves while something runs. It holds still under reduced motion.
+pub fn running(k: &Kit) -> El {
+    Spinner::new().size(14.0).color(k.c.text_accent).build(k).a11y_hidden()
 }
 
 fn page(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
@@ -82,12 +87,19 @@ fn window_menu(s: &State, k: &Kit, cx: &mut Cx<State>, layer: &mut Vec<El>) -> O
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    s.effects.set(!cx.is_reduced_motion() && !cx.system_reduced_transparency() && cx.blur_allowed());
+    s.scrolls.set_fading(s.effects.get());
     let look = look(s, cx);
     let k = &look.kit;
     s.window.set(cx.window_size());
     let mut layer = Vec::new();
     let body = if s.shown.is_some() {
         let content = if s.ready() { page(s, k, cx) } else { start::view(s, k) };
+        // A new section fades in; the one before it is gone at once.
+        let mut content = col().key(format!("page-{}", s.section.title())).w_full().h_full().min_h(0.0).min_w(0.0).child(content);
+        if s.effects.get() {
+            content = content.transition(Transition::asymmetric(Transition::opacity(), Transition::none()));
+        }
         // Keys of its own for each project, so that nothing of one is kept for another's.
         let main = col().key(format!("main-{}", s.shown.unwrap_or_default())).w_full().h_full().min_h(0.0).min_w(0.0).child(content);
         SplitView::new(main)

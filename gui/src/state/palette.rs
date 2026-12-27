@@ -33,6 +33,11 @@ pub enum Own {
     ResultInTab,
     FileInTab,
     Earlier,
+    Graph,
+    Fit,
+    Find,
+    Tree,
+    Code,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +100,11 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
         (Own::ResultInTab, "Open result in a new tab (o)".to_string(), "Keep it beside the next one"),
         (Own::Earlier, "Open an earlier conversation (h)".to_string(), "Those that are kept for this project"),
         (Own::FileInTab, "Open file in a new tab (t)".to_string(), "Keep it beside the next one"),
+        (Own::Graph, "Graph or list of the result (g)".to_string(), "Show the nodes and edges of a result"),
+        (Own::Fit, "Fit the graph (0)".to_string(), "Show the whole graph"),
+        (Own::Find, "Find a node in the graph (f)".to_string(), "Go to a node by its label or file"),
+        (Own::Tree, "Call tree as a graph (t)".to_string(), "The calls below the chosen method"),
+        (Own::Code, "Show or hide the code of the graph (v)".to_string(), "Room for the graph or its code"),
     ]);
     items
 }

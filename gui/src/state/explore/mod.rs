@@ -20,6 +20,7 @@ use std::sync::atomic::AtomicU64;
 
 pub use console::Suggestions;
 pub use flows::FlowsShown;
+use super::graph::GraphShown;
 pub use table::TableShown;
 
 /// The most results that are kept.
@@ -40,6 +41,11 @@ pub struct Outcome {
     pub asked: String,
     pub view: Option<View>,
     pub data: Data,
+    /// The graph of the result, made when it is first shown, and whether it is shown.
+    pub graph: Option<Box<GraphShown>>,
+    pub as_graph: bool,
+    /// Whether the rows say relations, once that was worked out.
+    pub related: std::cell::OnceCell<bool>,
 }
 
 impl Outcome {
@@ -59,6 +65,8 @@ pub struct ExploreState {
     pub results: Vec<Outcome>,
     /// The result that is shown.
     pub at: usize,
+    /// Set once the code of a graph was shown in a small window, or hidden in a wide one.
+    pub code_flipped: bool,
     /// The file that the chosen row or step is in.
     pub spot: Option<Spot>,
     pub doc: CodePane,
@@ -210,7 +218,7 @@ impl ExploreState {
             table.key_by(number);
         }
         self.restored = None;
-        self.results.push(Outcome { number, asked, view, data });
+        self.results.push(Outcome { number, asked, view, data, graph: None, as_graph: false, related: Default::default() });
         let mut rows: usize = self.results.iter().map(Outcome::rows).sum();
         while self.results.len() > 1 && (self.results.len() > KEPT || rows > KEPT_ROWS) {
             rows -= self.results.remove(0).rows();

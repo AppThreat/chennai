@@ -4,7 +4,7 @@
 use crate::state::themes::Colors;
 use rune::{Color, SelectionStyle, TextStyle};
 use rune_kit::syntax::{Syntax, SyntaxTheme};
-use rune_kit::{Kit, MarkdownStyle, PaletteFocus, PaletteSeed, legible_on_all};
+use rune_kit::{PopupBackdrop, Kit, MarkdownStyle, PaletteFocus, PaletteSeed, legible_on_all};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -36,25 +36,30 @@ pub struct Look {
 }
 
 /// What a look is made from. Without colours it is the terminal light or dark one.
-type Key = (Option<Colors>, bool, u32);
+type Key = (Option<Colors>, bool, u32, bool);
 
 /// The look that was made last.
 #[derive(Default)]
 pub struct Cache(RefCell<Option<(Key, Rc<Look>)>>);
 
 impl Cache {
-    pub fn of(&self, colors: Option<Colors>, dark: bool, size: f32) -> Rc<Look> {
+    pub fn of(&self, colors: Option<Colors>, dark: bool, size: f32, effects: bool) -> Rc<Look> {
         let size = match size > 0.0 {
             true => size.clamp(SIZES.0, SIZES.2),
             false => SIZES.1,
         };
-        let key = (colors, dark, size.to_bits());
+        let key = (colors, dark, size.to_bits(), effects);
         if let Some((made, look)) = self.0.borrow().as_ref()
             && *made == key
         {
             return look.clone();
         }
-        let look = Rc::new(make(colors, dark, size));
+        let mut look = make(colors, dark, size);
+        if effects {
+            // Menus and popovers are over a soft blur of what is behind them.
+            look.kit.metrics.popup_backdrop = Some(PopupBackdrop { sigma: 16.0, fill_alpha: 0.82, fill: None });
+        }
+        let look = Rc::new(look);
         *self.0.borrow_mut() = Some((key, look.clone()));
         look
     }
@@ -62,7 +67,7 @@ impl Cache {
     /// The look of the frame that is drawn or was drawn last.
     pub fn last(&self) -> Rc<Look> {
         let made = self.0.borrow().as_ref().map(|(_, look)| look.clone());
-        made.unwrap_or_else(|| self.of(None, true, 0.0))
+        made.unwrap_or_else(|| self.of(None, true, 0.0, false))
     }
 }
 
@@ -400,9 +405,9 @@ mod tests {
     #[test]
     fn a_look_is_made_once_while_nothing_changes() {
         let cache = Cache::default();
-        let first = cache.of(None, true, 0.0);
-        assert!(Rc::ptr_eq(&first, &cache.of(None, true, 13.0)));
-        assert!(!Rc::ptr_eq(&first, &cache.of(None, false, 0.0)));
-        assert_eq!(cache.of(None, true, 99.0).mono.size, SIZES.2);
+        let first = cache.of(None, true, 0.0, false);
+        assert!(Rc::ptr_eq(&first, &cache.of(None, true, 13.0, false)));
+        assert!(!Rc::ptr_eq(&first, &cache.of(None, false, 0.0, false)));
+        assert_eq!(cache.of(None, true, 99.0, false).mono.size, SIZES.2);
     }
 }

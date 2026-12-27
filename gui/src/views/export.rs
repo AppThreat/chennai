@@ -54,17 +54,21 @@ pub fn button(s: &State, k: &Kit) -> El {
 
 /// Whether to evaluate an expression again, which the engine no longer has the result of.
 pub fn again(s: &State, k: &Kit, layer: &mut Vec<El>) {
-    if s.export.again.is_none() {
-        return;
-    }
-    let words = "The engine no longer holds the result of this expression. To export it, the expression \
-                 has to be evaluated again. That can take long, and it repeats whatever the expression does.";
+    let Some((_, path)) = &s.export.again else { return };
+    let (purpose, yes) = match path {
+        Some(_) => ("export it", "Evaluate and export"),
+        None => ("show its graph", "Evaluate and show"),
+    };
+    let words = format!(
+        "The engine no longer holds the result of this expression. To {purpose}, the expression has to be \
+         evaluated again. That can take long, and it repeats whatever the expression does."
+    );
     Dialog::new("export-again", "Evaluate the expression again?")
         .open(true)
         .width(480.0)
         .fit()
         .body_padded(true)
-        .on_close(|s: &mut State| s.export.again = None)
+        .on_close(|s: &mut State| s.leave_again())
         .child(text(words).font(k.ty.ui).color(k.c.text_base).w_full().wrap())
         .child(
             row()
@@ -75,12 +79,12 @@ pub fn again(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .child(
                     Button::new("Cancel")
                         .variant(ButtonVariant::Outline)
-                        .on_press(|s: &mut State, _: &mut Tx| s.export.again = None)
+                        .on_press(|s: &mut State, _: &mut Tx| s.leave_again())
                         .build(k)
                         .key("export-cancel"),
                 )
                 .child(
-                    Button::new("Evaluate and export")
+                    Button::new(yes)
                         .variant(ButtonVariant::Submit)
                         .on_press(|s: &mut State, _: &mut Tx| s.export_again())
                         .build(k)

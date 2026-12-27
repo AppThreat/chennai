@@ -85,8 +85,9 @@ enum Made {
 pub struct ExportState {
     /// Whether the menu of the formats is open.
     pub menu: bool,
-    /// A file whose expression has to be evaluated again, which is asked about.
-    pub again: Option<(Job, PathBuf)>,
+    /// What needs an expression to be evaluated again, which is asked about: a file, or without
+    /// one the graph of the shown result.
+    pub again: Option<(Job, Option<PathBuf>)>,
     /// The file that was saved last.
     pub last: Option<PathBuf>,
 }
@@ -110,20 +111,25 @@ fn are_nodes(app: &App, shown: &TableShown) -> bool {
     app.engine.is_some() && (evaluated || shown.kind.as_deref().is_some_and(|k| NODE_KINDS.contains(&k)))
 }
 
+/// The formats of an answer that is in words. It has a graph when GraphML is one of them.
+fn answer_formats(app: &App, outcome: &Outcome) -> &'static [Format] {
+    match export::tool_of(&outcome.asked).filter(|_| app.engine.is_some()) {
+        Some(Tool::Relations(_)) => &ALL,
+        Some(Tool::Flows(_)) => &[Markdown, Json, GraphMl],
+        Some(Tool::Table(cmd, args)) => match (cmd, args["name"].as_str()) {
+            ("algo", Some("dominators" | "shortest-path")) | ("query", _) => &ALL,
+            _ => &[Markdown, Json, Csv],
+        },
+        None => &[Markdown, Json],
+    }
+}
+
 fn table_groups(app: &App, outcome: &Outcome, shown: &TableShown) -> Vec<Group> {
     if shown.prose() {
         if shown.table.columns[0] != "Answer" {
             return Vec::new();
         }
-        let formats: &[Format] = match export::tool_of(&outcome.asked).filter(|_| app.engine.is_some()) {
-            Some(Tool::Relations(_)) => &ALL,
-            Some(Tool::Flows(_)) => &[Markdown, Json, GraphMl],
-            Some(Tool::Table(cmd, args)) => match (cmd, args["name"].as_str()) {
-                ("algo", Some("dominators" | "shortest-path")) | ("query", _) => &ALL,
-                _ => &[Markdown, Json, Csv],
-            },
-            None => &[Markdown, Json],
-        };
+        let formats = answer_formats(app, outcome);
         return vec![group("The answer", Source::Result, false, formats)];
     }
     let related = Graph::of_table(&shown.table).is_some();
@@ -162,6 +168,22 @@ impl Job {
     /// The text of the file, or nothing when the expression would have to be evaluated again and
     /// `rerun` does not allow it.
     fn text(&self, rerun: bool) -> Result<Option<String>, String> {
+        let Some((content, meta)) = self.content(rerun)? else { return Ok(None) };
+        export::render(&content, self.format, &meta).map(Some)
+    }
+
+    /// The graph of what a job for GraphML would save, or nothing as for [`Job::text`].
+    pub(super) fn graph(&self, rerun: bool) -> Result<Option<Graph>, String> {
+        let Some((content, _)) = self.content(rerun)? else { return Ok(None) };
+        match content {
+            Content::Graph(graph) | Content::Table { graph: Some(graph), .. } => Ok(Some(graph)),
+            Content::Flows(flows) => Ok(Some(Graph::of_flows(&flows))),
+            _ => Err("this result has no graph".into()),
+        }
+    }
+
+    /// What the file says, asking the engine for what is not on screen.
+    fn content(&self, rerun: bool) -> Result<Option<(Content, Meta)>, String> {
         let engine = &self.engine;
         let mut ask = |cmd: &str, args: Value| {
             let engine = engine.as_ref().ok_or("the engine is not running")?;
@@ -235,7 +257,7 @@ impl Job {
                 Content::Table { table: selected, result, graph }
             }
         };
-        export::render(&content, self.format, &meta).map(Some)
+        Ok(Some((content, meta)))
     }
 
     fn file_name(&self) -> String {
@@ -244,6 +266,36 @@ impl Job {
 }
 
 impl State {
+    /// Whether there is something to show as a graph: the result itself, or the call tree that
+    /// is on screen.
+    pub fn has_graph(&self) -> bool {
+        self.graph().is_some() || self.has_graph_of_result()
+    }
+
+    /// Whether the shown result of Explore can be shown as a graph. It can when it can be saved
+    /// as one.
+    pub fn has_graph_of_result(&self) -> bool {
+        let Some((app, outcome)) = self.app().zip(self.explore.shown_result()) else { return false };
+        // A graph that was given to the result, such as the call tree, is not its own.
+        outcome.graph.as_deref().is_some_and(|g| !g.tree)
+            || match &outcome.data {
+                Data::Flows(shown) => !shown.listed.is_empty(),
+                Data::Table(shown) if shown.prose() => {
+                    shown.table.columns[0] == "Answer" && answer_formats(app, outcome).contains(&GraphMl)
+                }
+                // Working out the relations of a table takes as long as it is large, so it is
+                // done once.
+                Data::Table(shown) => {
+                    *outcome.related.get_or_init(|| Graph::of_table(&shown.table).is_some()) || are_nodes(app, shown)
+                }
+            }
+    }
+
+    /// What makes the graph of the shown result, when it is not one of flows.
+    pub(super) fn graph_job(&self) -> Option<Job> {
+        self.job(Offer { source: Source::Result, filtered: false, format: GraphMl })
+    }
+
     /// What the section on screen has to save, as the menu lists it.
     pub fn export_offers(&self) -> Vec<Group> {
         let Some(app) = self.app().filter(|_| self.ready()) else { return Vec::new() };
@@ -421,7 +473,7 @@ impl State {
                     s.export.last = Some(file);
                     s.toast_file(format!("Exported {name}"), tx);
                 }
-                Ok(Made::Again) => s.export.again = Some((job, path)),
+                Ok(Made::Again) => s.export.again = Some((job, Some(path))),
                 Err(why) => s.toast(format!("The export was not saved: {why}"), tx),
             },
         );
@@ -429,8 +481,16 @@ impl State {
 
     /// Evaluate the expression again, after the user has said to, and save.
     pub fn export_again(&mut self) {
-        if let Some((job, path)) = self.export.again.take() {
-            self.write_export(job, path, true);
+        match self.export.again.take() {
+            Some((job, Some(path))) => self.write_export(job, path, true),
+            Some((_, None)) => self.evaluate_for_graph(),
+            None => {}
+        }
+    }
+
+    pub fn leave_again(&mut self) {
+        if let Some((_, None)) = self.export.again.take() {
+            self.drop_graph();
         }
     }
 

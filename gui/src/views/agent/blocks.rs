@@ -6,7 +6,7 @@ use crate::views::look::Look;
 use crate::views::rich;
 use crate::state::agent::{Answer, Block, Tool, drawn};
 use chennai::present::FileIndex;
-use rune::{El, Tx, col, row, text};
+use rune::{El, Transition, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Markdown, TextLink};
 use std::ops::Range;
 use std::rc::Rc;
@@ -98,6 +98,7 @@ fn head(k: &Kit, at: usize, open: bool, name: &str, about: &str, state: &str, fa
         .child(text(mark).font(k.ty.small).color(k.c.text_muted))
         .child(text(name.to_string()).font(k.ty.ui_medium).color(k.c.text_base))
         .child(text(about.to_string()).font(k.ty.mono).color(k.c.text_muted).grow(1.0).min_w(0.0).truncate())
+        .children(matches!(state, "running" | "thinking").then(|| crate::views::running(k)))
         .child(text(state.to_string()).font(k.ty.small).color(if failed { k.c.danger.fg } else { k.c.text_muted }))
 }
 
@@ -131,7 +132,8 @@ fn pre(k: &Kit, key: String, title: &str, full: Arc<str>, body: El) -> El {
 fn boxed(k: &Kit, header: El, body: Vec<El>) -> El {
     let mut out = col().w_full().radius(k.radius.md).border(1.0, k.c.border_weak).child(header);
     if !body.is_empty() {
-        out = out.child(col().w_full().padding(10.0).gap(8.0).children(body));
+        // What opens fades in.
+        out = out.child(col().w_full().padding(10.0).gap(8.0).key("body").transition(Transition::opacity()).children(body));
     }
     out
 }

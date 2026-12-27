@@ -211,6 +211,7 @@ fn bar(s: &State, k: &Kit, shown: &FlowsShown) -> El {
         .w_full()
         .gap(8.0)
         .items_center()
+        .child(super::switch(s, k))
         .child(text(visible(title)).font(k.ty.body_medium).color(k.c.text_base).shrink().truncate())
         .child(text(count).key("flow-count").font(k.ty.small).color(k.c.text_muted).grow(1.0))
         .child(toggle("subflows", "Parts of longer flows  s", shown.show_subflows, State::toggle_subflows))

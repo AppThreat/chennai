@@ -11,7 +11,9 @@ pub mod explore;
 pub mod export;
 pub mod files;
 pub mod findings;
+pub mod graph;
 pub mod jobs;
+pub mod layout;
 pub mod overview;
 pub mod palette;
 pub mod picker;
@@ -169,6 +171,10 @@ pub struct State {
     next_toast: u64,
     /// The size of the window as it was last drawn.
     pub window: Cell<(f32, f32)>,
+    /// Whether blur, fades and short motion are wanted, as the window was last drawn: the system
+    /// asks for neither reduced motion nor reduced transparency, and it draws with a graphics
+    /// processor that can blur.
+    pub effects: Cell<bool>,
     /// Whether the keys of the window are listed.
     pub keys_shown: bool,
     /// A web address of an answer that was clicked, to be asked about.
@@ -223,6 +229,7 @@ impl Default for State {
             menubar: Default::default(),
             next_toast: 0,
             window: Cell::default(),
+            effects: Cell::default(),
             keys_shown: false,
             link: None,
             visits: Vec::new(),

@@ -6,7 +6,8 @@ use crate::state::{Section, State};
 use chennai::agent::markdown::visible;
 use chennai::findings::Choice;
 use chennai::keys::Action;
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
+use crate::state::scrolls::Watched;
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput, Toast, ToastRegion};
 
 fn reason_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -125,7 +126,7 @@ fn keys(s: &State, k: &Kit, layer: &mut Vec<El>) {
         col().w_full().child(heading).children(super::keys::KEYS.iter().filter(|l| l.section == section).map(row_of))
     });
     let height = (s.window.get().1 - 200.0).max(240.0);
-    let list = col().key("key-list").w_full().max_h(height).min_h(0.0).scroll(ScrollSpec::default()).children(parts);
+    let list = col().key("key-list").w_full().max_h(height).min_h(0.0).scroll(ScrollSpec::default()).faded(&s.scrolls).children(parts);
     Dialog::new("keys", "Keys")
         .open(true)
         .width(560.0)
@@ -188,6 +189,17 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
                 Some(file) => s.file_in_new_tab(&file, tx),
                 None => s.toast("No file is shown in Files", tx),
             },
+            Own::Graph => s.palette_graph(tx),
+            Own::Tree if s.has_call_tree() => s.show_call_tree(tx),
+            Own::Tree => s.toast("Choose a method that calls others, in a table of methods.", tx),
+            Own::Code => s.toggle_graph_code(tx),
+            Own::Fit => s.fit_graph(tx),
+            Own::Find => {
+                if let Some(shown) = s.graph_shown_mut() {
+                    shown.find.focused = true;
+                    tx.focus("graph-find", false);
+                }
+            }
         },
         Does::File(file) => s.open_code(&file, None),
         Does::Core(index) => {
@@ -284,6 +296,7 @@ fn palette(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .mt(8.0)
         .gap(1.0)
         .scroll(ScrollSpec::default())
+        .faded(&s.scrolls)
         .children(rows);
     if open.items.is_empty() && !open.searching {
         list = list.child(text("Nothing fits these words.").font(k.ty.ui).color(k.c.text_muted).px(10.0));
@@ -487,7 +500,18 @@ impl State {
     }
 }
 
+/// A soft blur over the window behind a dialog. A menu blurs only what is behind itself.
+fn blur(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let (width, height) = s.window.get();
+    let backdrop = el().key("backdrop").absolute(0.0, 0.0).size(width, height).backdrop_blur(5.0);
+    layer.push(backdrop.token_motion(k.motion.overlay).a11y_hidden());
+}
+
 pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    // The first two of the floating things are menus.
+    if s.effects.get() && FLOATING[2..].iter().any(|f| (f.open)(s)) {
+        blur(s, k, layer);
+    }
     for floating in FLOATING.iter().filter(|f| (f.open)(s)) {
         (floating.draw)(s, k, layer);
     }

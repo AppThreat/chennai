@@ -2,6 +2,7 @@
 
 mod support;
 
+use chennai::graph::{Graph, Node};
 use chennai::app::Failure;
 use chennai::model::FlowSet;
 use chennai::hub::Past;
@@ -74,6 +75,32 @@ fn the_chord_of_the_palette_closes_it_and_the_keys_work_again() {
     assert_eq!(decided(&rt), 1);
 }
 
+/// The keys that Explore takes while a graph is shown and one of its nodes is chosen.
+fn taken_by_a_graph(rt: &mut Runtime<State>) -> Vec<String> {
+    let node = |id: &str| Node { id: id.into(), label: id.into(), ..Default::default() };
+    let graph = Graph { nodes: vec![node("a"), node("b")], ..Default::default() };
+    rt.state.jobs.handle().unwrap().update(|s, tx| {
+        s.go(Section::Explore);
+        s.app_mut().unwrap().failure = None;
+        s.set_graph(graph, tx);
+    });
+    wait(rt, |rt| rt.state.graph().is_some_and(|g| g.view.is_some()));
+    let (tx_taken, taken) = std::sync::mpsc::channel();
+    rt.state.jobs.handle().unwrap().update(move |s, tx| {
+        for key in ["+", "-", "0", "f", "o", "g", "v"].map(|k| Key::Text(k.into())).into_iter().chain([Key::Enter]) {
+            s.go(Section::Explore);
+            s.show_as_graph(true, tx);
+            s.choose_node(Some(0), tx);
+            let name = keys::name(&key);
+            if views::key(s, &KeyEvent { key, mods: Mods::default() }, tx) {
+                tx_taken.send(name.expect("a key with a name")).unwrap();
+            }
+        }
+    });
+    settle(rt);
+    taken.try_iter().collect()
+}
+
 /// Each key that a section takes is in the list that `?` shows, and each listed one is taken.
 #[test]
 fn the_list_of_keys_and_what_the_sections_take_agree() {
@@ -124,7 +151,10 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
             }
         });
         settle(&mut rt);
-        let taken: BTreeSet<String> = taken.try_iter().collect();
+        let mut taken: BTreeSet<String> = taken.try_iter().collect();
+        if section == Section::Explore {
+            taken.extend(taken_by_a_graph(&mut rt));
+        }
         let listed: BTreeSet<String> = keys::KEYS
             .iter()
             .filter(|l| l.section == Some(section))
