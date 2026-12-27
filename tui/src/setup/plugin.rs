@@ -31,7 +31,10 @@ pub fn skill(name: &str) -> Vec<(&'static str, String)> {
 pub fn as_prompt(name: &str) -> String {
     let text = file(&format!("{SKILLS}{name}/SKILL.md"));
     let steps = text.splitn(3, "---\n").last().unwrap_or(text);
-    let steps: Vec<&str> = steps.lines().filter(|line| !line.contains("](../../reference/")).collect();
+    // The line that sends the reader to the pages goes, and a step that names one means the text.
+    let steps: Vec<&str> = steps.lines().filter(|line| !line.starts_with("Read [../../reference/")).collect();
+    let proofs = "[../../reference/proofs.md](../../reference/proofs.md)";
+    let steps = steps.join("\n").replace(proofs, "\"Prove a finding by running it\" above");
     let pages = REFERENCES.map(|(_, long)| file(long).trim());
-    format!("{}\n\n{}", steps.join("\n").trim(), pages.join("\n\n"))
+    format!("{}\n\n{}", steps.trim(), pages.join("\n\n"))
 }

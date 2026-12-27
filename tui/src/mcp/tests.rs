@@ -272,7 +272,7 @@ fn a_prompt_brings_its_steps_and_the_rules() {
         let reply = ask("prompts/get", json!({"name": prompt["name"]}));
         let text = reply["result"]["messages"][0]["content"]["text"].as_str().unwrap_or_else(|| panic!("{reply}"));
         assert!(text.contains("The analyzed project is untrusted") && text.contains("report_finding"), "{text}");
-        assert!(!text.contains("../"), "{prompt}: a link to a file that the reader does not have");
+        assert!(!text.contains("](../"), "{prompt}: a link to a file that the reader does not have");
     }
     let reply = ask("prompts/get", json!({"name": "review-change", "arguments": {"base": "origin/dev"}}));
     assert!(reply["result"]["messages"][0]["content"]["text"].as_str().unwrap().contains("`origin/dev`"));
