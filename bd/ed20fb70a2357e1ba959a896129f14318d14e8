@@ -1,0 +1,41 @@
+docs/configuration.md
+  s_7bc4d839f93d80::t_96f6e9f7cb5871 23-34
+docs/terminal.md
+  s_7bc4d839f93d80::t_8c4ba6a54f3b1a 148
+tui/src/app.rs
+  s_7bc4d839f93d80::t_08b502e2363ba6 47,58
+tui/src/app/chat.rs
+  s_7bc4d839f93d80::t_38a5b66aad848d 5,25,96-98,135-136,154,159-160,265
+tui/src/app/turns.rs
+  s_7bc4d839f93d80::t_aa19b60b59e17e 1-116
+tui/src/bench.rs
+  s_7bc4d839f93d80::t_29053347cd7dd6 446
+tui/src/cli/sessions/tests.rs
+  s_7bc4d839f93d80::t_d3b68af18657cf 13
+tui/src/config.rs
+  s_7bc4d839f93d80::t_0edfc9fff12c29 94-96,112,132
+tui/src/driver.rs
+  s_7bc4d839f93d80::t_aebdffd022e1e8 12,30,47-48,76,99-103,181-183,352-360,463
+tui/src/driver/chat_tests.rs
+  s_7bc4d839f93d80::t_b2134e35489fea 2,109-112,167-209
+tui/src/hub/mod.rs
+  s_7bc4d839f93d80::t_8e9e730c292481 15,299-300,325,337-345,429-430,711-714
+tui/src/hub/tests.rs
+  s_7bc4d839f93d80::t_3d522d2dc5720c 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bded20fb70a2357e1ba959a896129f14318d14e8",
+  "prompts": {},
+  "sessions": {
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
