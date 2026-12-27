@@ -169,6 +169,7 @@ const TIME_TO_END: Duration = Duration::from_secs(30);
 fn quit(s: &mut State, _: &mut Tx) {
     s.save_settings();
     s.remember_projects();
+    s.save_all_tabs();
 }
 
 /// Everything that runs for any project is ended, on a thread: the window is gone by then, and

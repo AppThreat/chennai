@@ -349,6 +349,7 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
 /// A key that nothing else took while this section is open. Returns whether it was used.
 pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match &ev.key {
+        Key::Text(t) if t == "h" => s.list_conversations(tx),
         Key::Function(2) => s.rename_conversation(s.agent.tabs.at, tx),
         Key::Text(t) if t == "/" => {
             s.agent.question.focused = true;

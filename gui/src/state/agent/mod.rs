@@ -9,7 +9,7 @@ use super::{Jobs, Open, SectionState, State};
 use chennai::present::FileIndex;
 use rune::{TextEdit, Tx};
 
-pub use tabs::{AgentTab, Mark, Meta};
+pub use tabs::{AgentTab, KeptList, Mark, Meta};
 pub use transcript::{Answer, Block, DRAWN, Tool, Transcript};
 
 /// The commands of the agent that the question field completes.
@@ -45,6 +45,8 @@ pub struct AgentState {
     pub renaming: Option<TextEdit>,
     /// The tab that is to be closed once the question about its run is answered.
     pub closing: Option<u64>,
+    /// The list of the conversations that are kept, while it is open.
+    pub kept_list: Option<KeptList>,
 }
 
 impl AgentState {

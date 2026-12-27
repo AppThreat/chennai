@@ -79,11 +79,11 @@ fn conversations(s: &State, k: &Kit) -> Vec<TabItem<'static, State>> {
 fn results(s: &State) -> Vec<TabItem<'static, State>> {
     let explore = &s.explore;
     let items = explore.tabs.list.iter().enumerate().map(|(at, tab)| {
-        let (result, line, pinned) = match at == explore.tabs.at {
-            true => (explore.shown_result(), &explore.line, explore.pinned),
-            false => (tab.kept.results.get(tab.kept.at), &tab.kept.line, tab.kept.pinned),
+        let (result, restored, line, pinned) = match at == explore.tabs.at {
+            true => (explore.shown_result(), &explore.restored, &explore.line, explore.pinned),
+            false => (tab.kept.results.get(tab.kept.at), &tab.kept.restored, &tab.kept.line, tab.kept.pinned),
         };
-        let asked = result.map(|r| r.asked.as_str()).or(Some(line.text.as_str()).filter(|t| !t.trim().is_empty()));
+        let asked = result.map(|r| r.asked.as_str()).or(restored.as_ref().map(|r| r.asked.as_str())).or(Some(line.text.as_str()).filter(|t| !t.trim().is_empty()));
         let mut title = visible(asked.unwrap_or("New query"));
         if pinned {
             title = format!("Pinned: {title}");
@@ -165,9 +165,14 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
     if let Some(width) = width {
         strip = strip.viewport_width(Some(width));
     }
+    let conversations = s.section == Section::Agent;
     let mut out = row().key("tab-row").w_full().h(28.0).gap(6.0).child(col().grow(1.0).min_w(0.0).child(strip.build(k)));
     if s.section == Section::Explore && !s.explore.results.is_empty() {
         out = out.child(row().h(28.0).gap(6.0).items_center().children(result_actions(s, k)));
+    }
+    if conversations {
+        let earlier = button("Earlier  h", State::list_conversations).help("Open a conversation that is kept").build(k).key("earlier-conversations");
+        out = out.child(row().h(28.0).items_center().child(earlier));
     }
     out
 }

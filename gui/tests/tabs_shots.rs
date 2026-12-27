@@ -13,6 +13,7 @@ use chennai::config::Config;
 use chennai_gui::app::{MIN, SIZE, app_sized};
 use chennai_gui::state::settings::Theme;
 use chennai_gui::state::agent::Mark;
+use chennai_gui::state::explore::Restored;
 use chennai_gui::state::{Section, State};
 use model::server;
 use rune::Tx;
@@ -113,6 +114,10 @@ fn write_the_pictures_of_the_tabs() {
         act!(stepper, |s, tx| s.select_tab(1, tx));
         until!(stepper, |s| s.agent.mark(s.app().unwrap(), 2).is_some_and(|m| m != Mark::Running));
         picture!(stepper, shots, format!("agent-{tag}"));
+        act!(stepper, |s, tx| s.list_conversations(tx));
+        until!(stepper, |s| s.agent.kept_list.as_ref().is_some_and(|l| l.all.is_some()));
+        picture!(stepper, shots, format!("earlier-{tag}"));
+        act!(stepper, |s, _| s.agent.kept_list = None);
         // The end of a long strip, where one waits for its turn.
         act!(stepper, |s, tx| s.select_tab(s.agent.tabs.list.len() - 2, tx));
         picture!(stepper, shots, format!("agent-waits-{tag}"));
@@ -151,6 +156,8 @@ fn write_the_pictures_of_the_tabs() {
             s.new_tab(tx);
         });
         picture!(stepper, shots, format!("explore-new-{tag}"));
+        act!(stepper, |s, _| s.explore.restored = Some(Restored { asked: "atom.method.internal".into(), view: None }));
+        picture!(stepper, shots, format!("explore-restored-{tag}"));
         act!(stepper, |s, tx| s.step_tab(-1, tx));
         picture!(stepper, shots, format!("explore-{tag}"));
         // Runs that never end keep their turns with the model, which the whole program shares.

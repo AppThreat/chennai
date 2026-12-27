@@ -71,6 +71,9 @@ pub struct ExploreState {
     pub tabs: Tabs<ExploreTab>,
     /// New results go to another tab, so that the one that is shown stays.
     pub pinned: bool,
+    /// What gave the result that this tab had when the program was left. Nothing is run by
+    /// itself.
+    pub restored: Option<Restored>,
     pub places: Places,
     /// The tab whose command the engine works on.
     pub(super) asked_in: Option<u64>,
@@ -86,6 +89,15 @@ pub struct ExploreTab {
     pub doc: CodePane,
     pub pinned: bool,
     pub places: Places,
+    pub restored: Option<Restored>,
+}
+
+/// A query of an earlier time, which the user can run again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Restored {
+    /// The command line, or the title of the view.
+    pub asked: String,
+    pub view: Option<View>,
 }
 
 impl Tabbed for ExploreState {
@@ -108,6 +120,7 @@ impl Tabbed for ExploreState {
         swap(&mut self.doc, &mut kept.doc);
         swap(&mut self.pinned, &mut kept.pinned);
         swap(&mut self.places, &mut kept.places);
+        swap(&mut self.restored, &mut kept.restored);
         self.suggestions = None;
         // The details of a row that is left would not be taken, so it is not chosen any more.
         if let Some(Data::Table(table)) = kept.results.get_mut(kept.at).map(|r| &mut r.data)
@@ -192,6 +205,7 @@ impl ExploreState {
         if let Data::Table(table) = &mut data {
             table.key_by(number);
         }
+        self.restored = None;
         self.results.push(Outcome { number, asked, view, data });
         let mut rows: usize = self.results.iter().map(Outcome::rows).sum();
         while self.results.len() > 1 && (self.results.len() > KEPT || rows > KEPT_ROWS) {
@@ -331,6 +345,15 @@ impl State {
         if self.explore.table().is_some_and(|t| !t.filter.text.is_empty() || t.sort.is_some()) {
             self.explore.reorder(&self.jobs);
         }
+    }
+
+    /// Run the query that the tab had before the program was last left.
+    pub fn query_again(&mut self, tx: &mut Tx) {
+        let Some(restored) = self.explore.restored.clone() else { return };
+        self.explore_command(tx, |app| match restored.view {
+            Some(view) => app.show_view(view),
+            None => app.execute(&restored.asked),
+        });
     }
 
     /// Keep the shown tab as it is: the next result comes in another one.

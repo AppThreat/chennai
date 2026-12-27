@@ -54,6 +54,7 @@ pub use completion::{Completing, Question, completion_words};
 pub use failure::Failure;
 pub use flows::{FlowPane, StepRow, step_rows_of};
 pub use history::History;
+pub use command_line::looks_like_dsl_or_command;
 pub use chat::{Chat, ChatId, Progress as ChatProgress};
 pub use turns::{CONVERSATIONS_AT_ONCE, Places};
 pub use screen::Screen;

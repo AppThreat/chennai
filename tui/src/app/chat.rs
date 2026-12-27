@@ -199,6 +199,11 @@ impl App {
         self.chats().any(|c| c.active)
     }
 
+    /// Whether what is asked and answered here is kept in the project.
+    pub fn keeps_conversations(&self) -> bool {
+        self.chat.kept.kept
+    }
+
     /// Begin another conversation and make it current.
     pub fn new_chat(&mut self) -> ChatId {
         let mut chat = Chat::default();

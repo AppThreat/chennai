@@ -94,6 +94,7 @@ pub struct Desk {
     compare: bool,
     patching: Option<(Vec<String>, usize)>,
     scrolls: scrolls::Scrolls,
+    tabs_restored: bool,
 }
 
 impl Desk {
@@ -122,6 +123,7 @@ impl State {
         swap(&mut self.compare, &mut desk.compare);
         swap(&mut self.patching, &mut desk.patching);
         swap(&mut self.scrolls, &mut desk.scrolls);
+        swap(&mut self.tabs_restored, &mut desk.tabs_restored);
     }
 
     /// Put the desk of the session `id` on screen, and the one that is there away. Without an id
@@ -240,6 +242,7 @@ impl State {
     /// the window does not wait for.
     pub fn end_project(&mut self, id: SessionId) {
         let Some(at) = self.hub.index_of(id) else { return };
+        self.save_tabs_of(id);
         if self.shown == Some(id) {
             self.shown = None;
             let mut gone = Desk::default();

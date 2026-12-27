@@ -154,6 +154,11 @@ impl CodePane {
         }
     }
 
+    /// A pane of a file that [`CodePane::resume`] is still to read.
+    pub fn of(file: &str) -> Self {
+        CodePane { reading: Some(file.to_string()), ..Default::default() }
+    }
+
     /// Forget what was read, so that [`CodePane::resume`] reads it again.
     pub fn stale(&mut self) {
         if let Some(doc) = self.doc.take() {

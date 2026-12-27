@@ -72,6 +72,13 @@ to keep what it shows: the next result then comes in a new tab. `o` copies the s
 Files, a click shows a file in the tab on screen and `t`, or the button above the file, opens it in a tab of its own.
 The tree and its filter are the same in every tab.
 
+The tabs of each project come back when it is opened again. Conversations are read from those that are kept in the
+project, files by their paths, and a result only as the command or view that gave it, with "Run again": nothing is
+run, sent to a model or evaluated by itself. A question for a model is not offered to be run again, and text that was
+typed but not sent is not kept. With `conversations = false` no conversation is named in what is remembered. "Earlier"
+(`h`) lists the conversations that are kept for the project, filtered by the words of their first question, and opens
+one in a tab.
+
 ## What it shows
 
 ### Overview
@@ -132,6 +139,6 @@ a project.
 ## What it keeps
 
 The theme, the size of the window and the section are kept in `~/.config/chennai/gui.json`, the list of projects in
-`~/.config/chennai/sessions.json`. Decisions go to the
+`~/.config/chennai/sessions.json`, and the tabs of each project in `~/.config/chennai/tabs.json`. Decisions go to the
 same file in the project as those of `chennai triage`. The program contacts nothing by itself. The analyzers and the model
 that you configure do what they do for the terminal interface.

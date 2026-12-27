@@ -16,6 +16,7 @@ pub mod palette;
 pub mod projects;
 pub mod scrolls;
 mod commands;
+mod restore;
 mod section;
 pub mod tabs;
 pub mod settings;
@@ -134,6 +135,9 @@ pub struct State {
     pub patching: Option<(Vec<String>, usize)>,
     /// Where the pages of the project were scrolled to.
     pub scrolls: scrolls::Scrolls,
+    /// Whether the tabs of the last time were brought back, or none were kept. Until then they
+    /// are not written over.
+    tabs_restored: bool,
     pub sidebar: PaneState,
     /// Called by the threads of the core, set at the start of the app.
     pub waker: Waker,
@@ -187,6 +191,7 @@ impl Default for State {
             compare: false,
             patching: None,
             scrolls: Default::default(),
+            tabs_restored: false,
             sidebar: PaneState::default(),
             waker: Waker::default(),
             palette: Default::default(),
@@ -351,6 +356,7 @@ impl State {
         self.save_settings();
         self.go(self.section);
         self.tick(tx);
+        self.restore_tabs();
     }
 
     /// Take the news of the starts, also of those of projects that are not on screen.

@@ -27,6 +27,7 @@ pub enum Own {
     PinResult,
     ResultInTab,
     FileInTab,
+    Earlier,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +81,7 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
         (Own::RenameTab, "Rename conversation (F2)".to_string(), "Give the tab of the agent a name"),
         (Own::PinResult, "Pin or unpin result (p)".to_string(), "New results come in another tab"),
         (Own::ResultInTab, "Open result in a new tab (o)".to_string(), "Keep it beside the next one"),
+        (Own::Earlier, "Open an earlier conversation (h)".to_string(), "Those that are kept for this project"),
         (Own::FileInTab, "Open file in a new tab (t)".to_string(), "Keep it beside the next one"),
     ]);
     items

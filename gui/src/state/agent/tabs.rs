@@ -5,8 +5,10 @@ use super::super::tabs::{Places, Tabs};
 use super::{AgentState, State, Transcript};
 use crate::state::Tabbed;
 use chennai::agent::markdown::visible;
-use chennai::app::{App, ChatId, ChatProgress};
+use chennai::app::{App, ChatId, ChatProgress, Saved, saved_conversations};
 use rune::{TextEdit, Tx};
+use std::path::Path;
+use std::sync::Arc;
 
 /// The most characters of a title.
 const TITLE: usize = 60;
@@ -52,6 +54,28 @@ impl Mark {
             Mark::Failed => "Failed",
             Mark::New => "New",
         }
+    }
+}
+
+/// The conversations of the project that are kept, to open one again.
+#[derive(Default)]
+pub struct KeptList {
+    /// Nothing while they are read.
+    pub all: Option<Arc<Vec<Saved>>>,
+    pub filter: TextEdit,
+    /// The chosen one of those that are listed.
+    pub at: usize,
+}
+
+impl KeptList {
+    /// Those whose first question has all words of the filter.
+    pub fn listed(&self) -> Vec<&Saved> {
+        let words = self.filter.text.to_lowercase();
+        let fits = |saved: &&Saved| {
+            let question = saved.first_question.to_lowercase();
+            words.split_whitespace().all(|word| question.contains(word))
+        };
+        self.all.iter().flat_map(|all| all.iter()).filter(fits).collect()
     }
 }
 
@@ -129,7 +153,7 @@ impl AgentState {
     }
 
     /// The tab that has the conversation saved in `file`.
-    pub fn tab_of(&self, app: &App, file: &std::path::Path) -> Option<usize> {
+    pub fn tab_of(&self, app: &App, file: &Path) -> Option<usize> {
         (0..self.tabs.list.len()).find(|at| app.chat_of(self.meta_of(*at).chat).and_then(|c| c.saved_in()) == Some(file))
     }
 }
@@ -197,6 +221,46 @@ impl State {
             self.agent.meta.chat = self.app().map_or(0, |a| a.chat.id());
             self.with_chats(tx, |_| {});
         }
+    }
+
+    /// List the conversations that are kept for the project.
+    pub fn list_conversations(&mut self, tx: &mut Tx) {
+        let Some(root) = self.app().and_then(|a| a.findings.root()).map(Path::to_path_buf) else {
+            self.toast("There is no project folder to look in", tx);
+            return;
+        };
+        let mut filter = TextEdit::default();
+        filter.focused = true;
+        self.agent.kept_list = Some(KeptList { filter, ..Default::default() });
+        tx.focus("kept-filter", true);
+        self.jobs.run(
+            move || saved_conversations(&root),
+            |s, all, _| {
+                if let Some(list) = &mut s.agent.kept_list {
+                    list.all = Some(Arc::new(all));
+                }
+            },
+        );
+    }
+
+    /// Show the kept conversation at `at` of the list: in its tab when it has one, else in the
+    /// tab on screen when that is empty, else in a new one.
+    pub fn open_kept(&mut self, at: usize, tx: &mut Tx) {
+        let Some(list) = self.agent.kept_list.take() else { return };
+        let Some(file) = list.listed().get(at).map(|saved| saved.file.clone()) else { return };
+        if let Some(tab) = self.app().and_then(|app| self.agent.tab_of(app, &file)) {
+            self.select_tab(tab, tx);
+            return;
+        }
+        if !self.agent.is_fresh() {
+            self.new_tab(tx);
+        }
+        let mut failed = None;
+        self.with_chats(tx, |app| failed = app.open_conversation(&file).err());
+        if let Some(why) = failed {
+            self.toast(why, tx);
+        }
+        tx.scroll_to_bottom_instant("transcript");
     }
 
     /// Type a new name for the conversation at `at`.

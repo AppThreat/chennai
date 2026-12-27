@@ -175,6 +175,10 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
                 s.go(crate::state::Section::Explore);
                 s.result_in_new_tab(tx);
             }
+            Own::Earlier => {
+                s.go(crate::state::Section::Agent);
+                s.list_conversations(tx);
+            }
             Own::FileInTab => match s.files.file.clone() {
                 Some(file) => s.file_in_new_tab(&file, tx),
                 None => s.toast("No file is shown in Files", tx),
@@ -336,6 +340,99 @@ fn close_conversation(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
+fn kept_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(list) = &mut s.agent.kept_list else { return false };
+    let last = list.listed().len().saturating_sub(1);
+    match ev.key {
+        Key::Down => list.at = (list.at + 1).min(last),
+        Key::Up => list.at = list.at.saturating_sub(1),
+        Key::Enter => {
+            let at = list.at;
+            s.open_kept(at, tx);
+            return true;
+        }
+        _ => return false,
+    }
+    tx.scroll_into_view_in("kept-list", format!("kept-{}", list.at));
+    true
+}
+
+/// When a conversation was begun, on the clock of the user.
+fn when(millis: u64) -> String {
+    let utc = chrono::DateTime::from_timestamp_millis(millis as i64).unwrap_or_default();
+    utc.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()
+}
+
+fn kept_conversations(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(kept) = &s.agent.kept_list else { return };
+    let filter = TextInput::new(&kept.filter)
+        .label("Filter the conversations")
+        .placeholder("Filter by words of the first question")
+        .leading_icon(k.glyph.search)
+        .on_edit(|s: &mut State| &mut s.agent.kept_list.get_or_insert_default().filter)
+        .on_change(|s: &mut State, _| {
+            if let Some(list) = &mut s.agent.kept_list {
+                list.at = 0;
+            }
+        })
+        .on_key_preview(kept_keys)
+        .build(k)
+        .key("kept-filter")
+        .w_full()
+        .autofocus();
+    let listed = kept.listed();
+    let rows = listed.iter().take(100).enumerate().map(|(i, saved)| {
+        let question = visible(&saved.first_question.split_whitespace().collect::<Vec<_>>().join(" "));
+        let count = saved.questions;
+        let about = format!("{}, {count} question{}", when(saved.begun), if count == 1 { "" } else { "s" });
+        let mut out = col()
+            .key(format!("kept-{i}"))
+            .w_full()
+            .px(10.0)
+            .py(5.0)
+            .gap(1.0)
+            .radius(k.radius.md)
+            .role("option")
+            .a11y_selected(i == kept.at)
+            .label(format!("{question}. {about}"))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_kept(i, tx))
+            .hover_fill(k.c.hover)
+            .child(text(question).font(k.ty.ui_medium).color(k.c.text_base).w_full().truncate())
+            .child(text(about).font(k.ty.small).color(k.c.text_muted));
+        if i == kept.at {
+            out = out.fill(k.selection());
+        }
+        out
+    });
+    let mut list = col()
+        .key("kept-list")
+        .role("listbox")
+        .label("Earlier conversations")
+        .w_full()
+        .h(320.0)
+        .mt(8.0)
+        .gap(1.0)
+        .scroll(ScrollSpec::default())
+        .children(rows);
+    if listed.is_empty() {
+        let why = match &kept.all {
+            None => "Reading them",
+            Some(all) if all.is_empty() => "No conversation is kept for this project.",
+            Some(_) => "Nothing fits these words.",
+        };
+        list = list.child(text(why).font(k.ty.ui).color(k.c.text_muted).px(10.0));
+    }
+    Dialog::new("kept", "Earlier conversations")
+        .open(true)
+        .width(560.0)
+        .fit()
+        .body_padded(true)
+        .on_close(|s: &mut State| s.agent.kept_list = None)
+        .child(filter)
+        .child(list)
+        .build(k, layer);
+}
+
 /// Something that floats above the page and takes the keys for itself while it is open.
 struct Floating {
     open: fn(&State) -> bool,
@@ -344,7 +441,7 @@ struct Floating {
 
 /// Everything that is modal, the last one on top. What is above the page is drawn from here only,
 /// so what the keys are told about is what is seen. [`super::view`] checks that in debug builds.
-const FLOATING: [Floating; 10] = [
+const FLOATING: [Floating; 11] = [
     Floating { open: more_open, draw: |s, k, layer| super::detail::more_menu(s).build_overlay(k, layer) },
     Floating { open: |s| s.findings.reason.is_some(), draw: reason },
     Floating { open: |s| s.link.is_some(), draw: link },
@@ -355,6 +452,7 @@ const FLOATING: [Floating; 10] = [
     Floating { open: |s| s.workflows.ask.is_some(), draw: super::workflows::ask },
     Floating { open: |s| s.closing.is_some(), draw: super::projects::close_question },
     Floating { open: |s| s.agent.closing.is_some(), draw: close_conversation },
+    Floating { open: |s| s.agent.kept_list.is_some(), draw: kept_conversations },
 ];
 
 /// The menu of further actions belongs to a finding that is on screen.

@@ -767,7 +767,7 @@ pub fn parse_flow_command(input: &str) -> Option<serde_json::Value> {
 /// - A flow expression containing `reachablebyflows` or `.df(`
 /// - A `=prefix` that forces raw-DSL mode
 /// - The `bom` command
-pub(crate) fn looks_like_dsl_or_command(t: &str) -> bool {
+pub fn looks_like_dsl_or_command(t: &str) -> bool {
     // `=prefix` forces raw-DSL mode.
     if t.starts_with('=') {
         return true;

@@ -235,12 +235,26 @@ fn intro(k: &Kit) -> El {
     )
 }
 
+/// A tab of the last time, whose result was not kept.
+fn earlier(k: &Kit, asked: &str) -> El {
+    col()
+        .key("restored")
+        .w_full()
+        .gap(8.0)
+        .pt(24.0)
+        .items_center()
+        .child(text("This tab showed the result of").font(k.ty.ui).color(k.c.text_muted))
+        .child(text(visible(asked)).font(k.ty.mono).color(k.c.text_base).max_w(600.0).wrap().selectable(true))
+        .child(text("Nothing was run when the window opened.").font(k.ty.small).color(k.c.text_muted))
+        .child(row().child(button("Run again", State::query_again).build(k).key("run-again")))
+}
+
 /// The section's page.
 pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
     let (width, height) = s.window.get();
     let narrow = width < NARROW;
     let body = failure(s, k).unwrap_or_else(|| match s.explore.shown_result() {
-        None => intro(k),
+        None => s.explore.restored.as_ref().map_or_else(|| intro(k), |r| earlier(k, &r.asked)),
         Some(shown) => match &shown.data {
             Data::Table(t) => table::view(s, k, t, shown.number, narrow, height),
             Data::Flows(f) => flows::view(s, k, f, narrow, height),

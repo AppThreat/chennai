@@ -89,6 +89,7 @@ pub const KEYS: &[Line] = &[
     line(WORKFLOWS, "Esc", "Back to the run", &["Escape"]),
     line(AGENT, "/", "Go to the question", &["/"]),
     line(AGENT, "F2", "Rename the conversation", &[]),
+    line(AGENT, "h", "Open an earlier conversation", &["h"]),
     line(AGENT, "Esc", "Stop the agent", &["Escape"]),
     line(AGENT, "Home  End  PageUp  PageDown", "Move through the conversation", &["Home", "End", "PageUp", "PageDown"]),
 ];
