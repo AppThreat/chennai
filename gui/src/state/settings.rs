@@ -17,14 +17,6 @@ pub enum Theme {
 }
 
 impl Theme {
-    pub fn next(self) -> Theme {
-        match self {
-            Theme::System => Theme::Light,
-            Theme::Light => Theme::Dark,
-            Theme::Dark => Theme::System,
-        }
-    }
-
     pub fn words(self) -> &'static str {
         match self {
             Theme::System => "system",
@@ -44,6 +36,13 @@ impl Theme {
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
+    /// The name of a colour theme, or `ghostty` for the one that Ghostty shows. Empty for the
+    /// terminal light and dark ones, which `theme` chooses between.
+    pub scheme: String,
+    /// The size of the text of code; 0 is the usual one.
+    pub code_size: f32,
+    /// Whether long lines of code are wrapped.
+    pub wrap: bool,
     pub width: f32,
     pub height: f32,
     /// The section that was open last.
@@ -83,6 +82,14 @@ impl Settings {
         write().map_err(|e| format!("The settings were not saved in {}: {e}", file.display()))
     }
 
+    /// Take the word of `--theme`: light, dark, system, ghostty or the name of a theme.
+    pub fn theme_word(&mut self, word: &str) {
+        match Theme::parse(word) {
+            Some(theme) => (self.theme, self.scheme) = (theme, String::new()),
+            None => (self.theme, self.scheme) = (Theme::System, word.to_string()),
+        }
+    }
+
     pub fn opened(&mut self, path: &Path) {
         self.recent.retain(|p| p != path);
         self.recent.insert(0, path.to_path_buf());
@@ -107,6 +114,19 @@ mod tests {
         assert_eq!(read.recent, [PathBuf::from("a"), PathBuf::from("b")]);
         assert_eq!(read, settings);
         assert_eq!(Settings::load(&dir.path().join("none")), Settings::default());
+    }
+
+    #[test]
+    fn a_file_without_the_newer_settings_is_read_and_a_word_names_a_theme() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("gui.json");
+        std::fs::write(&file, r#"{"theme": "dark", "width": 900.0, "height": 600.0, "section": "Files", "recent": []}"#).unwrap();
+        let mut read = Settings::load(&file);
+        assert_eq!((read.theme, read.scheme.as_str(), read.code_size, read.wrap), (Theme::Dark, "", 0.0, false));
+        read.theme_word("Dracula");
+        assert_eq!((read.theme, read.scheme.as_str()), (Theme::System, "Dracula"));
+        read.theme_word("light");
+        assert_eq!((read.theme, read.scheme.as_str()), (Theme::Light, ""));
     }
 
     #[test]

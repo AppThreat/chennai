@@ -55,9 +55,11 @@ fn given(args: &Args) -> Result<Given, String> {
     if !more.is_empty() {
         return Err("chennai gui opens one project".into());
     }
+    // The window takes the name of a theme too. The two words that are about the terminal mean
+    // nothing to it.
     let theme = match theme.as_deref() {
-        Some(other) if !["dark", "light", "system"].contains(&other) => {
-            return Err(format!("chennai gui takes --theme dark, light or system, not {other}"));
+        Some(other @ ("no-color" | "16-color")) => {
+            return Err(format!("chennai gui takes --theme dark, light, system or the name of a theme, not {other}"));
         }
         theme => theme,
     };
@@ -240,5 +242,12 @@ mod tests {
             seen += 1;
         }
         assert!(seen > 20, "{seen}");
+    }
+
+    #[test]
+    fn the_window_takes_the_name_of_a_theme_and_not_the_words_of_the_terminal() {
+        let given = |theme: &str| given(&<Args as clap::Parser>::parse_from(["chennai", "--theme", theme, "gui"]));
+        assert_eq!(given("Catppuccin Mocha").unwrap().arguments, ["--theme", "Catppuccin Mocha"]);
+        assert!(given("16-color").unwrap_err().contains("--theme"));
     }
 }

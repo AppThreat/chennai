@@ -2,6 +2,8 @@
 //! made visible and coloured as a whole. Loading is for a job, not for the UI thread.
 
 use super::{Jobs, State};
+use crate::views::code::columns;
+use crate::views::look::SIZES;
 use chennai::findings::read_code;
 use rune::Tx;
 use rune_kit::syntax::{Highlighter, Paint};
@@ -18,6 +20,9 @@ pub struct Line {
     pub text: String,
     /// The coloured ranges of `text`, in order.
     pub paints: Vec<(Range<usize>, Paint)>,
+    /// The columns of white space that it begins with; an empty line has those of the lines
+    /// around it.
+    pub indent: u16,
 }
 
 #[derive(Debug, Clone)]
@@ -26,9 +31,14 @@ pub struct Doc {
     pub file: String,
     /// Or why the file is not shown.
     pub lines: Result<Vec<Line>, String>,
-    /// The characters of the longest line.
+    /// The columns of the longest line.
     pub widest: usize,
+    /// The columns of one level of indentation.
+    pub unit: usize,
 }
+
+/// The columns that a tab goes to the next multiple of, as the text is drawn.
+pub const TAB: usize = 4;
 
 /// The lines around a step that its indentation is taken from.
 const NEAR: usize = 8;
@@ -61,14 +71,41 @@ pub fn load(root: Option<&Path>, file: &str) -> Doc {
         Some(root) => read_code(root, file),
         None => Err("The folder with the source code is not known. Give it with --source.".into()),
     };
-    let widest = lines.as_ref().map_or(0, |l| l.iter().map(|l| l.chars().count()).max().unwrap_or(0));
-    Doc { file: file.to_string(), lines: lines.map(|lines| colour(file, lines)), widest }
+    let widest = lines.as_ref().map_or(0, |l| l.iter().map(|l| columns(l)).max().unwrap_or(0));
+    let mut lines = lines.map(|lines| colour(file, lines));
+    let unit = lines.as_mut().map_or(TAB, |lines| indent(lines));
+    Doc { file: file.to_string(), lines, widest, unit }
 }
 
-fn colour(file: &str, lines: Vec<String>) -> Vec<Line> {
+/// Note how far each line is indented, and return the columns of one level.
+fn indent(lines: &mut [Line]) -> usize {
+    let mut unit = usize::MAX;
+    let (mut before, mut empty) = (0, 0);
+    for at in 0..lines.len() {
+        let text = &lines[at].text;
+        let written = text.trim_start_matches([' ', '\t']);
+        if written.is_empty() {
+            empty += 1;
+            continue;
+        }
+        let indent = columns(&text[..text.len() - written.len()]).min(usize::from(u16::MAX));
+        // The `*` of a block comment is not a level.
+        if indent > 1 && !written.starts_with('*') {
+            unit = unit.min(indent);
+        }
+        for blank in &mut lines[at - empty..at] {
+            blank.indent = indent.min(before) as u16;
+        }
+        lines[at].indent = indent as u16;
+        (before, empty) = (indent, 0);
+    }
+    if unit == usize::MAX { TAB } else { unit.clamp(2, 8) }
+}
+
+pub(crate) fn colour(file: &str, lines: Vec<String>) -> Vec<Line> {
     let language = Path::new(file).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     let highlighter = Highlighter::builtin();
-    let mut out: Vec<Line> = lines.into_iter().map(|text| Line { text, paints: Vec::new() }).collect();
+    let mut out: Vec<Line> = lines.into_iter().map(|text| Line { text, paints: Vec::new(), indent: 0 }).collect();
     let mut first = 0;
     while first < out.len() {
         let (mut end, mut piece) = (first, String::new());
@@ -102,6 +139,28 @@ fn colour(file: &str, lines: Vec<String>) -> Vec<Line> {
         first = end;
     }
     out
+}
+
+impl State {
+    /// Make the text of code a step larger or smaller, or of the usual size.
+    pub fn size_code(&mut self, step: i8, tx: &mut Tx) {
+        let size = match self.settings.code_size > 0.0 {
+            true => self.settings.code_size,
+            false => SIZES.1,
+        };
+        self.settings.code_size = if step == 0 { 0.0 } else { (size + f32::from(step)).clamp(SIZES.0, SIZES.2) };
+        self.save_settings();
+        let said = if step == 0 { SIZES.1 } else { self.settings.code_size };
+        self.toast(format!("Code text: {said} points"), tx);
+        self.say_unsaved(tx);
+    }
+
+    pub fn toggle_wrap(&mut self, tx: &mut Tx) {
+        self.settings.wrap = !self.settings.wrap;
+        self.save_settings();
+        self.toast(if self.settings.wrap { "Long lines are wrapped" } else { "Long lines scroll sideways" }, tx);
+        self.say_unsaved(tx);
+    }
 }
 
 /// The file of code that is shown beside a list, a tree or a table: read on a thread, and
@@ -179,13 +238,23 @@ mod tests {
     #[test]
     fn the_shared_indentation_near_a_line_can_be_left_out() {
         let lines = ["class A {", "    void a() {", "", "        go(\"x\");", "    }"].map(String::from).to_vec();
-        let doc = Doc { file: "A.java".into(), lines: Ok(colour("A.java", lines[1..].to_vec())), widest: 0 };
+        let doc = Doc { file: "A.java".into(), lines: Ok(colour("A.java", lines[1..].to_vec())), widest: 0, unit: TAB };
         assert_eq!(doc.indentation_around(Some(3)), 4);
         let line = &doc.lines.as_ref().unwrap()[2];
         let (text, paints) = line.shifted(4);
         assert_eq!(text, "    go(\"x\");");
         assert!(paints.iter().all(|(range, _)| text.get(range.clone()).is_some()));
         assert!(paints.iter().any(|(range, _)| &text[range.clone()] == "\"x\""));
+    }
+
+    #[test]
+    fn each_line_knows_how_far_it_is_inside() {
+        let lines = ["a {", "  /*", "   * b", "", "  c {", "\td", "", "}"].map(String::from).to_vec();
+        let mut coloured = colour("A.java", lines);
+        assert_eq!(indent(&mut coloured), 2);
+        let indents: Vec<u16> = coloured.iter().map(|l| l.indent).collect();
+        assert_eq!(indents, [0, 2, 3, 2, 2, 4, 0, 0]);
+        assert_eq!((columns("\tx"), columns("ab\tx")), (5, 5));
     }
 
     #[test]

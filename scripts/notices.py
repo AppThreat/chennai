@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the licences of what is linked into chennai-gui: chennai, the fonts, Rune and every crate.
+"""Write the licences of what is linked into chennai-gui: chennai, the fonts, the themes, Rune and every crate.
 
     python3 scripts/notices.py --target x86_64-unknown-linux-gnu --output NOTICES.txt
 
@@ -153,6 +153,12 @@ def main():
             problems.append(f"{licence.name} is not the SIL Open Font License")
         add(f"font {font.name}", licence.name, text)
 
+    themes = sorted((root / "gui" / "assets" / "themes").glob("*-LICENSE.txt"))
+    for licence in themes:
+        add(f"themes of {licence.name.removesuffix('-LICENSE.txt')}", licence.name, licence.read_text(encoding="utf-8"))
+    if not themes:
+        problems.append("the built-in themes have no licence texts")
+
     for package in linked(metadata(root / "gui" / "Cargo.toml", args.target)):
         name = f"{package['name']} {package['version']}"
         # The crates of this repository have its licence.
@@ -184,7 +190,7 @@ def main():
     for title, text, owners in bodies.values():
         out += ["", rule, f"{title}, for: {', '.join(owners)}", rule, "", text]
     args.output.write_text("\n".join(out) + "\n", encoding="utf-8")
-    print(f"{args.output}: {len(listed)} crates, {len(fonts)} fonts, {len(bodies)} texts")
+    print(f"{args.output}: {len(listed)} crates, {len(fonts)} fonts, {len(themes)} licences of themes, {len(bodies)} texts")
 
 
 if __name__ == "__main__":

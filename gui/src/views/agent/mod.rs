@@ -12,7 +12,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
 
 const QUESTION: &str = "question";
 /// The widest that the conversation is.
-const WIDTH: f32 = 780.0;
+const WIDTH: f32 = 880.0;
 
 fn small(label: impl Into<String>) -> Button {
     Button::new(label.into()).variant(ButtonVariant::Outline).control_size(ControlSize::Small)

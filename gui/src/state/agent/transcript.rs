@@ -2,6 +2,7 @@
 //! keeps what is drawn of it and of the questions before it, and takes over only what is new, so
 //! that a long answer costs what arrived and not all of it every time.
 
+use crate::state::rich;
 use chennai::agent::markdown::visible;
 use chennai::app::{AgentEntry, App};
 use std::sync::Arc;
@@ -114,6 +115,11 @@ pub struct Tool {
     /// What the call is about, in one line.
     pub about: String,
     pub input: String,
+    /// [`Self::input`] and [`Self::result`] as they are read, in Markdown.
+    pub asked: Arc<str>,
+    pub answered: Option<Arc<str>>,
+    /// The file that the call was about.
+    pub file: Option<String>,
     pub result: Option<Arc<str>>,
     pub failed: bool,
     pub open: bool,
@@ -141,6 +147,26 @@ pub struct Transcript {
     turn: u64,
 }
 
+/// The first [`DRAWN`] bytes of `text`, with a note when there is more.
+pub fn drawn(text: &str) -> String {
+    let mut most = DRAWN.min(text.len());
+    while !text.is_char_boundary(most) {
+        most -= 1;
+    }
+    let mut out: String = text[..most]
+        .lines()
+        .map(|l| match l.char_indices().nth(400) {
+            Some((at, _)) => format!("{}...", &l[..at]),
+            None => l.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if most < text.len() {
+        out.push_str(&format!("\n... {} more bytes, which Copy takes too", text.len() - most));
+    }
+    out
+}
+
 fn about(input: &serde_json::Value) -> String {
     let Some(map) = input.as_object() else { return String::new() };
     let value = |v: &serde_json::Value| v.as_str().map_or_else(|| v.to_string(), String::from);
@@ -154,6 +180,9 @@ fn new_block(entry: &AgentEntry, app: &App) -> Block {
         AgentEntry::Text(_) => Block::Answer(Answer::default()),
         AgentEntry::Thinking(_) => Block::Thinking { text: String::new(), open: false },
         AgentEntry::ToolCall { name, input, .. } => Block::Tool(Tool {
+            asked: rich::data(&input.to_string(), None, drawn).into(),
+            answered: None,
+            file: ["path", "file"].iter().find_map(|key| input.get(*key)?.as_str()).map(String::from),
             name: visible(name),
             about: about(input),
             input: visible(&serde_json::to_string_pretty(input).unwrap_or_default()),
@@ -200,6 +229,7 @@ impl Transcript {
                 (Block::Tool(tool), AgentEntry::ToolCall { result: Some(result), is_error, .. })
                     if tool.result.is_none() =>
                 {
+                    tool.answered = Some(rich::data(result, tool.file.as_deref(), drawn).into());
                     tool.result = Some(visible(result).into());
                     tool.failed = *is_error;
                 }

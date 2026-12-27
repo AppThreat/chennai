@@ -61,6 +61,7 @@ fn answer(body: &str, stream: &mut TcpStream) -> std::io::Result<()> {
         () if asked.contains("megabyte") => "A sentence of an answer that goes on. ".repeat(20) + "\n\n",
         () if asked.contains("hostile") => hostile(),
         () if asked.contains("read the file") => "The file has a **shell command** at app.go:20.\n".into(),
+        () if asked.contains("show code") => "Two blocks.\n\n```go\nfmt.Println(1)\n```\n\n```mermaid\nnot a diagram at all\n```\n".into(),
         () => "A short answer.".into(),
     };
     let times = if asked.contains("megabyte") { 1_400 } else { 1 };
@@ -266,4 +267,15 @@ fn commands_are_offered_and_reasoning_is_a_row_that_opens() {
     assert!(!tree(&rt).contains("Then the sinks."));
     click(&mut rt, "block-0");
     assert!(tree(&rt).contains("Then the sinks."));
+}
+
+#[test]
+fn a_block_of_code_names_its_language_and_is_copied_and_a_broken_diagram_is_its_source() {
+    let (_dir, mut rt) = agent(Some(server()));
+    ask(&mut rt, "show code");
+    wait(&mut rt, |rt| has(rt, "answer-1-0-code-0"));
+    let shown = tree(&rt);
+    assert!(shown.contains("go") && shown.contains("not a diagram at all"), "{shown}");
+    click(&mut rt, "answer-1-0-code-0");
+    assert_eq!(rt.take_copy_request().as_deref().map(|c| c.trim_end().to_string()).as_deref(), Some("fmt.Println(1)"));
 }

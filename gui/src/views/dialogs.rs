@@ -144,7 +144,9 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
         Does::Own(own) => match own {
             Own::OpenFolder => super::start::choose_folder(tx),
             Own::Close => s.shut(tx),
-            Own::Theme => s.next_theme(tx),
+            Own::Theme => s.open_theme_picker(tx),
+            Own::CodeSize(step) => s.size_code(step, tx),
+            Own::Wrap => s.toggle_wrap(tx),
             Own::Keys => s.keys_shown = true,
             Own::Sidebar => s.sidebar.toggle(),
             Own::Go(section) => s.go(section),
@@ -284,12 +286,13 @@ struct Floating {
 
 /// Everything that is modal, the last one on top. What is above the page is drawn from here only,
 /// so what the keys are told about is what is seen. [`super::view`] checks that in debug builds.
-const FLOATING: [Floating; 9] = [
+const FLOATING: [Floating; 10] = [
     Floating { open: more_open, draw: |s, k, layer| super::detail::more_menu(s).build_overlay(k, layer) },
     Floating { open: |s| s.findings.reason.is_some(), draw: reason },
     Floating { open: |s| s.link.is_some(), draw: link },
     Floating { open: |s| s.keys_shown, draw: keys },
     Floating { open: |s| s.palette.open.is_some(), draw: palette },
+    Floating { open: |s| s.themes.picker.is_some(), draw: super::themes::view },
     Floating { open: |s| s.compare, draw: super::compare::view },
     Floating { open: |s| s.patching.is_some(), draw: super::compare::confirm },
     Floating { open: |s| s.workflows.ask.is_some(), draw: super::workflows::ask },

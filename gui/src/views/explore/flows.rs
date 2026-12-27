@@ -179,7 +179,7 @@ fn code_of_step(s: &State, k: &Kit, shown: &FlowsShown) -> El {
         .collect();
     let place = visible(&format!("{}:{}", spot.file, spot.line.unwrap_or_default()));
     let body = match s.explore.doc.as_ref().filter(|d| d.file == spot.file) {
-        Some(doc) => code::view(k, &s.scrolls, CODE, doc.clone(), marks),
+        Some(doc) => code::view(s, CODE, doc.clone(), marks),
         None => code::message(k, "code-reading", "Reading the file..."),
     };
     let head = row()

@@ -16,6 +16,8 @@ pub enum Own {
     OpenFolder,
     Close,
     Theme,
+    CodeSize(i8),
+    Wrap,
     Keys,
     Sidebar,
     Go(Section),
@@ -62,7 +64,11 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
     items.extend([
         (Own::OpenFolder, format!("Open folder ({})", super::command_key("O")), "Open one more project"),
         (Own::Close, "Close project".to_string(), "Close the project on screen"),
-        (Own::Theme, "Change the theme".to_string(), "Light, dark or as the system"),
+        (Own::Theme, format!("Change the theme ({})", super::command_key("T")), "Light, dark, or a theme of Ghostty"),
+        (Own::CodeSize(1), format!("Larger code text ({})", super::command_key("+")), "Code and patches"),
+        (Own::CodeSize(-1), format!("Smaller code text ({})", super::command_key("-")), "Code and patches"),
+        (Own::CodeSize(0), format!("Usual code text ({})", super::command_key("0")), "Code and patches"),
+        (Own::Wrap, "Wrap long lines of code (w)".to_string(), "Or scroll them sideways"),
         (Own::Sidebar, format!("Show or hide the sidebar ({})", super::command_key("B")), "More room for the page"),
         (Own::Keys, "Keys of the window (?)".to_string(), "Every action has a key"),
     ]);
