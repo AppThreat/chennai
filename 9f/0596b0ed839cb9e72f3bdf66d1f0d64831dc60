@@ -1,0 +1,285 @@
+bench/corpus/role-body-express-fixed/src/app.js
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-33
+bench/src/report.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 79-81,96-98,204-205,211,225-227,412-418,624
+bench/corpus/quote-number-flask/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-21
+bench/corpus/anonymous-delete-spring-fixed/src/shop/OrderController.java
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-27
+bench/corpus/owner-check-express-fixed/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-6
+bench/corpus/path-prefix-spring-fixed/src/shop/FileController.java
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-23
+docs/agents.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 35-36
+gui/tests/explore.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 55
+bench/src/corpus.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 64-113,137-142,209-213,275,281,291-327,369-375
+agent-plugin/skills/chennai-access-control/SKILL.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 12-13,16
+bench/corpus/role-body-express/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-21
+tui/src/export/tests.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 44
+bench/src/facts.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-603
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/GuardHandler.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 9,21-26,29-31,34-38,40-50,52-107,212,253,313,683,713-723,732,746-749,751,760-761,763,787,794-796,1209,1218-1267,1271-1272
+bench/README.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 135-152,201-232,285-286,356,358
+bench/corpus/quote-number-flask/src/app.py
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-19
+tui/src/app/command_line.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 664-665
+tui/src/agent/access.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-237
+bench/corpus/shell-list-flask-fixed/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-6
+tui/src/agent/report.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 17,220-222,327,393,410-415,904-918
+  s_7bc4d839f93d80::t_b8ca281f6b4b24 919-921
+bench/corpus/host-suffix-flask/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-21
+gui/tests/graph.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 87
+agent-plugin/README.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 30
+bench/corpus/quote-number-flask-fixed/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-6
+tui/src/app/flows.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 31,76,84,114,122
+bench/corpus/host-pattern-express-fixed/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-6
+agent-plugin/skills/chennai-prove/SKILL.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 14
+bench/corpus/anonymous-delete-spring/src/shop/OrderController.java
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-26
+docs/scan.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 45-49
+tui/src/palette.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 309-310
+bench/corpus/shell-list-flask/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-21
+agent-plugin/evals/select-chennai-bypass/prompt.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-8
+bench/corpus/path-prefix-spring/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-21
+bench/corpus/path-prefix-spring-fixed/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-6
+tui/src/scan/mod.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 36,46-47,86-87,100-101,104-106,149,383,403-425,431-432,452,473-477,512-541,642,645,649-652,669,671,674-676,678-679,707,720,726
+bench/corpus/decode-order-flask/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-22
+tui/agents/orchestrator.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 16
+agent-plugin/agents/finding-refuter.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 4
+bench/corpus/path-filter-flask-fixed/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-6
+ci/verify_labels.py
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-350
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/Operations.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-349
+tui/src/agent/budget.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 43
+bench/corpus/shell-list-flask-fixed/src/app.py
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-27
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/TraceHandler.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-472
+tui/agents/roles/auth-boundary.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 2,6-12
+bench/corpus/price-client-flask-fixed/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-6
+tui/src/agent/routes.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-644
+tui/src/agent/tools.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 60-61,100,102,385,395,489,536-570,1035
+bench/corpus/path-prefix-spring/src/shop/FileController.java
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-23
+bench/scan-expected.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 4-10,15-17,20,23-24,29-31
+bench/corpus/owner-check-express/src/app.js
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-22
+bench/corpus/anonymous-delete-spring-fixed/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-6
+tui/src/graph.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 42-47,96,100,110-111,215
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/JsRoutes.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-372
+bench/corpus/decode-order-flask/src/app.py
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-26
+bench/corpus/host-pattern-express-fixed/src/app.js
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-23
+bench/src/scoring.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 17,64-68,86-88,117,147-153,156-163,285-286,298,341-373
+  s_7bc4d839f93d80::t_b3cca647a8f5f1 374-375
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/JsModules.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-137
+gui/src/state/graph.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 58,217
+bench/corpus/price-client-flask-fixed/src/app.py
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-41
+docs/schema/chennai.audit.v2.schema.json
+  s_7bc4d839f93d80::t_ce40214c7db49e 178-196
+bench/corpus/role-body-express/src/app.js
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-33
+tui/src/agent/mod.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 10,41,44,86,164,296,601-602,660-662,790-793,2492
+agent-plugin/skills/chennai-bypass/SKILL.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-25
+gui/src/state/explore/flows.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 46
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/PathStory.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-359
+bench/src/main.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 7,17,44-45,124
+bench/src/output.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 53-61,72-74,160-161,167-179,221,241,307-323
+  s_7bc4d839f93d80::t_2b86602505c059 324
+docs/desktop.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 130,198,201
+docs/lessons/audit.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 31-32
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/SourceText.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-83
+bench/corpus/price-client-flask/src/app.py
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-30
+bench/corpus/decode-order-flask-fixed/src/app.py
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-26
+bench/fixtures/replay/expected/rollup.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 3-5,19
+  s_7bc4d839f93d80::t_c60dc4e7fc6743 20
+docs/audit.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 13,23-28,192-193
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/FlowHandler.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 19-20,92,99-100,104,155-196,222-223,227,271-277,542-572,582-583,585,587,594-595,687-688
+tui/src/scan/tests.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 19,244,342,362,611-634,956,1015,1063,1130-1164
+bench/corpus/host-suffix-flask/src/app.py
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-30
+gui/src/views/explore/graph.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 219
+tui/agents/roles/bypass-hunter.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-22
+tui/src/model.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 52-54,77-83,98,101-103,116-122,214-228
+bench/corpus/host-suffix-flask-fixed/src/app.py
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-27
+engine/src/main/scala/io/appthreat/chennai/engine/Server.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 4,15-16,139-140,316-326
+  s_7bc4d839f93d80::t_17631505d8e1d0 327
+tui/src/agent/trace.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-549
+bench/corpus/owner-check-express-fixed/src/app.js
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-22
+bench/corpus/shell-list-flask/src/app.py
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-25
+docs/reports.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 66
+bench/corpus/host-suffix-flask-fixed/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-6
+tui/src/scan/source.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 121-122,131-165
+bench/corpus/owner-check-express/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-21
+bench/corpus/quote-number-flask-fixed/src/app.py
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-15
+tui/src/mcp/project.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 118
+agent-plugin/evals/select-chennai-bypass/graders/skill.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-5
+bench/corpus/price-client-flask/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-20
+engine/src/test/scala/io/appthreat/chennai/engine/TraceHandlerTests.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-237
+tui/src/agent/render.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 170-172
+docs/queries.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 31
+engine/src/test/scala/io/appthreat/chennai/engine/GraphSketch.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-140
+bench/corpus/path-filter-flask-fixed/src/app.py
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-26
+engine/src/test/scala/io/appthreat/chennai/engine/AccessHandlerTests.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-232
+bench/corpus/decode-order-flask-fixed/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-6
+bench/corpus/host-pattern-express/src/app.js
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-23
+bench/src/run.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 157,179
+docs/terminal.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 93,179
+tui/src/agent/audit.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 11-14,42,50-53,109-110,344-345,347,385-386,430-432,596-636,820,825-827,844-897
+  s_7bc4d839f93d80::t_ca3e94aecd580c 898
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/PythonRoutes.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-401
+tui/src/mcp/tools.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 127,154-156,159,161,163-195,399,466-468,470,474-486,540-548
+  s_7bc4d839f93d80::t_b8e91a34e7ecd4 549
+bench/fixtures/replay/expected/rollup.json
+  s_7bc4d839f93d80::t_ce40214c7db49e 23-26,160-163,186-189,212-215,238-241,278-281,297-300,316-319,342-345,361-364
+bench/corpus/role-body-express-fixed/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-6
+bench/corpus/path-filter-flask/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-21
+docs/agent.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 28,79,81-82,85-90
+  s_7bc4d839f93d80::t_258607b2b031e0 91
+bench/corpus/path-filter-flask/src/app.py
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-28
+tui/src/app/report.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 227-228
+tui/src/agent/roles.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 25
+agent-plugin/reference/tools.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 14-16
+bench/corpus/host-pattern-express/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-21
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/Conduct.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-153
+tui/src/agent/loop_tests.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 420-424
+tui/src/ui/flows.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 24,40,54,120-121,204,206,335,377
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/JavaRoutes.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-182
+bench/src/facts_tests.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-265
+tui/src/scan/run.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 92-93,122,124,396,551
+tui/src/cli/args.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 214
+tui/src/agent/record.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 203-219,234-235
+tui/src/scan/graph.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 41-56,228,231,248,251,254-255
+bench/corpus/anonymous-delete-spring/case.toml
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-21
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/AccessHandler.scala
+  s_7bc4d839f93d80::t_ce40214c7db49e 1-230
+agent-plugin/skills/chennai-audit/SKILL.md
+  s_7bc4d839f93d80::t_ce40214c7db49e 14
+gui/src/views/explore/flows.rs
+  s_7bc4d839f93d80::t_ce40214c7db49e 37-38,96-101
+tui/src/mcp/tests.rs
+  s_7bc4d839f93d80::t_26847746fd4092 376-410
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9f0596b0ed839cb9e72f3bdf66d1f0d64831dc60",
+  "prompts": {},
+  "sessions": {
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
