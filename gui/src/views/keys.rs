@@ -41,6 +41,7 @@ const AGENT: Option<Section> = Some(Section::Agent);
 pub const KEYS: &[Line] = &[
     line(ALL, "mod+K", "Search everything that can be done", &["mod+k"]),
     line(ALL, "mod+O", "Open a folder", &["mod+o"]),
+    line(ALL, "mod+E", "Export what is shown to a file", &["mod+e"]),
     line(ALL, "mod+1  to 9", "Go to a project", &["mod+1", "mod+2", "mod+3", "mod+4", "mod+5", "mod+6", "mod+7", "mod+8", "mod+9"]),
     line(ALL, "Ctrl+Tab  Ctrl+Shift+Tab", "Next and previous project", &[]),
     line(ALL, "section+1  to 7", "Go to a section", &["alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7"]),

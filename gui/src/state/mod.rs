@@ -8,6 +8,7 @@ pub mod agent;
 pub mod components;
 pub mod diff;
 pub mod explore;
+pub mod export;
 pub mod files;
 pub mod findings;
 pub mod jobs;
@@ -49,6 +50,8 @@ pub struct Toast {
     pub id: u64,
     pub text: String,
     until: f64,
+    /// Whether it offers to show the file that was saved.
+    pub file: bool,
 }
 
 /// How long a toast stays.
@@ -126,6 +129,7 @@ pub struct State {
     pub components: components::ComponentsState,
     pub agent: agent::AgentState,
     pub workflows: workflows::WorkflowsState,
+    pub export: export::ExportState,
     /// Whether the ticked findings are shown beside each other.
     pub compare: bool,
     /// The findings whose patches are asked about, and how many of them the list does not show.
@@ -182,6 +186,7 @@ impl Default for State {
             components: Default::default(),
             agent: Default::default(),
             workflows: Default::default(),
+            export: Default::default(),
             compare: false,
             patching: None,
             scrolls: Default::default(),
@@ -444,9 +449,19 @@ impl State {
             false => format!("{}:{}", from.file(), from.line()),
         };
         self.toasts.retain(|t| t.text != text && t.kind != kind);
-        self.toasts.push(Toast { id: self.next_toast, kind, text, until });
+        self.toasts.push(Toast { id: self.next_toast, kind, text, until, file: false });
         self.toasts.drain(..self.toasts.len().saturating_sub(2));
         tx.wake_at(until);
+    }
+
+    /// A message about a saved file, which stays longer and offers to show it.
+    pub fn toast_file(&mut self, text: String, tx: &mut Tx) {
+        self.toast(text, tx);
+        if let Some(toast) = self.toasts.last_mut() {
+            toast.file = true;
+            toast.until += TOAST_SECONDS;
+            tx.wake_at(toast.until);
+        }
     }
 
     /// A time that was asked for has come. Returns whether something changed.

@@ -103,6 +103,42 @@ Agent answers questions about the code while you watch. Tool calls can be opened
 code, and a web link shows its full address and asks first. The keys of the model come from the environment, as for the
 terminal interface. The window never asks for a key.
 
+## Saving to a file
+
+The Export button, Cmd+E (Ctrl+E on Linux and Windows), the File menu and the palette save what a section shows through
+the system's save dialog. The dialog proposes a name from the project, the query and the time, and starts in the folder
+that was used last. The message afterwards names the file and can show its folder. The menu lists the formats that fit:
+
+| What is shown | Markdown | JSON | CSV | GraphML |
+| --- | --- | --- | --- | --- |
+| Conversation | yes | yes | no | no |
+| Table of a query or view | yes | yes | yes | when the rows are nodes of the code graph or name relations |
+| Callers, callees, call tree, dominators and other relations | yes | yes | yes | yes |
+| Data flows | yes | yes | no | yes |
+| Findings, all or one | yes | yes | no | no |
+
+A conversation is saved as its questions and answers only: tool calls, what they were given and gave back, and the
+reasoning are left out, and what looks like a secret is replaced. Findings have secrets replaced too.
+
+All rows of a result are saved. While a filter is set, the menu also offers the rows that are listed. Every format says
+when a limit left rows out: JSON has `"cut": true`, Markdown and CSV end with a line that says so (remove that last line
+before the CSV is read as data), and GraphML has `cut` on the graph.
+
+JSON has `"schema": "chennai.export.v1"`, the `kind` (`conversation`, `table`, `flows`, `findings` or `graph`), the
+query, the project, the time, the version of chennai, the `total` and `cut`. For an expression that was evaluated, it
+also has in `result` everything that the engine returned, not only the columns of the table. A CSV cell that a
+spreadsheet would run as a formula starts with a `'`.
+
+In GraphML, nodes have `label`, `kind`, `file`, `line` and `code`, and edges have `kind`. Gephi, yEd and networkx read
+it. For data flows the steps are the nodes, equal places are one node, and the kind says which is a source, a sink or a
+sanitizer. For the nodes of a query the edges are those that the code graph has among them (AST, CFG, CALL,
+REACHING_DEF, ARGUMENT, CONTAINS and others), and `CALLS` from a method to a method that it calls, up to 5000 nodes.
+
+The engine holds the results of the last expressions. When it no longer has one, the window asks before it evaluates the
+expression again. The answer of an `:atom_*` tool that was typed in Explore is only text on screen, so the engine is
+asked for it once more when it is saved. An engine from an older release cannot give the whole result or the graph of a
+query, and the window says so.
+
 ## Keys
 
 `?` lists all keys. Cmd+K, or Ctrl+K on Linux and Windows, searches views, commands, findings and files. `/` goes to the filter of a

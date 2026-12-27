@@ -147,6 +147,8 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
             Own::Theme => s.next_theme(tx),
             Own::Keys => s.keys_shown = true,
             Own::Sidebar => s.sidebar.toggle(),
+            Own::Export => s.open_export(tx),
+            Own::ShowExport => s.show_export(tx),
             Own::Go(section) => s.go(section),
         },
         Does::File(file) => s.open_code(&file, None),
@@ -267,11 +269,12 @@ pub fn toasts(s: &State, k: &Kit, layer: &mut Vec<El>) {
     }
     let region = s.toasts.iter().fold(ToastRegion::new(), |region, toast| {
         let id = toast.id;
-        region.toast(
-            Toast::new(format!("toast-{id}"), toast.text.clone())
-                .on_close(move |s: &mut State| s.toasts.retain(|t| t.id != id))
-                .build(k),
-        )
+        let mut shown = Toast::new(format!("toast-{id}"), toast.text.clone())
+            .on_close(move |s: &mut State| s.toasts.retain(|t| t.id != id));
+        if toast.file {
+            shown = shown.wrap_title(true).action(k, "Show in folder", false, State::show_export);
+        }
+        region.toast(shown.build(k))
     });
     layer.push(region.build(k));
 }
@@ -284,8 +287,10 @@ struct Floating {
 
 /// Everything that is modal, the last one on top. What is above the page is drawn from here only,
 /// so what the keys are told about is what is seen. [`super::view`] checks that in debug builds.
-const FLOATING: [Floating; 9] = [
+const FLOATING: [Floating; 11] = [
     Floating { open: more_open, draw: |s, k, layer| super::detail::more_menu(s).build_overlay(k, layer) },
+    Floating { open: super::export::menu_open, draw: |s, k, layer| super::export::menu(s).build_overlay(k, layer) },
+    Floating { open: |s| s.export.again.is_some(), draw: super::export::again },
     Floating { open: |s| s.findings.reason.is_some(), draw: reason },
     Floating { open: |s| s.link.is_some(), draw: link },
     Floating { open: |s| s.keys_shown, draw: keys },

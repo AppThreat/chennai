@@ -4,6 +4,7 @@
 
 use chennai::agent::markdown::visible;
 use chennai::app::{AgentEntry, App};
+use chennai::export::Turn;
 use std::sync::Arc;
 
 /// A part of an answer is cut off at a blank line when it is this long.
@@ -226,6 +227,30 @@ impl Transcript {
             .collect();
         texts.reverse();
         texts.join("\n\n")
+    }
+
+    pub fn has_question(&self) -> bool {
+        self.blocks.iter().any(|b| matches!(b, Block::Question(_)))
+    }
+
+    /// The questions and what was answered to each, without the tools and the reasoning.
+    pub fn turns(&self) -> Vec<Turn> {
+        let mut turns: Vec<Turn> = Vec::new();
+        for block in &self.blocks {
+            match (block, turns.last_mut()) {
+                (Block::Question(question), _) => turns.push(Turn { question: question.clone(), answer: String::new() }),
+                // The lines about what a run cost are not part of an answer.
+                (Block::Answer(answer), Some(turn)) if !answer.source.trim_start().starts_with("[profile]") => {
+                    let answer = answer.source.trim();
+                    if !turn.answer.is_empty() && !answer.is_empty() {
+                        turn.answer.push_str("\n\n");
+                    }
+                    turn.answer.push_str(answer);
+                }
+                _ => {}
+            }
+        }
+        turns
     }
 
     /// Everything that was asked and answered, as Markdown.

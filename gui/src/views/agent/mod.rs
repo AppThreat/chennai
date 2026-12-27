@@ -194,6 +194,7 @@ fn status(s: &State, k: &Kit) -> El {
                 .build(k)
                 .key("copy-conversation"),
         );
+        out = out.child(crate::views::export::button(s, k));
     }
     out
 }

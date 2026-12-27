@@ -18,6 +18,8 @@ pub enum Own {
     Theme,
     Keys,
     Sidebar,
+    Export,
+    ShowExport,
     Go(Section),
 }
 
@@ -65,6 +67,8 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
         (Own::Theme, "Change the theme".to_string(), "Light, dark or as the system"),
         (Own::Sidebar, format!("Show or hide the sidebar ({})", super::command_key("B")), "More room for the page"),
         (Own::Keys, "Keys of the window (?)".to_string(), "Every action has a key"),
+        (Own::Export, format!("Export to a file ({})", super::command_key("E")), "Save what is shown"),
+        (Own::ShowExport, "Show the last export in the file manager".to_string(), "Open its folder"),
     ]);
     items
 }
