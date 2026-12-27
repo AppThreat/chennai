@@ -4,8 +4,9 @@
 pub const FILES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/plugin_files.rs"));
 
 const SKILLS: &str = "agent-plugin/skills/";
-const REFERENCES: [(&str, &str); 2] = [
+const REFERENCES: [(&str, &str); 3] = [
     ("reference/safety.md", "agent-plugin/reference/safety.md"),
+    ("reference/proofs.md", "agent-plugin/reference/proofs.md"),
     ("reference/tools.md", "agent-plugin/reference/tools.md"),
 ];
 
