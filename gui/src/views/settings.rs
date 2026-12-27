@@ -73,7 +73,7 @@ fn model_keys(s: &mut State, ev: &KeyEvent, _: &mut Tx) -> bool {
 fn theme_row(s: &State, k: &Kit) -> El {
     let open = |s: &mut State, tx: &mut Tx| s.open_theme_picker(tx);
     let choose = small(k, "Choose...", "settings-theme".into(), "Choose a theme".into(), false, open);
-    line(k, "theme", "Theme", &format!("{}. {NOW}", s.theme_name()), choose)
+    line(k, "theme", "Theme", format!("{}. {NOW}", s.theme_name()), choose)
 }
 
 fn settings_of_the_file(k: &Kit, read: &Read, typed: &rune::TextEdit) -> Vec<El> {
