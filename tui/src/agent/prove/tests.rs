@@ -340,12 +340,17 @@ fn traversal(route: &str, line: u64, end: u64, code: &str, without: &str) -> Val
 /// A project below the build directory, which a runtime in a virtual machine can mount, or `None`
 /// when no container can run here.
 fn lab(files: &[(&str, &str)]) -> Option<(tempfile::TempDir, PathBuf, Runtime)> {
+    lab_with(PYTHON, files)
+}
+
+fn lab_with(image: &str, files: &[(&str, &str)]) -> Option<(tempfile::TempDir, PathBuf, Runtime)> {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
     std::fs::create_dir_all(&base).unwrap();
     let dir = tempfile::tempdir_in(base).unwrap();
     let source = dir.path().join("source");
     std::fs::create_dir(&source).unwrap();
     for (name, content) in files {
+        std::fs::create_dir_all(source.join(name).parent().unwrap()).unwrap();
         std::fs::write(source.join(name), content).unwrap();
     }
     #[cfg(unix)]
@@ -354,9 +359,9 @@ fn lab(files: &[(&str, &str)]) -> Option<(tempfile::TempDir, PathBuf, Runtime)> 
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let source = source.real_path().unwrap();
-    let runtime = Runtime::find(&source).filter(|r| r.has_image(PYTHON));
+    let runtime = Runtime::find(&source).filter(|r| r.has_image(image));
     if runtime.is_none() {
-        eprintln!("skipped: no container runtime with {PYTHON}");
+        eprintln!("skipped: no container runtime with {image}");
     }
     runtime.map(|runtime| (dir, source, runtime))
 }
@@ -487,4 +492,48 @@ fn proof_by_a_scripted_reproducer() {
     let failed = Reproduction { state: ReproductionState::Error, ..proof.clone() };
     keep(&ctx, &id, &failed);
     assert_eq!(get(&ctx, &id).reproduction.unwrap(), proof);
+}
+
+const TS_ROUTE: &str = "import type { Request } from 'express'\n\
+import { DB } from '@app/lib/db'\n\
+import limits from './limits.json'\n\
+enum Mode { All }\n\
+export const find = (req: Request): string => {\n\
+  const name: string = (req as any).name\n\
+  if (name.includes(\"'\")) throw new Error('refused')\n\
+  return DB.run(`${Mode.All}${limits.max}` + decodeURIComponent(name))\n\
+}\n";
+
+#[test]
+#[ignore = "needs a running docker or podman and a local image"]
+fn proof_in_typescript_without_a_build() {
+    let config = "{ // paths\n \"compilerOptions\": {\"paths\": {\"@app/*\": [\"./*\"]},}, }";
+    let db = "import sqlite3 from 'sqlite3'\nexport const DB = { run: (q: string) => q.includes(\"'\") && sqlite3.Database ? process.env.CHENNAI_MARKER : '' }\n";
+    let Some((dir, source, runtime)) = lab_with("node:24-slim", &[
+        ("tsconfig.json", config),
+        ("package.json", "{\"type\": \"module\"}"),
+        ("node_modules/sqlite3/package.json", "{\"main\": \"missing.js\"}"),
+        ("lib/db.ts", db),
+        ("routes/limits.json", "{\"max\": 3}"),
+        ("routes/find.ts", TS_ROUTE),
+    ]) else {
+        return;
+    };
+    let reports = dir.path().join("reports");
+    let images = ["node:24-slim".to_string()];
+    let bench = bench(&runtime, &reports, &source, &images, "routes/find.ts");
+    let test = "import fs from 'node:fs'\nconst { find } = await import('/src/routes/find.ts')\n\
+                console.log(find({ name: fs.readFileSync(process.env.CHENNAI_INPUT, 'utf8') }))\n";
+    let input = json!({
+        "command": "node --experimental-transform-types --import /repro/load-ts.mjs t.mjs",
+        "files": [{"path": "t.mjs", "content": test}],
+        "check": {"file": "routes/find.ts", "line": 7, "code": "if (name.includes(\"'\")) throw new Error('refused')", "without": ""},
+        "plain": "a'b", "bypass": "a%27b",
+        "reasons": [{"check": "includes", "why_passed": "the value is decoded after the check"}],
+    });
+    let proof = bench.bypass(&input, &AtomicBool::new(false)).unwrap();
+    assert_eq!(proof.state, ReproductionState::Reproduced, "{proof:?}");
+    for name in ["files/load-ts.mjs", "files/stand-in/sqlite3.js"] {
+        assert!(proof.files.iter().any(|f| f.ends_with(name)), "{:?}", proof.files);
+    }
 }

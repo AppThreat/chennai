@@ -275,6 +275,7 @@ pub fn definitions(options: &Options) -> Vec<Value> {
         tools.retain(|tool| tool["name"] != "scan");
     }
     if options.exploits {
+        tools.push(prove_tool("prove_finding", agent::tools::run_reproducer_tool()));
         tools.push(prove_tool("prove_bypass", agent::tools::run_bypass_tool()));
         tools.push(prove_tool("prove_access", agent::tools::run_access_tool()));
     }

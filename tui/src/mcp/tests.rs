@@ -83,7 +83,7 @@ fn free_expressions_are_offered_only_when_allowed() {
     let names = |allow| -> Vec<String> {
         tools::definitions(&options(allow)).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
     };
-    for name in ["evaluate", "scan", "prove_bypass", "prove_access"].map(String::from) {
+    for name in ["evaluate", "scan", "prove_finding", "prove_bypass", "prove_access"].map(String::from) {
         assert!(!names(false).contains(&name) && names(true).contains(&name));
     }
     let mut closed = server(&[]);

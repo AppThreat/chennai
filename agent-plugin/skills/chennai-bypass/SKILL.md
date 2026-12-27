@@ -22,4 +22,4 @@ A path with a check on it is neither safe nor vulnerable until someone has read 
 4. For every check, give either the input that passes it, with the lines that show why, or the reason that it holds. A check that is right is a result too. A path is open only when one input passes all of its checks together.
 5. When an input gets through, call `report_finding` with `sink_call` (atom) or `proof_ref`, and say in `remediation` what would make the check right. The answer shows that the flow exists. It does not show that the input passes the check, so say that this rests on reading.
 
-A test that runs the project's code against a live system is out of bounds. Propose a local test when reading cannot settle it, and ask before you run anything.
+A test that runs the project's code against a live system is out of bounds. When the server offers `prove_bypass`, use it on the recorded finding: it runs the plain input and your bypass input through the project's own code in a container, and [../../reference/proofs.md](../../reference/proofs.md) says how to write the test. Otherwise propose a local test when reading cannot settle it, and ask before you run anything.

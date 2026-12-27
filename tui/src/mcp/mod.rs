@@ -157,7 +157,7 @@ impl Server {
             return session(&self.options, self.project.as_ref(), input);
         }
         let project = self.project.as_ref().ok_or("no project is open; call open_project first")?;
-        if name == "prove_bypass" || name == "prove_access" {
+        if matches!(name, "prove_finding" | "prove_bypass" | "prove_access") {
             let image = self.options.exploit_image.as_deref();
             return project.context.run(|| crate::agent::prove::for_client(&project.ctx, name, input, image));
         }

@@ -177,7 +177,7 @@ with the inputs and `check.json`. A finding that was not reproduced can still be
 
 Another agent can have the same proofs through [the MCP server](agents.md) when you start it with
 `--allow-exploits` (`chennai setup agents --allow-exploits` writes that into the agents' settings).
-It then offers `prove_bypass` and `prove_access` for findings that the session recorded. They use an
+It then offers `prove_finding`, `prove_bypass` and `prove_access` for findings that the session recorded. They use an
 official image that is present, or the one that `--exploit-image` names, and pull nothing.
 
 ## Orchestrated audits

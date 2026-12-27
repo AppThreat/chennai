@@ -165,7 +165,7 @@ printed by the claimed effect is in $CHENNAI_MARKER.",
                         "required": ["path", "content"]
                     }
                 },
-                "command": { "type": "string", "description": "A shell command, run by /bin/sh in /repro" },
+                "command": { "type": "string", "description": "A shell command, run by /bin/sh in /repro. For the TypeScript of a project: node --experimental-transform-types --import /repro/load-ts.mjs /repro/t.mjs, where chennai adds load-ts.mjs and the test does process.chdir('/src') and await import('/src/routes/a.ts')" },
                 "image": { "type": "string", "description": "One of the images listed as available" }
             },
             "required": ["finding_id", "files", "command"]

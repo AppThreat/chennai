@@ -451,7 +451,7 @@ fn keep(ctx: &AgentCtx, id: &str, reproduction: &Reproduction) {
     }
 }
 
-/// `prove_bypass` and `prove_access` of the MCP server, for a finding of the session. `image` is
+/// The proof tools of the MCP server, for a finding of the session. `image` is
 /// the one that the person who started the server named; nothing is pulled.
 pub fn for_client(ctx: &AgentCtx, name: &str, input: &Value, image: Option<&str>) -> Result<String, String> {
     let id = input.get("finding_id").and_then(Value::as_str).unwrap_or_default();
@@ -484,6 +484,7 @@ pub fn for_client(ctx: &AgentCtx, name: &str, input: &Value, image: Option<&str>
         timeout: Options::default().timeout,
     };
     let outcome = match name {
+        "prove_finding" => bench.attempt(input, &ctx.cancel),
         "prove_bypass" => bench.bypass(input, &ctx.cancel),
         _ => bench.access(input, &ctx.cancel),
     }

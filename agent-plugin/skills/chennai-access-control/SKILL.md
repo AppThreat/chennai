@@ -21,4 +21,4 @@ With an atom, call `access_map` first. It lists the routes with their protection
    - checks that only the user interface makes
 4. Follow the flows for login, password reset, invitation and change of e-mail address. Look for tokens that can be guessed, reused or swapped to another account, and for a step that can be skipped.
 5. Before you report, look for a check in a base class, a decorator, a gateway configuration or a database policy.
-6. Call `report_finding`. It answers "not assessed" for this kind of weakness, so say that the finding rests on reading, and give the handler that does it right next to the one that does not.
+6. Call `report_finding`. It answers "not assessed" for this kind of weakness, so say that the finding rests on reading, and give the handler that does it right next to the one that does not. When the server offers `prove_access`, use it on the recorded finding: it plays the rightful user and the attacker against the project's own handler in a container. [../../reference/proofs.md](../../reference/proofs.md) says how to write the test.

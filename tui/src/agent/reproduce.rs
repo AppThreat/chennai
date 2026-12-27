@@ -29,6 +29,10 @@ use std::time::Duration;
 
 const ROLE: &str = include_str!("../../agents/roles/reproducer.md");
 
+/// Runs the TypeScript of a project without a build. A test gets it when its command names it.
+const TYPESCRIPT_LOADER: (&str, &str) = ("load-ts.mjs", include_str!("../../agents/proofs/load-ts.mjs"));
+/// Stands in for the driver of the project's `node_modules`, which is built for the host.
+const SQLITE_STAND_IN: (&str, &str) = ("stand-in/sqlite3.js", include_str!("../../agents/proofs/sqlite3.js"));
 /// The tools that run a test of the model.
 const PROOF_TOOLS: [&str; 3] = ["run_reproducer", "run_bypass", "run_access"];
 const MAX_FILES: usize = 10;
@@ -226,6 +230,19 @@ impl Bench<'_> {
             let path = repro.join(&file.path);
             write_new(&path, file.content.as_bytes())?;
             written.push(path.strip_prefix(&reports).unwrap_or(&path).to_string_lossy().into_owned());
+        }
+        if command.contains(TYPESCRIPT_LOADER.0) {
+            let has_sqlite = self.source.join("node_modules/sqlite3").is_dir();
+            for (name, content) in [Some(TYPESCRIPT_LOADER), has_sqlite.then_some(SQLITE_STAND_IN)].into_iter().flatten() {
+                let name = Path::new(name);
+                if files.iter().any(|f| f.path == name) {
+                    continue;
+                }
+                directory(&repro, name.parent().unwrap_or(Path::new("")))?;
+                let path = repro.join(name);
+                write_new(&path, content.as_bytes())?;
+                written.push(path.strip_prefix(&reports).unwrap_or(&path).to_string_lossy().into_owned());
+            }
         }
         let empty = run.join("empty");
         write_new(&empty, b"")?;
