@@ -1,0 +1,21 @@
+gui/Cargo.lock
+  s_7bc4d839f93d80::t_cc143dcdaf82ca 1407,1620,1668,1680,1685,1693,1709,1722,1731,1736,1763,1774,1795,1804,1825,1833,1846,1885,1899,1904,1909,1917,1933,1938,1943,1960,1976,1989,1997,2002,2012,2021,2030,2038,2058,2078,2100,2116,2136,2144,2172,2181,2189,2212,2227,2248,2259,2264,2282,2287,2295,2307,2315,2323,2328,2337,2346,2351,2371,2379
+gui/Cargo.toml
+  s_7bc4d839f93d80::t_12d39f646cc3c7 23,29,33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fa69c5a35dfcdd7a8545958ea88dae9c335a1fd8",
+  "prompts": {},
+  "sessions": {
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
