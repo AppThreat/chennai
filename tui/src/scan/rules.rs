@@ -215,6 +215,8 @@ pub const RULES: &[Rule] = &[
         reaches: "code that is run",
         origin: Origin::Any,
         sinks: &[
+            // The context comes second, and atom marks fixed code only where it evaluates a value of it.
+            sink("atom", "code-execution").calls(&["runInContext", "runInNewContext"]).arguments(&[1, 2], &[]),
             sink("atom", "code-execution")
                 .calls(&["eval", "exec", "Function", "execScript", "runInContext", "runInNewContext",
                     "runInThisContext", "compileFunction", "create_function", "assert", "instance_eval",
