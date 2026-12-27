@@ -34,7 +34,9 @@ class AccessHandlerTests extends AnyWordSpec with Matchers:
       )
 
   /** A call without its object first is numbered from 1, so the object gets the index 0. */
-  private def express(statements: Node*): Cpg =
+  private def express(statements: Node*): Cpg = expressWith(Nil, statements*)
+
+  private def expressWith(more: List[Function], statements: Node*): Cpg =
     val setUp = List(
       Call("require", "require('express')", 1, List(Name("this", 1), Text("\"express\"", 1))),
       Call(
@@ -46,23 +48,22 @@ class AccessHandlerTests extends AnyWordSpec with Matchers:
     )
     val cpg = graph(
       "JSSRC",
-      Function(":program", "server.js", setUp ++ statements, "server.js::program"),
-      Function(
-        "login",
-        "server.js",
-        List(Call("next", "next()", 31, Nil)),
-        "server.js::program:login",
-        parameters = List("req", "res", "next"),
-        line = 30
-      ),
-      Function(
-        "show",
-        "server.js",
-        List(Return(41)),
-        "server.js::program:show",
-        parameters = List("req", "res"),
-        line = 40
-      )
+      Function(":program", "server.js", setUp ++ statements, "server.js::program") ::
+          Function(
+            "login",
+            "server.js",
+            List(Call("next", "next()", 31, Nil)),
+            "server.js::program:login",
+            parameters = List("req", "res", "next"),
+            line = 30
+          ) :: Function(
+            "show",
+            "server.js",
+            List(Return(41)),
+            "server.js::program:show",
+            parameters = List("req", "res"),
+            line = 40
+          ) :: more*
     )
     // The object of a call is its argument 0.
     val diff = overflowdb.BatchedUpdate.DiffGraphBuilder()
@@ -79,7 +80,7 @@ class AccessHandlerTests extends AnyWordSpec with Matchers:
         )
     overflowdb.BatchedUpdate.applyDiff(cpg.graph, diff)
     cpg
-  end express
+  end expressWith
 
   "access on Express" should:
     "apply use to the routes registered after it below its path" in:
@@ -113,6 +114,75 @@ class AccessHandlerTests extends AnyWordSpec with Matchers:
       protections(route) shouldBe List("login")
       route.hcursor.get[String]("method").toOption shouldBe Some("GET")
 
+  "access" should:
+    def function(name: String, line: Int, body: Node*) = Function(
+      name,
+      "server.js",
+      body.toList,
+      s"server.js::program:$name",
+      parameters = List("req", "res", "next"),
+      line = line
+    )
+
+    def protection(route: Json) = route.hcursor.downField("protections").downArray
+
+    "say whether a protection refuses, reads who sends the request or is from a library" in:
+      val session = Call("<operator>.fieldAccess", "req.session.uid", 51, Nil)
+      val cpg = expressWith(
+        List(
+          function("guard", 50, session, Call("status", "res.status(401)", 52, Nil)),
+          function("log", 60, Call("log", "log(req.url)", 61, Nil))
+        ),
+        register(
+          3,
+          "get",
+          "/a",
+          Ref("server.js::program:guard", 3),
+          Ref("server.js::program:log", 3),
+          Ref("server.js::program:show", 3)
+        ),
+        register(
+          4,
+          "get",
+          "/b",
+          Call("jwt", "jwt()", 4, Nil, fullName = "express-jwt:jwt"),
+          Ref("server.js::program:show", 4)
+        )
+      )
+      val List(first, second) = routes(access(cpg))
+      val guard               = protection(first)
+      guard.get[Boolean]("refuses").toOption shouldBe Some(true)
+      guard.get[Boolean]("identity").toOption shouldBe Some(true)
+      val log = first.hcursor.downField("protections").downN(1)
+      log.get[Boolean]("refuses").toOption shouldBe Some(false)
+      log.get[Boolean]("identity").toOption shouldBe Some(false)
+      val library = protection(second)
+      library.get[String]("library").toOption shouldBe Some("express-jwt:jwt")
+      library.downField("refuses").focus shouldBe Some(Json.Null)
+
+    "say that what is given as the handler hands the request on" in:
+      val cpg = express(
+        register(3, "get", "/guarded", Ref("server.js::program:login", 3)),
+        register(4, "get", "/answered", Ref("server.js::program:show", 4))
+      )
+      routes(access(cpg)).map(r =>
+          r.hcursor.get[Boolean]("handler_is_protection").toOption.get
+      ) shouldBe List(true, false)
+
+    "list a command that the handler runs through another function, with how deep it is" in:
+      val run = Call("exec", "exec(cmd)", 81, Nil, List("shell-exec"))
+      val cpg = expressWith(
+        List(
+          function("ping", 70, Call("run", "run(req)", 71, Nil)),
+          Function("run", "server.js", List(run), "server.js::program:run", line = 80)
+        ),
+        register(3, "get", "/ping", Ref("server.js::program:ping", 3))
+      )
+      val List(route) = routes(access(cpg))
+      val operation   = route.hcursor.downField("operations").downArray
+      operation.get[List[String]]("tags").toOption shouldBe Some(List("shell-exec"))
+      operation.get[Int]("depth").toOption shouldBe Some(1)
+
   "access on Spring" should:
     "take the annotations of the class and its path" in:
       val cpg = graph(
@@ -122,10 +192,14 @@ class AccessHandlerTests extends AnyWordSpec with Matchers:
           "Admin.java",
           List(Return(9)),
           "Admin.delete",
-          annotations = List("@DeleteMapping(\"/users/{id}\")"),
+          annotations = List("@DeleteMapping(\"/users/{id}\")", "@ResponseStatus(OK)"),
           className = "Admin",
-          typeAnnotations =
-              List("@RequestMapping(\"/admin\")", "@PreAuthorize(\"hasRole('ADMIN')\")")
+          typeAnnotations = List(
+            "@RestController",
+            "@CrossOrigin",
+            "@RequestMapping(\"/admin\")",
+            "@PreAuthorize(\"hasRole('ADMIN')\")"
+          )
         )
       )
       val List(route) = routes(access(cpg))

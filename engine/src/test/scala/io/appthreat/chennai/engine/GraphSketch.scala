@@ -22,7 +22,8 @@ object GraphSketch:
       code: String,
       line: Int,
       arguments: List[Node],
-      tags: List[String] = Nil
+      tags: List[String] = Nil,
+      fullName: String = ""
     )
     case Ref(function: String, line: Int)
     case Block(statements: List[Node], line: Int)
@@ -90,9 +91,9 @@ object GraphSketch:
                     .argumentIndex(order)
             case Text(text, line) =>
                 NewLiteral().code(text).lineNumber(line).order(order).argumentIndex(order)
-            case Call(name, text, line, _, _) =>
-                NewCall().name(name).methodFullName(name).code(text).lineNumber(line)
-                    .order(order).argumentIndex(order)
+            case Call(name, text, line, _, _, full) =>
+                NewCall().name(name).methodFullName(if full.isEmpty then name else full)
+                    .code(text).lineNumber(line).order(order).argumentIndex(order)
             case Ref(function, line) =>
                 NewMethodRef().methodFullName(function).code(function).lineNumber(line)
                     .order(order).argumentIndex(order)
@@ -106,7 +107,7 @@ object GraphSketch:
           diff.addNode(node)
           diff.addEdge(parent, node, EdgeTypes.AST)
           code match
-            case Call(_, _, _, arguments, tags) =>
+            case Call(_, _, _, arguments, tags, _) =>
                 arguments.zipWithIndex.foreach { (a, i) =>
                     diff.addEdge(node, add(a, node, i + 1), EdgeTypes.ARGUMENT)
                 }

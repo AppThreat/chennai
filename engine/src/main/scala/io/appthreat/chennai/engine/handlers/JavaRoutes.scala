@@ -17,8 +17,36 @@ final class JavaRoutes(project: AccessProject) extends RouteFinder:
     "PatchMapping"   -> "PATCH",
     "RequestMapping" -> ""
   )
-  private val JaxRs       = Set("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")
-  private val Ignored     = Set("Override", "Deprecated", "SuppressWarnings", "ResponseBody")
+  private val JaxRs = Set("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")
+
+  /** Annotations of Java, Spring and its documentation that say what a class or method is, and
+    * cannot keep a request out.
+    */
+  private val Ignored = Set(
+    "Override",
+    "Deprecated",
+    "SuppressWarnings",
+    "ResponseBody",
+    "ResponseStatus",
+    "RestController",
+    "Controller",
+    "RequestMapping",
+    "CrossOrigin",
+    "Service",
+    "Component",
+    "Produces",
+    "Consumes",
+    "Tag",
+    "Api",
+    "ApiOperation",
+    "Operation",
+    "ApiResponse",
+    "ApiResponses",
+    "Slf4j",
+    "RequiredArgsConstructor",
+    "AllArgsConstructor",
+    "NoArgsConstructor"
+  )
   private val NamedPaths  = """(?s)\b(?:value|path)\s*=\s*(\{[^}]*\}|"[^"]*")""".r
   private val FirstPaths  = """(?s)^\s*(\{[^}]*\}|"[^"]*")""".r
   private val Text        = "\"([^\"]*)\"".r
@@ -49,7 +77,16 @@ final class JavaRoutes(project: AccessProject) extends RouteFinder:
         SourceText.line(n.node.code),
         file,
         n.node.lineNumber.map(_.toInt).getOrElse(fallback),
-        None
+        None,
+        // The annotation of a library is all that is here of it.
+        conduct = Conduct(
+          None,
+          None,
+          Some(n.node.fullName).filter(full =>
+              full.contains(".") && project.cpg.typeDecl.fullNameExact(full)
+                  .filterNot(_.isExternal).isEmpty
+          )
+        )
       )
 
   private def join(prefix: String, path: String): String =

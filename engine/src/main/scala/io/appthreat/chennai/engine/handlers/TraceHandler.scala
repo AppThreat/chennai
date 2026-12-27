@@ -79,7 +79,8 @@ object TraceHandler:
     Try(FlowHandler.pathsTo(cpg, take, sources, calls, Nil)).toEither.left
         .map(e => Option(e.getMessage).getOrElse(e.toString))
         .map { paths =>
-          val unique    = traces(guards, SourceText(cpg, sourceRoot, atomPath), paths, all)
+          val unique =
+              traces(cpg, guards, SourceText(cpg, sourceRoot, atomPath), paths, all, sources)
           val shown     = unique.slice(offset, offset + limit).map(_())
           val reached   = paths.flatMap(_.elements.lastOption).toSet
           val unreached = calls.filterNot(reached.contains).take(MaxUnreached)
@@ -103,15 +104,111 @@ object TraceHandler:
         }
   end command
 
-  /** The traces of paths that end at a sink, each made when it is asked for. */
+  /** The traces of the paths that end at a sink, each made when it is asked for, the ones whose
+    * source is nearest first. Each starts at the source that is nearest to its sink, and there is
+    * one for each source expression of a line with a sink.
+    */
   private[engine] def traces(
+    cpg: Cpg,
     guards: Guards,
     source: SourceText,
     paths: List[Path],
-    all: Boolean
+    all: Boolean,
+    sourceTags: Seq[String] = DefaultSources
   ): List[() => Json] =
+    val entries              = Entries(cpg, guards, sourceTags.toSet)
+    def place(node: AstNode) = (guards.fileOf(node), guards.lineOf(node))
+    // Where some path to a line starts at input, the others say nothing more about it.
+    val bySink = paths.flatMap(entries.from).groupBy(p => place(p.elements.last))
+    val fromHere = bySink.values.toList.flatMap { there =>
+      val input = there.filter(p => entries.starts(p))
+      distinct(guards, if input.isEmpty then there else input)
+    }
+    val sinks  = fromHere.map(_.elements.last).distinct
     val writer = Writer(guards, source, all)
-    distinct(guards, paths).map(writer.trace).distinctBy(_._1).map(_._2)
+
+    /** Of the calls of one line, the one with a tag comes first, then one that is not a chain on
+      * another, then one that no other has as an argument.
+      */
+    def rank(sink: AstNode): (Boolean, Boolean, Int) = sink match
+      case c: Call =>
+          val others     = sinks.filter(o => o != c && place(o) == place(c))
+          val (on, args) = c.argument.l.partition(_.argumentIndex == 0)
+          (
+            c.tag.name.l.isEmpty,
+            others.exists(o => on.exists(guards.inside(o, _))),
+            others.count {
+                case o: Call => o.argument.l.exists(a =>
+                        a.argumentIndex > 0 && guards.inside(c, a)
+                    )
+                case _ => false
+            }
+          )
+      case _ => (true, false, 0)
+
+    val made = fromHere.map(path => writer.trace(path) -> path.elements.last)
+    made.groupBy((t, sink) => (t.from, place(sink))).values.toList
+        // Of the ways from one source, the one that says most about checks is kept.
+        .map(_.minBy((t, sink) => (rank(sink), -t.checks, t.nearness, t.key)))
+        .map(_._1).distinctBy(_.key).sortBy(t => (t.nearness, t.from, t.key)).map(_.json)
+  end traces
+
+  /** Where the paths start: at the last step that brings input into the program. */
+  private final class Entries(cpg: Cpg, guards: Guards, tags: Set[String]):
+
+    private val Comparisons = Set(
+      "equals",
+      "notEquals",
+      "is",
+      "isNot",
+      "greaterThan",
+      "lessThan",
+      "greaterEqualsThan",
+      "lessEqualsThan",
+      "logicalNot",
+      "instanceOf"
+    ).map("<operator>." + _)
+
+    private val called = mutable.Map.empty[String, Boolean]
+
+    /** A parameter that answers the request, or goes on to the next handler, holds no input. */
+    private def answers(p: MethodParameterIn): Boolean =
+        Set("res", "resp", "response", "next")(p.name) ||
+            p.typeFullName.endsWith("Response") || p.typeFullName.endsWith("NextFunction")
+
+    private def isEntry(node: AstNode): Boolean =
+        node.isInstanceOf[StoredNode] &&
+            node.asInstanceOf[StoredNode].tag.name.l.exists(tags) && (node match
+              // What the program itself passes to a function is not where its input comes from.
+              case p: MethodParameterIn => !answers(p) && Try(p.method.fullName).toOption.forall(
+                    n => !called.getOrElseUpdate(n, cpg.call.methodFullNameExact(n).hasNext)
+                  )
+              case c: Call => !guards.isOperator(c) || guards.isAccess(c)
+              case _       => false
+            )
+
+    def starts(path: Path): Boolean = path.elements.headOption.exists(isEntry)
+
+    /** The path from its nearest source on, or nothing where its start carries no input: a test of
+      * a value gives only yes or no.
+      */
+    def from(path: Path): Option[Path] =
+      val elements = path.elements
+      val at       = elements.lastIndexWhere(isEntry)
+      val rest = if at > 0 then elements.drop(at)
+      else
+        elements match
+          // `req.body.email || ''` starts with the input that is written in it.
+          case all @ ((c: Call) :: _) if guards.isOperator(c) && !Comparisons(c.name) && at < 0 =>
+              c.ast.isCall.l.filter(isEntry).headOption.fold(all)(_ :: all)
+          case all => all
+      val empty = rest.headOption.exists {
+          case p: MethodParameterIn => answers(p)
+          case c: Call              => Comparisons(c.name) && rest.sizeIs > 1
+          case _                    => false
+      }
+      Option.when(rest.nonEmpty && !empty)(path.copy(elements = rest))
+  end Entries
 
   private def sameFile(found: String, asked: String): Boolean =
     val (a, b) = (found.replace('\\', '/'), asked.replace('\\', '/'))
@@ -129,6 +226,15 @@ object TraceHandler:
             longer.length > k.length && longer.endsWith(k)
         )
     ).map(_._1)
+
+  /** A trace with what it is ordered by. `from` is its source expression. */
+  private final case class Made(
+    key: String,
+    from: (String, Int, String),
+    nearness: (Int, Int),
+    checks: Int,
+    json: () => Json
+  )
 
   /** Writes the traces of one request. */
   private final class Writer(guards: Guards, source: SourceText, all: Boolean):
@@ -160,8 +266,7 @@ object TraceHandler:
           if guards.isOperator(c) then None else calleesOf(c).find(!_.isExternal)
         )
 
-    /** The key of a trace, and the trace. */
-    def trace(path: Path): (String, () => Json) =
+    def trace(path: Path): Made =
       val story    = stories.of(path)
       val elements = story.elements
       val sink     = elements.last.asInstanceOf[Call]
@@ -230,7 +335,15 @@ object TraceHandler:
           "steps"       -> Json.arr(steps*),
           "stepsCapped" -> Json.fromBoolean(story.capped)
         )
-      (key, () => json())
+      val from = (fileOf(first), lineOf(first), code(first))
+      // The same function comes before the same file, and fewer steps before more.
+      val nearness = (
+        if methodName(first) == methodName(sink) && fileOf(first) == fileOf(sink) then 0
+        else if fileOf(first) == fileOf(sink) then 1
+        else 2,
+        numbered.size
+      )
+      Made(key, from, nearness, story.checks.size, () => json())
     end trace
 
     private def callName(c: Call): String =

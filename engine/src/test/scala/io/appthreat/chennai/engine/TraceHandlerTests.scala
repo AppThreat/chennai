@@ -46,7 +46,7 @@ class TraceHandlerTests extends AnyWordSpec with Matchers:
   private def trace(cpg: Cpg): Json =
     val named = cpg.identifier.name("x").l.sortBy(_.lineNumber.map(_.toInt).getOrElse(0))
     val path  = Path(List(named.head, named.last, cpg.call.name("use").head))
-    TraceHandler.traces(Guards(cpg), SourceText(cpg, None, None), List(path), all = false).head()
+    TraceHandler.traces(cpg, Guards(cpg), SourceText(cpg, None, None), List(path), all = false).head()
 
   private def steps(trace: Json): List[Json] =
       trace.hcursor.downField("steps").values.map(_.toList).getOrElse(Nil)
@@ -83,8 +83,9 @@ class TraceHandlerTests extends AnyWordSpec with Matchers:
         cpg.call.name("strip").head,
         cpg.call.name("use").head
       ))
-      val json = TraceHandler.traces(Guards(cpg), SourceText(cpg, None, None), List(path), false)
-          .head()
+      val json =
+          TraceHandler.traces(cpg, Guards(cpg), SourceText(cpg, None, None), List(path), false)
+              .head()
       steps(json).map(text(_, "role")) shouldBe List(Some("check"), Some("change"))
       steps(json).head.hcursor.get[List[Int]]("changesAfter").toOption shouldBe Some(Nil)
 
@@ -113,6 +114,77 @@ class TraceHandlerTests extends AnyWordSpec with Matchers:
       val args = parser.parse("""{"sink":{"name":"nothing"}}""").toOption.get.hcursor
       TraceHandler.command(function(read), args, None, None) shouldBe
           Left("no call matches the sink nothing")
+
+  "A trace on a real program" should:
+    def input(code: String, line: Int) =
+        Call("input", code, line, Nil, List("framework-input"))
+
+    def member(line: Int) = Call(
+      "<operator>.fieldAccess",
+      "o.f",
+      line,
+      List(name("o", line), Text("f", line)),
+      List("framework-input")
+    )
+
+    def traced(cpg: Cpg, paths: Path*): List[Json] =
+        TraceHandler.traces(cpg, Guards(cpg), SourceText(cpg, None, None), paths.toList, false)
+            .map(_())
+
+    def calls(trace: Json): List[String] =
+        steps(trace).flatMap(text(_, "code"))
+
+    "start at the source nearest to the sink and give one trace for it" in:
+      val cpg = function(
+        Call("first", "first()", 1, Nil, List("framework-input")),
+        Call("<operator>.assignment", "x = input()", 2, List(name("x", 2), input("input()", 2))),
+        use(3, name("x", 3))
+      )
+      val first = cpg.call.name("first").head
+      val near  = cpg.call.name("input").head
+      val x     = cpg.identifier.name("x").l.last
+      val sink  = cpg.call.name("use").head
+      val json  = traced(cpg, Path(List(first, near, x, sink)), Path(List(near, x, sink)))
+      json.size shouldBe 1
+      json.head.hcursor.downField("source").get[String]("code").toOption shouldBe Some("input()")
+
+    "take neither a route registration nor a call on the holder of the value for a check" in:
+      val cpg = function(
+        Call("close", "close(o)", 2, List(name("o", 2))),
+        Call("use", "app.use(o.f, h)", 3, List(member(3), Ref("h", 3))),
+        Call("seen", "seen(o.f)", 4, List(member(4))),
+        use(5, member(5))
+      )
+      val path = Path(List(cpg.call.code("o\\.f").l.last, cpg.call.code("use\\(.*").head))
+      calls(traced(cpg, path).head) shouldBe List("seen(o.f)")
+
+    "not tell what a call gives that is compared with something" in:
+      val matched = Call("match", "match(x)", 2, List(name("x", 2)))
+      val cpg = function(
+        read,
+        If(
+          2,
+          Call("<operator>.notEquals", "match(x) != null", 2, List(matched, Text("null", 2))),
+          List(abort(2))
+        ),
+        use(3, name("x", 3))
+      )
+      val json  = trace(cpg)
+      val check = steps(json).find(text(_, "role").contains("check")).get.hcursor
+      val call  = check.downField("calls").downArray
+      call.get[String]("code").toOption shouldBe Some("match(x)")
+      call.downField("holds").focus shouldBe Some(Json.Null)
+
+    "leave a change that is not on the way to the sink out of what comes after a check" in:
+      val later = Call("strip", "strip(x)", 5, List(name("x", 5)))
+      val cpg   = function(read, If(2, contains(2), List(abort(2))), use(3, name("x", 3)), later)
+      val path = Path(List(
+        cpg.identifier.name("x").l.head,
+        cpg.call.name("strip").head,
+        cpg.call.name("use").head
+      ))
+      val check = steps(traced(cpg, path).head).find(text(_, "role").contains("check")).get
+      check.hcursor.get[List[Int]]("changesAfter").toOption shouldBe Some(Nil)
 
   "guards by name" should:
     def ask(cpg: Cpg, args: String) =

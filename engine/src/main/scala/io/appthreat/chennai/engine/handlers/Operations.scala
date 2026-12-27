@@ -20,6 +20,10 @@ final class Operations(project: AccessProject):
   private val MaxOperations = 40
   private val MaxSteps      = 600
 
+  /** The tags of a call that say on their own that it is an operation. */
+  private val Dangerous =
+      Set("sql", "file-io", "shell-exec", "code-execution", "http-client", "ssrf")
+
   private val SqlText =
       """(?is)^\W{0,3}(select\s.+\sfrom\b|insert\s+into\b|update\s+\S+\s+set\b|delete\s+from\b)""".r
   private val SqlCalls =
@@ -105,7 +109,7 @@ final class Operations(project: AccessProject):
       )
 
   /** How a function got its arguments on the way from the handler. */
-  private final case class Frame(method: Method, call: Option[(Call, Frame)])
+  private final case class Frame(method: Method, call: Option[(Call, Frame)], depth: Int = 0)
 
   private def readable(e: AstNode): String = SourceText.readable(e.code)
 
@@ -137,7 +141,7 @@ final class Operations(project: AccessProject):
       )
 
   private def tags(call: Call): List[String] =
-    val own = call.tag.name.l.distinct.filter(Set("sql", "file-io"))
+    val own = call.tag.name.l.distinct.filter(Dangerous)
     val more =
         if own.contains("sql") then Nil
         else if sql(call) then List("sql")
@@ -164,12 +168,12 @@ final class Operations(project: AccessProject):
         // What is written inside a function runs for it.
         val inner = frame.method.ast.isMethodRef.l
             .flatMap(r => project.methodByFullName.get(r.methodFullName))
-            .map(m => (Frame(m, frame.call), depth))
+            .map(m => (Frame(m, frame.call, depth), depth))
         val called =
             if depth >= MaxDepth then Nil
             else
               frame.method.ast.isCall.l.filterNot(isOperator).flatMap(c =>
-                  callees(c).map(m => (Frame(m, Some(c -> frame)), depth + 1))
+                  callees(c).map(m => (Frame(m, Some(c -> frame), depth + 1), depth + 1))
               )
         queue = queue ++ inner ++ called
     if queue.nonEmpty && seen.size >= MaxFunctions then
@@ -266,6 +270,7 @@ final class Operations(project: AccessProject):
       "file"      -> Json.fromString(fileOf(call)),
       "line"      -> Json.fromInt(lineOf(call)),
       "tags"      -> Json.arr(found.map(Json.fromString)*),
+      "depth"     -> Json.fromInt(frame.depth),
       "input"     -> Json.fromBoolean(input),
       "principal" -> Json.fromBoolean(principal)
     )
@@ -301,6 +306,14 @@ final class Operations(project: AccessProject):
   private val Refusal =
       """\b40[13]\b|(?i)unauthori[sz]ed|forbidden|accessdenied|permissiondenied""".r
 
+  /** Whether a condition is about who sends the request, itself or through what it reads. */
+  private def identity(method: Method, condition: Expression): Boolean =
+    val names = condition.ast.isIdentifier.name.l.toSet
+    val values = guards.definitionsOf(method).collect {
+        case (name, a) if names(name) => argument(a, 2).map(readable)
+    }.flatten
+    (readable(condition) :: values).exists(project.conducts.identity)
+
   /** The conditions of a handler that leave it early and read the signed-in user, or refuse the
     * request.
     */
@@ -323,7 +336,12 @@ final class Operations(project: AccessProject):
                 fileOf(condition),
                 lineOf(condition),
                 None,
-                reads = read
+                reads = read,
+                conduct = Conduct(
+                  Some(refuses),
+                  Some(identity(method, condition)),
+                  None
+                )
               )
             )
           }
