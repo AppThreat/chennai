@@ -58,7 +58,9 @@ fn save(rt: &mut Runtime<State>, item: &str, file: PathBuf) -> String {
     assert!(proposed.starts_with(&name), "{proposed}");
     assert!(proposed.ends_with(file.extension().unwrap().to_str().unwrap()), "{proposed}");
     rt.resolve_file_dialog(Some(file.clone())).unwrap();
-    wait(rt, |_| file.exists());
+    // The window hears of the saved file a moment after it is there.
+    let said = format!("Exported {}", file.file_name().unwrap().to_str().unwrap());
+    wait(rt, |rt| rt.state.toasts.iter().any(|t| t.file && t.text == said));
     std::fs::read_to_string(file).unwrap()
 }
 
