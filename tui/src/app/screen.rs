@@ -28,7 +28,7 @@ impl App {
         if self.showing_findings() {
             return Screen::Findings;
         }
-        if self.chat.active {
+        if self.chat_in_front() {
             return Screen::Agent;
         }
         let answer = !self.chat.transcript.is_empty();

@@ -550,6 +550,15 @@ impl State {
         self.findings.doc.center(tx);
     }
 
+    /// [`State::go`] from a key or a button. The field of the section before is gone then, and
+    /// without this Rune would give its focus to a button of the sidebar.
+    pub fn visit(&mut self, section: Section, tx: &mut Tx) {
+        if section != self.section {
+            tx.blur();
+        }
+        self.go(section);
+    }
+
     /// Switch to `section`.
     pub fn go(&mut self, section: Section) {
         self.switch(section);

@@ -173,7 +173,7 @@ impl App {
 
     /// Go to the view before this one, or after it.
     pub fn go_through_history(&mut self, back: bool) {
-        if self.chat.active {
+        if self.chat_in_front() {
             self.status = "the agent is still running; press Esc to stop it".into();
             return;
         }

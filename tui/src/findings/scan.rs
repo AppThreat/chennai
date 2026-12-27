@@ -94,13 +94,13 @@ impl App {
         self.findings.open
             && self.output.is_none()
             && self.flows.is_none()
-            && !self.chat.active
+            && !self.chat_in_front()
             && (self.chat.transcript.is_empty() || self.findings.before_agent)
     }
 
     /// Put the findings into the Output panel.
     pub fn show_findings(&mut self) {
-        if self.chat.active {
+        if self.chat_in_front() {
             self.status = "the agent is still running; press Esc to stop it".into();
             return;
         }

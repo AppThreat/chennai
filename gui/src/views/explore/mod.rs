@@ -307,7 +307,9 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
     if let Some(status) = status(s, k) {
         page = page.child(status);
     }
-    page.child(body)
+    let number = s.explore.shown_result().map_or(0, |r| r.number);
+    let shown = format!("result-{}-{number}-{}", s.explore.tabs.list[s.explore.tabs.at].id, s.graph().is_some());
+    page.child(super::arrives(s, col().key(shown).w_full().grow(1.0).min_h(0.0).child(body)))
 }
 
 /// A key that nothing else took while this section is open. Returns whether it was used.

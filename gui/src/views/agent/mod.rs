@@ -139,11 +139,12 @@ fn conversation(s: &State, k: &Kit) -> El {
 
 fn transcript(s: &State, k: &Kit) -> El {
     let inside = if s.agent.transcript.is_empty() {
-        col().w_full().max_w(WIDTH).child(starters(s, k))
+        col().key("nothing-asked").w_full().max_w(WIDTH).child(starters(s, k))
     } else {
         conversation(s, k)
     };
-    col()
+    let inside = crate::views::arrives(s, inside);
+    let area = col()
         .key("transcript")
         .role("log")
         .label("Conversation")
@@ -153,7 +154,9 @@ fn transcript(s: &State, k: &Kit) -> El {
         .items_center()
         .scroll(ScrollSpec::stick_bottom()).watched(&s.scrolls, "transcript")
         .on_scroll_tail_gap(80.0, |s: &mut State, away| s.agent.away = away)
-        .child(inside)
+        .child(inside);
+    let id = s.app().map_or(0, |a| a.chat.id());
+    crate::views::arrives(s, col().key(format!("conversation-{id}")).w_full().grow(1.0).min_h(0.0).child(area))
 }
 
 /// What is going on, the tokens and where the report is.

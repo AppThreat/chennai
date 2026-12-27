@@ -61,7 +61,7 @@ impl App {
     /// was done.
     pub(crate) fn run_waiting(&mut self) -> bool {
         let mut done = false;
-        while self.pending.is_none() && !self.chat.active {
+        while self.pending.is_none() && !self.chat_in_front() {
             let ready = match self.waiting.front() {
                 None => false,
                 Some(Waiting::Command(text)) => !self.has_to_wait(text),

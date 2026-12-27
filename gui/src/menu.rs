@@ -67,7 +67,7 @@ pub fn items(recent: &[PathBuf]) -> Vec<MenuItem<State>> {
         })),
     ];
     for (i, section) in Section::ALL.into_iter().enumerate() {
-        let item = open_only(section.title(), move |s, _| s.go(section));
+        let item = open_only(section.title(), move |s, tx| s.visit(section, tx));
         let chord = if cfg!(target_os = "macos") { "mod+alt" } else { "alt" };
         items.push(view(key(item, &format!("{chord}+{}", i + 1))));
     }

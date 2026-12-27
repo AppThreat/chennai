@@ -351,6 +351,9 @@ pub struct App {
     /// Whether a parked conversation has been made current for a while to be looked after, so
     /// that what it finds does not reach what the session shows.
     pub(crate) away: bool,
+    /// Whether the interface shows conversations and results in places of their own, as a window
+    /// does. A conversation that goes on then keeps no view, finding or command waiting.
+    pub chat_apart: bool,
 
     // BOM (CycloneDX SBOM) state.
     pub bom_store: Option<BomStore>,
@@ -510,6 +513,7 @@ impl App {
             chat: Chat::default(),
             parked: Vec::new(),
             away: false,
+            chat_apart: false,
             bom_store: None,
             bom_generated: false,
             backend: None,

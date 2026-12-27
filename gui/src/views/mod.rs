@@ -26,7 +26,7 @@ pub mod workflows;
 
 use crate::state::settings::Theme;
 use crate::state::{Section, State};
-use rune::{Cx, El, KeyEvent, Transition, Tx, col};
+use rune::{Cx, El, KeyEvent, Spring, SpringPair, Transition, Tx, col};
 use rune_kit::shell::SplitView;
 use rune_kit::{Kit, Spinner, root};
 use look::Look;
@@ -78,6 +78,18 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
+/// `el`, which takes the place of another that is gone at once. Rune by itself fades one out while
+/// the other fades in, and the text of both cannot be read.
+pub fn arrives(s: &State, el: El) -> El {
+    if !s.effects.get() {
+        return el.transition(Transition::none());
+    }
+    let fade = Transition::opacity();
+    // A transition has one pair of springs, which `asymmetric` takes from what arrives.
+    let springs = SpringPair::new(fade.springs.enter, Spring::NONE);
+    el.transition(Transition::asymmetric(fade, Transition::none()).springs(springs))
+}
+
 /// The menu bar, where the system draws none.
 fn window_menu(s: &State, k: &Kit, cx: &mut Cx<State>, layer: &mut Vec<El>) -> Option<El> {
     if cfg!(target_os = "macos") || cx.has_native_menubar() {
@@ -95,11 +107,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     let body = if s.shown.is_some() {
         let content = if s.ready() { page(s, k, cx) } else { start::view(s, k) };
-        // A new section fades in; the one before it is gone at once.
-        let mut content = col().key(format!("page-{}", s.section.title())).w_full().h_full().min_h(0.0).min_w(0.0).child(content);
-        if s.effects.get() {
-            content = content.transition(Transition::asymmetric(Transition::opacity(), Transition::none()));
-        }
+        let content = col().key(format!("page-{}", s.section.title())).w_full().h_full().min_h(0.0).min_w(0.0).child(content);
+        let content = arrives(s, content);
         // Keys of its own for each project, so that nothing of one is kept for another's.
         let main = col().key(format!("main-{}", s.shown.unwrap_or_default())).w_full().h_full().min_h(0.0).min_w(0.0).child(content);
         SplitView::new(main)

@@ -25,7 +25,7 @@ impl App {
     }
 
     pub(crate) fn open_view(&mut self, view: View, entry: Option<usize>) {
-        if self.chat.active {
+        if self.chat_in_front() {
             self.finish(entry, false, "the agent is still running; press Esc to stop it");
             return;
         }

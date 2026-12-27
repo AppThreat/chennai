@@ -32,7 +32,7 @@ fn item(s: &State, k: &Kit, section: Section) -> El {
     let mut row = SidebarRow::new(section.title())
         .height(28.0)
         .selected(s.section == section)
-        .on_select(move |s: &mut State, _| s.go(section));
+        .on_select(move |s: &mut State, tx: &mut Tx| s.visit(section, tx));
     if let Some(detail) = count(s, section) {
         row = row.detail(detail);
     }

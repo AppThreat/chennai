@@ -194,6 +194,11 @@ impl App {
         self.chats().find(|c| c.id == id)
     }
 
+    /// Whether the run of the current conversation has the place where results are shown.
+    pub(crate) fn chat_in_front(&self) -> bool {
+        self.chat.active && !self.chat_apart
+    }
+
     /// Whether any conversation of the session has a run that waits or goes on.
     pub fn any_running(&self) -> bool {
         self.chats().any(|c| c.active)

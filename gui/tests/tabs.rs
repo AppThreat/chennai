@@ -344,3 +344,17 @@ fn the_palette_and_the_list_of_keys_have_the_tabs() {
     assert!(tree(&rt).contains("New tab, close the tab"));
 }
 
+
+#[test]
+fn a_view_opens_while_a_question_is_answered() {
+    let (_dir, mut rt) = agent();
+    send(&mut rt, "never end, beside a view");
+    wait(&mut rt, |rt| rt.state.app().is_some_and(|a| a.chat.active));
+    section(&mut rt, '4');
+    click(&mut rt, "view-dataflows");
+    let shown = tree(&rt);
+    assert!(rt.state.app().unwrap().failure.is_some() && shown.contains("no analysis is open"), "{shown}");
+    assert!(rt.state.app().unwrap().chat.active);
+    assert_eq!(rt.state.section, Section::Explore);
+    end(rt);
+}

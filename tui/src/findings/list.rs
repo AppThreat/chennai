@@ -292,7 +292,7 @@ impl App {
 
     /// Go to a finding from anywhere, which shows all of them.
     pub fn jump_to_finding(&mut self, id: &str) {
-        if self.chat.active {
+        if self.chat_in_front() {
             self.status = "the agent is still running; press Esc to stop it".into();
             return;
         }

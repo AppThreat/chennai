@@ -127,7 +127,7 @@ fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Chord::OpenFolder => views::start::choose_folder(tx),
         Chord::Palette => s.open_palette(),
         Chord::Export => s.open_export(tx),
-        Chord::Go(section) => s.go(section),
+        Chord::Go(section) => s.visit(section, tx),
         Chord::Travel(forward) => s.travel(forward, tx),
         Chord::Sidebar => s.sidebar.toggle(),
         Chord::CodeSize(step) => s.size_code(step, tx),
