@@ -22,6 +22,7 @@ pub mod findings;
 pub mod highlight;
 pub mod hub;
 mod golem;
+pub mod graph;
 pub mod keys;
 mod kosi;
 mod machine;
