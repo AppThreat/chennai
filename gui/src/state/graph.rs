@@ -379,6 +379,12 @@ impl GraphShown {
         }
     }
 
+    /// Whether no node is chosen whose code can be shown: none at all, or one in a closed group.
+    fn code_hidden(&self) -> bool {
+        let chosen = self.view.as_ref().zip(self.chosen_item());
+        chosen.is_none_or(|(view, at)| view.items[at].members > 0)
+    }
+
     pub fn chosen_item(&self) -> Option<usize> {
         let id = self.chosen.as_ref()?;
         self.view.as_ref()?.items.iter().position(|i| &i.id == id)
@@ -593,6 +599,7 @@ impl State {
                     }
                 };
                 let first = shown.view.is_none();
+                let hid = shown.code_hidden();
                 shown.graph = Some(graph);
                 shown.took = took;
                 let place = shown.camera.geom().viewport;
@@ -610,6 +617,10 @@ impl State {
                 if shown.chosen.is_none() {
                     shown.chosen = shown.graph.as_ref().zip(shown.at_step.as_ref()).and_then(|(g, at)| node_at(g, at));
                     s.follow_node(tx);
+                }
+                // The code comes on screen with the node that a group had hidden.
+                if hid && s.graph().is_some_and(|g| !g.code_hidden()) {
+                    s.explore.doc.center(tx);
                 }
                 // A graph opens at its start, wherever the chosen node is. A later layout keeps
                 // that node in sight.

@@ -147,6 +147,34 @@ fn background(colors: &Colors) -> Color {
     background
 }
 
+/// Give the raised surfaces and the borders the hue of the background. The kit takes that of the
+/// text when it is the stronger one, and a light theme with blue text then has blue panels.
+fn calm(k: &mut Kit, bg: Color) {
+    let [_, x, y, _] = bg.to_oklab();
+    let c = &mut k.c;
+    for colour in [
+        &mut c.layer_01,
+        &mut c.layer_02,
+        &mut c.layer_03,
+        &mut c.layer_04,
+        &mut c.bg_button_neutral,
+        &mut c.surface_base,
+        &mut c.surface_weak,
+        &mut c.surface_raised,
+        &mut c.surface_raised_base,
+        &mut c.surface_raised_hover,
+        &mut c.surface_disabled,
+        &mut c.border_weak,
+        &mut c.border_hover,
+        &mut c.border_active,
+        &mut c.border_disabled,
+        &mut c.std_border,
+    ] {
+        let [light, a, b, alpha] = colour.to_oklab();
+        *colour = Color::from_oklab([light, x + (a - x) * 0.25, y + (b - y) * 0.25, alpha]);
+    }
+}
+
 fn themed(colors: &Colors) -> (Kit, SyntaxTheme, SelectionStyle) {
     let bg = background(colors);
     let fg = legible_on_all(rgb(colors.foreground), &[bg], 7.0);
@@ -155,6 +183,7 @@ fn themed(colors: &Colors) -> (Kit, SyntaxTheme, SelectionStyle) {
     let seed = PaletteSeed { bg, fg, accent: blue[0] };
     let cursor = colors.cursor.map(rgb).filter(|c| contrast(*c, bg) >= FAINT);
     let mut k = Kit::from_palette_focus(seed, PaletteFocus::Custom(cursor.unwrap_or_else(|| legible_on_all(blue[0], &[bg], FAINT))));
+    calm(&mut k, bg);
     let surfaces = [bg, k.c.layer_01, k.c.layer_02];
 
     let red = of_palette(colors, 1, neutral.c.danger.fg);

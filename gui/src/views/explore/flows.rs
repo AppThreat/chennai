@@ -233,7 +233,7 @@ pub fn view(s: &State, k: &Kit, shown: &FlowsShown, narrow: bool, height: f32) -
         col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(top).child(row().w_full().grow(1.0).min_h(0.0).gap(10.0).child(chain).child(code))
     } else {
         let left = col().w(330.0).h_full().min_h(0.0).gap(8.0).child(
-            col().w_full().h((height * 0.3).max(160.0)).min_h(0.0).child(list(s, k, shown, 34)),
+            col().w_full().h((height * 0.42).max(160.0)).min_h(0.0).child(list(s, k, shown, 34)),
         );
         let left = left.child(steps(s, k, shown).grow(1.0));
         row().w_full().grow(1.0).min_h(0.0).gap(10.0).child(left).child(code)

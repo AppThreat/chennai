@@ -500,6 +500,7 @@ fn bar(s: &State, k: &Kit, shown: &GraphShown, narrow: bool) -> El {
         .child(button("Fit  0", State::fit_graph).build(k).key("graph-fit"))
         .child(button("\u{2212}", |s, tx| s.zoom_graph(std::f32::consts::FRAC_1_SQRT_2, tx)).help("Zoom out  -").build(k).key("graph-out"))
         .child(button("+", |s, tx| s.zoom_graph(std::f32::consts::SQRT_2, tx)).help("Zoom in  +").build(k).key("graph-in"))
+        .child(crate::views::export::button(s, k))
 }
 
 /// The code of the chosen node, with the other nodes of its file marked.
