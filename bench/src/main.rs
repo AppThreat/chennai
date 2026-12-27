@@ -4,6 +4,7 @@
 //! Usage:
 //!   chennai-bench run    [--corpus DIR] [--chennai PATH] [--mode MODE] [--reps N] [--results-dir DIR]
 //!   chennai-bench score  [--corpus DIR] [--results-dir DIR] [--output-dir DIR] [--expect FILE]
+//!   chennai-bench facts  [--corpus DIR] [--case NAME] [--chennai PATH] [--engine PATH]
 //!   chennai-bench replay DIR [--corpus DIR] [--output-dir DIR] [--json]
 
 mod corpus;
@@ -13,6 +14,7 @@ mod cwe;
 #[path = "../../tui/tests/common/program.rs"]
 mod test_program;
 mod expect;
+mod facts;
 mod matching;
 mod output;
 mod real;
@@ -39,6 +41,8 @@ struct Cli {
 enum Command {
     /// Run chennai against each corpus case and collect raw results.
     Run(run::RunArgs),
+    /// Check what `trace_back` and `access_map` show about the labelled cases, without a model.
+    Facts(facts::FactsArgs),
     /// Scan real projects at fixed commits and compare the findings with what the projects document.
     Real(real::RealArgs),
     /// Score collected results and write rollup.json and rollup.md.
@@ -117,6 +121,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match Cli::parse().command {
         Command::Run(args) => run::run(&args),
         Command::Real(args) => real::run(&args),
+        Command::Facts(args) => facts::run(&args),
         Command::Score {
             results_dir,
             output_dir,

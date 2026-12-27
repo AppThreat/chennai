@@ -1,0 +1,6 @@
+name = "host-pattern-express-fixed"
+lang = "javascript"
+build = "atom -l javascript --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "host-pattern-express"
+description = "Repaired command injection: the pattern covers the whole host, and ping runs without a shell. Expected: 0 findings."

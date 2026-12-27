@@ -50,6 +50,15 @@ impl ProofState {
     }
 }
 
+/// How a finding was reproduced.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    Marker,
+    Bypass,
+    Access,
+}
+
 #[derive(Debug, Clone)]
 pub struct Finding {
     /// Empty for v1.
@@ -60,6 +69,9 @@ pub struct Finding {
     /// Whether chennai reports the finding. Only asserted findings are judged.
     pub asserted: bool,
     pub proof: ProofState,
+    /// The method of a test that reproduced the finding. A report from before methods were named
+    /// ran the one that looks for a marker.
+    pub reproduced: Option<Method>,
     /// `sink` followed by those `other_sinks` that chennai still claims, which are the places of
     /// the findings it merged into this one. No place is listed twice.
     pub sinks: Vec<Place>,
@@ -145,9 +157,24 @@ struct V2Finding {
     confidence: Confidence,
     asserted: bool,
     proof: V2Proof,
+    #[serde(default)]
+    reproduction: Option<V2Reproduction>,
     sink: Location,
     #[serde(default)]
     other_sinks: Vec<Place>,
+}
+
+#[derive(Deserialize)]
+struct V2Reproduction {
+    state: String,
+    #[serde(default)]
+    method: Option<Method>,
+}
+
+impl V2Reproduction {
+    fn reproduced(&self) -> Option<Method> {
+        (self.state == "reproduced").then(|| self.method.unwrap_or(Method::Marker))
+    }
 }
 
 #[derive(Deserialize)]
@@ -191,6 +218,7 @@ pub fn parse(json: &Value) -> Result<Output, String> {
                 confidence: f.confidence,
                 asserted: f.asserted,
                 proof: f.proof.state,
+                reproduced: f.reproduction.as_ref().and_then(V2Reproduction::reproduced),
                 sinks: sinks(Place { location: f.sink, state: f.proof.state }, f.other_sinks),
             });
             Ok(output(Some(doc.tool.version), findings.collect(), doc.profile))
@@ -210,6 +238,7 @@ pub fn parse(json: &Value) -> Result<Output, String> {
                     confidence: f.confidence,
                     asserted: f.reachable && f.confidence != Confidence::Low,
                     proof: state,
+                    reproduced: None,
                     sinks: vec![Place { location: f.sink, state }],
                 }
             });
@@ -273,6 +302,24 @@ mod tests {
         assert!(f.asserted);
         assert_eq!(f.proof, ProofState::NotAssessed);
         assert_eq!(f.sinks, [at("a.java", 2, ProofState::NotAssessed)]);
+    }
+
+    #[test]
+    fn a_reproduced_finding_names_its_method() {
+        let of = |reproduction: Value| {
+            let mut finding = v2_finding(true, "proven");
+            finding["reproduction"] = reproduction;
+            let doc = json!({"schema": "chennai.audit.v2", "tool": {"version": "2"},
+                             "findings": [finding]});
+            parse(&doc).map(|out| out.findings[0].reproduced)
+        };
+        assert_eq!(of(Value::Null), Ok(None));
+        // A report from before methods were named.
+        assert_eq!(of(json!({"state": "reproduced"})), Ok(Some(Method::Marker)));
+        assert_eq!(of(json!({"state": "reproduced", "method": "bypass"})), Ok(Some(Method::Bypass)));
+        assert_eq!(of(json!({"state": "reproduced", "method": "access"})), Ok(Some(Method::Access)));
+        assert_eq!(of(json!({"state": "not_reproduced", "method": "bypass"})), Ok(None));
+        assert!(of(json!({"state": "reproduced", "method": "other"})).is_err());
     }
 
     #[test]

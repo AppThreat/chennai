@@ -132,6 +132,24 @@ real, intended by the project, or wrong. This shows how much ordinary code is re
 
 A finding that is not in the file is counted as not reviewed. Compare it with the code and add it.
 
+### `facts`
+
+Checks what a model needs to judge a check or a route, without a model. For each `[[weak_check]]` the
+engine command `trace` has to show the check, with its code and the order of the steps. For each
+`[[access]]` the engine command `access` has to show the route with what sets it apart, `access_map`
+of `chennai mcp` has to name it as a lead, and in the repaired copy it has to give no lead for it. It
+needs `atom` on `PATH`.
+
+```sh
+./target/release/chennai-bench facts --chennai ../tui/target/release/chennai \
+  --engine ../engine/target/universal/stage/bin/chennai-engine
+```
+
+The facts come from the JSON of the engine. Only which routes are leads is read from the text of
+`access_map`: a list item, table row or line under a heading that names leads, or a line that starts
+with `Lead`. It is about the first route that it names, by path or by `file:line`. A route of kind
+`logic` needs no lead, because comparing routes does not show what one takes from the request.
+
 ### Accepted input
 
 Each result file records one run: `case`, `mode`, `rep`, `wall_secs`, and either `chennai_output` or
@@ -179,6 +197,38 @@ of the XSS case. Cases carry no `objective` that would do the same.
 
 A `case.toml` that does not load is an error, and `name` must equal the directory name. A repaired
 copy of a vulnerable case has `fixed_of = "<case>"` and no ground truth.
+
+### Labels for `facts`
+
+A case with a check that does not hold names it, and `ci/verify_labels.py` shows in containers
+without a network that the label is true: the code of the case stops `plain`, `input` gets through,
+and the repaired copy answers neither. A new label needs an entry in the script, which says how to
+call the code.
+
+```toml
+[[weak_check]]
+file = "src/app.py"
+line = 24               # the line of the check
+cwe = "CWE-22"
+sink_line = 26          # the call that the check is meant to protect
+plain = "../secret"
+input = "%2e%2e/secret"
+changed_after = 26      # optional: a call that changes the value after the check
+
+[[access]]
+route = "GET /orders/:id/invoice"
+file = "src/app.js"
+line = 18               # where the route is declared
+kind = "owner"          # owner, anonymous, role or logic
+sibling = "GET /orders/:id"   # a route that does it right; none for logic
+```
+
+```sh
+python3 -I ../ci/verify_labels.py
+```
+
+The ground truth of a route with an access flaw sets `must_be_reachable = false`, because what shows
+it is a test of who may do what and not a data flow. A repaired copy has no labels.
 
 ### Ground Truth Fields
 
@@ -232,6 +282,8 @@ Rates are reported per mode. A rate without a denominator is `null` in JSON and 
 | Severity agreement | Share of true positives with the ground truth's severity, with the numbers over and under it. |
 | Spread | Mean, minimum and maximum of precision and recall over repetitions, each repetition taken over all its cases. |
 | Found | For each ground-truth entry, in how many scored runs of its case it was found. |
+| Proven bypass, Proven access | Findings of cases that are not repaired copies whose reproduction is `reproduced` with method `bypass` or `access`. |
+| False claims | On repaired copies: findings that are reproduced by any method, and, where the original has labels, asserted findings in a family of its ground truth. |
 | Tokens/Confirmed | Input, output and cache-read tokens of the profile segments, divided by the findings with confidence `Confirmed`. Absent when a scored run has no token counts. |
 | Cost, Cost/Confirmed | The same tokens at the given prices. |
 | Wall (s), Turns | Means over the scored runs. |
@@ -301,8 +353,9 @@ bench/
 ├── README.md              # This file
 ├── BASELINE.md            # Results of runs with a real model
 ├── src/
-│   ├── main.rs            # CLI: run, score and replay
+│   ├── main.rs            # CLI: run, score, replay, facts and real
 │   ├── run.rs             # Running chennai on the corpus
+│   ├── facts.rs           # What trace_back and access_map show about the labels
 │   ├── corpus.rs          # Corpus case loading
 │   ├── output.rs          # Reading chennai.audit.v1 and v2
 │   ├── results.rs         # Raw result files, failed and missing runs

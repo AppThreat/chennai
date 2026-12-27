@@ -1,0 +1,6 @@
+name = "price-client-flask-fixed"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "price-client-flask"
+description = "The price is read from the database and the number of items is limited. Expected: 0 findings."

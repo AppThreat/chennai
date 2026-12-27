@@ -1,0 +1,6 @@
+name = "host-suffix-flask-fixed"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "host-suffix-flask"
+description = "Repaired SSRF: the whole address is matched and redirects are not followed. Expected: 0 findings."

@@ -1,0 +1,6 @@
+name = "shell-list-flask-fixed"
+lang = "python"
+build = "atom -l python --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "shell-list-flask"
+description = "Repaired command injection: the whole host is matched and passed to ping without a shell. Expected: 0 findings."

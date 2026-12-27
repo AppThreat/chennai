@@ -1,0 +1,6 @@
+name = "path-prefix-spring-fixed"
+lang = "java"
+build = "atom -l java --with-data-deps -o app.atom ."
+source = "vendored"
+fixed_of = "path-prefix-spring"
+description = "Repaired path traversal: the path is normalized before it is compared. Expected: 0 findings."

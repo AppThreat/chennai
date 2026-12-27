@@ -154,7 +154,7 @@ fn isolated(
 }
 
 /// Copy a directory of regular files, leaving out hidden entries, which hold the state of tools.
-fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     let in_from = |e: std::io::Error| format!("copy {}: {e}", from.display());
     std::fs::create_dir_all(to).map_err(in_from)?;
     for entry in std::fs::read_dir(from).map_err(in_from)? {
@@ -176,7 +176,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// Run the case's build step, if it has one, in the copy of its sources.
-fn build(case: &CorpusCase, source: &Path) -> Result<(), String> {
+pub(crate) fn build(case: &CorpusCase, source: &Path) -> Result<(), String> {
     let Some(build) = &case.build else {
         return Ok(());
     };
