@@ -43,6 +43,12 @@ pub struct Args {
     /// or https://api.deepseek.com/anthropic for Anthropic-compatible).
     #[arg(long)]
     pub base_url: Option<String>,
+    /// Keep what chennai makes for a project in a folder of its own below DIR, and write nothing
+    /// into the project. Also CHENNAI_WORK_DIR, and `work_dir` in ~/.config/chennai/config.toml.
+    /// Without any of them it is `.chen` of the project, or a folder of your caches when the project
+    /// cannot be written.
+    #[arg(long, global = true, value_name = "DIR")]
+    pub work_dir: Option<PathBuf>,
     /// Directory to write markdown reports into. Defaults to `.chen/chennai-reports/`
     /// under the source root (or atom directory when --source is not set).
     #[arg(long)]
@@ -330,7 +336,8 @@ pub enum CliCommand {
     /// The project is analyzed first, and that analysis is used again until a file changes. The rules then look
     /// at the paths from input to dangerous calls. A finding says that such a path exists. Nobody
     /// has reviewed it, and the report lists the paths that the rules left out. Exit status: 0 when the
-    /// scan ran, 1 when --fail-on applies, 2 when nothing could be assessed.
+    /// scan ran, 1 when --fail-on applies, 2 when nothing could be assessed. It is 2 too, unless it is 1,
+    /// when an analyzer failed and nothing of its language was analyzed.
     Scan {
         /// Project directory, or an .atom file (default: the current directory).
         #[arg()]

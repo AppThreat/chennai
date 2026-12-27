@@ -54,7 +54,7 @@ impl Conversation {
 }
 
 fn folder(root: &Path) -> PathBuf {
-    root.join(".chen").join(FOLDER)
+    crate::shared::places::conversations(root)
 }
 
 /// The conversations of the project at `root` that this user's chennai wrote, the latest first.

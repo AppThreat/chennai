@@ -402,7 +402,7 @@ impl ToolEnv<'_> {
         let engine = self.engine.ok_or("no atom is open")?;
         let atom = engine.lock().unwrap().atom.clone().ok_or("no atom is open")?;
         let source = self.source_root.map(std::path::Path::new).ok_or("no source root configured")?;
-        let own = source.join(".chen").join("chennai-reports");
+        let own = crate::shared::places::reports(source);
         crate::bom::uses::load(&atom, source, self.reports_dir.unwrap_or(&own), |to| engine.lock().unwrap().copy_atom(to))
     }
 
@@ -1948,7 +1948,7 @@ pub fn run_headless(
         if !persisted.is_empty() {
             let mut note = ctx.process_note.lock().unwrap();
             *note = persisted;
-            eprintln!("\n[Resumed Process Note from .chen/agent-state/]");
+            eprintln!("\n[Resumed Process Note from the audit state]");
         }
     }
 

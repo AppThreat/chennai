@@ -150,6 +150,7 @@ pub fn prepare_process(
 
 /// A command that analyzes begins: name its project, and remove what runs that are over left.
 pub fn begin_analysis(path: &Path) -> Result<(), String> {
+    crate::shared::places::open(path)?;
     crate::shared::run::about(path);
     crate::shared::run::sweep();
     crate::shared::sandbox::ready()

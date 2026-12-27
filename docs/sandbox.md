@@ -61,7 +61,7 @@ Coverage names the tool and what was refused:
 The sandbox refused atom something, so what atom reports may be incomplete: reading /tmp/outside.py. `--sandbox off` runs it without.
 ```
 
-Do not read such a report as a result. The exit status of `scan` does not change for it. The next scan
+Do not read such a report as a result. The exit status of `scan` does not change for it, unless an analyzer [failed outright](scan.md). The next scan
 analyzes the project again.
 
 ## What every wrapped program gets
@@ -84,12 +84,12 @@ folders below your home are granted one by one.
 | Profile | Reads | Writes | May start | Home | Refusals looked at |
 | --- | --- | --- | --- | --- | --- |
 | engine | the atom and source of the run, the JDK | the open atom | readable | empty | no |
-| atom | the project, its SBOM, the JDK, Maven and Gradle libraries, Python packages | the project's `.chen`, the output folder, Maven's lock folder | readable | empty | yes |
-| cdxgen | the project, the JDK, Maven and Gradle libraries, Python and NuGet packages, .NET | the project's `.chen`, the output folder, Maven's lock folder | readable | empty | yes |
+| atom | the project, its SBOM, the JDK, Maven and Gradle libraries, Python packages | the project's `.chen` or what [takes its place](project-files.md#read-only-projects-and-work-folders), the output folder, Maven's lock folder | readable | empty | yes |
+| cdxgen | the project, the JDK, Maven and Gradle libraries, Python and NuGet packages, .NET | the project's `.chen` or its stand-in, the output folder, Maven's lock folder | readable | empty | yes |
 | cdx-audit | the BOMs that were gathered | the reports folder | listed | empty | yes |
 | golem | the project, the Go installation and module cache | the reports folder, a Go build cache of chennai's | readable | empty | yes |
-| rusi | the project, the rustup toolchains, Cargo's programs, registry, git checkouts and settings without credentials | the reports folder, `Cargo.lock`, Cargo's lock files | listed | empty | yes |
-| rusi with `--allow-build` | the same as rusi | the same as rusi, and `target` | readable | empty | yes |
+| rusi | the project, the rustup toolchains, Cargo's programs, registry, git checkouts and settings without credentials | the reports folder, `Cargo.lock` of the project or a temp folder in place of it, Cargo's lock files | listed | empty | yes |
+| rusi with `--allow-build` | the same as rusi | the same as rusi, and `target` or the build folder in place of it | readable | empty | yes |
 | kosi | the project, the JDK, Maven and Gradle libraries | the reports folder, Maven's lock folder | listed | empty | yes |
 | dosai | the project, .NET, NuGet packages | the reports folder | listed | empty | yes |
 | blint | the binary | the output folder | listed | empty | yes |

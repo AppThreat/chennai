@@ -39,7 +39,7 @@ impl Default for RunState {
 }
 
 fn folder(root: &Path) -> PathBuf {
-    root.join(".chen").join("agent-state")
+    crate::shared::places::agent_state(root)
 }
 
 impl RunState {

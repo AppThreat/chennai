@@ -6,6 +6,7 @@
 //! so a project cannot come with its own findings dismissed. A baseline file counts only when the
 //! user names it.
 
+use crate::shared::places;
 use super::AgentCtx;
 use super::finding::{Finding, FindingSet};
 use super::report::{Report, write_file};
@@ -110,11 +111,12 @@ pub struct Applied {
 
 impl Decisions {
     pub fn path(root: &Path) -> PathBuf {
-        root.join(".chen").join("triage.json")
+        places::triage(root)
     }
 
     /// The decisions of this user about the project at `root`.
     pub fn load(root: &Path) -> Result<Self, String> {
+        places::open(root)?;
         let path = Self::path(root);
         if !path.exists() {
             return Ok(Self::default());

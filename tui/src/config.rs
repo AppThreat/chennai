@@ -73,6 +73,8 @@ struct FileConfig {
     effort: Option<String>,
     compaction_tokens: Option<usize>,
     conversations: Option<bool>,
+    /// Where chennai keeps what it makes for projects.
+    work_dir: Option<PathBuf>,
 }
 
 /// The `[limits]` table of the config file: how much an interface with several sessions does at
@@ -267,6 +269,19 @@ impl Config {
             .ok()
             .and_then(|content| toml::from_str::<FileConfig>(&content).ok())
             .unwrap_or_default()
+    }
+
+    /// `work_dir` of the config file of the user, which may start with `~/`.
+    pub fn work_dir() -> Result<Option<PathBuf>, String> {
+        let Some(dir) = Self::load_file().work_dir else { return Ok(None) };
+        let dir = match (dir.strip_prefix("~"), std::env::home_dir()) {
+            (Ok(below), Some(home)) => home.join(below),
+            _ => dir,
+        };
+        if !dir.is_absolute() {
+            return Err(format!("work_dir in {} is not an absolute path", Self::config_path().display()));
+        }
+        Ok(Some(dir))
     }
 
     /// Path to the per-user config file.

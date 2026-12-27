@@ -705,8 +705,10 @@ pub fn rerender(
     let mut above = real.ancestors().skip(1);
     let named = |part: Option<&Path>, name: &str| part.and_then(Path::file_name).is_some_and(|n| n == name);
     let in_project = named(above.next(), "chennai-reports") && named(above.next(), ".chen");
-    let own = above.next().filter(|_| in_project && !seal::is_foreign(&real));
-    let project = source.or(own).map(|p| p.to_string_lossy().into_owned());
+    let own = above.next().filter(|_| in_project).map(Path::to_path_buf);
+    // A report below a state root outside of its project names the project too.
+    let own = crate::shared::places::project_of_state(&real).or(own).filter(|_| !seal::is_foreign(&real));
+    let project = source.map(Path::to_path_buf).or(own).map(|p| p.to_string_lossy().into_owned());
     let files = render_files(&report, format, view, root.as_ref(), project.as_deref())?;
     let unasserted = matches!(format, ReportFormat::Detailed)
         || (matches!(format, ReportFormat::Short | ReportFormat::Html) && view.include_low_value);

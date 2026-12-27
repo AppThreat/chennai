@@ -37,6 +37,9 @@ pub struct Args {
     #[arg(long, value_enum)]
     pub sandbox: Option<Mode>,
     /// light, dark or system.
+    /// Keep what chennai makes for a project below DIR, and write nothing into the project.
+    #[arg(long, value_name = "DIR")]
+    pub work_dir: Option<PathBuf>,
     #[arg(long)]
     pub theme: Option<String>,
     #[arg(long)]
@@ -129,7 +132,7 @@ mod tests {
         let valued = [
             "source", "engine", "reports-dir", "theme", "provider", "model", "base-url", "effort",
             "system-prompt", "max-subagents", "turn-budget", "token-budget", "min-severity",
-            "export", "sandbox", "role-model", "role-effort",
+            "export", "sandbox", "role-model", "role-effort", "work-dir",
         ];
         let value = |name: &str| match name {
             "theme" => "light",

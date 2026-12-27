@@ -521,10 +521,7 @@ impl FindingSet {
         let Some(root) = source_root else {
             return Self::new();
         };
-        let path = std::path::Path::new(root)
-            .join(".chen")
-            .join("agent-state")
-            .join("findings.json");
+        let path = crate::shared::places::agent_state(std::path::Path::new(root)).join("findings.json");
         Self::read(&path, source_root)
     }
 
@@ -808,9 +805,7 @@ impl RunProfile {
     /// Persist to `<source_root>/.chen/agent-state/profile.json`.
     pub fn save(&self, source_root: Option<&str>) -> Result<(), String> {
         let base = source_root.ok_or("no source root configured")?;
-        let dir = std::path::Path::new(base)
-            .join(".chen")
-            .join("agent-state");
+        let dir = crate::shared::places::agent_state(std::path::Path::new(base));
         std::fs::create_dir_all(&dir).map_err(|e| format!("create agent-state dir: {e}"))?;
         let json = serde_json::to_string_pretty(&self.to_json())
             .map_err(|e| format!("serialize profile: {e}"))?;
@@ -872,7 +867,7 @@ impl AuditProgress {
     /// Persist to `<source_root>/.chen/agent-state/audit-progress.json`.
     pub fn save(&self, source_root: Option<&str>) -> Result<(), String> {
         let base = source_root.ok_or("no source root configured")?;
-        let dir = std::path::Path::new(base).join(".chen").join("agent-state");
+        let dir = crate::shared::places::agent_state(std::path::Path::new(base));
         std::fs::create_dir_all(&dir).map_err(|e| format!("create agent-state dir: {e}"))?;
         let path = dir.join("audit-progress.json");
         let json = serde_json::to_string_pretty(self).map_err(|e| format!("serialize audit progress: {e}"))?;
@@ -885,7 +880,7 @@ impl AuditProgress {
     /// by chennai.
     pub fn load(source_root: Option<&str>) -> Self {
         match source_root {
-            Some(s) => Self::read(&std::path::Path::new(s).join(".chen").join("agent-state").join("audit-progress.json")),
+            Some(s) => Self::read(&crate::shared::places::agent_state(std::path::Path::new(s)).join("audit-progress.json")),
             None => Self::default(),
         }
     }

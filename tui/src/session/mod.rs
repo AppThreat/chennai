@@ -9,9 +9,10 @@ pub mod archive;
 pub mod layout;
 pub mod plan;
 
+use crate::shared::places;
 use crate::agent::seal;
 use crate::shared::programs::RealPath;
-use layout::{CHEN, LOCK, SESSION};
+use layout::{LOCK, SESSION};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -44,7 +45,7 @@ pub struct Record {
 
 impl Record {
     pub fn path(project: &Path) -> PathBuf {
-        project.join(CHEN).join(SESSION)
+        places::state(project).join(SESSION)
     }
 
     /// The list of the project. `None` when there is a file that chennai did not write for this
@@ -147,7 +148,7 @@ pub struct Exclusive {
 impl Exclusive {
     /// Take the lock of the project. The one recording of whoever asks does not count against it.
     pub fn take(project: &Path) -> Result<Exclusive, String> {
-        let chen = project.join(CHEN);
+        let chen = places::state(project);
         let held = HELD.lock().unwrap_or_else(|e| e.into_inner());
         let own: Vec<u64> = held.iter().filter(|(_, c, _)| *c == chen).map(|(id, ..)| *id).collect();
         // A second one is another session of this process, or a scan of this one that goes on.
@@ -179,7 +180,7 @@ impl Exclusive {
     /// Whether a removal would be refused because of other work in the project, without creating
     /// or changing anything.
     pub fn is_taken(project: &Path) -> bool {
-        let chen = project.join(CHEN);
+        let chen = places::state(project);
         let own = HELD.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, c, _)| *c == chen).count();
         if own > 0 {
             return own > 1;
@@ -287,7 +288,11 @@ impl Recording {
         };
         let Ok(folder) = folder.real_path() else { return Recording { id } };
         let project = layout::project_around(&folder);
-        let chen = project.join(CHEN);
+        // A state root outside of the project names it, and is made here.
+        if places::place(&project).moved() && places::open(&project).is_err() {
+            return Recording { id };
+        }
+        let chen = places::state(&project);
         if chen.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
             return Recording { id };
         }
@@ -347,7 +352,7 @@ fn watch(project: &Path, reports: &Path) -> Option<Watched> {
     }
     let mut folder = existing.real_path().ok()?;
     folder.extend(rest.iter().rev());
-    let inside = match folder.strip_prefix(project.join(CHEN)) {
+    let inside = match folder.strip_prefix(places::resolved(&places::state(project))) {
         Ok(path) => {
             let parts: Option<Vec<&str>> = path.components().map(|c| c.as_os_str().to_str()).collect();
             Some(parts?.iter().map(|p| format!("{p}/")).collect())
@@ -366,7 +371,7 @@ fn watch(project: &Path, reports: &Path) -> Option<Watched> {
 /// Add to the list what appeared or changed in the watched folders.
 fn note(working: &Working, ended: bool) {
     let project = &working.project;
-    if !project.join(CHEN).is_dir() || seal::refuse_links(&Record::path(project)).is_err() {
+    if !places::state(project).is_dir() || seal::refuse_links(&Record::path(project)).is_err() {
         return;
     }
     let Some(mut record) = Record::read(project) else { return };
@@ -422,7 +427,7 @@ pub fn made(project: &Path, files: &[PathBuf]) {
             continue;
         };
         let (Some(folder), Some(name)) = (folder.to_str(), name.to_str()) else { continue };
-        if metadata.is_file() && !Path::new(folder).starts_with(project.join(CHEN)) {
+        if metadata.is_file() && !Path::new(folder).starts_with(places::resolved(&places::state(&project))) {
             record.folders.entry(folder.to_string()).or_default().insert(name.to_string(), state_of(&metadata));
             changed = true;
         }

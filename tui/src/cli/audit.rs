@@ -137,7 +137,7 @@ fn open_atom(
     );
     let system_prompt = format!("{system_prompt}{}", memory_section(source_root.as_deref()));
     let reports_dir = reports_dir.map_or_else(
-        || Path::new(source_root.as_deref().unwrap_or(".")).join(".chen").join("chennai-reports"),
+        || default_reports_dir(Path::new(source_root.as_deref().unwrap_or("."))),
         Path::to_path_buf,
     );
     Ok(AuditTarget {
@@ -361,7 +361,7 @@ pub fn write_patches(
             return Ok(agent::patch::Analysis { engine: None, backend });
         }
         let atom = reports.join(bom::atom_gen::ATOM_FILENAME);
-        bom::generate_atom(root, &atom, bom::atom_gen::language_for(root))?;
+        bom::generate_atom(root, &atom, bom::atom_gen::language_for(root), &reports_dir)?;
         let command = command.as_deref().ok_or("no engine")?;
         let mut engine = Engine::spawn(command, Some(&atom), &[root]).map_err(|e| e.to_string())?;
         let place = json!({ "path": atom.to_string_lossy(), "sourceRoot": root.to_string_lossy() });

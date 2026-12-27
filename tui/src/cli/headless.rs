@@ -10,7 +10,7 @@ use chennai::startup::{
     default_reports_dir, existing_bom, load_or_generate_bom, memory_index, non_atom_prompt,
     open_atom_engine, project_of_own_atom, project_root, OpenAtom, Project,
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// Answer `question` about a project whose analysis is there, or can be made without asking.
@@ -47,10 +47,7 @@ fn ask_atom(
     // so the memory store and other source-root-dependent features work.
     let atom_dir = atom.parent().unwrap_or(Path::new(".")).to_string_lossy().to_string();
     let reports_dir = options.reports_dir.clone().unwrap_or_else(|| {
-        let base = source_root.clone().unwrap_or_else(|| {
-            atom.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| ".".into())
-        });
-        PathBuf::from(base).join(".chen").join("chennai-reports")
+        default_reports_dir(source_root.as_deref().map_or(atom, Path::new))
     });
     let source_root = source_root.or(Some(atom_dir));
 

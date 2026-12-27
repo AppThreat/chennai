@@ -1,5 +1,6 @@
 //! Opening a project for a scan, and what follows once its paths are judged.
 
+use crate::shared::places;
 use crate::agent::markdown::{clip, visible};
 use crate::shared::programs::RealPath;
 use super::files::{self, Analyzed};
@@ -47,6 +48,9 @@ pub struct Outcome {
     pub markdown: String,
     /// Why nothing was assessed.
     pub failed: Option<String>,
+    /// Why an analyzer failed, where other parts of the project were assessed and nothing of its
+    /// language was.
+    pub lost: Option<String>,
     ctx: AgentCtx,
 }
 
@@ -106,7 +110,7 @@ pub fn for_interface(
 ) -> Result<Looked, String> {
     let mut prepared = prepare(options)?;
     prepared.main_failed = failed.map(String::from);
-    let (status, failed, missed) = gather(&prepared, options, held.as_ref(), looking)?;
+    let Gathered { status, failed, not_read: missed, .. } = gather(&prepared, options, held.as_ref(), looking)?;
     if let Some(reason) = failed {
         return Err(reason);
     }
@@ -148,8 +152,11 @@ fn prepare(options: &Options) -> Result<Prepared, String> {
     if path.is_file() && evidence::is_bom(&path) {
         return Err(format!("{} is a BOM, and the rules need code", path.display()));
     }
-    let reports_dir =
-        options.reports_dir.clone().unwrap_or_else(|| source.join(".chen").join("chennai-reports"));
+    places::open(&source)?;
+    let reports_dir = options.reports_dir.as_deref().map_or_else(|| places::reports(&source), |named| {
+        // Without links, as other commands name the folder. A missing part of the path stays as it is.
+        places::resolved(named)
+    });
     if options.reports_dir.is_none() {
         seal::refuse_links(&reports_dir)?;
     }
@@ -184,7 +191,7 @@ fn each_part(
     held: Option<&Held>,
     looking: &dyn Fn(Looking),
     mut use_it: impl FnMut(&AgentCtx) -> Result<(), String>,
-) -> Vec<(String, String)> {
+) -> Missed {
     let Prepared { path, source, reports_dir, ctx, .. } = prepared;
     let mut use_opened = |opened: Opened, dir: &Path, record: RunRecord| {
         let (engine, backend) = match opened {
@@ -211,15 +218,18 @@ fn each_part(
             None => open_file(path, source, reports_dir, engine),
         };
         let result = opened.and_then(|opened| use_opened(opened, reports_dir, record()));
-        return result.err().map(|e| (String::new(), e)).into_iter().collect();
+        return Missed { parts: result.err().map(|e| (String::new(), e)).into_iter().collect(), broken: Vec::new() };
     }
     let (parts, left) = parts::parts(source, reports_dir);
     if parts.is_empty() {
-        return vec![(String::new(), "no source files in a language that chennai can analyze".into())];
+        let why = "no source files in a language that chennai can analyze".into();
+        return Missed { parts: vec![(String::new(), why)], broken: Vec::new() };
     }
     let code = files::code(source, reports_dir);
     let mut failed: Vec<(String, String)> = left.into_iter().collect();
     let mut held = held;
+    // The parts that failed with their language, and the languages of which a part was analyzed.
+    let (mut broken, mut read) = (Vec::new(), BTreeSet::new());
     for (number, part) in parts.into_iter().enumerate() {
         if number == 0 && let Some(why) = &prepared.main_failed {
             failed.push((part.title(), why.clone()));
@@ -228,22 +238,39 @@ fn each_part(
         looking(Looking::At(part.title()));
         let mine = held.take_if(|h| part.analyzer.is_none() && h.holds(&part.reports_dir.join(bom::atom_gen::ATOM_FILENAME)));
         let used = mine.is_some();
+        let language = part.language;
         let result = open_part(&part, prepared, code.as_deref(), engine, mine)
             .and_then(|(opened, notes)| {
                 ctx.run.lock().unwrap().scan_notes.extend(notes);
                 use_opened(opened, &part.reports_dir, record())
             });
         match result {
-            Ok(()) if part.analyzer.is_some() => add_evidence(&part.reports_dir, &part.directory),
-            Ok(()) => {}
-            Err(e) if part.language == "scala" && e.contains(NO_CODE) => failed.push((part.title(), NOT_COMPILED.into())),
-            Err(e) => failed.push((part.title(), e)),
+            Ok(()) => {
+                read.insert(language);
+                if part.analyzer.is_some() {
+                    add_evidence(&part.reports_dir, &part.directory);
+                }
+            }
+            // Nothing broke: atom has nothing to read until the project is built.
+            Err(e) if language == "scala" && e.contains(NO_CODE) => failed.push((part.title(), NOT_COMPILED.into())),
+            Err(e) => {
+                broken.push((language, (part.title(), e.clone())));
+                failed.push((part.title(), e));
+            }
         }
         if used {
             looking(Looking::EngineFree);
         }
     }
-    failed
+    let broken = broken.into_iter().filter(|(language, _)| !read.contains(language)).map(|(_, part)| part).collect();
+    Missed { parts: failed, broken }
+}
+
+/// The parts of a project that were not analyzed, each with the reason.
+struct Missed {
+    parts: Vec<(String, String)>,
+    /// Those of them whose analysis failed, in a language of which nothing else was analyzed.
+    broken: Vec<(String, String)>,
 }
 
 /// What `chennai surface` shows.
@@ -253,7 +280,7 @@ pub fn surface(options: &Options) -> Result<super::surface::Surface, String> {
         return Err("nothing changed since that revision".into());
     }
     let mut all: Option<super::surface::Surface> = None;
-    let failed = each_part(&prepared, options.engine.as_deref(), None, &|_| {}, |ctx| {
+    let Missed { parts: failed, .. } = each_part(&prepared, options.engine.as_deref(), None, &|_| {}, |ctx| {
         let part = super::surface::surface(ctx)?;
         match &mut all {
             Some(all) => all.join(part),
@@ -297,7 +324,8 @@ fn gather(
     options: &Options,
     held: Option<&Held>,
     looking: &dyn Fn(Looking),
-) -> Result<(StageStatus, Option<String>, Vec<String>), String> {
+) -> Result<Gathered, String> {
+    let mut lost = None;
     let mut status = StageStatus::Completed;
     let mut failed = None;
     let mut not_read = Vec::new();
@@ -399,10 +427,12 @@ fn gather(
                 finding.proof.reason.push_str(how);
             }
         }
+        let Missed { parts: missed, broken } = missed;
         not_read.extend(missed.iter().map(|(part, _)| part.clone()));
         if scanned == 0 {
             failed = Some(reasons(&missed));
         } else {
+            lost = (!broken.is_empty()).then(|| reasons(&broken));
             let mut notes: Vec<String> = missed.iter().map(not_analyzed).collect();
             if !notes.is_empty() {
                 status = StageStatus::Truncated;
@@ -443,7 +473,17 @@ fn gather(
         let groups = group::group(&mut findings);
         ctx.run.lock().unwrap().groups = groups;
     }
-    Ok((status, failed, not_read))
+    Ok(Gathered { status, failed, lost, not_read })
+}
+
+/// How far [`gather`] got.
+struct Gathered {
+    status: StageStatus,
+    /// Why nothing was assessed.
+    failed: Option<String>,
+    /// Why an analyzer failed, where other parts were assessed and nothing of its language was.
+    lost: Option<String>,
+    not_read: Vec<String>,
 }
 
 /// A scan as a report names it.
@@ -468,7 +508,7 @@ pub fn outcome(status: StageStatus, total: usize, confirmed: usize) -> AuditOutc
 /// Analyze the project, apply the rules and write the reports.
 pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<Outcome, String> {
     let prepared = prepare(options)?;
-    let (status, failed, _) = gather(&prepared, options, None, &|_| {})?;
+    let Gathered { status, failed, lost, .. } = gather(&prepared, options, None, &|_| {})?;
     let Prepared { path, reports_dir, ctx, .. } = prepared;
     let (total, confirmed) = {
         let findings = ctx.findings.lock().unwrap();
@@ -482,7 +522,7 @@ pub fn run(options: &Options, view: &View, exports: &[ExportFormat]) -> Result<O
     }
     crate::events::findings(&ctx.findings.lock().unwrap().findings);
     let markdown = crate::agent::markdown::short(&Report::parse(document.clone())?, view);
-    Ok(Outcome { document, markdown, failed, ctx })
+    Ok(Outcome { document, markdown, failed, lost, ctx })
 }
 
 /// Make the atom of this run from a copy of one, with what atom says it left out of it.
@@ -559,7 +599,7 @@ fn open_part(
             [own.clone()].into_iter().chain(left_out.is_file().then_some(left_out)).collect()
         }
     };
-    let made = code.map(|code| current::made(source, part, code));
+    let made = code.map(|code| current::made(source, all_reports, part, code));
     // What was made while the sandbox refused something is not kept for the next scan, which would not
     // say that it is incomplete.
     let remember = || {
@@ -595,7 +635,7 @@ fn open_part(
             }
             None => match crate::analysis::current::atom_copy().filter(|_| part.directory.is_empty()) {
                 Some(copy) => take_copy(copy, &own)?,
-                None => bom::generate_atom(source, &own, part.language).map(drop)?,
+                None => bom::generate_atom(source, &own, part.language, all_reports).map(drop)?,
             },
         }
         remember();

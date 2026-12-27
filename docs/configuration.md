@@ -43,6 +43,7 @@ The file holds `provider`, `model`, `base_url`, `effort`, `compaction_tokens`, `
 | `--api-key STR`        | env var               | API key for the LLM provider                                        |
 | `--base-url STR`       | none                  | Custom API base URL for OpenAI-compatible endpoints                 |
 | `--reports-dir PATH`   | .chen/chennai-reports | Directory for markdown reports and BOM files                        |
+| `--work-dir PATH`      | none                  | Keep what chennai makes outside of the project ([work folders](project-files.md#read-only-projects-and-work-folders)) |
 | `--sandbox MODE`       | off                   | Run analyzers and other programs in a sandbox (off, auto, require; [sandbox](sandbox.md)) |
 | `--system-prompt PATH` | none                  | Path to a custom system prompt file (overrides the built-in prompt) |
 | `--no-thinking`        | false                 | Omit thinking blocks from the LLM request                           |
@@ -65,6 +66,7 @@ a security question; chennai then says so instead of reporting an empty result.
 ## Environment variables
 
 - `CHENNAI_ENGINE`: Path to the engine binary. Overrides auto-detection.
+- `CHENNAI_WORK_DIR`: Work folder. Same as `--work-dir`.
 - `ANTHROPIC_API_KEY`: API key for Anthropic provider.
 - `ANTHROPIC_AUTH_TOKEN`: Alternate Anthropic key (as set by Claude Code and Anthropic-compatible gateways). Used when `ANTHROPIC_API_KEY` is unset.
 - `ANTHROPIC_BASE_URL`: Anthropic API base URL. Honored for the anthropic provider when `CHENNAI_BASE_URL` is unset.

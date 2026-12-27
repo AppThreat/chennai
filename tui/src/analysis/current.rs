@@ -6,6 +6,7 @@
 //! never before the first one.
 
 use super::{Analyzer, BackendCtx, atom_in};
+use crate::shared::places;
 use crate::agent::markdown::visible;
 use crate::agent::seal;
 use crate::bom;
@@ -15,6 +16,7 @@ use crate::scan::parts::{self, Inside, Part};
 use crate::scan::run::results_of;
 use crate::shared::programs::RealPath;
 use std::path::{Path, PathBuf};
+use sha2::{Digest, Sha256};
 use std::time::UNIX_EPOCH;
 
 /// What a session or a command has open, which says where its analysis is.
@@ -105,14 +107,19 @@ fn identity(part: &Part) -> String {
     format!("{} {state:?} {}", program.display(), version.unwrap_or_default())
 }
 
-/// What the stamp of a part says, where `code` is [`files::code`] of the project.
-pub(crate) fn made(source: &Path, part: &Part, code: &str) -> Made {
+/// What the stamp of a part says, where `code` is [`files::code`] of the project and `reports_dir`
+/// is the reports folder of the project.
+pub(crate) fn made(source: &Path, reports_dir: &Path, part: &Part, code: &str) -> Made {
+    // atom reads the BOM when it makes an atom and not when it opens one.
+    let bom = part.analyzer.is_none().then(|| bom::uses::bom_for(source, reports_dir)).flatten();
+    let bom = bom.and_then(|bom| std::fs::read(bom).ok());
+    let bom = bom.map_or_else(String::new, |bom| format!(" bom {:x?}", Sha256::digest(bom).as_slice()));
     let folder = source.real_path().unwrap_or_else(|_| source.to_path_buf());
     Made {
         folder: folder.to_string_lossy().into_owned(),
         directory: part.directory.clone(),
         analyzer: identity(part),
-        code: format!("{code} {}", part.title()),
+        code: format!("{code} {}{bom}", part.title()),
     }
 }
 
@@ -137,7 +144,8 @@ impl Spec {
             None => real(path),
         };
         Spec {
-            reports_dir: reports_dir.map_or_else(|| crate::startup::default_reports_dir(&source), Path::to_path_buf),
+            // Without links, as the source and the atom are, so that the two can be compared.
+            reports_dir: reports_dir.map_or_else(|| crate::startup::default_reports_dir(&source), places::resolved),
             source,
             named_reports: reports_dir.is_some(),
             language: language.map(String::from),
@@ -214,7 +222,10 @@ impl Subject<'_> {
         };
         let verdict = match elsewhere {
             true => Verdict::Unknown,
-            false => files::compare(&made(&self.spec.source, &self.part, &code), self.reports_dir(), &self.results()),
+            false => {
+                let made = made(&self.spec.source, self.reports_dir(), &self.part, &code);
+                files::compare(&made, self.reports_dir(), &self.results())
+            }
         };
         match verdict {
             Verdict::Current => State::Current,
@@ -247,20 +258,20 @@ impl Subject<'_> {
     /// Make the analysis. The one that is there stays when this fails.
     pub fn analyze(&self) -> Result<(), String> {
         let spec = self.spec;
-        if spec.reports_dir.ancestors().any(|p| p.ends_with(".chen")) {
+        if places::holds(&spec.reports_dir) {
             seal::refuse_links(self.reports_dir())?;
         }
         let fail = |e: std::io::Error| format!("{}: {e}", self.reports_dir().display());
         std::fs::create_dir_all(self.reports_dir()).map_err(fail)?;
         let code = files::code(&spec.source, &spec.reports_dir);
-        let made = code.map(|code| made(&spec.source, &self.part, &code));
+        let made = code.map(|code| made(&spec.source, self.reports_dir(), &self.part, &code));
         // Beside the reports, so that its files can be moved into place.
         let staging = crate::shared::run::temp_dir_beside(self.reports_dir()).map_err(fail)?;
         match self.analyzer {
             Some(analyzer) => analyzer.run(&self.directory, staging.path())?,
             None => {
                 let atom = staging.path().join(bom::atom_gen::ATOM_FILENAME);
-                bom::atom_gen::unless_refused(bom::generate_atom(&spec.source, &atom, self.part.language)?)?;
+                bom::atom_gen::unless_refused(bom::generate_atom(&spec.source, &atom, self.part.language, self.reports_dir())?)?;
             }
         }
         for entry in std::fs::read_dir(staging.path()).map_err(fail)?.flatten() {
@@ -391,7 +402,8 @@ pub(crate) mod tests {
         std::fs::write(spec.reports_dir.join("golem-report.json"), "{}").unwrap();
         let subject = spec.subject();
         let code = files::code(&spec.source, &spec.reports_dir).unwrap();
-        files::remember(&made(&spec.source, &subject.part, &code), &spec.reports_dir, &subject.results());
+        let made = made(&spec.source, &spec.reports_dir, &subject.part, &code);
+        files::remember(&made, &spec.reports_dir, &subject.results());
         spec
     }
 
@@ -423,6 +435,22 @@ pub(crate) mod tests {
         let note = bring_up_to_date(&spec).unwrap();
         assert!(note.contains("could not be checked") && note.contains("chennai did not make"), "{note}");
         assert_eq!(std::fs::read_to_string(reports.join("golem-report.json")).unwrap(), "{}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reports_folder_named_through_a_link_holds_the_atom_that_chennai_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, reports, link) = (dir.path().join("p"), dir.path().join("reports"), dir.path().join("link"));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&reports).unwrap();
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        std::fs::write(reports.join("app.atom"), "atom").unwrap();
+        for named in [link.join("reports"), reports.clone()] {
+            let atom = link.join("reports/app.atom");
+            let spec = Spec::of(&atom, Some(&root), Some(&named), None, Some(&atom), None);
+            assert_eq!(spec.named_elsewhere(), None);
+        }
     }
 
     #[test]

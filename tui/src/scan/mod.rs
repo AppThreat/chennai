@@ -64,7 +64,7 @@ const LIBRARY_TAGS: &[&str] = &["shell-exec", "sql", "code-execution"];
 
 /// The language that most of the source files of the project are in, of those that atom analyzes.
 pub fn main_language(source: &Path) -> Option<&'static str> {
-    let reports = source.join(".chen").join("chennai-reports");
+    let reports = crate::shared::places::reports(source);
     let found = files::languages(source, &reports);
     found.into_iter().map(|(_, id)| id).find(|id| crate::analysis::Analyzer::for_language(id).is_none())
 }

@@ -1,6 +1,38 @@
 # What chennai keeps in a project
 
-chennai writes into the `.chen` folder of a project: atoms, caches, reports, audit state, decisions, remembered facts and saved conversations.
+chennai writes into the `.chen` folder of a project: atoms, caches, reports, audit state, decisions, remembered facts and saved conversations. A project that cannot be written, or one for which you name a work folder, keeps all of that [outside of the project](#read-only-projects-and-work-folders). Where this page and the others say `.chen`, the folder that takes its place is meant then.
+
+## Read-only projects and work folders
+
+Every command, the MCP server, the terminal interface and the desktop interface work when the source of a project is on a read-only mount. Without options chennai then keeps what it makes in a folder of your caches, below `~/Library/Caches/chennai/projects` on macOS, `$XDG_CACHE_HOME/chennai/projects` or `~/.cache/chennai/projects` on Linux and `%LOCALAPPDATA%\chennai\cache\projects` on Windows, and says once where that is. When the cache folder cannot be written either, it uses the temp folder, which the system may empty.
+
+To choose the folder, or to leave a project that can be written as it is, name a work folder:
+
+```bash
+chennai scan . --work-dir ~/chennai-work
+chennai mcp --work-dir ~/chennai-work
+chennai setup agents --work-dir ~/chennai-work     # writes it into the server's arguments
+```
+
+`CHENNAI_WORK_DIR` and `work_dir` in the [config file](configuration.md#config-file) do the same. The option comes first, then the variable, then the config file, and no file of a project can name the folder. Each project gets a folder of its own below the work folder, named after the project and its path, with a sealed `chennai-project.json` that names the project. A command that is given an atom or a report from there finds the project by it, and `chennai session` lists and removes the files of it. A work folder inside the project is refused. `--reports-dir` still decides where the reports go.
+
+What `.chen` of such a project already holds is read and never changed. A new folder starts with a copy of the reports, atom and BOM in `.chen/chennai-reports`, of `.chen/triage.json` and of `.chen/facts-memory/`. What has a seal of yours there has one in the copy, and what has none is trusted no more than before. An analysis that is current is used again when the project is at the path where it was made. At another path, such as the mount of a container, the project is analyzed anew. Roles in `.chen/agents/` and the settings in `.chennai/` are part of the project and are read from it, under the same rules as always.
+
+The programs that chennai starts are pointed at the same folder: their temp folder, the Go build cache, the Cargo build folder of `--allow-build` and the caches of atom. The Go module cache and Cargo's home, which hold downloaded packages, stay where they are. Cargo keeps the lock file of a project that is only read in a temp folder, starting from the one of the project, which takes Cargo 1.97 or newer. With an older one the project needs an up-to-date `Cargo.lock`, which `cargo generate-lockfile` makes in a copy that can be written. rusi builds in `target` of a project that can be written even when a work folder is named, and chennai removes what that added.
+
+The key of the seals stays in `~/.config/chennai/state.key`. Only when the home folder cannot be written is it kept in the work folder, or in a folder of your own in the temp folder.
+
+### In a container
+
+The image runs `chennai` with its arguments. The key of the seals is made in the container, so keep it in the folder that stays, or a later run trusts nothing of an earlier one:
+
+```bash
+docker run --rm -v "$PWD":/app:ro -v chennai-work:/work \
+  -e CHENNAI_STATE_KEY_FILE=/work/state.key \
+  ghcr.io/appthreat/chennai scan /app --work-dir /work
+```
+
+The folder of a project is named after its path, and every project that is mounted at `/app` has the same one. Use a work folder of its own for each project, or mount each at a path of its own, so that the decisions and notes of one are not applied to another.
 
 ## Project facts
 
@@ -68,7 +100,7 @@ or `~/.local/share/chennai/archive` on Linux, and `%LOCALAPPDATA%\chennai\archiv
 owner can read them, because reports quote source code and the secrets found in it. A report taken out of
 an archive opens as not sealed, because a seal covers the folder of its file.
 
-`--all-projects` takes no path. It removes the copies of the engine's Java jars, the Go build cache that the
+For a project whose files are in a work or cache folder, `chennai session` takes the path of the project or of that folder. `--all-projects` takes no path and leaves those folders. It removes the copies of the engine's Java jars, the Go build cache that the
 sandbox uses, and what ended runs of any project left behind. In the interface, `:session` shows the same,
 and a removal is shown first and needs `:session confirm`. The MCP tool `session` only lists and previews.
 

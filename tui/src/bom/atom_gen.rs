@@ -15,6 +15,7 @@
 //! When the tools are missing but `npm` is available, chennai can install all three packages
 //! globally with a single `npm install -g --ignore-scripts` invocation.
 
+use crate::shared::places;
 use crate::shared::programs::RealPath;
 use crate::shared::programs;
 use crate::shared::run::{self, Errors, Launch, Tool};
@@ -231,7 +232,8 @@ pub fn unless_refused(atom: PathBuf) -> Result<PathBuf, String> {
 /// * `source_dir` — The project source directory to analyse
 /// * `output_path` — The desired path for the output `.atom` file
 /// * `language` — Source language identifier (e.g. `"js"`, `"py"`, `"all"`)
-pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> Result<PathBuf, String> {
+/// * `reports` — The reports folder of the project, where its BOM is looked for first
+pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str, reports: &Path) -> Result<PathBuf, String> {
     let atom_bin = find_atom()?;
 
     // In a sandbox atom is not given the project itself to write to, so an atom that belongs in its
@@ -242,7 +244,7 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
     {
         let work = run::temp_dir("atom").map_err(|e| format!("no folder for atom: {e}"))?;
         let staged = work.path().join(ATOM_FILENAME);
-        let made = generate_atom(source_dir, &staged, language);
+        let made = generate_atom(source_dir, &staged, language, reports);
         // The report of what was left out is there also when no atom is.
         for (from, to) in [(left_out_path(&staged), left_out_path(output_path)), (staged, output_path.to_path_buf())] {
             if from.symlink_metadata().is_ok_and(|m| m.is_file()) {
@@ -261,16 +263,16 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
     }
 
     // The SBOM tells atom which package a JavaScript or Python module comes from.
-    let reports = source_dir.join(".chen").join("chennai-reports");
-    let bom = super::uses::sbom(source_dir).or_else(|| super::uses::sbom(&reports));
+    let bom = super::uses::bom_for(source_dir, reports);
     // The npm launcher of atom names a php-parse that its packages do not hold, which gives an
     // atom without code. The one of atom-parsetools works.
     let parser = (language == "php" && crate::shared::environment::var_os("PHP_PARSER_BIN").is_none())
         .then(|| php_parser(&crate::shared::environment::var_os("PATH").unwrap_or_default(), source_dir))
         .flatten();
-    let cache = cache_dir(source_dir, language);
+    let place = places::open(source_dir)?;
     // The sandbox can only grant what is there.
-    let _ = std::fs::create_dir(source_dir.join(".chen"));
+    let _ = std::fs::create_dir(&place.state);
+    let cache = cache_dir(source_dir, language);
     // The number of files that atom dropped, and of all that it left out.
     let run = |mut command: Launch, output: &Path| -> Result<(usize, usize), String> {
         let report = left_out_path(output);
@@ -279,8 +281,8 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
                 std::fs::remove_file(old).map_err(|e| format!("{}: {e}", old.display()))?;
             }
         }
-        // atom keeps its caches below the project.
-        command.reads(source_dir).writes(source_dir.join(".chen"));
+        // atom keeps its caches below the state root.
+        command.reads(source_dir).writes(&place.state);
         if let Some(parent) = output.parent() {
             command.writes(parent);
         }
@@ -292,8 +294,15 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
         }
         // atom would start sbt or Maven, which run code that the project names and use the network.
         command.arg("--no-build-tools");
-        if let Some(cache) = &cache {
-            command.arg("--cache-dir").arg(cache);
+        match &cache {
+            Some(cache) => {
+                command.arg("--cache-dir").arg(cache);
+            }
+            // The other frontends write their caches into the project, wherever they are told.
+            None if place.moved() => {
+                command.arg("--no-ast-cache");
+            }
+            None => {}
         }
         command.args(["--with-data-deps", "--language", language, "--parse-report"]).arg(&report);
         command.unfinished(output).unfinished(&report);
@@ -348,15 +357,15 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str) -> R
 }
 
 /// The folder for atom's cache, for the frontends that write it where `--cache-dir` says. The
-/// JavaScript, TypeScript and Ruby frontends write to `.chen` whatever it says.
+/// JavaScript, TypeScript and Ruby frontends write to `.chen` of the project whatever it says.
 fn cache_dir(source_dir: &Path, language: &str) -> Option<PathBuf> {
     if !matches!(language, "py" | "python" | "php" | "c" | "cpp") {
         return None;
     }
     let source_dir = std::path::absolute(source_dir).ok()?;
     crate::session::layout::ignore(&source_dir);
-    let chen = source_dir.join(crate::session::layout::CHEN);
-    let cache = chen.join("cache");
+    let chen = places::state(&source_dir);
+    let cache = places::cache(&source_dir);
     // atom uses the folder only when its parent is there, and nothing is to be written through a link.
     let linked = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink());
     (chen.is_dir() && !linked(&chen) && !linked(&cache)).then_some(cache)
@@ -701,7 +710,7 @@ mod tests {
         }
         // Use a minimal, isolated PATH to guarantee atom is not found.
         let tmp = tempfile::tempdir().unwrap();
-        let result = generate_atom(tmp.path(), &tmp.path().join("test.atom"), "js");
+        let result = generate_atom(tmp.path(), &tmp.path().join("test.atom"), "js", tmp.path());
         assert!(result.is_err());
         assert!(
             result.unwrap_err().contains("atom CLI not found"),

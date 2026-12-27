@@ -84,7 +84,7 @@ result() {
   case "$SCAN_STATUS" in
     0) ;;
     1) echo "::error::There are findings with the severity $SCAN_FAIL_ON or above. Nobody has reviewed them yet."; exit 1 ;;
-    *) fail "The code was not analyzed. The summary of the job says why." ;;
+    *) fail "The code, or a part of it, was not analyzed. The summary of the job says why." ;;
   esac
 }
 

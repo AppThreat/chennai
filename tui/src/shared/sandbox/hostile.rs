@@ -66,7 +66,7 @@ fn start(tool: Tool, root: &Path) {
             }
         }
         Tool::Atom => {
-            let _ = crate::bom::atom_gen::generate_atom(&project, &reports.join("python-app.atom"), "python");
+            let _ = crate::bom::atom_gen::generate_atom(&project, &reports.join("python-app.atom"), "python", &reports);
         }
         Tool::Cdxgen => {
             let _ = crate::bom::generator::generate_bom(&project, &reports, "build", Some("js"));
