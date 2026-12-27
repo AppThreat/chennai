@@ -28,10 +28,10 @@ impl App {
         if self.showing_findings() {
             return Screen::Findings;
         }
-        if self.agent_active {
+        if self.chat_in_front() {
             return Screen::Agent;
         }
-        let answer = !self.agent_transcript.is_empty();
+        let answer = !self.chat.transcript.is_empty();
         match self.chosen {
             Some(Screen::Table) if self.output.is_some() => Screen::Table,
             Some(Screen::Flows) if self.flows.is_some() => Screen::Flows,

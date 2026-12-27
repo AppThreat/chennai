@@ -2,103 +2,16 @@
 //! against a server on this machine that stands in for a model.
 
 mod support;
+#[path = "support/model.rs"]
+mod model;
 
 use chennai::app::AgentEntry;
 use chennai::config::Config;
 use chennai_gui::state::{Section, State};
 use chennai_gui::state::agent::Block;
 use rune::{Key, Mods, Runtime};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use model::server;
 use support::*;
-
-/// A line of server-sent events with one part of an answer.
-fn piece(delta: serde_json::Value, finish: Option<&str>) -> String {
-    let chunk = serde_json::json!({"choices": [{"index": 0, "delta": delta, "finish_reason": finish}]});
-    format!("data: {chunk}\n\n")
-}
-
-/// What the model would not be trusted with.
-fn hostile() -> String {
-    let long = "x".repeat(30_000);
-    format!(
-        "## Findings\n\nIn `app.go:20` and app.go:4 the host reaches a shell. \u{202e}reversed\u{1b}[31m red\n\n\
-         <script>alert(1)</script> <img src=\"http://example.invalid/i.png\">\n\n\
-         ![a tracking picture](http://example.invalid/p.png)\n\n\
-         [the advisory](https://example.invalid/advisory?id=1) [a file](file:///etc/passwd) see ../../etc/passwd:1\n\n\
-         ```sh\nrm -rf / # not run\n```\n\n{long}\n"
-    )
-}
-
-fn answer(body: &str, stream: &mut TcpStream) -> std::io::Result<()> {
-    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")?;
-    let mut send = |line: String| stream.write_all(line.as_bytes()).and_then(|()| stream.flush());
-    let request: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
-    let messages = request["messages"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let last = messages.iter().rev().find(|m| m["role"] == "user");
-    let asked = last.map(|m| m["content"].to_string()).unwrap_or_default();
-    // Whether the tool that this question asks for was run already.
-    let read = messages.iter().any(|m| m["role"] == "tool");
-    let finish = |reason: &str| {
-        let usage = serde_json::json!({"choices": [], "usage": {"prompt_tokens": 1200, "completion_tokens": 340}});
-        format!("{}data: {usage}\n\ndata: [DONE]\n\n", piece(serde_json::json!({}), Some(reason)))
-    };
-    if asked.contains("read the file") && !read {
-        send(piece(serde_json::json!({"content": "Reading it first.\n"}), None))?;
-        let call = serde_json::json!({"tool_calls": [{"index": 0, "id": "call_1", "type": "function",
-            "function": {"name": "read_file", "arguments": "{\"path\":\"app.go\"}"}}]});
-        send(piece(call, None))?;
-        return send(finish("tool_calls"));
-    }
-    if asked.contains("never end") {
-        send(piece(serde_json::json!({"content": "Working on it."}), None))?;
-        loop {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            send(": still here\n\n".into())?;
-        }
-    }
-    let text = match () {
-        () if asked.contains("megabyte") => "A sentence of an answer that goes on. ".repeat(20) + "\n\n",
-        () if asked.contains("hostile") => hostile(),
-        () if asked.contains("read the file") => "The file has a **shell command** at app.go:20.\n".into(),
-        () => "A short answer.".into(),
-    };
-    let times = if asked.contains("megabyte") { 1_400 } else { 1 };
-    for _ in 0..times {
-        for part in text.chars().collect::<Vec<_>>().chunks(4000) {
-            send(piece(serde_json::json!({"content": part.iter().collect::<String>()}), None))?;
-        }
-    }
-    send(finish("stop"))
-}
-
-/// A server that speaks as OpenAI does, and its address.
-fn server() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            std::thread::spawn(move || {
-                let mut reader = BufReader::new(stream);
-                let mut length = 0;
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                        break;
-                    }
-                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        length = value.trim().parse().unwrap_or(0);
-                    }
-                }
-                let mut body = vec![0; length];
-                if reader.read_exact(&mut body).is_ok() {
-                    let _ = answer(&String::from_utf8_lossy(&body), reader.get_mut());
-                }
-            });
-        }
-    });
-    address
-}
 
 /// The window on Agent, with a model at `address` when there is one.
 fn agent(address: Option<String>) -> (tempfile::TempDir, Runtime<State>) {
@@ -127,7 +40,7 @@ fn agent(address: Option<String>) -> (tempfile::TempDir, Runtime<State>) {
 fn ask(rt: &mut Runtime<State>, question: &str) {
     let before = ends(rt);
     send(rt, question);
-    wait(rt, move |rt| ends(rt) > before && !rt.state.app().unwrap().agent_active);
+    wait(rt, move |rt| ends(rt) > before && !rt.state.app().unwrap().chat.active);
 }
 
 fn send(rt: &mut Runtime<State>, question: &str) {
@@ -173,8 +86,19 @@ fn a_question_is_answered_with_its_tool_call_as_a_row_that_opens() {
     assert!(shown.contains("tokens in"));
     let at = rt.state.agent.transcript.blocks.iter().position(|b| matches!(b, Block::Tool(_))).unwrap();
     assert!(!has(&rt, &format!("result-{at}")));
+    let row = rect(&rt, &format!("block-{at}"));
     click(&mut rt, &format!("block-{at}"));
     assert!(has(&rt, &format!("result-{at}")) && tree(&rt).contains("call_3(x)"));
+    // The row stays where it was clicked, however long the result is.
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rect(&rt, &format!("block-{at}")), row);
+    assert!(has(&rt, "to-end"));
+    click(&mut rt, "to-end");
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
     let end = rt.state.agent.transcript.blocks.len() - 1;
     click(&mut rt, &format!("copy-answer-{end}"));
     assert_eq!(copied(&mut rt), "Reading it first.\n\nThe file has a **shell command** at app.go:20.");
@@ -220,12 +144,16 @@ fn a_very_long_answer_is_drawn_in_parts_and_a_frame_stays_quick() {
     let answer = rt.state.agent.transcript.answer_before(rt.state.agent.transcript.blocks.len());
     assert!(answer.len() > 1_000_000, "{}", answer.len());
     assert!(has(&rt, "earlier"));
-    let start = std::time::Instant::now();
-    for _ in 0..30 {
-        rt.update(|_, _| {});
-        rt.frame(1.0 / 60.0);
-    }
-    let each = start.elapsed() / 30;
+    // The quickest of them, because other tests take their share of the machine.
+    let each = (0..30)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            rt.update(|_, _| {});
+            rt.frame(1.0 / 60.0);
+            start.elapsed()
+        })
+        .min()
+        .unwrap();
     eprintln!("a frame of a long answer takes {each:?}");
     assert!(each < std::time::Duration::from_millis(100), "{each:?}");
 }
@@ -237,7 +165,7 @@ fn a_run_is_stopped_and_clear_forgets_the_conversation() {
     wait(&mut rt, |rt| tree(rt).contains("Working on it."));
     assert!(has(&rt, "stop") && has(&rt, "working"));
     click(&mut rt, "stop");
-    wait(&mut rt, |rt| !rt.state.app().unwrap().agent_active);
+    wait(&mut rt, |rt| !rt.state.app().unwrap().chat.active);
     wait(&mut rt, |rt| tree(rt).contains("Stopped.") && has(rt, "send"));
     send(&mut rt, "/cle");
     // The first Return completes the command, the second one sends it.
@@ -257,7 +185,7 @@ fn commands_are_offered_and_reasoning_is_a_row_that_opens() {
     let handle = rt.state.jobs.handle().unwrap();
     handle.update(|s, _| {
         if let Some(app) = s.app_mut() {
-            app.agent_transcript.push(AgentEntry::Thinking("First the sources.\nThen the sinks.".into()));
+            app.chat.transcript.push(AgentEntry::Thinking("First the sources.\nThen the sinks.".into()));
         }
         s.refresh();
     });
@@ -266,4 +194,87 @@ fn commands_are_offered_and_reasoning_is_a_row_that_opens() {
     assert!(!tree(&rt).contains("Then the sinks."));
     click(&mut rt, "block-0");
     assert!(tree(&rt).contains("Then the sinks."));
+}
+
+#[test]
+fn a_block_of_code_names_its_language_and_is_copied_and_a_broken_diagram_is_its_source() {
+    let (_dir, mut rt) = agent(Some(server()));
+    ask(&mut rt, "show code");
+    wait(&mut rt, |rt| has(rt, "answer-1-0-code-0"));
+    let shown = tree(&rt);
+    assert!(shown.contains("go") && shown.contains("not a diagram at all"), "{shown}");
+    click(&mut rt, "answer-1-0-code-0");
+    assert_eq!(rt.take_copy_request().as_deref().map(|c| c.trim_end().to_string()).as_deref(), Some("fmt.Println(1)"));
+}
+
+/// How many frames are drawn after what the user did, until the window rests.
+fn moves(rt: &mut Runtime<State>, done: impl FnOnce(&mut Runtime<State>)) -> usize {
+    for _ in 0..180 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(!rt.frame(1.0 / 60.0), "the window does not rest");
+    done(rt);
+    (0..200).filter(|_| rt.frame(1.0 / 60.0)).count()
+}
+
+fn open_block(rt: &mut Runtime<State>, at: usize) {
+    let [x, y, w, h] = rect(rt, &format!("block-{at}"));
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+}
+
+/// The chord of a section, as [`section`] types it, with no frame after it.
+fn go(rt: &mut Runtime<State>, number: char) {
+    let mut mods = Mods { alt: true, ..Mods::default() };
+    mods.cmd = cfg!(target_os = "macos");
+    rt.key(rune::KeyEvent { key: Key::Command(number), mods });
+}
+
+/// Nothing asks for the next frame. A wake seconds away is the end of a message.
+fn rests(rt: &mut Runtime<State>) -> bool {
+    !rt.frame(1.0 / 60.0) && rt.next_wake().is_none_or(|w| w.as_millis() > 500)
+}
+
+#[test]
+fn a_block_and_a_section_fade_in_unless_less_motion_is_wanted() {
+    let (_dir, mut rt) = agent(Some(server()));
+    ask(&mut rt, "read the file");
+    let at = rt.state.agent.transcript.blocks.iter().position(|b| matches!(b, Block::Tool(_))).unwrap();
+    // A spring draws some forty frames. What the kit fades by itself under less motion is over in ten.
+    assert!(moves(&mut rt, |rt| open_block(rt, at)) > 20, "a block opened at once");
+    assert!(moves(&mut rt, |rt| go(rt, '3')) > 20, "a section changed at once");
+    assert_eq!(rt.state.section, Section::Files);
+    rt.set_system_reduced_motion(true);
+    // What a thread has read can arrive meanwhile and draw frames of its own, so the quickest counts.
+    let changes = ['7', '3', '7', '3', '7'].map(|number| moves(&mut rt, |rt| go(rt, number)));
+    assert!(changes.iter().min().unwrap() <= &12, "a section faded: {changes:?}");
+    assert!(moves(&mut rt, |rt| open_block(rt, at)) <= 12, "a block faded");
+}
+
+#[test]
+fn the_light_of_a_running_call_draws_frames_only_while_it_runs() {
+    let (_dir, mut rt) = agent(Some(server()));
+    ask(&mut rt, "read the file");
+    for _ in 0..180 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rests(&mut rt), "frames without anything running");
+    let set = |rt: &mut Runtime<State>, running: bool| {
+        let handle = rt.state.jobs.handle().expect("a connected app");
+        handle.update(move |s, _| {
+            for block in &mut s.agent.transcript.blocks {
+                if let Block::Tool(tool) = block {
+                    tool.result = (!running).then(|| "done".into());
+                }
+            }
+        });
+        for _ in 0..180 {
+            rt.frame(1.0 / 60.0);
+        }
+    };
+    set(&mut rt, true);
+    assert!(!rests(&mut rt), "nothing moves beside what runs");
+    set(&mut rt, false);
+    assert!(rests(&mut rt), "the light goes on turning");
 }

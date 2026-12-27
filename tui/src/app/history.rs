@@ -152,7 +152,7 @@ impl App {
             Content::Findings { selected, pane } => {
                 (*selected, *pane) = (self.findings.list.selected, self.findings.pane);
             }
-            Content::Agent { scroll, follow } => (*scroll, *follow) = (self.agent_scroll, self.agent_auto_scroll),
+            Content::Agent { scroll, follow } => (*scroll, *follow) = (self.chat.scroll, self.chat.auto_scroll),
             Content::Table { filter, sort, visible, selected, detail, .. } => {
                 if visible.is_empty() || *filter != self.table_filter || *sort != self.table_sort {
                     visible.clone_from(&self.table_visible);
@@ -173,7 +173,7 @@ impl App {
 
     /// Go to the view before this one, or after it.
     pub fn go_through_history(&mut self, back: bool) {
-        if self.agent_active {
+        if self.chat_in_front() {
             self.status = "the agent is still running; press Esc to stop it".into();
             return;
         }
@@ -221,7 +221,7 @@ impl App {
                 self.findings.pane = *pane;
             }
             Content::Agent { scroll, follow } => {
-                (self.agent_scroll, self.agent_auto_scroll) = (*scroll, *follow);
+                (self.chat.scroll, self.chat.auto_scroll) = (*scroll, *follow);
             }
             Content::Table { table, kind, view, filter, sort, visible, selected, detail } => {
                 self.output = Some(table.clone());
@@ -360,7 +360,7 @@ mod tests {
         let mut app = app();
         app.show_findings();
         app.record_place();
-        app.agent_transcript.push(AgentEntry::Text("an answer".into()));
+        app.chat.transcript.push(AgentEntry::Text("an answer".into()));
         app.findings.before_agent = false;
         app.record_place();
         assert_eq!(app.screen(), Screen::Agent);

@@ -15,15 +15,15 @@ impl App {
     /// next query starts from a clean slate without reloading the analysis.
     pub fn clear_session(&mut self) {
         self.clear_transcript();
-        self.agent_total_in = 0;
-        self.agent_total_out = 0;
-        self.agent_last_tool = None;
-        self.agent_scroll = 0;
-        self.agent_auto_scroll = true;
-        self.agent_report_saved = false;
-        self.agent_history.clear();
-        self.conversation.end();
-        self.agent_query_text.clear();
+        self.chat.total_in = 0;
+        self.chat.total_out = 0;
+        self.chat.last_tool = None;
+        self.chat.scroll = 0;
+        self.chat.auto_scroll = true;
+        self.chat.report_saved = false;
+        self.chat.history.clear();
+        self.chat.kept.end();
+        self.chat.query_text.clear();
         self.repl.clear_scrollback();
         self.waiting.clear();
         self.output = None;
@@ -143,7 +143,7 @@ impl App {
         // Clear: wipe the agent transcript, token meters and REPL scrollback to start a
         // fresh session. The loaded atom/backend/engine and summary panel are kept intact.
         if t == "/clear" {
-            if self.agent_active {
+            if self.chat.active {
                 self.repl.record(&t, "agent is running — press Esc to stop it".into(), false);
             } else {
                 self.clear_session();
@@ -160,17 +160,17 @@ impl App {
             let mut cmd_parts = slash_cmd.splitn(2, char::is_whitespace);
             let cmd_word = cmd_parts.next().unwrap_or("");
             if cmd_word == "orchestrate" || cmd_word == "audit" {
-                if self.agent_enabled && !self.agent_active {
+                if self.agent_enabled && !self.chat.active {
                     // Everything after the command name is the objective.
                     let objective = cmd_parts.next()
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty());
-                    self.orchestrate_once = true;
-                    self.orchestrate_objective = objective.clone();
+                    self.chat.orchestrate_once = true;
+                    self.chat.orchestrate_objective = objective.clone();
 
                     let label = objective.as_deref().unwrap_or("full audit");
                     self.status = format!("orchestrating: {label}");
-                    self.agent_query_text = t.clone();
+                    self.chat.query_text = t.clone();
 
                     // Discover and display the available roles.
                     let base = self.source_root.as_ref()
@@ -186,25 +186,23 @@ impl App {
                     );
 
                     // Set up agent state the same way as other slash commands.
-                    self.agent_slash_prompt = None;
-                    self.agent_slash_tools = None;
-                    self.agent_slash_effort = None;
-                    self.agent_active = true;
-                    self.agent_rx = None;
+                    self.chat.slash_prompt = None;
+                    self.chat.slash_tools = None;
+                    self.chat.slash_effort = None;
+                    self.chat.begin();
                     self.clear_transcript();
-                    self.agent_history.clear(); // Orchestrator starts fresh.
-                    self.agent_transcript.push(AgentEntry::UserQuery(t.clone()));
+                    self.chat.history.clear(); // Orchestrator starts fresh.
+                    self.chat.transcript.push(AgentEntry::UserQuery(t.clone()));
                     self.choose(Screen::Agent);
-                    self.agent_total_in = 0;
-                    self.agent_total_out = 0;
-                    self.agent_last_tool = None;
-                    self.agent_scroll = 0;
-                    self.agent_auto_scroll = true;
-                    self.agent_report_saved = false;
+                    self.chat.total_in = 0;
+                    self.chat.total_out = 0;
+                    self.chat.last_tool = None;
+                    self.chat.scroll = 0;
+                    self.chat.auto_scroll = true;
+                    self.chat.report_saved = false;
                     self.output = None;
                     self.flows = None;
                     self.detail = None;
-                    if let Some(c) = self.agent_cancel.as_ref() { c.store(false, AtomicOrdering::SeqCst) }
                 } else if !self.agent_enabled {
                     self.repl.record(&t, "AI agent not enabled; set ANTHROPIC_API_KEY or OPENAI_API_KEY".into(), false);
                 } else {
@@ -214,50 +212,48 @@ impl App {
             }
 
             // Known slash commands: /security-review, /code-review, /explain, /trace
-            if self.agent_enabled && !self.agent_active {
+            if self.agent_enabled && !self.chat.active {
                 let cmd = slash_cmd.to_string();
                 // The query is shown in the agent transcript, not the REPL scrollback.
                 self.status = format!("agent: /{cmd}");
-                self.agent_query_text = t.clone();
+                self.chat.query_text = t.clone();
                 // Use a curated template (prompt body + tool allowlist + effort)
                 // for known slash commands; unknown ones fall back to free-text.
                     match crate::agent::slash_command(&cmd) {
                         Some(sc) => {
-                            self.agent_slash_prompt = Some(sc.body);
+                            self.chat.slash_prompt = Some(sc.body);
                             // Map atom_* tool names to backend-specific equivalents.
                             let backend_name = self.backend.as_ref().map(|b| b.backend_name()).unwrap_or("");
-                            self.agent_slash_tools = sc.tools.map(|tools| {
+                            self.chat.slash_tools = sc.tools.map(|tools| {
                                 if !backend_name.is_empty() {
                                     tools.into_iter().map(|t| map_atom_to_backend_tool(&t, backend_name)).collect()
                                 } else {
                                     tools
                                 }
                             });
-                            self.agent_slash_effort = sc.effort;
+                            self.chat.slash_effort = sc.effort;
                         }
                         None => {
-                            self.agent_slash_prompt = None;
-                            self.agent_slash_tools = None;
-                            self.agent_slash_effort = None;
+                            self.chat.slash_prompt = None;
+                            self.chat.slash_tools = None;
+                            self.chat.slash_effort = None;
                         }
                     }
                 // Signal that the agent is to start. The driver spawns the thread when it
                 // sees this flag.
-                self.agent_active = true;
-                self.agent_rx = None;
+                self.chat.begin();
                 self.clear_transcript();
-                self.agent_transcript.push(AgentEntry::UserQuery(t.clone()));
+                self.chat.transcript.push(AgentEntry::UserQuery(t.clone()));
                     self.choose(Screen::Agent);
-                self.agent_total_in = 0;
-                self.agent_total_out = 0;
-                self.agent_last_tool = None;
-                self.agent_scroll = 0;
-                self.agent_auto_scroll = true;
-                self.agent_report_saved = false;
+                self.chat.total_in = 0;
+                self.chat.total_out = 0;
+                self.chat.last_tool = None;
+                self.chat.scroll = 0;
+                self.chat.auto_scroll = true;
+                self.chat.report_saved = false;
                 self.output = None;
                 self.flows = None;
                 self.detail = None;
-                if let Some(c) = self.agent_cancel.as_ref() { c.store(false, AtomicOrdering::SeqCst) }
                 return;
             } else if !self.agent_enabled {
                 self.repl.record(&t, "AI agent not enabled; set ANTHROPIC_API_KEY or OPENAI_API_KEY".into(), false);
@@ -455,7 +451,7 @@ impl App {
 
         // Free-text routing: when the agent is enabled and input doesn't look like a DSL command
         // or a flow expression, route to the agent.
-        if self.agent_enabled && !self.agent_active && !looks_like_dsl_or_command(&t) {
+        if self.agent_enabled && !self.chat.active && !looks_like_dsl_or_command(&t) {
             self.ask_agent(&t);
             return;
         }
@@ -520,7 +516,7 @@ impl App {
         let t = text.trim();
         if t.starts_with('/') {
             self.execute(t);
-        } else if !t.is_empty() && self.agent_enabled && !self.agent_active {
+        } else if !t.is_empty() && self.agent_enabled && !self.chat.active {
             self.failure = None;
             self.asked = t.to_string();
             self.ask_agent(t);
@@ -530,22 +526,20 @@ impl App {
     fn ask_agent(&mut self, t: &str) {
         // The query is shown in the agent transcript, not the REPL scrollback.
         self.status = "agent thinking...".into();
-        self.agent_query_text = self.conversation.with_summary(t);
-        self.agent_active = true;
-        self.agent_rx = None;
+        self.chat.query_text = self.chat.kept.with_summary(t);
+        self.chat.begin();
         self.clear_transcript();
-        self.agent_transcript.push(AgentEntry::UserQuery(t.to_string()));
+        self.chat.transcript.push(AgentEntry::UserQuery(t.to_string()));
         self.choose(Screen::Agent);
-        self.agent_total_in = 0;
-        self.agent_total_out = 0;
-        self.agent_last_tool = None;
-        self.agent_scroll = 0;
-        self.agent_auto_scroll = true;
-        self.agent_report_saved = false;
+        self.chat.total_in = 0;
+        self.chat.total_out = 0;
+        self.chat.last_tool = None;
+        self.chat.scroll = 0;
+        self.chat.auto_scroll = true;
+        self.chat.report_saved = false;
         self.output = None;
         self.flows = None;
         self.detail = None;
-        if let Some(c) = self.agent_cancel.as_ref() { c.store(false, AtomicOrdering::SeqCst) }
     }
 
     /// `:session`, which shows what chennai keeps for the project and removes it. A removal is
@@ -586,7 +580,7 @@ impl App {
         };
         let starting = self.init_phase == InitPhase::Starting;
         let background = self.bg_progress.lock().is_ok_and(|p| p.iter().any(|t| t.status == BgStatus::Running));
-        if starting || background || self.agent_active || self.scan_is_running() {
+        if starting || background || self.any_running() || self.scan_is_running() {
             return Err("wait until the running work has ended".into());
         }
         let Some(action) = action else {
@@ -773,7 +767,7 @@ pub fn parse_flow_command(input: &str) -> Option<serde_json::Value> {
 /// - A flow expression containing `reachablebyflows` or `.df(`
 /// - A `=prefix` that forces raw-DSL mode
 /// - The `bom` command
-pub(crate) fn looks_like_dsl_or_command(t: &str) -> bool {
+pub fn looks_like_dsl_or_command(t: &str) -> bool {
     // `=prefix` forces raw-DSL mode.
     if t.starts_with('=') {
         return true;

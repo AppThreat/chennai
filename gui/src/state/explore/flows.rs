@@ -140,6 +140,7 @@ impl State {
             shown.relist();
         }
         self.follow_step(tx);
+        self.follow_flows(tx);
     }
 
     pub fn toggle_mitigated(&mut self, tx: &mut Tx) {
@@ -148,6 +149,7 @@ impl State {
             shown.relist();
         }
         self.follow_step(tx);
+        self.follow_flows(tx);
     }
 
     pub fn copy_steps(&mut self, tx: &mut Tx) {

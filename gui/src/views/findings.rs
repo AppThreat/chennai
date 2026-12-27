@@ -284,7 +284,9 @@ fn list(s: &State, k: &Kit, width: f32) -> El {
     if !s.findings.ticked.is_empty() {
         out = out.child(ticked_bar(s, k));
     }
-    out.child(text(format!("{shown} of {all} findings")).key("count").font(k.ty.small).color(k.c.text_muted))
+    let count = text(format!("{shown} of {all} findings")).key("count").font(k.ty.small).color(k.c.text_muted);
+    let export = (all > 0).then(|| super::export::button(s, k));
+    out.child(row().w_full().gap(8.0).items_center().child(count.grow(1.0)).children(export))
         .children(unfinished(s).map(|said| {
             text(said).key("unfinished").font(k.ty.small).color(k.c.text_muted).w_full().wrap().max_lines(3)
         }))

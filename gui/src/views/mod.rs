@@ -7,30 +7,50 @@ pub mod components;
 mod detail;
 pub mod dialogs;
 pub mod explore;
+pub mod export;
 pub mod files;
 pub mod findings;
 pub mod keys;
+pub mod look;
+pub mod rich;
 pub mod overview;
 mod projects;
 mod result;
+mod themes;
+pub mod settings;
 pub mod sidebar;
 pub mod start;
+pub mod tabs;
 pub mod compare;
 pub mod workflows;
 
 use crate::state::settings::Theme;
 use crate::state::{Section, State};
-use rune::{Cx, El, KeyEvent, Tx, col};
+use rune::{Cx, El, KeyEvent, Spring, SpringPair, Transition, Tx, col};
 use rune_kit::shell::SplitView;
-use rune_kit::{Kit, root};
+use rune_kit::{Kit, Spinner, root};
+use look::Look;
+use std::rc::Rc;
 
-/// The kit of this frame, which follows the system's light or dark unless one was chosen.
-pub fn kit(s: &State, cx: &mut Cx<State>) -> Kit {
-    Kit::neutral(match s.settings.theme {
-        Theme::System => cx.system_dark(),
-        Theme::Light => false,
-        Theme::Dark => true,
-    })
+/// The look of this frame: that of the chosen theme, or the terminal light or dark one, which
+/// follows the system unless one was chosen.
+fn look(s: &State, cx: &mut Cx<State>) -> Rc<Look> {
+    let system = cx.system_dark();
+    let colors = s.themes.scheme.map(|scheme| scheme.of(system));
+    let dark = colors.map_or(
+        match s.settings.theme {
+            Theme::System => system,
+            Theme::Light => false,
+            Theme::Dark => true,
+        },
+        |c| c.dark(),
+    );
+    s.look.of(colors, dark, s.settings.code_size, s.effects.get())
+}
+
+/// A light that moves while something runs. It holds still under reduced motion.
+pub fn running(k: &Kit) -> El {
+    Spinner::new().size(14.0).color(k.c.text_accent).build(k).a11y_hidden()
 }
 
 fn page(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
@@ -58,6 +78,18 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
+/// `el`, which takes the place of another that is gone at once. Rune by itself fades one out while
+/// the other fades in, and the text of both cannot be read.
+pub fn arrives(s: &State, el: El) -> El {
+    if !s.effects.get() {
+        return el.transition(Transition::none());
+    }
+    let fade = Transition::opacity();
+    // A transition has one pair of springs, which `asymmetric` takes from what arrives.
+    let springs = SpringPair::new(fade.springs.enter, Spring::NONE);
+    el.transition(Transition::asymmetric(fade, Transition::none()).springs(springs))
+}
+
 /// The menu bar, where the system draws none.
 fn window_menu(s: &State, k: &Kit, cx: &mut Cx<State>, layer: &mut Vec<El>) -> Option<El> {
     if cfg!(target_os = "macos") || cx.has_native_menubar() {
@@ -67,26 +99,31 @@ fn window_menu(s: &State, k: &Kit, cx: &mut Cx<State>, layer: &mut Vec<El>) -> O
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let k = kit(s, cx);
+    s.effects.set(!cx.is_reduced_motion() && !cx.system_reduced_transparency() && cx.blur_allowed());
+    s.scrolls.set_fading(s.effects.get());
+    let look = look(s, cx);
+    let k = &look.kit;
     s.window.set(cx.window_size());
     let mut layer = Vec::new();
     let body = if s.shown.is_some() {
-        let content = if s.ready() { page(s, &k, cx) } else { start::view(s, &k) };
+        let content = if s.ready() { page(s, k, cx) } else { start::view(s, k) };
+        let content = col().key(format!("page-{}", s.section.title())).w_full().h_full().min_h(0.0).min_w(0.0).child(content);
+        let content = arrives(s, content);
         // Keys of its own for each project, so that nothing of one is kept for another's.
         let main = col().key(format!("main-{}", s.shown.unwrap_or_default())).w_full().h_full().min_h(0.0).min_w(0.0).child(content);
         SplitView::new(main)
-            .sidebar(&s.sidebar, |s: &mut State| &mut s.sidebar, sidebar::view(s, &k))
+            .sidebar(&s.sidebar, |s: &mut State| &mut s.sidebar, sidebar::view(s, k))
             .titlebar_inset(cx.titlebar_inset())
             .frame_inset(8.0)
-            .build(&k)
+            .build(k)
     } else {
-        start::view(s, &k)
+        start::view(s, k)
     };
     // What is modal is drawn over the messages, which would else cover its buttons.
-    dialogs::toasts(s, &k, &mut layer);
+    dialogs::toasts(s, k, &mut layer);
     let messages = layer.len();
-    dialogs::view(s, &k, &mut layer);
-    let menu = window_menu(s, &k, cx, &mut layer);
+    dialogs::view(s, k, &mut layer);
+    let menu = window_menu(s, k, cx, &mut layer);
     debug_assert!(layer.len() == messages || s.modal(), "something floats above the page that the keys do not know of");
     let body = col()
         .key("window")

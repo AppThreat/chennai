@@ -36,10 +36,12 @@ impl State {
     pub fn command(&mut self, tx: &mut Tx, change: impl FnOnce(&mut App)) {
         let Some(project) = self.hub.project(self.shown) else { return };
         let app = &mut project.driver.app;
-        let before = (app.agent_active, app.output.is_some(), app.flows.is_some(), app.pending.is_some());
+        app.chat_apart = true;
+        let before = (app.chat.active, app.output.is_some(), app.flows.is_some(), app.pending.is_some());
         let said = app.status.clone();
+        let asked_before = app.asked.clone();
         change(app);
-        let led_to = if app.agent_active && !before.0 {
+        let led_to = if app.chat.active && !before.0 {
             Some(Section::Agent)
         } else if (app.output.is_some() && !before.1)
             || (app.flows.is_some() && !before.2)
@@ -49,6 +51,9 @@ impl State {
         } else {
             None
         };
+        let waits = app.pending.is_some();
+        // A request that takes the place of one that waits is asked by this tab.
+        let asks = waits && (!before.3 || app.asked != asked_before);
         let quit = std::mem::take(&mut app.should_quit);
         // What a typed command asked of the window, such as `:workflows`.
         let asked = app.requested.take();
@@ -62,6 +67,9 @@ impl State {
         if quit {
             self.save_settings();
             tx.quit();
+        }
+        if asks || !waits {
+            self.explore.asked_in = asks.then(|| self.explore.tabs.current());
         }
         self.tick(tx);
         self.refresh();

@@ -100,7 +100,7 @@ Failures: When a query fails, the panel shows the whole message. A query without
 
 `--theme` takes `dark`, `light`, `no-color` or `16-color`. Without it the theme is dark. A terminal that shows neither 256 nor true colors, which chennai reads from `COLORTERM` and `TERM`, gets 16 colors, and `NO_COLOR` turns colors off. What is chosen and where the keys go can be seen without color too.
 
-`chennai --theme light gui` passes the theme to the desktop interface, which knows `dark`, `light` and `system`.
+`chennai --theme light gui` passes the theme to the desktop interface, which knows `dark`, `light`, `system`, `ghostty` and the names of themes (see [the desktop interface](desktop.md#themes)).
 
 ## Several projects and workflows
 
@@ -145,6 +145,7 @@ How much runs at once is set in the `[limits]` table of `~/.config/chennai/confi
 | `engine_memory_percent` | 25                         | The share of the memory that engines may take                         |
 | `analyzers`             | 1, and 2 from 32 GB on     | Analyzers at once                                                     |
 | `model_calls`           | 4                          | Calls to the model at once                                            |
+| `conversations_at_once` | 4                          | Questions to the agent answered at once, over all projects            |
 | `workflows`             | 2                          | Workflows at once. The others wait                                    |
 
 ## Keys

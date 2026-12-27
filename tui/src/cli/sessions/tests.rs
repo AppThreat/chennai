@@ -10,7 +10,7 @@ fn hub(names: &[&str]) -> (tempfile::TempDir, Hub) {
     let dir = tempfile::tempdir().unwrap();
     let mut config = Config::load_with_base_url(None, None, None, None, false, None, false, None, None, None);
     config.enabled = false;
-    let limits = Limits { engines: 4, engine_memory_percent: 25, analyzers: 1, model_calls: 4, workflows: 2 };
+    let limits = Limits { engines: 4, engine_memory_percent: 25, analyzers: 1, model_calls: 4, workflows: 2, conversations: 4 };
     let mut hub = Hub::new(Template::new(config.clone()), limits, Waker::default());
     for name in names {
         let path = dir.path().join(name);

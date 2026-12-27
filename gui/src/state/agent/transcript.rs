@@ -2,8 +2,10 @@
 //! keeps what is drawn of it and of the questions before it, and takes over only what is new, so
 //! that a long answer costs what arrived and not all of it every time.
 
+use crate::state::rich;
 use chennai::agent::markdown::visible;
 use chennai::app::{AgentEntry, App};
+use chennai::export::Turn;
 use std::sync::Arc;
 
 /// A part of an answer is cut off at a blank line when it is this long.
@@ -114,6 +116,11 @@ pub struct Tool {
     /// What the call is about, in one line.
     pub about: String,
     pub input: String,
+    /// [`Self::input`] and [`Self::result`] as they are read, in Markdown.
+    pub asked: Arc<str>,
+    pub answered: Option<Arc<str>>,
+    /// The file that the call was about.
+    pub file: Option<String>,
     pub result: Option<Arc<str>>,
     pub failed: bool,
     pub open: bool,
@@ -141,6 +148,26 @@ pub struct Transcript {
     turn: u64,
 }
 
+/// The first [`DRAWN`] bytes of `text`, with a note when there is more.
+pub fn drawn(text: &str) -> String {
+    let mut most = DRAWN.min(text.len());
+    while !text.is_char_boundary(most) {
+        most -= 1;
+    }
+    let mut out: String = text[..most]
+        .lines()
+        .map(|l| match l.char_indices().nth(400) {
+            Some((at, _)) => format!("{}...", &l[..at]),
+            None => l.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if most < text.len() {
+        out.push_str(&format!("\n... {} more bytes, which Copy takes too", text.len() - most));
+    }
+    out
+}
+
 fn about(input: &serde_json::Value) -> String {
     let Some(map) = input.as_object() else { return String::new() };
     let value = |v: &serde_json::Value| v.as_str().map_or_else(|| v.to_string(), String::from);
@@ -154,6 +181,9 @@ fn new_block(entry: &AgentEntry, app: &App) -> Block {
         AgentEntry::Text(_) => Block::Answer(Answer::default()),
         AgentEntry::Thinking(_) => Block::Thinking { text: String::new(), open: false },
         AgentEntry::ToolCall { name, input, .. } => Block::Tool(Tool {
+            asked: rich::data(&input.to_string(), None, drawn).into(),
+            answered: None,
+            file: ["path", "file"].iter().find_map(|key| input.get(*key)?.as_str()).map(String::from),
             name: visible(name),
             about: about(input),
             input: visible(&serde_json::to_string_pretty(input).unwrap_or_default()),
@@ -167,7 +197,7 @@ fn new_block(entry: &AgentEntry, app: &App) -> Block {
             "cancelled" => Block::Note { text: "Stopped.".into(), failed: false },
             other => Block::Note { text: format!("The answer ended early: {}", visible(other)), failed: false },
         },
-        AgentEntry::Done => Block::End { input: app.agent_total_in, output: app.agent_total_out },
+        AgentEntry::Done => Block::End { input: app.chat.total_in, output: app.chat.total_out },
         AgentEntry::Usage { .. } => Block::Nothing,
     }
 }
@@ -177,13 +207,13 @@ impl Transcript {
     pub fn sync(&mut self, app: &App) {
         if app.agent_turn() != self.turn {
             self.turn = app.agent_turn();
-            if app.agent_transcript.is_empty() && app.agent_history.is_empty() {
+            if app.chat.transcript.is_empty() && app.chat.history.is_empty() {
                 // The session was cleared.
                 self.blocks.clear();
             }
             self.base = self.blocks.len();
         }
-        for (i, entry) in app.agent_transcript.iter().enumerate() {
+        for (i, entry) in app.chat.transcript.iter().enumerate() {
             let at = self.base + i;
             if at == self.blocks.len() {
                 self.blocks.push(new_block(entry, app));
@@ -200,6 +230,7 @@ impl Transcript {
                 (Block::Tool(tool), AgentEntry::ToolCall { result: Some(result), is_error, .. })
                     if tool.result.is_none() =>
                 {
+                    tool.answered = Some(rich::data(result, tool.file.as_deref(), drawn).into());
                     tool.result = Some(visible(result).into());
                     tool.failed = *is_error;
                 }
@@ -226,6 +257,30 @@ impl Transcript {
             .collect();
         texts.reverse();
         texts.join("\n\n")
+    }
+
+    pub fn has_question(&self) -> bool {
+        self.blocks.iter().any(|b| matches!(b, Block::Question(_)))
+    }
+
+    /// The questions and what was answered to each, without the tools and the reasoning.
+    pub fn turns(&self) -> Vec<Turn> {
+        let mut turns: Vec<Turn> = Vec::new();
+        for block in &self.blocks {
+            match (block, turns.last_mut()) {
+                (Block::Question(question), _) => turns.push(Turn { question: question.clone(), answer: String::new() }),
+                // The lines about what a run cost are not part of an answer.
+                (Block::Answer(answer), Some(turn)) if !answer.source.trim_start().starts_with("[profile]") => {
+                    let answer = answer.source.trim();
+                    if !turn.answer.is_empty() && !answer.is_empty() {
+                        turn.answer.push_str("\n\n");
+                    }
+                    turn.answer.push_str(answer);
+                }
+                _ => {}
+            }
+        }
+        turns
     }
 
     /// Everything that was asked and answered, as Markdown.

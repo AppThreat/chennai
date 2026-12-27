@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 use crate::args::Args;
-use crate::state::settings::{Settings, Theme};
+use crate::state::settings::Settings;
+use crate::state::themes::Places;
 use crate::state::projects::{self, Sessions};
 use crate::state::{Section, State};
 use crate::{bridge, environment, menu, views};
@@ -36,6 +37,14 @@ enum Chord {
     Step(isize),
     Travel(bool),
     Sidebar,
+    Export,
+    /// Larger or smaller code, or the usual size.
+    CodeSize(i8),
+    Preferences,
+    NewTab,
+    CloseTab,
+    /// To the next tab, or the one before.
+    Tab(isize),
 }
 
 fn chord(ev: &KeyEvent) -> Option<Chord> {
@@ -52,6 +61,15 @@ fn chord(ev: &KeyEvent) -> Option<Chord> {
     if ev.mods.alt {
         return None;
     }
+    // Tabs step as in a browser: the brackets with Shift, or the Page keys.
+    let primary = if cfg!(target_os = "macos") { ev.mods.cmd } else { ev.mods.ctrl };
+    let bracket = |a, b| ev.mods.shift && (ev.is_command(a) || ev.is_command(b));
+    if bracket('[', '{') || (primary && ev.key == Key::PageUp) {
+        return Some(Chord::Tab(-1));
+    }
+    if bracket(']', '}') || (primary && ev.key == Key::PageDown) {
+        return Some(Chord::Tab(1));
+    }
     if let Some(at) = (0..9).find(|i| ev.is_command(digit(*i))) {
         return Some(Chord::Project(at));
     }
@@ -59,6 +77,20 @@ fn chord(ev: &KeyEvent) -> Option<Chord> {
         Some(Chord::OpenFolder)
     } else if ev.is_command('k') {
         Some(Chord::Palette)
+    } else if ev.is_command('e') {
+        Some(Chord::Export)
+    } else if ev.is_command('=') || ev.is_command('+') {
+        Some(Chord::CodeSize(1))
+    } else if ev.is_command('-') {
+        Some(Chord::CodeSize(-1))
+    } else if ev.is_command('0') {
+        Some(Chord::CodeSize(0))
+    } else if ev.is_command(',') {
+        Some(Chord::Preferences)
+    } else if ev.is_command('t') {
+        Some(Chord::NewTab)
+    } else if ev.is_command('w') {
+        Some(Chord::CloseTab)
     } else if ev.is_command('[') || ev.is_command(']') {
         Some(Chord::Travel(ev.is_command(']')))
     } else {
@@ -75,9 +107,18 @@ fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if chord == Chord::Palette {
             s.palette.open = None;
         }
+        if chord == Chord::Preferences {
+            s.preferences = None;
+        }
         return true;
     }
-    if !s.ready() && !matches!(chord, Chord::OpenFolder | Chord::Project(_) | Chord::Step(_)) {
+    if chord == Chord::CloseTab {
+        return s.close_tab_or_window(tx);
+    }
+    if !s.ready() && !matches!(chord, Chord::OpenFolder | Chord::Project(_) | Chord::Step(_) | Chord::Preferences) {
+        return false;
+    }
+    if matches!(chord, Chord::NewTab | Chord::Tab(_)) && !s.has_tabs() {
         return false;
     }
     match chord {
@@ -85,9 +126,15 @@ fn keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Chord::Step(by) => s.step_project(by, tx),
         Chord::OpenFolder => views::start::choose_folder(tx),
         Chord::Palette => s.open_palette(),
-        Chord::Go(section) => s.go(section),
+        Chord::Export => s.open_export(tx),
+        Chord::Go(section) => s.visit(section, tx),
         Chord::Travel(forward) => s.travel(forward, tx),
         Chord::Sidebar => s.sidebar.toggle(),
+        Chord::CodeSize(step) => s.size_code(step, tx),
+        Chord::Preferences => s.show_preferences(),
+        Chord::NewTab => s.new_tab(tx),
+        Chord::Tab(by) => s.step_tab(by, tx),
+        Chord::CloseTab => {}
     }
     true
 }
@@ -107,6 +154,10 @@ fn unhandled(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if ev.key == Key::Text("?".into()) {
         s.keys_shown = true;
+        return true;
+    }
+    if ev.key == Key::Text("w".into()) {
+        s.toggle_wrap(tx);
         return true;
     }
     views::key(s, ev, tx)
@@ -143,6 +194,7 @@ const TIME_TO_END: Duration = Duration::from_secs(30);
 fn quit(s: &mut State, _: &mut Tx) {
     s.save_settings();
     s.remember_projects();
+    s.save_all_tabs();
 }
 
 /// Everything that runs for any project is ended, on a thread: the window is gone by then, and
@@ -173,6 +225,8 @@ pub fn app_sized(mut state: State, size: (f32, f32)) -> App<State> {
     let entries = state.menu.clone();
     let app = App::new(spec)
         .with_state(state)
+        // Without a graphics processor, or with a slow one, nothing is blurred.
+        .blur_policy(rune::BlurPolicy::Auto)
         // The command line is chennai's own and was read already.
         .args(Vec::<String>::new())
         .on_quit(quit)
@@ -193,23 +247,28 @@ pub fn run(args: Args) -> Result<(), String> {
     if cfg!(target_os = "linux") && !has_display(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty())) {
         return Err("there is no display (neither DISPLAY nor WAYLAND_DISPLAY is set). Use `chennai` in a terminal here.".into());
     }
-    let theme = match &args.theme {
-        Some(word) => Some(Theme::parse(word).ok_or("--theme is light, dark or system")?),
-        None => None,
-    };
     let _process = chennai::startup::prepare_process(args.sandbox, || {})?;
     chennai::shared::places::configure(args.work_dir.as_deref())?;
     chennai::startup::use_rules(&[])?;
     let path = args.path.clone();
+    let theme = args.theme.clone();
     let mut state = State::new(args);
+    state.themes.places = Places::of_user();
     state.remember_in(Settings::file());
-    state.settings.theme = theme.unwrap_or(state.settings.theme);
+    if let Some(word) = theme {
+        state.settings.theme_word(&word);
+        state.load_theme();
+        if let Some(why) = state.themes.problem.take() {
+            return Err(format!("--theme is light, dark, system, ghostty or the name of a theme. {why}"));
+        }
+    }
     state.shell = environment::ask_in_background();
     let (width, height) = (state.settings.width, state.settings.height);
     let size = if width >= MIN.0 && height >= MIN.1 { (width, height) } else { SIZE };
     let app = app_sized(state, size);
     let handle = app.handle();
     app.on_ready(move |_| {
+        handle.update(State::say_theme_problem);
         if let Some(path) = path.clone() {
             handle.update(move |s, _| bridge::open(s, path));
         }

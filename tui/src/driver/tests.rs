@@ -100,16 +100,16 @@ fn events_of_the_agent_are_a_change_and_the_end_saves_a_report() {
     let reports = tempfile::tempdir().unwrap();
     let mut driver = driver(reports.path());
     let (tx, rx) = mpsc::channel();
-    driver.app.agent_active = true;
-    driver.app.agent_rx = Some(rx);
+    driver.app.chat.active = true;
+    driver.app.chat.rx = Some(rx);
     assert!(!driver.tick());
     tx.send(AgentEvent::TextDelta("made up".into())).unwrap();
     assert!(driver.tick());
     assert!(!driver.tick());
     tx.send(AgentEvent::Done).unwrap();
     assert!(driver.tick());
-    assert!(!driver.app.agent_active);
-    assert!(driver.app.agent_report_saved);
+    assert!(!driver.app.chat.active);
+    assert!(driver.app.chat.report_saved);
     assert_eq!(std::fs::read_dir(reports.path()).unwrap().count(), 1);
 }
 
@@ -167,16 +167,16 @@ fn a_question_starts_a_run_whose_events_wake_the_interface() {
     driver.provider = Some(Arc::new(NoModel));
     driver.app.enable_agent();
     driver.app.execute("what is in here?");
-    assert!(driver.app.agent_active);
-    while driver.app.agent_rx.is_none() {
+    assert!(driver.app.chat.active);
+    while driver.app.chat.rx.is_none() {
         driver.tick();
     }
-    while driver.app.agent_active {
+    while driver.app.chat.active {
         woken.recv_timeout(Duration::from_secs(60)).unwrap();
         driver.tick();
     }
-    assert!(driver.app.agent_transcript.iter().any(|e| matches!(e, AgentEntry::Error(_))));
-    assert!(driver.app.agent_report_saved);
+    assert!(driver.app.chat.transcript.iter().any(|e| matches!(e, AgentEntry::Error(_))));
+    assert!(driver.app.chat.report_saved);
 }
 
 #[test]

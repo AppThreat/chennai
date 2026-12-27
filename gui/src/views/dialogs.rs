@@ -6,7 +6,8 @@ use crate::state::{Section, State};
 use chennai::agent::markdown::visible;
 use chennai::findings::Choice;
 use chennai::keys::Action;
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
+use crate::state::scrolls::Watched;
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput, Toast, ToastRegion};
 
 fn reason_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -125,7 +126,7 @@ fn keys(s: &State, k: &Kit, layer: &mut Vec<El>) {
         col().w_full().child(heading).children(super::keys::KEYS.iter().filter(|l| l.section == section).map(row_of))
     });
     let height = (s.window.get().1 - 200.0).max(240.0);
-    let list = col().key("key-list").w_full().max_h(height).min_h(0.0).scroll(ScrollSpec::default()).children(parts);
+    let list = col().key("key-list").w_full().max_h(height).min_h(0.0).scroll(ScrollSpec::default()).faded(&s.scrolls).children(parts);
     Dialog::new("keys", "Keys")
         .open(true)
         .width(560.0)
@@ -144,10 +145,61 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
         Does::Own(own) => match own {
             Own::OpenFolder => super::start::choose_folder(tx),
             Own::Close => s.shut(tx),
-            Own::Theme => s.next_theme(tx),
+            Own::Theme => s.open_theme_picker(tx),
+            Own::CodeSize(step) => s.size_code(step, tx),
+            Own::Wrap => s.toggle_wrap(tx),
             Own::Keys => s.keys_shown = true,
+            Own::Preferences => s.show_preferences(),
             Own::Sidebar => s.sidebar.toggle(),
+            Own::Export => s.open_export(tx),
+            Own::ShowExport => s.show_export(tx),
             Own::Go(section) => s.go(section),
+            Own::NewTab => {
+                if !s.has_tabs() {
+                    s.go(crate::state::Section::Agent);
+                }
+                s.new_tab(tx);
+            }
+            Own::CloseTab => {
+                if s.can_close_tab() {
+                    s.close_tab(s.tab_at(), tx);
+                } else {
+                    s.toast("There is no tab to close here", tx);
+                }
+            }
+            Own::NextTab => s.step_tab(1, tx),
+            Own::PreviousTab => s.step_tab(-1, tx),
+            Own::RenameTab => {
+                s.go(crate::state::Section::Agent);
+                s.rename_conversation(s.agent.tabs.at, tx);
+            }
+            Own::PinResult => {
+                s.go(crate::state::Section::Explore);
+                s.pin_result();
+            }
+            Own::ResultInTab => {
+                s.go(crate::state::Section::Explore);
+                s.result_in_new_tab(tx);
+            }
+            Own::Earlier => {
+                s.go(crate::state::Section::Agent);
+                s.list_conversations(tx);
+            }
+            Own::FileInTab => match s.files.file.clone() {
+                Some(file) => s.file_in_new_tab(&file, tx),
+                None => s.toast("No file is shown in Files", tx),
+            },
+            Own::Graph => s.palette_graph(tx),
+            Own::Tree if s.has_call_tree() => s.show_call_tree(tx),
+            Own::Tree => s.toast("Choose a method that calls others, in a table of methods.", tx),
+            Own::Code => s.toggle_graph_code(tx),
+            Own::Fit => s.fit_graph(tx),
+            Own::Find => {
+                if let Some(shown) = s.graph_shown_mut() {
+                    shown.find.focused = true;
+                    tx.focus("graph-find", false);
+                }
+            }
         },
         Does::File(file) => s.open_code(&file, None),
         Does::Core(index) => {
@@ -244,6 +296,7 @@ fn palette(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .mt(8.0)
         .gap(1.0)
         .scroll(ScrollSpec::default())
+        .faded(&s.scrolls)
         .children(rows);
     if open.items.is_empty() && !open.searching {
         list = list.child(text("Nothing fits these words.").font(k.ty.ui).color(k.c.text_muted).px(10.0));
@@ -267,13 +320,141 @@ pub fn toasts(s: &State, k: &Kit, layer: &mut Vec<El>) {
     }
     let region = s.toasts.iter().fold(ToastRegion::new(), |region, toast| {
         let id = toast.id;
-        region.toast(
-            Toast::new(format!("toast-{id}"), toast.text.clone())
-                .on_close(move |s: &mut State| s.toasts.retain(|t| t.id != id))
-                .build(k),
-        )
+        let mut shown = Toast::new(format!("toast-{id}"), toast.text.clone())
+            .wrap_title(true)
+            .on_close(move |s: &mut State| s.toasts.retain(|t| t.id != id));
+        if toast.file {
+            shown = shown.action(k, "Show in folder", false, State::show_export);
+        }
+        region.toast(shown.build(k))
     });
     layer.push(region.build(k));
+}
+
+fn close_conversation(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(app) = s.app() else { return };
+    let Some(at) = s.agent.closing.and_then(|id| s.agent.tabs.index_of(id)) else { return };
+    let title = s.agent.title(app, at);
+    let kept = match app.keeps_conversations() {
+        true => "what has arrived of the answer is kept with the conversation",
+        false => "what has arrived of the answer is not kept",
+    };
+    Dialog::new("close-conversation", "Stop and close this conversation?")
+        .open(true)
+        .width(480.0)
+        .fit()
+        .body_padded(true)
+        .on_close(|s: &mut State| s.agent.closing = None)
+        .child(text(format!("\"{title}\" is not answered yet. Closing it stops the run, and {kept}.")).font(k.ty.ui).color(k.c.text_base).w_full().wrap())
+        .child(
+            row()
+                .w_full()
+                .pt(14.0)
+                .gap(8.0)
+                .justify_end()
+                .child(Button::new("Keep it open").variant(ButtonVariant::Outline).on_press(|s: &mut State, _: &mut Tx| s.agent.closing = None).build(k).key("close-keep"))
+                .child(
+                    Button::new("Stop and close")
+                        .variant(ButtonVariant::Submit)
+                        .on_press(|s: &mut State, tx: &mut Tx| s.close_asked_conversation(tx))
+                        .build(k)
+                        .key("close-stop"),
+                ),
+        )
+        .build(k, layer);
+}
+
+fn kept_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(list) = &mut s.agent.kept_list else { return false };
+    let last = list.listed().len().saturating_sub(1);
+    match ev.key {
+        Key::Down => list.at = (list.at + 1).min(last),
+        Key::Up => list.at = list.at.saturating_sub(1),
+        Key::Enter => {
+            let at = list.at;
+            s.open_kept(at, tx);
+            return true;
+        }
+        _ => return false,
+    }
+    tx.scroll_into_view_in("kept-list", format!("kept-{}", list.at));
+    true
+}
+
+/// When a conversation was begun, on the clock of the user.
+fn when(millis: u64) -> String {
+    let utc = chrono::DateTime::from_timestamp_millis(millis as i64).unwrap_or_default();
+    utc.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()
+}
+
+fn kept_conversations(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(kept) = &s.agent.kept_list else { return };
+    let filter = TextInput::new(&kept.filter)
+        .label("Filter the conversations")
+        .placeholder("Filter by words of the first question")
+        .leading_icon(k.glyph.search)
+        .on_edit(|s: &mut State| &mut s.agent.kept_list.get_or_insert_default().filter)
+        .on_change(|s: &mut State, _| {
+            if let Some(list) = &mut s.agent.kept_list {
+                list.at = 0;
+            }
+        })
+        .on_key_preview(kept_keys)
+        .build(k)
+        .key("kept-filter")
+        .w_full()
+        .autofocus();
+    let listed = kept.listed();
+    let rows = listed.iter().take(100).enumerate().map(|(i, saved)| {
+        let question = visible(&saved.first_question.split_whitespace().collect::<Vec<_>>().join(" "));
+        let count = saved.questions;
+        let about = format!("{}, {count} question{}", when(saved.begun), if count == 1 { "" } else { "s" });
+        let mut out = col()
+            .key(format!("kept-{i}"))
+            .w_full()
+            .px(10.0)
+            .py(5.0)
+            .gap(1.0)
+            .radius(k.radius.md)
+            .role("option")
+            .a11y_selected(i == kept.at)
+            .label(format!("{question}. {about}"))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.open_kept(i, tx))
+            .hover_fill(k.c.hover)
+            .child(text(question).font(k.ty.ui_medium).color(k.c.text_base).w_full().truncate())
+            .child(text(about).font(k.ty.small).color(k.c.text_muted));
+        if i == kept.at {
+            out = out.fill(k.selection());
+        }
+        out
+    });
+    let mut list = col()
+        .key("kept-list")
+        .role("listbox")
+        .label("Earlier conversations")
+        .w_full()
+        .h(320.0)
+        .mt(8.0)
+        .gap(1.0)
+        .scroll(ScrollSpec::default())
+        .children(rows);
+    if listed.is_empty() {
+        let why = match &kept.all {
+            None => "Reading them",
+            Some(all) if all.is_empty() => "No conversation is kept for this project.",
+            Some(_) => "Nothing fits these words.",
+        };
+        list = list.child(text(why).font(k.ty.ui).color(k.c.text_muted).px(10.0));
+    }
+    Dialog::new("kept", "Earlier conversations")
+        .open(true)
+        .width(560.0)
+        .fit()
+        .body_padded(true)
+        .on_close(|s: &mut State| s.agent.kept_list = None)
+        .child(filter)
+        .child(list)
+        .build(k, layer);
 }
 
 /// Something that floats above the page and takes the keys for itself while it is open.
@@ -284,8 +465,10 @@ struct Floating {
 
 /// Everything that is modal, the last one on top. What is above the page is drawn from here only,
 /// so what the keys are told about is what is seen. [`super::view`] checks that in debug builds.
-const FLOATING: [Floating; 9] = [
+const FLOATING: [Floating; 15] = [
     Floating { open: more_open, draw: |s, k, layer| super::detail::more_menu(s).build_overlay(k, layer) },
+    Floating { open: super::export::menu_open, draw: |s, k, layer| super::export::menu(s).build_overlay(k, layer) },
+    Floating { open: |s| s.export.again.is_some(), draw: super::export::again },
     Floating { open: |s| s.findings.reason.is_some(), draw: reason },
     Floating { open: |s| s.link.is_some(), draw: link },
     Floating { open: |s| s.keys_shown, draw: keys },
@@ -294,6 +477,11 @@ const FLOATING: [Floating; 9] = [
     Floating { open: |s| s.patching.is_some(), draw: super::compare::confirm },
     Floating { open: |s| s.workflows.ask.is_some(), draw: super::workflows::ask },
     Floating { open: |s| s.closing.is_some(), draw: super::projects::close_question },
+    Floating { open: |s| s.agent.closing.is_some(), draw: close_conversation },
+    Floating { open: |s| s.agent.kept_list.is_some(), draw: kept_conversations },
+    Floating { open: |s| s.preferences.is_some(), draw: super::settings::view },
+    // Settings opens it, so it is above them.
+    Floating { open: |s| s.themes.picker.is_some(), draw: super::themes::view },
 ];
 
 /// The menu of further actions belongs to a finding that is on screen.
@@ -313,7 +501,18 @@ impl State {
     }
 }
 
+/// A soft blur over the window behind a dialog. A menu blurs only what is behind itself.
+fn blur(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let (width, height) = s.window.get();
+    let backdrop = el().key("backdrop").absolute(0.0, 0.0).size(width, height).backdrop_blur(5.0);
+    layer.push(backdrop.token_motion(k.motion.overlay).a11y_hidden());
+}
+
 pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    // The first two of the floating things are menus.
+    if s.effects.get() && FLOATING[2..].iter().any(|f| (f.open)(s)) {
+        blur(s, k, layer);
+    }
     for floating in FLOATING.iter().filter(|f| (f.open)(s)) {
         (floating.draw)(s, k, layer);
     }

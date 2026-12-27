@@ -52,6 +52,50 @@ interface, and the first page offers to open again those that were open when eit
 
 ![The workflows of one project beside the list of several projects](images/desktop-projects.png)
 
+## Tabs
+
+Agent, Explore and Files each have a strip of tabs, and every project has its own. Cmd+T (Ctrl+T on Linux and Windows)
+or the `+` of the strip opens a tab, and Cmd or Ctrl with W, the cross of a tab or a click with the middle button closes
+one. When there is nothing to close, Cmd+W closes the window on macOS as before. Cmd or Ctrl with Shift and `[` or `]`,
+or with Page Up and Page Down, goes to the tab before and after. Tabs can be dragged into another order, and a strip
+with many of them scrolls. Each tab keeps where it was scrolled to, what was chosen and filtered, and what was typed but
+not sent.
+
+Each tab of Agent is a conversation of its own, and several are answered at the same time. Views and queries of the project can be opened meanwhile. The mark of a tab shows with its
+shape whether it runs (a triangle), waits for its turn (a clock), has something new (a dot) or failed (a cross), and
+the tooltip and the name for a screen reader say it in words. Its title is the first question; a double
+click or F2 gives it another name. Closing a conversation that is not answered yet asks first and stops the run. What had
+arrived of the answer is kept with the conversation, marked as stopped. How many conversations are answered at once, over all projects, is
+`conversations_at_once` in the [limits](configuration.md#limits-for-several-projects), which is 4 unless you change it.
+
+A result of a new query goes to the tab that asked for it, where Back still reaches the earlier one. Pin the tab (`p`)
+to keep what it shows: the next result then comes in a new tab. `o` opens the shown result in a new tab. In
+Files, a click shows a file in the tab on screen and `t`, or the button above the file, opens it in a tab of its own.
+The tree and its filter are the same in every tab.
+
+The tabs of each project come back when it is opened again. Conversations are read from those that are kept in the
+project, files by their paths, and a result only as the command or view that gave it, with "Run again": nothing is
+run, sent to a model or evaluated by itself. A question for a model is not offered to be run again. Text that was
+typed but not sent comes back too, unless it looks like a secret. With `conversations = false` no conversation is named in what is remembered. "Earlier"
+(`h`) lists the conversations that are kept for the project, filtered by the words of their first question, and opens
+one in a tab.
+
+## Settings
+
+Cmd or Ctrl and the comma open the settings page, as do the File menu and the command palette, also while no project
+is open. It shows and changes what `~/.config/chennai/config.toml` says about how much happens at once, whether
+conversations are kept, and the provider, model and effort ([configuration](configuration.md)), and it has the theme
+of the window. Each line says when a change applies: conversations and workflows at once and keeping conversations
+apply at once, model calls and analyzers at once after chennai is started again, and provider, model and effort to
+projects and workflows that are started afterwards. Where a command-line option or an environment variable wins over
+the file, the line says which. A key of a model is never shown or written: the page names the variable that it comes
+from and says whether it is set.
+
+The file is read each time the page is opened. A change keeps its comments, its order and the keys that the page does
+not show, and is written to another file that then takes its place. A file that chennai cannot read is left as it is,
+with what is wrong with it on the page. "Open the file" opens it in the editor of `VISUAL` or `EDITOR` when that one
+has a window of its own, and otherwise in what the system opens a text file with.
+
 ## What it shows
 
 ### Overview
@@ -79,6 +123,24 @@ copied as CSV. Data flows are shown as steps beside the code. Back and forward r
 
 ![A data flow with its steps marked in the code](images/desktop-flows.png)
 
+A result that has a graph can be shown as one with the switch beside its title or with `g`: data flows, callers,
+callees, dominators and the nodes of a query or of a CPGQL expression, which are asked of the engine when the switch is
+used. When the engine no longer has the result of an expression, the window asks before it evaluates the expression
+again. The call tree of the chosen method is shown with `t`. Each node has its label, its kind and its `file:line`.
+Sources, sinks and sanitizers are named and differ in colour and shape.
+
+![Data flows as a graph, with the code of the chosen step](images/desktop-graph.png)
+
+The code of the chosen node is beside the graph, its neighbours are marked, and Enter opens it in Files. A small window
+shows the graph alone until `v` adds the code below it. The wheel, a pinch and `+` and `-` zoom, dragging pans, `0`
+shows the whole graph and `f` finds a node by its label or file. The arrow keys that point the way the edges go follow
+them, the other two step across a layer, and Shift with an arrow pans. Pointing at a node or an edge dims what is not
+connected with it. A graph too large to be read when fitted opens at its start, with a small map of the whole.
+
+A graph of more than 150 nodes starts with the nodes of each file, or of each method when there is one file, closed
+into a group. A click, Enter or `o` opens a group, and `o` closes it again. At most 800 nodes are drawn. The view says
+when nodes are left out, and the list stays.
+
 ### Components
 
 Components lists the software bill of materials with licences, package URLs, the vulnerabilities that the BOM names and the
@@ -103,15 +165,96 @@ Agent answers questions about the code while you watch. Tool calls can be opened
 code, and a web link shows its full address and asks first. The keys of the model come from the environment, as for the
 terminal interface. The window never asks for a key.
 
+## Saving to a file
+
+The Export button, Cmd+E (Ctrl+E on Linux and Windows), the File menu and the palette save what a section shows through
+the system's save dialog. The dialog proposes a name from the project, the query and the time, and starts in the folder
+that was used last. The message afterwards names the file and can show its folder. A Linux desktop without a portal has
+no such dialog: the file is then saved in that folder, or in Downloads, and the message says where. The menu lists the formats that fit:
+
+| What is shown | Markdown | JSON | CSV | GraphML |
+| --- | --- | --- | --- | --- |
+| Conversation | yes | yes | no | no |
+| Table of a query or view | yes | yes | yes | when the rows are nodes of the code graph or name relations |
+| Callers, callees, call tree, dominators and other relations | yes | yes | yes | yes |
+| Data flows | yes | yes | no | yes |
+| Findings, all or one | yes | yes | no | no |
+
+A conversation is saved as its questions and answers only: tool calls, what they were given and gave back, and the
+reasoning are left out, and what looks like a secret is replaced. Findings have secrets replaced too.
+Tables, data flows and graphs are saved with the code as it is in the project, so a password in the code is also in the
+file.
+
+All rows of a result are saved. While a filter is set, the menu also offers the rows that are listed. Every format says
+when a limit left rows out: JSON has `"cut": true`, Markdown and CSV end with a line that says so (remove that last line
+before the CSV is read as data), and GraphML has `cut` on the graph.
+
+JSON has `"schema": "chennai.export.v1"`, the `kind` (`conversation`, `table`, `flows`, `findings` or `graph`), the
+query, the project, the time, the version of chennai, the `total` and `cut`. For an expression that was evaluated, it
+also has in `result` everything that the engine returned, not only the columns of the table. A CSV cell that a
+spreadsheet would run as a formula starts with a `'`.
+
+In GraphML, nodes have `label`, `kind`, `file`, `line` and `code`, and edges have `kind`. yEd shows it laid out, with
+the label and the place of each node, and with sources, sinks and sanitizers in colours and shapes of their own. Gephi,
+networkx and igraph read it too. Gephi joins edges between the same two nodes unless the import dialog is told not to.
+For data flows the steps are the nodes, equal places are one node, and the kind says which is a source, a sink or a
+sanitizer. For the nodes of a query the edges are those that the code graph has among them (AST, CFG, CALL,
+REACHING_DEF, ARGUMENT, CONTAINS and others), and `CALLS` from a method to a method that it calls, up to 5000 nodes.
+
+![Exported data flows in yEd](images/graph-yed.png)
+
+The engine holds the results of the last expressions. When it no longer has one, the window asks before it evaluates the
+expression again. The answer of an `:atom_*` tool that was typed in Explore is only text on screen, so the engine is
+asked for it once more when it is saved. An engine from an older release cannot give the whole result or the graph of a
+query, and the window says so.
+
+## Code, patches and Markdown
+
+Code is coloured in the language of the file and drawn with indent guides. The lines of the findings and of the steps
+of a path are marked, and marked again beside the scroll bar, where a click goes to the line. Long lines scroll
+sideways, or wrap after `w` or "Wrap long lines" of the palette. Cmd or Ctrl with plus, minus and 0 makes code text
+larger, smaller and as it was. A selection can reach over many lines and is copied as it is in the file. A patch has
+the line numbers of the old and the new file, and marks what changed inside a line.
+
+Answers, explanations and tool calls are drawn as Markdown: prose in a column of about 76 characters, tables and code
+as wide as there is room, each block of code with its language and a button that copies it, and Mermaid blocks as
+diagrams. A diagram that cannot be drawn is shown as its source. A list of records that a tool returns is drawn as a
+table, other data as coloured JSON. No picture or other file is fetched.
+
+## Themes
+
+The theme button of the sidebar, "Choose a theme" of the View menu and the palette open the list of
+themes. The window takes each theme that the arrows move to, Enter keeps it and Escape goes back. The list can be
+searched and narrowed to light or dark themes. `System`, `Light` and `Dark` are the themes of the window itself, and
+`System` is the usual one.
+
+The other themes are [Ghostty](https://ghostty.org/docs/features/theme) themes: files with `background`, `foreground`,
+`palette` and a few more lines. They are read from `~/.config/ghostty/themes` (or below `XDG_CONFIG_HOME`), from
+`~/.config/chennai/themes`, and from an installed Ghostty. Eight are built in: Catppuccin Latte and Mocha, Dracula,
+Nord, One Half Light, Rose Pine and Rose Pine Dawn, and Solarized Light, whose licences are in the notices of a
+release. "As Ghostty" follows the `theme` of the Ghostty config, a light and a dark one included, and the colours that
+the config sets itself. Where a colour of a theme cannot be read on its background, the window uses one that can.
+
+`--theme` takes `light`, `dark`, `system`, `ghostty` or the name of a theme.
+
 ## Keys
 
 `?` lists all keys. Cmd+K, or Ctrl+K on Linux and Windows, searches views, commands, findings and files. `/` goes to the filter of a
 section. Cmd+Option with 1 to 7 on macOS, or Alt on Linux and Windows, goes to a section; Cmd or Ctrl with a number goes to
 a project.
 
+## Effects
+
+The window behind a dialog or the command palette is softly blurred, as is what is behind a menu. Scrolling areas fade
+at an edge where more follows, a section and an opened block fade in, and a small light turns beside what runs. None of
+this delays a key or a click, and a window in which nothing changes draws no frames. Blur, fades and the added motion
+are off when the system asks for reduced motion or reduced transparency, and when there is no graphics processor that
+can blur.
+
 ## What it keeps
 
-The theme, the size of the window and the section are kept in `~/.config/chennai/gui.json`, the list of projects in
-`~/.config/chennai/sessions.json`. Decisions go to the
+The theme, the size of code text, whether long lines wrap, the size of the window and the section are kept in
+`~/.config/chennai/gui.json`, the list of projects in `~/.config/chennai/sessions.json`, and the tabs of each project in
+`~/.config/chennai/tabs.json`. Decisions go to the
 same file in the project as those of `chennai triage`. The program contacts nothing by itself. The analyzers and the model
 that you configure do what they do for the terminal interface.

@@ -4,6 +4,8 @@
 use super::code::{self, Mark, MarkKind};
 use super::common;
 use super::findings::severity_badge;
+use super::rich as views;
+use crate::state::rich;
 use crate::state::scrolls::Watched;
 use crate::state::State;
 use crate::state::findings::Tab;
@@ -12,7 +14,7 @@ use chennai::agent::finding::Finding;
 use chennai::agent::markdown::{review_words, visible};
 use chennai::findings::{Choice, Place, found_by_audit};
 use rune::{El, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Menu, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Markdown, Menu, MenuItem};
 
 /// The room for the finding.
 #[derive(Debug, Clone, Copy)]
@@ -183,7 +185,7 @@ fn path_and_code(s: &State, k: &Kit, space: Room) -> El {
         Some(doc) if doc.file == place.file => {
             // A narrow view does not spend its width on the indentation that the lines share.
             let shift = if space.compact() { doc.indentation_around(place.line) } else { 0 };
-            code::view_shifted(k, &s.scrolls, code::KEY, doc.clone(), marks, shift)
+            code::view_shifted(s, code::KEY, doc.clone(), marks, shift)
         }
         _ => code::message(k, "code-reading", "Reading the file..."),
     };
@@ -237,31 +239,25 @@ fn explanation(s: &State, k: &Kit, finding: &Finding) -> El {
     };
     // The title and the severity are above the tabs.
     let below = words.iter().skip_while(|l| matches!(l.kind, Kind::Title | Kind::Summary | Kind::Blank));
-    let lines = below.map(|line| {
-        let (font, color) = match line.kind {
-            Kind::Heading => (k.ty.ui_medium, k.c.text_base),
-            Kind::Code => (k.ty.mono, k.c.text_base),
-            _ => (k.ty.ui, k.c.text_muted.mix(k.c.text_base, 0.5)),
-        };
-        let shown = if line.kind == Kind::Blank { " " } else { line.text.as_str() };
-        text(shown.to_string())
-            .font(font)
-            .color(color)
-            .pl(line.indent as f32 * 7.0)
-            .w_full()
-            .max_w(760.0)
-            .wrap()
-    });
-    prose(s, k, "Explanation", lines.collect())
+    let look = s.look.last();
+    let words = rich::explanation(below, &finding.sink.file);
+    let md = views::reading(Markdown::new(words));
+    let md = views::framed(&look, md, "explanation", true).key("explanation-text").render(&look.prose);
+    prose(s, k, "Explanation", vec![md.w_full()])
 }
 
-fn fact(k: &Kit, name: &str, value: String) -> El {
-    row()
+/// One line of what a finding rests on, when there is something to say.
+fn fact(k: &Kit, name: &str, value: String) -> Option<El> {
+    if value.is_empty() {
+        return None;
+    }
+    let words = row()
         .w_full()
         .gap(12.0)
-        .py(3.0)
+        .py(7.0)
         .child(text(name.to_string()).font(k.ty.ui).color(k.c.text_muted).w(128.0))
-        .child(text(visible(&value)).font(k.ty.ui).color(k.c.text_base).grow(1.0).min_w(0.0).wrap())
+        .child(text(visible(&value)).font(k.ty.ui).color(k.c.text_base).grow(1.0).min_w(0.0).wrap().selectable(true));
+    Some(col().w_full().max_w(760.0).child(words).child(col().w_full().h(1.0).fill(k.c.border_weak)))
 }
 
 fn evidence(s: &State, k: &Kit, finding: &Finding) -> El {
@@ -290,7 +286,7 @@ fn evidence(s: &State, k: &Kit, finding: &Finding) -> El {
         facts.push(fact(k, "How to fix", remediation.clone()));
     }
     facts.push(fact(k, "Fingerprint", finding.fingerprint.clone()));
-    prose(s, k, "Evidence", facts)
+    prose(s, k, "Evidence", facts.into_iter().flatten().collect())
 }
 
 pub fn view(s: &State, k: &Kit, space: Room) -> El {

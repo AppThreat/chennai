@@ -2,6 +2,7 @@
 //! result, with what failed and what is still running.
 
 mod flows;
+mod graph;
 mod table;
 
 use super::common;
@@ -14,11 +15,13 @@ use chennai::views::View;
 use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 
+pub use graph::GRAPH;
+
 /// The key of the code beside a row or a step.
 pub const CODE: &str = "explore-code";
 const INPUT: &str = "explore-line";
 /// In a narrower window the details go under the result.
-const NARROW: f32 = 1040.0;
+pub const NARROW: f32 = 1040.0;
 
 /// A small button with its key.
 pub(super) fn button(label: impl Into<String>, act: impl Fn(&mut State, &mut Tx) + 'static) -> Button {
@@ -166,6 +169,7 @@ fn status(s: &State, k: &Kit) -> Option<El> {
                 .items_center()
                 .role("status")
                 .label(visible(&app.status))
+                .child(crate::views::running(k))
                 .child(text(visible(&app.status)).font(k.ty.ui).color(k.c.text_muted).shrink().truncate())
                 .child(button("Cancel  Esc", State::cancel_running).build(k).key("cancel")),
         );
@@ -235,15 +239,56 @@ fn intro(k: &Kit) -> El {
     )
 }
 
+/// A tab of the last time, whose result was not kept.
+fn earlier(k: &Kit, asked: &str) -> El {
+    col()
+        .key("restored")
+        .w_full()
+        .gap(8.0)
+        .pt(24.0)
+        .items_center()
+        .child(text("This tab showed the result of").font(k.ty.ui).color(k.c.text_muted))
+        .child(text(visible(asked)).font(k.ty.mono).color(k.c.text_base).max_w(600.0).wrap().selectable(true))
+        .child(text("Nothing was run when the window opened.").font(k.ty.small).color(k.c.text_muted))
+        .child(row().child(button("Run again", State::query_again).build(k).key("run-again")))
+}
+
+/// The switch between the list of a result, its graph and the call tree of the chosen method.
+fn switch(s: &State, k: &Kit) -> El {
+    let tree = s.graph().is_some_and(|g| g.tree);
+    let chosen = match s.graph() {
+        Some(_) if tree => 1 + usize::from(s.has_graph_of_result()),
+        Some(_) => 1,
+        None => 0,
+    };
+    let names: &[&str] = match (s.has_graph_of_result(), s.has_call_tree() || tree) {
+        (true, true) => &["List", "Graph  g", "Call tree  t"],
+        (false, true) => &["List", "Call tree  t"],
+        _ => &["List", "Graph  g"],
+    };
+    common::tabs(k, "as", "Show the result as", names, chosen, |s, i, tx| match i {
+        0 => s.show_as_graph(false, tx),
+        1 if s.has_graph_of_result() => s.show_as_graph(true, tx),
+        _ => s.show_call_tree(tx),
+    })
+}
+
 /// The section's page.
-pub fn view(s: &State, k: &Kit, _cx: &mut Cx<State>) -> El {
+pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
     let (width, height) = s.window.get();
     let narrow = width < NARROW;
     let body = failure(s, k).unwrap_or_else(|| match s.explore.shown_result() {
-        None => intro(k),
-        Some(shown) => match &shown.data {
-            Data::Table(t) => table::view(s, k, t, shown.number, narrow, height),
-            Data::Flows(f) => flows::view(s, k, f, narrow, height),
+        None => s.explore.restored.as_ref().map_or_else(|| intro(k), |r| earlier(k, &r.asked)),
+        Some(shown) => match (s.graph(), &shown.data) {
+            (Some(g), _) => graph::view(s, k, cx, g, narrow, height),
+            (None, Data::Table(t)) => {
+                let table = table::view(s, k, t, shown.number, narrow, height);
+                match s.has_graph() || s.has_call_tree() {
+                    true => col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(row().child(switch(s, k))).child(table),
+                    false => table,
+                }
+            }
+            (None, Data::Flows(f)) => flows::view(s, k, f, narrow, height),
         },
     });
     let mut page = col()
@@ -253,6 +298,7 @@ pub fn view(s: &State, k: &Kit, _cx: &mut Cx<State>) -> El {
         .min_h(0.0)
         .padding(12.0)
         .gap(8.0)
+        .child(super::tabs::view(s, k, cx))
         .child(command_line(s, k));
     if let Some(list) = suggestions(s, k) {
         page = page.child(list);
@@ -261,12 +307,19 @@ pub fn view(s: &State, k: &Kit, _cx: &mut Cx<State>) -> El {
     if let Some(status) = status(s, k) {
         page = page.child(status);
     }
-    page.child(body)
+    let number = s.explore.shown_result().map_or(0, |r| r.number);
+    let shown = format!("result-{}-{number}-{}", s.explore.tabs.list[s.explore.tabs.at].id, s.graph().is_some());
+    page.child(super::arrives(s, col().key(shown).w_full().grow(1.0).min_h(0.0).child(body)))
 }
 
 /// A key that nothing else took while this section is open. Returns whether it was used.
 pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.graph().is_some() && s.app().is_none_or(|a| a.failure.is_none()) && graph_key(s, ev, tx) {
+        return true;
+    }
     match &ev.key {
+        Key::Text(t) if t == "g" && s.has_graph() => s.show_as_graph(s.graph().is_none(), tx),
+        Key::Text(t) if t == "t" && s.has_call_tree() => s.show_call_tree(tx),
         Key::Text(t) if t == "/" => {
             s.explore.line.focused = true;
             tx.focus(INPUT, false);
@@ -287,6 +340,8 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(t) if t == "s" && s.explore.flows().is_some() => s.toggle_subflows(tx),
         Key::Text(t) if t == "m" && s.explore.flows().is_some() => s.toggle_mitigated(tx),
         Key::Text(t) if t == "e" => open_in_files(s),
+        Key::Text(t) if t == "p" && !s.explore.results.is_empty() => s.pin_result(),
+        Key::Text(t) if t == "o" && !s.explore.results.is_empty() => s.result_in_new_tab(tx),
         Key::Up | Key::Down if s.explore.flows().is_some() => s.move_flow(if ev.key == Key::Up { -1 } else { 1 }, tx),
         Key::Left | Key::Right if s.explore.flows().is_some() => {
             s.move_flow_step(if ev.key == Key::Left { -1 } else { 1 }, tx)
@@ -305,6 +360,59 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             None => return false,
         },
+        _ => return false,
+    }
+    true
+}
+
+/// The keys of a graph, before those of the section. Returns whether the key was one of them.
+fn graph_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(shown) = s.graph() else { return false };
+    let down = shown.view.as_ref().is_none_or(|v| v.down);
+    let chosen = shown.chosen_item();
+    let group = chosen.is_some_and(|i| shown.view.as_ref().is_some_and(|v| v.items[i].members > 0));
+    match &ev.key {
+        Key::Up | Key::Down | Key::Left | Key::Right if ev.mods.shift => {
+            let by = match ev.key {
+                Key::Up => [0.0, 60.0],
+                Key::Down => [0.0, -60.0],
+                Key::Left => [60.0, 0.0],
+                _ => [-60.0, 0.0],
+            };
+            s.pan_graph(by, tx);
+        }
+        Key::Up | Key::Down | Key::Left | Key::Right => {
+            let forward = matches!(ev.key, Key::Down | Key::Right);
+            // The arrows that point the way the edges go follow them; the others step across.
+            if matches!(ev.key, Key::Up | Key::Down) == down {
+                s.follow_edge(forward, tx);
+            } else {
+                s.step_across(if forward { 1 } else { -1 }, tx);
+            }
+        }
+        Key::Text(t) if t == "+" || t == "=" => s.zoom_graph(std::f32::consts::SQRT_2, tx),
+        Key::Text(t) if t == "-" => s.zoom_graph(std::f32::consts::FRAC_1_SQRT_2, tx),
+        Key::Text(t) if t == "0" => s.fit_graph(tx),
+        Key::Text(t) if t == "g" => s.show_as_graph(false, tx),
+        Key::Text(t) if t == "v" => s.toggle_graph_code(tx),
+        Key::Text(t) if t == "f" => {
+            if let Some(shown) = s.graph_shown_mut() {
+                shown.find.focused = true;
+                tx.focus("graph-find", false);
+            }
+        }
+        Key::Text(t) if t == "o" => {
+            if let Some(at) = chosen {
+                s.toggle_node_group(at, tx);
+            }
+        }
+        Key::Enter if group => {
+            if let Some(at) = chosen {
+                s.toggle_node_group(at, tx);
+            }
+        }
+        Key::Enter if chosen.is_some() => open_in_files(s),
+        Key::Escape if chosen.is_some() => s.choose_node(None, tx),
         _ => return false,
     }
     true

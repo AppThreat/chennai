@@ -1,6 +1,9 @@
 //! A patch as it is read: the files that it changes, each with its lines.
 
+use crate::state::source::colour;
 use chennai::agent::markdown::visible;
+use rune_kit::syntax::Paint;
+use std::ops::Range;
 
 /// What a line of a diff is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,10 +15,24 @@ pub enum Change {
     Kept,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line {
+    pub change: Change,
+    /// With its `+`, `-` or space.
+    pub text: String,
+    /// The number of the line in the old file and in the new one.
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    /// The colours of the code after the first character of `text`.
+    pub paints: Vec<(Range<usize>, Paint)>,
+    /// What of `text` differs from the line that it takes the place of.
+    pub inside: Option<Range<usize>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct File {
     pub name: String,
-    pub lines: Vec<(Change, String)>,
+    pub lines: Vec<Line>,
     pub added: usize,
     pub removed: usize,
     /// The diff of this file as it was written, byte for byte, which can be applied.
@@ -45,6 +62,8 @@ pub fn parse(text: &str) -> Vec<File> {
     let mut before = String::new();
     // What is left of the piece that is read, which tells a removed `--` line from a file.
     let (mut old, mut new) = (0usize, 0usize);
+    // The numbers of the next lines of the two files.
+    let (mut old_at, mut new_at) = (0u32, 0u32);
     for (at, whole) in lines.iter().enumerate() {
         let line = whole.trim_start_matches('\u{feff}').trim_end_matches(['\n', '\r']);
         let outside = old == 0 && new == 0;
@@ -70,6 +89,7 @@ pub fn parse(text: &str) -> Vec<File> {
             }
             if let Some(counts) = line.strip_prefix("@@ -") {
                 (old, new) = piece(counts);
+                (old_at, new_at) = starts_of(counts);
             }
             Change::Head
         } else {
@@ -93,12 +113,88 @@ pub fn parse(text: &str) -> Vec<File> {
         };
         let wide = line.chars().nth(WIDE).is_some();
         file.cut |= wide || file.lines.len() >= DRAWN;
+        let numbered = |at: &mut u32, has: bool| {
+            has.then(|| {
+                *at = at.saturating_add(1);
+                *at - 1
+            })
+        };
+        let old_line = numbered(&mut old_at, matches!(change, Change::Removed | Change::Kept));
+        let new_line = numbered(&mut new_at, matches!(change, Change::Added | Change::Kept));
         if file.lines.len() < DRAWN {
             let shown: String = line.replace('\t', "    ").chars().take(WIDE).collect();
-            file.lines.push((change, visible(&shown)));
+            let text = visible(&shown);
+            file.lines.push(Line { change, text, old: old_line, new: new_line, paints: Vec::new(), inside: None });
         }
     }
+    for file in &mut files {
+        paint(file);
+        mark_inside(&mut file.lines);
+    }
     files
+}
+
+/// Colour the code of each piece as the old and as the new file have it.
+fn paint(file: &mut File) {
+    let mut from = 0;
+    while from < file.lines.len() {
+        let end = (from + 1..file.lines.len()).find(|i| file.lines[*i].change == Change::Head).unwrap_or(file.lines.len());
+        for side in [Change::Removed, Change::Added] {
+            let of: Vec<usize> = (from..end)
+                .filter(|i| file.lines[*i].change == side || file.lines[*i].change == Change::Kept)
+                .collect();
+            let code = of.iter().map(|i| file.lines[*i].text.get(1..).unwrap_or_default().to_string()).collect();
+            for (i, coloured) in of.into_iter().zip(colour(&file.name, code)) {
+                file.lines[i].paints = coloured.paints;
+            }
+        }
+        from = end;
+    }
+}
+
+/// Where the lines that were put in the place of others differ from them.
+fn mark_inside(lines: &mut [Line]) {
+    let mut at = 0;
+    while at < lines.len() {
+        let removed = lines[at..].iter().take_while(|l| l.change == Change::Removed).count();
+        let added = lines[at + removed..].iter().take_while(|l| l.change == Change::Added).count();
+        for i in 0..removed.min(added) {
+            let (old, new) = (at + i, at + removed + i);
+            let (a, b) = differing(&lines[old].text, &lines[new].text);
+            lines[old].inside = a;
+            lines[new].inside = b;
+        }
+        at += (removed + added).max(1);
+    }
+}
+
+fn of_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// The part of each of two lines, after their first character, that is not in the other, widened
+/// to whole words. Lines with little in common are marked as a whole, which needs no mark.
+fn differing(old: &str, new: &str) -> (Option<Range<usize>>, Option<Range<usize>>) {
+    let (Some(a), Some(b)) = (old.get(1..), new.get(1..)) else { return (None, None) };
+    let same = |pairs: &mut dyn Iterator<Item = (char, char)>| {
+        pairs.take_while(|(a, b)| a == b).map(|(a, _)| a).collect::<Vec<char>>()
+    };
+    let mut head = same(&mut a.chars().zip(b.chars()));
+    while head.last().is_some_and(|c| of_word(*c)) {
+        head.pop();
+    }
+    let head: usize = head.iter().map(|c| c.len_utf8()).sum();
+    let mut tail = same(&mut a[head..].chars().rev().zip(b[head..].chars().rev()));
+    while tail.last().is_some_and(|c| of_word(*c)) {
+        tail.pop();
+    }
+    let tail: usize = tail.iter().map(|c| c.len_utf8()).sum();
+    let common = head + tail;
+    if common * 3 < a.trim().len().min(b.trim().len()) {
+        return (None, None);
+    }
+    let part = |line: &str| (head + tail < line.len()).then(|| 1 + head..1 + line.len() - tail);
+    (part(a), part(b))
 }
 
 impl File {
@@ -106,6 +202,13 @@ impl File {
     fn unnamed(&self) -> bool {
         self.text.contains("diff --git ") && !self.text.contains("\n--- ")
     }
+}
+
+/// The first lines of a piece in the old and the new file, from what follows `@@ -`.
+fn starts_of(counts: &str) -> (u32, u32) {
+    let first = |range: &str| range.trim_start_matches('+').split(',').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+    let mut parts = counts.split(' ');
+    (parts.next().map_or(0, first), parts.next().map_or(0, first))
 }
 
 /// The lines of the old and the new file that a piece has, from what follows `@@ -`.
@@ -138,10 +241,21 @@ mod tests {
         let text = "\u{feff}diff --git a/a b/a\r\n--- a/a\r\n+++ b/a\r\n@@ -1 +1 @@\r\n-x\u{c}\r\n+y\u{202e}\r\n";
         let files = parse(text);
         assert_eq!((files[0].name.as_str(), files[0].text.as_str(), files[0].cut), ("a", text, false));
-        assert!(files[0].lines.iter().all(|(_, l)| !l.contains(['\r', '\u{c}', '\u{202e}'])));
+        assert!(files[0].lines.iter().all(|l| !l.text.contains(['\r', '\u{c}', '\u{202e}'])));
         let long = format!("--- a\n+++ a\n@@ -0,0 +1,{} @@\n{}", DRAWN, "+z\n".repeat(DRAWN));
         let files = parse(&long);
         assert!(files[0].cut && files[0].text == long);
+    }
+
+    #[test]
+    fn lines_have_their_numbers_their_colours_and_what_changed_inside() {
+        let text = "--- a/A.java\n+++ b/A.java\n@@ -7,3 +9,3 @@\n class A {\n-    String name = old(\"a\");\n+    String name = fresh(\"a\");\n }\n";
+        let lines = &parse(text)[0].lines;
+        let numbers: Vec<(Option<u32>, Option<u32>)> = lines.iter().map(|l| (l.old, l.new)).collect();
+        assert_eq!(numbers[3..], [(Some(7), Some(9)), (Some(8), None), (None, Some(10)), (Some(9), Some(11))]);
+        let inside = |i: usize| lines[i].inside.clone().map(|r| &lines[i].text[r]);
+        assert_eq!((inside(4), inside(5), inside(3)), (Some("old"), Some("fresh"), None));
+        assert!(lines[5].paints.iter().any(|(range, _)| &lines[5].text[1..][range.clone()] == "\"a\""));
     }
 
     #[test]

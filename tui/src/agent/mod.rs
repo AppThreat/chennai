@@ -359,6 +359,9 @@ pub struct AgentCtx {
     /// Process Note — durable working memory for the current analysis session.
     /// Sent to the model again whenever it changes, so it always sees its own progress.
     pub process_note: Arc<Mutex<ProcessNote>>,
+    /// The saved note that this run takes up. Without one it is the one that the project's last
+    /// run wrote.
+    pub note: Option<std::path::PathBuf>,
     /// Per-run profile accumulator for orchestrated mode. Records per-segment
     /// token usage, timing, and findings. Empty for flat (non-orchestrated) runs.
     pub run_profile: Arc<Mutex<RunProfile>>,
@@ -441,6 +444,7 @@ impl AgentCtx {
             findings: Default::default(),
             token_ledger: Default::default(),
             process_note: Default::default(),
+            note: None,
             run_profile: Arc::new(Mutex::new(RunProfile::new())),
             run: Default::default(),
             max_subagents: config.max_subagents,
@@ -474,6 +478,7 @@ impl AgentCtx {
             findings: Default::default(),
             token_ledger: Default::default(),
             process_note: Default::default(),
+            note: None,
             run_profile: Arc::new(Mutex::new(RunProfile::new())),
             run: Arc::new(Mutex::new(run)),
             max_subagents: 0,
@@ -1092,7 +1097,7 @@ const MAX_TOOL_RESULT_BYTES: usize = 48 * 1024; // 48 KiB
 /// passes patterns the way it would type them in a regex (e.g. `\.` for a literal dot); we
 /// double the backslashes and escape quotes so the generated DSL compiles, sparing the model the
 /// double-escaping rule that trips it up in raw atom_dsl_eval.
-fn dsl_str(pattern: &str) -> String {
+pub(crate) fn dsl_str(pattern: &str) -> String {
     let escaped = pattern.replace('\\', "\\\\").replace('"', "\\\"");
     format!("\"{escaped}\"")
 }
@@ -1108,13 +1113,13 @@ fn short_name(name: &str) -> &str {
 }
 
 /// Read the `limit` argument (rows to return), clamped to a sane range with a default of 50.
-fn traversal_limit(input: &Value) -> i64 {
+pub(crate) fn traversal_limit(input: &Value) -> i64 {
     input.get("limit").and_then(Value::as_i64).unwrap_or(50).clamp(1, 1000)
 }
 
 /// The query for the calls of `name` in `input`, which gives the file, line and function of each. The
 /// nodes that an expression returns have no file.
-fn named_calls(input: &Value) -> Option<Value> {
+pub(crate) fn named_calls(input: &Value) -> Option<Value> {
     let name = input.get("name").and_then(Value::as_str).filter(|s| !s.is_empty())?;
     Some(json!({"kind": "namedCalls", "pattern": short_name(name), "limit": traversal_limit(input)}))
 }
@@ -1125,7 +1130,7 @@ fn named_calls(input: &Value) -> Option<Value> {
 ///
 /// The generated expressions deliberately end in `.dedup.take(n)` (no `.toJson`; the engine
 /// appends it) so results are bounded and free of duplicates.
-fn build_traversal_expr(tool: &str, input: &Value) -> Result<String, String> {
+pub(crate) fn build_traversal_expr(tool: &str, input: &Value) -> Result<String, String> {
     let limit = traversal_limit(input);
     let name = input.get("name").and_then(Value::as_str).filter(|s| !s.is_empty());
     match tool {
@@ -1785,13 +1790,7 @@ pub fn run_agent(
     }
 
     // Load persisted Process Note so interrupted runs resume with working memory.
-    {
-        let persisted = ProcessNote::load(ctx.source_root.as_deref());
-        if !persisted.is_empty() {
-            let mut note = ctx.process_note.lock().unwrap();
-            *note = persisted;
-        }
-    }
+    ctx.take_up_note();
 
     // A conversation keeps all its tools. A slash command that allows only some of them says so
     // in the prompt, and the others are refused when called.
@@ -2293,6 +2292,7 @@ mod tests {
             findings: Arc::new(Mutex::new(finding::FindingSet::new())),
             token_ledger: Arc::new(Mutex::new(finding::TokenLedger::default())),
             process_note: Arc::new(Mutex::new(ProcessNote::default())),
+            note: None,
             run_profile: Arc::new(Mutex::new(RunProfile::new())),
             run: Default::default(),
             max_subagents: 8,
@@ -2415,6 +2415,7 @@ mod tests {
             findings: Arc::new(Mutex::new(finding::FindingSet::new())),
             token_ledger: Arc::new(Mutex::new(finding::TokenLedger::default())),
             process_note: Arc::new(Mutex::new(ProcessNote::default())),
+            note: None,
             run_profile: Arc::new(Mutex::new(RunProfile::new())),
             run: Default::default(),
             max_subagents: 8,

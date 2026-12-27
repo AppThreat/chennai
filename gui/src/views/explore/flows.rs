@@ -179,7 +179,7 @@ fn code_of_step(s: &State, k: &Kit, shown: &FlowsShown) -> El {
         .collect();
     let place = visible(&format!("{}:{}", spot.file, spot.line.unwrap_or_default()));
     let body = match s.explore.doc.as_ref().filter(|d| d.file == spot.file) {
-        Some(doc) => code::view(k, &s.scrolls, CODE, doc.clone(), marks),
+        Some(doc) => code::view(s, CODE, doc.clone(), marks),
         None => code::message(k, "code-reading", "Reading the file..."),
     };
     let head = row()
@@ -191,7 +191,7 @@ fn code_of_step(s: &State, k: &Kit, shown: &FlowsShown) -> El {
     col().grow(1.0).min_w(0.0).min_h(0.0).h_full().w_full().gap(6.0).child(head).child(body)
 }
 
-fn bar(k: &Kit, shown: &FlowsShown) -> El {
+fn bar(s: &State, k: &Kit, shown: &FlowsShown) -> El {
     let all = shown.set.flows.len();
     let listed = shown.listed.len();
     let more = if shown.set.capped { "+" } else { "" };
@@ -211,16 +211,18 @@ fn bar(k: &Kit, shown: &FlowsShown) -> El {
         .w_full()
         .gap(8.0)
         .items_center()
+        .child(super::switch(s, k))
         .child(text(visible(title)).font(k.ty.body_medium).color(k.c.text_base).shrink().truncate())
         .child(text(count).key("flow-count").font(k.ty.small).color(k.c.text_muted).grow(1.0))
         .child(toggle("subflows", "Parts of longer flows  s", shown.show_subflows, State::toggle_subflows))
         .child(toggle("mitigated", "Hide checked  m", shown.hide_mitigated, State::toggle_mitigated))
         .child(button("Copy steps  c", State::copy_steps).disabled(listed == 0).build(k).key("copy-steps"))
+        .child(crate::views::export::button(s, k))
 }
 
 pub fn view(s: &State, k: &Kit, shown: &FlowsShown, narrow: bool, height: f32) -> El {
     let hint = text("Up and Down choose a flow, Left and Right a step.").font(k.ty.small).color(k.c.text_faint);
-    let out = col().key("flows-view").w_full().grow(1.0).min_h(0.0).gap(8.0).child(bar(k, shown).key("flows-bar"));
+    let out = col().key("flows-view").w_full().grow(1.0).min_h(0.0).gap(8.0).child(bar(s, k, shown).key("flows-bar"));
     if shown.listed.is_empty() {
         return out.child(common::empty(k, "flows", "No flow is listed", "Every flow is hidden by the two switches above."));
     }
@@ -231,7 +233,7 @@ pub fn view(s: &State, k: &Kit, shown: &FlowsShown, narrow: bool, height: f32) -
         col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(top).child(row().w_full().grow(1.0).min_h(0.0).gap(10.0).child(chain).child(code))
     } else {
         let left = col().w(330.0).h_full().min_h(0.0).gap(8.0).child(
-            col().w_full().h((height * 0.3).max(160.0)).min_h(0.0).child(list(s, k, shown, 34)),
+            col().w_full().h((height * 0.42).max(160.0)).min_h(0.0).child(list(s, k, shown, 34)),
         );
         let left = left.child(steps(s, k, shown).grow(1.0));
         row().w_full().grow(1.0).min_h(0.0).gap(10.0).child(left).child(code)

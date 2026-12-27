@@ -12,7 +12,7 @@ mod jobs;
 pub mod recent;
 pub mod workflow;
 
-use crate::app::{App, InitPhase};
+use crate::app::{App, InitPhase, Places};
 use crate::config::{Config, Limits};
 use crate::driver::Driver;
 use crate::engine::Engine;
@@ -161,7 +161,8 @@ impl Session {
             State::Failed(why) => format!("failed: {why}"),
             State::Open(driver) => match working {
                 Some("agent") => {
-                    format!("agent: {}", driver.app.agent_last_tool.as_deref().unwrap_or("thinking"))
+                    let busy = driver.app.chats().find(|c| c.active);
+                    format!("agent: {}", busy.and_then(|c| c.last_tool.as_deref()).unwrap_or("thinking"))
                 }
                 // What is there is said while the other parts of the project are looked at.
                 Some(LOOKING) => match &driver.app.findings.looking {
@@ -227,7 +228,7 @@ fn failure_of(app: &App) -> Option<String> {
 
 /// What `app` works on now, in the words of a list of sessions.
 fn work_of(app: &App) -> Option<&'static str> {
-    if app.agent_active {
+    if app.any_running() {
         Some("agent")
     } else if app.init_phase == InitPhase::Starting {
         let making = app.bg_progress.lock().is_ok_and(|tasks| {
@@ -295,6 +296,8 @@ pub struct Hub {
     before: Option<SessionId>,
     template: Template,
     pub limits: Limits,
+    /// Whose turn it is to have a question answered, over all sessions.
+    places: Places,
     waker: Waker,
     next: SessionId,
     /// In the order in which they were asked for, which is the order in which queued ones start.
@@ -319,6 +322,7 @@ impl Hub {
             before: None,
             template,
             limits,
+            places: Places::new(limits.conversations),
             waker,
             next: 0,
             workflows: Vec::new(),
@@ -328,6 +332,15 @@ impl Hub {
             past_loaded: Default::default(),
             closing: Vec::new(),
         }
+    }
+
+    /// Change how much is done at once. Analyzers and calls of the model keep the limits that the
+    /// process began with.
+    pub fn set_limits(&mut self, limits: Limits) {
+        self.places.set_most(limits.conversations);
+        self.limits = limits;
+        self.start_queued();
+        self.waker.wake();
     }
 
     pub fn template(&self) -> &Template {
@@ -413,7 +426,8 @@ impl Hub {
 
     /// Add a session that the caller has started itself, such as the first one, whose questions
     /// are asked on the command line.
-    pub fn adopt(&mut self, reserved: Reserved, driver: Driver) -> SessionId {
+    pub fn adopt(&mut self, reserved: Reserved, mut driver: Driver) -> SessionId {
+        driver.set_places(self.places.clone());
         let id = self.add(reserved, State::Open(Box::new(driver)));
         if self.sessions.len() == 1 {
             self.current = 0;
@@ -560,7 +574,7 @@ impl Hub {
         let mut session = self.sessions.remove(at);
         let mut workflows = self.take_workflows(session.id);
         if let State::Open(driver) = &mut session.state {
-            driver.app.cancel_agent();
+            driver.app.cancel_all();
             driver.app.cancel_flow();
         }
         let ending = std::thread::spawn(move || {
@@ -694,7 +708,10 @@ impl Hub {
                         session.opening = None;
                         session.dirty.store(true, Ordering::SeqCst);
                         session.state = match result {
-                            Ok(driver) => State::Open(driver),
+                            Ok(mut driver) => {
+                                driver.set_places(self.places.clone());
+                                State::Open(driver)
+                            }
                             Err(why) => State::Failed(crate::agent::markdown::visible(&why)),
                         };
                     }

@@ -19,7 +19,7 @@ impl App {
                     Screen::Failure => None,
                     Screen::Findings => self.findings_list(),
                     Screen::Agent => {
-                        let len = self.agent_transcript.len().max(1);
+                        let len = self.chat.transcript.len().max(1);
                         Some((&mut self.output_state, len))
                     }
                     // Output navigation drives the list of flows.

@@ -372,17 +372,17 @@ fn a_failed_analysis_is_explained_on_the_first_screen() {
 #[test]
 fn the_answer_of_the_agent_and_the_findings_can_both_be_seen() {
     let (dir, mut app) = app_with(three(), &[], true);
-    app.agent_active = true;
-    app.agent_transcript.push(AgentEntry::Text("An answer".into()));
+    app.chat.active = true;
+    app.chat.transcript.push(AgentEntry::Text("An answer".into()));
     app.poll_findings(None, dir.path());
     assert!(!app.showing_findings());
     app.show_findings();
     assert!(app.status.contains("still running"));
     let (tx, rx) = mpsc::channel();
-    app.agent_rx = Some(rx);
+    app.chat.rx = Some(rx);
     tx.send(AgentEvent::Done).ok();
     app.drain_agent_events();
-    app.agent_active = false;
+    app.chat.active = false;
     shows(&screen(&mut app, 100, 40), &["An answer"]);
     app.show_findings();
     assert!(app.showing_findings());

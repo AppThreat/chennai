@@ -16,9 +16,9 @@ impl App {
         }
 
         // Agent transcript output.
-        if !self.agent_transcript.is_empty() {
+        if !self.chat.transcript.is_empty() {
             body.push_str("## Agent Response\n\n");
-            for entry in &self.agent_transcript {
+            for entry in &self.chat.transcript {
                 match entry {
                     AgentEntry::Text(t) => { body.push_str(t); body.push_str("\n\n"); }
                     AgentEntry::ToolCall { name, result, .. } => {
@@ -47,8 +47,8 @@ impl App {
 
     fn save_shown(&mut self, reports_dir: &std::path::Path) {
         let content = match self.screen() {
-            Screen::Findings => self.findings_markdown(),
-            Screen::Agent => transcript_markdown(&self.agent_transcript),
+            Screen::Findings => self.listed_findings_markdown(),
+            Screen::Agent => transcript_markdown(&self.chat.transcript),
             Screen::Table => self.output.as_deref().map(table_markdown).unwrap_or_default(),
             Screen::Flows => self.flows.as_ref().map(flows_markdown).unwrap_or_default(),
             Screen::Start | Screen::Failure => String::new(),
@@ -62,8 +62,8 @@ impl App {
 
     /// Write the answer of the agent, whatever is shown now. This is done once for each answer.
     pub fn save_answer(&mut self, reports_dir: &std::path::Path) {
-        let content = transcript_markdown(&self.agent_transcript);
-        self.agent_report_saved = self.write_report(reports_dir, &content);
+        let content = transcript_markdown(&self.chat.transcript);
+        self.chat.report_saved = self.write_report(reports_dir, &content);
     }
 
     fn write_report(&mut self, reports_dir: &std::path::Path, content: &str) -> bool {
@@ -86,7 +86,7 @@ impl App {
             Ok(name) => {
                 // The line is short, so the name of the file comes first.
                 self.status = format!("report saved: {name} in {}", reports_dir.display());
-                self.report_path = Some(reports_dir.join(name));
+                self.chat.report_path = Some(reports_dir.join(name));
                 true
             }
             Err(e) => {
@@ -97,21 +97,12 @@ impl App {
     }
 
     /// The findings that are listed, with their paths, and what was left out.
-    fn findings_markdown(&self) -> String {
+    fn listed_findings_markdown(&self) -> String {
         let findings = &self.findings;
-        let mut out = String::new();
-        for finding in findings.visible.iter().filter_map(|at| findings.all.get(*at)) {
-            out.push_str(&crate::findings::markdown_of(finding));
-            out.push('\n');
-        }
-        if !findings.filter.is_empty() || !findings.severities.is_empty() {
-            out.push_str(&format!("_{} of {} findings: a filter was set._\n\n", findings.visible.len(), findings.all.len()));
-        }
-        if !findings.left_out.is_empty() {
-            out.push_str("### Left out or not assessed\n\n");
-            findings.left_out.iter().for_each(|note| out.push_str(&format!("- {}\n", inline(note))));
-        }
-        out
+        let listed = findings.visible.iter().filter_map(|at| findings.all.get(*at));
+        let filtered = !findings.filter.is_empty() || !findings.severities.is_empty();
+        let filtered = filtered.then_some((findings.visible.len(), findings.all.len()));
+        findings_markdown(listed, filtered, &findings.left_out)
     }
 
     /// Build a condensed console-history string from recent REPL entries and the current
@@ -157,11 +148,33 @@ impl App {
     }
 }
 
-fn transcript_markdown(transcript: &[AgentEntry]) -> String {
+/// Findings with their paths. `filtered` is how many of how many there are, when a filter was
+/// set, and `left_out` is what was not reported or not looked at.
+pub(crate) fn findings_markdown<'a>(
+    findings: impl IntoIterator<Item = &'a crate::agent::finding::Finding>,
+    filtered: Option<(usize, usize)>,
+    left_out: &[String],
+) -> String {
+    let mut out = String::new();
+    for finding in findings {
+        out.push_str(&crate::findings::markdown_of(finding));
+        out.push('\n');
+    }
+    if let Some((shown, all)) = filtered {
+        out.push_str(&format!("_{shown} of {all} findings: a filter was set._\n\n"));
+    }
+    if !left_out.is_empty() {
+        out.push_str("### Left out or not assessed\n\n");
+        left_out.iter().for_each(|note| out.push_str(&format!("- {}\n", inline(note))));
+    }
+    out
+}
+
+pub(crate) fn transcript_markdown(transcript: &[AgentEntry]) -> String {
     let mut content = String::new();
     for entry in transcript {
         match entry {
-            AgentEntry::UserQuery(t) => content.push_str(&format!("## ❯ {}\n\n", t)),
+            AgentEntry::UserQuery(t) => content.push_str(&format!("## ❯ {}\n\n", t.replace('\n', " "))),
             AgentEntry::Text(t) => content.push_str(&format!("{}\n\n", t)),
             AgentEntry::Thinking(t) => {
                 let preview: String = t.chars().take(200).collect();
@@ -194,7 +207,7 @@ fn transcript_markdown(transcript: &[AgentEntry]) -> String {
 }
 
 /// A table with what the project says escaped.
-fn table_markdown(table: &ResultTable) -> String {
+pub(crate) fn table_markdown(table: &ResultTable) -> String {
     let row = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
     let mut out = format!("## {}\n\n", inline(&table.title));
     if !table.columns.is_empty() {
@@ -207,7 +220,7 @@ fn table_markdown(table: &ResultTable) -> String {
     out
 }
 
-fn flows_markdown(flows: &FlowSet) -> String {
+pub(crate) fn flows_markdown(flows: &FlowSet) -> String {
     let mut out = format!("## {}\n\n_Total: {} flow(s)_\n\n", inline(&flows.title), flows.total);
     for flow in &flows.flows {
         out.push_str(&format!("### Flow {}: {} to {}\n\n", flow.id, code_span(&flow.source), code_span(&flow.sink)));
@@ -238,13 +251,13 @@ mod tests {
     fn a_report_has_what_is_shown_and_not_an_answer_from_before() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::new(None, String::new(), Default::default(), None);
-        app.agent_transcript.push(AgentEntry::Text("the answer".into()));
+        app.chat.transcript.push(AgentEntry::Text("the answer".into()));
         app.save_answer(dir.path());
-        assert!(app.agent_report_saved);
+        assert!(app.chat.report_saved);
         app.output = Some(table("a|b").into());
         app.choose(Screen::Table);
         app.save_report(dir.path());
-        let text = std::fs::read_to_string(app.report_path.as_ref().unwrap()).unwrap();
+        let text = std::fs::read_to_string(app.chat.report_path.as_ref().unwrap()).unwrap();
         assert!(text.contains("| a\\|b |") && !text.contains("the answer"), "{text}");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
@@ -261,7 +274,7 @@ mod tests {
         app.findings.open = true;
         app.findings.set_filter("first");
         app.save_report(dir.path());
-        let text = std::fs::read_to_string(app.report_path.as_ref().unwrap()).unwrap();
+        let text = std::fs::read_to_string(app.chat.report_path.as_ref().unwrap()).unwrap();
         assert!(text.contains("run(x)") && !text.contains("go(y)") && text.contains("1 of 2 findings"), "{text}");
     }
 

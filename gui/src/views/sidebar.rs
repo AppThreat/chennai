@@ -1,6 +1,7 @@
 //! The open projects, and the sections of the one on screen with what there is in each.
 
 use super::projects;
+use crate::state::scrolls::Watched;
 use crate::state::{Section, State, command_key};
 use chennai::findings::Progress;
 use chennai::hub::Status;
@@ -18,7 +19,7 @@ fn count(s: &State, section: Section) -> Option<String> {
             done.then(|| app.findings.open_count().to_string())
         }
         Section::Components => app.bom_store.as_ref().filter(|b| b.loaded).map(|b| b.total_components.to_string()),
-        Section::Agent => app.agent_active.then(|| "working".to_string()),
+        Section::Agent => app.any_running().then(|| "working".to_string()),
         Section::Workflows => {
             let running = s.workflows_here().filter(|w| matches!(w.status, Status::Running | Status::Stopping)).count();
             (running > 0).then(|| format!("{running} running"))
@@ -31,11 +32,19 @@ fn item(s: &State, k: &Kit, section: Section) -> El {
     let mut row = SidebarRow::new(section.title())
         .height(28.0)
         .selected(s.section == section)
-        .on_select(move |s: &mut State, _| s.go(section));
+        .on_select(move |s: &mut State, tx: &mut Tx| s.visit(section, tx));
     if let Some(detail) = count(s, section) {
         row = row.detail(detail);
     }
     row.build(k).key(format!("nav-{}", section.title().to_lowercase()))
+}
+
+/// The start of a name in `most` characters.
+fn head(name: &str, most: usize) -> String {
+    match name.char_indices().nth(most) {
+        Some(_) => format!("{}\u{2026}", name.chars().take(most - 1).collect::<String>()),
+        None => name.to_string(),
+    }
 }
 
 /// Back and forward, the palette and the theme.
@@ -54,30 +63,30 @@ fn footer(s: &State, k: &Kit, short: bool) -> El {
         .gap(4.0)
         .children(s.ready().then(|| row().key("travel").gap(2.0).child(travel("Back", "[", false)).child(travel("Forward", "]", true))))
         .child(
-            row()
-                .key("search-and-theme")
-                .gap(2.0)
-                .child(
-                    small(format!("Search  {}", command_key("K")))
-                        .on_press(|s: &mut State, _: &mut Tx| s.open_palette())
-                        .build(k)
-                        .key("search"),
-                )
-                .child(
-                    small(format!("Theme: {}", s.settings.theme.words()))
-                        .on_press(|s: &mut State, tx: &mut Tx| s.next_theme(tx))
-                        .build(k)
-                        .key("theme"),
-                ),
+            row().key("search-row").child(
+                small(format!("Search  {}", command_key("K")))
+                    .on_press(|s: &mut State, _: &mut Tx| s.open_palette())
+                    .build(k)
+                    .key("search"),
+            ),
+        )
+        .child(
+            row().key("theme-button").child(
+                small(format!("Theme: {}", head(&s.theme_name(), 20)))
+                    .help(s.theme_name())
+                    .on_press(|s: &mut State, tx: &mut Tx| s.open_theme_picker(tx))
+                    .build(k)
+                    .key("theme"),
+            ),
         )
         .children((!short).then(|| text("? shows the keys").key("keys-hint").font(k.ty.small).color(k.c.text_faint).px(8.0)))
 }
 
 /// What the sidebar has beside the rows of the projects when there is room: the space above it,
 /// the heading and the button of the projects, the two groups of sections and the footer.
-const FIXED: f32 = 476.0;
+const FIXED: f32 = 502.0;
 /// The same when there is none: the sections are one group without headings.
-const SHORT_FIXED: f32 = 408.0;
+const SHORT_FIXED: f32 = 434.0;
 
 /// The height that is left for the rows of the projects, when they do not all fit with two lines
 /// each. The sections are never given up for them.
@@ -93,7 +102,7 @@ pub fn view(s: &State, k: &Kit) -> El {
     let short = short_list(s);
     let mut open = projects::rows(s, k, short.is_some());
     if let Some(height) = short {
-        let list = col().key("project-list").w_full().gap(2.0).max_h(height).scroll(ScrollSpec::default()).children(open);
+        let list = col().key("project-list").w_full().gap(2.0).max_h(height).scroll(ScrollSpec::default()).faded(&s.scrolls).children(open);
         open = vec![list];
     }
     let button = Button::new(format!("Open another  {}", command_key("O")))

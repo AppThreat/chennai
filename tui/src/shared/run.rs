@@ -113,7 +113,11 @@ fn new_folder(parent: &Path) -> io::Result<Folder> {
     // The lock comes before the record, so that no other run takes a new folder for an old one.
     let lock = File::create(path.join(LOCK))?;
     let _ = lock.try_lock();
-    write_record(&path)?;
+    if let Err(e) = write_record(&path) {
+        drop(lock);
+        let _ = patiently(|| std::fs::remove_dir_all(&path));
+        return Err(e);
+    }
     Ok(Folder { path, _lock: lock })
 }
 
@@ -259,7 +263,11 @@ fn dead_run(path: &Path) -> Option<(File, Value)> {
     if !path.file_name()?.to_string_lossy().starts_with(PREFIX) || !own_folder(path) {
         return None;
     }
-    let record: Value = serde_json::from_str(&seal::read(&path.join(RECORD))?).ok()?;
+    let record: Value = match seal::read(&path.join(RECORD)) {
+        Some(record) => serde_json::from_str(&record).ok()?,
+        None if is_unfinished(path) => Value::Null,
+        None => return None,
+    };
     let lock = path.join(LOCK);
     if !lock.symlink_metadata().is_ok_and(|m| m.is_file()) {
         return None;
@@ -267,6 +275,26 @@ fn dead_run(path: &Path) -> Option<(File, Value)> {
     let lock = File::options().write(true).open(lock).ok()?;
     lock.try_lock().ok()?;
     Some((lock, record))
+}
+
+/// Whether a run was killed while it made this folder, before the record had its seal. Such a folder
+/// has nothing but the lock and what [`write_record`] writes first. The record begins after the lock
+/// is taken, so a folder without any part of it can be that of a run that is just starting.
+fn is_unfinished(folder: &Path) -> bool {
+    let part = |name: &str| name.starts_with(&format!(".{RECORD}.")) && name.ends_with(".tmp");
+    let Ok(entries) = std::fs::read_dir(folder) else { return false };
+    let mut begun = false;
+    for entry in entries {
+        let Ok(entry) = entry else { return false };
+        let Ok(name) = entry.file_name().into_string() else { return false };
+        let of_record = name == RECORD || part(&name);
+        // The type of an entry is that of a link itself.
+        if !(of_record || name == LOCK) || !entry.file_type().is_ok_and(|t| t.is_file()) {
+            return false;
+        }
+        begun |= of_record;
+    }
+    begun
 }
 
 fn size(folder: &Path) -> u64 {
@@ -1606,12 +1634,16 @@ mod tests {
         std::fs::write(folder.path.join("patch-x").join("copy"), "12345").unwrap();
         let path = folder.path.clone();
         drop(folder);
-        // A program that another test starts has the lock too, until it runs.
+        until(|| dead_run(&path).is_some());
+        path
+    }
+
+    /// Wait for `done`. A program that another test starts has the locks of this one too, until it runs.
+    fn until(done: impl Fn() -> bool) {
         let start = Instant::now();
-        while dead_run(&path).is_none() && start.elapsed() < Duration::from_secs(10) {
+        while !done() && start.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        path
     }
 
     fn paths(temp: &Path) -> Vec<PathBuf> {
@@ -1644,6 +1676,54 @@ mod tests {
         remove_leftover(found).unwrap();
         assert!(!dead.exists());
         drop(live);
+    }
+
+    /// What is in the folder of a run that is killed while it writes its first record.
+    const BEGUN: [&[&str]; 3] = [&[".run.json.7x0.tmp"], &[RECORD], &[RECORD, ".run.json.seal.7x1.tmp"]];
+
+    fn begun(temp: &Path, files: &[&str]) -> PathBuf {
+        let path = tempfile::Builder::new().prefix(PREFIX).tempdir_in(temp).unwrap().keep();
+        for name in [LOCK].iter().chain(files) {
+            std::fs::write(path.join(name), "{}").unwrap();
+        }
+        path
+    }
+
+    #[test]
+    fn a_folder_that_a_killed_run_had_only_begun_is_left_over() {
+        for files in BEGUN {
+            let temp = tempfile::tempdir().unwrap();
+            let path = begun(temp.path(), files);
+            let found = leftovers_in(temp.path());
+            assert_eq!(found.len(), 1, "{files:?}");
+            assert!(found[0].projects.is_empty());
+            until(|| remove_leftover(&found[0]).is_ok());
+            assert!(!path.exists(), "{files:?}");
+        }
+    }
+
+    #[test]
+    fn a_begun_folder_of_a_live_run_or_with_anything_else_stays() {
+        let temp = tempfile::tempdir().unwrap();
+        let live = begun(temp.path(), BEGUN[2]);
+        let lock = File::options().write(true).open(live.join(LOCK)).unwrap();
+        lock.try_lock().unwrap();
+        // A run that is just starting may not have taken its lock.
+        begun(temp.path(), &[]);
+        std::fs::create_dir(temp.path().join(format!("{PREFIX}empty"))).unwrap();
+        begun(temp.path(), &[RECORD, "notes.txt"]);
+        begun(temp.path(), &[RECORD, "run.json.seal"]);
+        std::fs::create_dir(begun(temp.path(), &[RECORD]).join("patch-x")).unwrap();
+        std::fs::remove_file(begun(temp.path(), &[RECORD]).join(LOCK)).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(live.join(RECORD), begun(temp.path(), &[]).join(RECORD)).unwrap();
+
+        assert!(paths(temp.path()).is_empty(), "{:?}", paths(temp.path()));
+        let leftover = Leftover { path: live.clone(), projects: Vec::new(), bytes: 0 };
+        assert!(remove_leftover(&leftover).is_err());
+        drop(lock);
+        until(|| !paths(temp.path()).is_empty());
+        assert_eq!(paths(temp.path()), [live]);
     }
 
     #[cfg(unix)]

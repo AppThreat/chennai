@@ -1,13 +1,16 @@
 //! The state of the Agent section: the question that is typed, the conversation and what can be
 //! done with it. The core asks the model; nothing here talks to it.
 
+mod tabs;
 mod transcript;
 
+use super::tabs::Tabs;
 use super::{Jobs, Open, SectionState, State};
 use chennai::present::FileIndex;
 use rune::{TextEdit, Tx};
 
-pub use transcript::{Answer, Block, DRAWN, Tool, Transcript};
+pub use tabs::{AgentTab, KeptList, Mark, Meta};
+pub use transcript::{Answer, Block, DRAWN, Tool, Transcript, drawn};
 
 /// The commands of the agent that the question field completes.
 pub const SLASH: [(&str, &str); 7] = [
@@ -35,9 +38,26 @@ pub struct AgentState {
     pub earlier: usize,
     /// Whether the user has scrolled away from the end.
     pub away: bool,
+    /// A block was opened or closed, so what the user looks at stays where it is and the end is
+    /// not followed until they go there.
+    pub held: bool,
+    /// What the tab is, beside what is on screen of it.
+    pub meta: Meta,
+    pub tabs: Tabs<AgentTab>,
+    /// The new name of the tab on screen, while it is typed.
+    pub renaming: Option<TextEdit>,
+    /// The tab that is to be closed once the question about its run is answered.
+    pub closing: Option<u64>,
+    /// The list of the conversations that are kept, while it is open.
+    pub kept_list: Option<KeptList>,
 }
 
 impl AgentState {
+    pub fn follow_end(&mut self) {
+        self.away = false;
+        self.held = false;
+    }
+
     /// The commands that fit what is typed.
     pub fn commands(&self) -> Vec<(&'static str, &'static str)> {
         let typed = self.question.text.as_str();
@@ -50,6 +70,7 @@ impl AgentState {
 
 impl SectionState for AgentState {
     fn refresh(&mut self, project: &mut Open, _jobs: &Jobs) {
+        self.follow(&project.driver.app);
         self.transcript.sync(&project.driver.app);
     }
 }
@@ -58,14 +79,14 @@ impl State {
     /// Put a question to the agent. Returns whether it was taken.
     pub fn ask(&mut self, question: &str, tx: &mut Tx) -> bool {
         let text = question.trim().to_string();
-        let free = self.app().is_some_and(|a| a.agent_enabled && !a.agent_active);
+        let free = self.app().is_some_and(|a| a.agent_enabled && !a.chat.active);
         if text.is_empty() || (!free && text != "/clear") {
             return false;
         }
         let toasts = self.toasts.len();
         self.command(tx, |app| app.question(&text));
         self.toasts.truncate(toasts);
-        self.agent.away = false;
+        self.agent.follow_end();
         self.agent.earlier = 0;
         tx.scroll_to_bottom_instant("transcript");
         true
@@ -89,7 +110,7 @@ impl State {
     }
 
     pub fn stop_agent(&mut self, tx: &mut Tx) {
-        if self.app().is_some_and(|a| a.agent_active) {
+        if self.app().is_some_and(|a| a.chat.active) {
             self.explore_command(tx, |app| app.cancel_agent());
         }
     }
@@ -99,8 +120,9 @@ impl State {
         match self.agent.transcript.blocks.get_mut(at) {
             Some(Block::Tool(tool)) => tool.open = !tool.open,
             Some(Block::Thinking { open, .. }) => *open = !*open,
-            _ => {}
+            _ => return,
         }
+        self.agent.held = true;
     }
 
     /// Follow a link of an answer. A place of the project opens its code, a finding its page, and

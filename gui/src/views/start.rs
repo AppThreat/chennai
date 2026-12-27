@@ -3,6 +3,7 @@
 
 use super::common;
 use crate::bridge;
+use crate::state::scrolls::Watched;
 use crate::state::start::{Phase, StepState};
 use crate::state::{State, command_key};
 use chennai::agent::markdown::visible;
@@ -13,10 +14,14 @@ use rune_kit::{Button, ButtonVariant, Kit};
 /// Ask for a folder and open it.
 pub fn choose_folder(tx: &mut Tx) {
     let options = FileDialogOptions { title: "Open a project".into(), ..Default::default() };
-    tx.open_folder(options, |s: &mut State, chosen, _| {
-        if let Ok(Some(path)) = chosen {
+    tx.open_folder(options, |s: &mut State, chosen, tx| match chosen {
+        Ok(Some(path)) => {
             s.save_settings();
             bridge::open(s, path);
+        }
+        Ok(None) => {}
+        Err(why) => {
+            s.toast(format!("No folder can be chosen here ({why}). Start the program with one: chennai gui FOLDER"), tx);
         }
     });
 }
@@ -209,5 +214,6 @@ pub fn view(s: &State, k: &Kit) -> El {
         .pt(56.0)
         .pb(16.0)
         .scroll(ScrollSpec::default())
+        .faded(&s.scrolls)
         .child(col().key(page).w(520.0).max_w_full().px(16.0).gap(12.0).children(parts))
 }

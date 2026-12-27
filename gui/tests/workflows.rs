@@ -285,3 +285,12 @@ fn a_typed_command_for_the_workflows_goes_to_them() {
     assert_eq!(rt.state.section, Section::Workflows);
     assert!(rt.state.app().unwrap().requested.is_none());
 }
+
+#[test]
+fn the_lines_of_a_patch_have_the_numbers_of_both_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let patch = "--- a/app.go\n+++ b/app.go\n@@ -471 +983 @@\n-old line\n+new line\n";
+    let rt = patched(dir.path(), patch.as_bytes());
+    let shown = tree(&rt);
+    assert!(shown.contains("\"471\"") && shown.contains("\"983\""), "{shown}");
+}

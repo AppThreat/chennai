@@ -8,21 +8,30 @@ pub mod agent;
 pub mod components;
 pub mod diff;
 pub mod explore;
+pub mod export;
 pub mod files;
 pub mod findings;
+pub mod graph;
 pub mod jobs;
 pub mod overview;
 pub mod palette;
+pub mod picker;
+pub mod rich;
 pub mod projects;
 pub mod scrolls;
 mod commands;
+pub mod preferences;
+mod restore;
 mod section;
+pub mod tabs;
 pub mod settings;
 pub mod source;
 pub mod start;
+pub mod themes;
 pub mod workflows;
 
 pub use jobs::Jobs;
+pub use tabs::Tabbed;
 
 use chennai::app::{App, InitPhase};
 use chennai::findings::editor::EditorCommand;
@@ -49,6 +58,8 @@ pub struct Toast {
     pub id: u64,
     pub text: String,
     until: f64,
+    /// Whether it offers to show the file that was saved.
+    pub file: bool,
 }
 
 /// How long a toast stays.
@@ -126,19 +137,30 @@ pub struct State {
     pub components: components::ComponentsState,
     pub agent: agent::AgentState,
     pub workflows: workflows::WorkflowsState,
+    pub export: export::ExportState,
     /// Whether the ticked findings are shown beside each other.
     pub compare: bool,
     /// The findings whose patches are asked about, and how many of them the list does not show.
     pub patching: Option<(Vec<String>, usize)>,
     /// Where the pages of the project were scrolled to.
     pub scrolls: scrolls::Scrolls,
+    /// Whether the tabs of the last time were brought back, or none were kept. Until then they
+    /// are not written over.
+    tabs_restored: bool,
     pub sidebar: PaneState,
     /// Called by the threads of the core, set at the start of the app.
     pub waker: Waker,
     pub palette: palette::PaletteState,
     pub settings: settings::Settings,
+    /// The chosen colour theme and its picker.
+    pub themes: picker::ThemesState,
+    /// What the window is drawn with, kept until the theme changes.
+    pub look: crate::views::look::Cache,
     /// Where the settings are written. Without one nothing is remembered, as in tests.
     pub settings_file: Option<PathBuf>,
+    /// The settings page, while it is open.
+    pub preferences: Option<preferences::Preferences>,
+    writes: preferences::Writes,
     /// Why the settings were not written, until it has been said in the window.
     unsaved: Option<String>,
     pub toasts: Vec<Toast>,
@@ -148,6 +170,10 @@ pub struct State {
     next_toast: u64,
     /// The size of the window as it was last drawn.
     pub window: Cell<(f32, f32)>,
+    /// Whether blur, fades and short motion are wanted, as the window was last drawn: the system
+    /// asks for neither reduced motion nor reduced transparency, and it draws with a graphics
+    /// processor that can blur.
+    pub effects: Cell<bool>,
     /// Whether the keys of the window are listed.
     pub keys_shown: bool,
     /// A web address of an answer that was clicked, to be asked about.
@@ -182,20 +208,27 @@ impl Default for State {
             components: Default::default(),
             agent: Default::default(),
             workflows: Default::default(),
+            export: Default::default(),
             compare: false,
             patching: None,
             scrolls: Default::default(),
+            tabs_restored: false,
             sidebar: PaneState::default(),
             waker: Waker::default(),
             palette: Default::default(),
             settings: Default::default(),
+            themes: Default::default(),
+            look: Default::default(),
             settings_file: None,
+            preferences: None,
+            writes: Default::default(),
             unsaved: None,
             toasts: Vec::new(),
             menu: Vec::new(),
             menubar: Default::default(),
             next_toast: 0,
             window: Cell::default(),
+            effects: Cell::default(),
             keys_shown: false,
             link: None,
             visits: Vec::new(),
@@ -224,6 +257,7 @@ impl State {
         }
         self.shared = Some(shared);
         self.settings_file = Some(file);
+        self.load_theme();
     }
 
     pub fn save_settings(&mut self) {
@@ -333,7 +367,8 @@ impl State {
             return;
         }
         if app.engine.is_none() && app.backend.is_none() && !app.non_atom {
-            let why = chennai::agent::markdown::visible(&app.status);
+            // The terminal names its key for the reason, which the list of steps gives here.
+            let why = chennai::agent::markdown::visible(app.status.trim_end_matches("; f shows why"));
             self.hub.fail(at, why.clone());
             self.start.failed(why);
             return;
@@ -349,6 +384,7 @@ impl State {
         self.save_settings();
         self.go(self.section);
         self.tick(tx);
+        self.restore_tabs();
     }
 
     /// Take the news of the starts, also of those of projects that are not on screen.
@@ -424,13 +460,6 @@ impl State {
         self.toast(said, tx);
     }
 
-    pub fn next_theme(&mut self, tx: &mut Tx) {
-        self.settings.theme = self.settings.theme.next();
-        self.save_settings();
-        self.toast(format!("Theme: {}", self.settings.theme.words()), tx);
-        self.say_unsaved(tx);
-    }
-
     /// Show a short message. It takes the place of the one that the same line of the program, or
     /// another copy, said before, so that messages do not pile up.
     #[track_caller]
@@ -444,9 +473,19 @@ impl State {
             false => format!("{}:{}", from.file(), from.line()),
         };
         self.toasts.retain(|t| t.text != text && t.kind != kind);
-        self.toasts.push(Toast { id: self.next_toast, kind, text, until });
+        self.toasts.push(Toast { id: self.next_toast, kind, text, until, file: false });
         self.toasts.drain(..self.toasts.len().saturating_sub(2));
         tx.wake_at(until);
+    }
+
+    /// A message about a saved file, which stays longer and offers to show it.
+    pub fn toast_file(&mut self, text: String, tx: &mut Tx) {
+        self.toast(text, tx);
+        if let Some(toast) = self.toasts.last_mut() {
+            toast.file = true;
+            toast.until += TOAST_SECONDS;
+            tx.wake_at(toast.until);
+        }
     }
 
     /// A time that was asked for has come. Returns whether something changed.
@@ -509,6 +548,15 @@ impl State {
         self.switch(visit.section);
         self.refresh();
         self.findings.doc.center(tx);
+    }
+
+    /// [`State::go`] from a key or a button. The field of the section before is gone then, and
+    /// without this Rune would give its focus to a button of the sidebar.
+    pub fn visit(&mut self, section: Section, tx: &mut Tx) {
+        if section != self.section {
+            tx.blur();
+        }
+        self.go(section);
     }
 
     /// Switch to `section`.

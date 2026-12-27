@@ -6,9 +6,14 @@ use serde_json::{json, Value};
 use crate::shared::places;
 use crate::shared::programs;
 use crate::shared::run::{self, Errors, Launch, Running, Tool};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// How much of what the engine writes to its standard error is kept, to say why it ended.
+const LAST_WORDS: usize = 8 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -36,6 +41,47 @@ pub struct Engine {
     /// An atom that is not to be written, and the copy that is opened in its place: the engine
     /// writes to the file that it has open when it closes it.
     stand_in: Option<(PathBuf, tempfile::TempPath)>,
+    /// The end of what it wrote to its standard error. The thread that reads it holds the other
+    /// reference until the engine has ended.
+    words: Arc<Mutex<Vec<u8>>>,
+}
+
+/// Read `errors` to the end and keep the last of it.
+fn listen(mut errors: Box<dyn Read + Send>) -> Arc<Mutex<Vec<u8>>> {
+    let words = Arc::new(Mutex::new(Vec::new()));
+    let kept = words.clone();
+    std::thread::spawn(move || {
+        let mut part = [0u8; 4096];
+        while let Ok(read @ 1..) = errors.read(&mut part) {
+            let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
+            kept.extend_from_slice(&part[..read]);
+            let over = kept.len().saturating_sub(LAST_WORDS);
+            kept.drain(..over);
+        }
+    });
+    words
+}
+
+/// Why the engine ended, from what it wrote last.
+fn why_ended(words: &str) -> String {
+    let ended = "engine closed the connection";
+    // Java says which class files it knows: 65 is Java 21, 67 is Java 23.
+    if words.contains("UnsupportedClassVersionError") {
+        let after = |marker: &str| {
+            let digits: String = words.split_once(marker)?.1.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse::<u32>().ok()?.checked_sub(44)
+        };
+        if let (Some(needed), Some(found)) = (after("class file version "), after("class file versions up to ")) {
+            return format!(
+                "{ended}: it needs Java {needed} or newer and was started with Java {found}. Set JAVA_HOME to a newer one"
+            );
+        }
+    }
+    let line = words.lines().map(str::trim).rfind(|l| !l.is_empty() && !l.starts_with("at ") && !l.starts_with("..."));
+    match line {
+        Some(line) => format!("{ended}: {}", line.chars().filter(|c| !c.is_control()).take(300).collect::<String>()),
+        None => ended.into(),
+    }
 }
 
 impl Engine {
@@ -105,10 +151,11 @@ impl Engine {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Errors::Null)
+            .stderr(Errors::Piped)
             .spawn()?;
         let stdin = child.take_stdin().ok_or(EngineError::NotFound)?;
         let stdout = child.take_stdout().ok_or(EngineError::NotFound)?;
+        let words = child.take_stderr().map(listen).unwrap_or_default();
         Ok(Engine {
             _child: child,
             stdin,
@@ -117,6 +164,7 @@ impl Engine {
             atom: None,
             copy: None,
             stand_in: None,
+            words,
         })
     }
 
@@ -126,6 +174,18 @@ impl Engine {
         std::fs::copy(self.copy.as_deref().unwrap_or(open), to)
             .map(drop)
             .map_err(|e| format!("{}: {e}", open.display()))
+    }
+
+    fn ended(&self) -> EngineError {
+        // What it wrote is read by a thread, which is done soon after the engine is.
+        for _ in 0..50 {
+            if Arc::strong_count(&self.words) == 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let words = self.words.lock().unwrap_or_else(|e| e.into_inner());
+        EngineError::Protocol(why_ended(&crate::agent::redact::redact_secrets(&String::from_utf8_lossy(&words))))
     }
 
     /// Send a request and block for its response, returning the `data` payload deserialized.
@@ -155,13 +215,16 @@ impl Engine {
         }
         if let Err(e) = writeln!(self.stdin, "{}", req).and_then(|()| self.stdin.flush()) {
             run::hold_if_stopping();
-            return Err(e.into());
+            return Err(match e.kind() {
+                std::io::ErrorKind::BrokenPipe => self.ended(),
+                _ => e.into(),
+            });
         }
 
         let mut line = String::new();
         if self.stdout.read_line(&mut line)? == 0 {
             run::hold_if_stopping();
-            return Err(EngineError::Protocol("engine closed the connection".into()));
+            return Err(self.ended());
         }
         let resp: Value = serde_json::from_str(line.trim())
             .map_err(|e| EngineError::Protocol(format!("bad json: {e}")))?;
@@ -191,5 +254,33 @@ impl Engine {
                 .unwrap_or(msg);
             Err(EngineError::Remote(msg))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_end_of_the_engine_is_explained_by_its_last_words() {
+        let java = "Error: LinkageError occurred while loading main class Main\n\tjava.lang.UnsupportedClassVersionError: \
+                    Main has been compiled by a more recent version of the Java Runtime (class file version 67.0), this \
+                    version of the Java Runtime only recognizes class file versions up to 65.0\n";
+        let why = why_ended(java);
+        assert!(why.contains("needs Java 23 or newer") && why.contains("with Java 21"), "{why}");
+        let trace = "java.lang.OutOfMemoryError: Java heap space\n\tat a.b.C(D.java:1)\n\t... 3 more\n\n";
+        assert_eq!(why_ended(trace), "engine closed the connection: java.lang.OutOfMemoryError: Java heap space");
+        assert_eq!(why_ended("\n"), "engine closed the connection");
+    }
+
+    #[test]
+    fn only_the_last_of_a_long_output_is_kept() {
+        let text = "x".repeat(3 * LAST_WORDS) + "end";
+        let words = listen(Box::new(std::io::Cursor::new(text.into_bytes())));
+        while Arc::strong_count(&words) > 1 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let words = words.lock().unwrap();
+        assert!(words.len() == LAST_WORDS && words.ends_with(b"end"));
     }
 }

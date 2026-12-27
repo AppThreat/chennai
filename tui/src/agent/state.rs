@@ -9,6 +9,7 @@
 
 use super::AgentCtx;
 use super::finding::{AuditProgress, FindingSet, RunProfile};
+use super::process_note::ProcessNote;
 use super::seal;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -122,6 +123,17 @@ impl AgentCtx {
         self.run.lock().unwrap_or_else(std::sync::PoisonError::into_inner).state.clone()
     }
 
+    /// Go on with the saved working note of this run's place, when there is one.
+    pub(crate) fn take_up_note(&self) {
+        let persisted = match &self.note {
+            Some(file) => ProcessNote::read(file),
+            None => ProcessNote::load(self.source_root.as_deref()),
+        };
+        if !persisted.is_empty() {
+            *self.process_note.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = persisted;
+        }
+    }
+
     fn keep(&self, name: &str, content: Result<String, serde_json::Error>) {
         if let Some((root, content)) = self.source_root.as_deref().zip(content.ok()) {
             let _ = self.run_state().keep(Path::new(root), name, &content);
@@ -140,7 +152,7 @@ impl AgentCtx {
     }
 
     pub(crate) fn keep_findings(&self, findings: &FindingSet) {
-        let _ = super::process_note::ProcessNote::save_findings(self.source_root.as_deref(), self.reports_dir.as_deref(), findings);
+        let _ = ProcessNote::save_findings(self.source_root.as_deref(), self.reports_dir.as_deref(), findings);
         self.keep("findings.json", serde_json::to_string_pretty(&findings.findings));
     }
 

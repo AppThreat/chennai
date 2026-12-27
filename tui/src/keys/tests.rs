@@ -67,7 +67,7 @@ fn app_in(context: Context) -> App {
             app.flows = Some(FlowSet::default());
             app.flow_pane = if context == Context::Flows { FlowPane::List } else { FlowPane::Steps };
         }
-        Context::Agent => app.agent_transcript.push(AgentEntry::Text("answer".into())),
+        Context::Agent => app.chat.transcript.push(AgentEntry::Text("answer".into())),
         Context::Failure => app.failure = Some(crate::app::Failure { what: String::new(), message: "no".into(), scroll: 0 }),
         Context::Repl | Context::EmptyRepl => app.focus = Panel::Repl,
         Context::Completion => {
@@ -509,11 +509,11 @@ fn what_a_key_did_is_said_on_the_screen_at_every_size() {
 #[test]
 fn ctrl_c_stops_what_runs_before_it_asks_to_quit() {
     let mut app = with_findings();
-    app.agent_active = true;
+    app.chat.active = true;
     press_ctrl(&mut app, 'c');
     assert_eq!((app.status.as_str(), app.quit_asked, app.should_quit), ("agent cancelled", false, false));
     // The agent has stopped.
-    app.agent_active = false;
+    app.chat.active = false;
     press_ctrl(&mut app, 'c');
     assert_eq!(app.status, "press Ctrl+C again to quit");
 }
@@ -535,8 +535,8 @@ fn esc_in_the_repl_cancels_the_agent_and_a_cancelled_question_is_not_done() {
     app.focus = Panel::Repl;
     app.repl.record("reachables", "2 flows".into(), true);
     app.repl.record("why?", "asking".into(), true);
-    app.agent_transcript.push(crate::app::AgentEntry::UserQuery("why?".into()));
-    app.agent_active = true;
+    app.chat.transcript.push(crate::app::AgentEntry::UserQuery("why?".into()));
+    app.chat.active = true;
     press(&mut app, KeyCode::Esc);
     assert_eq!((app.status.as_str(), app.should_quit), ("agent cancelled", false));
     app.apply_agent_event(crate::agent::provider::AgentEvent::Done);
@@ -552,7 +552,7 @@ fn esc_in_the_repl_cancels_the_agent_and_a_cancelled_question_is_not_done() {
 fn a_question_without_a_line_of_its_own_changes_no_other() {
     let mut app = plain();
     app.repl.record("reachables", "2 flows".into(), true);
-    app.agent_transcript.push(crate::app::AgentEntry::UserQuery("why?".into()));
+    app.chat.transcript.push(crate::app::AgentEntry::UserQuery("why?".into()));
     app.apply_agent_event(crate::agent::provider::AgentEvent::Done);
     assert_eq!(app.repl.entries.last().unwrap().status, "2 flows");
 }

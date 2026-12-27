@@ -36,10 +36,10 @@ pub struct Args {
     /// Run the analyzers in a sandbox: off, auto or require.
     #[arg(long, value_enum)]
     pub sandbox: Option<Mode>,
-    /// light, dark or system.
     /// Keep what chennai makes for a project below DIR, and write nothing into the project.
     #[arg(long, value_name = "DIR")]
     pub work_dir: Option<PathBuf>,
+    /// light, dark, system, ghostty (as Ghostty shows) or the name of a theme of Ghostty.
     #[arg(long)]
     pub theme: Option<String>,
     #[arg(long)]

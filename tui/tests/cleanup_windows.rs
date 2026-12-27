@@ -86,3 +86,19 @@ fn the_next_run_removes_what_a_killed_scan_left() {
     }
     assert!(!report.exists(), "half a report is taken for a whole one");
 }
+
+#[test]
+fn the_next_run_removes_a_folder_that_a_killed_run_had_only_begun() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for name in ["tmp", "marks", "home", "empty"] {
+        std::fs::create_dir(root.join(name)).unwrap();
+    }
+    let begun = root.join("tmp/chennai-run-begun");
+    std::fs::create_dir(&begun).unwrap();
+    for name in ["lock", "run.json", ".run.json.seal.6148x2.tmp"] {
+        std::fs::write(begun.join(name), "").unwrap();
+    }
+    scan(root, "empty").status().unwrap();
+    assert!(!begun.exists(), "{:?}", files_below(&begun));
+}

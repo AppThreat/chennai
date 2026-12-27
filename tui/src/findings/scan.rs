@@ -94,13 +94,13 @@ impl App {
         self.findings.open
             && self.output.is_none()
             && self.flows.is_none()
-            && !self.agent_active
-            && (self.agent_transcript.is_empty() || self.findings.before_agent)
+            && !self.chat_in_front()
+            && (self.chat.transcript.is_empty() || self.findings.before_agent)
     }
 
     /// Put the findings into the Output panel.
     pub fn show_findings(&mut self) {
-        if self.agent_active {
+        if self.chat_in_front() {
             self.status = "the agent is still running; press Esc to stop it".into();
             return;
         }
@@ -132,7 +132,7 @@ impl App {
     /// Start the scan once an analysis is open, and take its result when it is there. Returns
     /// whether the scan was started or ended.
     pub fn poll_findings(&mut self, source_root: Option<&str>, reports_dir: &Path) -> bool {
-        if self.agent_active {
+        if self.chat.active {
             // Its answer is to be seen when it is done.
             self.findings.before_agent = false;
         }
@@ -362,8 +362,8 @@ impl App {
         let idle = self.output.is_none()
             && self.flows.is_none()
             && self.pending.is_none()
-            && !self.agent_active
-            && self.agent_transcript.is_empty();
+            && !self.chat.active
+            && self.chat.transcript.is_empty();
         // What the whole project has is found next, where there is more than this analysis.
         let more = self.whole_scan().is_some();
         let from_workflows = self.found_earlier();
