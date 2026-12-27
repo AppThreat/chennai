@@ -1,0 +1,82 @@
+gui/src/views/explore/graph.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 1-530,532-585
+  s_7bc4d839f93d80::t_9b022adb2b7524 531
+gui/src/views/sidebar.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 4,105
+gui/src/state/explore/mod.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 23,44-48,68-69,221
+gui/src/views/dialogs.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 9-10,129,192-202,299,503-509,511-514
+gui/tests/effects.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 1-52
+gui/src/state/palette.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 36-40,103-107
+gui/src/state/scrolls.rs
+  s_7bc4d839f93d80::t_c54e0180e4d32b 64,69
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 6,9-11,15-16,23-26,30-34,39-40,46-57,60,75
+gui/src/state/graph.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 1-897
+gui/src/views/start.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 6,213
+gui/src/state/explore/flows.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 143,152
+gui/src/state/export.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 88-90,114-126,132,171-186,260,269-298,476,484-493
+gui/src/views/export.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 57-65,71,82,87
+gui/tests/agent.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 195-263
+  s_7bc4d839f93d80::t_6f8fc69393a792 194
+gui/tests/shots_graph.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 1-203
+gui/src/views/mod.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 29,49-53,98-102
+  s_7bc4d839f93d80::t_6f8fc69393a792 31,48,90-91
+gui/src/views/explore/mod.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 5,18-19,24,172,256-275,282-291,315-317,319-320,366-413,415
+  s_7bc4d839f93d80::t_5fc6de33316617 414,416-418
+docs/desktop.md
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 126-141,237-243
+  s_7bc4d839f93d80::t_8b9eba3846e985 244
+gui/src/views/agent/blocks.rs
+  s_7bc4d839f93d80::t_6f8fc69393a792 9
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 101,135-136
+gui/src/state/mod.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 14,16,174-177,232
+gui/tests/keys.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 5,78-103,154-157
+gui/tests/graph.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 1-394
+gui/src/app.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 228-229
+gui/src/views/explore/flows.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 214
+gui/Cargo.toml
+  s_7bc4d839f93d80::t_6f8fc69393a792 29
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 25
+gui/src/views/look.rs
+  s_7bc4d839f93d80::t_6f8fc69393a792 7,39,46,51,57-62,70
+  s_7bc4d839f93d80::t_c54e0180e4d32b 408-411
+gui/src/views/keys.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 83-88
+gui/src/state/layout.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 1-368
+gui/src/views/workflows.rs
+  s_7bc4d839f93d80::t_c05a6e7ff08cd0 323
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e2e28221bb036d7dd71b5876f32deb1cd5c65619",
+  "prompts": {},
+  "sessions": {
+    "s_7bc4d839f93d80": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3951d8ee-38cf-44ac-b0ac-4df10bd2ff0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
