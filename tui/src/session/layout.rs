@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 pub const CHEN: &str = ".chen";
 /// The reports folder below [`CHEN`].
 pub const REPORTS: &str = "chennai-reports";
+/// Below [`REPORTS`], with a folder for each program or package that was opened by itself.
+pub const FILES: &str = "files";
 /// The list of the files without a fixed name, below [`CHEN`].
 pub const SESSION: &str = "session.json";
 /// The file that a chennai working in the project holds a lock on.
@@ -146,7 +148,7 @@ fn is_cache(parts: &[&str]) -> bool {
 fn in_reports(parts: &[&str]) -> Option<Class> {
     match parts {
         [name] => report_file(settled(name)),
-        ["parts", _, rest @ ..] => in_reports(rest),
+        ["parts" | FILES, _, rest @ ..] => in_reports(rest),
         // The folder of a workflow holds what a reports folder does, and what the run said.
         ["runs", _, "events.jsonl" | "output.log" | "chosen.json"] => Some(Class::Result),
         ["runs", _, "session.atom" | "session.parse.json"] => Some(Class::Cache),
@@ -340,6 +342,8 @@ mod tests {
             ("chennai-reports/scan-stamp.seal", Class::Cache),
             ("chennai-reports/callsites.slices.json", Class::Cache),
             ("chennai-reports/parts/rust-a/app.atom", Class::Cache),
+            ("chennai-reports/files/app.apk-0123456789ab/report.json", Class::Result),
+            ("chennai-reports/files/app.apk-0123456789ab/runs/20260101-000000-audit-7-1/output.log", Class::Result),
             ("chennai-reports/.chennai-tmp-x1/app.atom", Class::Cache),
             ("chennai-reports/report.json", Class::Result),
             ("chennai-reports/runs/20260101-000000-audit-7-1/report.json", Class::Result),
@@ -392,6 +396,7 @@ mod tests {
             "chennai-reports/report.md.bak",
             "chennai-reports/app.atom.seal",
             "chennai-reports/notes.txt",
+            "chennai-reports/files/app.apk-0123456789ab/notes.txt",
             "chennai-reports/sbom-mine.cdx.json",
             "chennai-reports/patches/F-1/fix.patch",
             "agent-state/todo.json",

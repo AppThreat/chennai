@@ -28,11 +28,11 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     let reports_dir = options.reports_dir.unwrap_or_else(|| {
         let beside = existing_atom.parent().unwrap_or(Path::new("."));
         match &source_root {
-            Some(source) => places::reports(Path::new(source)),
+            Some(source) => places::reports_of(&existing_atom, Path::new(source)),
             None if project_of_own_atom(&existing_atom).is_some() && !places::keeps_unchanged(beside) => {
                 beside.to_path_buf()
             }
-            None => places::reports(beside),
+            None => places::reports_of(&existing_atom, beside),
         }
     });
 

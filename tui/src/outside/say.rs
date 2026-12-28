@@ -129,6 +129,8 @@ mod tests {
         let places = (0..8).flat_map(|line| files.iter().map(move |f| (f.as_str(), Some(line + 1))));
         let start = std::time::Instant::now();
         assert_eq!(linked(&text, places, dir.path(), &Links::of(|_| None, "host".into())), text);
-        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
+        // Windows takes far longer to look for a file.
+        let most = if cfg!(windows) { 20 } else { 2 };
+        assert!(start.elapsed().as_secs() < most, "{:?}", start.elapsed());
     }
 }

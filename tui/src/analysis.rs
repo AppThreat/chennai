@@ -122,13 +122,20 @@ pub fn language_without_atom(path: &Path, source_dir: &Path) -> Option<String> {
     bom::detect_language(source_dir).filter(|l| Analyzer::for_language(l).is_some())
 }
 
-/// Whether a scan can be of the file `path` alone: an atom, a program or a package. The report of
-/// such a scan is written beside the file, over that of its folder.
+/// Whether a scan can be of the file `path` alone: an atom, a program or a package.
 pub fn scans_by_itself(path: &Path) -> bool {
-    let named = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        ["atom", "cpg", "jar", "war", "ear", "aar"].iter().any(|known| e.eq_ignore_ascii_case(known))
-    });
-    named || path.file_name().is_some_and(|n| n == "cpg.bin") || is_binary_file(path)
+    let atom = has_extension(path, &["atom", "cpg"]) || path.file_name().is_some_and(|n| n == "cpg.bin");
+    atom || is_artifact(path)
+}
+
+/// Whether `path` is a program or a package. Its reports have a folder of their own, while an atom
+/// stands for the project that it was made of.
+pub fn is_artifact(path: &Path) -> bool {
+    path.is_file() && (has_extension(path, &["jar", "war", "ear", "aar"]) || is_binary_file(path))
+}
+
+fn has_extension(path: &Path, known: &[&str]) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| known.iter().any(|k| e.eq_ignore_ascii_case(k)))
 }
 
 /// The first `.atom` file directly inside `dir`.

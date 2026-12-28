@@ -11,6 +11,7 @@ use crate::session::layout;
 use crate::shared::programs::RealPath;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError, RwLock};
 
@@ -129,14 +130,17 @@ fn place_of(project: PathBuf, work: Option<PathBuf>, cache: Option<PathBuf>, tem
 /// The name of the folder of a project below a work or cache folder.
 pub fn name_of(project: &Path) -> String {
     let project = resolved(project);
-    let name: String = project
-        .file_name()
-        .map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned())
+    let name = project.file_name().map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned());
+    readable_name(&name, &Sha256::digest(project.as_os_str().as_encoded_bytes()))
+}
+
+/// `name` with only plain characters, and the start of `digest`.
+fn readable_name(name: &str, digest: &[u8]) -> String {
+    let name: String = name
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' })
         .take(48)
         .collect();
-    let digest = Sha256::digest(project.as_os_str().as_encoded_bytes());
     let hash: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
     format!("{}-{hash}", name.trim_start_matches('.'))
 }
@@ -196,9 +200,27 @@ pub fn state(source: &Path) -> PathBuf {
     place(source).state
 }
 
-/// Where the reports, atoms and BOMs of the project go unless the user names a folder.
+/// Where the reports, atoms and BOMs of the project go unless the user names a folder. A program or a
+/// package that is opened by itself has a folder of its own there.
 pub fn reports(source: &Path) -> PathBuf {
-    state(source).join(layout::REPORTS)
+    reports_of(source, source)
+}
+
+/// [`reports`] for `path`, where the user may have named another folder as its source.
+pub fn reports_of(path: &Path, source: &Path) -> PathBuf {
+    let reports = state(source).join(layout::REPORTS);
+    match path.file_name() {
+        Some(name) if crate::analysis::is_artifact(path) => reports.join(layout::FILES).join(folder_of_file(name)),
+        _ => reports,
+    }
+}
+
+/// The name of the reports folder of one file. The hash keeps names apart that differ only in
+/// characters that are replaced, and the folder of the file has no part in it, so that a project can
+/// be moved.
+fn folder_of_file(name: &OsStr) -> String {
+    let digest = Sha256::digest(name.as_encoded_bytes());
+    readable_name(&name.to_string_lossy(), &digest)
 }
 
 /// The decisions about findings.
@@ -520,6 +542,34 @@ mod tests {
             assert_eq!(of(&dir.path().join("link")).state.file_name(), of(&dir.path().join("link")).state.file_name());
             assert_eq!(name_of(&dir.path().join("link")), name_of(&a));
         }
+    }
+
+    #[test]
+    fn a_program_or_a_package_has_a_reports_folder_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = resolved(dir.path());
+        let put = |name: &str, bytes: &[u8]| {
+            let path = root.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let shared = root.join(".chen/chennai-reports");
+        assert_eq!(reports(&root), shared);
+        // An atom stands for its project.
+        assert_eq!(reports(&put("app.atom", b"")), shared);
+        assert_eq!(reports(&put("notes.txt", b"text")), shared);
+
+        let files = [put("app.apk", b""), put("app b.jar", b""), put("app-b.jar", b""), put("tool", b"\x7fELF")];
+        let own: BTreeSet<PathBuf> = files.iter().map(|f| reports(f)).collect();
+        assert_eq!(own.len(), files.len());
+        assert!(own.iter().all(|folder| folder.parent() == Some(shared.join("files").as_path())), "{own:?}");
+
+        // With a source of its own, the folder is in the state of that.
+        let source = root.join("src");
+        std::fs::create_dir(&source).unwrap();
+        let beside = reports_of(&files[0], &source);
+        assert_eq!(beside.file_name(), reports(&files[0]).file_name());
+        assert!(beside.starts_with(source.join(".chen/chennai-reports/files")));
     }
 
     #[cfg(unix)]

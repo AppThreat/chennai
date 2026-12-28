@@ -26,6 +26,7 @@ use crate::config::Config;
 use crate::analysis::current::{self, Spec};
 use crate::driver::Driver;
 use crate::shared::context::ProjectContext;
+use crate::shared::places;
 use crate::shared::programs::RealPath;
 use crate::wake::Waker;
 use std::path::{Path, PathBuf};
@@ -220,7 +221,7 @@ impl Project {
         configure_reports(&path, options.min_severity, &options.export);
 
         let source_dir = options.source.as_ref().map(PathBuf::from).unwrap_or_else(|| path.clone());
-        let written_to = options.reports_dir.clone().unwrap_or_else(|| default_reports_dir(&source_dir));
+        let written_to = options.reports_dir.clone().unwrap_or_else(|| places::reports_of(&path, &source_dir));
         let recording = crate::session::Recording::start(&source_dir, &written_to);
         let language = crate::analysis::language_without_atom(&path, &source_dir);
         if language.is_some() {
@@ -237,7 +238,7 @@ impl Project {
     }
 
     fn reports_dir(&self) -> PathBuf {
-        self.options.reports_dir.clone().unwrap_or_else(|| default_reports_dir(&self.source_dir))
+        self.options.reports_dir.clone().unwrap_or_else(|| places::reports_of(&self.path, &self.source_dir))
     }
 
     /// Where the analysis of this project is, for comparing it with the code. `atom` is the one that

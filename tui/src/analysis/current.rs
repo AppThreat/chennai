@@ -145,7 +145,7 @@ impl Spec {
         };
         Spec {
             // Without links, as the source and the atom are, so that the two can be compared.
-            reports_dir: reports_dir.map_or_else(|| crate::startup::default_reports_dir(&source), places::resolved),
+            reports_dir: reports_dir.map_or_else(|| places::reports_of(path, &source), places::resolved),
             source,
             named_reports: reports_dir.is_some(),
             language: language.map(String::from),

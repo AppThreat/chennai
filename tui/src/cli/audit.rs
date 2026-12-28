@@ -14,7 +14,7 @@ use chennai::startup::{
     configure_reports, default_reports_dir, fetch_atom_tags, find_atom_file, gather_evidence, load_or_generate_bom,
     memory_index, memory_section, non_atom_prompt, project_of_own_atom, project_root,
 };
-use chennai::{evidence, session, shared};
+use chennai::{evidence, session, shared::{self, places}};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -138,7 +138,7 @@ fn open_atom(
     );
     let system_prompt = format!("{system_prompt}{}", memory_section(source_root.as_deref()));
     let reports_dir = reports_dir.map_or_else(
-        || default_reports_dir(Path::new(source_root.as_deref().unwrap_or("."))),
+        || places::reports_of(&atom_path, Path::new(source_root.as_deref().unwrap_or("."))),
         Path::to_path_buf,
     );
     Ok(AuditTarget {
@@ -212,7 +212,7 @@ pub fn run_audit_subcommand(
     // An analysis from before the change describes other code.
     let written = change.as_ref().and_then(|c| c.written);
     let recorded = source.map_or_else(|| path.to_path_buf(), PathBuf::from);
-    let written_to = reports_dir.map_or_else(|| default_reports_dir(&recorded), Path::to_path_buf);
+    let written_to = reports_dir.map_or_else(|| places::reports_of(path, &recorded), Path::to_path_buf);
     let _recording = session::Recording::start(&recorded, &written_to);
     let AuditTarget { engine, backend, source_root, system_prompt, reports_dir } =
         if path.extension().is_some_and(|e| e == "json") && evidence::is_bom(path) {
@@ -232,7 +232,7 @@ pub fn run_audit_subcommand(
                 }
             }
             match language {
-                Some(language) => open_without_atom(&language, &source_dir, reports_dir, written)?,
+                Some(language) => open_without_atom(&language, &source_dir, Some(&written_to), written)?,
                 None => open_atom(path, source, engine_cmd, reports_dir, debug, written)?,
             }
         };

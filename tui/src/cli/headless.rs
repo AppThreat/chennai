@@ -6,9 +6,9 @@ use chennai::agent::{self, AgentCtx, DebugLogger};
 use chennai::analysis::current;
 use chennai::analysis;
 use chennai::config::Config;
-use chennai::shared;
+use chennai::shared::{self, places};
 use chennai::startup::{
-    default_reports_dir, existing_bom, load_or_generate_bom, memory_index, non_atom_prompt,
+    existing_bom, load_or_generate_bom, memory_index, non_atom_prompt,
     open_atom_engine, project_of_own_atom, project_root, OpenAtom, Project,
 };
 use std::path::Path;
@@ -48,7 +48,7 @@ fn ask_atom(
     // so the memory store and other source-root-dependent features work.
     let atom_dir = atom.parent().unwrap_or(Path::new(".")).to_string_lossy().to_string();
     let reports_dir = options.reports_dir.clone().unwrap_or_else(|| {
-        default_reports_dir(source_root.as_deref().map_or(atom, Path::new))
+        places::reports_of(atom, source_root.as_deref().map_or(atom, Path::new))
     });
     let source_root = source_root.or(Some(atom_dir));
 
@@ -83,7 +83,7 @@ fn ask_without_atom(
     let options = &project.options;
     let config = &options.config;
     let source_dir = &project.source_dir;
-    let reports_dir = options.reports_dir.clone().unwrap_or_else(|| default_reports_dir(source_dir));
+    let reports_dir = options.reports_dir.clone().unwrap_or_else(|| places::reports_of(&project.path, source_dir));
     let mut bom_store = existing_bom(source_dir, &reports_dir);
     let mut backend = current::existing_report(language, source_dir, &reports_dir);
     if !bom_store.loaded || backend.is_none() {

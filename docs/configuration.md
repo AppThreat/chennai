@@ -102,7 +102,7 @@ These are the options of `chennai [path]`. `--sandbox` and `--work-dir` also wor
 | `--role-model ROLE=MODEL` | none | Model of one role (repeatable) |
 | `--role-effort ROLE=EFFORT` | none | Effort of one role (repeatable) |
 | `--system-prompt PATH` | none | A file whose text replaces the built-in system prompt |
-| `--reports-dir PATH` | `.chen/chennai-reports` | Folder for reports and BOM files |
+| `--reports-dir PATH` | `.chen/chennai-reports`, and `files/<name>-<hash>` in it for a single program or package | Folder for reports and BOM files |
 | `--work-dir PATH` | none | Keep what chennai makes outside of the project ([work folders](project-files.md#read-only-projects-and-work-folders)) |
 | `--sandbox MODE` | `off` | Run analyzers and other programs in a [sandbox](sandbox.md): `off`, `auto` or `require` |
 | `--export LIST` | none | In runs without the interface, also write `html`, `sarif`, `vdr` or `advisory` files |

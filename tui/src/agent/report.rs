@@ -719,8 +719,10 @@ pub fn rerender(
     let beside = input.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let root = export::root_component(&[Some(beside)]);
     let real = input.canonicalize().map_err(|e| format!("{}: {e}", input.display()))?;
-    let mut above = real.ancestors().skip(1);
     let named = |part: Option<&Path>, name: &str| part.and_then(Path::file_name).is_some_and(|n| n == name);
+    // The reports of one file lie two folders deeper.
+    let of_file = named(real.ancestors().nth(2), crate::session::layout::FILES);
+    let mut above = real.ancestors().skip(if of_file { 3 } else { 1 });
     let in_project = named(above.next(), "chennai-reports") && named(above.next(), ".chen");
     let own = above.next().filter(|_| in_project).map(Path::to_path_buf);
     // A report below a state root outside of its project names the project too.

@@ -2,11 +2,12 @@
 
 use super::agent::provider;
 use super::atom::{bom_job, in_background};
-use super::{default_reports_dir, existing_bom, project_root, reading, Project, StartError};
+use super::{existing_bom, project_root, reading, Project, StartError};
 use crate::analysis::Analyzer;
 use crate::app::{App, InitPhase, Panel};
 use crate::driver::Driver;
 use crate::model::Summary;
+use crate::shared::places;
 use std::sync::{Arc, Mutex};
 
 /// What an analyzer and cdxgen have written before is used, and the rest is made in the
@@ -14,11 +15,11 @@ use std::sync::{Arc, Mutex};
 pub(super) fn open(project: Project) -> Result<Driver, StartError> {
     // blint looks at a binary, and nothing of that is compared.
     let spec = (project.language.as_deref() != Some("binary")).then(|| project.analysis(None));
-    let Project { options, source_dir, language, custom_system_prompt, recording, .. } = project;
+    let Project { options, path, source_dir, language, custom_system_prompt, recording, .. } = project;
     let language = language.ok_or("this project has an atom")?;
     let config = options.config;
     let source_root = options.source;
-    let reports_dir = options.reports_dir.unwrap_or_else(|| default_reports_dir(&source_dir));
+    let reports_dir = options.reports_dir.unwrap_or_else(|| places::reports_of(&path, &source_dir));
     let bom_store = existing_bom(&source_dir, &reports_dir);
     // A report that is there is read by a thread once the screen is there.
     let report = reading::report_file(&language, &source_dir, &reports_dir);

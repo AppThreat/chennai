@@ -155,7 +155,7 @@ fn prepare(options: &Options) -> Result<Prepared, String> {
     if path.is_file() && evidence::is_bom(&path) {
         return Err(format!("{} is a BOM, and the rules need code", path.display()));
     }
-    // Anything else would give nothing but an empty report, in the place of the one of the folder.
+    // Anything else would give nothing but an empty report.
     if path.is_file() && !analysis::scans_by_itself(&path) {
         return Err(format!(
             "{} is not a program, a package or an atom; scan the folder that it is in",
@@ -163,7 +163,7 @@ fn prepare(options: &Options) -> Result<Prepared, String> {
         ));
     }
     places::open(&source)?;
-    let reports_dir = options.reports_dir.as_deref().map_or_else(|| places::reports(&source), |named| {
+    let reports_dir = options.reports_dir.as_deref().map_or_else(|| places::reports_of(&path, &source), |named| {
         // Without links, as other commands name the folder. A missing part of the path stays as it is.
         places::resolved(named)
     });
