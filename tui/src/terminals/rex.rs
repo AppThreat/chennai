@@ -11,6 +11,9 @@ use std::time::Duration;
 /// Longer than the limit that the program sets itself for one request.
 const LIMIT: Duration = Duration::from_secs(20);
 
+/// Said when no window of the application shows a session that a tab could be opened in.
+const NEW_SESSION: &str = "opened in a new session in Rex, which you see when a Rex app connects to this machine";
+
 /// The arguments that are common to the three ways, with the command after `--`.
 fn with_command(mut args: Vec<OsString>, cwd: &Path, command: &[OsString]) -> Vec<OsString> {
     args.extend(["-c".into(), cwd.into(), "--shell=none".into(), "--json".into(), "--".into()]);
@@ -76,7 +79,7 @@ pub(super) fn open(host: &Host, rex: &Path, launch: &Launch, place: Place, comma
                 Some(session) => {
                     (ask(host, rex, window_args(&session, label, cwd, command))?, "opened in a new tab in Rex")
                 }
-                None => (ask(host, rex, session_args(label, cwd, command))?, "opened in a new session in Rex"),
+                None => (ask(host, rex, session_args(label, cwd, command))?, NEW_SESSION),
             }
         }
     };
