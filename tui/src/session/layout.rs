@@ -122,8 +122,8 @@ fn is_tool_log(name: &str) -> bool {
     time.len() == 9 && digits(time) && day.len() == 8 && digits(day) && !tool.is_empty()
 }
 
-/// What atom keeps for its next run, in the folder that `--cache-dir` names. chennai 2.0 and earlier
-/// also left it in `.chen` itself.
+/// What atom kept for its next run in `.chen`, for chennai 2.0 and earlier. The caches of atom are
+/// now outside of the project, and this only says what removing the old ones takes.
 fn is_cache(parts: &[&str]) -> bool {
     let entry = |name: &str| {
         let hashed = name.rsplit_once('.').is_some_and(|(stem, e)| matches!(e, "frag" | "ast") && hex(stem, 64));

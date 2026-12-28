@@ -180,7 +180,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | --- | --- |
 | `CHENNAI_WORK_DIR` | Same as `--work-dir` |
 | `CHENNAI_STATE_KEY_FILE` | The file that holds the key for sealing state, see [audit options](audit.md#audit-options) |
-| `CHENNAI_CACHE_DIR` | The cache folder, for what can be made again: the jars of the engine, the Go build cache of the sandbox and the state of read-only projects. The default is that of the system, such as `~/.cache/chennai` |
+| `CHENNAI_CACHE_DIR` | The cache folder, for what can be made again: the jars of the engine, the caches of atom for each project, the Go build cache of the sandbox and the state of read-only projects. The default is that of the system, such as `~/.cache/chennai` |
 | `XDG_CACHE_HOME`, `XDG_DATA_HOME` | On Linux, move the cache folder and the data folder (archives of `chennai session`, the plugin of `chennai setup agents`) |
 | `LOCALAPPDATA` | On Windows, holds the cache and data folders |
 | `TMPDIR`, `TEMP`, `TMP` | The temp folder of the system. chennai gives the programs that it starts a folder of its own where it needs to |

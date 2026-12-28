@@ -279,6 +279,28 @@ impl<'a> Collector<'a> {
         }
     }
 
+    /// Take out of the records of atom the ciphers that a rule about calls has reported already, at
+    /// the line that names the cipher or at one that uses it.
+    fn without_reported(&self, records: &str) -> Result<String, String> {
+        let mut report: Value = serde_json::from_str(records).map_err(|e| e.to_string())?;
+        if let Some(records) = report["records"].as_array_mut() {
+            records.retain(|record| {
+                let Some(uses) = record["uses"].as_array() else { return true };
+                let mut file = relative_file(self.root, record["file"].as_str().unwrap_or_default());
+                if let Some(root) = self.root {
+                    file = inside(&file, root);
+                }
+                !uses.iter().chain([&record["line"]]).filter_map(Value::as_u64).any(|line| {
+                    let line = u32::try_from(line).ok();
+                    let rule = format!("the rule weak-cipher of {OWN}");
+                    let mut at = self.found.iter().filter(|((_, f, l), _)| *f == file && *l == line);
+                    at.any(|(_, finding)| finding.grounded_by.as_ref() == Some(&rule))
+                })
+            });
+        }
+        Ok(report.to_string())
+    }
+
     fn add_all(&mut self, facts: Vec<Fact>, analyzer: &Analyzer) {
         for fact in facts {
             let crypto = fact.rule.to_lowercase().contains("crypto");
@@ -392,7 +414,8 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
             }
         }
         // The records also hold the broken ciphers of atom's crypto flows.
-        match tls_settings(ctx) {
+        let root = ctx.source_root.as_deref().unwrap_or_default();
+        match tls_settings(ctx).and_then(|text| records(&all.without_reported(&text)?, root)) {
             Ok(facts) => {
                 let analyzer = Analyzer { name: "atom".into(), version: None, roots: Vec::new() };
                 facts.into_iter().for_each(|f| all.add(f, &analyzer, false));
@@ -612,13 +635,17 @@ fn atom_language(ctx: &AgentCtx) -> Option<String> {
     engine.and_then(|e| e.atom.as_ref().map(|a| a.language.to_uppercase()))
 }
 
-/// Take off the name of the analyzed directory, which atom puts before the files in its reports.
-fn without_root(facts: &mut [Fact], root: &str) {
+/// `file` without the name of the analyzed directory, which atom puts before the files in its
+/// reports.
+fn inside(file: &str, root: &str) -> String {
     let directory = Path::new(root).file_name().map(|n| format!("{}/", n.to_string_lossy())).unwrap_or_default();
+    let inner = file.strip_prefix(&directory).filter(|f| Path::new(root).join(f).is_file());
+    inner.unwrap_or(file).to_string()
+}
+
+fn without_root(facts: &mut [Fact], root: &str) {
     for fact in facts {
-        if let Some(inner) = fact.file.strip_prefix(&directory).filter(|f| Path::new(root).join(f).is_file()) {
-            fact.file = inner.to_string();
-        }
+        fact.file = inside(&fact.file, root);
     }
 }
 
@@ -633,9 +660,9 @@ const TLS_RECORDS: &str = "tls-records.json";
 
 /// What every atom command that reuses an atom gets: the caches and the BOM of the project, and no
 /// build tools, because `reachables` builds an atom that was made with another BOM again from the
-/// source.
-fn reusing(command: &mut Launch, root: &str, reports: Option<&Path>) -> Result<bom::atom_cache::Cache, String> {
-    command.arg("--no-build-tools");
+/// source. `--parse-report` keeps such a build from reading parsed files of an earlier one.
+fn reusing(command: &mut Launch, root: &str, reports: Option<&Path>, work: &Path) -> Result<bom::atom_cache::Cache, String> {
+    command.arg("--no-build-tools").arg("--parse-report").arg(work.join("rebuild.parse.json"));
     let root = Path::new(root);
     let reports = reports.map_or_else(|| crate::shared::places::reports(root), Path::to_path_buf);
     if let Some(bom) = bom::uses::bom_for(root, &reports) {
@@ -646,10 +673,10 @@ fn reusing(command: &mut Launch, root: &str, reports: Option<&Path>) -> Result<b
 
 /// Ask atom for the settings of TLS and, from the same run, for the broken ciphers that its crypto
 /// flows name.
-fn tls_settings(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
+fn tls_settings(ctx: &AgentCtx) -> Result<String, String> {
     let language = atom_language(ctx).unwrap_or_default();
     let Some((_, language)) = TLS_LANGUAGES.iter().find(|(name, _)| *name == language) else {
-        return Ok(Vec::new());
+        return Ok(r#"{"records":[]}"#.to_string());
     };
     let (Some(root), Some(engine)) = (&ctx.source_root, &ctx.engine) else {
         return Err("the source directory is not known".into());
@@ -662,12 +689,12 @@ fn tls_settings(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
     let kept = ctx.reports_dir.as_ref().map(|dir| (dir.join(TLS_RECORDS), dir));
     let kept = kept.and_then(|(file, dir)| Some((file, tls_key(&copy, &atom, language, root, dir)?)));
     if let Some(text) = kept.as_ref().and_then(|(file, key)| kept_records(file, key)) {
-        return records(&text, root);
+        return Ok(text);
     }
     let mut command = Launch::new(Tool::Atom, &atom);
     // The name of the command comes before every option.
     command.arg("reachables");
-    let _cache = reusing(&mut command, root, ctx.reports_dir.as_deref())?;
+    let _cache = reusing(&mut command, root, ctx.reports_dir.as_deref(), work.path())?;
     let status = command
         .reads(root)
         .writes(work.path())
@@ -683,13 +710,13 @@ fn tls_settings(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
     let text = std::fs::read_to_string(work.path().join("slices.crypto.json"))
         .map_err(|_| format!("atom wrote no records of them ({status})"))?;
     let text = with_ciphers(&text, &work.path().join("slices.json"))?;
-    let found = records(&text, root)?;
+    records(&text, root)?;
     // What a failed run wrote may not be all.
     if let Some((file, key)) = kept.filter(|_| status.success()) {
         // Without it atom reads the atom again the next time.
         let _ = seal::write(&file, &format!("{key}\n{text}"));
     }
-    Ok(found)
+    Ok(text)
 }
 
 /// The records of atom in `text`, with those of the broken ciphers that the crypto flows of the
@@ -794,7 +821,7 @@ fn memory_safety(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
     engine.lock().unwrap().copy_atom(&copy)?;
     let mut command = Launch::new(Tool::Atom, &bom::atom_gen::find_atom()?);
     command.arg("memory-safety");
-    let _cache = reusing(&mut command, root, Some(reports_dir))?;
+    let _cache = reusing(&mut command, root, Some(reports_dir), work.path())?;
     let status = command
         .reads(root)
         .writes(work.path())
@@ -851,6 +878,23 @@ mod tests {
         assert_eq!((guess.proof.state, guess.confidence, guess.asserted), (ProofState::Matched, Confidence::Low, false));
         let theirs = one("atom", true);
         assert_eq!((theirs.proof.state, theirs.asserted), (ProofState::Proven, true));
+    }
+
+    #[test]
+    fn a_cipher_that_a_reported_call_uses_is_not_reported_again() {
+        let mut all = Collector::new(None);
+        all.add(Fact { line: Some(6), ..weak("weak-cipher", false, "high") }, &analyzer(OWN), false);
+        let slices = json!([{"flows": [
+            {"label": "LITERAL", "code": "\"DES/ECB/PKCS5Padding\"", "tags": "crypto-algorithm",
+                "parentFileName": "a.py", "lineNumber": 7},
+            {"label": "CALL", "name": "getInstance", "code": "Cipher.getInstance(", "tags": "crypto, crypto-generate",
+                "parentFileName": "a.py", "lineNumber": 6},
+        ]}]);
+        let text = json!({"records": facts::broken_ciphers(&slices)}).to_string();
+        all.add_all(records(&all.without_reported(&text).unwrap(), "/nowhere").unwrap(), &analyzer("atom"));
+        let mut result = Facts::default();
+        all.finish(&mut result);
+        assert_eq!(result.findings.len(), 1, "{:?}", result.findings);
     }
 
     #[test]

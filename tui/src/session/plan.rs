@@ -8,6 +8,7 @@
 use super::archive;
 use super::layout::{self, CHEN, Class, IGNORE, LOCK, SESSION};
 use super::{Exclusive, Record, state_of};
+use crate::bom::atom_cache;
 use crate::shared::places;
 use crate::agent::seal;
 use crate::model::{Cell, ResultTable};
@@ -162,6 +163,8 @@ pub struct Plan {
     /// What `archive` packs before it removes.
     pub pack: Vec<Found>,
     pub leftovers: Vec<(PathBuf, u64)>,
+    /// The caches of atom, which are below the cache folder and not in the project.
+    pub atom_caches: Vec<(PathBuf, u64)>,
     pub notes: Vec<String>,
     folders: Vec<(PathBuf, PathBuf)>,
     /// Whether nothing but the files of chennai's bookkeeping stays in `.chen`.
@@ -553,6 +556,7 @@ pub fn plan(path: &Path, action: Action) -> Result<Plan, String> {
             .filter(|l| l.projects.contains(&project))
             .map(|l| (l.path, l.bytes))
             .collect(),
+        atom_caches: atom_cache::kept(&project).into_iter().collect(),
         notes,
         folders: survey
             .folders
@@ -736,6 +740,8 @@ pub fn apply(plan: &Plan, archives: Option<&Path>) -> Result<Done, String> {
         }
     }
 
+    remove_caches(&plan.atom_caches, &mut done);
+
     for leftover in run::leftovers() {
         if leftover.projects.contains(&plan.project) {
             remove_leftover(&leftover, &mut done);
@@ -775,6 +781,18 @@ pub fn apply(plan: &Plan, archives: Option<&Path>) -> Result<Done, String> {
         let _ = std::fs::remove_dir(&chen);
     }
     Ok(done)
+}
+
+fn remove_caches(caches: &[(PathBuf, u64)], done: &mut Done) {
+    for (path, bytes) in caches {
+        match atom_cache::remove(path) {
+            Ok(()) => {
+                done.bytes += bytes;
+                done.removed.push(path.display().to_string());
+            }
+            Err(why) => done.failed.push((path.display().to_string(), why)),
+        }
+    }
 }
 
 fn remove_leftover(leftover: &Leftover, done: &mut Done) {
@@ -868,6 +886,7 @@ pub fn plan_all(cache: Option<&Path>, runs: bool) -> Plan {
         keep: Vec::new(),
         pack: Vec::new(),
         leftovers: run::leftovers().into_iter().map(|l| (l.path, l.bytes)).collect(),
+        atom_caches: Vec::new(),
         notes: Vec::new(),
         folders: Vec::new(),
         whole: false,
@@ -895,6 +914,12 @@ pub fn plan_all(cache: Option<&Path>, runs: bool) -> Plan {
             if metadata.is_dir() {
                 // The state of projects that cannot be written, which `clear` of each removes.
                 if names == [places::PROJECTS] {
+                    continue;
+                }
+                if names == [places::ATOM] {
+                    if ident.mine {
+                        plan.atom_caches = atom_cache::all(&path);
+                    }
                     continue;
                 }
                 if is_cache_folder(&names) {
@@ -941,6 +966,7 @@ pub fn apply_all(plan: &Plan) -> Done {
     for (_, folder) in folders {
         let _ = std::fs::remove_dir(folder);
     }
+    remove_caches(&plan.atom_caches, &mut done);
     for leftover in run::leftovers() {
         remove_leftover(&leftover, &mut done);
     }
@@ -1004,7 +1030,8 @@ const NOT_SEALED: &str = "Reports in an archive open as not sealed, because a se
 
 impl Plan {
     pub fn total(&self) -> u64 {
-        self.remove.iter().map(|f| f.ident.len).sum::<u64>() + self.leftovers.iter().map(|l| l.1).sum::<u64>()
+        self.remove.iter().map(|f| f.ident.len).sum::<u64>()
+            + self.leftovers.iter().chain(&self.atom_caches).map(|l| l.1).sum::<u64>()
     }
 
     pub fn words(&self) -> String {
@@ -1023,6 +1050,9 @@ impl Plan {
         out.push_str(&grouped(&removed));
         for (path, bytes) in &self.leftovers {
             out.push_str(&format!("  leftover of an ended run, {}: {}\n", size(*bytes), path.display()));
+        }
+        for (path, bytes) in &self.atom_caches {
+            out.push_str(&format!("  cache of atom, {}: {}\n", size(*bytes), path.display()));
         }
         let kept: Vec<(&Found, String)> = self.keep.iter().map(|(f, why)| (f, why.clone())).collect();
         if !kept.is_empty() {
@@ -1047,6 +1077,7 @@ impl Plan {
             }).collect::<Vec<_>>(),
             "archive": self.pack.iter().map(file).collect::<Vec<_>>(),
             "leftovers": self.leftovers.iter().map(|(p, b)| json!({"path": p, "bytes": b})).collect::<Vec<_>>(),
+            "atom_caches": self.atom_caches.iter().map(|(p, b)| json!({"path": p, "bytes": b})).collect::<Vec<_>>(),
             "bytes": self.total(),
             "notes": self.notes,
         })
@@ -1097,8 +1128,11 @@ impl Plan {
         let kept = self.keep.iter().take(MAX_ROWS).map(|(f, why)| {
             row(&["keep", f.class.name(), &size(f.ident.len), &f.shown, why])
         });
-        let rows = removed.chain(leftovers).chain(kept).collect();
-        let total = self.remove.len() + self.keep.len() + self.leftovers.len();
+        let caches = self.atom_caches.iter().map(|(path, bytes)| {
+            row(&["remove", "cache", &size(*bytes), &path.display().to_string(), "of atom"])
+        });
+        let rows = removed.chain(leftovers).chain(caches).chain(kept).collect();
+        let total = self.remove.len() + self.keep.len() + self.leftovers.len() + self.atom_caches.len();
         result_table(self.summary(), &["fate", "class", "size", "path", "reason"], rows, total)
     }
 }
@@ -1135,6 +1169,7 @@ pub struct Listing {
     pub project: PathBuf,
     pub files: Vec<Found>,
     pub leftovers: Vec<(PathBuf, u64)>,
+    pub atom_caches: Vec<(PathBuf, u64)>,
     pub archives: Vec<(PathBuf, u64)>,
     pub notes: Vec<String>,
 }
@@ -1149,6 +1184,7 @@ pub fn list(path: &Path, archives: Option<&Path>) -> Result<Listing, String> {
             .filter(|l| l.projects.contains(&project))
             .map(|l| (l.path, l.bytes))
             .collect(),
+        atom_caches: atom_cache::kept(&project).into_iter().collect(),
         archives: archives.map(|a| archive::of_project(a, &project)).unwrap_or_default(),
         notes: survey.notes,
         project,
@@ -1221,6 +1257,9 @@ impl Listing {
         for (path, bytes) in &self.leftovers {
             out.push_str(&format!("  leftover of an ended run, {}: {}\n", size(*bytes), path.display()));
         }
+        for (path, bytes) in &self.atom_caches {
+            out.push_str(&format!("  cache of atom, {}: {}\n", size(*bytes), path.display()));
+        }
         for (path, bytes) in &self.archives {
             out.push_str(&format!("  archive, {}: {}\n", size(*bytes), path.display()));
         }
@@ -1244,6 +1283,9 @@ impl Listing {
                 file.shown,
             ));
         }
+        for (path, bytes) in &self.atom_caches {
+            out.push_str(&format!("  cache of atom, {}: {}\n", size(*bytes), path.display()));
+        }
         for note in &self.notes {
             out.push_str(&format!("{note}\n"));
         }
@@ -1262,7 +1304,7 @@ impl Listing {
                 row(&[g.class.name(), &g.files.to_string(), &size(g.bytes), &age(g.newest), owner(g.mine), &g.place])
             })
             .collect();
-        for (what, list) in [("leftover", &self.leftovers), ("archive", &self.archives)] {
+        for (what, list) in [("leftover", &self.leftovers), ("cache of atom", &self.atom_caches), ("archive", &self.archives)] {
             rows.extend(list.iter().map(|(p, b)| row(&[what, "1", &size(*b), "", "", &p.display().to_string()])));
         }
         let total = rows.len();
@@ -1281,6 +1323,7 @@ impl Listing {
                 "modified": g.newest / 1_000_000_000, "owner": owner(g.mine),
             })).collect::<Vec<_>>(),
             "leftovers": path_bytes(&self.leftovers),
+            "atom_caches": path_bytes(&self.atom_caches),
             "archives": path_bytes(&self.archives),
             "notes": self.notes,
         });

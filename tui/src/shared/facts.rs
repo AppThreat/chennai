@@ -116,10 +116,19 @@ const CIPHER: &str = "broken-cipher";
 /// the shape of the records that atom writes, so that they are kept with them.
 pub fn broken_ciphers(slices: &Value) -> Vec<Value> {
     let flows = slices.as_array().or_else(|| slices["reachables"].as_array()).into_iter().flatten();
-    let steps = flows.flat_map(|flow| flow["flows"].as_array().into_iter().flatten());
+    let tagged = |step: &Value, tag: &str| text(&step["tags"]).split(", ").any(|t| t == tag);
+    let steps = flows.flat_map(|flow| {
+        let steps: Vec<&Value> = flow["flows"].as_array().into_iter().flatten().collect();
+        // Each step, with the lines of the operations that the flow reaches after it, which a rule
+        // about calls may report.
+        steps.clone().into_iter().enumerate().map(move |(at, step)| {
+            let later = steps[at..].iter().filter(|s| tagged(s, "crypto-generate") && s["parentFileName"] == step["parentFileName"]);
+            (step, later.map(|s| s["lineNumber"].clone()).collect::<Vec<_>>())
+        })
+    });
     let mut found: Vec<Value> = steps
-        .filter(|step| text(&step["tags"]).split(", ").any(|tag| tag == "crypto-algorithm"))
-        .filter_map(|step| {
+        .filter(|(step, _)| tagged(step, "crypto-algorithm"))
+        .filter_map(|(step, uses)| {
             // A literal holds the name of a transformation, a call is named after the algorithm.
             let literal = text(&step["label"]) == "LITERAL";
             let name = if literal { &step["code"] } else { &step["name"] };
@@ -127,13 +136,20 @@ pub fn broken_ciphers(slices: &Value) -> Vec<Value> {
             crate::scan::calls::is_weak_transformation(&name).then(|| {
                 serde_json::json!({
                     "type": CIPHER, "name": name,
-                    "file": step["parentFileName"], "line": step["lineNumber"],
+                    "file": step["parentFileName"], "line": step["lineNumber"], "uses": uses,
                 })
             })
         })
         .collect();
-    found.sort_by_key(|r| (text(&r["file"]), line(&r["line"])));
-    found.dedup();
+    found.sort_by_key(|r| (text(&r["file"]), line(&r["line"]), text(&r["name"])));
+    // One record for a place, with the operations of all flows from it.
+    found.dedup_by(|next, kept| {
+        let same = ["file", "line", "name"].iter().all(|k| next[*k] == kept[*k]);
+        if same && let (Some(more), Some(uses)) = (next["uses"].as_array().cloned(), kept["uses"].as_array_mut()) {
+            uses.extend(more.into_iter().filter(|line| !uses.contains(line)).collect::<Vec<_>>());
+        }
+        same
+    });
     found
 }
 
@@ -376,6 +392,17 @@ mod tests {
         let records = json!({"records": broken_ciphers(&slices)});
         let found: Vec<_> = of_tls_records(&records).into_iter().map(|f| (f.rule, f.line)).collect();
         assert_eq!(found, [("weak-cipher".to_string(), Some(3)), ("weak-cipher".to_string(), Some(4))]);
+    }
+
+    #[test]
+    fn a_call_before_a_cipher_in_a_flow_does_not_use_it() {
+        let step = |name: &str, tags: &str, line: u32| json!({"label": "CALL", "name": name, "tags": tags,
+            "parentFileName": "a.py", "lineNumber": line});
+        let slices = json!([{"flows": [
+            step("new", "crypto, crypto-generate", 11),
+            step("TripleDES", "crypto, crypto-algorithm", 12),
+        ]}]);
+        assert_eq!(broken_ciphers(&slices)[0]["uses"], json!([]));
     }
 
     #[test]

@@ -20,6 +20,11 @@ public class Remote {
         return new RestTemplate().getForObject(url, String.class); // scan: ssrf
     }
 
+    @GetMapping("/proxied")
+    public String proxied(@RequestParam String url) {
+        return "/proxied " + new RestTemplate().getForObject(url, String.class); // scan: ssrf
+    }
+
     @PostMapping("/order")
     public String order(@RequestBody String body) throws Exception {
         DocumentBuilder builder = DocumentBuilderFactory.newInstance().newDocumentBuilder();

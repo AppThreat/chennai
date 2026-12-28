@@ -127,7 +127,7 @@ fn place_of(project: PathBuf, work: Option<PathBuf>, cache: Option<PathBuf>, tem
 }
 
 /// The name of the folder of a project below a work or cache folder.
-fn name_of(project: &Path) -> String {
+pub fn name_of(project: &Path) -> String {
     let project = resolved(project);
     let name: String = project
         .file_name()
@@ -226,9 +226,20 @@ pub fn debug_logs(source: &Path) -> PathBuf {
     state(source).join("chennai-debug-logs")
 }
 
-/// Where atom keeps its caches.
-pub fn cache(source: &Path) -> PathBuf {
-    state(source).join("cache")
+/// The folder of the caches of atom for every project, below the cache or work folder.
+pub const ATOM: &str = "atom";
+
+/// Where chennai keeps what belongs to the cache of atom for the project at `source`: below the cache
+/// folder of the user, or below the work folder that the user named. It is never inside the
+/// project, which could ship a cache that hides findings. None where there is no such folder.
+pub fn atom_home(source: &Path) -> Option<PathBuf> {
+    atom_home_in(&work_dir().or_else(crate::session::plan::cache_root)?, &project(source))
+}
+
+/// The folder for the cache of `project` below `base`, unless `base` is inside the project.
+pub fn atom_home_in(base: &Path, project: &Path) -> Option<PathBuf> {
+    let (base, project) = (resolved(base), resolved(project));
+    (!base.starts_with(&project)).then(|| base.join(ATOM).join(name_of(&project)))
 }
 
 /// Whether `path` is below a state root, where the project may have put links.
@@ -311,7 +322,7 @@ fn check(place: &Place) -> Result<(), String> {
 }
 
 /// Make a folder that only the user can read, and refuse one that someone else made in its place.
-fn own_folder(dir: &Path) -> Result<(), String> {
+pub fn own_folder(dir: &Path) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
