@@ -168,6 +168,42 @@ pub fn copies(root: &Path, reports_dir: &Path, is_copy: impl Fn(&str) -> bool) -
     found.into_iter().collect()
 }
 
+/// Whether a file below `root` was saved, added or removed after `since`, without what [`files`]
+/// leaves out. `None` when there are more than `most` entries to look at. A file that was removed
+/// from `root` itself is not seen, since the folder of a project changes for other reasons too.
+pub fn saved_after(root: &Path, reports_dir: &Path, since: std::time::SystemTime, most: usize) -> Option<bool> {
+    let newer = |metadata: std::io::Result<std::fs::Metadata>| {
+        metadata.and_then(|m| m.modified()).is_ok_and(|time| time > since)
+    };
+    let mut pending = vec![root.to_path_buf()];
+    let mut seen = 0;
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > most {
+                return None;
+            }
+            let (path, name) = (entry.path(), entry.file_name().to_string_lossy().into_owned());
+            if name.starts_with('.') || SKIPPED.contains(&name.as_str()) || path == reports_dir {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else { continue };
+            // A link says nothing about the code that it leads to.
+            if kind.is_symlink() {
+                continue;
+            }
+            // The time of a folder says that something was added to it or taken from it.
+            if newer(entry.metadata()) {
+                return Some(true);
+            }
+            if kind.is_dir() {
+                pending.push(path);
+            }
+        }
+    }
+    Some(false)
+}
+
 fn state(path: &Path) -> (u64, u128) {
     let Ok(metadata) = path.metadata() else { return (0, 0) };
     let time = metadata.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());

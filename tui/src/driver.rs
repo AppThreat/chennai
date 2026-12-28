@@ -48,6 +48,9 @@ pub struct Driver {
     places: Places,
     /// The background tasks as the last tick saw them.
     tasks: Vec<BgTaskInfo>,
+    /// The kept runs while a thread reads them, and whether they were read for this session.
+    trend: Option<mpsc::Receiver<crate::trend::Trend>>,
+    trend_asked: bool,
     /// Held until the session ends.
     _recording: Option<Recording>,
 }
@@ -75,6 +78,8 @@ impl Driver {
             reading: None,
             places: Places::default(),
             tasks,
+            trend: None,
+            trend_asked: false,
             _recording: None,
         }
     }
@@ -133,6 +138,10 @@ impl Driver {
         }
 
         changed |= self.read_report();
+        if self.app.init_phase == InitPhase::Ready && !self.trend_asked {
+            self.load_trend();
+        }
+        changed |= self.take_trend();
         if self.app.init_phase == InitPhase::Starting && self.reading.is_none() {
             changed |= self.finish_start();
         }
@@ -156,6 +165,32 @@ impl Driver {
         // when the last one was for the result that was just taken.
         changed |= self.tick_chats(false);
 
+        changed
+    }
+
+    /// Have the counts of the kept runs read again by a thread, such as when a run has ended.
+    pub fn load_trend(&mut self) {
+        self.trend_asked = true;
+        let runs = self.reports_dir.join(crate::hub::workflow::RUNS);
+        // Most projects have none, and then no thread is wanted.
+        if !runs.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return;
+        }
+        let waker = self.app.waker.clone();
+        let (tx, rx) = mpsc::channel();
+        self.app.context.spawn(move || {
+            let _wake = waker.on_drop();
+            let tx = tx;
+            tx.send(crate::trend::read(&runs)).ok();
+        });
+        self.trend = Some(rx);
+    }
+
+    fn take_trend(&mut self) -> bool {
+        let Some(Ok(trend)) = self.trend.as_ref().map(mpsc::Receiver::try_recv) else { return false };
+        self.trend = None;
+        let changed = *self.app.trend != trend;
+        self.app.trend = Arc::new(trend);
         changed
     }
 

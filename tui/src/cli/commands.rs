@@ -4,7 +4,7 @@ use super::args::*;
 use super::setup_terminal;
 use chennai::terminals::Choice;
 use super::audit::{init_threat_model, run_audit_subcommand, write_patches};
-use super::{begin, exit_unreadable, use_rules};
+use super::{begin, exit_unreadable, scan_many, shell_files, use_rules};
 use chennai::agent::report::{Report, View};
 use chennai::agent::{self, AgentCtx};
 use chennai::bom::{self, BomStore};
@@ -202,9 +202,10 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
             println!("{}", made.display());
             Ok(())
         }
+        CliCommand::Projects { action, json } => super::projects::run(action.as_ref(), *json),
         CliCommand::Scan {
-            path, source, engine, since, reports_dir, json, export, min_severity, fail_on, rules, list_rules, baseline,
-            threat_model, allow_build, format, watch,
+            path, more, source, engine, since, reports_dir, json, export, min_severity, fail_on, rules, list_rules,
+            baseline, threat_model, allow_build, format, watch,
         } => {
             use_rules(rules);
             if *list_rules {
@@ -223,6 +224,13 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
             };
             let view = View { min_severity: min_severity.map(Into::into), include_low_value: false };
             let json = *json || *format == Some(PrintFormat::Json);
+            if !more.is_empty() {
+                if *watch {
+                    exit_unreadable("--watch looks after one project: name one folder, or scan several without it");
+                }
+                let asked = scan_many::Asked { view, exports: export, fail_on: fail_on.map(Into::into), json };
+                return scan_many::run(options, more, &asked);
+            }
             begin(&options.path);
             if *watch {
                 super::watch::watch(&options, &view, export, json);
@@ -230,6 +238,9 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
             let bar = outside::command_progress(outside::Settings::load().progress);
             let outcome = scan::run::run(&options, &view, export).unwrap_or_else(|e| exit_unreadable(&e));
             drop(bar);
+            if outcome.failed.is_none() {
+                scan_many::remember(&options);
+            }
             if json {
                 println!("{}", serde_json::to_string_pretty(&outcome.document)?);
             } else {
@@ -353,6 +364,18 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
             mcp::Server::new(options).serve(io::stdin().lock(), io::stdout().lock())?;
             Ok(())
         }
+        CliCommand::Lsp { .. } => {
+            use_rules(&[]);
+            shared::run::sweep();
+            let options = chennai::lsp::Options {
+                program: std::env::current_exe()?,
+                every: std::time::Duration::from_secs(2),
+            };
+            let status = chennai::lsp::serve(io::BufReader::new(io::stdin()), io::stdout().lock(), options)?;
+            shared::run::exit(status);
+        }
+        CliCommand::Completions { shell } => Ok(shell_files::completions(*shell, &mut io::stdout().lock())?),
+        CliCommand::Man { folder } => Ok(shell_files::manual(folder.as_deref(), &mut io::stdout().lock())?),
         CliCommand::Analyze { path, engine } => {
             let path = path.clone().unwrap_or_else(|| PathBuf::from("."));
             begin(&path);

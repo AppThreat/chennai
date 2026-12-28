@@ -32,6 +32,11 @@ pub fn inside(folder: &Path, path: &Path) -> Option<PathBuf> {
 }
 
 impl Side {
+    /// The report of the run of `kind` in `folder`, when it is a run whose report can be compared.
+    pub fn of_folder(kind: &str, folder: &Path) -> Option<Side> {
+        Run::new(kind, folder).map(|run| Side::of_run(&run))
+    }
+
     pub fn of_run(run: &Run) -> Side {
         Side { words: run.words.clone(), report: run.folder.join("report.json"), folder: Some(run.folder.clone()) }
     }

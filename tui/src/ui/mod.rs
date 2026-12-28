@@ -14,6 +14,7 @@ mod flows;
 pub mod help;
 mod markdown;
 pub mod palette;
+pub mod projects;
 mod repl;
 pub mod sessions;
 mod status;
@@ -199,7 +200,7 @@ fn shorten(text: &str, max: usize) -> String {
 }
 
 #[cfg(test)]
-mod testing {
+pub(crate) mod testing {
     use super::*;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -258,6 +259,10 @@ mod tests {
             let mut app = bare();
             app.summary = Summary { language: odd.clone(), rows: vec![SummaryRow { label: "files".into(), count: 3 }], ..Default::default() };
             app.focus = Panel::Summary;
+            // The line of the findings over the kept runs, with the base of a change that is odd.
+            let point = crate::trend::Point { folder: "x".into(), when: odd.clone(), counts: [1, 0, 0, 0, 0], complete: false };
+            let series = crate::trend::Series { kind: "scan", scope: odd.clone(), points: vec![point.clone(), point] };
+            app.trend = std::sync::Arc::new(crate::trend::Trend { series: vec![series] });
             app
         };
         let flows = |pane| {
@@ -369,6 +374,18 @@ mod tests {
             let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| appearance.render(frame)).unwrap();
         }
+        // The page of all projects, with the text of a hostile folder for its names.
+        let mut read = crate::projects::Project::of_test(&odd);
+        read.changed = Some(true);
+        let mut page = crate::projects::Page::of(vec![read]);
+        page.search = odd.clone();
+        page.note = Some(odd.clone());
+        for (width, height) in [(1, 1), (2, 3), (5, 2), (20, 8), (80, 24), (200, 60)] {
+            let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal.draw(|f| projects::render(f, &Theme::dark(), f.area(), &mut page)).unwrap();
+            page.search.clear();
+        }
+
         // The screens with the places of their files marked for links, at the smallest sizes and
         // at one of everyday use.
         let env = |name: &str| (name == "TERM_PROGRAM").then(|| "ghostty".to_string());

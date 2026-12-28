@@ -18,6 +18,9 @@ pub struct Args {
     /// More projects, each of which is opened as a session of its own (Ctrl+T switches).
     #[arg(value_name = "MORE_PATHS")]
     pub more: Vec<PathBuf>,
+    /// The projects were chosen on the list of all projects, which is not shown again.
+    #[arg(long, hide = true)]
+    pub chosen: bool,
     #[arg(long)]
     pub engine: Option<String>,
     /// Run the analyzers and other programs in a sandbox made with safer-exec: off (the default),
@@ -372,6 +375,10 @@ pub enum CliCommand {
         /// Project directory, or an .atom file (default: the current directory).
         #[arg()]
         path: Option<PathBuf>,
+        /// More projects, which are scanned one after the other. A table at the end names what
+        /// each has, and the exit status is that of the worst.
+        #[arg(value_name = "MORE_PATHS")]
+        more: Vec<PathBuf>,
         /// Source root directory.
         #[arg(long)]
         source: Option<PathBuf>,
@@ -574,6 +581,27 @@ pub enum CliCommand {
         #[arg(long)]
         engine: Option<String>,
     },
+    /// Show the findings of the last scan in an editor, as a language server on stdin and stdout.
+    ///
+    /// The editor starts it. Opening a folder runs nothing: a scan starts when you choose "Scan
+    /// again", and a decision is recorded when you choose its action. docs/editors.md has the
+    /// settings for Neovim, Helix, Zed, Sublime Text and VS Code.
+    Lsp {
+        /// Accepted because some editors pass it. There is no other way of talking.
+        #[arg(long)]
+        stdio: bool,
+    },
+    /// Print the completions of chennai for a shell.
+    Completions {
+        /// The shell that they are for.
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+    /// Write the manual pages of chennai into a folder, or print the main one.
+    Man {
+        /// Where `chennai.1` and a page for each command go. It is made when it is not there.
+        folder: Option<PathBuf>,
+    },
     /// Analyze a project for later use, without a model: the atom or the report of its analyzer, the
     /// SBOM and what the BOM rules say about it. An analysis that exists is kept.
     Analyze {
@@ -586,7 +614,8 @@ pub enum CliCommand {
     },
     /// Show and remove what chennai has written for a project.
     ///
-    /// The interfaces that run are another command, `chennai sessions`.
+    /// The interfaces that run are another command, `chennai sessions`, and all projects are
+    /// listed by `chennai projects`.
     ///
     /// Atoms, caches, reports, audit state and decisions lie in the `.chen` folder of the project.
     /// Files of the project itself, `.chennai/` and `.chen/agents/` are never removed, and a file
@@ -594,6 +623,18 @@ pub enum CliCommand {
     Session {
         #[command(subcommand)]
         action: SessionCommand,
+    },
+    /// The projects that chennai knows on this machine: the last scan of each, its undecided
+    /// findings, whether the code changed since, and whether an interface runs with it.
+    ///
+    /// Each project is listed with what needs attention first. The interfaces that run are
+    /// another command, `chennai sessions`, and the files of one project are `chennai session`.
+    Projects {
+        #[command(subcommand)]
+        action: Option<ProjectsCommand>,
+        /// Print the list as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// The chennai interfaces that run in tmux and Rex, and going to one of them.
     ///
@@ -672,6 +713,16 @@ pub enum CliCommand {
         /// Exit with status 1 when the new report asserts a finding that the old one did not.
         #[arg(long, value_enum)]
         fail_on: Option<FailOn>,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum ProjectsCommand {
+    /// Take a project off the list. Nothing of the project or of what chennai made for it is
+    /// removed, which `chennai session` does.
+    Forget {
+        /// The folder of the project, also one that is gone.
+        path: PathBuf,
     },
 }
 

@@ -5,6 +5,8 @@ use super::sessions::{self, View};
 use chennai::findings::editor::EditorCommand;
 use chennai::hub::Hub;
 use chennai::outside;
+use chennai::hub::recent::Recent;
+use chennai::projects::{Page, Places as ProjectPlaces, Said, is_project};
 use chennai::shared;
 use chennai::startup::{Host, Notice};
 use chennai::app::Rescan;
@@ -70,45 +72,105 @@ fn prompt_yes_no(prompt: &str) -> bool {
     }
 }
 
-/// Ask which of the projects that were open the last time are to be opened, when there were several.
-/// None means the current folder.
-pub fn offer_recent() -> Vec<PathBuf> {
-    let open = chennai::hub::recent::load().open;
-    if !worth_asking(&open) || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+/// Show the list of all projects where a start names none: when several were open the last time,
+/// or when the current folder holds no code. Returns what is to be opened, the first on screen;
+/// none means the current folder. Leaving the list ends chennai.
+pub fn choose_start(asked: &Asked) -> Vec<PathBuf> {
+    let Ok(here) = std::env::current_dir() else { return Vec::new() };
+    let terminal = io::stdin().is_terminal() && io::stdout().is_terminal() && io::stderr().is_terminal();
+    let has_code = is_project(&here);
+    if !terminal || !list_wanted(&chennai::hub::recent::load(), has_code) {
         return Vec::new();
     }
-    eprintln!("Open when chennai was last left:");
-    for (n, path) in open.iter().enumerate() {
-        eprintln!("  {}  {}", n + 1, chennai::views::one_line(&path.display().to_string()));
-    }
-    eprint!("Enter opens the current folder. Numbers such as 1 2 open those instead, a all of them, q leaves: ");
-    let _ = io::stderr().flush();
-    let mut answer = String::new();
-    if io::stdin().read_line(&mut answer).unwrap_or(0) == 0 || answer.trim() == "q" {
-        std::process::exit(0);
-    }
-    chosen(&answer, open)
-}
-
-/// One project is opened from its own folder as quickly as it is chosen from a list, so that whoever
-/// goes from folder to folder is not asked at every start.
-fn worth_asking(open: &[PathBuf]) -> bool {
-    open.len() > 1
-}
-
-/// The projects of `open` that `answer` names by their numbers, or all of them for `a`.
-fn chosen(answer: &str, open: Vec<PathBuf>) -> Vec<PathBuf> {
-    if answer.trim() == "a" {
-        return open;
-    }
-    let numbers = answer.split([' ', ',']).filter_map(|word| word.trim().parse::<usize>().ok());
-    let mut taken = Vec::new();
-    for path in numbers.filter_map(|n| open.get(n.checked_sub(1)?)) {
-        if !taken.contains(path) {
-            taken.push(path.clone());
+    let mut page = Page::new(ProjectPlaces::of_user());
+    page.here = Some(here);
+    match list_alone(asked, &mut page) {
+        Ok(Some(paths)) => paths,
+        Ok(None) => std::process::exit(0),
+        Err(why) => {
+            eprintln!("chennai: the list of projects could not be shown: {why}");
+            Vec::new()
         }
     }
-    taken
+}
+
+/// One project is opened from its own folder as quickly as it is chosen from a list, so that
+/// whoever goes from folder to folder is not shown it at every start.
+fn list_wanted(known: &Recent, here_has_code: bool) -> bool {
+    known.open.len() > 1 || (!here_has_code && !known.recent.is_empty())
+}
+
+/// The list on a screen of its own, before there is any session. `None` when it was left.
+fn list_alone(asked: &Asked, page: &mut Page) -> io::Result<Option<Vec<PathBuf>>> {
+    restore_on_panic();
+    enable_raw_mode()?;
+    let mut answer = ask_background(&asked.wanted);
+    let (mut appearance, _) = appearance(asked, answer.color);
+    let mut typed = std::mem::take(&mut answer.typed).into_iter();
+    let mut late = answer.late.then(|| Late::new(answer.begun));
+    let mut stdout = io::stdout();
+    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    let mut terminal = ratatui::Terminal::new(outside::screen::Screen::new(stdout))?;
+    let shown = run_list(&mut terminal, page, &mut appearance, &mut typed, &mut late);
+    disable_raw_mode()?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
+    terminal.show_cursor()?;
+    shown
+}
+
+fn run_list<B: ratatui::backend::Backend<Error = io::Error>>(
+    terminal: &mut ratatui::Terminal<B>,
+    page: &mut Page,
+    appearance: &mut Appearance,
+    typed: &mut impl Iterator<Item = crossterm::event::KeyEvent>,
+    late: &mut Option<Late>,
+) -> io::Result<Option<Vec<PathBuf>>> {
+    let mut changed = true;
+    let mut said = Said::Nothing;
+    for key in typed {
+        said = page.key(key);
+        if said != Said::Nothing {
+            break;
+        }
+    }
+    loop {
+        match said {
+            Said::Open(paths) => return Ok(Some(paths)),
+            Said::Leave => return Ok(None),
+            Said::Nothing => {}
+        }
+        said = Said::Nothing;
+        changed |= page.poll();
+        if std::mem::take(&mut changed) {
+            let theme = appearance.shown().clone();
+            terminal.draw(|frame| {
+                chennai::ui::projects::render(frame, &theme, frame.area(), page);
+                chennai::ui::paint(frame, &theme);
+            })?;
+        }
+        if !event::poll(Duration::from_millis(50))? {
+            continue;
+        }
+        match event::read()? {
+            Event::Key(key) if key.kind == KeyEventKind::Press => {
+                if !late.as_mut().is_some_and(|late| late.takes(&key)) {
+                    said = page.key(key);
+                    changed = true;
+                }
+            }
+            Event::Mouse(m) => {
+                let by = match m.kind {
+                    MouseEventKind::ScrollDown => 1,
+                    MouseEventKind::ScrollUp => -1,
+                    _ => continue,
+                };
+                page.choose(page.chosen.saturating_add_signed(by));
+                changed = true;
+            }
+            Event::Resize(..) => changed = true,
+            _ => {}
+        }
+    }
 }
 
 /// Give the terminal back, when the interface has it.
@@ -167,6 +229,7 @@ pub fn run(
     asked: Asked,
     split: Option<Kind>,
     presence: Option<Presence>,
+    listed: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     restore_on_panic();
     enable_raw_mode()?;
@@ -178,6 +241,9 @@ pub fn run(
     }
     let mut view = View::default();
     view.appearance = Some(appearance);
+    if listed {
+        sessions::show_projects(&mut view);
+    }
     for key in std::mem::take(&mut answer.typed) {
         sessions::key(&mut hub, &mut view, key);
     }
@@ -529,17 +595,14 @@ mod recent_tests {
     use super::*;
 
     #[test]
-    fn only_several_projects_are_asked_about() {
-        assert!(!worth_asking(&[]));
-        assert!(!worth_asking(&["/a".into()]));
-        assert!(worth_asking(&["/a".into(), "/b".into()]));
-    }
-
-    #[test]
-    fn the_projects_of_the_last_time_are_chosen_by_number() {
-        let open: Vec<PathBuf> = ["/a", "/b", "/c"].map(PathBuf::from).to_vec();
-        assert_eq!(chosen("\n", open.clone()), Vec::<PathBuf>::new());
-        assert_eq!(chosen("3, 1 9 1\n", open.clone()), ["/c", "/a"].map(PathBuf::from));
-        assert_eq!(chosen("a\n", open.clone()), open);
+    fn the_list_is_shown_for_several_and_for_a_folder_without_code() {
+        let known = |open: &[&str], recent: &[&str]| Recent {
+            open: open.iter().map(PathBuf::from).collect(),
+            recent: recent.iter().map(PathBuf::from).collect(),
+        };
+        assert!(!list_wanted(&known(&[], &[]), false));
+        assert!(!list_wanted(&known(&["/a"], &["/a"]), true));
+        assert!(list_wanted(&known(&["/a"], &["/a"]), false));
+        assert!(list_wanted(&known(&["/a", "/b"], &[]), true));
     }
 }

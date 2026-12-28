@@ -6,9 +6,12 @@ mod audit;
 pub mod commands;
 pub mod gui;
 pub mod headless;
+pub mod projects;
+mod scan_many;
 pub mod running;
 pub mod sessions;
 mod setup_terminal;
+mod shell_files;
 pub mod terminal;
 mod watch;
 

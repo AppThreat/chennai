@@ -89,7 +89,7 @@ fn record(
 }
 
 /// [`record`] for one finding.
-fn record_one(root: Option<&Path>, finding: &Finding, triage: Option<Triage>) -> Result<(), String> {
+pub(crate) fn record_one(root: Option<&Path>, finding: &Finding, triage: Option<Triage>) -> Result<(), String> {
     record(root, &[(finding, triage)], false)?.1.map_or(Ok(()), Err)
 }
 

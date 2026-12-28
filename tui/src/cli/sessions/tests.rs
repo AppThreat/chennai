@@ -188,3 +188,40 @@ fn a_long_reason_is_read_to_its_end_and_the_keys_stay_in_sight() {
         assert!(shown.contains("the last word") && shown.contains("Ctrl+T w"), "{shown}");
     }
 }
+
+#[test]
+fn d_on_the_workflows_page_compares_a_finished_scan_and_nothing_else() {
+    use chennai::hub::Past;
+    use chennai::hub::workflow::Record;
+    let (dir, mut hub) = hub(&["alpha"]);
+    let past = |name: &str, kind: &str, running| Past {
+        name: name.into(),
+        folder: dir.path().join(name),
+        record: Record { workflow: kind.into(), result: Some("done".into()), ..Default::default() },
+        running,
+    };
+    hub.set_past(
+        0,
+        vec![
+            past("20260101-100000-scan-1", "scan", false),
+            past("20260101-090000-bom-1", "bom", false),
+            past("20260101-080000-scan-1", "scan", true),
+        ],
+    );
+    let mut view = View::default();
+    for refused in [1, 2] {
+        view.over = Over::Workflows { chosen: refused };
+        press(&mut hub, &mut view, KeyCode::Char('d'));
+        assert_eq!(view.over, Over::Workflows { chosen: refused });
+        let app = &hub.current().unwrap().driver().unwrap().app;
+        assert!(app.compare.is_none() && app.status.contains("only a finished scan or audit"), "{}", app.status);
+    }
+    view.over = Over::Workflows { chosen: 0 };
+    press(&mut hub, &mut view, KeyCode::Char('d'));
+    assert_eq!(view.over, Over::Nothing);
+    assert!(hub.current().unwrap().driver().unwrap().app.compare.is_some());
+    // Leaving the comparison goes back to the line of the run.
+    press(&mut hub, &mut view, KeyCode::Esc);
+    assert_eq!(view.over, Over::Workflows { chosen: 0 });
+    assert!(hub.current().unwrap().driver().unwrap().app.compare.is_none());
+}

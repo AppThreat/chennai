@@ -5,6 +5,8 @@
 use chennai::hub::{Hub, Kind, Request, Start, parse_command};
 use chennai::hub::workflow::Status;
 use chennai::keys;
+use chennai::projects::{Page, Places, Said};
+use chennai::shared::programs::RealPath;
 use chennai::ui::sessions::{self, Job, Named, Over};
 use chennai::ui::theme::Theme;
 use chennai::ui::theme_picker::Appearance;
@@ -27,6 +29,14 @@ pub struct View {
     pub appearance: Option<Appearance>,
     /// The line of the workflows to go back to when the page of a run's patches is closed.
     fix_back: Option<usize>,
+    /// The list of all projects, while it is shown.
+    projects: Option<Page>,
+}
+
+/// Show the list of all projects over the session.
+pub fn show_projects(view: &mut View) {
+    view.projects = Some(Page::new(Places::of_user()));
+    view.over = Over::Projects;
 }
 
 pub fn draw(frame: &mut ratatui::Frame, hub: &mut Hub, view: &mut View, theme: &Theme) {
@@ -56,14 +66,22 @@ pub fn draw(frame: &mut ratatui::Frame, hub: &mut Hub, view: &mut View, theme: &
         sessions::push_back(frame, theme, strip);
     }
     sessions::render_over(frame, hub, theme, &view.over);
+    if let Some(page) = view.projects.as_mut().filter(|_| view.over == Over::Projects) {
+        page.open_here = hub.paths();
+        chennai::ui::projects::render(frame, theme, frame.area(), page);
+    }
     if let Some(appearance) = &mut view.appearance {
         appearance.render(frame);
     }
     ui::paint(frame, theme);
 }
 
-/// Take what the theme and its picker have to say. Returns whether the screen changed.
+/// Take what the theme, its picker and the list of projects have to say. Returns whether the
+/// screen changed.
 pub fn tick(hub: &mut Hub, view: &mut View) -> bool {
+    if view.projects.as_mut().is_some_and(Page::poll) {
+        return true;
+    }
     let Some(said) = view.appearance.as_mut().and_then(Appearance::tick) else { return false };
     say(hub, said);
     true
@@ -91,6 +109,12 @@ pub fn mouse(hub: &mut Hub, view: &mut View, event: MouseEvent) {
             MouseEventKind::ScrollDown => *chosen = (*chosen + 1).min(last),
             MouseEventKind::ScrollUp => *chosen = chosen.saturating_sub(1),
             _ => {}
+        }
+        return;
+    }
+    if view.over == Over::Projects {
+        if let (Some(page), Some(by)) = (&mut view.projects, wheel) {
+            page.choose(page.chosen.saturating_add_signed(by.signum()));
         }
         return;
     }
@@ -129,6 +153,7 @@ pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
         Over::Nothing => {}
         Over::Leader => return after_leader(hub, view, key),
         Over::Themes => return in_themes(hub, view, key),
+        Over::Projects => return in_projects(hub, view, key),
         Over::List { search, chosen } => return in_list(hub, view, key, search, chosen),
         Over::Open(typed) => return typing_path(hub, view, key, typed),
         Over::Ask { question, typed } => return typing_ask(hub, view, key, question, typed),
@@ -244,6 +269,7 @@ fn requested(hub: &mut Hub, view: &mut View) {
                 }));
             });
         }
+        Some(Request::Projects) => show_projects(view),
         _ => {}
     }
 }
@@ -255,6 +281,31 @@ fn in_themes(hub: &mut Hub, view: &mut View, key: KeyEvent) {
         view.over = Over::Themes;
     }
     say(hub, said);
+}
+
+fn in_projects(hub: &mut Hub, view: &mut View, key: KeyEvent) {
+    let Some(page) = &mut view.projects else { return view.over = Over::Nothing };
+    let said = page.key(key);
+    let paths = match said {
+        Said::Nothing => return view.over = Over::Projects,
+        Said::Leave => Vec::new(),
+        Said::Open(paths) => paths,
+    };
+    (view.over, view.projects) = (Over::Nothing, None);
+    let places: Vec<usize> = paths.iter().map(|path| session_for(hub, path)).collect();
+    if let Some(&first) = places.first() {
+        hub.switch_to(first);
+    }
+}
+
+/// The session that has `path` open, or a new one for it.
+fn session_for(hub: &mut Hub, path: &std::path::Path) -> usize {
+    let real = path.real_path().unwrap_or_else(|_| path.to_path_buf());
+    let open = hub.sessions().iter().position(|s| s.path == real);
+    open.unwrap_or_else(|| {
+        let id = hub.open(path);
+        hub.index_of(id).unwrap_or_default()
+    })
 }
 
 fn open_workflows(hub: &Hub, view: &mut View) {

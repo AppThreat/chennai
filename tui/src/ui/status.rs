@@ -2,7 +2,7 @@
 
 use super::draw::{accent_chip, keys, spans_width};
 use super::theme::Theme;
-use crate::app::{App, InitPhase};
+use crate::app::{App, InitPhase, Panel};
 use crate::keys as bindings;
 use crate::views::one_line;
 use ratatui::Frame;
@@ -24,7 +24,16 @@ pub(super) fn render_status(frame: &mut Frame, app: &App, theme: &Theme, area: R
     let mut shortcuts: Vec<(&str, &str)> = shortcuts.iter().map(|(key, what)| (key.as_str(), *what)).collect();
     // The message keeps some room: first the longer hint on the right gives way, then keys.
     let room = area.width as usize;
-    let message = text.chars().count().min(MESSAGE);
+    // That the code changed is said quietly, before what was done last, in fewer words where the
+    // line is narrow.
+    let changed = (app.code_changed() && app.analysis.note.is_none()).then(|| {
+        // `S` is a key of the panels, and is a letter in the REPL.
+        let key = app.focus != Panel::Repl && app.round.is_none();
+        let scans = if key { "S scans again" } else { ":analyze scans again" };
+        let since = if room >= 120 { " since the analysis" } else { "" };
+        format!("code changed{since}, {scans}   ")
+    });
+    let message = text.chars().count().min(MESSAGE) + changed.as_ref().map_or(0, |said| said.len());
     let used = |shortcuts: &[(&str, &str)]| place.len() + 3 + spans_width(&keys(theme, shortcuts)) + 3;
     let mut hint: &[(&str, &str)] = &[("?", "keys"), ("^P", "search")];
     if used(&shortcuts) + message + spans_width(&keys(theme, hint)) + 1 > room {
@@ -37,9 +46,7 @@ pub(super) fn render_status(frame: &mut Frame, app: &App, theme: &Theme, area: R
     let mut spans = vec![accent_chip(theme, place), Span::raw(" ")];
     spans.extend(keys(theme, &shortcuts));
     spans.push(Span::raw("   "));
-    // Said quietly, before what was done last.
-    if app.code_changed() && app.analysis.note.is_none() {
-        let said = "code changed since the analysis, S scans again   ";
+    if let Some(said) = changed {
         spans.push(Span::styled(said, Style::default().fg(theme.medium)));
     }
     spans.push(Span::styled(text, Style::default().fg(theme.dim)));

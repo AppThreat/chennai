@@ -8,9 +8,10 @@ use chennai::analysis::current::Spec;
 use chennai::outside;
 use chennai::scan::run::{Options, run};
 use chennai::scan::saves::{Saves, Which};
-use chennai::scan::watch::{SCHEMA, Watch};
+use chennai::scan::watch::{SCHEMA, Watch, drive};
 use std::io::Write;
 use std::path::Path;
+use std::time::Instant;
 
 /// Print one piece of the output. A reader that went away ends the watch.
 fn print(text: &str) {
@@ -33,21 +34,27 @@ pub fn watch(options: &Options, view: &View, exports: &[ExportFormat], json: boo
     let mut saves = Saves::new(root, reports_dir, Which::Scanned)
         .unwrap_or_else(|| exit_unreadable("the project has too many files to watch"));
     let mut watch = Watch::new(view.min_severity.clone());
-    loop {
-        scan(&mut watch, options, view, exports, root, json);
-        if !json {
-            eprintln!("Waiting for saved files in {}. Ctrl+C ends it.", visible(&root.display().to_string()));
-        }
-        loop {
-            std::thread::sleep(saves.interval());
-            if saves.look() {
-                break;
+    drive(
+        &mut saves,
+        || {
+            let same = scan(&mut watch, options, view, exports, root, json);
+            if !json {
+                eprintln!("Waiting for saved files in {}. Ctrl+C ends it.", visible(&root.display().to_string()));
             }
-        }
-    }
+            same
+        },
+        |time| {
+            std::thread::sleep(time);
+            Some(Instant::now())
+        },
+        |said| eprintln!("{said}"),
+    );
+    // Ctrl+C ends the process, so the saves are waited for until then.
+    chennai::shared::run::exit(0)
 }
 
-fn scan(watch: &mut Watch, options: &Options, view: &View, exports: &[ExportFormat], root: &Path, json: bool) {
+/// Scan and print the run. Says whether it found no difference; a run that failed found none.
+fn scan(watch: &mut Watch, options: &Options, view: &View, exports: &[ExportFormat], root: &Path, json: bool) -> bool {
     let number = watch.next_run();
     let bar = outside::command_progress(outside::Settings::load().progress);
     let outcome = run(options, view, exports);
@@ -68,6 +75,7 @@ fn scan(watch: &mut Watch, options: &Options, view: &View, exports: &[ExportForm
             } else {
                 print(&outside::say::printed(&round.text(&time), round.places(), root));
             }
+            round.new.is_empty() && round.no_longer_reported.is_empty()
         }
         // What the next run is compared with stays the last one that worked.
         Err(why) => {
@@ -76,6 +84,7 @@ fn scan(watch: &mut Watch, options: &Options, view: &View, exports: &[ExportForm
             } else {
                 print(&format!("{time}  the scan failed: {}\n", visible(&why).replace('\n', " ")));
             }
+            true
         }
     }
 }

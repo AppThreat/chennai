@@ -2,11 +2,12 @@
 //! decided and skipped in it, so that it can say how far it is and go back a step. The decisions
 //! themselves are made and written as everywhere else.
 
-use super::{Pane, set_aside};
+use super::{Pane, found_by_audit, set_aside};
 use crate::agent::explain::{Kind, Line, explanation, whose};
 use crate::agent::finding::Finding;
 use crate::agent::triage::TriageState;
 use crate::app::{App, Panel};
+use crate::views::one_line;
 
 /// What was done with a finding of the round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +104,39 @@ impl Round {
     pub fn undecided(&self) -> usize {
         self.queue.len().saturating_sub(self.counts().decided())
     }
+
+    /// The id of the finding that the round is at. None at the end of the round.
+    pub fn current(&self) -> Option<&str> {
+        self.queue.get(self.at).filter(|_| !self.summary).map(String::as_str)
+    }
+
+    /// What the end of the round says first.
+    pub fn headline(&self) -> String {
+        let (handled, of) = (self.handled(), self.position().1);
+        let mut headline = match handled == of {
+            true => format!("All {of} findings of this round are done"),
+            false => format!("Left after {handled} of {of} findings"),
+        };
+        match self.undecided() {
+            0 => {}
+            1 => headline.push_str(". 1 is still undecided."),
+            n => headline.push_str(&format!(". {n} are still undecided.")),
+        }
+        headline
+    }
+}
+
+/// What is said of a finding beside its place: the CWE and how far it is proven.
+pub fn about_words(finding: &Finding) -> String {
+    let mut about: Vec<String> = finding.cwe.iter().map(|c| one_line(c).to_string()).collect();
+    if found_by_audit(finding) {
+        about.push("found by an audit".into());
+    } else if !finding.asserted {
+        about.push("uncertain".into());
+    } else if super::has_path(finding) {
+        about.push("path found, not reviewed".into());
+    }
+    about.join(" \u{b7} ")
 }
 
 /// The part of the explanation that the path and the code do not show: why the call is dangerous,
@@ -187,6 +221,15 @@ impl App {
         let words = self.findings.selected().map(|f| words_of(f, root.as_deref())).unwrap_or_default();
         if let Some(round) = &mut self.round {
             round.words = words;
+        }
+    }
+
+    /// Choose the finding of the round again, for an interface in which another one can be
+    /// chosen while a round goes on.
+    pub fn triage_return(&mut self) {
+        let Some(id) = self.round.as_ref().and_then(|r| r.current()) else { return };
+        if self.findings.selected().is_none_or(|f| f.id != id) {
+            self.show_of_round();
         }
     }
 

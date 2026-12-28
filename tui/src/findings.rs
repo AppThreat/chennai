@@ -17,10 +17,11 @@ mod text;
 
 pub use code::{has_path, read_code};
 pub use decide::{Choice, Undo, name_of};
+pub(crate) use decide::record_one;
 pub use kept::found_by_audit;
 pub(crate) use kept::{Looked, as_recorded, still_counts};
 pub use list::Grouping;
-pub use round::{Counts, Did, Round};
+pub use round::{Counts, Did, Round, about_words};
 pub use markdown::markdown_of;
 pub use scan::Whole;
 pub use text::{explained_lines, notes_lines, plain_title, severity_mark, severity_name, short_title, without_findings};

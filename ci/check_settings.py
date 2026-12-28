@@ -22,6 +22,7 @@ PAGES = {
     "gui": [REFERENCE, "docs/desktop.md"],
     "setup agents": ["docs/agents.md"],
     "setup terminal": ["docs/terminals.md"],
+    "projects": ["docs/terminal.md"],
     "sessions": ["docs/terminals.md"],
     "workspace": ["docs/terminals.md"],
     "dump-system-prompt": ["docs/agent.md"],
@@ -39,6 +40,7 @@ PAGES = {
     "report": ["docs/reports.md"],
     "diff": ["docs/reports.md"],
     "mcp": ["docs/agents.md", "docs/agent.md"],
+    "lsp": ["docs/editors.md"],
 }
 
 # Options that mean the same wherever they are, so that the reference says it once.
@@ -63,6 +65,7 @@ EXCEPTIONS = {
     "from_config": "kept in memory only, never written to gui.json",
     "--events": "hidden, for a program that runs chennai",
     "--atom-copy": "hidden, for a program that runs chennai",
+    "--chosen": "hidden, for chennai itself when it moves to another terminal",
     "make-bom": "hidden command, for an interface that shows the SBOM",
 }
 

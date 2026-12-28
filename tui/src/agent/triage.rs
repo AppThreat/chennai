@@ -127,6 +127,15 @@ impl Decisions {
         Self::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// [`Decisions::load`] for a look at a project that changes nothing: where a project keeps its
+    /// state is not set up, and what cannot be read is no decision.
+    pub fn stored(root: &Path) -> Self {
+        let path = Self::path(root);
+        let small = path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES);
+        let text = small.then(|| seal::read(&path)).flatten();
+        text.and_then(|text| Self::parse(&text).ok()).unwrap_or_default()
+    }
+
     /// A baseline that the user names.
     pub fn read(path: &Path) -> Result<Self, String> {
         let fail = |e: String| format!("{}: {e}", path.display());

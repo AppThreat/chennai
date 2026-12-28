@@ -411,6 +411,8 @@ pub struct App {
     pub findings: Findings,
     /// The round of triage that goes through the findings, while there is one.
     pub round: Option<Box<crate::findings::Round>>,
+    /// The counts of the findings of the kept runs, once they are read.
+    pub trend: std::sync::Arc<crate::trend::Trend>,
     /// The page of the fixes of a finding, while it is open.
     pub fix: Option<Box<crate::fix::Page>>,
     /// The comparison of two reports, while it is open.
@@ -542,6 +544,7 @@ impl App {
             session_plan: None,
             findings: Findings::default(),
             round: None,
+            trend: Default::default(),
             fix: None,
             compare: None,
             clipboard_request: None,

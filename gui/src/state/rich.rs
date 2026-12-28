@@ -13,12 +13,17 @@ const CELL: usize = 160;
 /// The most bytes that are read as JSON.
 const PARSED: usize = 1 << 20;
 
-/// `text` as words that mean nothing to Markdown, on one line.
+/// `text` as words that mean nothing to Markdown, on one line. The toolkit takes `\(` and `\[` for
+/// the beginning of a formula, so brackets are written as entities. Without them a parenthesis has
+/// no meaning, and it stays as it is.
 pub fn escaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
             '\n' | '\r' | '\t' => out.push(' '),
+            '(' | ')' => out.push(c),
+            '[' => out.push_str("&#91;"),
+            ']' => out.push_str("&#93;"),
             c if c.is_ascii_punctuation() => out.extend(['\\', c]),
             c => out.push(c),
         }
@@ -140,7 +145,7 @@ mod tests {
         let out = data(r#"[{"name":"a|b","line":3},{"name":"[x](http://y)","line":4}]"#, None, str::to_string);
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines.len(), 4, "{out}");
-        assert!(out.contains("a\\|b") && out.contains("\\[x\\]\\(http\\:\\/\\/y\\)"), "{out}");
+        assert!(out.contains("a\\|b") && out.contains("&#91;x&#93;(http\\:\\/\\/y)"), "{out}");
     }
 
     #[test]

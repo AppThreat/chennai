@@ -92,6 +92,8 @@ When a report cannot have a view, such as data flows of a binary, the view says 
 
 For an atom, this shows its language, version, and row counts for files, methods, calls, literals, namespaces, annotations, config files, and dependencies. Pressing Enter on a row runs a query for that type and displays the results in the output panel. The other analyses have no such panel, and `summary` shows their counts.
 
+When scans or audits of the project are kept (those run as [workflows](#several-projects-and-workflows)), the last line of the panel has the open findings of the latest of them as a sparkline and as numbers, such as `Scans: █▆▃ 14, 10, 4 open`. It shows the kind and scope of the newest run only, and marks a run that did not look at everything with `*`. Fewer findings do not show that one was fixed. [The window](desktop.md#findings-over-time) draws every kind and scope.
+
 ## REPL panel
 
 A command-line input at the bottom of the screen. Enter queries here to run them. The REPL supports:
@@ -141,7 +143,7 @@ A theme is `auto`, `dark`, `light`, `no-color`, `16-color`, `ghostty` (the one t
 
 `chennai a b c` opens several projects at once. A strip at the top has a chip for each, with its number, a sign and its name, and after the chips of the others what they are doing. `!` marks a project that asks a question, a turning spinner one at work, `●` one where something ended while you looked elsewhere, `✗` one where something failed and `○` the rest. A click on a chip goes to its project. When there is no room for all chips, those around the current project are shown and a mark at either end counts the others. Ctrl+T leads the keys for them and shows a list of these keys: a number goes to a project, `n` and `p` to the next and the previous, Ctrl+T back to the one before, `t` lists and searches them, `o` opens another and `w` closes this one. The others keep working in the meantime, each with its own sandbox and programs.
 
-When several projects were open the last time, `chennai` without a path offers them again, and Enter opens the current folder as always. The projects of earlier times are listed under Ctrl+T `o`.
+The projects of earlier times are listed under Ctrl+T `o`, and all of them with what was found in each on the page of [all projects](#all-projects).
 
 The keys after Ctrl+T:
 
@@ -170,6 +172,23 @@ Longer work runs beside the interface: Ctrl+T and then `s` starts a scan, `a` an
 On the workflows page Enter opens a result, `d` [compares](#comparing-two-runs) a scan or audit with the one before it, `l` the log, `x` stops a run, `r` starts it again, Delete removes it and Esc closes the page. The list has a line for each run, and beside it (below it on a narrow terminal) are the stages and folder of the chosen run and the end of its log.
 
 A project that is still opening, asks a question before it opens or could not be opened has a page that says so and names the keys. A long reason or question scrolls with the arrows, Page Up, Page Down and the wheel.
+
+## All projects
+
+The page of all projects lists what chennai knows on this machine, with what needs attention first: projects with undecided critical and high findings, then those whose code changed since their scan, then other findings, projects without a scan and clean ones, and folders that are gone at the end. Each has its name, the undecided findings by severity in words, its path, the date of its last scan, "code changed since" when a file was saved after that, and the interface that has it open in tmux or Rex.
+
+The page is shown:
+
+- when `chennai` is started without a path and several projects were open the last time,
+- when it is started without a path in a folder that holds no code, such as your home folder,
+- over the first project when several are named on the command line,
+- and with `:projects` in the REPL or "all projects" in the palette.
+
+In a folder with code, `chennai` opens that folder as before. Type to search by name or path, move with the arrows, Page Up, Page Down, Home, End or the wheel, and press Enter to open. Tab marks several, which Enter then opens together, Ctrl+A marks those that were open the last time, Ctrl+O opens the folder that you started in, Ctrl+R reads everything again and Esc clears the search and then leaves.
+
+The same list is printed by `chennai projects`, and `chennai projects --json` gives it to a program. `chennai projects forget <folder>` takes a project off the list, also one whose folder is gone. It removes nothing else: [`chennai session`](project-files.md#cleaning-up-chennai-session) does that for the files of a project, and [`chennai sessions`](terminals.md#interfaces-that-run) lists the interfaces that run.
+
+A project gets on the list when an interface opens it, or when `chennai scan` runs in a terminal. A scan whose output goes to a file or a pipe, as in a build, leaves the list alone. Findings are counted from the newest report that `chennai scan`, `chennai audit` or a scan or audit workflow wrote in the reports folder of the project, without those that you have decided about since. What an interface found without writing a report is not counted, so such a project says "no saved scan". A report without your seal, which may have come with the project, is not counted and says "report not by chennai". Reports over 16 MiB are not read, and no more than 20,000 files are looked at to tell whether the code changed. A file that was removed from the top folder of a project is not noticed.
 
 ## Limits
 

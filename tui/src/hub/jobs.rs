@@ -41,6 +41,9 @@ pub fn parse_command(line: &str) -> Option<Result<Request, String>> {
         let file = file.trim();
         return Some(Ok(Request::Compare((!file.is_empty()).then(|| file.into()))));
     }
+    if line == ":projects" {
+        return Some(Ok(Request::Projects));
+    }
     if line == ":agent-pane" {
         return Some(Ok(Request::AgentPane));
     }
@@ -428,6 +431,9 @@ impl Hub {
             if self.workflows[at].status.is_over() {
                 ended = true;
                 self.take_results(at);
+                if let Some(i) = self.index_of(session) {
+                    self.with(i, Driver::load_trend);
+                }
                 // The session takes the new analysis. One that sleeps compares when it wakes.
                 if self.workflows[at].analyzed
                     && let Some(i) = self.index_of(session)
@@ -538,6 +544,14 @@ impl Hub {
         let past = self.past.lock().unwrap_or_else(PoisonError::into_inner);
         let found = past.get(&session.id).into_iter().flatten();
         found.filter(|p| !self.workflows.iter().any(|w| w.folder == p.folder)).cloned().collect()
+    }
+
+    /// List `past` as the earlier runs of the session at `at`, as [`Hub::load_past`] does with
+    /// what it read. For tests of an interface, which cannot seal records.
+    #[doc(hidden)]
+    pub fn set_past(&mut self, at: usize, past: Vec<Past>) {
+        let Some(session) = self.sessions.get(at) else { return };
+        self.past.lock().unwrap_or_else(PoisonError::into_inner).insert(session.id, past);
     }
 
     /// Read the runs of earlier times of the session at `at` on a thread. [`Hub::tick`] says when

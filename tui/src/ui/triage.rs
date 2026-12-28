@@ -7,7 +7,7 @@ use super::theme::Theme;
 use super::render_scrollbar;
 use crate::agent::explain::Kind;
 use crate::app::{App, Panel};
-use crate::findings::{Round, found_by_audit, has_path};
+use crate::findings::{Round, about_words};
 use crate::views::{one_line, wrap};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -141,15 +141,7 @@ fn header(frame: &mut Frame, theme: &Theme, inner: Rect, finding: Option<&crate:
             Span::styled(title, Style::default().fg(theme.text).add_modifier(Modifier::BOLD)),
         ]));
         let line = finding.sink.line.map(|l| format!(":{l}")).unwrap_or_default();
-        let mut about: Vec<String> = finding.cwe.iter().map(|c| one_line(c).to_string()).collect();
-        if found_by_audit(finding) {
-            about.push("found by an audit".into());
-        } else if !finding.asserted {
-            about.push("uncertain".into());
-        } else if has_path(finding) {
-            about.push("path found, not reviewed".into());
-        }
-        let about = about.join(" \u{b7} ");
+        let about = about_words(finding);
         let room = width.saturating_sub(width_of(&about) + 3).max(width / 2);
         let place = draw::fit_path(&one_line(&finding.sink.file), room.saturating_sub(line.len()));
         lines.push(Line::from(vec![
@@ -214,16 +206,7 @@ fn end(frame: &mut Frame, theme: &Theme, area: Rect, round: &Round, focused: boo
     let inner = panel.inner();
     draw::frame_panels(frame, theme, &[panel]);
     let counts = round.counts();
-    let (handled, of) = (round.handled(), round.position().1);
-    let mut headline = match handled == of {
-        true => format!("All {of} findings of this round are done"),
-        false => format!("Left after {handled} of {of} findings"),
-    };
-    match round.undecided() {
-        0 => {}
-        1 => headline.push_str(". 1 is still undecided."),
-        n => headline.push_str(&format!(". {n} are still undecided.")),
-    }
+    let headline = round.headline();
     let detail = [counts.words()];
     let width = draw::column(inner) as usize;
     let detail: Vec<String> = detail.iter().flat_map(|l| wrap(l, width)).collect();

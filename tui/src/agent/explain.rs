@@ -268,7 +268,11 @@ pub fn explain_with(finding: &Finding, root: Option<&str>, how: &str) -> String 
 
 /// The lines of [`explain_with`], for an interface that shows each kind in its own way.
 pub fn explanation(finding: &Finding, root: Option<&str>, how: &str) -> Vec<Line> {
-    let mut sources = Sources::new(root);
+    explanation_from(finding, &mut Sources::new(root), how)
+}
+
+/// [`explanation`] with the code as `sources` has it.
+pub(crate) fn explanation_from(finding: &Finding, sources: &mut Sources, how: &str) -> Vec<Line> {
     let mut code_at = |file: &str, line: Option<u32>, or: &str| {
         let code = line.map(|l| sources.statement_at(file, l)).filter(|c| !c.trim().is_empty());
         let code = code.unwrap_or_else(|| or.to_string());
@@ -349,7 +353,9 @@ pub fn explanation(finding: &Finding, root: Option<&str>, how: &str) -> Vec<Line
     }
 
     out.heading("What is known");
-    out.text(2, format!("Proof: {}. {}.", f.proof.state.words(), f.proof.reason.trim_end_matches('.')));
+    let reason = f.proof.reason.trim_end_matches('.');
+    let reason = if reason.is_empty() { String::new() } else { format!(" {reason}.") };
+    out.text(2, format!("Proof: {}.{reason}", f.proof.state.words()));
     out.text(2, format!("Review: {}.", review_words(f)));
     if let Some(reproduction) = &f.reproduction {
         out.text(2, format!("Reproduction: {}. {}.", reproduction_words(f), reproduction.reason.trim_end_matches('.')));

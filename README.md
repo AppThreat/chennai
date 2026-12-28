@@ -169,9 +169,11 @@ Kotlin needs `kosi` and a JDK; .NET needs `dosai`; binaries need `blint`. The fu
 - [Reports and exports](docs/reports.md): HTML, SARIF, CycloneDX VDR, JSON and `chennai diff`.
 - [`chennai mcp`](docs/agent.md#chennai-mcp) serves the analysis to another agent. [`chennai setup agents`](docs/agents.md) connects the common ones.
 - [`--sandbox`](docs/sandbox.md) runs the analyzers without a network and with only the files they need.
+- [`chennai projects`](docs/terminal.md#all-projects) lists every project with what was found in it, and both interfaces start with that list.
 - [`chennai session`](docs/project-files.md#cleaning-up-chennai-session) shows and removes what chennai wrote.
 - [Configuration](docs/configuration.md): every option, environment variable, config key and settings file.
 - [Ghostty, Rex and tmux](docs/terminals.md): open chennai and your editor in one of these terminals.
+- [Editors](docs/editors.md): `chennai lsp` shows the findings in the code of your editor, and records your decisions.
 
 </details>
 

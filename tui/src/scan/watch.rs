@@ -5,7 +5,9 @@
 use crate::agent::diff::{Entry, diff};
 use crate::agent::finding::{Finding, Severity};
 use crate::agent::report::Report;
+use crate::scan::saves::Saves;
 use serde::Serialize;
+use std::time::{Duration, Instant};
 
 pub const SCHEMA: &str = "chennai.watch.v1";
 
@@ -169,6 +171,26 @@ impl Round {
     }
 }
 
+/// Scan, and scan again after each time that files were saved, until `pause` says to end.
+/// `scan` says whether it found no difference. `pause` waits about as long as it is given and
+/// returns the time then. `say` gets what the user has to be told about the saves.
+pub fn drive(
+    saves: &mut Saves,
+    mut scan: impl FnMut() -> bool,
+    mut pause: impl FnMut(Duration) -> Option<Instant>,
+    mut say: impl FnMut(String),
+) {
+    scan();
+    while let Some(now) = pause(saves.interval()) {
+        if saves.look(now) {
+            let same = scan();
+            if let Some(said) = saves.found(same) {
+                say(said);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,5 +244,35 @@ mod tests {
         watch.next_run();
         let round = watch.take(report(vec![a("low", 1, Severity::Low), a("crit", 2, Severity::Critical)], true));
         assert_eq!((round.new.len(), round.counts.total), (1, 1));
+    }
+
+    #[test]
+    fn a_save_during_a_scan_is_scanned_after_it_and_a_log_of_each_scan_stops_starting_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("p");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.py"), "a\n").unwrap();
+        let mut saves = Saves::new(&root, &root.join("reports"), crate::scan::saves::Which::Scanned).unwrap();
+        let (mut scans, mut said, mut waits, mut now) = (0, Vec::new(), 0, Instant::now());
+        drive(
+            &mut saves,
+            || {
+                scans += 1;
+                // The first scan is saved into, and each later one writes a log, as with `| tee`.
+                let file = if scans == 1 { "a.py" } else { "x.log" };
+                std::fs::write(root.join(file), "x".repeat(scans + 5)).unwrap();
+                // The scan of the save finds something, and those of the log find nothing.
+                scans != 2
+            },
+            |_| {
+                waits += 1;
+                now += Duration::from_secs(2);
+                (waits <= 30).then_some(now)
+            },
+            |line| said.push(line),
+        );
+        assert_eq!(scans, 5, "one, one for the save and three for the log");
+        assert_eq!(said.len(), 1);
+        assert!(said[0].contains("x.log"), "{said:?}");
     }
 }

@@ -120,10 +120,15 @@ fn keys(s: &State, k: &Kit, layer: &mut Vec<El>) {
     };
     // The keys of the whole window, then those of the open section, then the others.
     let sections = [None, Some(s.section)].into_iter().chain(Section::ALL.into_iter().filter(|o| *o != s.section).map(Some));
-    let parts = sections.map(|section| {
-        let title = section.map_or("Everywhere", Section::title);
+    let part = |title: &'static str, section: Option<Section>, triage: bool| {
         let heading = text(title).font(k.ty.ui_medium).color(k.c.text_base).pt(8.0).pb(2.0).role("heading");
-        col().w_full().child(heading).children(super::keys::KEYS.iter().filter(|l| l.section == section).map(row_of))
+        let lines = super::keys::KEYS.iter().filter(|l| l.section == section && l.triage == triage);
+        col().w_full().child(heading).children(lines.map(row_of))
+    };
+    let parts = sections.flat_map(|section| {
+        let title = section.map_or("Everywhere", Section::title);
+        let round = (section == Some(Section::Findings)).then(|| part("Triage", section, true));
+        [Some(part(title, section, false)), round].into_iter().flatten()
     });
     let height = (s.window.get().1 - 200.0).max(240.0);
     let list = col().key("key-list").w_full().max_h(height).min_h(0.0).scroll(ScrollSpec::default()).faded(&s.scrolls).children(parts);

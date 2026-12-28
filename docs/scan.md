@@ -9,7 +9,10 @@ the same report.
 
 ```bash
 chennai scan ./app
+chennai scan ./app ./api ./web     # one after the other, with a table at the end
 ```
+
+With several paths each project is scanned on its own and writes its own reports. A project that cannot be scanned does not stop the others. The exit status is 1 when `--fail-on` applies to any of them, else 2 when any was not assessed in full, else 0. `--source`, `--reports-dir`, `--threat-model` and `--since` are about one project and are refused with several. With `--json` the reports are printed as one array, and the table goes to standard error.
 
 The project is analyzed first, and that analysis is used again until a file changes. An analysis that came with
 the project is not used; name an `.atom` file to scan one that you trust. Each rule then looks at the
@@ -157,7 +160,9 @@ finding is listed as "Not seen" instead, and is not called new when it is report
 
 Saves that follow each other within about a second make one run, and a file saved during a scan is scanned after
 it. Scans never run side by side. Hidden folders such as `.git`, the folders chennai writes to and what a scan does
-not read do not start one. A file that is saved without a change of its size or its time of change is not seen.
+not read do not start one. Neither does a file that the watch writes its own output to, as with `2>err.log`, and
+a file other than source code that alone started three scans in a row without a difference, such as the file of
+`| tee x.log`, starts no more, which one line says; `rescan = "on-save"` does the same. A file that is saved without a change of its size or its time of change is not seen.
 chennai reads the size and time of each file at intervals instead of asking the system for events: 0.5 seconds for a
 small project and 2 seconds for one of 20,000 files, where one look takes about 0.1 seconds, and never more than 5.
 
