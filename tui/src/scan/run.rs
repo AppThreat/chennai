@@ -404,6 +404,7 @@ fn gather(
             }
             run.checked_paths.extend(part.checked_paths);
             run.changed_paths.extend(part.changed_paths);
+            run.read_in_part.extend(part.read_in_part);
             Ok(())
         });
         // The records of BOM tools are about the whole project, and not about a part of it.
@@ -559,6 +560,12 @@ pub fn add_findings(ctx: &AgentCtx) -> Result<bool, String> {
     run.scan_notes = result.left_out;
     run.checked_paths = result.checked;
     run.changed_paths = result.changed_paths;
+    if ctx.engine.is_some()
+        && let Some(dir) = &ctx.reports_dir
+    {
+        let atom = Path::new(dir).join(bom::atom_gen::ATOM_FILENAME);
+        run.read_in_part = bom::atom_gen::partial_files(&atom).into_keys().collect();
+    }
     Ok(result.complete)
 }
 

@@ -22,7 +22,7 @@ use crate::shared::run::{self, Errors, Launch, Tool};
 use crate::shared::sandbox;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 /// Filename used for the generated atom file.
@@ -341,7 +341,7 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str, repo
 fn watched(mut command: Launch) -> Result<(std::process::ExitStatus, Option<String>), String> {
     let mut child = command
         // Stdout belongs to the JSON document of a run.
-        .stdout(crate::shared::messages())
+        .stdout_as_messages()
         .stderr(Errors::Piped)
         .spawn()
         .map_err(|e| format!("atom did not start: {e}"))?;
@@ -354,7 +354,7 @@ fn watched(mut command: Launch) -> Result<(std::process::ExitStatus, Option<Stri
             cause = Some(text.trim_start_matches("Exception in thread \"main\" ").chars().take(200).collect());
         }
         if !crate::shared::screen_in_use() {
-            let _ = std::io::stderr().write_all(&line);
+            crate::shared::relay(&line);
         }
         line.clear();
     }
@@ -397,15 +397,24 @@ pub fn left_out(output: &Path) -> BTreeMap<String, LeftOut> {
 /// How many files the atom at `output` holds only a part of, because of errors in the code or in reading
 /// it, with one of them and the reason.
 pub fn read_in_part(output: &Path) -> Option<(usize, String, String)> {
-    let text = std::fs::read_to_string(left_out_path(output)).ok()?;
-    let report: Value = serde_json::from_str(&text).ok()?;
-    let mut files = BTreeMap::new();
-    for r in report["records"].as_array()?.iter().filter(|r| r["outcome"] == "partial") {
-        files.insert(r["file"].as_str()?, r["message"].as_str().unwrap_or("no reason is given"));
-    }
+    let files = partial_files(output);
     // A reason with a line says more than one about macros.
     let (file, why) = files.iter().find(|(_, why)| why.contains("line")).or_else(|| files.iter().next())?;
     Some((files.len(), file.to_string(), why.to_string()))
+}
+
+/// The files that the atom at `output` holds only a part of, with the reason for each.
+pub fn partial_files(output: &Path) -> BTreeMap<String, String> {
+    let text = std::fs::read_to_string(left_out_path(output)).unwrap_or_default();
+    let report: Value = serde_json::from_str(&text).unwrap_or_default();
+    let records = report["records"].as_array().into_iter().flatten();
+    records
+        .filter(|r| r["outcome"] == "partial")
+        .filter_map(|r| {
+            let why = r["message"].as_str().unwrap_or("no reason is given");
+            Some((r["file"].as_str()?.to_string(), why.to_string()))
+        })
+        .collect()
 }
 
 /// The command for the Java version of atom that npm installs beside the native one at `atom`.

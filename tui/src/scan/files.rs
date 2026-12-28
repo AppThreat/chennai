@@ -204,8 +204,10 @@ pub fn saved_after(root: &Path, reports_dir: &Path, since: std::time::SystemTime
     Some(false)
 }
 
+/// The size and time of a file. A link is not followed: a project can hold one that leads to a
+/// device or to a file that others write, and the files of the project are compared by themselves.
 fn state(path: &Path) -> (u64, u128) {
-    let Ok(metadata) = path.metadata() else { return (0, 0) };
+    let Ok(metadata) = path.symlink_metadata() else { return (0, 0) };
     let time = metadata.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
     (metadata.len(), time.map_or(0, |t| t.as_nanos()))
 }

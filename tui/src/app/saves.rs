@@ -49,7 +49,12 @@ fn watching(spec: Spec, waker: Waker) -> Watching {
             sent
         };
         // Whether the analysis was older at the last look, and whether files were saved after that.
-        let (mut stamp, mut was_older, mut again) = (stamp_of(&spec), false, false);
+        let (mut stamp, mut again) = (stamp_of(&spec), false);
+        // Files can have been saved while the analysis was made, before they were looked at here.
+        let mut was_older = matches!(spec.subject().state(), State::Older(_));
+        if was_older && !say(Told::Older(true)) {
+            return;
+        }
         loop {
             match heard.recv_timeout(saves.interval()) {
                 Ok(same) => {
@@ -62,6 +67,9 @@ fn watching(spec: Spec, waker: Waker) -> Watching {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             let saved = saves.look(Instant::now());
+            if let Some(line) = saves.said() {
+                say(Told::Quiet(line));
+            }
             // An analysis that was made meanwhile is of the code unless files were saved during it.
             let now = stamp_of(&spec);
             let remade = was_older && now != stamp;
@@ -83,6 +91,21 @@ impl App {
     /// Whether the files that the analysis is of were saved since it was made.
     pub fn code_changed(&self) -> bool {
         self.analysis.changed
+    }
+
+    pub fn rescan(&self) -> Option<Rescan> {
+        self.analysis.rescan
+    }
+
+    /// Look after the files as `rescan` says, or with `None` no longer. They are compared with
+    /// the analysis again when this is asked for the next time.
+    pub fn set_rescan(&mut self, rescan: Option<Rescan>) {
+        self.analysis.rescan = rescan;
+        if rescan.is_none() {
+            self.analysis.watching = None;
+            self.analysis.before = None;
+            (self.analysis.changed, self.analysis.scan_due) = (false, false);
+        }
     }
 
     /// Look after the files of the project for an interface that says what `rescan` asks for.
@@ -113,12 +136,14 @@ impl App {
         }
         self.tell_what_was_found();
         // One that is being made is not of the latest save, so the next one follows it.
-        let before = (self.findings.progress == Progress::Done).then(|| self.fingerprints());
-        if self.analysis.scan_due && !self.analysis.is_running() && self.analyze_again().is_ok() {
-            self.analysis.before = before;
-            self.analysis.scan_due = false;
-            self.status = "files were saved, so the code is analyzed again".into();
-            changed = true;
+        if self.analysis.scan_due && !self.analysis.is_running() {
+            let before = (self.findings.progress == Progress::Done).then(|| self.fingerprints());
+            if self.analyze_again().is_ok() {
+                self.analysis.before = before;
+                self.analysis.scan_due = false;
+                self.status = "files were saved, so the code is analyzed again".into();
+                changed = true;
+            }
         }
         changed
     }
@@ -228,5 +253,22 @@ mod tests {
         assert_eq!(app.status, "the code is being analyzed again");
         press(&mut app);
         assert!(app.status.contains("already"), "{}", app.status);
+    }
+
+    #[test]
+    fn a_file_saved_before_the_thread_looked_first_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = crate::analysis::current::tests::analyzed(dir.path());
+        // Saved while the analysis was made, and before the interface looks at the files.
+        std::fs::write(dir.path().join("main.go"), "package main\n\n\n").unwrap();
+        let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
+        app.analysis.spec = Some(spec);
+        app.analysis.rescan = Some(Rescan::Ask);
+        let start = Instant::now();
+        while !app.code_changed() {
+            app.poll_saves();
+            assert!(start.elapsed() < Duration::from_secs(2), "the save was not told");
+            std::thread::yield_now();
+        }
     }
 }

@@ -104,3 +104,62 @@ fn a_watch_of_several_projects_is_refused() {
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(said.contains("--watch looks after one project"), "{said}");
 }
+
+/// An analyzer whose messages try to write to the terminal.
+const LOUD: &str = r#"#!/bin/sh
+case "$2" in --help) exit 0 ;; esac
+printf 'could not parse e\033]0;PWNED\007.py \302\233 31m\n' >&2
+while [ $# -gt 0 ]; do
+    [ "$1" = --out ] && echo '{}' > "$2"
+    shift
+done
+"#;
+
+/// `chennai scan` of a small Go project with a made up analyzer.
+fn scan(dir: &std::path::Path, analyzer: &str) -> Command {
+    for name in ["tmp", "home", "project"] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+    }
+    std::fs::write(dir.join("project/go.mod"), "module example\n").unwrap();
+    std::fs::write(dir.join("project/main.go"), "package main\n\nfunc main() {}\n").unwrap();
+    program::write(dir.join("golem"), analyzer);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_chennai"));
+    command
+        .arg("scan")
+        .arg(dir.join("project"))
+        .env("TMPDIR", dir.join("tmp"))
+        .env("HOME", dir.join("home"))
+        .env("CHENNAI_STATE_KEY_FILE", dir.join("home/state.key"))
+        .env("PATH", "/usr/bin:/bin")
+        .env("GOLEM_CMD", dir.join("golem"))
+        .env_remove("CHENNAI_ENGINE")
+        .env_remove("CDXGEN_CMD")
+        .env_remove("CHENNAI_SANDBOX")
+        .stdin(Stdio::null());
+    command
+}
+
+#[test]
+fn what_an_analyzer_says_reaches_the_terminal_without_control_characters() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = scan(dir.path(), LOUD).output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("could not parse"), "{said}");
+    assert!(!said.contains(['\u{1b}', '\u{7}', '\u{9b}']), "{said:?}");
+}
+
+#[test]
+fn a_reader_that_goes_away_ends_the_watch_well() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut watch = scan(dir.path(), LOUD);
+    watch.arg("--watch").stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut watch = Watch(watch.spawn().unwrap());
+    // As `2>&1 | head -1` leaves both.
+    drop((watch.0.stdout.take(), watch.0.stderr.take()));
+    let mut status = None;
+    assert!(within(20, || {
+        status = watch.0.try_wait().unwrap();
+        status.is_some()
+    }));
+    assert_eq!(status.and_then(|s| s.code()), Some(0));
+}

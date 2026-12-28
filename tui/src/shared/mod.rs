@@ -34,6 +34,30 @@ pub fn messages() -> Errors {
     if screen_in_use() { Errors::Null } else { Errors::Inherit }
 }
 
+/// Write what a program said to standard error. It can name files of the project, so its control
+/// characters are taken out. A terminal that is gone is no reason to stop.
+pub fn relay(said: &[u8]) {
+    relay_all(said);
+}
+
+/// [`relay`] for what a program says until it ends.
+pub fn relay_all(from: impl std::io::Read) {
+    pass_on(from, &mut std::io::stderr());
+}
+
+fn pass_on(from: impl std::io::Read, to: &mut impl std::io::Write) {
+    use std::io::{BufRead, Read};
+    let mut from = std::io::BufReader::new(from);
+    let mut line = Vec::new();
+    // A line without an end is passed on in pieces.
+    while matches!((&mut from).take(64 * 1024).read_until(b'\n', &mut line), Ok(n) if n > 0) {
+        // A program that shows how far it is returns to the start of its line.
+        let text = String::from_utf8_lossy(&line).replace("\r\n", "\n").replace('\r', "\n");
+        let _ = to.write_all(crate::agent::markdown::visible(&text).as_bytes());
+        line.clear();
+    }
+}
+
 /// Say `line` about a program or a file of the project, unless an interface is open.
 pub fn remark(line: &str) {
     if !screen_in_use() {

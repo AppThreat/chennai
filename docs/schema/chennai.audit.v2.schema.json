@@ -229,6 +229,11 @@
         "not_assessed"
       ],
       "properties": {
+        "read_in_part": {
+          "type": "array",
+          "description": "Files that the analyzer read only in part. A finding with a place in one of them that a later run lacks is not seen. Left out when there is none.",
+          "items": {"type": "string"}
+        },
         "complete": {
           "type": "boolean",
           "description": "Every stage of the run completed, an analyzer was loaded and none of its checks failed."
