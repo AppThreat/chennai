@@ -206,7 +206,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | `ATOM_JAVA_HOME` | Java for the Java version of atom, before `JAVA_HOME` |
 | `ATOM_JVM_ARGS` | Passed on to atom, also inside the sandbox |
 | `RUSI_CMD`, `GOLEM_CMD`, `KOSI_CMD`, `DOSAI_CMD`, `BLINT_CMD` | Path to that analyzer, in place of the one on `PATH`. `KOSI_CMD` may name a jar |
-| `PHP_PARSER_BIN` | The `php-parse` that atom uses. When it is not set, chennai looks for that of atom-parsetools |
+| `PHP_PARSER_BIN` | The `php-parse` that atom uses instead of that of atom-parsetools |
 | `RUSTUP_TOOLCHAIN` | The Rust toolchain for rusi. When it is not set, chennai uses the active one of your own folder, not one that the project names |
 | `PATH` | Where programs are looked for. Folders inside the analyzed project are left out |
 

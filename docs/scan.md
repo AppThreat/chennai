@@ -63,6 +63,15 @@ A second set of rules needs no path. They look for a password hashed with a fast
 certificate check that is switched off, an old version of TLS, a key that is too short, a token that is not verified,
 a secret in the code or from a predictable generator, and a debug server.
 
+For the languages that atom reads, a scan also reports Unicode that hides what the code does: a name that looks like
+another name of its file (`lookalike-name`), such as `isAdmin` spelled with a Cyrillic letter or an escape;
+bidirectional control characters in a string (`bidirectional-control`); and, in Java, a Unicode escape that ends a
+line, a comment or a literal, so that what reads as a comment is compiled (`hidden-code`). atom records these in every
+atom that chennai builds. It does not see bidirectional controls in most comments.
+A broken cipher that atom's crypto flows name is reported as `weak-cipher` also when no operation gets it, such as
+`algorithms.TripleDES(key)` in a method that only returns it. This needs a language for which atom records crypto:
+Java, Python, PHP, Ruby, C and C++.
+
 For the languages that atom reads, the rules about calls ask the code property graph which fixed values and settings
 a call gets, also when they come through a variable, a constant or the callers. Where the graph shows the weak value
 itself, such as `verify=False` or the name of a broken cipher, the finding is `proven`. When a call can also get
@@ -128,8 +137,9 @@ counts with `--threat-model FILE`; an empty file stands for none.
 
 A scan covers every language and every package of a repository that chennai has an analyzer for, and writes one
 report. The report names source files that no analysis has, and says that it is incomplete when code is missing.
-When atom stops with an error or leaves files out, chennai runs the Java version of atom that npm installs with it,
-which needs Java 23 or later. The report gives the reason for what is still missing, and says how many files atom
+atom is a native program. When it stops with an error, drops a file, or cannot read one because it was built without
+data that the file needs (atom 4.0.14 does so for C++ files that include `<iostream>`), chennai runs the Java version
+of atom that npm installs with it, which needs Java 23 or later. The report gives the reason for what is still missing, and says how many files atom
 could read only in part.
 
 The exit status is decided in this order:

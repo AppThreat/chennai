@@ -800,9 +800,6 @@ fn scan_sample(language: &str) {
     let outcome = run::run(&options, &view, &[]).unwrap();
     assert_eq!(outcome.failed, None);
     crate::agent::report::tests::assert_valid(&outcome.document);
-    if outcome.document["coverage"]["not_assessed"].to_string().contains("4.0.12 is the first that does") {
-        expected.retain(|(rule, ..)| !["old-tls-version", "weak-tls-cipher"].contains(&rule.as_str()));
-    }
     let text = |v: &Value| v.as_str().unwrap().to_string();
     let found: BTreeSet<(String, String, u32)> = outcome.document["findings"]
         .as_array()

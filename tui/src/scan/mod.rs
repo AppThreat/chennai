@@ -7,7 +7,7 @@
 //! says that a path exists. Nobody has reviewed it.
 
 mod android;
-mod calls;
+pub(crate) mod calls;
 mod checks;
 pub mod doctor;
 mod dotnet;
@@ -26,6 +26,7 @@ pub mod source;
 pub mod surface;
 mod templates;
 mod text;
+mod unicode;
 pub use text::secrets;
 #[cfg(test)]
 mod tests;
@@ -639,6 +640,11 @@ fn judge(
     if rule.id == "ssrf" && runs_in_browser(&last.file) && !path.steps.iter().any(|s| names_a_request(&s.code)) {
         return no("the code runs in a browser, so the server sends no request");
     }
+    // Only the content of an uploaded file is that of the sender, not the path that PHP puts it at.
+    // The engine also follows a flow from one element of `$_FILES` to another.
+    if rule.id == "path-traversal" && path.steps.iter().any(|s| is_upload_path(&s.code)) {
+        return no("the value is the path that PHP makes for an uploaded file");
+    }
     let validators = set.validators(rule.id);
     // Without a graph the source text says what is around the path.
     if analyzer != "atom" {
@@ -715,6 +721,12 @@ fn not_judged(check: &str, at: &str) -> String {
 fn is_elsewhere(root: Option<&str>, file: &str) -> bool {
     let has_drive = file.as_bytes().get(1..3) == Some(b":/");
     file.starts_with('/') || has_drive || is_dependency(root, file)
+}
+
+/// Whether `code` reads where PHP put an uploaded file.
+fn is_upload_path(code: &str) -> bool {
+    let element = code.strip_suffix("['tmp_name']").or_else(|| code.strip_suffix("[\"tmp_name\"]"));
+    element.is_some_and(|e| e.starts_with("$_FILES["))
 }
 
 /// Whether a script is in a folder that a server hands out.
@@ -854,4 +866,15 @@ pub fn list_rules() -> String {
         lines.push(format!("{:<24} {:<9} {severity:<7} {} (atom)", rule.id, rule.cwe, rule.title));
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod upload_tests {
+    #[test]
+    fn the_path_of_an_upload_is_one_of_php() {
+        assert!(super::is_upload_path("$_FILES[\"f\"][\"tmp_name\"]"));
+        assert!(super::is_upload_path("$_FILES['f']['tmp_name']"));
+        assert!(!super::is_upload_path("$_FILES[\"f\"][\"name\"]"));
+        assert!(!super::is_upload_path("$row[\"tmp_name\"]"));
+    }
 }
