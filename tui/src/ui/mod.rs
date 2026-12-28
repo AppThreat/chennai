@@ -290,6 +290,20 @@ mod tests {
                 }
             }
         }
+        // The screens with the places of their files marked for links, at the smallest sizes and
+        // at one of everyday use.
+        let env = |name: &str| (name == "TERM_PROGRAM").then(|| "ghostty".to_string());
+        let links = crate::outside::Links::of(env, "host".into());
+        for app in &mut screens {
+            for (width, height) in [(1, 1), (2, 3), (5, 2), (20, 8), (80, 24)] {
+                crate::outside::places::begin(&links);
+                drawn(app, &Theme::dark(), width, height);
+                let area = ratatui::layout::Rect::new(0, 0, width, height);
+                let cells = ratatui::buffer::Buffer::empty(area);
+                crate::outside::places::folder(&cells, area, &std::env::temp_dir());
+                crate::outside::places::end(&cells);
+            }
+        }
     }
 
     #[test]

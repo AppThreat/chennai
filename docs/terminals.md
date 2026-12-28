@@ -92,6 +92,40 @@ On Linux, `ghostty` has to be on `PATH`. Ghostty has no command to make a split 
 
 chennai opens no other terminal on Windows, and says so.
 
+## Links on file places
+
+In a terminal that understands `OSC 8` links, the places of files are links: in the findings list and the path of a finding, in the titles above code, in data flows and the details of a row, on the files that the agent's tools read, on the folder of a run in the workflows page, and in what `chennai scan`, `chennai triage` and `chennai diff` print to a terminal. Only files inside the project, and the folders that chennai made for its runs, become links. A symbolic link that leads out of the project is not one.
+
+A link is a `file://` address with the name of the machine. When `VISUAL`, or else `EDITOR`, is `code`, `code-insiders`, `cursor`, `windsurf`, `zed` or `idea`, the link has the URL scheme of that editor and the line, so that the editor opens at it. Sublime Text registers no scheme of its own, so `subl` gets a `file://` link. Over SSH the link is always a `file://` link with the name of the remote machine, which most terminals do not open.
+
+While chennai has the mouse, a plain click goes to chennai. These keys open a link instead:
+
+| Terminal | Open a link in the terminal interface | In the output of a command |
+| --- | --- | --- |
+| Ghostty | `Shift+Cmd` and click on macOS, `Shift+Ctrl` and click on Linux | `Cmd` or `Ctrl` and click |
+| Rex | As Ghostty, whose engine it uses | `Cmd` and click |
+| iTerm2 | `Cmd` and click | `Cmd` and click |
+| WezTerm and kitty | `Shift` and click | Click, or `Shift` and click |
+| Windows Terminal and terminals of VTE | `Shift+Ctrl` and click | `Ctrl` and click |
+
+Links are written to Ghostty, Rex, iTerm2, WezTerm, kitty, Windows Terminal, terminals of VTE 0.50 or newer and tmux 3.4 or newer, and to no other terminal. tmux passes them on only to a terminal that it knows to have the `hyperlinks` feature. `links = "off"` in the config file turns them off.
+
+## Progress, window title and tmux status
+
+While a workflow, a scan or an analysis runs, chennai shows a progress bar in Ghostty 1.2 or newer, Windows Terminal and ConEmu, and in tmux 3.7 or newer, which passes it on to a terminal that can show it. The bar has a percentage when the work knows how many parts it has, such as the stages of an audit or the parts of a project with several languages, and otherwise only shows that work goes on. After a failure it is in the error state until you press a key. It is taken away when the work ends and when chennai ends, also after a panic or a signal. `chennai scan` and `chennai audit` show the same bar in Ghostty, Windows Terminal, ConEmu and tmux 3.7. The sequence is `OSC 9;4`. Other terminals show `OSC 9` as a notification, so they never get it.
+
+The window title says `chennai: shop, 3 findings`, or what runs, such as `chennai: shop, audit 40%`. The title from before is restored when chennai ends, in terminals that keep a stack of titles. Others, such as Ghostty, go back to their default title.
+
+In tmux, chennai keeps the option `@chennai_status` of its pane with a short text such as `shop 2 high, scan 40%`. A session that chennai made (`chennai-shop`) shows it at the right of its status line, unless that session already has a `status-right` of its own. Your other sessions and your global options are never changed. To show it in your own sessions, add this line to `~/.tmux.conf`:
+
+```tmux
+set -ag status-right " #{@chennai_status}"
+```
+
+The text changes at most once a second. In tmux older than 3.7 the progress bar needs `set -g allow-passthrough on`, and a terminal behind tmux that names itself as Ghostty 1.2 or newer, or Windows Terminal.
+
+`progress = "off"` in the config file turns off the bar, the title and the status of tmux.
+
 ## How the program is handed over
 
 A program that opens in a new pane needs the environment that chennai has, which can hold an API key. None of it is put on a command line, where other users of the machine could read it. chennai writes the program, its arguments, its folder and its environment into a file that only you can read, in a new folder of your own, and starts `chennai terminal-run` with the name of that file in the terminal. That removes the file and the folder before it starts the program. chennai waits up to 10 seconds for the file to disappear, and otherwise removes it and reports an error.

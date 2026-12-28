@@ -46,10 +46,12 @@ workflows = 1
 | `work_dir` | a folder, absolute or starting with `~/` | none | `--work-dir` | `CHENNAI_WORK_DIR` |
 | `sandbox` | `off`, `auto` or `require` | `off` | `--sandbox` | `CHENNAI_SANDBOX` |
 | `terminal` | `auto`, `ghostty`, `rex`, `tmux` or `off` | `auto` | `--terminal` | `CHENNAI_TERMINAL` |
+| `links` | `auto` or `off` | `auto` | none | none |
+| `progress` | `auto` or `off` | `auto` | none | none |
 
 The provider has one more rule. When neither `--provider` nor `CHENNAI_PROVIDER` names one and `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL` is set, the provider is `anthropic`, whatever the file says. A name that is none of the three counts as `anthropic`.
 
-`compaction_tokens` sets the size at which a long conversation with a model is replaced by a summary. [Work folders](project-files.md#read-only-projects-and-work-folders) says what `work_dir` does, [the sandbox](sandbox.md#turning-it-on) what `sandbox` does, and [Ghostty, Rex and tmux](terminals.md) what `terminal` does.
+`compaction_tokens` sets the size at which a long conversation with a model is replaced by a summary. [Work folders](project-files.md#read-only-projects-and-work-folders) says what `work_dir` does, [the sandbox](sandbox.md#turning-it-on) what `sandbox` does, and [Ghostty, Rex and tmux](terminals.md) what `terminal` does. `links` turns the [links on file places](terminals.md#links-on-file-places) off, and `progress` the [progress bar, window title and tmux status](terminals.md#progress-window-title-and-tmux-status).
 
 The file holds no API key: set the key in the environment or pass `--api-key`. Keys that chennai does not know are ignored. Without `--sandbox`, chennai does not start when the file is not valid TOML. When one of `provider`, `model`, `base_url`, `effort`, `compaction_tokens`, `conversations` or `work_dir` has a value of the wrong type, none of these is taken from the file. The settings page of the desktop interface says what is wrong with such a file.
 
@@ -216,7 +218,7 @@ A sandboxed program may read the toolchains where these point, so that it finds 
 | --- | --- |
 | `NO_COLOR` | Set to anything but nothing, and without `--theme`, the terminal interface has no colors. `TERM=dumb` does the same |
 | `COLORTERM`, `TERM` | How many colors the terminal shows |
-| `VISUAL`, `EDITOR` | The editor that opens the place of a finding. `VISUAL` comes first |
+| `VISUAL`, `EDITOR` | The editor that opens the place of a finding, and whose URL scheme the [links](terminals.md#links-on-file-places) take. `VISUAL` comes first |
 | `LC_ALL`, `LC_CTYPE`, `LANG` | On Linux, a locale without UTF-8 is replaced by `C.UTF-8` for the engine, atom and kosi |
 | `DISPLAY`, `WAYLAND_DISPLAY`, `WAYLAND_SOCKET` | On Linux, whether there is a screen for the desktop interface |
 | `SHELL` | The shell that the desktop interface asks for its environment |
@@ -232,7 +234,9 @@ A desktop interface that was started from the Finder or a desktop entry has a sh
 | `CHENNAI_TERMINAL` | `auto`, `ghostty`, `rex`, `tmux` or `off`, as `--terminal` |
 | `REX_BIN_DIR` | Folder that holds the `rex` program, looked at before `PATH` |
 | `TERM_PROGRAM`, `REX_BLOCK`, `GHOSTTY_SURFACE_ID`, `TMUX`, `TMUX_PANE` | Set by the terminals. chennai reads them to see which one it runs in |
-| `SSH_CONNECTION`, `SSH_TTY` | Set by SSH. chennai then does not open Ghostty or Rex |
+| `SSH_CONNECTION`, `SSH_TTY` | Set by SSH. chennai then does not open Ghostty or Rex, and writes its [links](terminals.md#links-on-file-places) without the URL scheme of an editor |
+| `TERM_PROGRAM_VERSION`, `WT_SESSION`, `ConEmuANSI`, `VTE_VERSION`, `KITTY_WINDOW_ID`, `LC_TERMINAL` | Set by the terminals. chennai reads them to see whether [links](terminals.md#links-on-file-places) and a [progress bar](terminals.md#progress-window-title-and-tmux-status) can be written |
+| `STY`, `ZELLIJ`, `ALACRITTY_WINDOW_ID`, `KONSOLE_VERSION` | Set by GNU screen, Zellij, Alacritty and Konsole. chennai then writes no progress bar |
 
 ### The npm launcher
 

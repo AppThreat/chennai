@@ -6,7 +6,7 @@
 //! |---|---|
 //! | `started` | `workflow`, `pid` |
 //! | `stage` | `name`, `state` (`started`, `ended`, `skipped`), and at the end `findings`, `tokens`, `seconds` |
-//! | `progress` | `message` |
+//! | `progress` | `message`, and `percent` where the run knows how far it is |
 //! | `usage` | `input_tokens`, `output_tokens`, `weighted_tokens`: the sums of the run so far |
 //! | `finding` | `id`, `title`, `severity`, `file`, `line` |
 //! | `question` | `text`: the run cannot ask a person, and goes on as if the answer were no |
@@ -52,6 +52,9 @@ pub enum Event {
     },
     Progress {
         message: String,
+        /// How much of the run is over, where that is known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        percent: Option<u8>,
     },
     Usage {
         input_tokens: u64,
@@ -128,7 +131,20 @@ pub fn emit(event: Event) {
 
 pub fn progress(message: impl FnOnce() -> String) {
     if enabled() {
-        emit(Event::Progress { message: message() });
+        emit(Event::Progress { message: message(), percent: None });
+    }
+}
+
+/// The run begins part `done` of `of`, counted from 0. A run of one part says nothing: how far it
+/// is is not known.
+pub fn part(done: usize, of: usize, message: impl FnOnce() -> String) {
+    if of < 2 {
+        return;
+    }
+    let percent = (done.min(of) * 100 / of) as u8;
+    crate::outside::part(percent);
+    if enabled() {
+        emit(Event::Progress { message: message(), percent: Some(percent) });
     }
 }
 

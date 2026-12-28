@@ -181,6 +181,7 @@ pub fn run_audit_subcommand(
     exports: &[ExportFormat],
     verify: &agent::audit::Verification,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let _bar = chennai::outside::command_progress(chennai::outside::Settings::load().progress);
     // Resolve path (default: cwd).
     let path_buf = match path {
         Some(p) => p.to_path_buf(),

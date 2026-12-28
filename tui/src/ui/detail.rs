@@ -1,6 +1,7 @@
 //! The details of a row, beside its table: what it is and what belongs to it, and below that
 //! its source code.
 
+use crate::outside::places;
 use super::draw::{self, Framed, width_of};
 use super::table::Grid;
 use super::{code, render_scrollbar, shorten, theme::Theme};
@@ -68,6 +69,15 @@ pub(super) fn render_node_detail(frame: &mut Frame, app: &mut App, theme: &Theme
         })
         .collect();
     frame.render_widget(Paragraph::new(prop_lines), props);
+    let root = app.source_root.as_deref().map(std::path::Path::new);
+    let prop = |name| detail.props.iter().position(|p| p.label == name).map(|at| (at, detail.props[at].value.as_str()));
+    if let Some((at, file)) = prop("File")
+        && (at as u16) < props.height
+    {
+        let line = prop("Line").and_then(|(_, v)| v.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok());
+        let row = Rect { y: props.y + at as u16, height: 1, ..props };
+        places::place(frame.buffer_mut(), row, root, file, line);
+    }
 
     app.detail_child_area = Some(child_area); // for mouse hit-testing
     let width = child_area.width as usize;
@@ -126,6 +136,9 @@ pub(super) fn render_node_detail(frame: &mut Frame, app: &mut App, theme: &Theme
             })
             .collect();
         frame.render_widget(Paragraph::new(tree_lines), child_area);
+        for (row, node) in child_area.rows().zip(detail.call_tree.iter().skip(tree_scroll)) {
+            places::place(frame.buffer_mut(), row, root, &node.file, node.line.parse().ok());
+        }
         render_scrollbar(frame, track, theme, tree_total, tree_scroll, child_area.height as usize);
     } else if !detail.child_columns.is_empty() && child_rows_count > 0 {
         let grid = Grid::new(&detail.child_columns, &detail.child_rows, child_area);

@@ -1302,6 +1302,7 @@ pub fn scoped<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
 /// Leave the process with `code`, like `std::process::exit`, which drops nothing.
 pub fn exit(code: i32) -> ! {
     crate::events::finished(code, None);
+    crate::outside::leave();
     end_all();
     std::process::exit(code)
 }

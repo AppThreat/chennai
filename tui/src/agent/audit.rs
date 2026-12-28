@@ -356,7 +356,8 @@ pub fn run_audit_with(
         eprintln!("[audit] Note: profile totals reflect only stages run this session, not cross-session cumulative cost.");
     }
 
-    for role_name in &pipeline_names {
+    for (number, role_name) in pipeline_names.iter().enumerate() {
+        crate::events::part(number, pipeline_names.len(), || format!("stage {role_name}"));
         if ctx.cancel.load(Ordering::Relaxed) {
             eprintln!("\n[audit] Cancelled before stage '{role_name}'.");
             break;

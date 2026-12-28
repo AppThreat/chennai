@@ -3,6 +3,7 @@
 
 mod entries;
 mod lines;
+mod links;
 mod starters;
 #[cfg(test)]
 mod tests;
@@ -77,6 +78,7 @@ pub(super) fn render_agent_transcript(frame: &mut Frame, app: &mut App, theme: &
     app.chat.lines = cache;
     // The lines are made for this width, so nothing is wrapped here.
     frame.render_widget(Paragraph::new(window.lines), inner);
+    links::mark(frame, app, inner);
 
     // Record the extent so the scroll handlers can clamp on the next event.
     app.chat.auto_scroll = window.follow;

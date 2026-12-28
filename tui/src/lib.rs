@@ -35,6 +35,7 @@ mod many_sessions_tests;
 mod test_program;
 pub mod mcp;
 pub mod model;
+pub mod outside;
 pub mod overview;
 pub mod palette;
 mod pool;

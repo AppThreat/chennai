@@ -11,6 +11,7 @@ use chennai::bom::{self, BomStore};
 use chennai::config::Config;
 use chennai::engine::Engine;
 use chennai::model::{OpenInfo, Summary};
+use chennai::outside;
 use chennai::shared::places;
 use chennai::shared::programs::RealPath;
 use chennai::startup::{
@@ -217,11 +218,16 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
             };
             let view = View { min_severity: min_severity.map(Into::into), include_low_value: false };
             begin(&options.path);
+            let bar = outside::command_progress(outside::Settings::load().progress);
             let outcome = scan::run::run(&options, &view, export).unwrap_or_else(|e| exit_unreadable(&e));
+            drop(bar);
             if *json {
                 println!("{}", serde_json::to_string_pretty(&outcome.document)?);
             } else {
-                print!("{}", outcome.markdown);
+                let findings = Report::parse(outcome.document.clone()).map(|r| r.findings).unwrap_or_default();
+                let root = options.source.as_deref().unwrap_or(&options.path);
+                let places = outside::say::places_of(&findings);
+                print!("{}", outside::say::printed(&outcome.markdown, places, root));
             }
             if let Some(reason) = &outcome.failed {
                 exit_unreadable(&format!("nothing was assessed: {reason}\n`chennai doctor` says what is missing for this project."));
@@ -381,7 +387,11 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
             if *json {
                 println!("{}", serde_json::to_string_pretty(&diff)?);
             } else {
-                print!("{}", diff.render_text());
+                let entries = [&diff.new, &diff.no_longer_reported, &diff.not_seen, &diff.changed, &diff.unchanged];
+                let places = entries.into_iter().flatten().map(|e| (e.file.as_str(), e.line));
+                let root = new.path.as_deref().map(Path::new).filter(|p| p.is_absolute());
+                let text = diff.render_text();
+                print!("{}", root.map_or_else(|| text.clone(), |root| outside::say::printed(&text, places, root)));
             }
             if *fail_on == Some(FailOn::New) {
                 if !diff.new_complete {
@@ -499,7 +509,8 @@ fn run_triage(action: Option<&TriageCommand>, path: &Path, report: Option<&Path>
     use agent::triage::{self, Decisions, POSTPONE_DAYS, Triage, TriageState};
     let (root, report, mut decisions) = open_report(path, report)?;
     let Some(action) = action else {
-        return Ok(agent::markdown::plain_list(&report.findings));
+        let places = outside::say::places_of(&report.findings);
+        return Ok(outside::say::printed(&agent::markdown::plain_list(&report.findings), places, &root));
     };
     let (id, triage) = match action {
         TriageCommand::Accept { id, reason } => {
@@ -541,7 +552,9 @@ fn run_triage(action: Option<&TriageCommand>, path: &Path, report: Option<&Path>
     };
     decisions.save(&root)?;
     let (title, place) = (&finding.title, agent::markdown::plain_place(finding));
-    Ok(agent::markdown::visible(&format!("{} {title} ({place}): {done}. The next run uses it.", finding.id)))
+    let said = agent::markdown::visible(&format!("{} {title} ({place}): {done}. The next run uses it.", finding.id));
+    let at = [(finding.sink.file.as_str(), finding.sink.line)];
+    Ok(outside::say::printed(&said, at.into_iter(), &root))
 }
 
 /// Build the full system prompt for a given project path (dump mode — no BOM enrichment).
