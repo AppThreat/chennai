@@ -1,0 +1,50 @@
+tui/src/cli/terminal.rs
+  s_c158a6ffa3141b::t_ae0deabf3fe438 9,19,158,167-178,202-213,217-225,227-238,241-249,257
+gui/src/state/terminal.rs
+  s_c158a6ffa3141b::t_ae0deabf3fe438 51,179,181-183,186-189,330-353
+  s_c158a6ffa3141b::t_2579de670b030c 180,354-355
+tui/src/main.rs
+  s_c158a6ffa3141b::t_8296c44a0bb5b6 12
+  s_c158a6ffa3141b::t_ae0deabf3fe438 64,67-76,87,145-147,157
+tui/src/cli/args.rs
+  s_c158a6ffa3141b::t_ae0deabf3fe438 33,131-136
+  s_c158a6ffa3141b::t_91b8f5802de633 137-138
+docs/configuration.md
+  s_c158a6ffa3141b::t_ae0deabf3fe438 235
+tui/src/terminals/handover.rs
+  s_c158a6ffa3141b::t_ae0deabf3fe438 81-82
+gui/src/args.rs
+  s_c158a6ffa3141b::t_ae0deabf3fe438 46
+tui/src/terminals/ghostty.rs
+  s_c158a6ffa3141b::t_ae0deabf3fe438 108
+tui/src/terminals/choice.rs
+  s_c158a6ffa3141b::t_ae0deabf3fe438 38-41
+tui/src/config/file.rs
+  s_c158a6ffa3141b::t_ae0deabf3fe438 44-46,73-77,120-121,145-148
+docs/terminals.md
+  s_c158a6ffa3141b::t_ae0deabf3fe438 76,85
+tui/src/terminals/mod.rs
+  s_c158a6ffa3141b::t_ae0deabf3fe438 91-98,121,129-134
+tui/src/terminals/tmux.rs
+  s_c158a6ffa3141b::t_ae0deabf3fe438 150
+tui/src/terminals/rex.rs
+  s_c158a6ffa3141b::t_ae0deabf3fe438 88
+tui/src/agent/mod.rs
+  s_c158a6ffa3141b::t_d9f182d2f562a2 50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a19a9d7c18b3595e635b0baa032536a401ba3db6",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
