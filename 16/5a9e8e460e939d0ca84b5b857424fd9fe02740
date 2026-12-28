@@ -1,0 +1,47 @@
+docs/desktop.md
+  s_c158a6ffa3141b::t_cff73b3d41fda8 34,88
+  s_c158a6ffa3141b::t_ea022155b256f1 99-104
+README.md
+  s_c158a6ffa3141b::t_cff73b3d41fda8 173-174
+.github/workflows/release.yml
+  s_c158a6ffa3141b::t_cff73b3d41fda8 50-51
+docs/README.md
+  s_c158a6ffa3141b::t_cff73b3d41fda8 25,36
+ci/check_settings.py
+  s_c158a6ffa3141b::t_cff73b3d41fda8 1-239
+docs/reports.md
+  s_c158a6ffa3141b::t_cff73b3d41fda8 29
+docs/terminal.md
+  s_c158a6ffa3141b::t_cff73b3d41fda8 15
+docs/agent.md
+  s_c158a6ffa3141b::t_cff73b3d41fda8 128
+docs/terminals.md
+  s_c158a6ffa3141b::t_cff73b3d41fda8 1-37,39-69,71-83,85-96
+  s_c158a6ffa3141b::t_5e26b349bc26e7 38,70,84
+docs/configuration.md
+  s_c158a6ffa3141b::t_cff73b3d41fda8 3-20,30-31,38-50,52-56,60,62-69,75-105,111-128,131-142,145-273
+docs/install.md
+  s_c158a6ffa3141b::t_cff73b3d41fda8 81-83
+docs/audit.md
+  s_c158a6ffa3141b::t_cff73b3d41fda8 20-24,318
+docs/scan.md
+  s_c158a6ffa3141b::t_cff73b3d41fda8 121-123,237-238
+docs/triage.md
+  s_c158a6ffa3141b::t_cff73b3d41fda8 14-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "165a9e8e460e939d0ca84b5b857424fd9fe02740",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
