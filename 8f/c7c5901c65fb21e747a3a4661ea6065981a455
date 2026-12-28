@@ -1,0 +1,92 @@
+tui/src/keys.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 28-33,49,55-57,83-85,140-147,294-331,435-437,457-460,526-528,626-647,690,727,896-902
+tui/src/findings/round.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 1-317
+tui/src/findings.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 14,23
+tui/src/ui/fix.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 1-404
+tui/src/ui/findings.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 55,184-207,634,719
+tui/src/keys/tests.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 79-87
+tui/src/diff.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 1-322
+tui/src/fix/tests.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 1-137
+tui/src/ui/triage/tests.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 1-57
+tui/src/cli/sessions.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 26-27,208-211,446-449,466-471,499-510
+docs/terminal.md
+  s_c158a6ffa3141b::t_dc369ae4125612 39-50,182-183,216-217,240-249
+tui/src/findings/nav.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 92-93,134-136
+  s_c158a6ffa3141b::t_7bbd0b847fb402 137
+gui/src/state/palette.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 122-123
+tui/src/app/command_line.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 128-133,793
+tui/src/findings/decide.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 40-44
+tui/src/ui/triage.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 1-234
+tui/src/app.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 410-415,540-542
+tui/src/findings/list.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 299
+tui/src/fix/page.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 1-179
+tui/src/driver.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 146
+tui/src/lib.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 16,24
+tui/src/findings/round/tests.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 1-131
+tui/src/ui/help.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 67,283-284
+tui/src/agent/patch/tests.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 168-172
+tui/src/shared/clipboard.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 1-87
+gui/src/state/diff.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 1,6,8-9,11,13,21
+tui/src/agent/patch/mod.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 80-83,220-224,235-236,601-602
+tui/src/fix/mod.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 1-385
+tui/src/cli/terminal.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 215-224
+docs/audit.md
+  s_c158a6ffa3141b::t_dc369ae4125612 302-305
+tui/src/session/layout.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 159
+tui/src/shared/mod.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 2
+tui/src/ui/fix/tests.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 1-67
+tui/src/ui/mod.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 11,23,52,144,292-326
+tui/src/palette.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 216-221,348-349
+gui/src/state/workflows.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 175
+tui/src/fix/command.rs
+  s_c158a6ffa3141b::t_dc369ae4125612 1-82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8fc7c5901c65fb21e747a3a4661ea6065981a455",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
