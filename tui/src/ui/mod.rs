@@ -256,6 +256,10 @@ mod tests {
             let mut app = bare();
             app.summary = Summary { language: odd.clone(), rows: vec![SummaryRow { label: "files".into(), count: 3 }], ..Default::default() };
             app.focus = Panel::Summary;
+            // The line of the findings over the kept runs, with the base of a change that is odd.
+            let point = crate::trend::Point { folder: "x".into(), when: odd.clone(), counts: [1, 0, 0, 0, 0], complete: false };
+            let series = crate::trend::Series { kind: "scan", scope: odd.clone(), points: vec![point.clone(), point] };
+            app.trend = std::sync::Arc::new(crate::trend::Trend { series: vec![series] });
             app
         };
         let flows = |pane| {

@@ -27,6 +27,7 @@ mod restore;
 mod section;
 pub mod tabs;
 pub mod terminal;
+pub mod triage;
 pub mod settings;
 pub mod source;
 pub mod start;
@@ -449,6 +450,7 @@ impl State {
         }
         self.follow_starts(tx);
         self.take_past();
+        self.follow_compare(tx);
         if changed {
             self.refresh();
         }
@@ -611,7 +613,11 @@ impl State {
     /// Show a finding in the findings list.
     pub fn show_finding(&mut self, id: &str, tx: &mut Tx) {
         let id = id.to_string();
-        self.command(tx, |app| app.jump_to_finding(&id));
+        // A round of triage goes through the list. One finding was asked for, so it ends.
+        self.command(tx, |app| {
+            app.end_triage();
+            app.jump_to_finding(&id);
+        });
         self.go(Section::Findings);
         self.findings.doc.center(tx);
     }
@@ -623,7 +629,11 @@ impl State {
 
     /// Ask why the ticked findings, or the chosen one, are dismissed.
     pub fn ask_reason(&mut self, tx: &mut Tx) {
-        let about = self.app().map(|a| self.findings.subjects(a)).unwrap_or_default();
+        // During a round of triage it is about the finding of the round.
+        let about = self.app().map_or_else(Vec::new, |a| match a.round.as_ref() {
+            Some(round) => round.current().map(String::from).into_iter().collect(),
+            None => self.findings.subjects(a),
+        });
         if about.is_empty() {
             return;
         }

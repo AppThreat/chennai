@@ -53,6 +53,7 @@ pub mod startup;
 pub mod terminals;
 pub mod themes;
 pub mod tree;
+pub mod trend;
 pub mod ui;
 pub mod views;
 pub mod wake;

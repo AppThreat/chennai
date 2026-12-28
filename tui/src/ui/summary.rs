@@ -18,7 +18,8 @@ const BAR: usize = 40;
 /// The height that the panel takes of a screen of `height` rows: that of its rows, and no more
 /// than 42 in a hundred of them.
 pub(super) fn summary_height(app: &App, height: u16) -> u16 {
-    let wanted = app.summary.rows.len().saturating_add(3).min(usize::from(u16::MAX)) as u16;
+    let more = usize::from(!app.trend.series.is_empty());
+    let wanted = app.summary.rows.len().saturating_add(3 + more).min(usize::from(u16::MAX)) as u16;
     // The last row is the one that is shared with the panel below.
     wanted.min((u32::from(height) * 42 / 100) as u16).max(5)
 }
@@ -46,7 +47,9 @@ pub(super) fn render_summary(frame: &mut Frame, app: &mut App, theme: &Theme, ar
     let inner = summary_panel(app, area).inner();
     let width = inner.width as usize;
 
-    let viewport = inner.height.saturating_sub(1) as usize; // minus header
+    // The findings over the kept runs have the last line.
+    let trend = app.trend.line(width.saturating_sub(1)).filter(|_| inner.height > 2);
+    let viewport = (inner.height as usize).saturating_sub(1 + usize::from(trend.is_some())); // minus header
     app.summary_state.visible = viewport;
     // The rows below the header, for clicks and the wheel.
     app.summary_rows_area = Some(Rect {
@@ -85,6 +88,10 @@ pub(super) fn render_summary(frame: &mut Frame, app: &mut App, theme: &Theme, ar
         draw::row(theme, spans, width, scroll + i == app.summary_state.selected, focused)
     }));
     frame.render_widget(Paragraph::new(lines), inner);
+    if let Some(trend) = trend {
+        let at = Rect { y: inner.bottom() - 1, height: 1, ..inner };
+        frame.render_widget(Paragraph::new(Line::styled(format!(" {}", cut(&trend, width.saturating_sub(1))), dim)), at);
+    }
     render_scrollbar(frame, area, theme, len, scroll, viewport);
 }
 
@@ -125,6 +132,25 @@ mod tests {
         let text = rendered_text(&mut app);
         assert!(text.contains("Node Type"));
         assert!(!text.contains('\u{25b8}'));
+    }
+
+    #[test]
+    fn the_findings_over_the_kept_runs_have_a_line_in_words() {
+        use crate::model::SummaryRow;
+        use crate::trend::{Point, Series, Trend};
+        let row = |label: &str| SummaryRow { label: label.into(), count: 3 };
+        let summary = Summary { language: "GO".into(), version: "1".into(), rows: vec![row("Files"), row("Calls")] };
+        let mut app = App::new(None, "x.atom".into(), summary, None);
+        app.focus = Panel::Summary;
+        let without = lines_of(&drawn(&mut app, &Theme::no_color(), 80, 24)).join("\n");
+        assert!(!without.contains("Scans:"), "{without}");
+        let point = |n| Point { folder: "x".into(), when: String::new(), counts: [n, 0, 0, 0, 0], complete: true };
+        let series = Series { kind: "scan", scope: String::new(), points: vec![point(8), point(4)] };
+        app.trend = std::sync::Arc::new(Trend { series: vec![series] });
+        let text = lines_of(&drawn(&mut app, &Theme::no_color(), 80, 24)).join("\n");
+        assert!(text.contains("Scans: \u{2588}\u{2585} 8, 4 open"), "{text}");
+        // The rows are all there beside it.
+        assert!(text.contains("Files") && text.contains("Calls"), "{text}");
     }
 
     #[test]

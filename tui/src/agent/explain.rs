@@ -349,7 +349,9 @@ pub fn explanation(finding: &Finding, root: Option<&str>, how: &str) -> Vec<Line
     }
 
     out.heading("What is known");
-    out.text(2, format!("Proof: {}. {}.", f.proof.state.words(), f.proof.reason.trim_end_matches('.')));
+    let reason = f.proof.reason.trim_end_matches('.');
+    let reason = if reason.is_empty() { String::new() } else { format!(" {reason}.") };
+    out.text(2, format!("Proof: {}.{reason}", f.proof.state.words()));
     out.text(2, format!("Review: {}.", review_words(f)));
     if let Some(reproduction) = &f.reproduction {
         out.text(2, format!("Reproduction: {}. {}.", reproduction_words(f), reproduction.reason.trim_end_matches('.')));

@@ -306,6 +306,7 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
     let right: Vec<El> = [files(s, k, most), Some(analysis(s, k)), tasks(s, k)].into_iter().flatten().collect();
     let half = ((width - 44.0) / 2.0).floor();
     let column = |cards: Vec<El>| col().w(half).gap(12.0).children(cards);
+    let over_time = (s.overview.facts.progress == Progress::Done).then(|| super::history::card(s, k, width - 32.0));
     let body = if two && !left.is_empty() {
         row().w_full().gap(12.0).items_start().child(column(left)).child(column(right))
     } else {
@@ -320,7 +321,7 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
         .h_full()
         .min_h(0.0)
         .scroll(ScrollSpec::default()).watched(&s.scrolls, "overview")
-        .child(col().w_full().padding(16.0).gap(12.0).child(top(s, k)).child(body))
+        .child(col().w_full().padding(16.0).gap(12.0).child(top(s, k)).children(over_time).child(body))
 }
 
 /// A key that nothing else took while this section is open. Returns whether it was used.

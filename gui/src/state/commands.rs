@@ -41,6 +41,7 @@ impl State {
         let app = &mut project.driver.app;
         app.chat_apart = true;
         let before = (app.chat.active, app.output.is_some(), app.flows.is_some(), app.pending.is_some());
+        let in_round = app.round.is_some();
         let said = app.status.clone();
         let asked_before = app.asked.clone();
         change(app);
@@ -54,6 +55,7 @@ impl State {
         } else {
             None
         };
+        let triage = !in_round && app.round.is_some();
         let waits = app.pending.is_some();
         // A request that takes the place of one that waits is asked by this tab.
         let asks = waits && (!before.3 || app.asked != asked_before);
@@ -83,6 +85,11 @@ impl State {
         }
         if let Some(section) = led_to {
             self.go(section);
+        }
+        if triage {
+            tx.blur();
+            self.go(Section::Findings);
+            self.findings.doc.center(tx);
         }
         if let Some(request) = asked {
             self.requested(request, tx);
