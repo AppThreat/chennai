@@ -116,15 +116,17 @@ pub fn run(choice: Option<Choice>, flag: Option<Choice>, list: bool, dry_run: bo
             let (inside, installed) = detected();
             let kind = match pick(inside, &installed) {
                 Pick::Present(kind) | Pick::Only(kind) => Some(kind),
-                Pick::Nothing => return Err("neither Ghostty nor Rex was found. Nothing was written.".into()),
+                Pick::Nothing => return Err("none of Ghostty, Rex and tmux was found. Nothing was written.".into()),
                 Pick::Among(kinds) if interactive() => ask(&kinds)?,
-                Pick::Among(_) => {
-                    println!("Ghostty and Rex are both installed. Name one:");
-                    println!("  chennai setup terminal ghostty\n  chennai setup terminal rex");
+                Pick::Among(kinds) => {
+                    println!("Several terminals are installed. Name one:");
+                    for kind in kinds {
+                        println!("  chennai setup terminal {}", kind.word());
+                    }
                     None
                 }
             };
-            let Some(chosen) = kind.and_then(|k| [Choice::Ghostty, Choice::Rex].into_iter().find(|c| c.kind() == Some(k)))
+            let Some(chosen) = kind.map(Choice::from)
             else {
                 return Ok(());
             };
@@ -145,13 +147,15 @@ pub fn offer(flag: Option<Choice>) -> Outcome {
     if setting.source != Source::Default || setting.problem.is_some() || terminals::unsupported().is_some() {
         return Ok(());
     }
-    let (inside, installed) = detected();
+    // tmux is offered only to one who uses it now, since many machines have it for other reasons.
+    let (inside, mut installed) = detected();
+    installed.retain(|kind| kind.has_windows());
     let picked = pick(inside, &installed);
     if picked == Pick::Nothing {
         return Ok(());
     }
     if !interactive() {
-        eprintln!("\nTo have chennai open in Ghostty or Rex, run: chennai setup terminal");
+        eprintln!("\nTo have chennai open in a terminal of your choice, run: chennai setup terminal");
         return Ok(());
     }
     let kind = match picked {
@@ -162,7 +166,7 @@ pub fn offer(flag: Option<Choice>) -> Outcome {
         Pick::Among(kinds) => ask(&kinds)?,
         Pick::Nothing => None,
     };
-    match kind.and_then(|k| [Choice::Ghostty, Choice::Rex].into_iter().find(|c| c.kind() == Some(k))) {
+    match kind.map(Choice::from) {
         Some(choice) => eprintln!("{}", set(&file, choice, false)?),
         None => eprintln!("`chennai setup terminal` does it later."),
     }
@@ -185,7 +189,7 @@ mod tests {
     fn an_answer_names_a_terminal_by_number_or_word() {
         assert_eq!(named("2\n", &Kind::ALL), Some(Kind::Rex));
         assert_eq!(named(" Ghostty \n", &Kind::ALL), Some(Kind::Ghostty));
-        for none in ["\n", "0", "3", "xterm"] {
+        for none in ["\n", "0", "4", "xterm"] {
             assert_eq!(named(none, &Kind::ALL), None, "{none}");
         }
     }
@@ -194,7 +198,7 @@ mod tests {
     fn the_list_says_what_is_installed_where_chennai_runs_and_what_counts() {
         let setting = terminals::resolve(Some(Choice::Rex), None, "").unwrap();
         let said = listed(Some(Kind::Rex), &[(Kind::Rex, Some("1.0.1".into()))], &setting);
-        assert_eq!(said, "Ghostty  not installed\nRex      installed, version 1.0.1, chennai runs in it now\nsetting  rex, from --terminal\n");
+        assert_eq!(said, "Ghostty  not installed\nRex      installed, version 1.0.1, chennai runs in it now\ntmux     not installed\nsetting  rex, from --terminal\n");
         assert_eq!(overruled(&setting).unwrap(), "--terminal wins over the file while it is set.");
         assert_eq!(overruled(&terminals::resolve(None, None, "").unwrap()), None);
     }

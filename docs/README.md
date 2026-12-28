@@ -22,7 +22,7 @@ Each lesson has one goal and is meant to be done along the way, on a [small samp
 | [Installing](install.md) | Requirements, every way to install, analyzers, container image, platforms |
 | [The terminal interface](terminal.md) | Screen, findings, views, keys, themes, projects and workflows |
 | [The desktop interface](desktop.md) | The upcoming window for local use |
-| [Ghostty and Rex](terminals.md) | Open chennai and your editor in one of these terminals |
+| [Ghostty, Rex and tmux](terminals.md) | Open chennai and your editor in one of these terminals |
 | [Scanning](scan.md) | `scan`, what it leaves out, rules of your own, `doctor`, `analyze`, `surface`, `explain` |
 | [Triage](triage.md) | Decisions, baselines and SARIF suppressions |
 | [Audits](audit.md) | Audits with a model, orchestration, the refuter and reproducer, patches |

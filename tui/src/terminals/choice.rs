@@ -18,8 +18,19 @@ pub enum Choice {
     Auto,
     Ghostty,
     Rex,
+    Tmux,
     /// No terminal is opened.
     Off,
+}
+
+impl From<Kind> for Choice {
+    fn from(kind: Kind) -> Choice {
+        match kind {
+            Kind::Ghostty => Choice::Ghostty,
+            Kind::Rex => Choice::Rex,
+            Kind::Tmux => Choice::Tmux,
+        }
+    }
 }
 
 impl Choice {
@@ -28,6 +39,7 @@ impl Choice {
             Choice::Auto => "auto",
             Choice::Ghostty => "ghostty",
             Choice::Rex => "rex",
+            Choice::Tmux => "tmux",
             Choice::Off => "off",
         }
     }
@@ -37,6 +49,7 @@ impl Choice {
         match self {
             Choice::Ghostty => Some(Kind::Ghostty),
             Choice::Rex => Some(Kind::Rex),
+            Choice::Tmux => Some(Kind::Tmux),
             Choice::Auto | Choice::Off => None,
         }
     }
@@ -77,7 +90,7 @@ pub struct Setting {
 
 fn unknown(name: &str, value: &str) -> String {
     let value = crate::views::one_line(value);
-    format!("{name} is \"{value}\"; the terminal is auto, ghostty, rex or off")
+    format!("{name} is \"{value}\"; the terminal is auto, ghostty, rex, tmux or off")
 }
 
 /// The setting from the value of `--terminal`, that of `CHENNAI_TERMINAL` and the text of the
@@ -134,15 +147,15 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_value_names_the_four_words_and_only_that_of_the_file_is_passed_over() {
+    fn an_unknown_value_names_the_words_and_only_that_of_the_file_is_passed_over() {
         let why = resolve(None, Some("iterm"), "").unwrap_err();
-        assert!(why.contains("CHENNAI_TERMINAL") && why.contains("auto, ghostty, rex or off"), "{why}");
+        assert!(why.contains("CHENNAI_TERMINAL") && why.contains("auto, ghostty, rex, tmux or off"), "{why}");
         // The flag wins, so the variable is not read.
         assert!(resolve(Some(Choice::Rex), Some("iterm"), "").is_ok());
         for bad in ["terminal = \"kitty\"\n", "terminal = 3\n"] {
             let setting = resolve(None, None, bad).unwrap();
             assert_eq!((setting.choice, setting.source), (Choice::Auto, Source::Default));
-            assert!(setting.problem.unwrap().contains("auto, ghostty, rex or off"));
+            assert!(setting.problem.unwrap().contains("auto, ghostty, rex, tmux or off"));
             // The rest of the file still counts.
             assert_eq!(Config::problem(bad), None);
         }

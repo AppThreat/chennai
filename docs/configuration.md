@@ -45,11 +45,11 @@ workflows = 1
 | `conversations` | `true` or `false` | `true` | `--no-conversations` | none |
 | `work_dir` | a folder, absolute or starting with `~/` | none | `--work-dir` | `CHENNAI_WORK_DIR` |
 | `sandbox` | `off`, `auto` or `require` | `off` | `--sandbox` | `CHENNAI_SANDBOX` |
-| `terminal` | `auto`, `ghostty`, `rex` or `off` | `auto` | `--terminal` | `CHENNAI_TERMINAL` |
+| `terminal` | `auto`, `ghostty`, `rex`, `tmux` or `off` | `auto` | `--terminal` | `CHENNAI_TERMINAL` |
 
 The provider has one more rule. When neither `--provider` nor `CHENNAI_PROVIDER` names one and `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL` is set, the provider is `anthropic`, whatever the file says. A name that is none of the three counts as `anthropic`.
 
-`compaction_tokens` sets the size at which a long conversation with a model is replaced by a summary. [Work folders](project-files.md#read-only-projects-and-work-folders) says what `work_dir` does, [the sandbox](sandbox.md#turning-it-on) what `sandbox` does, and [Ghostty and Rex](terminals.md) what `terminal` does.
+`compaction_tokens` sets the size at which a long conversation with a model is replaced by a summary. [Work folders](project-files.md#read-only-projects-and-work-folders) says what `work_dir` does, [the sandbox](sandbox.md#turning-it-on) what `sandbox` does, and [Ghostty, Rex and tmux](terminals.md) what `terminal` does.
 
 The file holds no API key: set the key in the environment or pass `--api-key`. Keys that chennai does not know are ignored. Without `--sandbox`, chennai does not start when the file is not valid TOML. When one of `provider`, `model`, `base_url`, `effort`, `compaction_tokens`, `conversations` or `work_dir` has a value of the wrong type, none of these is taken from the file. The settings page of the desktop interface says what is wrong with such a file.
 
@@ -79,7 +79,7 @@ These are the options of `chennai [path]`. `--sandbox` and `--work-dir` also wor
 | `--engine PATH` | found by itself | Path to the chennai-engine binary (atom mode only) |
 | `--source PATH` | the project folder | Source root for an atom or a binary |
 | `--theme NAME` | `dark` | `dark`, `light`, `no-color` or `16-color` ([themes](terminal.md#themes)) |
-| `--terminal NAME` | `auto` | `auto`, `ghostty`, `rex` or `off` ([Ghostty and Rex](terminals.md)) |
+| `--terminal NAME` | `auto` | `auto`, `ghostty`, `rex`, `tmux` or `off` ([Ghostty, Rex and tmux](terminals.md)) |
 | `--ask TEXT` | none | Ask a question without the interface and print the answer |
 | `--json` | off | Print a JSON document on stdout (with `--ask` or `--orchestrate`) |
 | `--schema v1` or `v2` | `v2` | Shape of the `--json` document |
@@ -120,7 +120,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | `--orchestrate`, `--role-model`, `--role-effort`, `--max-subagents`, `--turn-budget`, `--token-budget` | Orchestration, as for `chennai` |
 | `--min-severity`, `--export` | Reports and exports, as for `chennai` |
 | `--theme NAME` | `light`, `dark`, `system`, `ghostty` or the name of a theme. It is remembered in `gui.json` |
-| `--terminal NAME` | `auto`, `ghostty`, `rex` or `off` ([Ghostty and Rex](terminals.md#in-the-desktop-interface)) |
+| `--terminal NAME` | `auto`, `ghostty`, `rex`, `tmux` or `off` ([Ghostty, Rex and tmux](terminals.md#in-the-desktop-interface)) |
 
 `chennai gui` takes one project. It refuses `--ask`, `--json`, `--schema`, `--no-conversations` and the themes `no-color` and `16-color`, and hands `--api-key` over in the environment.
 
@@ -136,7 +136,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | `chennai report`, `diff` | [Reports and exports](reports.md) |
 | `chennai session` | [Project files](project-files.md#cleaning-up-chennai-session) |
 | `chennai gui` | [The desktop interface](desktop.md). Its own options are `--source`, `--engine` and `--reports-dir` |
-| `chennai setup` | [Installing](install.md#chennai-setup), [your coding agent](agents.md) and [Ghostty and Rex](terminals.md#setting-it-up) |
+| `chennai setup` | [Installing](install.md#chennai-setup), [your coding agent](agents.md) and [Ghostty, Rex and tmux](terminals.md#setting-it-up) |
 | `chennai mcp` | [Your coding agent](agents.md) |
 | `chennai dump-system-prompt` | [The agent](agent.md#chennai-dump-system-prompt) |
 
@@ -225,13 +225,13 @@ A sandboxed program may read the toolchains where these point, so that it finds 
 
 A desktop interface that was started from the Finder or a desktop entry has a short environment. It then asks your login shell once, takes its `PATH`, and takes these when it has none of its own: `JAVA_HOME`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `OPENAI_API_KEY`, `CHENNAI_PROVIDER`, `CHENNAI_MODEL`, `CHENNAI_BASE_URL` and `CHENNAI_TERMINAL`. Other variables that only your shell sets do not reach it.
 
-### Ghostty and Rex
+### Ghostty, Rex and tmux
 
 | Variable | What it does |
 | --- | --- |
-| `CHENNAI_TERMINAL` | `auto`, `ghostty`, `rex` or `off`, as `--terminal` |
+| `CHENNAI_TERMINAL` | `auto`, `ghostty`, `rex`, `tmux` or `off`, as `--terminal` |
 | `REX_BIN_DIR` | Folder that holds the `rex` program, looked at before `PATH` |
-| `TERM_PROGRAM`, `REX_BLOCK`, `GHOSTTY_SURFACE_ID` | Set by the terminals. chennai reads them to see which one it runs in |
+| `TERM_PROGRAM`, `REX_BLOCK`, `GHOSTTY_SURFACE_ID`, `TMUX`, `TMUX_PANE` | Set by the terminals. chennai reads them to see which one it runs in |
 | `SSH_CONNECTION`, `SSH_TTY` | Set by SSH. chennai then does not move to another terminal |
 
 ### The npm launcher

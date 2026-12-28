@@ -79,7 +79,7 @@ fn theme_row(s: &State, k: &Kit) -> El {
 /// The terminal that is opened, with what is on the machine and what wins over the file.
 fn terminal_row(k: &Kit, read: &Read) -> El {
     let chosen = CHOICES.iter().position(|c| *c == read.terminal).unwrap_or(0);
-    let tabs = common::tabs(k, "terminal", "Terminal", &["Auto", "Ghostty", "Rex", "Off"], chosen, |s, at, _| s.set_terminal(at));
+    let tabs = common::tabs(k, "terminal", "Terminal", &["Auto", "Ghostty", "Rex", "tmux", "Off"], chosen, |s, at, _| s.set_terminal(at));
     line(k, "terminal", "For terminal editors and the terminal interface", format!("{} {NOW}", visible(&read.detected.about())), tabs)
 }
 

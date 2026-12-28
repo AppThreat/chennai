@@ -20,23 +20,6 @@ fn project(app: &App) -> String {
     one_line(&name.unwrap_or_else(|| path.to_string()))
 }
 
-/// The language in words, where the analysis names it by the frontend of atom.
-pub(super) fn language(app: &App) -> String {
-    let named = app.project_language.as_deref().unwrap_or(&app.summary.language);
-    let words = match named.to_ascii_uppercase().as_str() {
-        "PYTHONSRC" | "PYTHON" => "Python",
-        "JSSRC" | "JAVASCRIPT" => "JavaScript",
-        "JAVASRC" | "JAVA" | "JAR" => "Java",
-        "NEWC" | "C" => "C/C++",
-        "PHP" => "PHP",
-        "RUBYSRC" | "RUBY" => "Ruby",
-        "RUST" => "Rust",
-        "GO" => "Go",
-        _ => named,
-    };
-    one_line(words)
-}
-
 /// A number with its thousands set apart.
 pub(super) fn grouped(count: i64) -> String {
     let digits = count.unsigned_abs().to_string();
@@ -128,7 +111,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, co
     let fits = |left: &[Span], more: &str| spans_width(left) + more.chars().count() + spans_width(&right) <= width;
     // Under the strip the line begins where the text of the chip above it does.
     let apart = if app.under_strip { " " } else { "  " };
-    let spoken = format!("{apart}{}", language(app));
+    let spoken = format!("{apart}{}", one_line(&app.language_in_words()));
     if spoken.trim() != "" && fits(&left, &spoken) {
         left.push(Span::styled(spoken, dim));
     }

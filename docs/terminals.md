@@ -1,6 +1,6 @@
-# Ghostty and Rex
+# Ghostty, Rex and tmux
 
-chennai can open itself, and your editor, in [Ghostty](https://ghostty.org/) or Rex. This page says how to choose one, what each choice does, and what to do when a terminal does not open.
+chennai can open itself, and your editor, in [Ghostty](https://ghostty.org/), Rex or [tmux](https://github.com/tmux/tmux/wiki). This page says how to choose one, what each choice does, and what to do when a terminal does not open.
 
 ## Choosing
 
@@ -12,7 +12,7 @@ One setting decides, for the terminal interface and the desktop interface:
 | Environment variable | `CHENNAI_TERMINAL=ghostty` |
 | Config file `~/.config/chennai/config.toml` | `terminal = "ghostty"` |
 
-The option comes before the variable, which comes before the file. Without any of them the value is `auto`. A value other than `auto`, `ghostty`, `rex` and `off` is an error that names these four: chennai stops with status 2 when it comes from the option or the variable. In the config file it is reported and `auto` counts. The desktop interface refuses a wrong `--terminal` when it starts, and reports a wrong `CHENNAI_TERMINAL` when it would open a terminal.
+The option comes before the variable, which comes before the file. Without any of them the value is `auto`. A value other than `auto`, `ghostty`, `rex`, `tmux` and `off` is an error that names these: chennai stops with status 2 when it comes from the option or the variable. In the config file it is reported and `auto` counts. The desktop interface refuses a wrong `--terminal` when it starts, and reports a wrong `CHENNAI_TERMINAL` when it would open a terminal.
 
 ## Setting it up
 
@@ -23,9 +23,9 @@ chennai setup terminal --list       # what is there, and the setting that counts
 chennai setup terminal --dry-run    # say what would be written, and write nothing
 ```
 
-Without a value it chooses the terminal that you run it in, or else the only installed one. When both are installed and you run it in neither, it asks, and without a terminal to ask in it prints the choices and writes nothing. `--list` shows each terminal with its version, whether it is installed, whether chennai runs in it now, the setting that counts and where that comes from.
+Without a value it chooses the terminal that you run it in, or else the only installed one. When several are installed and you run it in none of them, it asks, and without a terminal to ask in it prints the choices and writes nothing. `--list` shows each terminal with its version, whether it is installed, whether chennai runs in it now, the setting that counts and where that comes from.
 
-The command writes `terminal` into the config file and keeps the comments, the order and the other keys. A plain `chennai setup` does the same detection at its end and asks once, unless the key is already set or no terminal was found.
+The command writes `terminal` into the config file and keeps the comments, the order and the other keys. A plain `chennai setup` does the same detection at its end and asks once, unless the key is already set or no terminal was found. That question offers tmux only when you run it inside tmux.
 
 ## In the terminal interface
 
@@ -33,16 +33,18 @@ The command writes `terminal` into the config file and keeps the comments, the o
 | --- | --- |
 | `auto` | The interface stays in the terminal in which you started it |
 | `ghostty` or `rex` | `chennai [path]` opens in that terminal unless it already runs in it. Inside it, an editor that draws in a terminal opens in a split at the right, and the interface stays usable |
+| `tmux` | `chennai [path]` opens in a tmux session of its own, which your terminal shows at once. Inside tmux it stays in its pane, and an editor that draws in a terminal opens in a split at the right |
 | `off` | No terminal is opened. The interface runs where you started it |
 
-Only the interactive interface moves. chennai stays where it is for `--ask`, for every subcommand, when input or output is not a terminal, and over SSH (when `SSH_CONNECTION` or `SSH_TTY` is set). When the terminal that you chose cannot be used, chennai says why in one line and runs the interface where it is.
+Only the interactive interface moves. chennai stays where it is for `--ask`, for every subcommand, and when input or output is not a terminal. Over SSH (when `SSH_CONNECTION` or `SSH_TTY` is set) it does not open Ghostty or Rex, whose window you would not see, and tmux works as it does locally. When the terminal that you chose cannot be used, chennai says why in one line and runs the interface where it is.
 
 ## In the desktop interface
 
 | Value | What happens |
 | --- | --- |
-| `auto` | The window uses the terminal from which it was started when that is Ghostty or Rex, and else an installed one, Ghostty before Rex |
+| `auto` | The window uses the terminal from which it was started when that is Ghostty or Rex, and else an installed one, Ghostty before Rex. tmux is only used when it is chosen |
 | `ghostty` or `rex` | The window uses that terminal |
+| `tmux` | A new window in the tmux session that you used last. When no terminal shows tmux, a session is made and the window says how to attach to it |
 | `off` | No terminal is opened, and an editor that draws in a terminal is refused |
 
 The window uses the terminal for two things. An editor that draws in a terminal, such as Vim, opens in it, in the folder of the project. "Open in the terminal interface", in the File menu and in the command palette, starts `chennai` there on the project that is shown. Each opens a window of its own in Ghostty, or a tab in Rex. When there is no terminal to use, the window says why and what to do. An editor with a window of its own, such as VS Code, opens as it does without this setting.
@@ -51,7 +53,7 @@ The terminal interface that the window starts is given the `--source` and `--rep
 
 The engine locks an analysis that it has open, so the two interfaces cannot share the atom. The window therefore gives the terminal interface a copy, in a folder below `terminal` in the reports folder, which is removed when the terminal interface ends. The terminal interface works on that copy and does not analyze the code again. The window does that. Findings, decisions and conversations are kept in the project as usual.
 
-The settings page has a Terminal row with Auto, Ghostty, Rex and Off, which shows what the config file says. It also says what was found, which terminal is used, and whether an option or a variable wins over the file. A change applies at once.
+The settings page has a Terminal row with Auto, Ghostty, Rex, tmux and Off, which shows what the config file says. It also says what was found, which terminal is used, and whether an option or a variable wins over the file. A change applies at once.
 
 `chennai gui --terminal NAME` passes the choice to the window. A window that was started from the Finder takes `CHENNAI_TERMINAL` from your login shell when it has none.
 
@@ -69,11 +71,26 @@ chennai looks for the `rex` program in the folder that `REX_BIN_DIR` names, then
 
 Inside Rex, a split opens to the right of the pane in which chennai runs. Otherwise chennai opens a new tab in a session of the running Rex app, or a new session, and brings the app forward on macOS. It never ends a session or restarts Rex.
 
+## tmux
+
+The session is named after the project, such as `chennai-shop`, with a number behind it when the name is taken. Detach from it with the keys of tmux (`Ctrl+B`, then `d`), and chennai goes on working. Starting chennai on the same project again brings you back to it, with the options that it was first started with. This needs tmux 3.0 or newer. The session ends when you quit chennai, unless you opened other windows in it.
+
+```bash
+chennai --terminal tmux ~/work/shop    # start, or come back
+tmux attach -t chennai-shop            # the same without chennai
+```
+
+This also keeps a scan alive on another machine: when the SSH connection drops, connect again and run the same command. An editor opens in a new window of the session when the pane has no room for a split.
+
+When chennai is the first to start the tmux server, that server gets your environment without the variables whose names end like those of a secret, such as `ANTHROPIC_API_KEY`, because it would keep them for every later pane. chennai itself still gets them. The same holds for Rex.
+
+chennai looks for `tmux` on `PATH` outside of the project, and then in `/opt/homebrew/bin` and `/usr/local/bin` on macOS and in `/usr/bin`, `/usr/local/bin` and `~/.local/bin` on Linux.
+
 ## Linux and Windows
 
 On Linux, `ghostty` has to be on `PATH`. Ghostty has no command to make a split there, so everything opens in a new window. `rex` is looked for in `REX_BIN_DIR`, on `PATH`, and in `/usr/bin`, `/usr/local/bin` and `~/.local/bin`.
 
-Windows has neither, and chennai says so.
+chennai opens no other terminal on Windows, and says so.
 
 ## How the program is handed over
 

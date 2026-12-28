@@ -15,6 +15,7 @@ fn host(system: System, env: &[(&str, &str)]) -> Host {
         patience: Duration::from_secs(10),
         osascript: "/nonexistent/osascript".into(),
         open: "/nonexistent/open".into(),
+        tmux_server: Vec::new(),
     }
 }
 
@@ -48,6 +49,30 @@ fn only_a_named_terminal_that_is_not_the_present_one_is_moved_to() {
     let rex = host(System::Mac, &REX);
     assert_eq!(go(&rex, Choice::Rex), None);
     assert_eq!(go(&rex, Choice::Ghostty), Some(Kind::Ghostty));
+}
+
+const TMUX: [(&str, &str); 3] = [("TMUX", "/tmp/s,1,0"), ("TMUX_PANE", "%3"), ("TERM_PROGRAM", "tmux")];
+
+#[test]
+fn tmux_is_named_to_be_used_and_is_moved_to_also_over_ssh() {
+    let tmux = host(System::Mac, &TMUX);
+    assert_eq!(tmux.inside(), Some(Kind::Tmux));
+    assert_eq!(tmux.destination(Choice::Tmux, false, true, None), None);
+    assert_eq!(tmux.split(Choice::Tmux), Some(Kind::Tmux));
+    assert_eq!(tmux.split(Choice::Auto), None);
+    let remote = host(System::Linux, &[("SSH_TTY", "/dev/pts/1")]);
+    assert_eq!(remote.destination(Choice::Tmux, false, true, None), Some(Kind::Tmux));
+    assert_eq!(remote.destination(Choice::Tmux, true, true, None), None);
+    assert_eq!(remote.destination(Choice::Tmux, false, true, Some(Kind::Tmux)), None);
+    // A terminal that was started from a pane has the variables of tmux and is not in it.
+    let left_over = [TMUX[0], TMUX[1], ("TERM_PROGRAM", "Apple_Terminal")];
+    assert_eq!(host(System::Mac, &left_over).inside(), None);
+    // An old tmux does not set TERM_PROGRAM.
+    assert_eq!(host(System::Mac, &[TMUX[0], TMUX[1], ("TERM", "screen-256color")]).inside(), Some(Kind::Tmux));
+    // Ghostty with tmux in it is both.
+    let both = host(System::Mac, &[TMUX[0], TMUX[1], TMUX[2], ("GHOSTTY_SURFACE_ID", "1")]);
+    assert_eq!((both.inside(), both.outer()), (Some(Kind::Tmux), Some(Kind::Ghostty)));
+    assert_eq!(both.destination(Choice::Ghostty, false, true, None), None);
 }
 
 #[test]
@@ -209,9 +234,148 @@ mod machine {
         put(&host.osascript, &script);
         host.tty = Some("/dev/ttys009".into());
         let opened = host.open(Kind::Ghostty, &launch, Place::Beside).unwrap();
-        assert_eq!(opened, Opened { said: "opened in a split in Ghostty".into(), pane: Some("42".into()) });
+        assert_eq!(opened, Opened { said: "opened in a split in Ghostty".into(), pane: Some("42".into()), attach: None });
         let args = std::fs::read_to_string(dir.path().join("args")).unwrap();
         assert!(args.ends_with("/dev/ttys009\n"), "{args}");
         assert!(std::fs::read_to_string(dir.path().join("script")).unwrap().contains("com.mitchellh.ghostty"));
+    }
+
+    #[test]
+    fn auto_never_takes_tmux_that_is_only_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        put(&dir.path().join("tmux"), "exit 0");
+        let host = mac(dir.path(), &[("PATH", dir.path().to_str().unwrap())]);
+        assert_eq!(host.installed().iter().map(|f| f.kind).collect::<Vec<_>>(), [Kind::Tmux]);
+        assert_eq!(host.preferred(Choice::Auto), None);
+        assert_eq!(host.preferred(Choice::Tmux), Some(Kind::Tmux));
+    }
+
+    /// A tmux server of the test, which ends with this value.
+    struct Server {
+        host: Host,
+        dir: tempfile::TempDir,
+    }
+
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.run(&["kill-server"]);
+        }
+    }
+
+    impl Server {
+        /// None where the machine has no tmux.
+        fn start() -> Option<Server> {
+            let dir = tempfile::tempdir().unwrap();
+            let mut host = Host::system(None);
+            host.env.retain(|(n, _)| n != "TMUX" && n != "TMUX_PANE" && n != "TERM_PROGRAM");
+            host.env.push(("TEST_API_KEY".into(), "sk-test".into()));
+            host.tmux_server = ["-S".into(), dir.path().join("socket").into(), "-f".into(), "/dev/null".into()].into();
+            // It takes the file, as `terminal-run` does, and stays, as an interface does.
+            host.exe = dir.path().join("chennai");
+            put(&host.exe, "rm \"$2\"\nexec sleep 60");
+            host.find(Kind::Tmux)?;
+            Some(Server { host, dir })
+        }
+
+        fn run(&self, args: &[&str]) -> String {
+            let mut tmux = Command::new(self.host.find(Kind::Tmux).unwrap());
+            let output = tmux.args(&self.host.tmux_server).args(args).output().unwrap();
+            String::from_utf8_lossy(&output.stdout).trim_end().to_string()
+        }
+
+        fn launch(&self, project: &str) -> Launch {
+            let project = self.dir.path().join(project);
+            std::fs::create_dir_all(&project).unwrap();
+            Launch::new("/opt/chennai", Vec::new()).in_folder(&project).on(project)
+        }
+
+        fn open(&self, launch: &Launch, place: Place) -> Opened {
+            self.host.open(Kind::Tmux, launch, place).unwrap()
+        }
+    }
+
+    #[test]
+    fn a_project_gets_a_session_of_its_own_that_is_found_again_while_it_runs() {
+        let Some(server) = Server::start() else { return };
+        let running = |launch: &Launch| {
+            let tmux = server.host.find(Kind::Tmux).unwrap();
+            super::super::tmux::running(&server.host, &tmux, launch.project.as_deref().unwrap())
+        };
+        let (shop, other) = (server.launch("a/shop"), server.launch("b/shop"));
+        assert_eq!(running(&shop), None);
+        let first = server.open(&shop, Place::Here);
+        let second = server.open(&other, Place::Here);
+        assert_eq!(server.run(&["list-sessions", "-F", "#{session_name}"]), "chennai-shop\nchennai-shop-2");
+        assert_eq!((running(&shop), running(&other)), (first.attach.clone(), second.attach.clone()));
+        assert_ne!(first.attach, second.attach);
+        server.run(&["kill-pane", "-t", first.pane.as_deref().unwrap()]);
+        assert_eq!(running(&shop), None);
+    }
+
+    #[test]
+    fn the_name_of_a_folder_runs_nothing_in_tmux_and_the_server_keeps_no_key() {
+        let Some(server) = Server::start() else { return };
+        let marker = server.dir.path().join("ran");
+        std::fs::create_dir_all(server.dir.path().join("x")).unwrap();
+        let bad = server.launch("#(touch ran);");
+        let opened = server.open(&bad, Place::Here);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!marker.exists());
+        assert!(!server.run(&["show-environment", "-g"]).contains("sk-test"));
+        let folder = server.run(&["display-message", "-p", "-t", opened.pane.as_deref().unwrap(), "#{pane_current_path}"]);
+        assert!(folder.ends_with("/#(touch ran);"), "{folder}");
+    }
+
+    #[test]
+    fn an_editor_splits_the_pane_and_opens_a_window_where_there_is_no_room() {
+        let Some(mut server) = Server::start() else { return };
+        let launch = server.launch("shop");
+        let first = server.open(&launch, Place::Here).pane.unwrap();
+        server.host.env.extend([("TMUX", "x"), ("TMUX_PANE", &first), ("TERM_PROGRAM", "tmux")].map(|(n, v)| (n.into(), v.into())));
+        assert_eq!(server.open(&launch, Place::Beside).said, "opened in a split in tmux");
+        assert_eq!(server.run(&["list-panes", "-t", &first, "-F", "x"]), "x\nx");
+        for _ in 0..12 {
+            if server.open(&launch, Place::Beside).said.contains("window") {
+                assert_eq!(server.run(&["list-windows", "-F", "x"]), "x\nx");
+                return;
+            }
+        }
+        panic!("the pane always had room");
+    }
+
+    #[test]
+    fn a_window_opens_in_the_session_that_a_client_shows() {
+        let Some(server) = Server::start() else { return };
+        let launch = server.launch("shop");
+        server.open(&launch, Place::Here);
+        server.open(&launch, Place::Here);
+        // In control mode a client needs no terminal, and it stays until its input ends.
+        let mut client = Command::new(server.host.find(Kind::Tmux).unwrap())
+            .args(&server.host.tmux_server)
+            .args(["-C", "attach", "-t", "chennai-shop-2"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        for _ in 0..200 {
+            if !server.run(&["list-clients"]).is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let opened = server.open(&launch, Place::Window);
+        assert_eq!(opened.said, "opened in a new window in tmux");
+        assert_eq!(server.run(&["list-windows", "-t", "chennai-shop-2", "-F", "x"]), "x\nx");
+        assert_eq!(server.run(&["list-windows", "-t", "=chennai-shop:", "-F", "x"]), "x");
+        drop(client.stdin.take());
+        let _ = client.wait();
+    }
+
+    #[test]
+    fn a_window_without_anyone_who_looks_at_tmux_says_how_to_see_it() {
+        let Some(server) = Server::start() else { return };
+        let opened = server.open(&server.launch("shop"), Place::Window);
+        assert_eq!(opened.said, "opened in tmux. To see it, run: tmux attach -t chennai-shop");
+        assert_eq!(opened.attach, None);
     }
 }

@@ -60,21 +60,23 @@ fn redact_with(s: &str, env_values: &[String]) -> String {
     out
 }
 
-/// Collect values from environment variables whose name ends with a known secret suffix. The
-/// check is case-insensitive. A value that is a path, such as that of an askpass program, is not
-/// a secret.
-fn load_secret_env_values() -> Vec<String> {
+/// Whether an environment variable holds a secret, by a known suffix of its name in any case. A
+/// value that is a path, such as that of an askpass program, is not a secret.
+pub fn is_secret_variable(name: &str, value: &str) -> bool {
     let suffixes = [
         "token", "tokens", "key", "keys", "api_key_secret", "apikey", "pass", "password",
         "passwd", "secret", "secrets", "cred", "creds", "credential", "credentials",
     ];
+    let lower = name.to_ascii_lowercase();
+    !value.starts_with('/') && suffixes.iter().any(|s| lower.ends_with(s))
+}
+
+/// The values of the environment variables that hold a secret.
+fn load_secret_env_values() -> Vec<String> {
     crate::shared::environment::vars_os()
         .into_iter()
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-        .filter(|(name, value)| {
-            let lower = name.to_ascii_lowercase();
-            !value.starts_with('/') && suffixes.iter().any(|s| lower.ends_with(s))
-        })
+        .filter(|(name, value)| is_secret_variable(name, value))
         .map(|(_, value)| value)
         .collect()
 }

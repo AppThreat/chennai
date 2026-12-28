@@ -63,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let headless = args.ask.is_some() || args.events.is_some();
     let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     if let Some(kind) = terminals::destination(terminal, headless, tty)
-        && moved(kind)
+        && moved(kind, &args)
     {
         return Ok(());
     }
@@ -133,13 +133,29 @@ fn chosen_terminal(flag: Option<Choice>) -> Choice {
 }
 
 /// Start this command again in the terminal `kind`. `false` when it has to run here, after saying why.
-fn moved(kind: Kind) -> bool {
+fn moved(kind: Kind, args: &Args) -> bool {
+    let project = args.path.clone().filter(|_| args.more.is_empty());
+    if kind == Kind::Tmux
+        && let Some(pane) = project.as_deref().and_then(terminals::running)
+    {
+        // A second chennai could not open the analysis, which the first one has locked.
+        eprintln!("chennai has this project open in tmux, with the options that it was started with.");
+        eprintln!("chennai stays here. {}", chennai::views::one_line(&terminals::attach(&pane)));
+        return false;
+    }
     let opened = std::env::current_exe().map_err(|e| e.to_string()).and_then(|own| {
-        let launch = Launch::new(own, std::env::args_os().skip(1).collect());
-        terminals::open(kind, &launch, Place::Window)
+        let mut launch = Launch::new(own, std::env::args_os().skip(1).collect());
+        launch.project = project;
+        terminals::open(kind, &launch, Place::Here)
     });
     match opened {
-        Ok(opened) => eprintln!("chennai {}.", opened.said),
+        Ok(opened) => {
+            eprintln!("chennai {}.", opened.said);
+            if let Some(pane) = opened.attach {
+                // The session is there, so it can still be shown by hand.
+                eprintln!("{}", chennai::views::one_line(&terminals::attach(&pane)));
+            }
+        }
         Err(why) => {
             eprintln!("chennai stays here. {}", chennai::views::one_line(&why));
             return false;

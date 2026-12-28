@@ -78,8 +78,8 @@ such as `@cdxgen/safer-exec-linux-arm64@^2`. When only that fails, everything bu
 In a terminal it then asks whether to connect the coding agents that it finds, such as Claude Code, Kiro or OpenCode.
 `chennai setup agents` does only that part. [Use chennai from your coding agent](agents.md) describes it.
 
-When it finds Ghostty or Rex and `terminal` is not set yet, `chennai setup` also asks once which of them to use.
-`chennai setup terminal` does only that part. [Ghostty and Rex](terminals.md) describes it.
+When it finds Ghostty or Rex, or runs inside tmux, and `terminal` is not set yet, `chennai setup` also asks once which terminal to use.
+`chennai setup terminal` does only that part. [Ghostty, Rex and tmux](terminals.md) describes it.
 
 ## Tool discovery
 

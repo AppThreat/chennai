@@ -1,4 +1,4 @@
-//! Ghostty and Rex for the window: an editor that draws in a terminal, and the terminal interface
+//! Ghostty, Rex and tmux for the window: an editor that draws in a terminal, and the terminal interface
 //! on the project that is shown. Finding and opening a terminal run programs and read files, so
 //! both are done on a thread, and the setting is read there each time it is needed.
 
@@ -115,8 +115,8 @@ impl Detected {
         });
         let names: Vec<String> = names.collect();
         said.push(match names.is_empty() {
-            true => "Neither Ghostty nor Rex was found.".to_string(),
-            false => format!("Found {}.", names.join(" and ")),
+            true => "Ghostty, Rex and tmux were not found.".to_string(),
+            false => format!("Found {}.", listed(&names)),
         });
         said.extend(self.inside.map(|kind| format!("The window was started from {}.", kind.title())));
         match (&self.setting, self.used) {
@@ -125,6 +125,14 @@ impl Detected {
             _ => {}
         }
         said.join(" ")
+    }
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn listed(names: &[String]) -> String {
+    match names {
+        [all @ .., last] if !all.is_empty() => format!("{} and {last}", all.join(", ")),
+        _ => names.concat(),
     }
 }
 
@@ -150,10 +158,11 @@ impl Asked {
         }
         self.terminals.preferred(setting.choice).ok_or_else(|| match setting.choice {
             Choice::Off => format!(
-                "The terminal is off ({}). Choose Auto, Ghostty or Rex in the settings.",
+                "The terminal is off ({}). Choose another one in the settings.",
                 setting.source.name()
             ),
-            _ => "Neither Ghostty nor Rex was found. Install one, or choose it in the settings.".into(),
+            // tmux is only used when it is chosen, because it is seen in another terminal.
+            _ => "Neither Ghostty nor Rex was found. Install one, or choose tmux in the settings.".into(),
         })
     }
 }
@@ -262,7 +271,7 @@ impl State {
         }
     }
 
-    /// Start an editor that draws in a terminal in Ghostty or Rex, in the folder of the project.
+    /// Start an editor that draws in a terminal, in the folder of the project.
     pub(super) fn editor_in_terminal(&mut self, editor: EditorCommand, folder: Option<PathBuf>) {
         let asked = self.asked();
         let name = editor.program.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -282,7 +291,7 @@ impl State {
         );
     }
 
-    /// Start `chennai` on the project on screen in Ghostty or Rex.
+    /// Start `chennai` on the project on screen in the terminal that is set.
     pub fn open_in_terminal_interface(&mut self) {
         let Some(path) = self.session().map(|s| s.path.clone()) else { return };
         let Some(driver) = self.driver() else { return };

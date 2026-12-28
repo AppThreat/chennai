@@ -310,6 +310,8 @@ pub struct Hub {
     past_loaded: Arc<AtomicBool>,
     /// The threads that end what closed sessions ran.
     closing: Vec<std::thread::JoinHandle<()>>,
+    /// The frame of the spinners of the sessions and of the workflows.
+    pub spinner: usize,
 }
 
 impl Hub {
@@ -330,6 +332,7 @@ impl Hub {
             program: None,
             past: Default::default(),
             past_loaded: Default::default(),
+            spinner: 0,
             closing: Vec::new(),
         }
     }
@@ -360,6 +363,12 @@ impl Hub {
 
     pub fn sessions(&self) -> &[Session] {
         &self.sessions
+    }
+
+    /// Whether a session or a workflow is at work, which a spinner shows.
+    pub fn animating(&self) -> bool {
+        self.sessions.iter().any(|s| s.row.working.is_some())
+            || self.current().and_then(Session::driver).is_some_and(|d| d.app.animating())
     }
 
     pub fn current(&self) -> Option<&Session> {

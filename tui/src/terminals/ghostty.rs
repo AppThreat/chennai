@@ -86,7 +86,7 @@ pub(super) fn open(host: &Host, ghostty: &Path, launch: &Launch, place: Place, c
     if let Some(version) = found.version().filter(|v| !has_scripting(v)) {
         return Err(format!("Ghostty {version} is too old: chennai needs 1.3 or later"));
     }
-    let device = (place == Place::Beside && host.inside() == Some(Kind::Ghostty)).then_some(host.tty.as_deref()).flatten();
+    let device = (place == Place::Beside && host.runs_in(Kind::Ghostty)).then_some(host.tty.as_deref()).flatten();
     let mut script = Command::new(&host.osascript);
     script.args(script_args(&launch.cwd, command, device)?);
     let output = answer(script, SCRIPT, PERMISSION)?;
@@ -99,7 +99,7 @@ pub(super) fn open(host: &Host, ghostty: &Path, launch: &Launch, place: Place, c
         "split" => "opened in a split in Ghostty",
         _ => "opened in a new window in Ghostty",
     };
-    Ok(Opened { said: said.into(), pane: (!pane.is_empty()).then(|| pane.to_string()) })
+    Ok(Opened { said: said.into(), pane: (!pane.is_empty()).then(|| pane.to_string()), attach: None })
 }
 
 fn window(host: &Host, ghostty: &Path, launch: &Launch, command: &[OsString]) -> Result<Opened, String> {
@@ -112,7 +112,7 @@ fn window(host: &Host, ghostty: &Path, launch: &Launch, command: &[OsString]) ->
     std::os::unix::process::CommandExt::process_group(&mut process, 0);
     let mut child = process.spawn().map_err(|e| format!("Ghostty did not start: {e}"))?;
     std::thread::spawn(move || child.wait());
-    Ok(Opened { said: "opened in a new window in Ghostty".into(), pane: None })
+    Ok(Opened { said: "opened in a new window in Ghostty".into(), pane: None, attach: None })
 }
 
 #[cfg(test)]

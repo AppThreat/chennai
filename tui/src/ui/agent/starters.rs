@@ -1,7 +1,6 @@
 //! What is shown before anything was asked: a greeting and the questions that can be taken as
 //! they are.
 
-use super::super::bar::language;
 use super::super::draw::{column, cut, keys, row, width_of};
 use crate::app::App;
 use crate::ui::theme::Theme;
@@ -23,7 +22,7 @@ pub(crate) fn render_starters(frame: &mut Frame, app: &mut App, theme: &Theme, i
     }
     let bold = Style::default().fg(theme.text).add_modifier(Modifier::BOLD);
     let dim = Style::default().fg(theme.dim);
-    let project = match language(app) {
+    let project = match crate::views::one_line(&app.language_in_words()) {
         spoken if spoken.is_empty() => "this project".to_string(),
         spoken => format!("this {spoken} project"),
     };

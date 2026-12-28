@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item, Value};
 
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-pub const CHOICES: [Choice; 4] = [Choice::Auto, Choice::Ghostty, Choice::Rex, Choice::Off];
+pub const CHOICES: [Choice; 5] = [Choice::Auto, Choice::Ghostty, Choice::Rex, Choice::Tmux, Choice::Off];
 pub const PROVIDERS: [(&str, ProviderKind); 2] = [("anthropic", ProviderKind::Anthropic), ("openai", ProviderKind::OpenAI)];
 /// The most that the page sets for something that happens at once. The file may say more.
 const MOST: usize = 32;

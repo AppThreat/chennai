@@ -53,7 +53,7 @@ fn pane(made: &Value) -> Option<String> {
 /// What `rex` with `args` answers.
 fn ask<I: IntoIterator<Item = impl AsRef<OsStr>>>(host: &Host, rex: &Path, args: I) -> Result<Value, String> {
     let mut command = Command::new(rex);
-    command.args(args).env_clear().envs(host.env.iter().map(|(n, v)| (n, v)));
+    command.args(args).env_clear().envs(host.env_without_secrets());
     let output = answer(command, "", LIMIT)?;
     if !output.status.success() {
         return Err(format!("Rex: {}", complaint(&output)));
@@ -62,7 +62,7 @@ fn ask<I: IntoIterator<Item = impl AsRef<OsStr>>>(host: &Host, rex: &Path, args:
 }
 
 pub(super) fn open(host: &Host, rex: &Path, launch: &Launch, place: Place, command: &[OsString]) -> Result<Opened, String> {
-    let block = (host.inside() == Some(Kind::Rex)).then(|| host.var("REX_BLOCK")).flatten().and_then(OsStr::to_str);
+    let block = (host.runs_in(Kind::Rex)).then(|| host.var("REX_BLOCK")).flatten().and_then(OsStr::to_str);
     let (label, cwd) = (launch.label.as_str(), launch.cwd.as_path());
     let (made, said) = match (place, block) {
         (Place::Beside, Some(block)) => {
@@ -89,7 +89,7 @@ pub(super) fn open(host: &Host, rex: &Path, launch: &Launch, place: Place, comma
         // The pane is there also when the application cannot be brought forward.
         let _ = answer(front, "", LIMIT);
     }
-    Ok(Opened { said: said.into(), pane: pane(&made) })
+    Ok(Opened { said: said.into(), pane: pane(&made), attach: None })
 }
 
 #[cfg(test)]

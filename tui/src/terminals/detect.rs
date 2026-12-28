@@ -33,6 +33,8 @@ pub(super) struct Host {
     pub patience: Duration,
     pub osascript: PathBuf,
     pub open: PathBuf,
+    /// Options that name a tmux server other than that of the user, for the tests.
+    pub tmux_server: Vec<OsString>,
 }
 
 impl Host {
@@ -52,7 +54,9 @@ impl Host {
                 .into_iter()
                 .flatten()
                 .collect(),
-            System::Mac | System::Windows => Vec::new(),
+            // An application is not started with the PATH of a shell.
+            System::Mac => vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()],
+            System::Windows => Vec::new(),
         };
         let kept_out = std::env::current_dir().ok().into_iter().chain(project.map(Path::to_path_buf));
         Host {
@@ -66,6 +70,7 @@ impl Host {
             patience: Duration::from_secs(10),
             osascript: "/usr/bin/osascript".into(),
             open: "/usr/bin/open".into(),
+            tmux_server: Vec::new(),
         }
     }
 
@@ -74,7 +79,38 @@ impl Host {
         self.env.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_os_str()).filter(|v| !v.is_empty())
     }
 
+    /// The environment for the command line of a terminal, without secrets: a server that it
+    /// starts keeps this environment and gives it to every later pane. The program that is opened
+    /// has its own from the handover.
+    pub fn env_without_secrets(&self) -> impl Iterator<Item = (&OsString, &OsString)> {
+        let secret = |name: &OsStr, value: &OsStr| {
+            crate::agent::redact::is_secret_variable(&name.to_string_lossy(), &value.to_string_lossy())
+        };
+        self.env.iter().filter(move |(n, v)| !secret(n, v)).map(|(n, v)| (n, v))
+    }
+
+    /// Whether this process has a pane of tmux.
+    fn in_tmux(&self) -> bool {
+        let named = |name, is: fn(&str) -> bool| self.var(name).and_then(OsStr::to_str).is_some_and(is);
+        self.var("TMUX").is_some()
+            && self.var("TMUX_PANE").is_some()
+            // The variables are left over in a terminal that was started from a pane.
+            && (named("TERM_PROGRAM", |p| p == "tmux")
+                || self.var("TERM_PROGRAM").is_none() && named("TERM", |t| t.starts_with("tmux") || t.starts_with("screen")))
+    }
+
+    /// The terminal that is nearest to this process.
     pub fn inside(&self) -> Option<Kind> {
+        if self.in_tmux() { Some(Kind::Tmux) } else { self.outer() }
+    }
+
+    /// Whether this process runs in `kind`, also when tmux is in between.
+    pub fn runs_in(&self, kind: Kind) -> bool {
+        self.inside() == Some(kind) || self.outer() == Some(kind)
+    }
+
+    /// The terminal with the window that this process is seen in.
+    pub fn outer(&self) -> Option<Kind> {
         let pane = self.var("REX_BLOCK").is_some();
         match self.var("TERM_PROGRAM")?.to_str()? {
             "rex" => pane.then_some(Kind::Rex),
@@ -86,7 +122,7 @@ impl Host {
     }
 
     pub fn unsupported(&self) -> Option<String> {
-        (self.system == System::Windows).then(|| "chennai opens neither Ghostty nor Rex on Windows".into())
+        (self.system == System::Windows).then(|| "chennai opens no other terminal on Windows".into())
     }
 
     /// The program of `name` on `PATH`, outside of the folders that are kept out.
@@ -119,6 +155,7 @@ impl Host {
                 }),
             (System::Mac, Kind::Ghostty) => in_applications("Ghostty.app/Contents/MacOS/ghostty"),
             (System::Linux, Kind::Ghostty) => self.on_path("ghostty"),
+            (_, Kind::Tmux) => self.on_path("tmux").or_else(|| self.in_extra_folders("tmux")),
         }
     }
 
@@ -141,6 +178,7 @@ impl Found {
         command.arg(match self.kind {
             Kind::Ghostty => "+version",
             Kind::Rex => "version",
+            Kind::Tmux => "-V",
         });
         let output = super::answer(command, "", Duration::from_secs(10)).ok()?;
         version_in(&String::from_utf8_lossy(&output.stdout))
@@ -153,7 +191,7 @@ fn version_in(said: &str) -> Option<String> {
     Some(crate::views::one_line(word).to_string())
 }
 
-/// The terminals that are on this machine, Ghostty before Rex.
+/// The terminals that are on this machine, in the order of [`Kind::ALL`].
 pub fn installed() -> Vec<Found> {
     Host::system(None).installed()
 }
@@ -163,7 +201,7 @@ pub fn inside() -> Option<Kind> {
     Host::system(None).inside()
 }
 
-/// Why this system has neither terminal.
+/// Why this system has none of the terminals.
 pub fn unsupported() -> Option<String> {
     Host::system(None).unsupported()
 }

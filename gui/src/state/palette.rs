@@ -82,7 +82,7 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
     items.extend([
         (Own::OpenFolder, format!("Open folder ({})", super::command_key("O")), "Open one more project"),
         (Own::Close, "Close project".to_string(), "Close the project on screen"),
-        (Own::TerminalInterface, "Open in the terminal interface".to_string(), "This project with chennai in Ghostty or Rex"),
+        (Own::TerminalInterface, "Open in the terminal interface".to_string(), "This project with chennai in another terminal"),
         (Own::Theme, "Change the theme".to_string(), "Light, dark, or a theme of Ghostty"),
         (Own::CodeSize(1), format!("Larger code text ({})", super::command_key("+")), "Code and patches"),
         (Own::CodeSize(-1), format!("Smaller code text ({})", super::command_key("-")), "Code and patches"),

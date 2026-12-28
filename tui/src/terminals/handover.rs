@@ -124,14 +124,16 @@ fn take(file: &Path) -> Result<Run, String> {
 
 /// The environment of the program: that of the caller, and of the terminal what describes it.
 fn environment(run: &Run, own: impl Iterator<Item = (OsString, OsString)>) -> Vec<(OsString, OsString)> {
-    let other = match run.terminal {
-        Kind::Ghostty => "REX_",
-        Kind::Rex => "GHOSTTY_",
+    // What another terminal left behind, such as in the server of tmux that was started from it.
+    let others: &[&str] = match run.terminal {
+        Kind::Ghostty => &["REX_", "TMUX"],
+        Kind::Rex => &["GHOSTTY_", "TMUX"],
+        Kind::Tmux => &["REX_", "GHOSTTY_"],
     };
     let mut env: Vec<_> = run.env.iter().filter(|(name, _)| !of_a_terminal(name)).cloned().collect();
     for (name, value) in own {
         let Some(word) = name.to_str() else { continue };
-        let left_out = word.starts_with(other) || word.starts_with("TMUX") || ["STY", "PWD", OPENED_IN].contains(&word);
+        let left_out = others.iter().any(|o| word.starts_with(o)) || ["STY", "PWD", OPENED_IN].contains(&word);
         let missing = LOCALE.contains(&word) && !env.iter().any(|(n, _)| LOCALE.iter().any(|l| n == l));
         if !left_out && (of_a_terminal(&name) || missing) {
             env.push((name, value));
@@ -266,6 +268,7 @@ mod tests {
                 pair("TMUX_PANE", "%1"),
             ],
             label: "vim".into(),
+            project: None,
         }
     }
 

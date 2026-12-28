@@ -184,8 +184,8 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, in
         false => 0,
     };
     let right = lengths + if places > 0 { places + 2 } else { 0 } + 1;
-    // The bar, three marks and the arrow.
-    let budget = width.saturating_sub(right + 4 + 6);
+    // The bar, three marks, the arrow and the space before the columns at the right.
+    let budget = width.saturating_sub(right + 4 + 7);
 
     let lines: Vec<Line> = shown
         .iter()

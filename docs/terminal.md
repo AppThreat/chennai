@@ -12,7 +12,7 @@ The first screen shows findings. When the analysis of a project is open, the rul
 
 A line at the top names the project, its language and its first counts, and shows the open findings by severity. The result is below it and the input box below that. The project summary of an atom opens from the top line, with a click or with Tab. The last line says where the keys go now and which three are most useful there. Tab and Shift+Tab go from one panel to the next. Esc stops what is running or goes back one step, and never quits. `q` and Ctrl+C ask a second time while an analysis is open or something runs. `[` and `]`, or Alt+Left and Alt+Right, go back and forward through the views, each as it was left.
 
-chennai can open itself and your editor in [Ghostty or Rex](terminals.md). There is also a [desktop interface](desktop.md).
+chennai can open itself and your editor in [Ghostty, Rex or tmux](terminals.md). There is also a [desktop interface](desktop.md).
 
 ## Findings
 

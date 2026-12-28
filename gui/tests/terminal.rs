@@ -57,7 +57,7 @@ impl Terminals for Machine {
         self.opened.lock().unwrap().push((kind, launch.clone(), place));
         match self.refuses {
             Some(why) => Err(why.into()),
-            None => Ok(Opened { said: format!("opened in a new window in {}", kind.title()), pane: None }),
+            None => Ok(Opened { said: format!("opened in a new window in {}", kind.title()), pane: None, attach: None }),
         }
     }
 
@@ -167,7 +167,7 @@ fn without_a_terminal_the_editor_is_refused_with_what_to_do() {
     let machine = Machine { variable: Some("iterm".into()), ..both() };
     let mut w = window(machine, Args::default(), "");
     w.edit();
-    assert!(w.said("vim draws in a terminal").contains("auto, ghostty, rex or off"));
+    assert!(w.said("vim draws in a terminal").contains("auto, ghostty, rex, tmux or off"));
     assert!(w.opened().is_empty());
 }
 
@@ -305,6 +305,8 @@ fn the_settings_page_says_what_is_there_and_writes_the_choice() {
     wait(&mut w.rt, |rt| text().contains("terminal") && tree(rt).contains("Ghostty is used."));
     assert_eq!(text(), "# mine\nmodel = \"m1\"\nterminal = \"ghostty\"\n");
     click(&mut w.rt, "terminal-3");
+    wait(&mut w.rt, |rt| text().contains("\"tmux\"") && tree(rt).contains("tmux is used."));
+    click(&mut w.rt, "terminal-4");
     wait(&mut w.rt, |rt| text().contains("\"off\"") && tree(rt).contains("No terminal is opened."));
     // What is chosen counts for the next editor.
     w.change(|s, _| s.show_preferences());
@@ -325,5 +327,5 @@ fn the_settings_page_says_what_wins_over_the_file() {
 
     let mut w = window(both(), Args::default(), "terminal = \"kitty\"\n");
     page(&mut w);
-    assert!(tree(&w.rt).contains("auto, ghostty, rex or off"), "{}", tree(&w.rt));
+    assert!(tree(&w.rt).contains("auto, ghostty, rex, tmux or off"), "{}", tree(&w.rt));
 }

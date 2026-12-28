@@ -158,7 +158,7 @@ pub enum SetupCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Choose the terminal that chennai opens, Ghostty or Rex, for this user.
+    /// Choose the terminal that chennai opens, Ghostty, Rex or tmux, for this user.
     ///
     /// Without a word it takes the terminal it runs in, or else the only one that is installed, or
     /// else it asks. It writes `terminal` into ~/.config/chennai/config.toml.

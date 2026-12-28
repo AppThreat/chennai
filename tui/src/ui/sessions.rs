@@ -144,11 +144,6 @@ fn bold(theme: &Theme) -> Style {
     Style::default().fg(theme.text).add_modifier(Modifier::BOLD)
 }
 
-/// The frame of the spinner that the current session is at.
-fn tick(hub: &Hub) -> usize {
-    hub.current().and_then(|s| s.driver()).map_or(0, |d| d.app.chat.spinner)
-}
-
 /// The sign for the state of a session: it asks, something ended in it, it works, something
 /// failed in it, or nothing of these.
 fn glyph(row: &Row, theme: &Theme, tick: usize) -> (&'static str, Style) {
@@ -264,7 +259,7 @@ fn more(rows: &[&Row], hidden: std::ops::Range<usize>, before: bool, theme: &The
 pub fn render_strip(frame: &mut Frame, hub: &Hub, theme: &Theme, area: Rect) -> Named {
     let rows: Vec<&Row> = hub.sessions().iter().map(|s| s.row()).collect();
     let current = hub.current_index();
-    let tick = tick(hub);
+    let tick = hub.spinner;
     let mut spans = vec![accent_chip(theme, "chennai"), Span::raw(" ")];
     let mut at = area.x + spans_width(&spans) as u16;
     let chips = strip_chips(&rows, current, (area.right().saturating_sub(at)) as usize);
@@ -347,7 +342,7 @@ pub fn render_page(frame: &mut Frame, hub: &Hub, theme: &Theme, area: Rect, scro
     };
     let page = match &session.state {
         State::Opening => Page {
-            headline: format!("{} Opening {name}", spinner(tick(hub))),
+            headline: format!("{} Opening {name}", spinner(hub.spinner)),
             detail: text("The other projects can be used meanwhile."),
             keys: &[("Ctrl+T", "other projects"), ("q", "leave")],
         },
@@ -579,7 +574,7 @@ fn list(frame: &mut Frame, hub: &Hub, theme: &Theme, search: &str, chosen: usize
     // Two lines for each session, and as many as there is room for around the chosen one.
     let room = ((frame.area().height as usize).saturating_sub(6) / 2).max(1);
     let top = chosen.saturating_sub(room - 1);
-    let tick = tick(hub);
+    let tick = hub.spinner;
     for (line, &at) in shown.iter().enumerate().skip(top).take(room) {
         let session = &hub.sessions()[at];
         let row = session.row();
@@ -950,7 +945,7 @@ fn workflows(frame: &mut Frame, hub: &Hub, theme: &Theme, chosen: usize) {
     }
     let inner: Vec<Rect> = panels.iter().map(Framed::inner).collect();
     frame_panels(frame, theme, &panels);
-    run_list(frame, theme, inner[0], &runs, chosen, tick(hub));
+    run_list(frame, theme, inner[0], &runs, chosen, hub.spinner);
     let padded = |r: Rect| Rect { x: r.x + 1.min(r.width), width: r.width.saturating_sub(2), ..r };
     let at = padded(inner[1]);
     frame.render_widget(Paragraph::new(details(theme, picked, at.width as usize, at.height as usize)), at);

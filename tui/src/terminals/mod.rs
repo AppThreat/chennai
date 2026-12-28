@@ -1,4 +1,4 @@
-//! Opening chennai, or an editor, in Ghostty or Rex. Both interfaces use it.
+//! Opening chennai, or an editor, in Ghostty, Rex or tmux. Both interfaces use it.
 //!
 //! [`setting`] says what the user wants, [`inside`] and [`installed`] what is there, and [`open`]
 //! starts a [`Launch`] in a window or in a split. Nothing of it is put on a command line but the
@@ -12,6 +12,7 @@ mod detect;
 mod ghostty;
 mod handover;
 mod rex;
+mod tmux;
 
 pub use choice::{Choice, FLAG, Setting, Source, VARIABLE, resolve, setting};
 pub use detect::{Found, installed, inside, unsupported};
@@ -30,17 +31,25 @@ use std::time::{Duration, Instant};
 pub enum Kind {
     Ghostty,
     Rex,
+    Tmux,
 }
 
 impl Kind {
-    /// In the order in which one is chosen when both are there.
-    pub const ALL: [Kind; 2] = [Kind::Ghostty, Kind::Rex];
+    /// Those with windows come first, in the order in which one is chosen when both are there.
+    pub const ALL: [Kind; 3] = [Kind::Ghostty, Kind::Rex, Kind::Tmux];
+
+    /// Whether it has windows of its own. tmux is seen in another terminal, so it is only used
+    /// when it is named.
+    pub fn has_windows(self) -> bool {
+        self != Kind::Tmux
+    }
 
     /// The name that is shown.
     pub fn title(self) -> &'static str {
         match self {
             Kind::Ghostty => "Ghostty",
             Kind::Rex => "Rex",
+            Kind::Tmux => "tmux",
         }
     }
 
@@ -49,6 +58,7 @@ impl Kind {
         match self {
             Kind::Ghostty => "ghostty",
             Kind::Rex => "rex",
+            Kind::Tmux => "tmux",
         }
     }
 }
@@ -60,6 +70,8 @@ pub enum Place {
     /// A split at the right of the pane that this process runs in, or a window where there is none
     /// or the terminal cannot split from outside.
     Beside,
+    /// In tmux, a session of its own for the terminal that this process has. Elsewhere, a window.
+    Here,
 }
 
 /// A program to start in a terminal.
@@ -72,6 +84,8 @@ pub struct Launch {
     pub env: Vec<(OsString, OsString)>,
     /// The name of the pane, where the terminal shows one.
     pub label: String,
+    /// The project that the terminal interface is started on, where it is one.
+    pub project: Option<PathBuf>,
 }
 
 impl Launch {
@@ -80,11 +94,16 @@ impl Launch {
         let program = program.into();
         let label = program.file_stem().map_or_else(|| "chennai".into(), |n| n.to_string_lossy().into_owned());
         let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
-        Launch { program, args, cwd, env: crate::shared::environment::vars_os(), label }
+        Launch { program, args, cwd, env: crate::shared::environment::vars_os(), label, project: None }
     }
 
     pub fn in_folder(mut self, dir: impl Into<PathBuf>) -> Self {
         self.cwd = dir.into();
+        self
+    }
+
+    pub fn on(mut self, project: impl Into<PathBuf>) -> Self {
+        self.project = Some(project.into());
         self
     }
 
@@ -102,7 +121,7 @@ impl Launch {
             .find_map(|dir| crate::shared::programs::startable(&dir.join("chennai")))
             .or_else(|| crate::shared::programs::on_path_outside("chennai", &[folder.to_path_buf()]))
             .ok_or("chennai, the terminal interface, was not found next to this program or on PATH")?;
-        Ok(Launch::new(program, vec!["--".into(), project.into()]).in_folder(folder))
+        Ok(Launch::new(program, vec!["--".into(), project.into()]).in_folder(folder).on(project))
     }
 }
 
@@ -113,6 +132,8 @@ pub struct Opened {
     pub said: String,
     /// The ID that the terminal has for the pane, where it gives one.
     pub pane: Option<String>,
+    /// What [`attach`] shows in this terminal, for [`Place::Here`].
+    pub attach: Option<String>,
 }
 
 /// The terminal that an interface with a window uses: the chosen one, and for `auto` the one it was
@@ -138,25 +159,50 @@ pub fn open(kind: Kind, launch: &Launch, place: Place) -> Result<Opened, String>
     Host::system(Some(&launch.cwd)).open(kind, launch, place)
 }
 
+/// The pane of tmux in which chennai already has `project` open.
+pub fn running(project: &Path) -> Option<String> {
+    let host = Host::system(Some(project));
+    tmux::running(&host, &host.find(Kind::Tmux)?, project)
+}
+
+/// Show `pane` of tmux in this terminal. Returns only when that fails, with the reason.
+pub fn attach(pane: &str) -> String {
+    let host = Host::system(None);
+    let Some(tmux) = host.find(Kind::Tmux) else { return "tmux was not found".into() };
+    let mut command = tmux::attach(&host, &tmux, pane);
+    #[cfg(unix)]
+    let error = std::os::unix::process::CommandExt::exec(&mut command);
+    #[cfg(not(unix))]
+    let error = match command.status() {
+        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+        Err(error) => error,
+    };
+    format!("tmux did not start: {error}")
+}
+
 impl Host {
     fn preferred(&self, choice: Choice) -> Option<Kind> {
         match choice {
             Choice::Off => None,
-            Choice::Auto => self.inside().or_else(|| self.installed().first().map(|f| f.kind)),
+            Choice::Auto => {
+                let windows = |kind: &Kind| kind.has_windows();
+                self.outer().or_else(|| self.installed().iter().map(|f| f.kind).find(windows))
+            }
             chosen => chosen.kind(),
         }
     }
 
     fn destination(&self, choice: Choice, headless: bool, tty: bool, opened_in: Option<Kind>) -> Option<Kind> {
         let remote = self.var("SSH_CONNECTION").or_else(|| self.var("SSH_TTY")).is_some();
-        if headless || !tty || remote || opened_in.is_some() {
+        if headless || !tty || opened_in.is_some() {
             return None;
         }
-        choice.kind().filter(|kind| self.inside() != Some(*kind))
+        // tmux needs no window, so it is also there for the shell of another machine.
+        choice.kind().filter(|kind| !self.runs_in(*kind) && !(remote && kind.has_windows()))
     }
 
     fn split(&self, choice: Choice) -> Option<Kind> {
-        choice.kind().filter(|kind| self.inside() == Some(*kind))
+        choice.kind().filter(|kind| self.runs_in(*kind))
     }
 
     fn open(&self, kind: Kind, launch: &Launch, place: Place) -> Result<Opened, String> {
@@ -169,6 +215,7 @@ impl Host {
         let opened = match kind {
             Kind::Rex => rex::open(self, &found, launch, place, &command),
             Kind::Ghostty => ghostty::open(self, &found, launch, place, &command),
+            Kind::Tmux => tmux::open(self, &found, launch, place, &command),
         }?;
         // The program removes the file as the first thing, which proves that it has started.
         handover.taken(self.patience).map_err(|why| format!("{}: {why}", kind.title()))?;

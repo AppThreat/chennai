@@ -157,8 +157,8 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     loop {
         shared::run::hold_if_stopping();
         frames.changed |= hub.tick();
-        let animating = hub.current().and_then(|s| s.driver()).is_some_and(|d| d.app.animating());
-        if frames.due(Instant::now(), animating) {
+        if frames.due(Instant::now(), hub.animating()) {
+            hub.spinner = hub.spinner.wrapping_add(1);
             hub.with_current(|driver| driver.app.advance_spinner());
             frames.changed = true;
         }
