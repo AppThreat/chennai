@@ -23,11 +23,17 @@ const MAX_RECORD: u64 = 1 << 16;
 /// One project that an interface has open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenProject {
+    #[serde(serialize_with = "lossy")]
     pub path: PathBuf,
     /// The findings that are not set aside, once they are known.
     pub findings: Option<usize>,
     /// What runs, in a few words.
     pub working: Option<String>,
+}
+
+/// A name that is not UTF-8 is written with marks in it, so that the interface is still listed.
+fn lossy<S: serde::Serializer>(path: &Path, to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_str(&path.to_string_lossy())
 }
 
 /// One interface, as it describes itself.

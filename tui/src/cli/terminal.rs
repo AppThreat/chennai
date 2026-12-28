@@ -146,14 +146,8 @@ pub(super) fn appearance(asked: &Asked, color: Option<u32>) -> (Appearance, Opti
     (appearance.with_no_color(env("NO_COLOR").is_some_and(|v| !v.is_empty())), problem)
 }
 
-/// Take the screen, show the sessions until they are left, and give the screen back. An editor that
-/// draws in a terminal opens in a split of `split`, where there is one.
-pub fn run(
-    mut hub: Hub,
-    asked: Asked,
-    split: Option<Kind>,
-    presence: Option<Presence>,
-) -> Result<(), Box<dyn std::error::Error>> {
+/// Give the screen back before the message of a panic of this thread is written.
+pub(super) fn restore_on_panic() {
     // The message of a panic is lost on the other screen, and the shell gets a raw terminal.
     let drawing = thread::current().id();
     let before = std::panic::take_hook();
@@ -163,6 +157,17 @@ pub fn run(
         }
         before(panic);
     }));
+}
+
+/// Take the screen, show the sessions until they are left, and give the screen back. An editor that
+/// draws in a terminal opens in a split of `split`, where there is one.
+pub fn run(
+    mut hub: Hub,
+    asked: Asked,
+    split: Option<Kind>,
+    presence: Option<Presence>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    restore_on_panic();
     enable_raw_mode()?;
     // Before the interface takes input, so that what is typed meanwhile is not lost.
     let mut answer = ask_background(&asked.wanted);

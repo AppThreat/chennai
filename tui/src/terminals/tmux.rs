@@ -250,7 +250,11 @@ pub(super) fn workspace(
     };
     let right = 100 - CHENNAI_WIDTH;
     let made = match &commands.editor {
-        Some(editor) => split(&first, "-h", right, editor).and_then(|editor| split(&editor, "-v", SHELL_HEIGHT, &commands.shell)),
+        Some(editor) => split(&first, "-h", right, editor).and_then(|editor| {
+            // An editor that has ended took its pane with it, and the shell gets that place.
+            let below = split(&editor, "-v", SHELL_HEIGHT, &commands.shell);
+            below.or_else(|_| split(&first, "-h", right, &commands.shell))
+        }),
         None => split(&first, "-h", right, &commands.shell),
     };
     if let Err(why) = made {

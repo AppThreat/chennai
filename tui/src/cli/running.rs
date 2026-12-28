@@ -6,6 +6,7 @@ use chennai::findings::editor;
 use chennai::hub;
 use chennai::shared::programs::RealPath;
 use chennai::terminals::{self, Gone, Interface, Launch, Workspace};
+use chennai::agent::markdown::visible;
 use chennai::views::one_line;
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
@@ -16,11 +17,26 @@ type Outcome = Result<(), Box<dyn std::error::Error>>;
 pub fn sessions(action: Option<&SessionsCommand>, json: bool) -> Outcome {
     let all = terminals::list();
     match action {
-        None if json => println!("{}", serde_json::to_string_pretty(&all)?),
+        None if json => println!("{}", escaped(&serde_json::to_string_pretty(&all)?)),
         None => print!("{}", table(&all, chrono::Local::now())),
         Some(SessionsCommand::Open { target }) => open(&all, target.as_deref())?,
     }
     Ok(())
+}
+
+/// `json` with the characters that a terminal acts on, or that are not seen, as `\u` and their
+/// number, which is the same document.
+fn escaped(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    let mut units = [0; 2];
+    for c in json.chars() {
+        let hidden = c == '\u{7f}' || !c.is_ascii() && (c.is_control() || visible(c.encode_utf8(&mut [0; 4])) != c.to_string());
+        match hidden {
+            true => c.encode_utf16(&mut units).iter().for_each(|u| out.push_str(&format!("\\u{u:04x}"))),
+            false => out.push(c),
+        }
+    }
+    out
 }
 
 /// The list as a person reads it.
@@ -96,6 +112,10 @@ fn open(all: &[Interface], target: Option<&str>) -> Outcome {
     Ok(())
 }
 
+fn word(value: impl clap::ValueEnum) -> Option<OsString> {
+    value.to_possible_value().map(|v| v.get_name().into())
+}
+
 /// The options of this command line that the interface of a workspace is started with. The model
 /// and the key go to it in its environment.
 fn forwarded(args: &Args) -> Vec<OsString> {
@@ -113,8 +133,22 @@ fn forwarded(args: &Args) -> Vec<OsString> {
         false => e.into(),
     });
     option("--engine", engine);
-    let sandbox = args.sandbox.and_then(|m| clap::ValueEnum::to_possible_value(&m));
-    option("--sandbox", sandbox.map(|v| v.get_name().into()));
+    option("--sandbox", args.sandbox.and_then(word));
+    option("--source", args.source.as_ref().map(|s| full(Path::new(s))));
+    option("--reports-dir", args.reports_dir.as_deref().map(full));
+    option("--min-severity", args.min_severity.and_then(word));
+    option("--max-subagents", args.max_subagents.map(|n| n.to_string().into()));
+    option("--turn-budget", args.turn_budget.map(|n| n.to_string().into()));
+    option("--token-budget", args.token_budget.map(|n| n.to_string().into()));
+    for (role, model) in &args.role_model {
+        option("--role-model", Some(format!("{role}={model}").into()));
+    }
+    for (role, effort) in &args.role_effort {
+        option("--role-effort", Some(format!("{role}={effort}").into()));
+    }
+    for format in &args.export {
+        option("--export", word(*format));
+    }
     option("--effort", args.effort.as_ref().map(Into::into));
     option("--system-prompt", args.system_prompt.as_deref().map(full));
     let flags = [
@@ -235,5 +269,29 @@ mod tests {
         let options = forwarded(&args);
         assert!(options.contains(&"--no-thinking".into()));
         assert!(options.iter().all(|o| !o.to_string_lossy().contains("sk-secret")));
+    }
+
+    #[test]
+    fn a_name_in_the_json_cannot_act_on_a_terminal() {
+        let name = "a\u{9b}31m\u{202e}\u{7f}\u{e9}\u{1f600}";
+        let json = escaped(&serde_json::to_string(name).unwrap());
+        assert_eq!(json, "\"a\\u009b31m\\u202e\\u007f\u{e9}\u{1f600}\"");
+        assert_eq!(serde_json::from_str::<String>(&json).unwrap(), name);
+    }
+
+    #[test]
+    fn a_workspace_keeps_the_limits_and_folders_that_were_given() {
+        let line = "chennai --reports-dir /r --source /s --token-budget 1000 --turn-budget 7 --min-severity high \
+                    --role-model recon=m1 --export html,sarif workspace";
+        let args = Args::try_parse_from(line.split_whitespace()).unwrap();
+        let given: Vec<String> = forwarded(&args).into_iter().map(|a| a.into_string().unwrap()).collect();
+        let given = given.join(" ");
+        for part in ["--token-budget 1000", "--turn-budget 7", "--min-severity high", "--role-model recon=m1", "--export html", "--export sarif"] {
+            assert!(given.contains(part), "{part}: {given}");
+        }
+        assert!(given.contains("--reports-dir") && given.contains("--source"), "{given}");
+        // What is written is what the interface reads.
+        let again = std::iter::once("chennai").chain(given.split(' '));
+        assert_eq!(Args::try_parse_from(again).unwrap().token_budget, Some(1000));
     }
 }

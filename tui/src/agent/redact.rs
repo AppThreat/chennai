@@ -39,6 +39,33 @@ pub fn redact_value(value: &mut Value) {
     walk(value, &load_secret_env_values());
 }
 
+/// [`redact_value`] for the input of a tool, where the name of a field can say that its value is a
+/// secret which has no form of its own.
+pub fn redact_input(value: &mut Value) {
+    const NAMES: [&str; 10] = [
+        "password", "passwd", "secret", "apikey", "accesskey", "privatekey", "secretkey", "accesstoken", "authtoken",
+        "credentials",
+    ];
+    fn walk(value: &mut Value) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(walk),
+            Value::Object(map) => {
+                for (name, value) in map {
+                    let name: String = name.chars().filter(char::is_ascii_alphanumeric).collect();
+                    let secret = NAMES.iter().any(|n| name.to_ascii_lowercase().ends_with(n));
+                    match value {
+                        Value::String(s) if secret && !s.is_empty() => *s = MARK.to_string(),
+                        value => walk(value),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(value);
+    redact_value(value);
+}
+
 fn redact_with(s: &str, env_values: &[String]) -> String {
     let mut out = s.to_string();
     for value in env_values {
@@ -398,5 +425,12 @@ mod tests {
         redact_value(&mut doc);
         assert_eq!(doc["a"][0]["code"], "password = \"***redacted***\"");
         assert_eq!(doc["fingerprint"], "v1:0123456789abcdef0123456789abcdef");
+    }
+
+    #[test]
+    fn a_field_that_is_named_as_a_secret_is_redacted_in_the_input_of_a_tool() {
+        let mut input = serde_json::json!({"db": {"dbPassword": "Sup3rSecretValue99"}, "path": "app.py", "key": "name"});
+        redact_input(&mut input);
+        assert_eq!(input, serde_json::json!({"db": {"dbPassword": MARK}, "path": "app.py", "key": "name"}));
     }
 }

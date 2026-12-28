@@ -57,7 +57,13 @@ const WORKSPACE: &str = r#"on run argv
 			set command of settings to item 3 of argv
 			set upperPane to split mainPane direction right with configuration settings
 			set command of settings to item 4 of argv
-			set lowerPane to split upperPane direction down with configuration settings
+			try
+				set lowerPane to split upperPane direction down with configuration settings
+			on error
+				-- An editor that has ended took its pane with it, and the shell gets that place.
+				set lowerPane to split mainPane direction right with configuration settings
+				set upperPane to lowerPane
+			end try
 		else
 			set command of settings to item 4 of argv
 			set upperPane to split mainPane direction right with configuration settings

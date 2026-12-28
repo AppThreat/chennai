@@ -139,14 +139,14 @@ pub fn command(
             args.extend(line.map(|l| format!("+{l}").into()));
             args.push(file.into());
         }
-        ("code" | "code-insiders" | "codium", line) => {
+        ("code" | "code-insiders" | "codium" | "cursor" | "windsurf", line) => {
             in_terminal = false;
             match line {
                 Some(line) => args.extend(["-g".into(), at(line)]),
                 None => args.push(file.into()),
             }
         }
-        ("subl", line) => {
+        ("subl" | "zed" | "zeditor", line) => {
             in_terminal = false;
             args.push(line.map_or_else(|| file.into(), at));
         }

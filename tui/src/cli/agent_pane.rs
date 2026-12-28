@@ -4,6 +4,7 @@
 use chennai::agent_pane::view::{Scroll, Viewer};
 use super::terminal::{appearance, ask_background};
 use chennai::config::Config;
+use chennai::terminals::background::Late;
 use chennai::ui::{self, theme::{Asked, Theme}};
 use crossterm::{
     event::{
@@ -37,16 +38,19 @@ fn key(code: KeyCode, modifiers: KeyModifiers) -> Option<Option<Scroll>> {
 /// Show the conversation of `folder` in the theme that `--theme` names, as the interface gives it.
 pub fn run(folder: &Path, theme: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
     let mut viewer = Viewer::open(folder)?;
+    super::terminal::restore_on_panic();
     let asked = Asked::new(theme, Config::theme(), |name| std::env::var(name).ok());
     enable_raw_mode()?;
-    // No key that is typed this early does anything here, and a late answer neither.
-    let (appearance, _) = appearance(&asked, ask_background(&asked.wanted).color);
+    let answer = ask_background(&asked.wanted);
+    // An answer that comes later is not taken for keys.
+    let late = answer.late.then(|| Late::new(answer.begun));
+    let (appearance, _) = appearance(&asked, answer.color);
     let mut stdout = io::stdout();
     // With bracketed paste, text that is pasted here arrives as one event, which is ignored. As
     // keys, a `q` in it would close the pane.
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture, EnableBracketedPaste)?;
     let mut terminal = ratatui::Terminal::new(CrosstermBackend::new(stdout))?;
-    let shown = show(&mut terminal, &mut viewer, appearance.shown());
+    let shown = show(&mut terminal, &mut viewer, appearance.shown(), late);
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture, DisableBracketedPaste)?;
     terminal.show_cursor()?;
@@ -57,6 +61,7 @@ fn show(
     terminal: &mut ratatui::Terminal<CrosstermBackend<io::Stdout>>,
     viewer: &mut Viewer,
     theme: &Theme,
+    mut late: Option<Late>,
 ) -> io::Result<()> {
     let mut changed = true;
     loop {
@@ -74,6 +79,7 @@ fn show(
             continue;
         }
         match event::read()? {
+            Event::Key(pressed) if late.as_mut().is_some_and(|late| late.takes(&pressed)) => {}
             Event::Key(pressed) if pressed.kind == KeyEventKind::Press => match key(pressed.code, pressed.modifiers) {
                 None => return Ok(()),
                 Some(Some(how)) => {

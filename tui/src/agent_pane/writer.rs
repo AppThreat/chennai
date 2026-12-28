@@ -171,7 +171,7 @@ fn clean(entry: AgentEntry, grows: bool) -> Kept {
         AgentEntry::Thinking(t) => Kept::Thinking(part(&t)),
         AgentEntry::Text(t) => Kept::Text(part(&t)),
         AgentEntry::ToolCall { _id, name, mut input, result, is_error } => {
-            redact::redact_value(&mut input);
+            redact::redact_input(&mut input);
             Kept::Tool { id: _id, name, input, result: result.map(|r| text(&r)), failed: is_error }
         }
         AgentEntry::Error(t) => Kept::Error(text(&t)),

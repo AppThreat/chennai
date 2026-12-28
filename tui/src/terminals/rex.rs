@@ -184,7 +184,11 @@ pub(super) fn workspace(
     let right = 100 - CHENNAI_WIDTH;
     let built = match (&commands.editor, &workspace.editor) {
         (Some(editor), Some(launch)) => split(&first, "--split=right", right, &launch.label, editor)
-            .and_then(|editor| split(&editor, "--split=below", SHELL_HEIGHT, "shell", &commands.shell)),
+            // An editor that has ended took its pane with it, and the shell gets that place.
+            .and_then(|editor| {
+                let below = split(&editor, "--split=below", SHELL_HEIGHT, "shell", &commands.shell);
+                below.or_else(|_| split(&first, "--split=right", right, "shell", &commands.shell))
+            }),
         _ => split(&first, "--split=right", right, "shell", &commands.shell),
     };
     if let Err(why) = built {
