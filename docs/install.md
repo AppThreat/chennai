@@ -45,7 +45,9 @@ chennai [path-to-project-or-atom-file] [options]
 
 The path is optional; when omitted, chennai analyses the current working directory (resolved to an absolute path).
 
-The [desktop interface](desktop.md) is a separate download.
+The [desktop interface](desktop.md) is a separate download. For macOS on Apple silicon it can be a disk image with
+`chennai.app`, which holds `chennai` and `chennai-engine` too: see
+[installation of the desktop interface](desktop.md#macos-on-apple-silicon-the-disk-image).
 
 ## Analyzers for Go, Rust, Kotlin, .NET and binaries
 

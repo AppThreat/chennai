@@ -35,8 +35,23 @@ pub fn on_path_outside(name: &str, kept_out: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// The folder of the program `exe`, and for one inside a macOS application also the folder that
-/// holds the application, where the other programs of a release are.
+/// holds the application, where the other programs of a release are. When `exe` was started
+/// through a link, such as one to the chennai inside chennai.app, those of its target follow.
 pub fn own_folders(exe: &Path) -> Vec<PathBuf> {
+    let mut out = folders_of(exe);
+    if let Ok(real) = exe.real_path()
+        && real != exe
+    {
+        for folder in folders_of(&real) {
+            if !out.contains(&folder) {
+                out.push(folder);
+            }
+        }
+    }
+    out
+}
+
+fn folders_of(exe: &Path) -> Vec<PathBuf> {
     let Some(own) = exe.parent() else { return Vec::new() };
     let mut out = vec![own.to_path_buf()];
     if own.ends_with("Contents/MacOS") {

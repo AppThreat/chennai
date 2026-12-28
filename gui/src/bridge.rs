@@ -86,6 +86,18 @@ pub fn open_all(s: &mut State, paths: Vec<PathBuf>) {
     });
 }
 
+/// The most projects that one drop on the icon opens.
+const GIVEN: usize = 16;
+
+/// Open what the system handed to the window. It comes from outside, so only what is there is
+/// taken, and not without end.
+pub fn open_given(s: &mut State, paths: &[PathBuf]) {
+    let there: Vec<PathBuf> = paths.iter().filter(|p| p.is_absolute() && p.exists()).take(GIVEN).cloned().collect();
+    if !there.is_empty() {
+        open_all(s, there);
+    }
+}
+
 /// Open `path` beside the projects that are open, or show it when it is one of them.
 pub fn open(s: &mut State, path: PathBuf) {
     let Some(handle) = s.jobs.handle() else { return };
