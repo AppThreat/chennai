@@ -33,6 +33,10 @@ pub fn parse_command(line: &str) -> Option<Result<Request, String>> {
     if line == ":workflows" {
         return Some(Ok(Request::Workflows));
     }
+    if let Some(name) = line.strip_prefix(":theme").filter(|rest| rest.is_empty() || rest.starts_with(' ')) {
+        let name = name.trim();
+        return Some(Ok(Request::Theme((!name.is_empty()).then(|| name.into()))));
+    }
     let rest = line.strip_prefix(":run")?;
     if !rest.is_empty() && !rest.starts_with(' ') {
         return None;

@@ -153,7 +153,7 @@ def main():
             problems.append(f"{licence.name} is not the SIL Open Font License")
         add(f"font {font.name}", licence.name, text)
 
-    themes = sorted((root / "gui" / "assets" / "themes").glob("*-LICENSE.txt"))
+    themes = sorted((root / "tui" / "assets" / "themes").glob("*-LICENSE.txt"))
     for licence in themes:
         add(f"themes of {licence.name.removesuffix('-LICENSE.txt')}", licence.name, licence.read_text(encoding="utf-8"))
     if not themes:

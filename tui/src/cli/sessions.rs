@@ -6,7 +6,9 @@ use chennai::hub::{Hub, Kind, Request, Start, parse_command};
 use chennai::hub::workflow::Status;
 use chennai::keys;
 use chennai::ui::sessions::{self, Job, Named, Over};
-use chennai::ui::{self, theme::Theme};
+use chennai::ui::theme::Theme;
+use chennai::ui::theme_picker::Appearance;
+use chennai::ui;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::path::PathBuf;
 
@@ -19,9 +21,12 @@ pub struct View {
     pub quit: bool,
     /// The first shown line of the page of a session that is not open, with the session.
     page: (chennai::hub::SessionId, usize),
+    /// The theme and its picker. Without it the theme that is drawn with stays.
+    pub appearance: Option<Appearance>,
 }
 
 pub fn draw(frame: &mut ratatui::Frame, hub: &mut Hub, view: &mut View, theme: &Theme) {
+    let theme = &view.appearance.as_ref().map_or_else(|| theme.clone(), |a| a.shown().clone());
     let (strip, area) = sessions::areas(frame.area(), hub);
     let mut over_strip = (false, false);
     let drawn = hub.with_current(|driver| {
@@ -47,6 +52,23 @@ pub fn draw(frame: &mut ratatui::Frame, hub: &mut Hub, view: &mut View, theme: &
         sessions::push_back(frame, theme, strip);
     }
     sessions::render_over(frame, hub, theme, &view.over);
+    if let Some(appearance) = &mut view.appearance {
+        appearance.render(frame);
+    }
+    ui::paint(frame, theme);
+}
+
+/// Take what the theme and its picker have to say. Returns whether the screen changed.
+pub fn tick(hub: &mut Hub, view: &mut View) -> bool {
+    let Some(said) = view.appearance.as_mut().and_then(Appearance::tick) else { return false };
+    say(hub, said);
+    true
+}
+
+fn say(hub: &mut Hub, said: Option<String>) {
+    if let Some(said) = said {
+        hub.with_current(|driver| driver.app.status = said);
+    }
 }
 
 pub fn mouse(hub: &mut Hub, view: &mut View, event: MouseEvent) {
@@ -65,6 +87,16 @@ pub fn mouse(hub: &mut Hub, view: &mut View, event: MouseEvent) {
             MouseEventKind::ScrollDown => *chosen = (*chosen + 1).min(last),
             MouseEventKind::ScrollUp => *chosen = chosen.saturating_sub(1),
             _ => {}
+        }
+        return;
+    }
+    if view.over == Over::Themes {
+        if let Some(appearance) = &mut view.appearance {
+            match wheel {
+                Some(by) => appearance.scroll(by > 0),
+                None if event.kind == MouseEventKind::Down(MouseButton::Left) => appearance.click(event.column, event.row),
+                None => {}
+            }
         }
         return;
     }
@@ -92,6 +124,7 @@ pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
     match std::mem::take(&mut view.over) {
         Over::Nothing => {}
         Over::Leader => return after_leader(hub, view, key),
+        Over::Themes => return in_themes(hub, view, key),
         Over::List { search, chosen } => return in_list(hub, view, key, search, chosen),
         Over::Open(typed) => return typing_path(hub, view, key, typed),
         Over::Ask { question, typed } => return typing_ask(hub, view, key, question, typed),
@@ -183,8 +216,28 @@ fn requested(hub: &mut Hub, view: &mut View) {
         Some(Request::List) => view.over = Over::List { search: String::new(), chosen: hub.current_index() },
         Some(Request::Close) => ask_to_close(hub, view, hub.current_index()),
         Some(Request::Workflows) => open_workflows(hub, view),
+        Some(Request::Theme(name)) => {
+            if let Some(appearance) = &mut view.appearance {
+                match name {
+                    Some(name) => appearance.choose(&name),
+                    None => {
+                        appearance.open();
+                        view.over = Over::Themes;
+                    }
+                }
+            }
+        }
         _ => {}
     }
+}
+
+fn in_themes(hub: &mut Hub, view: &mut View, key: KeyEvent) {
+    let Some(appearance) = &mut view.appearance else { return };
+    let said = appearance.key(key);
+    if appearance.is_picking() {
+        view.over = Over::Themes;
+    }
+    say(hub, said);
 }
 
 fn open_workflows(hub: &Hub, view: &mut View) {

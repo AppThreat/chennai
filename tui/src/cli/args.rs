@@ -25,8 +25,8 @@ pub struct Args {
     /// ~/.config/chennai/config.toml and CHENNAI_SANDBOX.
     #[arg(long, global = true, value_enum)]
     pub sandbox: Option<shared::sandbox::Mode>,
-    /// The colors: dark, light, no-color or 16-color. Without it dark, or no colors when
-    /// NO_COLOR is set.
+    /// The colors: auto, dark, light, no-color, 16-color, ghostty or the name of a theme. Without
+    /// it `theme` of config.toml, or auto; no colors when NO_COLOR is set.
     #[arg(long)]
     pub theme: Option<String>,
     /// The terminal that chennai opens: auto (the default; it stays where it is started), ghostty,

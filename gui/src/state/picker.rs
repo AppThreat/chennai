@@ -2,7 +2,7 @@
 
 use super::State;
 use super::settings::Theme;
-use super::themes::{BUILTIN, Places, Scheme, shown};
+use chennai::themes::{BUILTIN, Colors, Places, Scheme, shown};
 use rune::{TextEdit, Tx};
 use std::sync::Arc;
 
@@ -92,7 +92,7 @@ fn standard() -> Vec<Row> {
         .into()
 }
 
-fn named(name: &str, colours: Result<super::themes::Colors, String>) -> Row {
+fn named(name: &str, colours: Result<Colors, String>) -> Row {
     Row { choice: (Theme::System, name.to_string()), name: shown(name), scheme: colours.map(|c| Some(Scheme::one(c))) }
 }
 
@@ -142,6 +142,7 @@ impl State {
     pub fn set_theme(&mut self, theme: Theme, tx: &mut Tx) {
         self.settings.theme = theme;
         self.settings.scheme.clear();
+        self.settings.chose_theme();
         self.themes.scheme = None;
         self.save_settings();
         self.say_unsaved(tx);
@@ -222,6 +223,7 @@ impl State {
     /// Keep what the window shows.
     pub fn keep_theme(&mut self, tx: &mut Tx) {
         if self.themes.picker.take().is_some() {
+            self.settings.chose_theme();
             self.save_settings();
             self.say_unsaved(tx);
         }

@@ -54,7 +54,7 @@ setup for a team, and how to connect any other agent over MCP.
 The first screen is the list of findings, with the path of the chosen one and its code side by side. `/` searches
 them and `w` groups them by file, call, CWE or severity. Ctrl+P finds any view, command, tool or finding by what it
 does. Several projects can be open at once, and scans, audits, patches and SBOMs run beside them as workflows. Dark,
-light, 16-color and no-color themes are built in.
+light, 16-color and no-color themes are built in, as are eight color themes, and Ghostty themes are read too.
 
 ![The palette of Ctrl+P](docs/images/terminal-palette.svg)
 

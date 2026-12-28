@@ -37,6 +37,8 @@ pub enum Over {
     Workflows { chosen: usize },
     /// A file of a run, such as a patch or a log, and the line of the workflows to go back to.
     Read { title: String, lines: Vec<String>, top: usize, back: usize },
+    /// The picker of themes, which the interface draws.
+    Themes,
 }
 
 /// The most of a file that is read.
@@ -465,7 +467,7 @@ const LEADER: [(&str, &str); 13] = [
 
 pub fn render_over(frame: &mut Frame, hub: &Hub, theme: &Theme, over: &Over) {
     match over {
-        Over::Nothing => {}
+        Over::Nothing | Over::Themes => {}
         Over::Leader => leader(frame, theme),
         Over::Open(typed) => open(frame, theme, typed, &not_open(hub, crate::hub::recent::load().recent)),
         Over::List { search, chosen } => list(frame, hub, theme, search, *chosen),

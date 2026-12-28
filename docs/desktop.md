@@ -241,7 +241,10 @@ Nord, One Half Light, Rose Pine and Rose Pine Dawn, and Solarized Light, whose l
 release. "As Ghostty" follows the `theme` of the Ghostty config, a light and a dark one included, and the colours that
 the config sets itself. Where a colour of a theme cannot be read on its background, the window uses one that can.
 
-`--theme` takes `light`, `dark`, `system`, `ghostty` or the name of a theme.
+`--theme` takes `light`, `dark`, `system`, `ghostty` or the name of a theme. What was chosen in the window, or with
+`--theme`, is kept in `gui.json` and counts. Until then the window follows `theme` in
+[config.toml](configuration.md#config-file), which the terminal interface uses too; `auto`, `no-color` and `16-color`
+there mean `System`. Below the list the window says when two severities of a theme are hard to tell apart.
 
 ## Keys
 
@@ -259,7 +262,7 @@ can blur.
 
 ## What it keeps
 
-The theme, the size of code text, whether long lines wrap, the size of the window and the section are kept in
+The theme (and whether it was chosen), the size of code text, whether long lines wrap, the size of the window and the section are kept in
 `~/.config/chennai/gui.json`, the list of projects in `~/.config/chennai/sessions.json`, and the tabs of each project in
 `~/.config/chennai/tabs.json`. Decisions go to the
 same file in the project as those of `chennai triage`. The program contacts nothing by itself. The analyzers and the model

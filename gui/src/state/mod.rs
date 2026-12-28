@@ -28,7 +28,6 @@ pub mod terminal;
 pub mod settings;
 pub mod source;
 pub mod start;
-pub mod themes;
 pub mod workflows;
 
 pub use jobs::Jobs;

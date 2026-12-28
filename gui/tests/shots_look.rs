@@ -18,7 +18,7 @@ use chennai::hub::Status;
 use chennai_gui::app::{MIN, SIZE, app_sized};
 use chennai_gui::state::findings::Tab;
 use chennai_gui::state::settings::Theme;
-use chennai_gui::state::themes::Places;
+use chennai::themes::Places;
 use chennai_gui::state::{Section, State};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};

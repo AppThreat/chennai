@@ -6,7 +6,9 @@ use chennai::config::{Config, Limits};
 use chennai::hub::{Hub, Template};
 use chennai::startup::{self, Options, Project, StartError};
 use chennai::terminals::{self, Choice, Kind, Launch, Place};
-use chennai::ui::theme::Theme;
+use chennai::themes::Places;
+use chennai::ui::theme::Asked;
+use chennai::ui::theme_picker::Appearance;
 use chennai::wake::Waker;
 use clap::Parser;
 use std::ffi::OsString;
@@ -47,8 +49,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     config.conversations &= !args.no_conversations;
     config.role_models = args.role_model.iter().cloned().collect();
     config.role_efforts = args.role_effort.iter().cloned().collect();
-    let theme = Theme::choose(args.theme.as_deref(), |name| std::env::var(name).ok())
-        .unwrap_or_else(|why| exit_unreadable(&why));
+    if let Some(word) = &args.theme {
+        Appearance::check(word, &Places::of_user()).unwrap_or_else(|why| exit_unreadable(&why));
+    }
+    let theme = Asked::new(args.theme.as_deref(), Config::theme(), |name| std::env::var(name).ok());
     let json = args.json.then_some(args.schema);
     if !args.more.is_empty() {
         let refused = several_projects_refused(&args.more, args.source.is_some(), args.reports_dir.is_some(), args.ask.is_some(), args.json);
@@ -129,7 +133,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for path in &args.more {
         hub.open(path);
     }
-    terminal::run(hub, &theme, terminals::split(terminal))
+    terminal::run(hub, theme, terminals::split(terminal))
 }
 
 /// The setting `terminal` that counts. A wrong value of the config file is said and passed over.

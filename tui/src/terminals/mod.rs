@@ -7,6 +7,7 @@
 //!
 //! [`open`] waits until the program has started, so an interface calls it off its drawing thread.
 
+pub mod background;
 mod choice;
 mod detect;
 mod ghostty;

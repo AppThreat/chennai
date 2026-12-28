@@ -1,5 +1,8 @@
-//! Colour themes as Ghostty writes them: the files, where they are found, what the user's
-//! Ghostty config says, and the themes that are built in.
+//! Color themes as Ghostty writes them: the files, where they are found, what the user's
+//! Ghostty config says, and the themes that are built in. Both interfaces read them here, and
+//! both repair their contrast with [`color`].
+
+pub mod color;
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::Read;
@@ -14,14 +17,14 @@ const CONFIGS: usize = 16;
 /// The themes that are built in, under the names Ghostty gives them. Their licences are in
 /// `assets/themes`.
 pub const BUILTIN: [(&str, &str); 8] = [
-    ("Catppuccin Latte", include_str!("../../assets/themes/Catppuccin Latte")),
-    ("Catppuccin Mocha", include_str!("../../assets/themes/Catppuccin Mocha")),
-    ("Dracula", include_str!("../../assets/themes/Dracula")),
-    ("Nord", include_str!("../../assets/themes/Nord")),
-    ("One Half Light", include_str!("../../assets/themes/One Half Light")),
-    ("Rose Pine", include_str!("../../assets/themes/Rose Pine")),
-    ("Rose Pine Dawn", include_str!("../../assets/themes/Rose Pine Dawn")),
-    ("iTerm2 Solarized Light", include_str!("../../assets/themes/iTerm2 Solarized Light")),
+    ("Catppuccin Latte", include_str!("../assets/themes/Catppuccin Latte")),
+    ("Catppuccin Mocha", include_str!("../assets/themes/Catppuccin Mocha")),
+    ("Dracula", include_str!("../assets/themes/Dracula")),
+    ("Nord", include_str!("../assets/themes/Nord")),
+    ("One Half Light", include_str!("../assets/themes/One Half Light")),
+    ("Rose Pine", include_str!("../assets/themes/Rose Pine")),
+    ("Rose Pine Dawn", include_str!("../assets/themes/Rose Pine Dawn")),
+    ("iTerm2 Solarized Light", include_str!("../assets/themes/iTerm2 Solarized Light")),
 ];
 
 /// The colours of a theme, each as `0xRRGGBB`.
@@ -209,7 +212,7 @@ impl Places {
         let config = set("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")));
         let ghostty = config.map(|c| c.join("ghostty"));
         let mut themes: Vec<PathBuf> = ghostty.iter().map(|g| g.join("themes")).collect();
-        themes.push(chennai::config::Config::config_dir().join("themes"));
+        themes.push(crate::config::Config::config_dir().join("themes"));
         themes.extend(set("GHOSTTY_RESOURCES_DIR").map(|r| r.join("themes")));
         let mut configs = Vec::new();
         let mut folders: Vec<PathBuf> = ghostty.into_iter().collect();
@@ -338,7 +341,7 @@ fn pair(value: &str) -> (Option<String>, Option<String>) {
 
 /// A name of a theme as it is shown.
 pub fn shown(name: &str) -> String {
-    chennai::agent::markdown::visible(name)
+    crate::agent::markdown::visible(name)
 }
 
 /// The colours for a light system and for a dark one, which are the same for a theme.

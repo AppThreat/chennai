@@ -5,7 +5,7 @@ mod support;
 
 use chennai_gui::state::State;
 use chennai_gui::state::settings::Theme;
-use chennai_gui::state::themes::Places;
+use chennai::themes::Places;
 use rune::{Key, Mods, Runtime};
 use std::path::Path;
 use support::*;
