@@ -1,6 +1,7 @@
 //! What a project says about its last scan.
 
 use super::{Counts, Project, Scan};
+use crate::agent::audit::report_assessed_nothing;
 use crate::agent::report::Report;
 use crate::agent::seal;
 use crate::agent::triage::Decisions;
@@ -40,7 +41,7 @@ fn reports(reports_dir: &Path) -> Vec<(SystemTime, PathBuf)> {
 }
 
 enum Read {
-    Report(Box<Report>),
+    Report(Box<Report>, bool),
     Foreign,
     Problem(String),
 }
@@ -54,9 +55,12 @@ fn read(path: &Path) -> Read {
         return Read::Foreign;
     }
     let Some(text) = seal::read(path) else { return Read::Foreign };
-    let parsed = serde_json::from_str(&text).map_err(|e| format!("not JSON: {e}")).and_then(Report::parse);
+    let parsed = serde_json::from_str(&text).map_err(|e| format!("not JSON: {e}")).and_then(|document| {
+        let nothing = report_assessed_nothing(&document);
+        Report::parse(document).map(|report| (report, nothing))
+    });
     match parsed {
-        Ok(report) => Read::Report(Box::new(report)),
+        Ok((report, nothing)) => Read::Report(Box::new(report), nothing),
         Err(why) => Read::Problem(crate::views::one_line(&why).to_string()),
     }
 }
@@ -77,26 +81,27 @@ pub(super) fn fill(project: &mut Project) {
     let decisions = Decisions::stored(&project.path);
     // A scan of a change or of an objective says nothing about the rest, so a whole one before it
     // is taken where there is one.
-    let mut partial: Option<(SystemTime, Report)> = None;
+    let mut partial: Option<(SystemTime, Report, bool)> = None;
     let mut whole = None;
     for (time, path) in reports(&reports_dir).into_iter().take(MOST_REPORTS) {
         match read(&path) {
-            Read::Report(report) if report.change.is_some() || report.objective.is_some() => {
-                partial.get_or_insert((time, *report));
+            Read::Report(report, nothing) if report.change.is_some() || report.objective.is_some() => {
+                partial.get_or_insert((time, *report, nothing));
             }
-            Read::Report(report) => {
-                whole = Some((time, *report));
+            Read::Report(report, nothing) => {
+                whole = Some((time, *report, nothing));
                 break;
             }
             // Only what is newer than the report that counts is worth a word.
             Read::Foreign => project.foreign |= partial.is_none(),
-            Read::Problem(why) => {
+            Read::Problem(why) if partial.is_none() => {
                 project.problem.get_or_insert(why);
             }
+            Read::Problem(_) => {}
         }
     }
     let is_partial = whole.is_none() && partial.is_some();
-    let Some((time, report)) = whole.or(partial) else { return };
+    let Some((time, report, nothing)) = whole.or(partial) else { return };
     let code = if project.path.is_file() { project.path.clone() } else { places::project(&project.path) };
     project.changed = match code.is_file() {
         true => code.metadata().and_then(|m| m.modified()).ok().map(|saved| saved > time),
@@ -104,5 +109,5 @@ pub(super) fn fill(project: &mut Project) {
     };
     let partial = is_partial || !report.coverage.complete;
     let at = time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    project.scan = Some(Scan { at, undecided: counted(report, &decisions), partial });
+    project.scan = Some(Scan { at, undecided: (!nothing).then(|| counted(report, &decisions)), partial });
 }

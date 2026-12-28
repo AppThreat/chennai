@@ -2,7 +2,9 @@
 
 use super::args::ProjectsCommand;
 use chennai::projects::{self, Places, Project};
-use chennai::views::one_line;
+use chennai::shared::programs::RealPath;
+use chennai::views::{escaped_json, one_line};
+use std::path::Path;
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -14,17 +16,23 @@ pub fn run(action: Option<&ProjectsCommand>, json: bool) -> Outcome {
             super::exit_unreadable(&format!("{shown} is not on the list of projects"));
         }
         println!("{shown} is no longer on the list.");
-        if places.known().iter().any(|p| !p.running.is_empty() && p.path == *path) {
+        if is_open(&places.known(), path) {
             println!("An interface has it open, so it is listed until that ends.");
         }
         return Ok(());
     }
     let all = places.all();
     match json {
-        true => println!("{}", serde_json::to_string_pretty(&projects::json(&all))?),
+        true => println!("{}", escaped_json(&serde_json::to_string_pretty(&projects::json(&all))?)),
         false => print!("{}", table(&all)),
     }
     Ok(())
+}
+
+/// Whether an interface has `path` open.
+fn is_open(known: &[Project], path: &Path) -> bool {
+    let path = path.real_path().or_else(|_| std::path::absolute(path)).unwrap_or_else(|_| path.to_path_buf());
+    known.iter().any(|p| !p.running.is_empty() && p.path == path)
 }
 
 /// Two lines for each project, so that neither the path nor the counts are cut.
@@ -44,4 +52,17 @@ fn table(all: &[Project]) -> String {
         ));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chennai::projects::Running;
+
+    #[test]
+    fn a_project_named_by_a_relative_path_is_known_to_be_open() {
+        let mut project = Project::unread(std::env::current_dir().unwrap().real_path().unwrap());
+        project.running = vec![Running { terminal: "tmux", working: None }];
+        assert!(is_open(&[project], Path::new(".")));
+    }
 }

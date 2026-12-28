@@ -1,13 +1,13 @@
 //! `chennai scan` of several projects: one after the other, one exit status and a table.
 
-use super::{begin, exit_unreadable};
+use super::{exit_unreadable};
 use chennai::agent::finding::Severity;
 use chennai::agent::report::{ExportFormat, Report, View};
 use chennai::outside;
 use chennai::projects::Counts;
 use chennai::scan::run::{self, Options};
 use chennai::shared::programs::RealPath;
-use chennai::views::one_line;
+use chennai::views::{escaped_json, one_line};
 use std::io::IsTerminal;
 use std::path::PathBuf;
 
@@ -90,8 +90,10 @@ pub fn run(first: Options, more: &[PathBuf], asked: &Asked) -> Result<(), Box<dy
         eprintln!("[scan] {}", one_line(&path.display().to_string()));
         let mut line = Line { path, findings: None, said: String::new(), fails: false, lost: true };
         // A project that cannot be scanned does not keep the others from it.
-        let scanned = std::fs::metadata(&options.path).map_err(|e| e.to_string()).and_then(|_| {
-            begin(&options.path);
+        let opened = std::fs::metadata(&options.path)
+            .map_err(|e| e.to_string())
+            .and_then(|_| chennai::startup::begin_analysis(&options.path));
+        let scanned = opened.and_then(|()| {
             let bar = outside::command_progress(outside::Settings::load().progress);
             let outcome = run::run(&options, &asked.view, asked.exports);
             drop(bar);
@@ -125,7 +127,7 @@ pub fn run(first: Options, more: &[PathBuf], asked: &Asked) -> Result<(), Box<dy
         lines.push(line);
     }
     if asked.json {
-        println!("{}", serde_json::to_string_pretty(&documents)?);
+        println!("{}", escaped_json(&serde_json::to_string_pretty(&documents)?));
         eprint!("{}", table(&lines));
     } else {
         print!("{}", table(&lines));

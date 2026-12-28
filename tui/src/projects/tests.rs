@@ -48,7 +48,7 @@ fn a_report_with_the_seal_is_counted_without_what_was_decided() {
     set_time(&root.join("app.py"), 60);
     let read = filled(&root);
     let scan = read.scan.as_ref().unwrap_or_else(|| panic!("{read:?}"));
-    assert_eq!((scan.undecided, read.changed), (Counts { high: 1, medium: 1, ..Default::default() }, Some(false)), "{read:?}");
+    assert_eq!((scan.undecided.unwrap(), read.changed), (Counts { high: 1, medium: 1, ..Default::default() }, Some(false)), "{read:?}");
 
     let report = Report::read(&crate::shared::places::reports(&root).join("report.json")).unwrap().0;
     let mut decisions = Decisions::default();
@@ -57,7 +57,7 @@ fn a_report_with_the_seal_is_counted_without_what_was_decided() {
     decisions.save(&root).unwrap();
     std::fs::write(root.join("app.py"), "b = 1\n").unwrap();
     let read = filled(&root);
-    assert_eq!(read.scan.unwrap().undecided, Counts { medium: 1, ..Default::default() });
+    assert_eq!(read.scan.unwrap().undecided.unwrap(), Counts { medium: 1, ..Default::default() });
     assert_eq!(read.changed, Some(true));
 }
 
@@ -119,7 +119,7 @@ fn the_known_projects_are_those_of_the_list_and_of_the_interfaces_that_run() {
 fn with_counts(name: &str, counts: Counts, changed: bool) -> Project {
     let mut project = Project::new(PathBuf::from("/x").join(name));
     (project.gone, project.read, project.changed) = (false, true, Some(changed));
-    project.scan = Some(Scan { at: 5, undecided: counts, partial: false });
+    project.scan = Some(Scan { at: 5, undecided: Some(counts), partial: false });
     project
 }
 
@@ -184,4 +184,55 @@ fn a_folder_with_code_is_a_project_and_an_empty_one_is_not() {
     std::fs::create_dir(dir.path().join("src")).unwrap();
     std::fs::write(dir.path().join("src/a.py"), "").unwrap();
     assert!(is_project(dir.path()));
+}
+
+#[test]
+fn a_scan_that_assessed_nothing_has_no_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let reports = crate::shared::places::reports(dir.path());
+    std::fs::create_dir_all(&reports).unwrap();
+    let stage = serde_json::json!({"role": "scan", "summary": "s", "status": "failed"});
+    let document = serde_json::json!({
+        "schema": crate::agent::report::SCHEMA, "tool": {"version": "0"}, "findings": [],
+        "pipeline": ["scan"], "stages": [stage], "coverage": crate::agent::coverage::Coverage::default(),
+    });
+    crate::agent::seal::write(&reports.join("report.json"), &document.to_string()).unwrap();
+    let read = filled(dir.path());
+    assert_eq!(read.findings_words(), "nothing was assessed", "{read:?}");
+    assert!(!read.facts().iter().any(|f| f.starts_with("scanned")), "{:?}", read.facts());
+    assert_eq!(json(&[read])[0]["undecided"], serde_json::Value::Null);
+}
+
+#[test]
+fn a_newer_report_that_cannot_be_read_is_told_beside_the_older_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    scanned(dir.path());
+    let reports = crate::shared::places::reports(dir.path());
+    let run = reports.join("runs/20250101-000000-scan-1-1");
+    std::fs::create_dir_all(&run).unwrap();
+    // The seal belongs to the place, so the earlier report is written again where a run keeps it.
+    let text = std::fs::read_to_string(reports.join("report.json")).unwrap();
+    crate::agent::seal::write(&run.join("report.json"), &text).unwrap();
+    set_time(&run.join("report.json"), 600);
+    crate::agent::seal::write(&reports.join("report.json"), "{").unwrap();
+    let read = filled(dir.path());
+    assert_eq!(read.findings_words(), "1 high, 1 medium", "{read:?}");
+    assert!(read.facts().contains(&"a newer report cannot be read".to_string()), "{:?}", read.facts());
+}
+
+#[test]
+fn the_page_finds_and_reads_the_projects_away_from_the_drawing_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = dir.path().join("sessions.json");
+    recent::note_in(&list, dir.path());
+    let mut page = Page::new(Places { list });
+    // Resolving a path can wait on a mount that no longer answers.
+    assert!(page.projects.is_empty() && page.is_reading(), "{:?}", page.projects);
+    let begun = std::time::Instant::now();
+    while page.is_reading() && begun.elapsed() < Duration::from_secs(2) {
+        page.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let real = dir.path().real_path().unwrap();
+    assert!(page.projects.iter().any(|p| p.path == real && p.read), "{:?}", page.projects);
 }

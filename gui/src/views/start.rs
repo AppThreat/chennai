@@ -81,9 +81,10 @@ fn welcome(s: &State, k: &Kit) -> Vec<El> {
 
 /// The counts of a project as words in the colour of their severity, or why there are none.
 fn said(project: &Project, k: &Kit) -> El {
-    let counts = project.scan.as_ref().filter(|_| !project.gone).map(|s| s.undecided);
+    let counts = project.scan.as_ref().filter(|_| !project.gone).and_then(|s| s.undecided);
     let Some(counts) = counts.filter(|c| c.total() > 0) else {
-        let tone = match (&project.scan, project.gone || project.foreign || project.problem.is_some()) {
+        let nothing = project.scan.as_ref().is_some_and(|s| s.undecided.is_none());
+        let tone = match (&project.scan, nothing || project.gone || project.foreign || project.problem.is_some()) {
             (_, true) => k.c.warning.fg,
             (Some(_), false) => k.c.success.fg,
             (None, false) => k.c.text_muted,

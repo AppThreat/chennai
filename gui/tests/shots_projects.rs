@@ -17,7 +17,7 @@ fn project(path: &str, counts: Option<Counts>) -> Project {
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
     let mut project = Project::unread(path.into());
     project.read = true;
-    project.scan = counts.map(|undecided| Scan { at: now - 3600, undecided, partial: false });
+    project.scan = counts.map(|undecided| Scan { at: now - 3600, undecided: Some(undecided), partial: false });
     project
 }
 

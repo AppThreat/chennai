@@ -9,6 +9,7 @@ use chennai::outside;
 use chennai::scan::run::{Options, run};
 use chennai::scan::saves::{Saves, Which};
 use chennai::scan::watch::{SCHEMA, Watch, drive};
+use chennai::views::escaped_json;
 use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
@@ -71,7 +72,7 @@ fn scan(watch: &mut Watch, options: &Options, view: &View, exports: &[ExportForm
             }
             let round = watch.take(report);
             if json {
-                print(&format!("{}\n", serde_json::json!(round)));
+                print(&format!("{}\n", escaped_json(&serde_json::json!(round).to_string())));
             } else {
                 print(&outside::say::printed(&round.text(&time), round.places(), root));
             }
@@ -80,7 +81,7 @@ fn scan(watch: &mut Watch, options: &Options, view: &View, exports: &[ExportForm
         // What the next run is compared with stays the last one that worked.
         Err(why) => {
             if json {
-                print(&format!("{}\n", serde_json::json!({ "schema": SCHEMA, "run": number, "error": why })));
+                print(&format!("{}\n", escaped_json(&serde_json::json!({ "schema": SCHEMA, "run": number, "error": why }).to_string())));
             } else {
                 print(&format!("{time}  the scan failed: {}\n", visible(&why).replace('\n', " ")));
             }
