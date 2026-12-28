@@ -163,7 +163,34 @@ and "What was not covered" shows that part of the report. A patch is shown as a 
 yourself: the window changes no code. What is copied is the patch as it was written; the window says when it holds
 characters that are not seen, or when it cannot be copied. Audits, patches and questions need the key of a model. The runs are those of the
 `chennai` program, which has to be beside `chennai-gui` or on PATH. How many run at once is set in the `[limits]` table
-of `~/.config/chennai/config.toml`, as for the terminal interface. There are no desktop notifications.
+of `~/.config/chennai/config.toml`, as for the terminal interface.
+
+#### Comparing runs
+
+"Compare with..." (`d`) on a finished scan or audit opens a page that compares its report with that of the run of the
+same kind before it. Without one, or with the "Compare with..." button of the page, another run of the project, the
+`report.json` of the reports folder or a report file is chosen. The page lists what is new, what changed and how, what
+is no longer reported or not seen, and what is unchanged, which is folded (`u`). The words and the rules are those of
+[`chennai diff`](reports.md): a finding that is missing is never called fixed. The severities above the list filter it,
+and a finding opens its page, or its place in Files when the project does not have it. A finished run also says how many
+findings are new since the one before it. The Export button saves the comparison as Markdown or JSON. A report of another
+version of the format is not read, and the page says why.
+
+### Notifications
+
+While the window is not in front, the system is told when a workflow ends as done, partial or failed, when the agent has
+answered or could not, when a project asks a question as it is opened, and when an analysis fails. A run that is stopped
+by hand is not told. A notification names the project and counts, never code, paths or words of the model. Events that
+come within two seconds of each other are one notification. They are on unless "Notifications" in the settings is off.
+
+| System | How it is sent | A click on it |
+| --- | --- | --- |
+| macOS, `chennai-gui` as a program | `osascript`, under the name of Script Editor | Does not come back to the window |
+| macOS, in an app bundle | The notification centre, which asks for permission | Brings the window to the project and the page |
+| Linux | The notification service of the desktop (`org.freedesktop.Notifications`) | The same, as far as the desktop raises the window |
+| Windows | A toast, after `chennai-gui` has registered its name for the user | The same, as far as Windows raises the window |
+
+The system decides whether a notification is shown: its settings and its do not disturb mode apply.
 
 ### Agent
 

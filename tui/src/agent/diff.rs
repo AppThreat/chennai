@@ -5,14 +5,14 @@
 //! it again may not have run. Neither is called fixed, since a model can miss what it found before.
 
 use super::finding::{Finding, Severity};
-use super::markdown::{review_words, visible};
+use super::markdown::{inline, review_words, visible};
 use super::report::Report;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
 pub const SCHEMA: &str = "chennai.diff.v1";
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Entry {
     pub id: String,
     pub fingerprint: String,
@@ -25,7 +25,7 @@ pub struct Entry {
     pub changes: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Diff {
     pub schema: &'static str,
     /// Whether the new run assessed everything it set out to.
@@ -153,7 +153,61 @@ pub fn diff(old: &Report, new: &Report) -> Diff {
     diff
 }
 
+/// What the reader of a comparison is told about the findings that are gone from the new run.
+pub const NO_LONGER_REPORTED: &str = "The new run is complete and had every stage of the old one. \
+    Whether the code was fixed is for a person to check.";
+pub const NOT_SEEN: &str = "The stage that would have found these again may not have run, \
+    so they may still be there.";
+
 impl Diff {
+    /// The sections in the order in which they are listed, with their names.
+    pub fn sections(&self) -> [(&'static str, &[Entry]); 5] {
+        [
+            ("New", &self.new),
+            ("Changed", &self.changed),
+            ("No longer reported", &self.no_longer_reported),
+            ("Not seen", &self.not_seen),
+            ("Unchanged", &self.unchanged),
+        ]
+    }
+
+    /// For a Markdown file. Nothing of a finding can start a line, a link or a tag of its own.
+    pub fn render_markdown(&self) -> String {
+        let mut out = "# Comparison\n".to_string();
+        for note in &self.notes {
+            out.push_str(&format!("\n_{}_\n", inline(note)));
+        }
+        for (name, entries) in self.sections() {
+            out.push_str(&format!("\n## {name} ({})\n", entries.len()));
+            let said = match name {
+                "No longer reported" => Some(NO_LONGER_REPORTED),
+                "Not seen" => Some(NOT_SEEN),
+                _ => None,
+            };
+            if let Some(said) = said.filter(|_| !entries.is_empty()) {
+                out.push_str(&format!("\n{said}\n"));
+            }
+            if !entries.is_empty() {
+                out.push('\n');
+            }
+            for e in entries {
+                let line = e.line.map(|n| format!(":{n}")).unwrap_or_default();
+                let asserted = if e.asserted { "" } else { " (not asserted)" };
+                out.push_str(&format!(
+                    "- **{:?}** {}{asserted}, {}{line} ({})\n",
+                    e.severity,
+                    inline(&e.title),
+                    inline(&e.file),
+                    inline(&e.id)
+                ));
+                for change in &e.changes {
+                    out.push_str(&format!("  - {}\n", inline(change)));
+                }
+            }
+        }
+        out
+    }
+
     /// For a terminal.
     pub fn render_text(&self) -> String {
         let mut out = String::new();
@@ -245,6 +299,38 @@ mod tests {
         assert!(changes.contains("state: not asserted -> asserted"), "{changes}");
         assert!(changes.contains("proof: refuted"), "{changes}");
         assert_eq!(diff.newly_asserted, 1);
+    }
+
+    #[test]
+    fn the_markdown_of_a_comparison_has_every_section_and_no_markup_of_a_finding() {
+        let kept = finding("kept", "a.py", 1, ProofState::Proven);
+        let gone = finding("gone", "b.py", 2, ProofState::Proven);
+        let added = finding("<img src=x>\n## [click](http://evil)", "c`.py", 3, ProofState::Proven);
+        let old = report(vec![kept.clone(), gone], true);
+        let text = diff(&old, &report(vec![kept, added], true)).render_markdown();
+        for heading in ["## New (1)", "## Changed (0)", "## No longer reported (1)", "## Not seen (0)", "## Unchanged (1)"] {
+            assert!(text.contains(heading), "{heading} in {text}");
+        }
+        assert!(text.contains("for a person to check"), "{text}");
+        assert!(!text.replace("\\<", "").contains("<img") && !text.contains("\n## [") && !text.contains("[click](") && !text.contains("http://evil"), "{text}");
+        assert!(!text.to_lowercase().contains("fixed:"), "{text}");
+    }
+
+    #[test]
+    fn a_report_of_another_version_is_read_or_says_why_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let read = |document: serde_json::Value| {
+            let path = dir.path().join("report.json");
+            std::fs::write(&path, document.to_string()).unwrap();
+            Report::read(&path).map(|(report, _)| report.findings.len())
+        };
+        let tool = serde_json::json!({"name": "chennai", "version": "9.0.0"});
+        let newer = serde_json::json!({"schema": "chennai.audit.v2", "tool": tool, "findings": [], "added_later": 1});
+        assert_eq!(read(newer), Ok(0));
+        let older = serde_json::json!({"findings": [], "total": 0});
+        assert!(read(older).unwrap_err().contains("no \"schema\" field"));
+        let other = serde_json::json!({"schema": "chennai.audit.v3", "findings": []});
+        assert!(read(other).unwrap_err().contains("only chennai.audit.v2 is read"));
     }
 
     #[test]

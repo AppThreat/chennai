@@ -22,6 +22,7 @@ pub mod sidebar;
 pub mod start;
 pub mod tabs;
 pub mod compare;
+pub mod comparison;
 pub mod workflows;
 
 use crate::state::settings::Theme;
@@ -139,5 +140,5 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         })
         // Under a menu bar of the window the page has the rest of the height, not all of it.
         .child(col().key("below-menu").w_full().grow(1.0).min_h(0.0).child(body));
-    root(body, layer)
+    root(body, layer).on_window_focus(|s: &mut State, focused, _| s.window_in_front(focused))
 }

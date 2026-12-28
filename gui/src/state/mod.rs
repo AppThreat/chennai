@@ -12,7 +12,9 @@ pub mod export;
 pub mod files;
 pub mod findings;
 pub mod graph;
+pub mod comparison;
 pub mod jobs;
+pub mod notify;
 pub mod overview;
 pub mod palette;
 pub mod picker;
@@ -188,6 +190,11 @@ pub struct State {
     pub opener: fn(&Path) -> Result<(), String>,
     /// What Ghostty and Rex are asked through.
     pub terminals: Arc<dyn terminal::Terminals>,
+    /// What notifications are sent through.
+    pub notifier: Arc<dyn notify::Notifier>,
+    pub notices: notify::Notices,
+    /// Whether the window is the one in front, as far as Rune has said.
+    pub in_front: bool,
 }
 
 impl Default for State {
@@ -240,6 +247,9 @@ impl Default for State {
             deadline: None,
             opener: workflows::open_folder,
             terminals: Arc::new(terminal::System),
+            notifier: Arc::new(notify::Quiet),
+            notices: Default::default(),
+            in_front: true,
         }
     }
 }
@@ -444,7 +454,9 @@ impl State {
             self.refresh();
         }
         self.tick_times(tx);
+        self.look_since();
         self.editor(tx);
+        self.watch(tx);
     }
 
     /// Start the editor that the core asks for. One that draws in a terminal is given one.
@@ -497,6 +509,9 @@ impl State {
         let shown = self.toasts.len();
         self.toasts.retain(|t| t.until > now);
         let mut changed = shown != self.toasts.len();
+        if self.notices.due(now) {
+            self.send_notices();
+        }
         changed |= self.centre_code(now, tx);
         changed |= self.centre_explore(now, tx);
         changed |= self.centre_file(now, tx);
@@ -573,6 +588,7 @@ impl State {
         self.section = section;
         if section == Section::Workflows {
             self.list_past();
+            self.look_since();
         }
         let Some(mut project) = self.hub.project(self.shown) else { return };
         let (project, jobs) = (&mut project, &self.jobs);

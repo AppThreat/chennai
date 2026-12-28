@@ -96,6 +96,7 @@ pub const KEYS: &[Line] = &[
     line(WORKFLOWS, "v", "What a partial run did not cover", &["v"]),
     line(WORKFLOWS, "x  r  Del", "Stop, run again, remove", &["x", "r", "Delete"]),
     line(WORKFLOWS, "Left  Right  c  C", "Files of a patch, copy one, copy all", &["Left", "Right", "c", "C"]),
+    line(WORKFLOWS, "d  u", "Compare with another run, show what is unchanged", &["d", "u"]),
     line(WORKFLOWS, "Esc", "Back to the run", &["Escape"]),
     line(AGENT, "/", "Go to the question", &["/"]),
     line(AGENT, "F2", "Rename the conversation", &[]),
