@@ -1,0 +1,55 @@
+gui/Cargo.toml
+  s_c158a6ffa3141b::t_8a5b0d3d3cffb5 36-40
+gui/src/state/preferences.rs
+  s_c158a6ffa3141b::t_cff73b3d41fda8 7,11,14
+  s_c158a6ffa3141b::t_893d863e15fffb 6,17,58,76-79,100,107,141-142,179,184-194,221,226,274-280,352
+gui/tests/preferences.rs
+  s_c158a6ffa3141b::t_5c353c2a379c79 60-61
+gui/src/views/settings.rs
+  s_c158a6ffa3141b::t_5c353c2a379c79 4,79-85,122-123
+tui/src/terminals/handover.rs
+  s_c158a6ffa3141b::t_c69f6402d55d59 18,32
+gui/tests/live_terminal.rs
+  s_c158a6ffa3141b::t_adcf427818ed8c 22,88
+  s_c158a6ffa3141b::t_8a5b0d3d3cffb5 2-4,9,15-17,51-58,60-61
+  s_c158a6ffa3141b::t_545e67274f1fe6 87
+  s_c158a6ffa3141b::t_a6566fc2f7fec5 1,5-8,10-14,18-21,23-50,59,62-86,89-100
+gui/Cargo.lock
+  s_c158a6ffa3141b::t_ca728d2770d66f 281
+gui/src/args.rs
+  s_c158a6ffa3141b::t_e41c9b77b32b61 45-48,139,146
+gui/src/environment.rs
+  s_c158a6ffa3141b::t_6180cf93f8b3ea 14,23,165
+gui/src/main.rs
+  s_c158a6ffa3141b::t_318a1256b4575d 9-10
+gui/src/menu.rs
+  s_c158a6ffa3141b::t_61e93e2fb4142b 59
+gui/src/state/mod.rs
+  s_c158a6ffa3141b::t_cb258966b88d68 27,48,189-190,242,450,455-456
+gui/src/state/palette.rs
+  s_c158a6ffa3141b::t_6f6bae792c08a3 41,85
+gui/src/state/terminal.rs
+  s_c158a6ffa3141b::t_d5e78d703521fb 1-316
+gui/src/views/dialogs.rs
+  s_c158a6ffa3141b::t_b629ddf4e5c791 148
+gui/tests/shots_terminal.rs
+  s_c158a6ffa3141b::t_c70dde58a067c7 1-55
+gui/tests/terminal.rs
+  s_c158a6ffa3141b::t_e66a291739ef73 1-329
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "44591822dfcdeb3307b8f4559138b7c0402cf364",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
