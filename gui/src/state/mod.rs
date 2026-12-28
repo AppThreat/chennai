@@ -24,6 +24,7 @@ pub mod preferences;
 mod restore;
 mod section;
 pub mod tabs;
+pub mod terminal;
 pub mod settings;
 pub mod source;
 pub mod start;
@@ -44,6 +45,7 @@ use start::Phase;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 pub use section::{Section, command_key, section_key};
@@ -184,6 +186,8 @@ pub struct State {
     deadline: Option<f64>,
     /// Shows a folder in the file manager.
     pub opener: fn(&Path) -> Result<(), String>,
+    /// What Ghostty and Rex are asked through.
+    pub terminals: Arc<dyn terminal::Terminals>,
 }
 
 impl Default for State {
@@ -235,6 +239,7 @@ impl Default for State {
             visit: 0,
             deadline: None,
             opener: workflows::open_folder,
+            terminals: Arc::new(terminal::System),
         }
     }
 }
@@ -442,14 +447,13 @@ impl State {
         self.editor(tx);
     }
 
-    /// Start the editor that the core asks for. One that draws in a terminal has none here.
+    /// Start the editor that the core asks for. One that draws in a terminal is given one.
     fn editor(&mut self, tx: &mut Tx) {
         let Some(project) = self.hub.project(self.shown) else { return };
         let Some(editor) = project.driver.app.editor_request.take() else { return };
         if editor.in_terminal {
-            let name = editor.program.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let why = format!("{name} draws in a terminal. Set VISUAL to an editor with a window, such as code.");
-            self.toast(why, tx);
+            let folder = project.root();
+            self.editor_in_terminal(editor, folder);
             return;
         }
         self.run_editor(editor, tx);

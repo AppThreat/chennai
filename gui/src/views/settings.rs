@@ -1,7 +1,7 @@
 //! The settings page: what `config.toml` says about chennai, and the theme of the window.
 
 use super::common;
-use crate::state::preferences::{AtOnce, EFFORTS, PROVIDERS, Read};
+use crate::state::preferences::{AtOnce, CHOICES, EFFORTS, PROVIDERS, Read};
 use crate::state::State;
 use chennai::agent::markdown::visible;
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
@@ -76,6 +76,13 @@ fn theme_row(s: &State, k: &Kit) -> El {
     line(k, "theme", "Theme", format!("{}. {NOW}", s.theme_name()), choose)
 }
 
+/// The terminal that is opened, with what is on the machine and what wins over the file.
+fn terminal_row(k: &Kit, read: &Read) -> El {
+    let chosen = CHOICES.iter().position(|c| *c == read.terminal).unwrap_or(0);
+    let tabs = common::tabs(k, "terminal", "Terminal", &["Auto", "Ghostty", "Rex", "Off"], chosen, |s, at, _| s.set_terminal(at));
+    line(k, "terminal", "For terminal editors and the terminal interface", format!("{} {NOW}", visible(&read.detected.about())), tabs)
+}
+
 fn settings_of_the_file(k: &Kit, read: &Read, typed: &rune::TextEdit) -> Vec<El> {
     let wins = |at: usize| match read.wins[at] {
         Some(what) => format!("{what} is set and wins over the file."),
@@ -112,6 +119,8 @@ fn settings_of_the_file(k: &Kit, read: &Read, typed: &rune::TextEdit) -> Vec<El>
         at_once(k, read, AtOnce::Analyzers, "Analyzers at once", RESTART),
         heading(k, "Conversations"),
         line(k, "keep", "Conversations are kept", format!("Below .chen in the project, with secrets taken out. {NOW}"), keep),
+        heading(k, "Terminal"),
+        terminal_row(k, read),
         heading(k, "Model"),
         note(k, "These apply to projects and workflows that are started from now on."),
         line(k, "provider", "Provider", about(0, ""), common::tabs(k, "provider", "Provider", &["Anthropic", "OpenAI"], provider, |s, at, _| s.set_provider(at))),

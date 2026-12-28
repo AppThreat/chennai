@@ -15,7 +15,7 @@ pub const RUN: &str = "terminal-run";
 pub const OPENED_IN: &str = "CHENNAI_OPENED_IN";
 
 /// Variables that describe the terminal that a program runs in, by name and by how they begin.
-const NAMES: [&str; 17] = [
+const LEFT_OUT: [&str; 17] = [
     "TERM", "TERMINFO", "TERMINFO_DIRS", "COLORTERM", "COLORFGBG", "SHLVL", "PWD", "OLDPWD", "_", "STY",
     "WINDOWID", "LINES", "COLUMNS", "TERM_SESSION_ID", "VTE_VERSION", "TERMINAL_EMULATOR", OPENED_IN,
 ];
@@ -29,7 +29,7 @@ const LOCALE: [&str; 3] = ["LANG", "LC_ALL", "LC_CTYPE"];
 /// Whether a variable belongs to a terminal.
 pub(super) fn of_a_terminal(name: &OsStr) -> bool {
     let Some(name) = name.to_str() else { return false };
-    NAMES.contains(&name) || BEGINNINGS.iter().any(|b| name.starts_with(b))
+    LEFT_OUT.contains(&name) || BEGINNINGS.iter().any(|b| name.starts_with(b))
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]

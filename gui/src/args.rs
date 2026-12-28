@@ -42,6 +42,10 @@ pub struct Args {
     /// light, dark, system, ghostty (as Ghostty shows) or the name of a theme of Ghostty.
     #[arg(long)]
     pub theme: Option<String>,
+    /// The terminal that is opened for an editor that draws in one and for the terminal interface:
+    /// auto, ghostty, rex or off. Also CHENNAI_TERMINAL and `terminal` in the config file.
+    #[arg(long, value_enum)]
+    pub terminal: Option<chennai::terminals::Choice>,
     #[arg(long)]
     pub provider: Option<String>,
     #[arg(long)]
@@ -132,13 +136,14 @@ mod tests {
         let valued = [
             "source", "engine", "reports-dir", "theme", "provider", "model", "base-url", "effort",
             "system-prompt", "max-subagents", "turn-budget", "token-budget", "min-severity",
-            "export", "sandbox", "role-model", "role-effort", "work-dir",
+            "export", "sandbox", "role-model", "role-effort", "work-dir", "terminal",
         ];
         let value = |name: &str| match name {
             "theme" => "light",
             "min-severity" => "high",
             "export" => "sarif,vdr",
             "sandbox" => "auto",
+            "terminal" => "rex",
             "role-model" => "reporter=m",
             "role-effort" => "reporter=high",
             _ => "7",

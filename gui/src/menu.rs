@@ -56,6 +56,7 @@ pub fn items(recent: &[PathBuf]) -> Vec<MenuItem<State>> {
                 s.show_preferences();
             }
         }), "mod+,")),
+        file(open_only("Open in the terminal interface", |s, _| s.open_in_terminal_interface())),
         file(MenuItem::new("Close project", |s: &mut State, tx| {
             s.save_settings();
             s.shut(tx);

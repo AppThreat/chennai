@@ -33,6 +33,11 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "b6ce000ee0dfe1c1d
 rune = { git = "https://github.com/anomalyco/rune", rev = "b6ce000ee0dfe1c1de3c7ab8ea1ed5419e298621", default-features = false, features = ["devtools"] }
 tempfile = "3"
 
+# A terminal starts this test again, which it has to notice before the harness of the tests would.
+[[test]]
+name = "live_terminal"
+harness = false
+
 [lints.rust]
 # The linker of macOS notes that a debug build has too many unwind tables for its compact form.
 linker_messages = "allow"

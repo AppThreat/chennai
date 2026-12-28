@@ -145,6 +145,7 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
         Does::Own(own) => match own {
             Own::OpenFolder => super::start::choose_folder(tx),
             Own::Close => s.shut(tx),
+            Own::TerminalInterface => s.open_in_terminal_interface(),
             Own::Theme => s.open_theme_picker(tx),
             Own::CodeSize(step) => s.size_code(step, tx),
             Own::Wrap => s.toggle_wrap(tx),
