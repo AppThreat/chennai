@@ -1,0 +1,44 @@
+docs/development.md
+  s_c158a6ffa3141b::t_b45103d156b0f0 6
+docs/first-finding.md
+  s_c158a6ffa3141b::t_b45103d156b0f0 42
+tui/src/bom/atom_gen.rs
+  s_c158a6ffa3141b::t_05a7858acfd91b 269-271,297,299,352-353,362
+  s_c158a6ffa3141b::t_b45103d156b0f0 156,172,187,597,600-602,614-615
+ci/Dockerfile
+  s_c158a6ffa3141b::t_b45103d156b0f0 48
+docs/configuration.md
+  s_c158a6ffa3141b::t_4643b66f73d472 206
+ci/scan-action.sh
+  s_c158a6ffa3141b::t_b45103d156b0f0 13
+tui/src/startup/atom.rs
+  s_c158a6ffa3141b::t_b45103d156b0f0 164
+tui/src/scan/run.rs
+  s_c158a6ffa3141b::t_05a7858acfd91b 384
+.github/workflows/release.yml
+  s_c158a6ffa3141b::t_b45103d156b0f0 106,533
+docs/install.md
+  s_c158a6ffa3141b::t_b45103d156b0f0 7,76
+tui/src/scan/doctor.rs
+  s_c158a6ffa3141b::t_b45103d156b0f0 354
+docs/scan.md
+  s_c158a6ffa3141b::t_a9d841f2b7c3de 140
+engine/build.sbt
+  s_c158a6ffa3141b::t_b45103d156b0f0 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "04053c40c5fdcaa5a3241b1436d135329d2bc6e0",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
