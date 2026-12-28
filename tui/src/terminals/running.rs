@@ -25,6 +25,11 @@ impl Interface {
     }
 }
 
+/// The records of the interfaces of this user that live, without asking any terminal.
+pub fn records() -> Vec<Record> {
+    presence::alive(&presence::folder())
+}
+
 /// The interfaces of this user that run in tmux and Rex.
 pub fn list() -> Vec<Interface> {
     list_in(&Host::system(None), &presence::folder())

@@ -79,6 +79,8 @@ pub enum Request {
     Theme(Option<String>),
     /// Open the transcript of the agent in a pane of its own.
     AgentPane,
+    /// Show the list of all projects.
+    Projects,
 }
 
 enum FromOpening {
@@ -811,6 +813,11 @@ impl Hub {
             Request::AgentPane,
         ));
         entries.extend(self.workflow_entries());
+        entries.push((
+            "all projects".into(),
+            "Every project that chennai knows, with its findings, as in :projects".into(),
+            Request::Projects,
+        ));
         entries.push(("Choose a theme".into(), "The colors of chennai, as in :theme".into(), Request::Theme(None)));
         for (at, session) in self.sessions.iter().enumerate() {
             if at == self.current {

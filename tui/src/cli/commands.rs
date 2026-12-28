@@ -4,7 +4,7 @@ use super::args::*;
 use super::setup_terminal;
 use chennai::terminals::Choice;
 use super::audit::{init_threat_model, run_audit_subcommand, write_patches};
-use super::{begin, exit_unreadable, use_rules};
+use super::{begin, exit_unreadable, scan_many, use_rules};
 use chennai::agent::report::{Report, View};
 use chennai::agent::{self, AgentCtx};
 use chennai::bom::{self, BomStore};
@@ -202,9 +202,10 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
             println!("{}", made.display());
             Ok(())
         }
+        CliCommand::Projects { action, json } => super::projects::run(action.as_ref(), *json),
         CliCommand::Scan {
-            path, source, engine, since, reports_dir, json, export, min_severity, fail_on, rules, list_rules, baseline,
-            threat_model, allow_build,
+            path, more, source, engine, since, reports_dir, json, export, min_severity, fail_on, rules, list_rules,
+            baseline, threat_model, allow_build,
         } => {
             use_rules(rules);
             if *list_rules {
@@ -222,10 +223,17 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
                 allow_build: *allow_build,
             };
             let view = View { min_severity: min_severity.map(Into::into), include_low_value: false };
+            if !more.is_empty() {
+                let asked = scan_many::Asked { view, exports: export, fail_on: fail_on.map(Into::into), json: *json };
+                return scan_many::run(options, more, &asked);
+            }
             begin(&options.path);
             let bar = outside::command_progress(outside::Settings::load().progress);
             let outcome = scan::run::run(&options, &view, export).unwrap_or_else(|e| exit_unreadable(&e));
             drop(bar);
+            if outcome.failed.is_none() {
+                scan_many::remember(&options);
+            }
             if *json {
                 println!("{}", serde_json::to_string_pretty(&outcome.document)?);
             } else {

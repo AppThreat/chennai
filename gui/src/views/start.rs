@@ -6,10 +6,12 @@ use crate::bridge;
 use crate::state::scrolls::Watched;
 use crate::state::start::{Phase, StepState};
 use crate::state::{State, command_key};
+use chennai::agent::finding::Severity;
 use chennai::agent::markdown::visible;
+use chennai::projects::Project;
 use std::path::Path;
-use rune::{El, FileDialogOptions, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune::{El, FileDialogOptions, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 
 /// Ask for a folder and open it.
 pub fn choose_folder(tx: &mut Tx) {
@@ -73,31 +75,146 @@ fn welcome(s: &State, k: &Kit) -> Vec<El> {
                 ),
         );
     }
-    if !s.settings.recent.is_empty() {
-        parts.push(text("Recent").font(k.ty.small_medium).color(k.c.text_muted).pt(12.0));
-        let rows = s.settings.recent.iter().enumerate().map(|(i, path)| {
-            let name = name_of(path);
-            let whole = visible(&path.display().to_string());
-            let path = path.clone();
-            col()
-                .key(format!("recent-{i}"))
-                .w_full()
-                .px(10.0)
-                .py(6.0)
-                .gap(2.0)
-                .radius(k.radius.md)
-                .role("button")
-                .label(format!("Open {whole}"))
-                .focusable(true)
-                .press_on_return()
-                .on_press(move |s: &mut State, _: &mut Tx| bridge::open(s, path.clone()))
-                .hover_fill(k.c.hover)
-                .child(text(visible(&name)).font(k.ty.ui_medium).color(k.c.text_base).truncate())
-                .child(text(common::tail(&whole, 70)).font(k.ty.small).color(k.c.text_muted).w_full().truncate())
-        });
-        parts.push(col().w_full().gap(2.0).children(rows));
-    }
+    parts.extend(projects(s, k));
     parts
+}
+
+/// The counts of a project as words in the colour of their severity, or why there are none.
+fn said(project: &Project, k: &Kit) -> El {
+    let counts = project.scan.as_ref().filter(|_| !project.gone).map(|s| s.undecided);
+    let Some(counts) = counts.filter(|c| c.total() > 0) else {
+        let tone = match (&project.scan, project.gone || project.foreign || project.problem.is_some()) {
+            (_, true) => k.c.warning.fg,
+            (Some(_), false) => k.c.success.fg,
+            (None, false) => k.c.text_muted,
+        };
+        return text(project.findings_words()).font(k.ty.small_medium).color(tone);
+    };
+    let named = [
+        (counts.critical, "critical", Severity::Critical),
+        (counts.high, "high", Severity::High),
+        (counts.medium, "medium", Severity::Medium),
+        (counts.low, "low", Severity::Low),
+    ];
+    let words = named.into_iter().filter(|(n, ..)| *n > 0).map(|(n, word, severity)| {
+        text(format!("{n} {word}")).font(k.ty.small_medium).color(common::tone(k, &severity))
+    });
+    row().gap(10.0).children(words)
+}
+
+fn entry(at: usize, project: &Project, chosen: bool, k: &Kit) -> El {
+    let whole = visible(&project.path.display().to_string());
+    let name = visible(&project.name);
+    let mut facts = project.facts();
+    facts.truncate(4);
+    let facts = visible(&facts.join(" \u{b7} "));
+    let label = format!("Open {whole}, {}{}", project.findings_words(), match facts.as_str() {
+        "" => String::new(),
+        facts => format!(", {facts}"),
+    });
+    let path = project.path.clone();
+    let mut out = col()
+        .key(format!("recent-{at}"))
+        .w_full()
+        .px(10.0)
+        .py(6.0)
+        .gap(2.0)
+        .radius(k.radius.md)
+        .role("button")
+        .label(label)
+        .a11y_selected(chosen)
+        .focusable(true)
+        .press_on_return()
+        .on_press(move |s: &mut State, tx: &mut Tx| open(s, path.clone(), tx))
+        .hover_fill(k.c.hover)
+        .child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .items_center()
+                .child(text(name).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0).min_w(0.0).truncate())
+                .child(said(project, k)),
+        )
+        .child(text(common::tail(&whole, 70)).font(k.ty.small).color(k.c.text_muted).w_full().truncate());
+    if !facts.is_empty() {
+        let tone = if project.changed == Some(true) { k.c.warning.fg } else { k.c.text_muted };
+        out = out.child(text(facts).font(k.ty.small).color(tone).w_full().wrap().max_lines(2));
+    }
+    // The chosen row is filled and framed, which is seen without color too.
+    if chosen {
+        out = out.fill(k.c.layer_02).border(1.0, k.c.border_base);
+    }
+    out
+}
+
+fn open(s: &mut State, path: std::path::PathBuf, tx: &mut Tx) {
+    if !path.exists() {
+        let shown = visible(&path.display().to_string());
+        return s.toast(format!("{shown} is gone. chennai projects forget takes it off the list."), tx);
+    }
+    s.save_settings();
+    bridge::open(s, path);
+}
+
+/// The search and the list of all projects.
+fn projects(s: &State, k: &Kit) -> Vec<El> {
+    let listed = s.listed_projects();
+    if listed.is_empty() && s.known.search.text.is_empty() {
+        return Vec::new();
+    }
+    let search = TextInput::new(&s.known.search)
+        .label("Search projects")
+        .placeholder("Search by name or path")
+        .leading_icon(k.glyph.search)
+        .clear_button()
+        .on_edit(|s: &mut State| &mut s.known.search)
+        .on_change(|s: &mut State, _| s.known.chosen = 0)
+        .build(k)
+        .key("project-search")
+        .autofocus()
+        .w_full();
+    let heading = row()
+        .w_full()
+        .pt(12.0)
+        .items_center()
+        .gap(10.0)
+        .child(text("Projects").font(k.ty.small_medium).color(k.c.text_muted).grow(1.0))
+        .child(
+            Button::new("Read again")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State, _: &mut Tx| s.read_projects())
+                .build(k)
+                .key("read-projects"),
+        );
+    let mut out = vec![heading, search];
+    if listed.is_empty() {
+        out.push(text("No project fits.").key("no-project").font(k.ty.ui).color(k.c.text_muted));
+    }
+    let chosen = s.known.chosen.min(listed.len().saturating_sub(1));
+    let rows = listed.iter().enumerate().map(|(i, p)| entry(i, p, i == chosen, k));
+    out.push(col().w_full().gap(2.0).children(rows));
+    out
+}
+
+/// The keys of the start page: the arrows choose a project and Enter opens it. Returns whether
+/// the key was used.
+pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.start.phase != Phase::Welcome || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
+        return false;
+    }
+    let count = s.listed_projects().len();
+    match ev.key {
+        Key::Up => s.known.chosen = s.known.chosen.saturating_sub(1),
+        Key::Down => s.known.chosen = (s.known.chosen + 1).min(count.saturating_sub(1)),
+        Key::Enter => {
+            let Some(path) = s.listed_projects().get(s.known.chosen).map(|p| p.path.clone()) else { return false };
+            open(s, path, tx);
+            return true;
+        }
+        _ => return false,
+    }
+    tx.scroll_into_view(format!("recent-{}", s.known.chosen));
+    true
 }
 
 fn steps(s: &State, k: &Kit) -> Vec<El> {
@@ -213,7 +330,8 @@ pub fn view(s: &State, k: &Kit) -> El {
         .items_center()
         .pt(56.0)
         .pb(16.0)
+        .on_key_preview(key)
         .scroll(ScrollSpec::default())
         .faded(&s.scrolls)
-        .child(col().key(page).w(520.0).max_w_full().px(16.0).gap(12.0).children(parts))
+        .child(col().key(page).w(640.0).max_w_full().px(16.0).gap(12.0).children(parts))
 }

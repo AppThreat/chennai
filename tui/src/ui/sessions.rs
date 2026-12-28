@@ -39,6 +39,8 @@ pub enum Over {
     Read { title: String, lines: Vec<String>, top: usize, back: usize },
     /// The picker of themes, which the interface draws.
     Themes,
+    /// The list of all projects, which the interface draws.
+    Projects,
 }
 
 /// The most of a file that is read.
@@ -468,7 +470,7 @@ const LEADER: [(&str, &str); 14] = [
 
 pub fn render_over(frame: &mut Frame, hub: &Hub, theme: &Theme, over: &Over) {
     match over {
-        Over::Nothing | Over::Themes => {}
+        Over::Nothing | Over::Themes | Over::Projects => {}
         Over::Leader => leader(frame, theme),
         Over::Open(typed) => open(frame, theme, typed, &not_open(hub, crate::hub::recent::load().recent)),
         Over::List { search, chosen } => list(frame, hub, theme, search, *chosen),

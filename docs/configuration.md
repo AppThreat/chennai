@@ -10,7 +10,7 @@ For most settings a command-line option comes before an environment variable, wh
 | --- | --- |
 | `~/.config/chennai/config.toml` | Your settings, see [config file](#config-file) |
 | `~/.config/chennai/gui.json` | What the desktop interface remembers, see [gui.json](#guijson) |
-| `~/.config/chennai/sessions.json`, `tabs.json` | The recent and open projects, and the tabs of the desktop interface |
+| `~/.config/chennai/sessions.json`, `tabs.json` | The recent and open projects, which [`chennai projects`](terminal.md#all-projects) lists, and the tabs of the desktop interface |
 | `~/.config/chennai/rules.toml` | [Rules of your own](scan.md#rules-of-your-own), used by every scan and audit |
 | `~/.config/chennai/agents/` | Your prompts for slash commands, and roles in `agents/roles/` |
 | `~/.config/chennai/themes/` | Themes of your own, for [both](terminal.md#themes) [interfaces](desktop.md#themes) |
@@ -140,6 +140,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | `chennai audit`, `patch`, `threat-model` | [Audits](audit.md) |
 | `chennai report`, `diff` | [Reports and exports](reports.md) |
 | `chennai session` | [Project files](project-files.md#cleaning-up-chennai-session) |
+| `chennai projects` | [All projects](terminal.md#all-projects). `--json` prints the list, `forget <folder>` takes one off |
 | `chennai sessions`, `workspace` | [Ghostty, Rex and tmux](terminals.md#interfaces-that-run) |
 | `chennai gui` | [The desktop interface](desktop.md). Its own options are `--source`, `--engine` and `--reports-dir` |
 | `chennai setup` | [Installing](install.md#chennai-setup), [your coding agent](agents.md) and [Ghostty, Rex and tmux](terminals.md#setting-it-up) |

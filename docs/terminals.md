@@ -42,6 +42,8 @@ Only the interactive interface moves. chennai stays where it is for `--ask`, for
 
 `chennai sessions` lists the terminal interfaces of yours that run in tmux and Rex: a number, the project (with `+1` and so on when it has more projects open), the terminal, since when it runs, the findings that are not set aside, what it works on, and whether somebody looks at it. Interfaces in other terminals, Ghostty among them, are not listed. A dash stands for what is not known. The numbers count from the oldest interface and can change when one ends.
 
+All projects that chennai knows, running or not, are listed by [`chennai projects`](terminal.md#all-projects).
+
 ```bash
 chennai sessions                  # the list
 chennai sessions --json           # the same for a program

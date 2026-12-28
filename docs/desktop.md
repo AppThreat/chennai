@@ -36,7 +36,7 @@ model and `CHENNAI_TERMINAL` too if it has none. `chennai gui` says by name when
 A folder that is itself named `gui` is opened with `chennai ./gui`.
 
 `chennai-gui` can also be started by itself and takes the same options as `chennai gui`; `chennai-gui --help` lists them. Without a
-path it shows recent projects and a button to open a folder.
+path it shows all projects and a button to open a folder.
 
 ## Several projects
 
@@ -47,8 +47,13 @@ and Ctrl+Tab and Ctrl+Shift+Tab to the next and the one before. Each project kee
 where it was scrolled to and what was typed but not sent. A question of a project that is not on screen waits there.
 Closing a project that is doing something asks first, and closing the window ends everything that runs for all of them.
 
-The same folder is one project: opening it again goes to it. The list of recent projects is the one of the terminal
+The same folder is one project: opening it again goes to it. The list of projects is the one of the terminal
 interface, and the first page offers to open again those that were open when either was last left.
+
+When no project is open, the first page lists [all projects](terminal.md#all-projects) with what needs attention first:
+the undecided findings of each by severity, the date of its last scan, "code changed since" and the interface that has
+it open. Type to search, choose with the arrows and press Enter, or click a project. "Read again" reads the list and the
+reports again.
 
 ![The workflows of one project beside the list of several projects](images/desktop-projects.png)
 

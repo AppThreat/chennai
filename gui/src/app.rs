@@ -147,6 +147,9 @@ fn unhandled(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if !s.ready() {
+        if views::start::key(s, ev, tx) {
+            return true;
+        }
         // The question of a start is part of its page.
         let no = ev.key == Key::Escape && s.question().is_some();
         if no {
@@ -280,6 +283,7 @@ pub fn run(args: Args) -> Result<(), String> {
     notifier.listen(Box::new(move |target| clicks.update(move |s, tx| s.come_to(target, tx))));
     app.on_ready(move |_| {
         handle.update(State::say_theme_problem);
+        handle.update(|s, _| s.read_projects());
         if let Some(path) = path.clone() {
             handle.update(move |s, _| bridge::open(s, path));
         }

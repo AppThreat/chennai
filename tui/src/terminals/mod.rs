@@ -24,7 +24,7 @@ pub use detect::{Found, installed, inside, unsupported};
 pub use handover::{OPENED_IN, RUN, run_if_asked, take_opened_in};
 pub(crate) use presence::{held, private_file};
 pub use presence::{OpenProject, Presence, Record};
-pub use running::{Gone, Interface, attach_to, focus_in_rex, go, list, named};
+pub use running::{Gone, Interface, attach_to, focus_in_rex, go, list, named, records};
 pub use workspace::{CHENNAI_WIDTH, SHELL_HEIGHT, Workspace, open_workspace, workspace_terminal};
 
 use detect::Host;

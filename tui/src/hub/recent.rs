@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// The most projects that are remembered of earlier times.
-const MOST: usize = 12;
+const MOST: usize = 50;
 
 /// What is remembered, without what is no longer there.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,10 +33,24 @@ pub fn save(open: &[PathBuf]) {
     save_to(&file(), open);
 }
 
+/// The most of the file that is read.
+const MOST_BYTES: u64 = 1 << 20;
+
+/// What is written down, with the projects that are no longer there, which `chennai projects` names.
+pub fn load_all(file: &Path) -> Recent {
+    let plain = file.metadata().is_ok_and(|m| m.is_file() && m.len() <= MOST_BYTES);
+    let text = plain.then(|| std::fs::read_to_string(file).ok()).flatten();
+    text.and_then(|text| serde_json::from_str::<Recent>(&text).ok()).unwrap_or_default()
+}
+
+/// Where the projects are written down.
+pub fn path() -> PathBuf {
+    file()
+}
+
 /// [`load`] from another file than the user's, for an interface that is tried out.
 pub fn load_from(file: &Path) -> Recent {
-    let read = std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str::<Recent>(&text).ok());
-    let mut read = read.unwrap_or_default();
+    let mut read = load_all(file);
     read.open.retain(|path| path.exists());
     read.recent.retain(|path| path.exists());
     read
@@ -52,14 +66,55 @@ pub fn save_to(file: &Path, open: &[PathBuf]) {
         }
     }
     let mut recent = seen.clone();
-    recent.extend(load_from(file).recent.into_iter().filter(|path| !seen.contains(path)));
+    recent.extend(load_all(file).recent.into_iter().filter(|path| !seen.contains(path)));
     recent.truncate(MOST);
+    write(file, &Recent { open: seen, recent });
+}
+
+fn write(file: &Path, all: &Recent) {
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder).ok();
     }
-    if let Ok(text) = serde_json::to_string_pretty(&Recent { open: seen, recent }) {
+    if let Ok(text) = serde_json::to_string_pretty(all) {
         crate::agent::report::write_file(file, &text).ok();
     }
+}
+
+/// Remember that `project` was worked on, without saying that it is open.
+pub fn note_in(file: &Path, project: &Path) {
+    let project = std::path::absolute(project).unwrap_or_else(|_| project.to_path_buf());
+    let mut all = load_all(file);
+    all.recent.retain(|path| *path != project);
+    all.recent.insert(0, project);
+    all.recent.truncate(MOST);
+    write(file, &all);
+}
+
+pub fn note(project: &Path) {
+    note_in(&file(), project);
+}
+
+/// [`forget_in`] the user's own list.
+pub fn forget(project: &Path) -> bool {
+    forget_in(&file(), project)
+}
+
+/// Take `project` off the list. Returns whether it was on it. A folder that is gone is named by
+/// the path that was written down.
+pub fn forget_in(file: &Path, project: &Path) -> bool {
+    use crate::shared::programs::RealPath;
+    let absolute = std::path::absolute(project).unwrap_or_else(|_| project.to_path_buf());
+    let real = project.real_path().ok();
+    let is_it = |path: &PathBuf| *path == absolute || real.as_ref().is_some_and(|r| path.real_path().is_ok_and(|p| p == *r));
+    let mut all = load_all(file);
+    let before = all.open.len() + all.recent.len();
+    all.open.retain(|path| !is_it(path));
+    all.recent.retain(|path| !is_it(path));
+    let found = before != all.open.len() + all.recent.len();
+    if found {
+        write(file, &all);
+    }
+    found
 }
 
 #[cfg(test)]
@@ -77,6 +132,13 @@ mod tests {
         save_to(&file, std::slice::from_ref(&c));
         assert_eq!(load_from(&file), Recent { open: vec![c.clone()], recent: vec![c.clone(), a.clone(), b.clone()] });
         std::fs::remove_dir(&a).unwrap();
-        assert_eq!(load_from(&file).recent, [c, b]);
+        assert_eq!(load_from(&file).recent, [c.clone(), b.clone()]);
+        // What is gone stays written down, until it is forgotten.
+        save_to(&file, std::slice::from_ref(&c));
+        assert!(load_all(&file).recent.contains(&a));
+        note_in(&file, &b);
+        assert_eq!(load_all(&file).recent, [b.clone(), c.clone(), a.clone()]);
+        assert!(forget_in(&file, &a) && forget_in(&file, &c) && !forget_in(&file, &a));
+        assert_eq!(load_all(&file), Recent { open: vec![], recent: vec![b] });
     }
 }
