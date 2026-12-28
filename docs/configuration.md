@@ -13,7 +13,7 @@ For most settings a command-line option comes before an environment variable, wh
 | `~/.config/chennai/sessions.json`, `tabs.json` | The recent and open projects, and the tabs of the desktop interface |
 | `~/.config/chennai/rules.toml` | [Rules of your own](scan.md#rules-of-your-own), used by every scan and audit |
 | `~/.config/chennai/agents/` | Your prompts for slash commands, and roles in `agents/roles/` |
-| `~/.config/chennai/themes/` | Themes for the [desktop interface](desktop.md#themes) |
+| `~/.config/chennai/themes/` | Themes of your own, for [both](terminal.md#themes) [interfaces](desktop.md#themes) |
 | `~/.config/chennai/state.key` | The key that seals what chennai keeps about projects |
 | `.chennai/` and `.chen/` in a project | [Files of a project](#files-of-a-project) |
 
@@ -28,6 +28,7 @@ base_url = "https://api.deepseek.com"
 effort = "high"
 sandbox = "auto"
 terminal = "ghostty"
+theme = "auto"
 work_dir = "~/chennai-work"
 conversations = false
 
@@ -46,6 +47,7 @@ workflows = 1
 | `work_dir` | a folder, absolute or starting with `~/` | none | `--work-dir` | `CHENNAI_WORK_DIR` |
 | `sandbox` | `off`, `auto` or `require` | `off` | `--sandbox` | `CHENNAI_SANDBOX` |
 | `terminal` | `auto`, `ghostty`, `rex`, `tmux` or `off` | `auto` | `--terminal` | `CHENNAI_TERMINAL` |
+| `theme` | `auto`, `dark`, `light`, `no-color`, `16-color`, `ghostty` or the name of a [theme](terminal.md#themes) | `auto` | `--theme` | `NO_COLOR` |
 
 The provider has one more rule. When neither `--provider` nor `CHENNAI_PROVIDER` names one and `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL` is set, the provider is `anthropic`, whatever the file says. A name that is none of the three counts as `anthropic`.
 
@@ -78,7 +80,7 @@ These are the options of `chennai [path]`. `--sandbox` and `--work-dir` also wor
 | --- | --- | --- |
 | `--engine PATH` | found by itself | Path to the chennai-engine binary (atom mode only) |
 | `--source PATH` | the project folder | Source root for an atom or a binary |
-| `--theme NAME` | `dark` | `dark`, `light`, `no-color` or `16-color` ([themes](terminal.md#themes)) |
+| `--theme NAME` | `auto` | `auto`, `dark`, `light`, `no-color`, `16-color`, `ghostty` or the name of a [theme](terminal.md#themes) |
 | `--terminal NAME` | `auto` | `auto`, `ghostty`, `rex`, `tmux` or `off` ([Ghostty, Rex and tmux](terminals.md)) |
 | `--ask TEXT` | none | Ask a question without the interface and print the answer |
 | `--json` | off | Print a JSON document on stdout (with `--ask` or `--orchestrate`) |
@@ -119,7 +121,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | `--provider`, `--model`, `--api-key`, `--base-url`, `--effort`, `--no-thinking` | The model, as for `chennai` |
 | `--orchestrate`, `--role-model`, `--role-effort`, `--max-subagents`, `--turn-budget`, `--token-budget` | Orchestration, as for `chennai` |
 | `--min-severity`, `--export` | Reports and exports, as for `chennai` |
-| `--theme NAME` | `light`, `dark`, `system`, `ghostty` or the name of a theme. It is remembered in `gui.json` |
+| `--theme NAME` | `light`, `dark`, `system`, `ghostty` or the name of a theme. It is remembered in `gui.json`. Without it, what was chosen in the window counts, then `theme` of config.toml |
 | `--terminal NAME` | `auto`, `ghostty`, `rex`, `tmux` or `off` ([Ghostty, Rex and tmux](terminals.md#in-the-desktop-interface)) |
 
 `chennai gui` takes one project. It refuses `--ask`, `--json`, `--schema`, `--no-conversations` and the themes `no-color` and `16-color`, and hands `--api-key` over in the environment.
@@ -216,6 +218,7 @@ A sandboxed program may read the toolchains where these point, so that it finds 
 | --- | --- |
 | `NO_COLOR` | Set to anything but nothing, and without `--theme`, the terminal interface has no colors. `TERM=dumb` does the same |
 | `COLORTERM`, `TERM` | How many colors the terminal shows |
+| `COLORFGBG` | The colors of the terminal, as some terminals set them. The `auto` theme reads it when the terminal does not answer what its background is |
 | `VISUAL`, `EDITOR` | The editor that opens the place of a finding. `VISUAL` comes first |
 | `LC_ALL`, `LC_CTYPE`, `LANG` | On Linux, a locale without UTF-8 is replaced by `C.UTF-8` for the engine, atom and kosi |
 | `DISPLAY`, `WAYLAND_DISPLAY`, `WAYLAND_SOCKET` | On Linux, whether there is a screen for the desktop interface |
@@ -253,6 +256,7 @@ The desktop interface writes `~/.config/chennai/gui.json` itself. A file that it
 | --- | --- | --- | --- |
 | `theme` | `system`, `light` or `dark` | `system` | Light or dark for the window's own theme |
 | `scheme` | the name of a theme, `ghostty` or empty | empty | A colour theme. Empty means the window's own, which `theme` chooses |
+| `theme_chosen` | `true` or `false` | `false` | Whether a theme was chosen. Until then `theme` of config.toml counts |
 | `code_size` | 9 to 24, or 0 | 0, which is 13 | The size of the text of code |
 | `wrap` | `true` or `false` | `false` | Whether long lines of code wrap |
 | `width`, `height` | numbers | 1200 by 760 | The size of the window. A size below 860 by 560 is not used |

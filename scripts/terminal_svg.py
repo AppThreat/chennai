@@ -6,7 +6,8 @@
 The picture has its own dark background, so it reads the same on a light and on a dark page. Lines
 of boxes are drawn as shapes, so that they join whatever font the reader has. `--replace OLD=NEW`
 changes a text, such as the path of a temporary folder; the line keeps its length, because the
-difference is made up with spaces where the text ends.
+difference is made up with spaces where the text ends. `--background` and `--foreground` are the
+colors of a terminal other than the dark one, such as for a picture of a light theme.
 """
 
 import argparse
@@ -205,13 +206,17 @@ def draw(rows, title):
 
 
 def main():
+    global BACK, FORE
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("capture", nargs="?", help="a file with the capture (default: standard input)")
     parser.add_argument("-o", "--output", required=True)
     parser.add_argument("--title", default="chennai in a terminal")
     parser.add_argument("--replace", action="append", default=[], metavar="OLD=NEW")
+    parser.add_argument("--background", default=BACK, metavar="#RRGGBB")
+    parser.add_argument("--foreground", default=FORE, metavar="#RRGGBB")
     parser.add_argument("--rows", metavar="FIRST:LAST", help="keep these rows, counted from 0")
     args = parser.parse_args()
+    BACK, FORE = args.background, args.foreground
     source = open(args.capture, encoding="utf-8") if args.capture else sys.stdin
     rows = cells(source.read())
     if args.rows:

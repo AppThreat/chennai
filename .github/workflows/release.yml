@@ -161,6 +161,8 @@ jobs:
           mkdir -p standalone
           cp chennai-amd64 standalone/chennai
           cp chennai-engine-amd64 standalone/chennai-engine
+          # The terminal interface carries color themes of others, with their licences.
+          tail -n +1 tui/assets/themes/*-LICENSE.txt > standalone/THEME-LICENSES.txt
           tar czf chennai-linux-amd64.tar.gz -C standalone .
           shasum -a 256 chennai-linux-amd64.tar.gz > chennai-linux-amd64.tar.gz.sha256
       - name: Upload to GitHub Release
@@ -249,6 +251,8 @@ jobs:
           mkdir -p standalone
           cp chennai-arm64 standalone/chennai
           cp chennai-engine-arm64 standalone/chennai-engine
+          # The terminal interface carries color themes of others, with their licences.
+          tail -n +1 tui/assets/themes/*-LICENSE.txt > standalone/THEME-LICENSES.txt
           tar czf chennai-linux-arm64.tar.gz -C standalone .
           shasum -a 256 chennai-linux-arm64.tar.gz > chennai-linux-arm64.tar.gz.sha256
       - name: Upload to GitHub Release
@@ -329,6 +333,8 @@ jobs:
           mkdir -p standalone
           cp chennai-musl-amd64 standalone/chennai
           cp chennai-engine-musl-amd64 standalone/chennai-engine
+          # The terminal interface carries color themes of others, with their licences.
+          tail -n +1 tui/assets/themes/*-LICENSE.txt > standalone/THEME-LICENSES.txt
           tar czf chennai-linux-amd64-musl.tar.gz -C standalone .
           shasum -a 256 chennai-linux-amd64-musl.tar.gz > chennai-linux-amd64-musl.tar.gz.sha256
       - name: Upload to GitHub Release
@@ -429,6 +435,8 @@ jobs:
           mkdir -p standalone
           cp chennai-darwin-arm64 standalone/chennai
           cp chennai-engine-darwin-arm64 standalone/chennai-engine
+          # The terminal interface carries color themes of others, with their licences.
+          tail -n +1 tui/assets/themes/*-LICENSE.txt > standalone/THEME-LICENSES.txt
           tar czf chennai-darwin-arm64.tar.gz -C standalone .
           shasum -a 256 chennai-darwin-arm64.tar.gz > chennai-darwin-arm64.tar.gz.sha256
       - name: Upload to GitHub Release
@@ -544,6 +552,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path standalone
           Copy-Item chennai-win-amd64.exe standalone/chennai.exe
           Copy-Item chennai-engine-win-amd64.exe standalone/chennai-engine.exe
+          # The terminal interface carries color themes of others, with their licences.
+          Get-Content tui/assets/themes/*-LICENSE.txt | Set-Content standalone/THEME-LICENSES.txt
           Compress-Archive -Path standalone/* -DestinationPath chennai-windows-amd64.zip -Force
           $hash = (Get-FileHash -Algorithm SHA256 chennai-windows-amd64.zip).Hash.ToLower()
           Set-Content -Path chennai-windows-amd64.zip.sha256 -Value "$hash  chennai-windows-amd64.zip"

@@ -74,6 +74,8 @@ pub enum Request {
     Start(Start),
     /// Show the workflows.
     Workflows,
+    /// Choose the theme with this name, or show the picker.
+    Theme(Option<String>),
 }
 
 enum FromOpening {
@@ -801,6 +803,7 @@ impl Hub {
             entries.push(("close this session".into(), "Ctrl+T w".into(), Request::Close));
         }
         entries.extend(self.workflow_entries());
+        entries.push(("Choose a theme".into(), "The colors of chennai, as in :theme".into(), Request::Theme(None)));
         for (at, session) in self.sessions.iter().enumerate() {
             if at == self.current {
                 continue;

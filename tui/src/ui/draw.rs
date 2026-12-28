@@ -308,6 +308,23 @@ pub fn recede(frame: &mut Frame, theme: &Theme, area: Rect) {
     }
 }
 
+/// Give every cell that has the terminal's colors those of a theme that has a background of its
+/// own. It is done last, over everything that was drawn.
+pub fn paint(frame: &mut Frame, theme: &Theme) {
+    if theme.background == Color::Reset {
+        return;
+    }
+    let buffer = frame.buffer_mut();
+    for cell in &mut buffer.content {
+        if cell.bg == Color::Reset {
+            cell.bg = theme.background;
+        }
+        if cell.fg == Color::Reset {
+            cell.fg = theme.text;
+        }
+    }
+}
+
 /// The style of the title of a panel.
 pub fn title_style(theme: &Theme, focused: bool) -> Style {
     match focused {

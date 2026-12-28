@@ -58,6 +58,7 @@ EXCEPTIONS = {
     "FTP_PROXY": "only set to nothing in the containers that run tests",
     "APPDATA": "set by Windows, where npm keeps its global packages",
     "SystemRoot": "set by Windows",
+    "from_config": "kept in memory only, never written to gui.json",
     "--events": "hidden, for a program that runs chennai",
     "--atom-copy": "hidden, for a program that runs chennai",
     "make-bom": "hidden command, for an interface that shows the SBOM",

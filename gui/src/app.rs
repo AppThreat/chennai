@@ -3,7 +3,8 @@
 use std::time::Duration;
 use crate::args::Args;
 use crate::state::settings::Settings;
-use crate::state::themes::Places;
+use chennai::config::Config;
+use chennai::themes::Places;
 use crate::state::projects::{self, Sessions};
 use crate::state::{Section, State};
 use crate::{bridge, environment, menu, views};
@@ -261,6 +262,10 @@ pub fn run(args: Args) -> Result<(), String> {
         if let Some(why) = state.themes.problem.take() {
             return Err(format!("--theme is light, dark, system, ghostty or the name of a theme. {why}"));
         }
+    } else if let Some(Ok(word)) = Config::theme()
+        && state.settings.follow_config(&word)
+    {
+        state.load_theme();
     }
     state.shell = environment::ask_in_background();
     let (width, height) = (state.settings.width, state.settings.height);

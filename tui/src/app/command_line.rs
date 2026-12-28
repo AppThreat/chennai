@@ -645,6 +645,7 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
     s.push_str("  bom [filter]                 Show the CycloneDX SBOM components\n");
     s.push_str("  :memory list                 List per-project facts (also: show <n>, forget <n>, save [<n>], prune)\n");
     s.push_str("  :session                     What chennai keeps here (also: clear, archive, delete, then confirm)\n");
+    s.push_str("  :theme [name]                Choose the colors, from a list or by name\n");
     s.push_str("  :conversations               What was asked here before (:conversations N takes one up)\n");
 
     // Run a tool directly. These are the same tools the AI agent calls — humans can

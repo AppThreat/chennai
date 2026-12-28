@@ -18,6 +18,7 @@ mod status;
 mod summary;
 mod table;
 pub mod theme;
+pub mod theme_picker;
 
 use crate::app::{App, Panel, Screen};
 use agent::render_agent_transcript;
@@ -34,8 +35,11 @@ use ratatui::style::Style;
 use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
 use ratatui::Frame;
 
+pub use draw::paint;
+
 pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme) {
     render_in(frame, app, theme, frame.area());
+    paint(frame, theme);
 }
 
 /// Draw a session into `area`, which is the screen or what a strip of sessions leaves of it. What
@@ -289,6 +293,16 @@ mod tests {
                     drawn(app, &theme, width, height);
                 }
             }
+        }
+        // The list of themes lies over a screen.
+        let mut appearance = theme_picker::tests::appearance(std::path::Path::new("unused"), theme::Wanted::Dark, None);
+        appearance.open();
+        for c in odd.chars().take(12) {
+            appearance.key(ratatui::crossterm::event::KeyCode::Char(c).into());
+        }
+        for (width, height) in widths.into_iter().flat_map(|w| (1..=13).chain([24]).map(move |h| (w, h))) {
+            let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| appearance.render(frame)).unwrap();
         }
     }
 

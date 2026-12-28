@@ -47,6 +47,7 @@ pub mod setup;
 pub mod shared;
 pub mod startup;
 pub mod terminals;
+pub mod themes;
 pub mod tree;
 pub mod ui;
 pub mod views;

@@ -7,7 +7,11 @@ use chennai::hub::Hub;
 use chennai::shared;
 use chennai::startup::{Host, Notice};
 use chennai::terminals::{Kind, Opened, Place};
-use chennai::ui::theme::Theme;
+use chennai::config::Config;
+use chennai::terminals::background::{self, Answer, Late};
+use chennai::themes::Places;
+use chennai::ui::theme::{Asked, Terminal, Wanted};
+use chennai::ui::theme_picker::Appearance;
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton, MouseEventKind},
     execute,
@@ -116,9 +120,33 @@ pub fn restore() {
     let _ = execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::Show);
 }
 
+/// Ask the terminal for its background, unless nothing is colored or it cannot be asked.
+fn ask_background(wanted: &Wanted) -> Answer {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        // The console of Linux takes the question for a command about its palette.
+        let can = !matches!(std::env::var("TERM").as_deref(), Ok("linux" | "dumb"));
+        if can && *wanted != Wanted::NoColor && io::stdin().is_terminal() && io::stdout().is_terminal() {
+            return background::ask(io::stdin().as_fd(), io::stdout().as_fd(), background::WAIT);
+        }
+    }
+    let _ = (wanted, background::WAIT);
+    Answer::default()
+}
+
+/// The colors for a terminal with the background `color`, and why they are not those asked for.
+fn appearance(asked: &Asked, color: Option<u32>) -> (Appearance, Option<String>) {
+    let env = |name: &str| std::env::var(name).ok();
+    let terminal = Terminal::new(env, color);
+    let file = Config::config_dir().join("config.toml");
+    let (appearance, problem) = Appearance::new(asked.wanted.clone(), terminal, Places::of_user(), file);
+    (appearance.with_no_color(env("NO_COLOR").is_some_and(|v| !v.is_empty())), problem)
+}
+
 /// Take the screen, show the sessions until they are left, and give the screen back. An editor that
 /// draws in a terminal opens in a split of `split`, where there is one.
-pub fn run(mut hub: Hub, theme: &Theme, split: Option<Kind>) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(mut hub: Hub, asked: Asked, split: Option<Kind>) -> Result<(), Box<dyn std::error::Error>> {
     // The message of a panic is lost on the other screen, and the shell gets a raw terminal.
     let drawing = thread::current().id();
     let before = std::panic::take_hook();
@@ -129,12 +157,24 @@ pub fn run(mut hub: Hub, theme: &Theme, split: Option<Kind>) -> Result<(), Box<d
         before(panic);
     }));
     enable_raw_mode()?;
+    // Before the interface takes input, so that what is typed meanwhile is not lost.
+    let mut answer = ask_background(&asked.wanted);
+    let (appearance, problem) = appearance(&asked, answer.color);
+    if let Some(problem) = asked.problem.or(problem) {
+        hub.with_current(|driver| driver.app.status = chennai::views::one_line(&problem).to_string());
+    }
+    let mut view = View::default();
+    view.appearance = Some(appearance);
+    for key in std::mem::take(&mut answer.typed) {
+        sessions::key(&mut hub, &mut view, key);
+    }
+    let late = answer.late.then(Late::new);
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = ratatui::Terminal::new(backend)?;
 
-    let result = run_app(&mut terminal, &mut hub, theme, split);
+    let result = run_app(&mut terminal, &mut hub, view, late, split);
 
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
@@ -148,10 +188,11 @@ pub fn run(mut hub: Hub, theme: &Theme, split: Option<Kind>) -> Result<(), Box<d
 fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     terminal: &mut ratatui::Terminal<B>,
     hub: &mut Hub,
-    theme: &Theme,
+    mut view: View,
+    mut late: Option<Late>,
     split: Option<Kind>,
 ) -> io::Result<()> {
-    let mut view = View::default();
+    let theme = chennai::ui::theme::Theme::dark();
     // The projects that were written down last, to offer them when chennai is started again.
     let mut remembered = Vec::new();
     let mut frames = Frames::new(Instant::now());
@@ -159,6 +200,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     loop {
         shared::run::hold_if_stopping();
         frames.changed |= hub.tick();
+        frames.changed |= sessions::tick(hub, &mut view);
         if frames.due(Instant::now(), hub.animating()) {
             hub.spinner = hub.spinner.wrapping_add(1);
             hub.with_current(|driver| driver.app.advance_spinner());
@@ -177,7 +219,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
             frames.changed = true;
         }
         if std::mem::take(&mut frames.changed) {
-            terminal.draw(|frame| sessions::draw(frame, hub, &mut view, theme))?;
+            terminal.draw(|frame| sessions::draw(frame, hub, &mut view, &theme))?;
         }
 
         let open = hub.paths();
@@ -195,7 +237,11 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
         let event = event::read()?;
         frames.changed = changes_the_screen(&event);
         match event {
-            Event::Key(key) if key.kind == KeyEventKind::Press => sessions::key(hub, &mut view, key),
+            Event::Key(key) if key.kind == KeyEventKind::Press => {
+                if !late.as_mut().is_some_and(|late| late.takes(&key)) {
+                    sessions::key(hub, &mut view, key);
+                }
+            }
             Event::Mouse(m) => sessions::mouse(hub, &mut view, m),
             _ => {}
         }
