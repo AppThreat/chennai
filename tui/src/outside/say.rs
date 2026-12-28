@@ -44,11 +44,13 @@ fn forms(file: &str) -> [String; 3] {
     [format!("`{plain}`"), plain, inline(file)]
 }
 
+/// The files of one line by their forms, and the lengths of these, the longest first.
+type Named<'a> = (HashMap<String, &'a str>, BTreeSet<Reverse<usize>>);
+
 /// One pass over `text`: where it has `:` and a number, what stands before is looked up among the
 /// files that have a place at that line.
 fn linked<'a>(text: &str, places: impl Iterator<Item = Place<'a>>, root: &Path, links: &Links) -> String {
-    // For each line, the forms of its files, and how long these are, the longest first.
-    let mut at_line: HashMap<u32, (HashMap<String, &str>, BTreeSet<Reverse<usize>>)> = HashMap::new();
+    let mut at_line: HashMap<u32, Named> = HashMap::new();
     let places: BTreeSet<Place> = places.filter(|(file, _)| !file.is_empty()).collect();
     for (file, line) in places {
         let Some(line) = line else { continue };
