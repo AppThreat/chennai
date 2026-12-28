@@ -11,6 +11,7 @@ mod support;
 
 use chennai::agent::coverage::Coverage;
 use chennai::agent::finding::{Finding, Severity};
+use chennai::agent::report::{View, write_files};
 use chennai_gui::app::{MIN, SIZE, app_sized};
 use chennai_gui::state::settings::Theme;
 use chennai_gui::state::{Section, State};
@@ -138,6 +139,10 @@ fn write_the_screenshots_of_triage_and_the_findings_over_time() {
                 s.start_workflow(chennai::hub::Start::Scan, tx);
             });
             until!(stepper, move |s: &State| {
+                s.workflows_here().filter(|w| w.status == chennai::hub::Status::Done).count() == at + 1
+            });
+            update!(stepper, |s: &mut State, _: &mut rune::Tx| sealed(s));
+            until!(stepper, move |s: &State| {
                 s.app().is_some_and(|a| a.trend.series.first().is_some_and(|series| series.points.len() == at + 1))
             });
             if at == 0 {
@@ -173,4 +178,18 @@ fn write_the_screenshots_of_triage_and_the_findings_over_time() {
         update!(stepper, |s: &mut State, _: &mut rune::Tx| s.toasts.clear());
         write!(stepper, shots.join(format!("triage-end-{tag}.png")));
     }
+}
+
+/// Seal the report of each kept run, as the chennai that writes it does, and count again.
+fn sealed(s: &mut State) {
+    let Some(project) = s.hub.project(s.shown) else { return };
+    let runs = project.driver.reports_dir().join("runs");
+    for run in std::fs::read_dir(runs).into_iter().flatten().flatten() {
+        let report = run.path().join("report.json");
+        let text = std::fs::read_to_string(&report).ok();
+        if let Some(document) = text.and_then(|t| serde_json::from_str(&t).ok()) {
+            write_files(&document, &run.path(), None, &View::default(), &[]);
+        }
+    }
+    project.driver.load_trend();
 }

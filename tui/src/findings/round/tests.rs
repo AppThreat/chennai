@@ -129,3 +129,56 @@ fn the_key_and_the_command_start_a_round_and_the_key_for_fixes_opens_the_page() 
     app.execute(":triage");
     assert!(app.in_triage(), "{}", app.status);
 }
+
+/// The same finding as a rescan reports it after its code was edited.
+fn edited(line: u32, title: &str) -> Finding {
+    let mut finding = of(line, title);
+    finding.code_digest = Some("edited".into());
+    finding.remediation = Some("Use the new helper.".into());
+    finding
+}
+
+#[test]
+fn the_words_of_a_round_follow_a_finding_whose_code_changed() {
+    let (_dir, mut app) = app();
+    app.start_triage();
+    app.merge_findings(vec![edited(9, "Two")]);
+    let words = &app.round.as_ref().unwrap().words;
+    assert!(words.iter().any(|l| l.text.contains("Use the new helper.")));
+}
+
+#[test]
+fn a_reason_is_dropped_when_the_code_that_it_is_about_changed() {
+    let (_dir, mut app) = app();
+    app.ask_reason();
+    app.merge_findings(vec![edited(9, "Two")]);
+    assert_eq!(app.findings.asking, None);
+}
+
+#[test]
+fn taking_a_decision_back_writes_none_about_code_that_has_changed() {
+    let (dir, mut app) = app();
+    app.accept_finding();
+    app.findings.asking = Some("a test".into());
+    app.dismiss_finding();
+    app.findings.pick("F-Two");
+    app.merge_findings(vec![edited(9, "Two")]);
+    app.undo_decision();
+    let two = app.findings.all.iter().find(|f| f.id == "F-Two").unwrap();
+    assert_eq!(two.triage, None, "{}", app.status);
+    let kept = std::fs::read_to_string(dir.path().join(".chen/triage.json")).unwrap();
+    assert!(!kept.contains("\"accepted\""), "{kept}");
+}
+
+#[test]
+fn a_step_about_a_finding_that_is_gone_is_not_said_to_be_taken_back() {
+    let (_dir, mut app) = app();
+    app.start_triage();
+    app.triage_accept();
+    app.findings.refreshing = true;
+    let rest = vec![of(5, "One"), of(12, "Three")];
+    app.finish_scan(Ok(crate::findings::Outcome { findings: rest, left_out: Vec::new(), complete: true }));
+    app.triage_undo();
+    assert!(app.status.contains("not in the new analysis"), "{}", app.status);
+    assert_eq!(app.round.as_ref().unwrap().counts().accepted, 1);
+}

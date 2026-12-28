@@ -46,7 +46,7 @@ fn run(runs: &Path, name: &str, kind: &str, high: usize, since: Option<&str>) {
         "coverage": coverage,
         "change": change,
     });
-    std::fs::write(folder.join("report.json"), document.to_string()).unwrap();
+    crate::agent::seal::write(&folder.join("report.json"), &document.to_string()).unwrap();
 }
 
 #[test]
@@ -69,4 +69,29 @@ fn runs_of_other_kinds_and_scopes_have_series_of_their_own() {
     assert_eq!(totals, [3, 2]);
     assert!(trend.series[0].points.iter().all(|p| p.complete));
     assert_eq!(read(&dir.path().join("none")), Trend::default());
+}
+
+#[test]
+fn a_report_that_chennai_did_not_write_is_not_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let runs = dir.path().join("runs");
+    run(&runs, "20260101-100000-scan-1-1", "scan", 3, None);
+    run(&runs, "20260102-100000-scan-1-2", "scan", 1, None);
+    let report = runs.join("20260102-100000-scan-1-2").join("report.json");
+    let made_up = std::fs::read_to_string(&report).unwrap().replace("\"High\"", "\"Low\"");
+    assert!(made_up.contains("\"Low\""));
+    std::fs::write(&report, made_up).unwrap();
+    let totals: Vec<usize> = read(&runs).series[0].points.iter().map(Point::total).collect();
+    assert_eq!(totals, [3]);
+}
+
+#[test]
+fn many_runs_of_other_kinds_do_not_push_scans_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let runs = dir.path().join("runs");
+    run(&runs, "20260101-100000-scan-1-1", "scan", 3, None);
+    for i in 0..40 {
+        run(&runs, &format!("20260102-1000{i:02}-patch-1-{}", i + 2), "patch", 0, None);
+    }
+    assert_eq!(read(&runs).series.first().map(|s| s.points.len()), Some(1));
 }

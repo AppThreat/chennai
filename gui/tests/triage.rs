@@ -2,7 +2,7 @@
 
 mod support;
 
-use chennai::findings::Counts;
+use chennai::findings::{Counts, Outcome};
 use chennai_gui::state::{Section, State};
 use rune::{Key, Mods, Runtime};
 use support::*;
@@ -92,4 +92,44 @@ fn a_round_stays_while_another_page_is_looked_at() {
     rt.state.jobs.handle().unwrap().update(move |s, tx| s.show_finding(&id, tx));
     settle(&mut rt);
     assert!(!rt.state.in_triage() && has(&rt, "list-pane"));
+}
+
+/// A new analysis in which the finding of this title is gone, or else was edited.
+fn analyzed_again(rt: &mut Runtime<State>, title: &'static str, gone: bool) {
+    rt.state.jobs.handle().unwrap().update(move |s, _| {
+        let app = s.app_mut().unwrap();
+        let mut findings = app.findings.all.clone();
+        if gone {
+            findings.retain(|f| !f.title.contains(title));
+            app.finish_scan(Ok(Outcome { findings, left_out: Vec::new(), complete: true }));
+        } else {
+            findings.retain(|f| f.title.contains(title));
+            findings[0].code_digest = Some("edited".into());
+            app.merge_findings(findings);
+        }
+        s.refresh();
+    });
+    settle(rt);
+}
+
+fn decided(rt: &Runtime<State>) -> Vec<String> {
+    let all = &rt.state.app().unwrap().findings.all;
+    all.iter().filter(|f| f.triage.is_some()).map(|f| f.title.clone()).collect()
+}
+
+#[test]
+fn a_reason_dismisses_only_the_finding_that_it_was_asked_about() {
+    for (round, gone) in [(true, true), (true, false), (false, true), (false, false)] {
+        let (_dir, mut rt) = opened();
+        if round {
+            text(&mut rt, "T");
+        }
+        text(&mut rt, "x");
+        text(&mut rt, "only a test");
+        analyzed_again(&mut rt, "shell command", gone);
+        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(decided(&rt), Vec::<String>::new(), "round {round}, gone {gone}");
+        assert!(!rt.state.modal());
+        assert!(rt.state.toasts.iter().any(|t| t.text.contains("Nothing was dismissed")), "round {round}, gone {gone}");
+    }
 }

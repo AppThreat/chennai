@@ -217,6 +217,7 @@ impl Findings {
     /// chosen and typed stays.
     pub(crate) fn renew(&mut self, outcome: Outcome) {
         let chosen = self.selected().map(|f| f.id.clone());
+        let code = self.selected().and_then(|f| f.code_digest.clone());
         let filter = std::mem::take(&mut self.filter);
         let severities = std::mem::take(&mut self.severities);
         let undo = std::mem::take(&mut self.undo);
@@ -232,8 +233,9 @@ impl Findings {
         if pane != Pane::Explained {
             self.pane = pane;
         }
-        // A reason is not to be recorded for another finding than it was typed for.
-        if self.selected().map(|f| &f.id) == chosen.as_ref() {
+        // A reason is not to be recorded for another finding, or other code, than it was typed for.
+        let same = self.selected().map(|f| (&f.id, &f.code_digest)) == chosen.as_ref().map(|id| (id, &code));
+        if same {
             self.asking = asking;
         }
     }

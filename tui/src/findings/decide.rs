@@ -19,6 +19,8 @@ const MAX_UNDO: usize = 100;
 pub struct Undo {
     pub(super) id: String,
     pub(super) before: Option<Triage>,
+    /// The digest of the code that the decision was about.
+    code: Option<String>,
     /// Decided in one step with the decision before it, so both are taken back together.
     together: bool,
 }
@@ -168,7 +170,8 @@ impl App {
             let finding = &mut self.findings.all[i];
             let before = finding.triage.clone();
             finding.set_triage(Some(triage.clone()));
-            self.findings.undo.push(Undo { id: finding.id.clone(), before, together: number > 0 });
+            let code = finding.code_digest.clone();
+            self.findings.undo.push(Undo { id: finding.id.clone(), before, code, together: number > 0 });
         }
         let over = self.findings.undo.len().saturating_sub(MAX_UNDO.max(done));
         self.findings.undo.drain(..over);
@@ -199,11 +202,18 @@ impl App {
             self.decide(None);
             return;
         }
+        let gone = self.findings.last_decided().is_some_and(|id| !self.findings.all.iter().any(|f| f.id == id));
+        if gone {
+            self.status = "not undone: the finding is not in the new analysis".into();
+            return;
+        }
         // The last one comes first.
         let mut step = Vec::new();
         for last in self.findings.undo.iter().rev() {
             let Some(at) = self.findings.all.iter().position(|f| f.id == last.id) else { break };
-            step.push((at, last.before.clone()));
+            // What was decided before is not said again about code that has changed since.
+            let same = self.findings.all[at].code_digest == last.code;
+            step.push((at, last.before.clone().filter(|_| same)));
             if !last.together {
                 break;
             }
@@ -288,7 +298,8 @@ impl App {
         finding.set_triage(triage);
         let aside = set_aside(finding);
         let name = name_of(finding);
-        self.findings.undo.push(Undo { id: id.clone(), before, together: false });
+        let code = finding.code_digest.clone();
+        self.findings.undo.push(Undo { id: id.clone(), before, code, together: false });
         if self.findings.undo.len() > MAX_UNDO {
             self.findings.undo.remove(0);
         }

@@ -644,7 +644,11 @@ impl State {
         if about.is_empty() {
             return;
         }
-        let mut reason = findings::Reason { about, ..Default::default() };
+        let code = self.app().map_or_else(Vec::new, |a| {
+            let of = |id: &String| a.findings.all.iter().find(|f| f.id == *id).and_then(|f| f.code_digest.clone());
+            about.iter().map(of).collect()
+        });
+        let mut reason = findings::Reason { about, code, ..Default::default() };
         reason.text.focused = true;
         self.findings.reason = Some(reason);
         tx.focus("reason", false);

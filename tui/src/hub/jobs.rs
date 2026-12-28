@@ -550,7 +550,7 @@ impl Hub {
         let (folder, id) = (driver.reports_dir().join(workflow::RUNS), session.id);
         let (past, loaded, waker) = (self.past.clone(), self.past_loaded.clone(), self.waker.clone());
         std::thread::spawn(move || {
-            let found = read_past(&folder);
+            let found = read_past(&folder, PAST_LISTED, |_| true);
             past.lock().unwrap_or_else(PoisonError::into_inner).insert(id, found);
             loaded.store(true, Ordering::SeqCst);
             waker.wake();
@@ -562,14 +562,15 @@ impl Hub {
 const PAST_LISTED: usize = 30;
 const PAST_LOOKED_AT: usize = 10_000;
 
-/// The sealed records of the newest run folders in `runs`.
-pub(crate) fn read_past(runs: &Path) -> Vec<Past> {
+/// The sealed records of the newest `most` run folders in `runs` whose name is `wanted`.
+pub(crate) fn read_past(runs: &Path, most: usize, wanted: impl Fn(&str) -> bool) -> Vec<Past> {
     if !runs.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return Vec::new();
     }
     let entries = std::fs::read_dir(runs).into_iter().flatten().flatten().take(PAST_LOOKED_AT);
     let mut folders: Vec<_> = entries
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| wanted(&e.file_name().to_string_lossy()))
         .map(|e| (e.file_name(), e.path()))
         .collect();
     // A name begins with the time.
@@ -579,7 +580,7 @@ pub(crate) fn read_past(runs: &Path) -> Vec<Past> {
         let running = workflow::is_followed(&folder);
         Some(Past { name: crate::views::one_line(&name.to_string_lossy()), folder, record, running })
     };
-    folders.into_iter().take(PAST_LISTED).filter_map(read).collect()
+    folders.into_iter().take(most).filter_map(read).collect()
 }
 
 /// A folder for a new run below the reports of the session.

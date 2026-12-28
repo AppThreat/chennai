@@ -273,6 +273,7 @@ impl App {
                 } else {
                     self.findings.accept(outcome);
                 }
+                self.refresh_round();
                 self.findings.missed = missed;
                 self.status = self.findings_status();
             }
@@ -376,6 +377,7 @@ impl App {
             self.status = match result {
                 Ok(outcome) => {
                     self.findings.renew(outcome);
+                    self.refresh_round();
                     if more {
                         self.still_to_be_looked_at();
                     }
@@ -395,6 +397,7 @@ impl App {
         match result {
             Ok(outcome) => {
                 self.findings.accept(outcome);
+                self.refresh_round();
                 if more {
                     self.still_to_be_looked_at();
                 }
@@ -448,6 +451,7 @@ impl App {
             complete: self.findings.complete,
         };
         self.findings.renew(outcome);
+        self.refresh_round();
         counts
     }
 
