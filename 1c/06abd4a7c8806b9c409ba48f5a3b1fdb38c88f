@@ -1,0 +1,59 @@
+tui/src/bom/atom_gen.rs
+  s_c158a6ffa3141b::t_b98558eeb5b153 339-352
+tui/src/scan/rules.rs
+  s_c158a6ffa3141b::t_b03797c5505edc 166-167,169
+engine/src/test/scala/io/appthreat/chennai/engine/SourceNamesTests.scala
+  s_c158a6ffa3141b::t_b03797c5505edc 48-61
+tui/src/startup/atom.rs
+  s_c158a6ffa3141b::t_b98558eeb5b153 24,29
+tui/src/analysis.rs
+  s_c158a6ffa3141b::t_b98558eeb5b153 134-139
+tui/src/mcp/project.rs
+  s_c158a6ffa3141b::t_b98558eeb5b153 48-49,59,70,230,234-236
+tui/src/startup/project.rs
+  s_c158a6ffa3141b::t_b98558eeb5b153 56-60,201,348-349
+tui/src/analysis/current.rs
+  s_c158a6ffa3141b::t_b98558eeb5b153 27-28,63,65-68,144-145,156,176-180,203-215,240,251,291-292,299-303,346-368,445-446,458-459
+  s_c158a6ffa3141b::t_2bbb907ac88ee5 530-554
+  s_c158a6ffa3141b::t_314707fbb3b273 529
+tui/src/cli/audit.rs
+  s_c158a6ffa3141b::t_b98558eeb5b153 86-90,230,241-244
+tui/src/scan/mod.rs
+  s_c158a6ffa3141b::t_b03797c5505edc 363
+tui/src/scan/run.rs
+  s_c158a6ffa3141b::t_b98558eeb5b153 226,229-233,592,597-614,783-786
+tui/src/startup.rs
+  s_c158a6ffa3141b::t_b98558eeb5b153 278-284
+tui/src/scan/tests.rs
+  s_c158a6ffa3141b::t_0cff49bbfebb9b 899-901
+  s_c158a6ffa3141b::t_7e9da4aeb15bdd 862-898,902-911
+  s_c158a6ffa3141b::t_fb634c092b8db7 861
+engine/src/main/scala/io/appthreat/chennai/engine/SourceNames.scala
+  s_c158a6ffa3141b::t_b98558eeb5b153 18-19,24,40,42-46
+tui/src/cli/headless.rs
+  s_c158a6ffa3141b::t_b98558eeb5b153 50-54
+docs/scan.md
+  s_c158a6ffa3141b::t_b03797c5505edc 17
+tui/src/shared/slots.rs
+  s_c158a6ffa3141b::t_ac478dfc03b30a 176-179,182-183
+README.md
+  s_c158a6ffa3141b::t_b03797c5505edc 117
+tui/src/scan/files.rs
+  s_c158a6ffa3141b::t_b98558eeb5b153 260-264
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1c06abd4a7c8806b9c409ba48f5a3b1fdb38c88f",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
