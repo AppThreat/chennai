@@ -1,0 +1,39 @@
+docs/project-files.md
+  s_c158a6ffa3141b::t_7b21771866c1c6 25-27
+engine/src/main/scala/io/appthreat/chennai/engine/handlers/GuardHandler.scala
+  s_1bf157f241c2c0::t_3c84d990784d99 1318-1320
+tui/src/bom/atom_cache.rs
+  s_c158a6ffa3141b::t_22e43431cc2c03 40,45-54,59,97-99,101,107-113,116,119-123,128,132-133,155-156,158,163-167,171,177,184,301-323,349-361
+tui/src/scan/mod.rs
+  s_c158a6ffa3141b::t_1a4bfe5a124e91 644-645
+tui/src/shared/places.rs
+  s_c158a6ffa3141b::t_b568e7abdbb99c 234-235,240-241,244-254,508-531
+tui/tests/scan/node/src/proxy.js
+  s_c158a6ffa3141b::t_8a5b1e82f91439 1-15
+tui/tests/scan/php/index.php
+  s_c158a6ffa3141b::t_f4e66c0cf13d0f 33-42,45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1f1f698080757e39e850c1dab9f02681ae129c93",
+  "prompts": {},
+  "sessions": {
+    "s_1bf157f241c2c0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8e6b90f3-034c-434f-a790-29e448c71fa7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    },
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
