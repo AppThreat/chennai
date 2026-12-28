@@ -5,16 +5,15 @@ use super::place::{self, Anchor};
 use super::wire::{Encoding, uri_below};
 use crate::agent::explain::stops;
 use crate::agent::finding::Finding;
-use crate::agent::fingerprint::relative_file;
 use crate::agent::triage::{self, Decisions};
 use crate::agent::{seal, shell::confine_path};
 use crate::findings::set_aside;
 use crate::scan::source::Sources;
 use crate::shared::programs::RealPath;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Component, Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 /// The most findings of one report that are looked at.
 const MAX_FINDINGS: usize = 2000;
@@ -47,6 +46,10 @@ pub struct Held {
     anchors: Vec<Anchor>,
     /// What the files of the finding held when it was last placed.
     placed: Option<u64>,
+    /// Whether no move of its lines gave the code that was scanned.
+    lost: bool,
+    /// Whether it waits to be placed, since a refresh takes only so long.
+    pub pending: bool,
     /// `None` where its code is not the code that was scanned.
     pub shown: Option<Shown>,
 }
@@ -97,8 +100,14 @@ impl Project {
 
     /// The part below the folder of the file at `path`, when it lies in it once links are followed.
     pub fn relative(&self, path: &Path) -> Option<String> {
-        let real = crate::shared::places::resolved(path);
-        let relative = real.strip_prefix(&self.root).ok()?.to_str()?.replace('\\', "/");
+        self.relative_resolved(&crate::shared::places::resolved(path))
+    }
+
+    /// [`Project::relative`] for a path whose links are followed already.
+    pub fn relative_resolved(&self, real: &Path) -> Option<String> {
+        let relative = real.strip_prefix(&self.root).ok()?.to_str()?;
+        // Elsewhere a backslash is a part of a name.
+        let relative = if cfg!(windows) { relative.replace('\\', "/") } else { relative.to_string() };
         below(&relative).then_some(relative)
     }
 
@@ -110,21 +119,21 @@ impl Project {
         watched
     }
 
-    /// The stamps of the report, the decisions and the files that findings are in.
-    fn stamps(&self) -> Vec<Stamp> {
-        let mut files: Vec<String> = self.held.iter().filter_map(|h| self.file_of(&h.finding)).collect();
-        files.sort();
+    /// The stamps of the files that the paths of the findings go through.
+    fn file_stamps(&self) -> impl Iterator<Item = Stamp> {
+        let mut files: Vec<&str> = self.names.values().map(String::as_str).filter(|f| below(f)).collect();
+        files.sort_unstable();
         files.dedup();
-        let files = files.iter().map(|f| self.root.join(f));
-        self.watched().into_iter().chain(files).map(|p| stamp(&p)).collect()
+        files.into_iter().map(|f| stamp(&self.root.join(f)))
     }
 
     /// Whether another program, or the editor, wrote one of them since they were last read.
     pub fn changed(&self) -> bool {
-        self.stamps != self.stamps()
+        let now = self.watched().into_iter().map(|p| stamp(&p)).chain(self.file_stamps());
+        !now.eq(self.stamps.iter().copied())
     }
 
-    fn file_of(&self, finding: &Finding) -> Option<String> {
+    pub fn file_of(&self, finding: &Finding) -> Option<String> {
         let relative = self.name(&finding.sink.file);
         below(relative).then(|| relative.to_string())
     }
@@ -136,9 +145,14 @@ impl Project {
 
     /// Read the report and the decisions again.
     pub fn load(&mut self) {
-        let before = self.stamps.get(..2).map(<[_]>::to_vec);
-        self.stamps = self.watched().iter().map(|p| stamp(p)).collect();
-        let same_report = before.as_deref() == self.stamps.get(..2);
+        self.load_then(|| {});
+    }
+
+    /// [`Project::load`], with `read` called when the report and the decisions have been read.
+    pub(super) fn load_then(&mut self, read: impl FnOnce()) {
+        // Taken before reading, so that what is written meanwhile is noticed.
+        let stamps: Vec<Stamp> = self.watched().iter().map(|p| stamp(p)).collect();
+        let same_report = self.stamps.get(..2) == stamps.get(..2);
         let mut old = std::mem::take(&mut self.held);
         (self.problem, self.over) = (None, 0);
         match self.read() {
@@ -148,18 +162,20 @@ impl Project {
                     // What was seen of the code belongs to the scan that saw it.
                     let seen = old.iter_mut().find(|h| same_report && h.finding.fingerprint == finding.fingerprint);
                     let anchors = seen.map(|h| std::mem::take(&mut h.anchors)).unwrap_or_default();
-                    self.held.push(Held { finding, anchors, placed: None, shown: None });
+                    self.held.push(Held { finding, anchors, placed: None, lost: false, pending: false, shown: None });
                 }
             }
             Err(why) => self.problem = Some(why),
         }
+        read();
         self.names.clear();
         for file in self.held.iter().flat_map(|h| files(&h.finding)) {
             if !self.names.contains_key(file) {
-                self.names.insert(file.to_string(), relative_file(self.root.to_str(), file));
+                let relative = self.relative(&self.root.join(file));
+                self.names.insert(file.to_string(), relative.unwrap_or_else(|| file.to_string()));
             }
         }
-        self.stamps = self.stamps();
+        self.stamps = stamps.into_iter().chain(self.file_stamps()).collect();
     }
 
     fn read(&mut self) -> Result<Vec<Finding>, String> {
@@ -179,35 +195,43 @@ impl Project {
         Ok(findings)
     }
 
-    /// Say where every finding is now. One whose files are as they were stays where it is.
-    pub fn place(&mut self, open: &Open, encoding: Encoding) {
+    /// Say where every finding is now. One whose files are as they were stays where it is. After
+    /// `until` the rest wait, and are not shown until then. Returns whether some wait.
+    pub fn place(&mut self, open: &Open, encoding: Encoding, until: Instant) -> bool {
         let mut held = std::mem::take(&mut self.held);
         let mut sources = self.sources(&held, open);
         let mut digests = HashMap::new();
+        let (mut placed, mut wait) = (0, false);
         for held in &mut held {
             let mut state = DefaultHasher::new();
             for file in files(&held.finding) {
                 let digest = digests.entry(file.to_string()).or_insert_with(|| {
-                    let mut lines = DefaultHasher::new();
-                    sources.lines(file).hash(&mut lines);
-                    lines.finish()
+                    let mut content = DefaultHasher::new();
+                    sources.content(file).hash(&mut content);
+                    content.finish()
                 });
                 digest.hash(&mut state);
             }
             let now = Some(state.finish());
-            if held.placed != now {
+            held.pending = held.placed != now && placed > 0 && Instant::now() >= until;
+            if held.pending {
+                (held.shown, held.placed, wait) = (None, None, true);
+            } else if held.placed != now {
+                placed += 1;
                 held.placed = now;
-                held.shown = self.shown(&held.finding, &mut held.anchors, &mut sources, encoding);
+                held.shown = self.shown(&held.finding, &mut held.anchors, &mut held.lost, &mut sources, encoding);
             }
         }
         drop(sources);
         self.held = held;
+        wait
     }
 
     /// The code of the project, with what the editor holds in the place of what is on the disk.
     pub fn sources<'a>(&'a self, held: &[Held], open: &Open) -> Sources<'a> {
         let mut sources = Sources::new(self.root.to_str());
-        for file in held.iter().flat_map(|h| files(&h.finding)) {
+        let mut seen = HashSet::new();
+        for file in held.iter().flat_map(|h| files(&h.finding)).filter(|f| seen.insert(*f)) {
             if let Some(text) = open(self.name(file)) {
                 sources.set_text(file, text);
             }
@@ -219,13 +243,18 @@ impl Project {
         &self,
         finding: &Finding,
         anchors: &mut Vec<Anchor>,
+        lost: &mut bool,
         sources: &mut Sources,
         encoding: Encoding,
     ) -> Option<Shown> {
         self.file_of(finding)?;
         // A link that leads out of the folder is not followed.
         confine_path(&self.root, &finding.sink.file).ok().filter(|p| p.is_file())?;
-        let finding = place::now(finding, anchors, sources)?;
+        let finding = place::now(finding, anchors, lost, sources)?;
+        // Its lines are not those that the editor would be told.
+        if finding.sink.line.is_some() && files(&finding).any(|f| sources.counts_differently(f)) {
+            return None;
+        }
         let mut span = |file: &str, line: Option<u32>| {
             let relative = self.name(file).to_string();
             confine_path(&self.root, file).ok().filter(|_| below(&relative))?;
@@ -257,7 +286,7 @@ impl Project {
 
     /// How many findings that are not set aside are not shown because their code changed.
     pub fn hidden(&self) -> usize {
-        self.held.iter().filter(|h| !set_aside(&h.finding) && h.shown.is_none()).count()
+        self.held.iter().filter(|h| !set_aside(&h.finding) && !h.pending && h.shown.is_none()).count()
     }
 }
 

@@ -153,7 +153,13 @@ pub fn actions(project: &Project, file: &str, from: u32, to: u32, only: &[&str],
         let state = held.finding.triage.as_ref().map(|t| t.state);
         let mut add = |name: String, command: &str, reason: Option<usize>| {
             let name = format!("chennai: {name}{about}");
-            let mut arguments = json!({"root": project.uri, "finding": held.finding.fingerprint});
+            // What the action was offered for, so that it decides about nothing else.
+            let mut arguments = json!({
+                "root": project.uri,
+                "finding": held.finding.fingerprint,
+                "code": held.finding.code_digest,
+                "decided": held.finding.triage,
+            });
             if let Some(reason) = reason {
                 arguments["reason"] = reason.into();
             }

@@ -15,15 +15,14 @@ mod show;
 mod tests;
 mod wire;
 
-use crate::agent::triage::Triage;
 use crate::findings::set_aside;
 use crate::views::one_line;
-use commands::Question;
+use commands::{Question, Undo};
 use documents::{Document, overlay};
 use project::Open;
 use scan::Scan;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -32,6 +31,8 @@ use wire::{Encoding, Incoming};
 
 /// The most decisions of this session that can be taken back to what was before.
 const MAX_UNDO: usize = 100;
+/// How long one refresh places findings before the server listens again.
+const REFRESH: Duration = Duration::from_millis(100);
 
 pub struct Options {
     /// The chennai program that a scan is run with.
@@ -82,8 +83,8 @@ struct Server<W> {
     /// The questions about a dismissal that wait for their answer.
     questions: Vec<Question>,
     requests: u64,
-    /// The decisions of this session: the folder, the finding and what was decided before.
-    undo: Vec<(String, String, Option<Triage>)>,
+    /// The decisions of this session, the last at the end.
+    undo: Vec<Undo>,
     /// What was last said about a folder, so that it is said once.
     said: HashMap<String, String>,
 }
@@ -127,7 +128,9 @@ pub fn serve(
     };
     let mut looked = Instant::now();
     loop {
-        let mut next = match received.recv_timeout(every) {
+        // Findings that wait to be placed are placed as soon as nothing has arrived.
+        let pause = if server.stale { Duration::ZERO } else { every };
+        let mut next = match received.recv_timeout(pause) {
             Ok(event) => Some(event),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => Some(Event::Closed),
@@ -313,24 +316,40 @@ impl<W: Write> Server<W> {
         }
         let mut now: BTreeMap<String, (Vec<Value>, Option<i64>)> = BTreeMap::new();
         let mut hidden = Vec::new();
+        // The files of findings that wait, whose diagnostics the editor keeps until then.
+        let mut waiting = BTreeSet::new();
+        let until = Instant::now() + REFRESH;
         for at in 0..self.projects.len() {
             let open = overlay(&self.documents, &self.projects, at);
             let open: &Open = &|file| open.get(file).copied();
-            self.projects[at].place(open, self.encoding);
+            let wait = self.projects[at].place(open, self.encoding, until);
+            self.stale |= wait;
             let (project, documents) = (&self.projects[at], self.open_in(at));
+            let uri_of = |file: &str| match documents.get(file) {
+                Some((uri, document)) => (uri.to_string(), Some(document.version)),
+                None => (project.uri_of(file), None),
+            };
             for held in &project.held {
+                if held.pending {
+                    waiting.extend(project.file_of(&held.finding).map(|file| uri_of(&file).0));
+                    continue;
+                }
                 let Some(shown) = held.shown.as_ref().filter(|_| !set_aside(&held.finding)) else { continue };
-                let file = &shown.sink.file;
-                let (uri, version) = match documents.get(file) {
-                    Some((uri, document)) => (uri.to_string(), Some(document.version)),
-                    None => (project.uri_of(file), None),
-                };
+                let (uri, version) = uri_of(&shown.sink.file);
                 let entry = now.entry(uri).or_insert_with(|| (Vec::new(), version));
                 entry.0.push(show::diagnostic(project, held, shown));
             }
-            hidden.push((project.uri.clone(), project.hidden()));
+            if !wait {
+                hidden.push((project.uri.clone(), project.hidden()));
+            }
         }
-        let gone: Vec<String> = self.published.keys().filter(|u| !now.contains_key(*u)).cloned().collect();
+        now.retain(|uri, _| !waiting.contains(uri));
+        let gone: Vec<String> = self
+            .published
+            .keys()
+            .filter(|u| !now.contains_key(*u) && !waiting.contains(*u))
+            .cloned()
+            .collect();
         for uri in gone {
             self.published.remove(&uri);
             self.notify("textDocument/publishDiagnostics", json!({"uri": uri, "diagnostics": []}))?;
@@ -353,7 +372,8 @@ impl<W: Write> Server<W> {
             self.said.insert(key, count.to_string());
             if count != before && count > 0 {
                 self.log(&format!(
-                    "{count} finding(s) are not shown, because their code has changed since the scan. Scan again."
+                    "{count} finding(s) are not shown, because their code has changed since the scan or their \
+                     lines cannot be told apart. Scan again."
                 ))?;
             }
         }

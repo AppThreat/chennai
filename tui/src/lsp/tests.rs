@@ -12,6 +12,8 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+mod faults;
+
 const APP: &str = "import os\n\ndef run(name):\n    host = name\n    os.system(\"ping \" + host)  # é𝄞\n";
 
 /// A project with a report of this user, as a scan leaves it.
@@ -31,6 +33,20 @@ fn project_of(severity: Severity, file: &str) -> (tempfile::TempDir, Finding) {
     triage::apply(&mut set, &[], dir.path().to_str());
     write_report(dir.path(), &set.findings);
     (dir, set.findings.remove(0))
+}
+
+/// A report about the files of `dir` as they are, with one finding along `steps`.
+fn scanned(dir: &Path, files: &[(&str, &str)], steps: &[(&str, u32, &str)]) -> Finding {
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let (file, line, _) = steps[steps.len() - 1];
+    let mut found = finding("Input reaches a shell", (file, line), Severity::High, steps);
+    found.id = format!("F-{}", &found.fingerprint[3..19]);
+    let mut set = FindingSet { findings: vec![found], ..Default::default() };
+    triage::apply(&mut set, &[], dir.to_str());
+    write_report(dir, &set.findings);
+    set.findings.remove(0)
 }
 
 fn report_path(root: &Path) -> PathBuf {
