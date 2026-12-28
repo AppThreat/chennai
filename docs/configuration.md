@@ -144,6 +144,8 @@ a security question; chennai then says so instead of reporting an empty result.
 | `chennai gui` | [The desktop interface](desktop.md). Its own options are `--source`, `--engine` and `--reports-dir` |
 | `chennai setup` | [Installing](install.md#chennai-setup), [your coding agent](agents.md) and [Ghostty, Rex and tmux](terminals.md#setting-it-up) |
 | `chennai mcp` | [Your coding agent](agents.md) |
+| `chennai lsp` | [Editors](editors.md) |
+| `chennai completions`, `man` | [Installing](install.md#shell-completions-and-manual-pages) |
 | `chennai dump-system-prompt` | [The agent](agent.md#chennai-dump-system-prompt) |
 
 ## Environment variables

@@ -30,6 +30,7 @@ pub mod graph;
 pub mod layout;
 pub mod keys;
 mod kosi;
+pub mod lsp;
 mod machine;
 #[cfg(test)]
 mod many_sessions_tests;

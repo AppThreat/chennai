@@ -566,6 +566,27 @@ pub enum CliCommand {
         #[arg(long)]
         engine: Option<String>,
     },
+    /// Show the findings of the last scan in an editor, as a language server on stdin and stdout.
+    ///
+    /// The editor starts it. Opening a folder runs nothing: a scan starts when you choose "Scan
+    /// again", and a decision is recorded when you choose its action. docs/editors.md has the
+    /// settings for Neovim, Helix, Zed, Sublime Text and VS Code.
+    Lsp {
+        /// Accepted because some editors pass it. There is no other way of talking.
+        #[arg(long)]
+        stdio: bool,
+    },
+    /// Print the completions of chennai for a shell.
+    Completions {
+        /// The shell that they are for.
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+    /// Write the manual pages of chennai into a folder, or print the main one.
+    Man {
+        /// Where `chennai.1` and a page for each command go. It is made when it is not there.
+        folder: Option<PathBuf>,
+    },
     /// Analyze a project for later use, without a model: the atom or the report of its analyzer, the
     /// SBOM and what the BOM rules say about it. An analysis that exists is kept.
     Analyze {

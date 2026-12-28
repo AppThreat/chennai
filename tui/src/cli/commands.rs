@@ -4,7 +4,7 @@ use super::args::*;
 use super::setup_terminal;
 use chennai::terminals::Choice;
 use super::audit::{init_threat_model, run_audit_subcommand, write_patches};
-use super::{begin, exit_unreadable, use_rules};
+use super::{begin, exit_unreadable, shell_files, use_rules};
 use chennai::agent::report::{Report, View};
 use chennai::agent::{self, AgentCtx};
 use chennai::bom::{self, BomStore};
@@ -349,6 +349,18 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
             mcp::Server::new(options).serve(io::stdin().lock(), io::stdout().lock())?;
             Ok(())
         }
+        CliCommand::Lsp { .. } => {
+            use_rules(&[]);
+            shared::run::sweep();
+            let options = chennai::lsp::Options {
+                program: std::env::current_exe()?,
+                every: std::time::Duration::from_secs(2),
+            };
+            let status = chennai::lsp::serve(io::BufReader::new(io::stdin()), io::stdout().lock(), options)?;
+            shared::run::exit(status);
+        }
+        CliCommand::Completions { shell } => Ok(shell_files::completions(*shell, &mut io::stdout().lock())?),
+        CliCommand::Man { folder } => Ok(shell_files::manual(folder.as_deref(), &mut io::stdout().lock())?),
         CliCommand::Analyze { path, engine } => {
             let path = path.clone().unwrap_or_else(|| PathBuf::from("."));
             begin(&path);
