@@ -37,12 +37,18 @@ pub fn give(command: &mut Launch, source: &Path) -> Result<Cache, String> {
     let source = std::path::absolute(source).map_err(|e| format!("{}: {e}", source.display()))?;
     crate::session::layout::ignore(&source);
     let project = places::project(&source);
-    let home = places::atom_home(&project);
-    if let Some(all) = home.as_deref().and_then(Path::parent) {
-        prune_now_and_then(all.to_path_buf());
-    }
-    let cache = of(&project, home.as_deref())?;
+    let cache = of_then_prune(&project, places::atom_home(&project).as_deref(), prune_now_and_then)?;
     command.arg("--cache-dir").arg(&cache.dir).writes(&cache.dir);
+    Ok(cache)
+}
+
+/// The cache of a run, with a look for unused caches after it.
+fn of_then_prune(project: &Path, home: Option<&Path>, prune: impl FnOnce(PathBuf)) -> Result<Cache, String> {
+    // The cache of this run is marked as used first, or it could be taken for an unused one.
+    let cache = of(project, home)?;
+    if let Some(all) = home.and_then(Path::parent) {
+        prune(all.to_path_buf());
+    }
     Ok(cache)
 }
 
@@ -50,7 +56,7 @@ pub fn give(command: &mut Launch, source: &Path) -> Result<Cache, String> {
 fn of(project: &Path, home: Option<&Path>) -> Result<Cache, String> {
     let kept = match home {
         Some(home) => keep(project, home),
-        None => Err("there is no cache folder outside of the project".into()),
+        None => Err("there is no cache folder outside of the project and its repository".into()),
     };
     match kept {
         Ok(dir) => {
@@ -88,35 +94,43 @@ fn keep(project: &Path, home: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Remove the oldest of atom's entries in `dir` when they take more than `most` bytes. Only files
-/// with a name that atom gives count. One that is still wanted is made again.
+/// Remove the oldest of atom's entries in `dir` when they take more than `most` bytes: its files,
+/// and the folder of each key below `astgen`. Only what has a name that atom gives counts. One that
+/// is still wanted is made again. No link is followed.
 fn trim(dir: &Path, most: u64) {
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
     let named = |name: &str| {
-        let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
         let parsed = name.strip_suffix(".frag").or_else(|| name.strip_suffix(".ast"));
         let graph = name.strip_prefix("cpg-").and_then(|n| n.strip_suffix(".atom"));
         parsed.is_some_and(|n| hex(n, 64)) || graph.is_some_and(|n| hex(n, 16))
     };
-    let mut entries: Vec<_> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| named(&e.file_name().to_string_lossy()))
+    let listed = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let astgen = dir.join("astgen");
+    let real = astgen.symlink_metadata().is_ok_and(|m| m.is_dir());
+    let keys = real.then(|| listed(&astgen)).into_iter().flatten().filter(|e| hex(&e.file_name().to_string_lossy(), 32));
+    let files = listed(dir).filter(|e| named(&e.file_name().to_string_lossy()));
+    // The time of an entry is that of its newest file.
+    let mut entries: Vec<(SystemTime, u64, PathBuf, bool)> = files
         .filter_map(|e| {
             let metadata = e.metadata().ok().filter(|m| m.is_file())?;
-            Some((metadata.modified().ok()?, metadata.len(), e.path()))
+            Some((metadata.modified().ok()?, metadata.len(), e.path(), false))
         })
         .collect();
-    let mut size: u64 = entries.iter().map(|(_, len, _)| len).sum();
+    entries.extend(keys.filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| {
+        let (bytes, newest) = contents(&e.path());
+        (newest, bytes, e.path(), true)
+    }));
+    let mut size: u64 = entries.iter().map(|(_, len, ..)| len).sum();
     if size <= most {
         return;
     }
     entries.sort();
-    for (_, len, path) in entries {
+    for (_, len, path, folder) in entries {
         if size <= most / 2 {
             return;
         }
-        if std::fs::remove_file(path).is_ok() {
+        let gone = if folder { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+        if gone.is_ok() {
             size -= len;
         }
     }
@@ -138,33 +152,36 @@ fn project_of(home: &Path) -> Option<PathBuf> {
     (home.file_name()?.to_str()? == places::name_of(&project)).then_some(project)
 }
 
-/// The bytes of the files below `dir`. Links are not followed.
-fn bytes(dir: &Path) -> u64 {
+/// The bytes of the files below `dir` and the time of the newest of them. Links are not followed.
+fn contents(dir: &Path) -> (u64, SystemTime) {
     let mut open = vec![dir.to_path_buf()];
-    let mut total = 0;
+    let (mut total, mut newest) = (0, SystemTime::UNIX_EPOCH);
     while let Some(folder) = open.pop() {
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             match entry.metadata() {
                 Ok(metadata) if metadata.is_dir() => open.push(entry.path()),
-                Ok(metadata) => total += metadata.len(),
-                Err(_) => {}
+                Ok(metadata) if metadata.is_file() => {
+                    total += metadata.len();
+                    newest = newest.max(metadata.modified().unwrap_or(newest));
+                }
+                _ => {}
             }
         }
     }
-    total
+    (total, newest)
 }
 
 /// The cache that is kept for `project`, with its size.
 pub fn kept(project: &Path) -> Option<(PathBuf, u64)> {
     let home = places::atom_home(project)?;
-    (project_of(&home)? == places::resolved(project)).then(|| (home.clone(), bytes(&home)))
+    (project_of(&home)? == places::resolved(project)).then(|| (home.clone(), contents(&home).0))
 }
 
 /// The caches of all projects in the folder `atom` of a cache folder, with their sizes.
 pub fn all(atom: &Path) -> Vec<(PathBuf, u64)> {
     let entries = std::fs::read_dir(atom).into_iter().flatten().flatten();
     let mut found: Vec<_> =
-        entries.map(|e| e.path()).filter(|p| project_of(p).is_some()).map(|p| (p.clone(), bytes(&p))).collect();
+        entries.map(|e| e.path()).filter(|p| project_of(p).is_some()).map(|p| (p.clone(), contents(&p).0)).collect();
     found.sort();
     found
 }
@@ -281,6 +298,29 @@ mod tests {
         assert!(dir.path().join("notes.txt").is_file());
     }
 
+    #[test]
+    fn whole_folders_of_the_javascript_parser_count_and_go_with_the_oldest() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = SystemTime::now() - Duration::from_secs(100);
+        let outside = dir.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("kept"), [0; 1000]).unwrap();
+        let cache = dir.path().join("cache");
+        let key = |n: u64| cache.join("astgen").join(format!("{n:032x}"));
+        for n in 0..4 {
+            std::fs::create_dir_all(key(n).join("src")).unwrap();
+            let file = key(n).join("src").join("a.js.json");
+            std::fs::write(&file, [0; 100]).unwrap();
+            let file = std::fs::File::options().write(true).open(file).unwrap();
+            file.set_modified(start + Duration::from_secs(n)).unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, key(0).join("link")).unwrap();
+        trim(&cache, 300);
+        assert_eq!((0..4).map(|n| key(n).exists()).collect::<Vec<_>>(), [false, false, false, true]);
+        assert!(outside.join("kept").is_file());
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_cache_behind_a_link_is_not_used() {
@@ -304,6 +344,19 @@ mod tests {
             }
             assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0, "{link}");
         }
+    }
+
+    #[test]
+    fn a_scan_marks_its_cache_as_used_before_unused_ones_are_looked_for() {
+        let (_dir, project, home) = setup();
+        let cache = of(&project, Some(&home)).unwrap();
+        std::fs::write(cache.dir.join("kept"), "x").unwrap();
+        let marker = std::fs::File::options().write(true).open(home.join(MARKER)).unwrap();
+        marker.set_modified(SystemTime::now() - UNUSED - DAY).unwrap();
+        drop(marker);
+        let prune_at_once = |all: PathBuf| prune(&all, SystemTime::now());
+        let cache = of_then_prune(&project, Some(&home), prune_at_once).unwrap();
+        assert!(cache.dir.join("kept").is_file());
     }
 
     #[test]

@@ -231,15 +231,27 @@ pub const ATOM: &str = "atom";
 
 /// Where chennai keeps what belongs to the cache of atom for the project at `source`: below the cache
 /// folder of the user, or below the work folder that the user named. It is never inside the
-/// project, which could ship a cache that hides findings. None where there is no such folder.
+/// project or the repository around it, where a clone or a pull could put a cache that hides
+/// findings. None where there is no such folder.
 pub fn atom_home(source: &Path) -> Option<PathBuf> {
     atom_home_in(&work_dir().or_else(crate::session::plan::cache_root)?, &project(source))
 }
 
-/// The folder for the cache of `project` below `base`, unless `base` is inside the project.
+/// The folder for the cache of `project` below `base`, unless `base` is inside the project or the
+/// repository around it.
 pub fn atom_home_in(base: &Path, project: &Path) -> Option<PathBuf> {
     let (base, project) = (resolved(base), resolved(project));
-    (!base.starts_with(&project)).then(|| base.join(ATOM).join(name_of(&project)))
+    let home = std::env::home_dir().map(|h| resolved(&h));
+    let around = repository_around(&project, home.as_deref()).unwrap_or(&project);
+    (!base.starts_with(around)).then(|| base.join(ATOM).join(name_of(&project)))
+}
+
+/// The outermost folder with a `.git` that holds `project`, which no program is asked for. A
+/// repository of the home folder or above does not count: it is the user's own, and the caches of
+/// the user are inside it.
+fn repository_around<'a>(project: &'a Path, home: Option<&Path>) -> Option<&'a Path> {
+    let folders = project.ancestors().filter(|a| home.is_none_or(|home| !home.starts_with(a)));
+    folders.filter(|a| a.join(".git").symlink_metadata().is_ok()).last()
 }
 
 /// Whether `path` is below a state root, where the project may have put links.
@@ -492,6 +504,30 @@ fn default_go_cache_can_be_made() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cache_folder_in_the_repository_around_a_project_is_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        for folder in ["repo/.git", "repo/sub", "repo/inner/.git", "repo/inner/app"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        for project in ["sub", "inner/app"] {
+            assert_eq!(atom_home_in(&repo.join("uc"), &repo.join(project)), None, "{project}");
+            assert!(atom_home_in(&dir.path().join("uc"), &repo.join(project)).is_some(), "{project}");
+        }
+    }
+
+    #[test]
+    fn a_repository_of_the_home_folder_is_not_one_around_a_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let project = home.join("code/app");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir(home.join(".git")).unwrap();
+        assert_eq!(repository_around(&project, Some(&home)), None);
+        assert_eq!(repository_around(&project, None), Some(home.as_path()));
+    }
 
     #[test]
     fn a_project_that_can_be_written_keeps_its_state_in_chen() {
