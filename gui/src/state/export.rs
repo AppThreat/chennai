@@ -3,6 +3,7 @@
 
 use super::explore::{Data, Outcome, TableShown};
 use super::{Section, State};
+use chennai::agent::diff::Diff;
 use chennai::app::App;
 use chennai::engine::{Engine, EngineError};
 use chennai::export::{self, Content, Format, Meta, Report, Tool, ToolAnswer};
@@ -34,6 +35,8 @@ pub enum Source {
     Findings,
     /// The chosen finding.
     Finding,
+    /// What differs between two reports.
+    Comparison,
 }
 
 /// One entry of the menu.
@@ -302,6 +305,9 @@ impl State {
     pub fn export_offers(&self) -> Vec<Group> {
         let Some(app) = self.app().filter(|_| self.ready()) else { return Vec::new() };
         match self.section {
+            Section::Workflows if self.compared().is_some() => {
+                vec![group("The comparison", Source::Comparison, false, &[Markdown, Json])]
+            }
             Section::Agent if app.agent_enabled && self.agent.transcript.has_question() => {
                 vec![group("The conversation", Source::Conversation, false, &[Markdown, Json])]
             }
@@ -340,6 +346,15 @@ impl State {
         }
     }
 
+    /// The comparison on screen, which says in its notes what was compared.
+    fn compared(&self) -> Option<Diff> {
+        let comparison = self.workflows.compare.as_ref()?;
+        let old = &comparison.old.as_ref()?.words;
+        let mut diff = Diff::clone(comparison.result.as_ref()?.as_ref().ok()?);
+        diff.notes.insert(0, format!("{} compared with {old}.", comparison.new.words));
+        Some(diff)
+    }
+
     /// Open the menu of the formats, or say that there is nothing to save.
     pub fn open_export(&mut self, tx: &mut Tx) {
         match self.export_offers().is_empty() {
@@ -357,6 +372,10 @@ impl State {
             filtered: None,
         };
         let what = match offer.source {
+            Source::Comparison => {
+                meta.query = "comparison".into();
+                What::Ready(Content::Comparison(Box::new(self.compared()?)))
+            }
             Source::Conversation => {
                 meta.query = "conversation".into();
                 What::Ready(Content::Conversation(self.agent.transcript.turns()))

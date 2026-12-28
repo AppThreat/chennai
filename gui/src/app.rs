@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 use crate::args::Args;
+use crate::state::notify;
 use crate::state::settings::Settings;
 use chennai::config::Config;
 use chennai::themes::Places;
@@ -256,6 +257,7 @@ pub fn run(args: Args) -> Result<(), String> {
     let mut state = State::new(args);
     state.themes.places = Places::of_user();
     state.remember_in(Settings::file());
+    state.notifier = std::sync::Arc::new(notify::System);
     if let Some(word) = theme {
         state.settings.theme_word(&word);
         state.load_theme();
@@ -270,8 +272,12 @@ pub fn run(args: Args) -> Result<(), String> {
     state.shell = environment::ask_in_background();
     let (width, height) = (state.settings.width, state.settings.height);
     let size = if width >= MIN.0 && height >= MIN.1 { (width, height) } else { SIZE };
+    let notifier = state.notifier.clone();
     let app = app_sized(state, size);
     let handle = app.handle();
+    // Before the app runs, so that a click that comes early is not lost.
+    let clicks = handle.clone();
+    notifier.listen(Box::new(move |target| clicks.update(move |s, tx| s.come_to(target, tx))));
     app.on_ready(move |_| {
         handle.update(State::say_theme_problem);
         if let Some(path) = path.clone() {

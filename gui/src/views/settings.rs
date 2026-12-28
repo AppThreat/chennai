@@ -1,8 +1,9 @@
-//! The settings page: what `config.toml` says about chennai, and the theme of the window.
+//! The settings page: what `config.toml` says about chennai, and the theme and notifications of the window.
 
 use super::common;
 use crate::state::preferences::{AtOnce, CHOICES, EFFORTS, PROVIDERS, Read};
 use crate::state::State;
+use crate::state::settings::Notifications;
 use chennai::agent::markdown::visible;
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Dialog, Kit, TextInput};
@@ -76,6 +77,16 @@ fn theme_row(s: &State, k: &Kit) -> El {
     line(k, "theme", "Theme", format!("{}. {NOW}", s.theme_name()), choose)
 }
 
+/// Whether the system tells what happens while the window is not in front.
+fn notifications_row(s: &State, k: &Kit) -> El {
+    let chosen = usize::from(s.settings.notifications == Notifications::Off);
+    let tabs = common::tabs(k, "notifications", "Notifications", &["On", "Off"], chosen, |s, at, tx| {
+        s.set_notifications(at == 0, tx);
+    });
+    let about = format!("When a run ends, the agent answers or the analysis fails while the window is not in front. {NOW}");
+    line(k, "notifications", "Notifications", about, tabs)
+}
+
 /// The terminal that is opened, with what is on the machine and what wins over the file.
 fn terminal_row(k: &Kit, read: &Read) -> El {
     let chosen = CHOICES.iter().position(|c| *c == read.terminal).unwrap_or(0);
@@ -147,6 +158,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
     }
     rows.push(heading(k, "Look"));
     rows.push(theme_row(s, k));
+    rows.push(notifications_row(s, k));
     let height = (s.window.get().1 - 210.0).clamp(240.0, 560.0);
     let body = col().key("settings-body").w_full().h(height).gap(8.0).pr(8.0).scroll(ScrollSpec::default()).children(rows);
     let path = file.map(|f| visible(&f.display().to_string())).unwrap_or_default();

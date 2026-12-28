@@ -32,6 +32,15 @@ impl Theme {
     }
 }
 
+/// Whether the system is asked to tell what happens while the window is not in front.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Notifications {
+    #[default]
+    On,
+    Off,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -56,6 +65,7 @@ pub struct Settings {
     pub recent: Vec<PathBuf>,
     /// Where the last export was saved.
     pub export_folder: Option<PathBuf>,
+    pub notifications: Notifications,
 }
 
 impl Settings {
@@ -163,6 +173,8 @@ mod tests {
         assert_eq!((read.theme, read.scheme.as_str()), (Theme::System, "Dracula"));
         read.theme_word("light");
         assert_eq!((read.theme, read.scheme.as_str()), (Theme::Light, ""));
+        // A file from before the setting has notifications on.
+        assert_eq!(read.notifications, Notifications::On);
     }
 
     #[test]

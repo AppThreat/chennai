@@ -26,6 +26,8 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "b6ce000ee0dfe1c1de3c7
     "png", "retained-paint", "text-edit", "text-full", "text-selection", "uber-shaders", "virtual-list",
     "wayland-csd-frame", "wayland-csd-title", "wgsl-compiler", "x11",
 ] }
+# Notifications of the system, from the same revision of Rune.
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "b6ce000ee0dfe1c1de3c7ab8ea1ed5419e298621" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "b6ce000ee0dfe1c1de3c7ab8ea1ed5419e298621", default-features = false, features = ["code-editor", "markdown", "menu", "mermaid", "shell-layout", "syntax", "table", "zoom-pan"] }
 
 [dev-dependencies]

@@ -263,6 +263,7 @@ The desktop interface writes `~/.config/chennai/gui.json` itself. A file that it
 | `section` | the name of a section | the first one | The section that was open last |
 | `recent` | a list of folders | empty | Projects. The list is now kept in `sessions.json`, and what is found here is added to it |
 | `export_folder` | a folder | the downloads folder | Where the last export was saved |
+| `notifications` | `on` or `off` | `on` | [Notifications](desktop.md#notifications) of the system while the window is not in front |
 
 ## Files of a project
 
