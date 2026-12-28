@@ -5,6 +5,7 @@ use super::{Kind, Launch};
 use serde::{Deserialize, Serialize};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -24,6 +25,7 @@ const BEGINNINGS: [&str; 13] = [
     "GNOME_TERMINAL_", "LC_TERMINAL", "ZELLIJ", "WT_",
 ];
 /// The language of the terminal, for a caller that was not started from one and has none.
+#[cfg(unix)]
 const LOCALE: [&str; 3] = ["LANG", "LC_ALL", "LC_CTYPE"];
 
 /// Whether a variable belongs to a terminal.
@@ -123,6 +125,7 @@ fn take(file: &Path) -> Result<Run, String> {
 }
 
 /// The environment of the program: that of the caller, and of the terminal what describes it.
+#[cfg(unix)]
 fn environment(run: &Run, own: impl Iterator<Item = (OsString, OsString)>) -> Vec<(OsString, OsString)> {
     // What another terminal left behind, such as in the server of tmux that was started from it.
     let others: &[&str] = match run.terminal {
@@ -205,7 +208,7 @@ fn run(file: &Path) -> String {
     }
     #[cfg(not(unix))]
     {
-        let _ = (run, Command::new(""), environment);
+        let _ = run;
         "terminal-run is for macOS and Linux".into()
     }
 }
