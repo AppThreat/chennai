@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn versions_are_read_from_what_the_tools_print() {
         let cases = [
-            ("atom 4.0.14\nchen 4.0.20\n", Some("4.0.14")),
+            ("atom 4.0.15\nchen 4.0.21\n", Some("4.0.15")),
             ("5.2.0+8377c7c75a39\n", Some("5.2.0")),
             (r#"{"compiler":{"version":"2.4.20"},"version":"4.7.1"}"#, Some("4.7.1")),
             ("golem dev\n", None),

@@ -45,7 +45,7 @@ RUN set -eux \
 #   atom-tools + appthreat-vulnerability-db via pip/uv.
 RUN set -eux \
     && npm install -g --ignore-scripts --omit=optional @cdxgen/cdxgen \
-    && npm install -g --ignore-scripts @appthreat/atom@^4.0.14 @appthreat/atom-parsetools@^2.0.12 \
+    && npm install -g --ignore-scripts @appthreat/atom@^4.0.15 @appthreat/atom-parsetools@^2.0.12 \
     && uv pip install --system --no-cache atom-tools "appthreat-vulnerability-db[all]" \
     && cdxgen --version && atom --help >/dev/null && atom-tools --version && vdb --help >/dev/null
 

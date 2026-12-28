@@ -137,10 +137,7 @@ counts with `--threat-model FILE`; an empty file stands for none.
 
 A scan covers every language and every package of a repository that chennai has an analyzer for, and writes one
 report. The report names source files that no analysis has, and says that it is incomplete when code is missing.
-atom is a native program. When it stops with an error, drops a file, or cannot read one because it was built without
-data that the file needs (atom 4.0.14 does so for C++ files that include `<iostream>`), chennai runs the Java version
-of atom that npm installs with it, which needs Java 23 or later. The report gives the reason for what is still missing, and says how many files atom
-could read only in part.
+It gives the reason for each file that atom left out, and says how many files atom could read only in part.
 
 The exit status is decided in this order:
 
