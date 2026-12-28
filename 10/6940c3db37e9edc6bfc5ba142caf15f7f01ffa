@@ -1,0 +1,71 @@
+docs/scan.md
+  s_c158a6ffa3141b::t_730eac2775d0fc 171-174,177-185,188
+docs/schema/chennai.audit.v2.schema.json
+  s_c158a6ffa3141b::t_96e524a80c50f6 232-236
+gui/src/state/comparison.rs
+  s_c158a6ffa3141b::t_35522a28b28163 114,119-122
+tui/src/agent/coverage.rs
+  s_c158a6ffa3141b::t_40814612ce5efc 23-26,128
+tui/src/agent/diff.rs
+  s_c158a6ffa3141b::t_863ba5a5b7c9e9 4-5,78-85,153-154,157-159,167-171,183-184,378-391
+tui/src/agent/export/tests.rs
+  s_c158a6ffa3141b::t_3d7fe60f92dd09 69
+tui/src/agent/record.rs
+  s_c158a6ffa3141b::t_0684aa07921244 236-237
+tui/src/agent/report.rs
+  s_c158a6ffa3141b::t_ff1519969a4e9a 386
+tui/src/app/analysis.rs
+  s_c158a6ffa3141b::t_839b19df34ad5e 170
+tui/src/app/saves.rs
+  s_c158a6ffa3141b::t_16bc02074b0822 52-57,70-72,96-110,139-146,257-273
+tui/src/blint/runner.rs
+  s_c158a6ffa3141b::t_850f899a9d2163 69
+tui/src/bom/atom_cache.rs
+  s_c158a6ffa3141b::t_2c471ba6caca9a 10-12,38,49-82,127-144
+tui/src/bom/atom_gen.rs
+  s_c158a6ffa3141b::t_2bb80b1691b917 25,344,357,400,406-419
+tui/src/cli/terminal.rs
+  s_c158a6ffa3141b::t_6b6bcbb55cd18e 301
+tui/src/cli/watch.rs
+  s_c158a6ffa3141b::t_bc9b0c512e29ab 25-37,50
+tui/src/golem/runner.rs
+  s_c158a6ffa3141b::t_db0bd2ab671e1e 120
+tui/src/hub/mod.rs
+  s_c158a6ffa3141b::t_6d444276d43107 496-509
+tui/src/hub/tests.rs
+  s_c158a6ffa3141b::t_182d13ef28e025 577-591
+tui/src/rusi/runner.rs
+  s_c158a6ffa3141b::t_ea01cfb2223bff 280
+tui/src/scan/facts.rs
+  s_c158a6ffa3141b::t_4b2673cdd28d98 680,809
+tui/src/scan/files.rs
+  s_c158a6ffa3141b::t_2a776b5bc4900c 207-208,210
+tui/src/scan/run.rs
+  s_c158a6ffa3141b::t_be864c41cdf964 407,563-568
+tui/src/scan/saves.rs
+  s_c158a6ffa3141b::t_bcee37acb318f3 3-6,21-22,46-54,80-81,83-85,109-111,137-139,154-171,175-176,178,181-183,186,220,226-227,229-232,347-423
+tui/src/scan/watch.rs
+  s_c158a6ffa3141b::t_5dfc78c7ce52c7 10,71-72,86-87,111-112,114-127,131,136-138,140,165-168,202-207,209-214,306-369
+tui/src/shared/mod.rs
+  s_c158a6ffa3141b::t_10059770a9391d 37-60
+tui/src/shared/run.rs
+  s_c158a6ffa3141b::t_009d89a7a7d66f 497-498,560,620-630,821-824,826,870-871,874,886,969,1036,1100
+tui/tests/watch.rs
+  s_c158a6ffa3141b::t_b2bffc4bd7e001 107-165
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "106940c3db37e9edc6bfc5ba142caf15f7f01ffa",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
