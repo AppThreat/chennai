@@ -137,6 +137,8 @@ fn rows(app: &App) -> Vec<Row> {
 impl FindingsState {
     /// Bring the list, the code and the words in line with the core.
     pub fn update(&mut self, project: &mut Open, jobs: &Jobs) {
+        // Another finding can be chosen elsewhere in the window while a round of triage goes on.
+        project.driver.app.triage_return();
         let list = rows(&project.driver.app);
         self.counts = per_file::severities(&project.driver.app.findings.all);
         if *self.rows != list {
@@ -358,7 +360,14 @@ impl State {
             return;
         }
         self.findings.reason = None;
-        self.decide_about(&about, Choice::Dismiss(reason), tx);
+        if self.in_triage() {
+            self.triage(tx, |app| {
+                app.findings.asking = Some(reason);
+                app.triage_dismiss();
+            });
+        } else {
+            self.decide_about(&about, Choice::Dismiss(reason), tx);
+        }
     }
 
     pub fn show_tab(&mut self, tab: Tab, tx: &mut Tx) {

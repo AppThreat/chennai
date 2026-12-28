@@ -109,6 +109,18 @@ terminal is used, and what the terminal interface is given, is on the page [Ghos
 Overview has the open findings by severity and kind, the files with the most of them, what was left out or not
 assessed with the reason, and what did the analysis. A click on a number lists those findings.
 
+#### Findings over time
+
+Below the counts, a chart has a column for each scan and audit that was run in Workflows (or with `:run` in the
+terminal interface) and is kept with the project. A column shows its open findings by severity, with the first letter of
+each severity in its parts and the numbers below, and a `*` when the run did not look at everything. Scans and audits
+have charts of their own, as do runs limited to a change or given an objective, because their counts cannot be compared.
+Choosing a column opens the [comparison](#comparing-runs) of that run with the one before it in the same chart.
+
+The counts are those of the report of the run: the reported findings that no decision had set aside at that time. A lower
+column does not show that a finding was fixed. Only finished runs that this chennai sealed count, taken from the 30
+newest run folders of the project. A `chennai scan` in a shell keeps no run folder, so it has no column.
+
 ### Findings
 
 Findings has the list, the path of the chosen finding and the whole file with all steps of the path marked. The list can be
@@ -116,6 +128,16 @@ filtered by words and severity and grouped. Several findings can be ticked and a
 together, and undone together. Other tabs explain the finding and show its evidence. Ticked findings can also be
 compared side by side (`v`, up to four) and patched at once (`p`), which asks first because each patch is a run of a model. The list says which languages are still being looked
 at or were not analyzed, and marks what an audit found and the rules did not.
+
+#### Triage
+
+`T`, the "Triage" button below the list and "Triage the findings" in the palette go through the undecided findings of
+the list one at a time, as [in the terminal interface](terminal.md#triage). The page says how far the round is and what
+was decided, and shows why the finding is dangerous, how it is usually fixed, its path and the code. `a` accepts, `x`
+dismisses (the reason is asked for), `z` postpones and `s` skips, and each goes to the next finding. `u` takes the last
+step back. `p` and `n` walk the path, `e` gives the words the whole page and back, `o` opens the editor, and Esc leaves
+with a summary. Each has a button of the same name. A round stays while another page is looked at, and ends when a
+finding is opened from elsewhere. Patches are on the Workflows page, so `F` of the terminal interface is not here.
 
 ### Files
 

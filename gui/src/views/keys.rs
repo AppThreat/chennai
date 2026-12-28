@@ -7,6 +7,8 @@ use crate::state::{Section, command_key, section_key};
 pub struct Line {
     /// Where the keys work; without one, everywhere.
     pub section: Option<Section>,
+    /// Whether they work while a round of triage is on the Findings page.
+    pub triage: bool,
     /// The keys as they are written. `mod+` is the command key of the system.
     shown: &'static str,
     pub what: &'static str,
@@ -26,7 +28,11 @@ impl Line {
 }
 
 const fn line(section: Option<Section>, shown: &'static str, what: &'static str, keys: &'static [&'static str]) -> Line {
-    Line { section, shown, what, keys }
+    Line { section, triage: false, shown, what, keys }
+}
+
+const fn triage(shown: &'static str, what: &'static str, keys: &'static [&'static str]) -> Line {
+    Line { section: Some(Section::Findings), triage: true, shown, what, keys }
 }
 
 const ALL: Option<Section> = None;
@@ -62,8 +68,14 @@ pub const KEYS: &[Line] = &[
     line(FINDINGS, "i  c  m", "Ask the agent, copy the path, copy as Markdown", &["i", "c", "m"]),
     line(FINDINGS, "p  v", "Patch, compare the ticked findings", &["p", "v"]),
     line(FINDINGS, "g", "Group by the next thing", &["g"]),
+    line(FINDINGS, "T", "Triage: the undecided findings one at a time", &["T"]),
     line(FINDINGS, "/", "Filter the findings", &["/"]),
     line(FINDINGS, "Esc", "Untick all", &["Escape"]),
+    triage("a  x  z  s  u", "Accept, dismiss, postpone, skip, undo", &["a", "x", "z", "s", "u"]),
+    triage("p  n  Left  Right", "Choose a step of the path", &["p", "n", "Left", "Right"]),
+    triage("o  e", "Open in the editor, give the words the whole page", &["o", "e"]),
+    triage("Up  Down  j  k  PageUp  PageDown", "Scroll the words", &["Up", "Down", "j", "k", "PageUp", "PageDown"]),
+    triage("Enter  Esc", "Leave: first the summary of the round, then the list", &["Enter", "Escape"]),
     line(FILES, "Up  Down  j  k", "Choose a file or folder", &["Up", "Down", "j", "k"]),
     line(FILES, "Left  Right  Enter", "Fold, unfold, open", &["Left", "Right", "Enter"]),
     line(FILES, "n  p  f", "Next and previous finding in the file, its page", &["n", "p", "f"]),

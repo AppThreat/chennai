@@ -286,7 +286,17 @@ fn list(s: &State, k: &Kit, width: f32) -> El {
     }
     let count = text(format!("{shown} of {all} findings")).key("count").font(k.ty.small).color(k.c.text_muted);
     let export = (all > 0).then(|| super::export::button(s, k));
-    out.child(row().w_full().gap(8.0).items_center().child(count.grow(1.0)).children(export))
+    let undecided = s.app().is_some_and(|a| a.findings.all.iter().any(|f| f.triage.is_none()));
+    let triage = undecided.then(|| {
+        Button::new("Triage  T")
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Small)
+            .help("Go through the undecided findings one at a time")
+            .on_press(|s: &mut State, tx: &mut Tx| s.start_triage(tx))
+            .build(k)
+            .key("start-triage")
+    });
+    out.child(row().w_full().gap(8.0).items_center().child(count.grow(1.0).min_w(0.0)).children(triage).children(export))
         .children(unfinished(s).map(|said| {
             text(said).key("unfinished").font(k.ty.small).color(k.c.text_muted).w_full().wrap().max_lines(3)
         }))
@@ -297,18 +307,25 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
     let width = if window < SMALL { 248.0 } else if window < NARROW { 320.0 } else { 380.0 };
     let sidebar = if s.sidebar.is_open() { s.sidebar.width() } else { 0.0 };
     let detail_width = window - width - sidebar - FRAME;
-    row()
+    if let Some(round) = s.app().and_then(|a| a.round.as_deref()) {
+        return super::arrives(s, super::triage::view(s, k, round, window - sidebar - FRAME, height));
+    }
+    let page = row()
         .key("findings-page")
         .w_full()
         .h_full()
         .min_h(0.0)
         .child(list(s, k, width))
         .child(col().w(1.0).h_full().fill(k.c.border_weak))
-        .child(detail::view(s, k, detail::Room { width: detail_width, height, stacked: detail_width < SIDE_BY_SIDE }))
+        .child(detail::view(s, k, detail::Room { width: detail_width, height, stacked: detail_width < SIDE_BY_SIDE }));
+    super::arrives(s, page)
 }
 
 /// The keys of the findings, which are those of the terminal.
 pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.in_triage() {
+        return super::triage::key(s, ev, tx);
+    }
     if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
         return false;
     }
@@ -327,6 +344,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "u" => s.undo(tx),
             "e" => s.open_editor(tx),
             "i" => s.ask_agent(tx),
+            "T" => s.start_triage(tx),
             "c" => s.copy_path(tx),
             "m" => s.copy_markdown(tx),
             "p" => s.patch_findings(tx),

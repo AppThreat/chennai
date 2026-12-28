@@ -163,7 +163,7 @@ fn step(k: &Kit, i: usize, place: &Place, chosen: bool, compact: bool) -> El {
     out
 }
 
-fn path_and_code(s: &State, k: &Kit, space: Room) -> El {
+pub fn path_and_code(s: &State, k: &Kit, space: Room) -> El {
     let Room { width, height, stacked } = space;
     let beside = if stacked { 28.0 } else { 270.0 };
     let room = ((width - beside) / 6.5).max(20.0) as usize;

@@ -424,6 +424,9 @@ impl Hub {
             if self.workflows[at].status.is_over() {
                 ended = true;
                 self.take_results(at);
+                if let Some(i) = self.index_of(session) {
+                    self.with(i, Driver::load_trend);
+                }
                 // The session takes the new analysis. One that sleeps compares when it wakes.
                 if self.workflows[at].analyzed
                     && let Some(i) = self.index_of(session)
@@ -557,7 +560,7 @@ const PAST_LISTED: usize = 30;
 const PAST_LOOKED_AT: usize = 10_000;
 
 /// The sealed records of the newest run folders in `runs`.
-fn read_past(runs: &Path) -> Vec<Past> {
+pub(crate) fn read_past(runs: &Path) -> Vec<Past> {
     if !runs.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return Vec::new();
     }

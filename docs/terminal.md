@@ -77,6 +77,8 @@ When a report cannot have a view, such as data flows of a binary, the view says 
 
 For an atom, this shows its language, version, and row counts for files, methods, calls, literals, namespaces, annotations, config files, and dependencies. Pressing Enter on a row runs a query for that type and displays the results in the output panel. The other analyses have no such panel, and `summary` shows their counts.
 
+When scans or audits of the project are kept (those run as [workflows](#several-projects-and-workflows)), the last line of the panel has the open findings of the latest of them as a sparkline and as numbers, such as `Scans: █▆▃ 14, 10, 4 open`. It shows the kind and scope of the newest run only, and marks a run that did not look at everything with `*`. Fewer findings do not show that one was fixed. [The window](desktop.md#findings-over-time) draws every kind and scope.
+
 ## REPL panel
 
 A command-line input at the bottom of the screen. Enter queries here to run them. The REPL supports:

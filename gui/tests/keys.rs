@@ -145,6 +145,10 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
                     }
                     _ => {}
                 }
+                // A round of triage has keys of its own.
+                if let Some(app) = s.app_mut() {
+                    app.end_triage();
+                }
                 if s.findings.ticked.is_empty() && section == Section::Findings {
                     s.tick_finding("some");
                 }
@@ -162,7 +166,7 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
         }
         let listed: BTreeSet<String> = keys::KEYS
             .iter()
-            .filter(|l| l.section == Some(section))
+            .filter(|l| l.section == Some(section) && !l.triage)
             .flat_map(|l| l.keys.iter().map(|k| k.to_string()))
             .collect();
         assert_eq!(taken, listed, "{}", section.title());
