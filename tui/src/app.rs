@@ -407,6 +407,12 @@ pub struct App {
 
     /// What the rules found, shown in the Output panel while it has no other result.
     pub findings: Findings,
+    /// The round of triage that goes through the findings, while there is one.
+    pub round: Option<Box<crate::findings::Round>>,
+    /// The page of the fixes of a finding, while it is open.
+    pub fix: Option<Box<crate::fix::Page>>,
+    /// A text that the interface is to put on the clipboard.
+    pub clipboard_request: Option<String>,
     /// The view that `v` goes on from.
     pub view: Option<View>,
     /// The searchable list of everything that can be done, while it is open.
@@ -531,6 +537,9 @@ impl App {
             source_root,
             session_plan: None,
             findings: Findings::default(),
+            round: None,
+            fix: None,
+            clipboard_request: None,
             view: None,
             palette: None,
             help: None,

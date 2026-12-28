@@ -8,6 +8,7 @@ mod detail;
 pub(crate) mod draw;
 mod failure;
 pub mod findings;
+mod fix;
 mod flows;
 pub mod help;
 mod markdown;
@@ -18,6 +19,7 @@ mod status;
 mod summary;
 mod table;
 pub mod theme;
+mod triage;
 
 use crate::app::{App, Panel, Screen};
 use agent::render_agent_transcript;
@@ -43,6 +45,7 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme) {
 pub fn render_in(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     render_panels(frame, app, theme, area);
     // Drawn last, over the panels.
+    fix::render(frame, app, theme, area);
     palette::render(frame, app, theme);
     help::render(frame, app, theme);
 }
@@ -134,6 +137,7 @@ fn render_output(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
 
     match screen {
         Screen::Failure => failure::render(frame, app, theme, area),
+        Screen::Findings if app.round.is_some() => triage::render(frame, app, theme, area),
         Screen::Findings => findings::render(frame, app, theme, area),
         Screen::Agent => render_agent_transcript(frame, app, theme, area, focused),
         // A flow result takes over the Output panel as a view of its own.
@@ -281,7 +285,41 @@ mod tests {
             app.help = Some(0);
             app
         };
-        let mut screens = [start(), flows(FlowPane::List), flows(FlowPane::Steps), found(), answered(), help()];
+        let triage = |end: bool| {
+            let mut app = found();
+            app.focus = Panel::Output;
+            app.start_triage();
+            app.ask_reason();
+            if end {
+                app.findings.asking = None;
+                app.triage_skip();
+            }
+            app
+        };
+        let fix = |loaded: bool| {
+            let mut app = found();
+            let proposal = crate::fix::Proposal {
+                number: 1,
+                verdict: None,
+                title: odd.clone(),
+                explanation: odd.clone(),
+                why: vec![odd.clone()],
+                path: odd.clone().into(),
+                files: crate::diff::parse(&format!("--- a/{odd}\n+++ b/{odd}\n@@ -1 +1 @@\n-{odd}\n+{odd}x\n"), |_, code| {
+                    code.iter().map(|_| Vec::new()).collect()
+                }),
+                warnings: vec![odd.clone()],
+                command: Ok(odd.clone()),
+            };
+            let proposals = if loaded { vec![proposal.clone(), proposal] } else { Vec::new() };
+            let read = crate::fix::Loaded { proposals, notes: vec![odd.clone()] };
+            app.fix = Some(Box::new(crate::fix::Page::of(&odd, read)));
+            app
+        };
+        let mut screens = [
+            start(), flows(FlowPane::List), flows(FlowPane::Steps), found(), answered(), help(), triage(false),
+            triage(true), fix(false), fix(true),
+        ];
         let widths = [1, 2, 3, 5, 8, 13, 20, 33, 49, 80, 120];
         for theme in [Theme::dark(), Theme::no_color()] {
             for app in &mut screens {

@@ -296,6 +296,7 @@ impl App {
             self.status = "the agent is still running; press Esc to stop it".into();
             return;
         }
+        self.round = None;
         self.show_findings();
         self.findings.filtering = false;
         self.findings.pane = super::Pane::List;

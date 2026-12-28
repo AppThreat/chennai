@@ -299,7 +299,10 @@ chennai patch F-89064c1a ./app --test-command "npm test"
 copies in a temporary directory and changes nothing in the project. One agent writes the fixes. Code
 then applies each to a copy and analyzes that copy again, and a second agent, which is not told what the
 first one thought, looks for a reason against it. The patches go to `patches/<finding>/` in the reports
-directory, with `patches.md` and `patches.json`. Nothing is committed or pushed.
+directory, with `patches.md` and `patches.json`. Nothing is committed or pushed. `patches.json` is
+sealed with your key and names a digest of each patch and of the files it was made for, so the
+[preview of the terminal interface](terminal.md#fixes) can tell a patch of yours from one that came with a
+project, and a file that has changed since. Press `F` on a finding to see its patches.
 
 Each patch has one of these states:
 

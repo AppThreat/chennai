@@ -37,6 +37,11 @@ impl Findings {
     pub fn undo_steps(&self) -> usize {
         self.undo.len()
     }
+
+    /// The finding of the decision that would be taken back next.
+    pub fn last_decided(&self) -> Option<&str> {
+        self.undo.last().map(|u| u.id.as_str())
+    }
 }
 
 /// The finding in a few words: where it is, which is what a short line keeps, and its title.

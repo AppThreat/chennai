@@ -156,7 +156,7 @@ fn in_reports(parts: &[&str]) -> Option<Class> {
             let number = name.strip_suffix(".patch").map(|n| {
                 n.strip_suffix(".rejected").or_else(|| n.strip_suffix(".unreviewed")).unwrap_or(n)
             });
-            (matches!(name, "patches.json" | "patches.md") || number.is_some_and(digits)).then_some(Class::Result)
+            (matches!(name, "patches.json" | "patches.json.seal" | "patches.md") || number.is_some_and(digits)).then_some(Class::Result)
         }
         _ => None,
     }

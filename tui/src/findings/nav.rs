@@ -89,8 +89,8 @@ impl App {
         if !self.showing_findings() {
             return false;
         }
-        if self.findings.asking.is_some() {
-            // The reason belongs to the finding that is chosen.
+        if self.findings.asking.is_some() || self.round.is_some() {
+            // The reason and the round belong to the finding that is chosen.
             return true;
         }
         let inside = |area: Option<Rect>| area.is_some_and(|a| contains(&a, col, row));
@@ -130,6 +130,10 @@ impl App {
     pub fn scroll_findings(&mut self, col: u16, row: u16, down: bool) -> bool {
         if !self.showing_findings() {
             return false;
+        }
+        if self.round.is_some() {
+            self.scroll_triage(if down { 3 } else { -3 });
+            return true;
         }
         if self.findings.asking.is_some() {
             return true;

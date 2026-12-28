@@ -64,6 +64,7 @@ pub fn rows(app: &App, width: usize) -> Vec<Row> {
     }
     rows.push(Row::Heading(WORDS.into()));
     entry(&mut rows, "findings".into(), "What the rules found");
+    entry(&mut rows, ":triage".into(), "The undecided findings one at a time");
     for view in View::ALL {
         entry(&mut rows, view.command().into(), view.what());
     }
@@ -279,7 +280,8 @@ mod tests {
             let mut app = open();
             let screen = lines_of(&drawn(&mut app, &Theme::dark(), width, height));
             assert!(screen[0].contains("\u{256d} Keys and commands"), "{width}: {}", screen[0]);
-            let headings = screen.iter().any(|l| l.contains("Anywhere") && l.contains("While a filter"));
+            // The first heading has another one beside it.
+            let headings = screen.iter().any(|l| l.contains("Anywhere") && l.matches(" \u{2500}\u{2500}\u{2500}").count() >= 2);
             assert_eq!(headings, width >= 120, "{width}x{height}: {screen:#?}");
             assert!(screen.iter().any(|l| l.contains(" Ctrl+P ")));
             let width = width.min(132) as usize - 2;

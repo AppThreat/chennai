@@ -159,6 +159,16 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     loop {
         shared::run::hold_if_stopping();
         frames.changed |= hub.tick();
+        let copy = |driver: &mut chennai::driver::Driver| {
+            driver.app.clipboard_request.take().map(|text| (text, driver.app.context.clone()))
+        };
+        if let Some((text, context)) = hub.with_current(copy).flatten() {
+            // The terminal is asked, and the system where the terminal may not do it.
+            let mut out = io::stdout();
+            out.write_all(shared::clipboard::osc52(&text).as_bytes())?;
+            out.flush()?;
+            shared::clipboard::hand_to_helper(context, &text);
+        }
         if frames.due(Instant::now(), hub.animating()) {
             hub.spinner = hub.spinner.wrapping_add(1);
             hub.with_current(|driver| driver.app.advance_spinner());

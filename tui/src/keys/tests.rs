@@ -76,6 +76,15 @@ fn app_in(context: Context) -> App {
         }
         Context::Palette => app.palette = Some(Palette::new(&app)),
         Context::Help => app.help = Some(0),
+        Context::Triage | Context::TriageEnd => {
+            app = with_findings();
+            app.start_triage();
+            if context == Context::TriageEnd {
+                app.triage_skip();
+                app.triage_leave();
+            }
+        }
+        Context::Fix => app.fix = Some(Box::new(crate::fix::Page::of("a.go:3 One", Default::default()))),
     }
     app
 }
