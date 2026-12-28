@@ -1,0 +1,71 @@
+README.md
+  s_c158a6ffa3141b::t_0ccdaa0b7d3845 175
+ci/check_settings.py
+  s_c158a6ffa3141b::t_adf26593c2b97c 42
+docs/README.md
+  s_c158a6ffa3141b::t_ad29d2a7678412 26
+docs/configuration.md
+  s_c158a6ffa3141b::t_0bb6c750b19a37 147-148
+docs/editors.md
+  s_c158a6ffa3141b::t_0452b9f541ae96 1-159
+docs/install.md
+  s_c158a6ffa3141b::t_e6bfd5612961fe 84-113
+gui/Cargo.lock
+  s_c158a6ffa3141b::t_389f49990e9fe1 266-267,342-350,369-378,1642-1647
+tui/Cargo.lock
+  s_c158a6ffa3141b::t_d0860847e73658 301-302,362-370,389-398,1816-1821
+tui/Cargo.toml
+  s_c158a6ffa3141b::t_49182c818cc129 29,47-48
+tui/src/agent/explain.rs
+  s_c158a6ffa3141b::t_10f10dfb8ae1d3 271-275
+tui/src/cli/args.rs
+  s_c158a6ffa3141b::t_e6ea2d15389169 569-589
+tui/src/cli/commands.rs
+  s_c158a6ffa3141b::t_0f0af8830e7a41 7,352-363
+tui/src/cli/mod.rs
+  s_c158a6ffa3141b::t_a275478887141b 12
+tui/src/cli/shell_files.rs
+  s_c158a6ffa3141b::t_e9ebf3fa2ea416 1-82
+tui/src/findings.rs
+  s_c158a6ffa3141b::t_209438131302aa 20
+tui/src/findings/decide.rs
+  s_c158a6ffa3141b::t_541f8d6c534631 92
+tui/src/lib.rs
+  s_c158a6ffa3141b::t_0ed47dedba3632 33
+tui/src/lsp/commands.rs
+  s_c158a6ffa3141b::t_a9fb2c998e061b 1-197
+tui/src/lsp/documents.rs
+  s_c158a6ffa3141b::t_4bcb8b088dd64b 1-72
+tui/src/lsp/mod.rs
+  s_c158a6ffa3141b::t_be8836886c7413 1-455
+tui/src/lsp/place.rs
+  s_c158a6ffa3141b::t_9a24ff03f5eaed 1-218
+tui/src/lsp/project.rs
+  s_c158a6ffa3141b::t_e620344ebecfe4 1-270
+tui/src/lsp/scan.rs
+  s_c158a6ffa3141b::t_2e696731779343 1-70
+tui/src/lsp/show.rs
+  s_c158a6ffa3141b::t_1b1ef3f00ea821 1-189
+tui/src/lsp/tests.rs
+  s_c158a6ffa3141b::t_5af953c2afe2fa 1-479
+tui/src/lsp/wire.rs
+  s_c158a6ffa3141b::t_1e751df57a431a 1-212
+tui/src/scan/source.rs
+  s_c158a6ffa3141b::t_d2d722de4d45f2 77-81,119-121,176,186,188,500-504
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d5f608a3927121f832d1fc959771bfab2dd9c057",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
