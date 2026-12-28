@@ -99,7 +99,10 @@ impl Theme {
         let green_of = palette(2, usual.ok)[0];
         let plain = |hue: [u32; 3]| [&hue[..2], &shifted(hue[0])[..]].concat();
         let high = role([plain(red), vec![red[2]]].concat());
-        let medium = role([plain(yellow), vec![yellow[2]]].concat());
+        // A yellow that reads on a light background is nearly black when it is made darker still, so
+        // that comes last, and in small steps.
+        let darker = [-0.11, -0.13, -0.15].map(|by| color::lightened(read(yellow[0]), by));
+        let medium = role([&yellow[..2], &shifted(yellow[0])[..2], &yellow[2..], &darker[..]].concat());
         // Where the magenta is too close to the red, a violet may still be told from it.
         let violet = color::mix(magenta[0], blue[0], 0.5);
         let critical = role([magenta[..2].to_vec(), vec![violet], shifted(magenta[0]).to_vec(), plain(red), vec![magenta[2]]].concat());
