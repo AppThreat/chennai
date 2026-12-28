@@ -94,6 +94,29 @@ pub fn screen(app: &mut App, width: u16, height: u16) -> String {
     cells.chunks(width as usize).map(line).collect::<Vec<_>>().join("\n")
 }
 
+/// The text with one space where there are several, for what stands in columns.
+fn words(text: &str) -> String {
+    let lines = text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// The name of the tab that is drawn as the chosen one, of those that a narrow screen has.
+pub fn chosen_tab(app: &mut App, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|f| render(f, app, &Theme::dark())).unwrap();
+    let buffer = terminal.backend().buffer();
+    let raised = Theme::dark().raised;
+    let chosen: Vec<String> = app
+        .findings
+        .tab_areas
+        .iter()
+        .filter(|(area, _)| buffer[(area.x, area.y)].bg == raised)
+        .map(|(area, _)| (area.x..area.right()).map(|x| buffer[(x, area.y)].symbol()).collect())
+        .collect();
+    assert_eq!(chosen.len(), 1, "one tab is chosen: {chosen:?}");
+    chosen[0].trim().to_string()
+}
+
 #[track_caller]
 fn shows(text: &str, expected: &[&str]) {
     for part in expected {
@@ -119,14 +142,11 @@ fn findings_are_grouped_by_call_with_the_path_and_the_code() {
     app.findings.set_grouping(Grouping::Call);
     for (width, height) in [(120, 40), (200, 60)] {
         let text = screen(&mut app, width, height);
-        shows(&text, &[
-            "Findings (3): path found, not reviewed",
-            "app.go:20  exec(cmd)",
-            " HIGH \u{2192} a shell command  :20",
-            "2 sources",
+        shows(&text, &["Findings 3", "not reviewed", "path found", "app.go:20  exec(cmd)", "2 sources", "\u{258c}20     call_20(x);"]);
+        shows(&words(&text), &[
+            "HIGH \u{2192} a shell command 2 sources CWE-78 :20",
             "source app.go:4 handler",
             "sink app.go:20 handler",
-            ">20     call_20(x);",
         ]);
         assert!(!text.to_lowercase().contains("vulnerab"), "{text}");
         // Both findings at line 20 are under one heading, although another one is between them.
@@ -134,10 +154,12 @@ fn findings_are_grouped_by_call_with_the_path_and_the_code() {
     }
     // A narrow screen has the list and one tab, which is the code until another is chosen.
     let text = screen(&mut app, 80, 24);
-    shows(&text, &["app.go:20  exec(cmd)", "Path 2/3 ", "[Code]", "In words", ">20     call_20(x);"]);
-    assert!(!text.contains("source app.go:4 handler"), "{text}");
+    shows(&text, &["app.go:20  exec(cmd)", "Path 2/3 ", "In words", "\u{258c}20     call_20(x);"]);
+    assert_eq!(chosen_tab(&mut app, 80, 24), "Code");
+    assert!(!words(&text).contains("source app.go:4 handler"), "{text}");
     app.next_pane();
-    shows(&screen(&mut app, 80, 24), &["[Path 2/3]", "source app.go:4 handler", "sink app.go:20 handler"]);
+    assert_eq!(chosen_tab(&mut app, 80, 24), "Path 2/3");
+    shows(&words(&screen(&mut app, 80, 24)), &["source app.go:4 handler", "sink app.go:20 handler"]);
     app.previous_pane();
     assert_eq!(app.findings.tab(), Pane::Path, "the tab stays when the keys go back to the list");
     let titles: Vec<&str> = app.findings.all.iter().map(|f| &f.title[24..]).collect();
@@ -151,10 +173,10 @@ fn the_code_follows_the_chosen_step() {
     app.next_pane();
     assert_eq!(app.findings.pane, Pane::Path);
     app.move_step(false);
-    shows(&screen(&mut app, 100, 40), &["Path (1/3)", "> 4     call_4(x);"]);
+    shows(&screen(&mut app, 100, 40), &["Path 1/3", "\u{258c} 4     call_4(x);"]);
     app.move_step(true);
     app.move_step(true);
-    shows(&screen(&mut app, 100, 40), &["also from app.go:33", ">33     call_33(x);"]);
+    shows(&screen(&mut app, 100, 40), &["also from app.go:33", "\u{258c}33     call_33(x);"]);
     app.next_pane();
     app.scroll_code(-500);
     shows(&screen(&mut app, 100, 40), &["  1     call_1(x);"]);
@@ -167,7 +189,7 @@ fn the_code_follows_the_chosen_step() {
     app.findings_list().unwrap().0.down(3);
     app.sync_findings();
     let text = screen(&mut app, 100, 40);
-    shows(&text, &[">30     call_30(x);", "Path (2/2)"]);
+    shows(&text, &["\u{258c}30     call_30(x);", "Path 2/2"]);
 }
 
 #[test]
@@ -183,7 +205,7 @@ fn long_lines_of_code_scroll_to_the_side_and_keep_their_indentation() {
         app.findings.pane = Pane::List;
         app.findings.code_column = 0;
         let text = screen(&mut app, width, height);
-        shows(&text, &[">2     start();"]);
+        shows(&text, &["\u{258c}2     start();"]);
         assert!(!text.contains("end_of_line"), "{text}");
         app.next_pane();
         app.next_pane();
@@ -341,7 +363,7 @@ fn a_binary_opens_with_what_blint_reports() {
     app.backend = Some(Box::new(crate::views::tests::binary()));
     wait(&mut app, dir.path(), |app| app.findings.progress == Progress::Done);
     let text = screen(&mut app, 160, 40);
-    shows(&text, &["): not reviewed", "Missing Canary Prot", "Path (1/1)", "place "]);
+    shows(&text, &["Findings 2", "not reviewed", "Missing Canary Prot", "Path 1/1", "place "]);
     assert!(!text.contains("path found") && !text.contains("1 source"), "{text}");
 
     // Without a weakness, the view shows what else blint reports.
@@ -482,10 +504,12 @@ fn the_filter_lists_the_findings_that_have_all_words() {
     }
     for (width, height) in [(80, 24), (120, 40), (200, 60)] {
         let text = screen(&mut app, width, height);
-        shows(&text, &["Findings 0 of 4 · /sql redirect", "No finding of 4 matches", "No finding is chosen"]);
+        shows(&text, &["Findings 0 / 4", "/sql redirect", "No finding of 4 matches", "No finding is chosen"]);
     }
     app.findings.set_filter("sql");
-    shows(&screen(&mut app, 120, 40), &["Findings 1 of 4 · /sql", "db.go", ":5  CWE-89", "Path ("]);
+    let text = screen(&mut app, 120, 40);
+    shows(&text, &["Findings 1 / 4", "/sql", "db.go", "Path 1/"]);
+    shows(&words(&text), &["CWE-89 :5"]);
 }
 
 #[test]
@@ -521,7 +545,7 @@ fn every_grouping_has_its_headings_at_every_size() {
     let groupings = [
         (Grouping::File, vec!["SQL", "a shell command", "code that is run", "a redirect"], "app.go"),
         (Grouping::Cwe, vec!["a shell command", "code that is run", "a redirect", "SQL"], "CWE-78  Untrusted"),
-        (Grouping::Severity, vec!["SQL", "a shell command", "a redirect", "code that is run"], "CRITICAL (1)"),
+        (Grouping::Severity, vec!["SQL", "a shell command", "a redirect", "code that is run"], "CRITICAL 1"),
         (Grouping::Call, vec!["a shell command", "code that is run", "a redirect", "SQL"], "db.go:5  id"),
     ];
     for (grouping, order, heading) in groupings {
@@ -536,7 +560,10 @@ fn every_grouping_has_its_headings_at_every_size() {
             assert_eq!(found, order, "{grouping:?}");
         }
         for (width, height) in [(80, 40), (120, 40), (200, 60)] {
-            shows(&screen(&mut app, width, height), &[heading]);
+            let text = screen(&mut app, width, height);
+            // The count of a heading stands at the right of the list.
+            let text = if grouping == Grouping::Severity { words(&text) } else { text };
+            shows(&text, &[heading]);
         }
     }
 }

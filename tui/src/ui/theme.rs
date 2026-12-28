@@ -1,37 +1,52 @@
-//! Color themes for the TUI. Drawing code takes every color from here.
+//! Color themes for the TUI. Drawing code takes every color from here, by what the color is for.
 //!
-//! What is chosen or has the focus is also shown without color: a chosen row is bold, or
-//! reversed where there are no colors, and the panel with the focus has a thick border.
+//! The background of the terminal is never painted. One accent marks the focus and what can be
+//! acted on, red to blue-grey say how severe a finding is, and everything else is text, dim text
+//! or faint text. Every color of text has a contrast of at least 4.5 on every background that
+//! text is drawn on, and the lines of borders are exempt.
+//!
+//! What is chosen or has the focus is also shown without color: a chosen row has a bar at its left
+//! and is bold, or reversed where there are no colors, and the panel with the focus then has a
+//! thick border.
 
+use crate::agent::finding::Severity;
 use ratatui::style::{Color, Modifier, Style};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
     pub name: &'static str,
-    pub fg: Color,
+    /// The background of a box that lies over the terminal's own, such as the input, and of the
+    /// line of code that is looked at.
+    pub surface: Color,
+    /// The background of a key, a chip and a chosen row without the focus.
+    pub raised: Color,
+    /// The background of the chosen row.
+    pub selection: Color,
+    /// Borders and the thumb of a scrollbar.
+    pub line: Color,
+    pub text: Color,
+    pub dim: Color,
+    /// Line numbers, placeholders and comments.
+    pub faint: Color,
     pub accent: Color,
-    pub muted: Color,
-    pub header: Color,
-    pub selection_bg: Color,
-    pub muted_selection_bg: Color,
-    pub selection_fg: Color,
-    /// Cell styling by kind.
-    pub code: Color,
-    pub link: Color,
-    pub num: Color,
-    pub error: Color,
-    /// The REPL and the box of the starter questions.
-    pub input_bg: Color,
-    pub input_fg: Color,
-    pub input_accent: Color,
-    pub input_border: Color,
-    /// Highlighted source code.
+    /// Links and paths.
+    pub secondary: Color,
+    pub critical: Color,
+    pub high: Color,
+    pub medium: Color,
+    pub low: Color,
+    /// What went well.
+    pub ok: Color,
+    /// Text on a chip that is filled with the accent or with a severity.
+    pub ink: Color,
+    /// Highlighted source code. Comments are faint.
     pub keyword: Color,
     pub string: Color,
     pub number: Color,
-    pub comment: Color,
     /// Whether there are no colors, so that modifiers say what colors would.
     pub mono: bool,
+    /// Whether there are only 16 colors. A chosen row then has one color of text.
+    pub sixteen: bool,
 }
 
 /// How many colors the terminal shows.
@@ -92,54 +107,56 @@ impl Theme {
     }
 
     pub fn dark() -> Self {
+        let rgb = |v: u32| Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
         Theme {
             name: "dark",
-            fg: Color::Gray,
-            accent: Color::Cyan,
-            muted: Color::DarkGray,
-            header: Color::Yellow,
-            selection_bg: Color::Rgb(40, 60, 80),
-            muted_selection_bg: Color::Rgb(45, 45, 45),
-            selection_fg: Color::Gray,
-            code: Color::White,
-            link: Color::Blue,
-            num: Color::Green,
-            error: Color::Red,
-            input_bg: Color::Rgb(0x2b, 0x3a, 0x42),
-            input_fg: Color::Rgb(0xf8, 0xfa, 0xfb),
-            input_accent: Color::Rgb(0xff, 0x75, 0x3d),
-            input_border: Color::Rgb(0x5a, 0x7c, 0x90),
-            keyword: Color::Magenta,
-            string: Color::Green,
-            number: Color::Yellow,
-            comment: Color::DarkGray,
+            surface: rgb(0x1d2429),
+            raised: rgb(0x263038),
+            selection: rgb(0x273a43),
+            line: rgb(0x36434b),
+            text: rgb(0xdfe6ea),
+            dim: rgb(0xa8b6bf),
+            faint: rgb(0x93a3ad),
+            accent: rgb(0xff8552),
+            secondary: rgb(0x6fbab0),
+            critical: rgb(0xff7aab),
+            high: rgb(0xff8a80),
+            medium: rgb(0xf2b84b),
+            low: rgb(0x8cb4d0),
+            ok: rgb(0x7fc48a),
+            ink: rgb(0x14181b),
+            keyword: rgb(0xc9aaee),
+            string: rgb(0x9fce94),
+            number: rgb(0xe3bd7c),
             mono: false,
+            sixteen: false,
         }
     }
 
     pub fn light() -> Self {
+        let rgb = |v: u32| Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
         Theme {
             name: "light",
-            fg: Color::Black,
-            accent: Color::Blue,
-            muted: Color::Rgb(110, 110, 110),
-            header: Color::Magenta,
-            selection_bg: Color::Rgb(200, 220, 240),
-            muted_selection_bg: Color::Rgb(225, 225, 225),
-            selection_fg: Color::Black,
-            code: Color::Black,
-            link: Color::Blue,
-            num: Color::Rgb(0, 120, 0),
-            error: Color::Rgb(180, 0, 0),
-            input_bg: Color::Rgb(236, 240, 244),
-            input_fg: Color::Black,
-            input_accent: Color::Rgb(170, 70, 20),
-            input_border: Color::Rgb(90, 124, 144),
-            keyword: Color::Rgb(130, 0, 130),
-            string: Color::Rgb(0, 110, 0),
-            number: Color::Rgb(140, 90, 0),
-            comment: Color::Rgb(110, 110, 110),
+            surface: rgb(0xf1f4f6),
+            raised: rgb(0xe7ecef),
+            selection: rgb(0xd9e8ef),
+            line: rgb(0xc3cdd3),
+            text: rgb(0x1b2328),
+            dim: rgb(0x42515a),
+            faint: rgb(0x566570),
+            accent: rgb(0xa8400b),
+            secondary: rgb(0x17655d),
+            critical: rgb(0xa80f34),
+            high: rgb(0xb0241c),
+            medium: rgb(0x7d5200),
+            low: rgb(0x355d7c),
+            ok: rgb(0x226330),
+            ink: rgb(0xffffff),
+            keyword: rgb(0x6b2d9c),
+            string: rgb(0x1f6427),
+            number: rgb(0x7d4e00),
             mono: false,
+            sixteen: false,
         }
     }
 
@@ -148,27 +165,51 @@ impl Theme {
         let none = Color::Reset;
         Theme {
             name: "no-color",
-            fg: none,
+            surface: none,
+            raised: none,
+            selection: none,
+            line: none,
+            text: none,
+            dim: none,
+            faint: none,
             accent: none,
-            muted: none,
-            header: none,
-            selection_bg: none,
-            muted_selection_bg: none,
-            selection_fg: none,
-            code: none,
-            link: none,
-            num: none,
-            error: none,
-            input_bg: none,
-            input_fg: none,
-            input_accent: none,
-            input_border: none,
+            secondary: none,
+            critical: none,
+            high: none,
+            medium: none,
+            low: none,
+            ok: none,
+            ink: none,
             keyword: none,
             string: none,
             number: none,
-            comment: none,
             mono: true,
+            sixteen: false,
         }
+    }
+
+    /// Every color of the theme, to change or to look at all of them.
+    fn colors_mut(&mut self) -> [&mut Color; 18] {
+        [
+            &mut self.surface,
+            &mut self.raised,
+            &mut self.selection,
+            &mut self.line,
+            &mut self.text,
+            &mut self.dim,
+            &mut self.faint,
+            &mut self.accent,
+            &mut self.secondary,
+            &mut self.critical,
+            &mut self.high,
+            &mut self.medium,
+            &mut self.low,
+            &mut self.ok,
+            &mut self.ink,
+            &mut self.keyword,
+            &mut self.string,
+            &mut self.number,
+        ]
     }
 
     /// The same theme with the colors that a terminal of `depth` has.
@@ -176,77 +217,69 @@ impl Theme {
         if self.mono || depth == Depth::TrueColor {
             return self;
         }
+        if depth == Depth::Indexed {
+            for color in self.colors_mut() {
+                if let Color::Rgb(r, g, b) = *color {
+                    *color = Color::Indexed(indexed(r, g, b));
+                }
+            }
+            return self;
+        }
+        // None of the colors has a close one among the sixteen, so they are chosen by what they
+        // are for.
         let light = self.name == "light";
-        for color in [
-            &mut self.fg,
-            &mut self.accent,
-            &mut self.muted,
-            &mut self.header,
-            &mut self.selection_bg,
-            &mut self.muted_selection_bg,
-            &mut self.selection_fg,
-            &mut self.code,
-            &mut self.link,
-            &mut self.num,
-            &mut self.error,
-            &mut self.input_bg,
-            &mut self.input_fg,
-            &mut self.input_accent,
-            &mut self.input_border,
-            &mut self.keyword,
-            &mut self.string,
-            &mut self.number,
-            &mut self.comment,
-        ] {
-            if let Color::Rgb(r, g, b) = *color {
-                *color = match depth {
-                    Depth::Indexed => Color::Indexed(indexed(r, g, b)),
-                    _ => Color::Reset,
-                };
-            }
-        }
-        if depth == Depth::Ansi {
-            // The colors that were cube colors have no close one among the sixteen, so they
-            // are chosen by what they are for.
-            self.selection_bg = if light { Color::Cyan } else { Color::Blue };
-            self.selection_fg = if light { Color::Black } else { Color::White };
-            self.muted_selection_bg = if light { Color::Gray } else { Color::DarkGray };
-            self.input_bg = Color::Reset;
-            self.input_fg = if light { Color::Black } else { Color::White };
-            self.input_accent = if light { Color::Red } else { Color::Yellow };
-            self.input_border = Color::Cyan;
-            if light {
-                self.muted = Color::DarkGray;
-                self.num = Color::Green;
-                self.error = Color::Red;
-                self.keyword = Color::Magenta;
-                self.string = Color::Green;
-                self.number = Color::Red;
-                self.comment = Color::DarkGray;
-            }
-        }
+        let pick = |dark: Color, bright: Color| if light { bright } else { dark };
+        self.sixteen = true;
+        self.surface = Color::Reset;
+        self.raised = pick(Color::DarkGray, Color::Gray);
+        self.selection = pick(Color::Blue, Color::Cyan);
+        self.line = pick(Color::DarkGray, Color::Gray);
+        self.text = pick(Color::White, Color::Black);
+        self.dim = pick(Color::Gray, Color::DarkGray);
+        self.faint = pick(Color::DarkGray, Color::DarkGray);
+        self.accent = pick(Color::Yellow, Color::Red);
+        self.secondary = pick(Color::Cyan, Color::Blue);
+        self.critical = pick(Color::LightRed, Color::Red);
+        self.high = pick(Color::Red, Color::Red);
+        self.medium = pick(Color::Yellow, Color::Magenta);
+        self.low = pick(Color::Cyan, Color::Blue);
+        self.ok = pick(Color::Green, Color::Green);
+        self.ink = pick(Color::Black, Color::White);
+        self.keyword = Color::Magenta;
+        self.string = Color::Green;
+        self.number = pick(Color::Yellow, Color::Red);
         self
+    }
+
+    /// The color that says how severe a finding is.
+    pub fn severity(&self, severity: &Severity) -> Color {
+        match severity {
+            Severity::Critical => self.critical,
+            Severity::High => self.high,
+            Severity::Medium => self.medium,
+            Severity::Low | Severity::Info => self.low,
+        }
     }
 
     /// A row of a list, chosen or not, in a panel that has the focus or not.
     pub fn row(&self, selected: bool, focused: bool) -> Style {
         if !selected {
-            return Style::default().fg(self.fg);
+            return Style::default().fg(self.text);
         }
         if self.mono {
             let shown = if focused { Modifier::REVERSED } else { Modifier::UNDERLINED };
             return Style::default().add_modifier(Modifier::BOLD | shown);
         }
-        let bg = if focused { self.selection_bg } else { self.muted_selection_bg };
-        let fg = if focused { self.selection_fg } else { self.fg };
-        Style::default().bg(bg).fg(fg).add_modifier(Modifier::BOLD)
+        let bg = if focused { self.selection } else { self.raised };
+        Style::default().bg(bg).fg(self.text).add_modifier(Modifier::BOLD)
     }
 
     /// The line of source code that is looked at.
     pub fn chosen_line(&self) -> Style {
         match self.mono {
             true => Style::default().add_modifier(Modifier::BOLD),
-            false => Style::default().bg(self.muted_selection_bg),
+            false if self.sixteen => Style::default().add_modifier(Modifier::BOLD),
+            false => Style::default().bg(self.surface),
         }
     }
 }
@@ -278,12 +311,46 @@ mod tests {
         move |name| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string())
     }
 
-    fn colors(theme: &Theme) -> [Color; 19] {
-        [
-            theme.fg, theme.accent, theme.muted, theme.header, theme.selection_bg, theme.muted_selection_bg,
-            theme.selection_fg, theme.code, theme.link, theme.num, theme.error, theme.input_bg, theme.input_fg,
-            theme.input_accent, theme.input_border, theme.keyword, theme.string, theme.number, theme.comment,
-        ]
+    fn colors(theme: &Theme) -> Vec<Color> {
+        theme.clone().colors_mut().into_iter().map(|c| *c).collect()
+    }
+
+    /// The relative luminance of a color, as WCAG has it.
+    fn luminance(color: Color) -> f64 {
+        let Color::Rgb(r, g, b) = color else { panic!("{color:?} is not a true color") };
+        let part = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b)
+    }
+
+    fn contrast(a: Color, b: Color) -> f64 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn text_has_a_contrast_of_at_least_4_5_on_every_background_in_both_themes() {
+        // The terminal's own background is not known, so a usual one of each kind stands for it.
+        for (theme, base) in [(Theme::dark(), Color::Rgb(0x1e, 0x22, 0x27)), (Theme::light(), Color::Rgb(255, 255, 255))] {
+            let t = &theme;
+            let texts = [
+                t.text, t.dim, t.faint, t.accent, t.secondary, t.critical, t.high, t.medium, t.low, t.ok, t.keyword,
+                t.string, t.number,
+            ];
+            for text in texts {
+                for background in [base, t.surface, t.raised, t.selection] {
+                    let found = contrast(text, background);
+                    assert!(found >= 4.5, "{}: {text:?} on {background:?} is {found:.2}", t.name);
+                }
+            }
+            // The text of the filled chips.
+            for fill in [t.accent, t.critical, t.high, t.medium, t.low] {
+                let found = contrast(t.ink, fill);
+                assert!(found >= 4.5, "{}: ink on {fill:?} is {found:.2}", t.name);
+            }
+        }
     }
 
     #[test]
@@ -316,7 +383,7 @@ mod tests {
             assert!(!rgb(&many) && indexed(&many));
             let few = Theme::choose(name, env(&[("TERM", "xterm")])).unwrap();
             assert!(!rgb(&few) && !indexed(&few));
-            assert_ne!(few.selection_bg, Color::Reset);
+            assert_ne!(few.selection, Color::Reset);
         }
     }
 

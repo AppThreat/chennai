@@ -86,7 +86,7 @@ fn the_palette_fits_a_small_terminal() {
     let mut app = app(1);
     app.palette = Some(Palette::new(&app));
     let text = screen(&mut app, 80, 24);
-    assert!(text.contains("Search: _") && text.contains("Call graph"), "{text}");
+    assert!(text.contains("\u{203a} Search views, commands") && text.contains("Call graph"), "{text}");
     app.palette.as_mut().unwrap().act(Action::PageDown, 500);
     let text = screen(&mut app, 80, 24);
     assert!(text.contains("Tool: "), "{text}");

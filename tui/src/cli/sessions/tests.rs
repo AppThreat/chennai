@@ -100,3 +100,91 @@ fn the_workflows_open_on_the_one_that_runs_and_a_log_leads_back_to_its_line() {
     press(&mut hub, &mut view, KeyCode::Esc);
     assert_eq!(view.over, Over::Workflows { chosen: 2 });
 }
+
+fn screen(hub: &mut Hub, view: &mut View, theme: &Theme, width: u16, height: u16) -> Vec<String> {
+    let backend = ratatui::backend::TestBackend::new(width, height);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, hub, view, theme)).unwrap();
+    let buffer = terminal.backend().buffer();
+    buffer.content().chunks(width as usize).map(|row| row.iter().map(|c| c.symbol()).collect()).collect()
+}
+
+fn click(hub: &mut Hub, view: &mut View, column: u16, row: u16) {
+    let kind = MouseEventKind::Down(MouseButton::Left);
+    mouse(hub, view, MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE });
+}
+
+#[test]
+fn the_strip_and_the_bar_are_one_header_that_names_a_project_once() {
+    let (_dir, mut hub) = hub(&["alpha", "beta"]);
+    let mut view = View::default();
+    for theme in [Theme::dark(), Theme::no_color()] {
+        for (width, height) in [(80, 24), (120, 40), (200, 60)] {
+            let lines = screen(&mut hub, &mut view, &theme, width, height);
+            assert!(lines[0].starts_with(" chennai "), "{}", lines[0]);
+            assert!(lines[0].contains("alpha") && lines[0].contains("beta"));
+            assert!(!lines[1].contains("chennai") && !lines[1].contains("alpha") && !lines[1].contains("x "), "{}", lines[1]);
+        }
+    }
+    // One project alone has its name in the bar.
+    let (_dir, mut alone) = self::hub(&["alpha"]);
+    let lines = screen(&mut alone, &mut view, &Theme::dark(), 80, 24);
+    assert!(lines[0].starts_with(" chennai  x"), "{}", lines[0]);
+}
+
+#[test]
+fn a_click_is_taken_by_what_is_drawn_under_it() {
+    let names: Vec<String> = (1..=10).map(|n| format!("project-{n}")).collect();
+    let (_dir, mut hub) = hub(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut view = View::default();
+    for width in [80, 120, 200] {
+        hub.switch_to(0);
+        let line = screen(&mut hub, &mut view, &Theme::dark(), width, 24).remove(0);
+        let columns: Vec<char> = line.chars().collect();
+        for (range, at) in view.named.clone() {
+            let drawn: String = columns[range.start as usize..range.end as usize].iter().collect();
+            let number = (at + 1).to_string();
+            // A chip has its number, and the mark for the others has their count.
+            assert!(drawn.contains(&number) || drawn.contains('\u{203a}'), "{drawn:?} {at} of {line}");
+            hub.switch_to(0);
+            click(&mut hub, &mut view, range.start, 0);
+            assert_eq!(hub.current_index(), at);
+        }
+    }
+    // The bar under the strip still opens the summary.
+    hub.switch_to(0);
+    hub.with_current(|driver| {
+        driver.app.focus = Panel::Output;
+        driver.app.repl.record("atom.file", "done".into(), true);
+        driver.app.show_findings();
+    });
+    screen(&mut hub, &mut view, &Theme::dark(), 100, 24);
+    click(&mut hub, &mut view, 3, 1);
+    assert_eq!(hub.current().unwrap().driver().unwrap().app.focus, Panel::Summary);
+}
+
+#[test]
+fn a_long_reason_is_read_to_its_end_and_the_keys_stay_in_sight() {
+    let (dir, mut hub) = hub(&["alpha"]);
+    let path = dir.path().join("broken");
+    std::fs::create_dir_all(&path).unwrap();
+    hub.open_with(&path, |_, _| {
+        Err((1..60).map(|n| format!("reason {n}\n")).collect::<String>() + "the last word")
+    });
+    hub.switch_to(1);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !matches!(hub.current().unwrap().state, chennai::hub::State::Failed(_)) {
+        assert!(std::time::Instant::now() < end);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        hub.tick();
+    }
+    let mut view = View::default();
+    for (width, height) in [(80, 24), (120, 40), (200, 60)] {
+        press(&mut hub, &mut view, KeyCode::Home);
+        let shown = screen(&mut hub, &mut view, &Theme::dark(), width, height).join("\n");
+        assert!(shown.contains("could not be opened") && shown.contains("Ctrl+T w") && !shown.contains("the last word"), "{shown}");
+        press(&mut hub, &mut view, KeyCode::End);
+        let shown = screen(&mut hub, &mut view, &Theme::no_color(), width, height).join("\n");
+        assert!(shown.contains("the last word") && shown.contains("Ctrl+T w"), "{shown}");
+    }
+}
