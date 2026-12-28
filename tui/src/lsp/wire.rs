@@ -123,7 +123,13 @@ pub fn uri_below(folder: &str, relative: &str) -> String {
 
 /// The URI of a folder that was named by its path and by no URI.
 pub fn uri_of(path: &Path) -> String {
-    let path = path.to_string_lossy().replace('\\', "/");
+    uri_of_in(path, cfg!(windows))
+}
+
+fn uri_of_in(path: &Path, windows: bool) -> String {
+    let path = path.to_string_lossy();
+    // Elsewhere a backslash is a part of a name.
+    let path = if windows { path.replace('\\', "/") } else { path.into_owned() };
     let mut uri = "file://".to_string();
     if !path.starts_with('/') {
         uri.push('/');
@@ -186,8 +192,9 @@ mod tests {
         assert_eq!(windows("file:///1:/x"), r"\1:\x");
         assert_eq!(local("/c:/x".into(), false), "/c:/x");
         // What is made of a path reads back as it, whichever way it is written.
-        let made = uri_of(Path::new(r"C:\w\a b.py"));
+        let made = uri_of_in(Path::new(r"C:\w\a b.py"), true);
         assert_eq!(made, "file:///C%3A/w/a%20b.py");
+        assert_eq!(uri_of_in(Path::new(r"/w/a\b"), false), "file:///w/a%5Cb");
         assert_eq!(windows(&made), r"C:\w\a b.py");
         assert_eq!(uri_below("file:///c%3A/w/", "src/a.py"), "file:///c%3A/w/src/a.py");
         assert_eq!(path_of("file:///c%3A/w").unwrap(), Path::new(if cfg!(windows) { r"C:\w" } else { "/c:/w" }));

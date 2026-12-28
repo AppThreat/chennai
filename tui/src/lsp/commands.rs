@@ -3,7 +3,7 @@
 use super::{Event, MAX_UNDO, Progress, Scan, Server, show};
 use crate::agent::finding::Finding;
 use crate::views::one_line;
-use crate::agent::triage::{POSTPONE_DAYS, Triage, TriageState};
+use crate::agent::triage::{Decisions, POSTPONE_DAYS, Triage, TriageState};
 use crate::findings::{record_one, set_aside};
 use serde_json::{Value, json};
 use std::io::Write;
@@ -17,6 +17,17 @@ pub(super) struct Question {
     root: String,
     /// As it was when the user chose to dismiss it, so that the decision is about that code.
     finding: Box<Finding>,
+}
+
+/// A decision of this session that can be taken back.
+pub(super) struct Undo {
+    root: String,
+    fingerprint: String,
+    /// The digest of the code that was decided about.
+    code: Option<String>,
+    /// What was written, and what was there before.
+    written: Triage,
+    before: Option<Triage>,
 }
 
 fn dismissal(reason: &str) -> Triage {
@@ -39,12 +50,21 @@ impl<W: Write> Server<W> {
         if command == show::TAKE_BACK && argument["finding"].is_null() {
             return self.take_back_last();
         }
+        // Another program may have written since the folder was last looked at.
+        if let Some(at) = project
+            && self.projects[at].changed()
+        {
+            self.load(at)?;
+        }
         let finding = project.and_then(|at| {
             let wanted = argument["finding"].as_str()?;
             let held = self.projects[at].held.iter().find(|h| h.finding.fingerprint == wanted)?;
             Some((at, held.finding.clone()))
         });
         let Some((at, finding)) = finding else { return self.say(1, "the report has no such finding any more") };
+        if argument["code"] != json!(finding.code_digest) || argument["decided"] != json!(finding.triage) {
+            return self.say(2, "the finding has changed since that action was offered. Open the code actions again.");
+        }
         let today = chrono::Local::now().date_naive();
         let decided = |state| Triage { state, reason: None, until: None };
         let triage = match command {
@@ -87,6 +107,11 @@ impl<W: Write> Server<W> {
     /// An answer of the editor to a request of the server.
     pub(super) fn answered(&mut self, id: &Value, answer: &Value) -> std::io::Result<()> {
         let Some(id) = id.as_str() else { return Ok(()) };
+        if answer.get("error").is_some() && self.progress.as_ref().is_some_and(|p| !p.begun && p.token == id) {
+            // The token cannot be used.
+            self.progress = None;
+            return Ok(());
+        }
         if let Some(progress) = self.progress.as_mut().filter(|p| !p.begun && p.token == id) {
             progress.begun = true;
             let params = json!({"token": progress.token, "value":
@@ -106,8 +131,14 @@ impl<W: Write> Server<W> {
             return self.say(1, "the folder of that finding is not open any more");
         };
         // A scan or another decision may have come while the question was open.
+        if self.projects[at].changed() {
+            self.load(at)?;
+        }
         let held = self.projects[at].held.iter().find(|h| h.finding.fingerprint == finding.fingerprint);
         let same_code = held.is_some_and(|h| h.finding.code_digest == finding.code_digest);
+        if held.is_some_and(|h| h.finding.triage.is_some() && h.finding.triage != finding.triage) {
+            return self.say(2, "the finding was decided meanwhile, so your answer is not recorded");
+        }
         if let Some(held) = held {
             finding.triage = held.finding.triage.clone();
         }
@@ -124,33 +155,52 @@ impl<W: Write> Server<W> {
         if let Err(why) = record_one(Some(&self.projects[at].root), &finding, triage.clone()) {
             return self.say(1, &format!("not recorded: {why}"));
         }
-        if triage.is_some() {
-            self.undo.push((self.projects[at].uri.clone(), finding.fingerprint.clone(), finding.triage.clone()));
-            if self.undo.len() > MAX_UNDO {
-                self.undo.remove(0);
+        let root = self.projects[at].uri.clone();
+        match triage {
+            Some(written) => {
+                let (code, before) = (finding.code_digest.clone(), finding.triage.clone());
+                self.undo.push(Undo { root, fingerprint: finding.fingerprint.clone(), code, written, before });
+                if self.undo.len() > MAX_UNDO {
+                    self.undo.remove(0);
+                }
             }
-        } else {
-            self.undo.retain(|(_, of, _)| *of != finding.fingerprint);
+            None => self.undo.retain(|u| u.root != root || u.fingerprint != finding.fingerprint),
         }
         self.load(at)?;
         self.say(3, &format!("{words}: {}", finding.title))
     }
 
     fn take_back_last(&mut self) -> std::io::Result<()> {
-        let Some((root, fingerprint, before)) = self.undo.pop() else {
+        let Some(last) = self.undo.last() else {
             return self.say(1, "there is no decision of this session to take back");
         };
-        let found = self.projects.iter().position(|p| p.uri == root).and_then(|at| {
-            let held = self.projects[at].held.iter().find(|h| h.finding.fingerprint == fingerprint)?;
-            Some((at, held.finding.clone()))
+        let Some(at) = self.projects.iter().position(|p| p.uri == last.root) else {
+            return self.say(1, "the folder of that decision is not open");
+        };
+        if self.projects[at].changed() {
+            self.load(at)?;
+        }
+        // Decisions that cannot be read say nothing about what is there.
+        if let Err(why) = Decisions::load(&self.projects[at].root) {
+            return self.say(1, &format!("not undone: {why}"));
+        }
+        let Some(last) = self.undo.last() else { return Ok(()) };
+        let held = self.projects[at].held.iter().find(|h| h.finding.fingerprint == last.fingerprint);
+        let finding = held.map(|h| &h.finding).filter(|f| {
+            f.code_digest == last.code && f.triage.as_ref() == Some(&last.written)
         });
-        let Some((at, finding)) = found else { return self.say(1, "the report has no such finding any more") };
+        let Some(finding) = finding.cloned() else {
+            // It can never be taken back, so the one before it is next.
+            self.undo.pop();
+            return self.say(2, "the code or the decision has changed since, so it is not taken back");
+        };
         // What a baseline file says is not a decision to write down.
-        let before = before.filter(|t| t.state != TriageState::Baseline);
+        let before = last.before.clone().filter(|t| t.state != TriageState::Baseline);
         let words = before.as_ref().map_or_else(|| "open again".to_string(), Triage::words);
         if let Err(why) = record_one(Some(&self.projects[at].root), &finding, before) {
             return self.say(1, &format!("not undone: {why}"));
         }
+        self.undo.pop();
         self.load(at)?;
         self.say(3, &format!("undone, {words}: {}", finding.title))
     }

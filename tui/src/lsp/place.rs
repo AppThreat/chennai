@@ -13,6 +13,12 @@ use crate::scan::source::Sources;
 /// How far from its place a line is looked for, where its text is not known yet.
 const NEARBY: i64 = 200;
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread searched for moved lines.
+    pub(super) static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The line that a place was on, as text.
 #[derive(Debug, Clone)]
 pub struct Anchor {
@@ -118,6 +124,8 @@ fn by_text(finding: &Finding, anchors: &[Anchor], sources: &mut Sources) -> Opti
 /// The lines after all places of one file moved by the same number of lines, which is what an edit
 /// above them does. None when two moves of the same distance fit, since either could be wrong.
 fn by_shift(finding: &Finding, sources: &mut Sources) -> Option<Finding> {
+    #[cfg(test)]
+    SEARCHES.with(|n| n.set(n.get() + 1));
     let places = places(finding);
     let mut files: Vec<&str> = places.iter().map(|(file, _)| *file).collect();
     files.sort_unstable();
@@ -148,10 +156,16 @@ fn by_shift(finding: &Finding, sources: &mut Sources) -> Option<Finding> {
 
 /// The finding with the lines of its places as they are in `sources`, where its code is the code
 /// that was scanned. `anchors` is what an earlier call saw, and is brought up to date.
-pub fn now(finding: &Finding, anchors: &mut Vec<Anchor>, sources: &mut Sources) -> Option<Finding> {
+///
+/// Moving lines until they fit is costly, so it is done once: `lost` is set where nothing fits, and
+/// keeps a later call from trying again.
+pub fn now(finding: &Finding, anchors: &mut Vec<Anchor>, lost: &mut bool, sources: &mut Sources) -> Option<Finding> {
     let lines: Vec<Option<u32>> = places(finding).iter().map(|(_, line)| *line).collect();
     let found = if anchors.is_empty() {
-        fits(finding, &lines, sources).or_else(|| by_shift(finding, sources))?
+        let found = fits(finding, &lines, sources);
+        let found = found.or_else(|| if *lost { None } else { by_shift(finding, sources) });
+        *lost = found.is_none();
+        found?
     } else {
         // What was seen once says more than a line number does, which another line can have now.
         by_text(finding, anchors, sources).or_else(|| fits(finding, &lines, sources))?
@@ -183,7 +197,7 @@ mod tests {
     fn line_in(finding: &Finding, anchors: &mut Vec<Anchor>, text: &str) -> Option<u32> {
         let mut sources = Sources::new(None);
         sources.set_text("a.py", text);
-        now(finding, anchors, &mut sources).and_then(|f| f.sink.line)
+        now(finding, anchors, &mut false, &mut sources).and_then(|f| f.sink.line)
     }
 
     #[test]

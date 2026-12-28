@@ -34,11 +34,18 @@ why the reasons are a list. A reason of your own is given with
 interfaces of `chennai` write, and a dismissed or postponed finding is no longer a diagnostic. Its
 line still offers "Take back the decision".
 
+An action decides only about what it was offered for. When the code or the decision changed since
+you opened the menu, nothing is recorded, and you are asked to open it again. The same holds for a
+reason you give after the finding was decided elsewhere. "Take back the last decision" likewise
+leaves alone what was scanned or decided since.
+
 What another `chennai` writes, a new report or a decision, shows within a few seconds.
 
 ## When the code changed since the scan
 
-A finding follows its code, also while the file is not saved. When the statements of its path are no
+A finding follows its code, also while the file is not saved. In a file with a carriage return that
+no line feed follows, which an editor counts as the end of a line and the analyzer does not, findings
+are hidden. When the statements of its path are no
 longer what was scanned, it is not shown, and the log of the editor says how many are hidden. It is
 never shown at a line that it may not be about. When the server starts and a file has changed
 already, a finding is found again only where its lines moved together. Scan again to see the code as
@@ -152,7 +159,8 @@ The client passes `--stdio` to some servers, which `chennai lsp` accepts.
 
 ## Limits
 
-A message of the editor may have 16 MiB. A file of more than 4 MiB is not looked at, and of a report
+A message of the editor may have 16 MiB. Of more than 500 open documents, or 64 MiB of them, the
+further ones show no findings. With very many findings they appear bit by bit. A file of more than 4 MiB is not looked at, and of a report
 the 2000 most severe findings are shown. A finding of a binary or a package, which has no line, is
 shown at the first line of its file. The server takes `CHENNAI_ENGINE`, `--sandbox` and `--work-dir`
 like the other commands, so an editor that is started from a desktop icon may need them in its

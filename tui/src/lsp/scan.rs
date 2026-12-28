@@ -54,10 +54,13 @@ fn scan(program: &Path, root: &Path, stop: &AtomicBool) -> Result<(), String> {
             if matches!(status.code(), Some(0 | 1)) {
                 return Ok(());
             }
+            run::sweep();
             break;
         }
         if stop.load(Ordering::SeqCst) {
             running.kill();
+            // Its analyzers run in process groups of their own, which ending the scan does not reach.
+            run::sweep();
             return Err("the scan was stopped".into());
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -68,3 +71,4 @@ fn scan(program: &Path, root: &Path, stop: &AtomicBool) -> Result<(), String> {
     log.read_to_end(&mut said).map_err(fail)?;
     Err(crate::shared::complaint(&String::from_utf8_lossy(&said)).unwrap_or_else(|| "the scan failed".into()))
 }
+
