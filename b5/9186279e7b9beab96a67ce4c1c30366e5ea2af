@@ -1,0 +1,14 @@
+tui/src/outside/say.rs
+  h_6a4cc5cdf68def 47-49,53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b59186279e7b9beab96a67ce4c1c30366e5ea2af",
+  "prompts": {},
+  "humans": {
+    "h_6a4cc5cdf68def": {
+      "author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
