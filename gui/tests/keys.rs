@@ -134,11 +134,20 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
                         let record = Record { workflow: "scan".into(), result: Some("partial".into()), ..Default::default() };
                         let folder = std::path::PathBuf::from("earlier");
                         s.workflows.past = std::sync::Arc::new(vec![Past { name: "earlier".into(), folder: folder.clone(), record, running: false }]);
-                        s.workflows.chosen = Some(Item::Past(folder));
+                        s.workflows.chosen = Some(Item::Past(folder.clone()));
+                        // One key is of the page of a comparison, the others are of the runs.
+                        s.close_comparison();
+                        if key == Key::Text("u".into()) {
+                            s.compare_run(Item::Past(folder), tx);
+                        }
                         let content = Some(std::sync::Arc::new(Content::Patch(Default::default())));
                         s.workflows.shown = Some(Shown { title: "Result".into(), item: Item::Now(1), content, file: 0 });
                     }
                     _ => {}
+                }
+                // A round of triage has keys of its own.
+                if let Some(app) = s.app_mut() {
+                    app.end_triage();
                 }
                 if s.findings.ticked.is_empty() && section == Section::Findings {
                     s.tick_finding("some");
@@ -157,7 +166,7 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
         }
         let listed: BTreeSet<String> = keys::KEYS
             .iter()
-            .filter(|l| l.section == Some(section))
+            .filter(|l| l.section == Some(section) && !l.triage)
             .flat_map(|l| l.keys.iter().map(|k| k.to_string()))
             .collect();
         assert_eq!(taken, listed, "{}", section.title());

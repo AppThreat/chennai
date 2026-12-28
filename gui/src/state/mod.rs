@@ -12,7 +12,10 @@ pub mod export;
 pub mod files;
 pub mod findings;
 pub mod graph;
+pub mod comparison;
 pub mod jobs;
+pub mod known;
+pub mod notify;
 pub mod overview;
 pub mod palette;
 pub mod picker;
@@ -24,10 +27,11 @@ pub mod preferences;
 mod restore;
 mod section;
 pub mod tabs;
+pub mod terminal;
+pub mod triage;
 pub mod settings;
 pub mod source;
 pub mod start;
-pub mod themes;
 pub mod workflows;
 
 pub use jobs::Jobs;
@@ -44,6 +48,7 @@ use start::Phase;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 pub use section::{Section, command_key, section_key};
@@ -125,6 +130,8 @@ pub struct State {
     shared: Option<PathBuf>,
     /// The projects that were open when an interface was last left.
     pub last_open: Vec<PathBuf>,
+    /// All projects that are known, for the start page.
+    pub known: known::Known,
     /// The project that is to be closed once the question about it is answered.
     pub closing: Option<SessionId>,
     pub section: Section,
@@ -184,6 +191,13 @@ pub struct State {
     deadline: Option<f64>,
     /// Shows a folder in the file manager.
     pub opener: fn(&Path) -> Result<(), String>,
+    /// What Ghostty and Rex are asked through.
+    pub terminals: Arc<dyn terminal::Terminals>,
+    /// What notifications are sent through.
+    pub notifier: Arc<dyn notify::Notifier>,
+    pub notices: notify::Notices,
+    /// Whether the window is the one in front, as far as Rune has said.
+    pub in_front: bool,
 }
 
 impl Default for State {
@@ -198,6 +212,7 @@ impl Default for State {
             ending: None,
             shared: None,
             last_open: Vec::new(),
+            known: Default::default(),
             closing: None,
             section: Section::default(),
             start: Default::default(),
@@ -235,6 +250,10 @@ impl Default for State {
             visit: 0,
             deadline: None,
             opener: workflows::open_folder,
+            terminals: Arc::new(terminal::System),
+            notifier: Arc::new(notify::Quiet),
+            notices: Default::default(),
+            in_front: true,
         }
     }
 }
@@ -328,7 +347,10 @@ impl State {
     pub fn shut(&mut self, tx: &mut Tx) {
         match self.shown {
             Some(id) => self.close_project(id, tx),
-            None => self.start = Default::default(),
+            None => {
+                self.start = Default::default();
+                self.read_projects();
+            }
         }
     }
 
@@ -435,21 +457,23 @@ impl State {
         }
         self.follow_starts(tx);
         self.take_past();
+        self.follow_compare(tx);
         if changed {
             self.refresh();
         }
         self.tick_times(tx);
+        self.look_since();
         self.editor(tx);
+        self.watch(tx);
     }
 
-    /// Start the editor that the core asks for. One that draws in a terminal has none here.
+    /// Start the editor that the core asks for. One that draws in a terminal is given one.
     fn editor(&mut self, tx: &mut Tx) {
         let Some(project) = self.hub.project(self.shown) else { return };
         let Some(editor) = project.driver.app.editor_request.take() else { return };
         if editor.in_terminal {
-            let name = editor.program.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let why = format!("{name} draws in a terminal. Set VISUAL to an editor with a window, such as code.");
-            self.toast(why, tx);
+            let folder = project.root();
+            self.editor_in_terminal(editor, folder);
             return;
         }
         self.run_editor(editor, tx);
@@ -493,6 +517,9 @@ impl State {
         let shown = self.toasts.len();
         self.toasts.retain(|t| t.until > now);
         let mut changed = shown != self.toasts.len();
+        if self.notices.due(now) {
+            self.send_notices();
+        }
         changed |= self.centre_code(now, tx);
         changed |= self.centre_explore(now, tx);
         changed |= self.centre_file(now, tx);
@@ -569,6 +596,7 @@ impl State {
         self.section = section;
         if section == Section::Workflows {
             self.list_past();
+            self.look_since();
         }
         let Some(mut project) = self.hub.project(self.shown) else { return };
         let (project, jobs) = (&mut project, &self.jobs);
@@ -592,7 +620,11 @@ impl State {
     /// Show a finding in the findings list.
     pub fn show_finding(&mut self, id: &str, tx: &mut Tx) {
         let id = id.to_string();
-        self.command(tx, |app| app.jump_to_finding(&id));
+        // A round of triage goes through the list. One finding was asked for, so it ends.
+        self.command(tx, |app| {
+            app.end_triage();
+            app.jump_to_finding(&id);
+        });
         self.go(Section::Findings);
         self.findings.doc.center(tx);
     }
@@ -604,11 +636,19 @@ impl State {
 
     /// Ask why the ticked findings, or the chosen one, are dismissed.
     pub fn ask_reason(&mut self, tx: &mut Tx) {
-        let about = self.app().map(|a| self.findings.subjects(a)).unwrap_or_default();
+        // During a round of triage it is about the finding of the round.
+        let about = self.app().map_or_else(Vec::new, |a| match a.round.as_ref() {
+            Some(round) => round.current().map(String::from).into_iter().collect(),
+            None => self.findings.subjects(a),
+        });
         if about.is_empty() {
             return;
         }
-        let mut reason = findings::Reason { about, ..Default::default() };
+        let code = self.app().map_or_else(Vec::new, |a| {
+            let of = |id: &String| a.findings.all.iter().find(|f| f.id == *id).and_then(|f| f.code_digest.clone());
+            about.iter().map(of).collect()
+        });
+        let mut reason = findings::Reason { about, code, ..Default::default() };
         reason.text.focused = true;
         self.findings.reason = Some(reason);
         tx.focus("reason", false);

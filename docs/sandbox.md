@@ -84,7 +84,7 @@ folders below your home are granted one by one.
 | Profile | Reads | Writes | May start | Home | Refusals looked at |
 | --- | --- | --- | --- | --- | --- |
 | engine | the atom and source of the run, the JDK | the open atom | readable | empty | no |
-| atom | the project, its SBOM, the JDK, Maven and Gradle libraries, Python packages | the project's `.chen` or what [takes its place](project-files.md#read-only-projects-and-work-folders), the output folder, Maven's lock folder | readable | empty | yes |
+| atom | the project, its SBOM, the JDK, Maven and Gradle libraries, Python packages | the project's `.chen` or what [takes its place](project-files.md#read-only-projects-and-work-folders), its own [cache](project-files.md), the output folder, Maven's lock folder | readable | empty | yes |
 | cdxgen | the project, the JDK, Maven and Gradle libraries, Python and NuGet packages, .NET | the project's `.chen` or its stand-in, the output folder, Maven's lock folder | readable | empty | yes |
 | cdx-audit | the BOMs that were gathered | the reports folder | listed | empty | yes |
 | golem | the project, the Go installation and module cache | the reports folder, a Go build cache of chennai's | readable | empty | yes |
@@ -177,6 +177,8 @@ The sandbox narrows what a tool can do. It does not make a hostile project safe.
 - atom and cdxgen can write the whole `.chen` folder of the project. Reports, decisions and notes carry a
   seal made with a key that they cannot read, so a change to them is noticed; caches carry none.
 - golem's build cache in chennai's cache folder is shared between projects.
+- atom can write the cache of the analyzed project, which is in your cache folder, and no cache of another one. A tool
+  that was taken over can leave a wrong entry there for the next run of the same project.
 - What a tool reports is still the tool's word. A tool that was taken over can write a wrong result into its
   own output.
 - With `--allow-build` the build scripts of a Rust project may write into its `target` folder and nowhere else in it.

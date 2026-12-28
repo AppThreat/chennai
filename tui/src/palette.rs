@@ -213,7 +213,12 @@ fn entries(app: &App) -> Vec<Entry> {
     }
     for binding in BINDINGS.iter().filter(|b| b.in_palette) {
         // A decision is about the finding that is on the screen.
-        if binding.context == Context::Findings && !app.showing_findings() {
+        // Triage can be started from any view. During a round, a decision is made in it.
+        let decides = binding.context == Context::Findings && binding.action != Action::Triage;
+        if decides && (!app.showing_findings() || app.round.is_some()) {
+            continue;
+        }
+        if binding.action == Action::Triage && (app.findings.all.is_empty() || app.round.is_some()) {
             continue;
         }
         let name = format!("{} ({})", action_name(binding.action), binding.shown());
@@ -340,6 +345,9 @@ fn action_name(action: Action) -> &'static str {
         Action::Filter => "Search the findings",
         Action::Group => "Group the findings",
         Action::Editor => "Open in the editor",
+        Action::Triage => "Triage the findings",
+        Action::Fix => "Show the fixes",
+        Action::ScanAgain => "Scan again",
         Action::HistoryBack => "Back",
         Action::HistoryForward => "Forward",
         Action::Cancel => "Stop",

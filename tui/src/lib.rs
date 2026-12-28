@@ -5,6 +5,7 @@
 //! state with [`ui::render`]; another interface draws it in its own way.
 
 pub mod agent;
+pub mod agent_pane;
 pub mod analysis;
 pub mod app;
 #[cfg(test)]
@@ -12,7 +13,9 @@ mod bench;
 mod blint;
 pub mod bom;
 pub mod commands;
+pub mod compare;
 pub mod config;
+pub mod diff;
 mod dosai;
 pub mod driver;
 pub mod engine;
@@ -20,6 +23,7 @@ pub mod events;
 pub mod evidence;
 pub mod export;
 pub mod findings;
+pub mod fix;
 pub mod highlight;
 pub mod hub;
 mod golem;
@@ -27,6 +31,7 @@ pub mod graph;
 pub mod layout;
 pub mod keys;
 mod kosi;
+pub mod lsp;
 mod machine;
 #[cfg(test)]
 mod many_sessions_tests;
@@ -35,10 +40,12 @@ mod many_sessions_tests;
 mod test_program;
 pub mod mcp;
 pub mod model;
+pub mod outside;
 pub mod overview;
 pub mod palette;
 mod pool;
 pub mod present;
+pub mod projects;
 pub mod repl;
 mod rusi;
 pub mod scan;
@@ -46,7 +53,10 @@ pub mod session;
 pub mod setup;
 pub mod shared;
 pub mod startup;
+pub mod terminals;
+pub mod themes;
 pub mod tree;
+pub mod trend;
 pub mod ui;
 pub mod views;
 pub mod wake;

@@ -2,6 +2,7 @@
 
 mod support;
 
+use chennai::shared::programs::RealPath;
 use chennai_gui::state::State;
 use chennai_gui::state::settings::Settings;
 use chennai_gui::state::start::Phase;
@@ -108,4 +109,65 @@ fn a_project_is_opened_when_the_shell_has_answered() {
     assert_eq!(rt.state.start.phase, Phase::Starting);
     ready.set(()).unwrap();
     wait(&mut rt, |rt| matches!(rt.state.start.phase, Phase::Failed(_)));
+}
+
+#[test]
+fn the_start_page_lists_all_projects_with_what_needs_attention_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let [shop, api] = ["shop", "api"].map(|name| {
+        let path = dir.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        path
+    });
+    let mut state = State::default();
+    state.settings.recent = vec![shop.clone(), api.clone(), dir.path().join("removed")];
+    let mut rt = start(state);
+    rt.state.jobs.handle().unwrap().update(|s, _| s.read_projects());
+    wait(&mut rt, |rt| rt.state.known.read);
+    let said = tree(&rt);
+    assert!(said.contains("no saved scan") && said.contains("the folder is gone"), "{said}");
+
+    // Typing searches, and Enter on a project that is gone says so and opens nothing.
+    for c in "removed".chars() {
+        press(&mut rt, rune::Key::Text(c.to_string()), Default::default());
+    }
+    assert_eq!(rt.state.known.search.text, "removed");
+    press(&mut rt, rune::Key::Enter, Default::default());
+    assert_eq!(rt.state.start.phase, Phase::Welcome);
+    assert!(rt.state.toasts.iter().any(|t| t.text.contains("is gone")));
+    rt.state.known.search.text = "ap".into();
+    settle(&mut rt);
+    press(&mut rt, rune::Key::Enter, Default::default());
+    wait(&mut rt, |rt| rt.state.start.phase != Phase::Welcome);
+    assert_eq!(rt.state.start.path.as_deref().and_then(|p| p.file_name()), api.file_name());
+}
+
+#[test]
+fn the_chosen_project_stays_chosen_when_the_sorted_list_arrives() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let [api, shop] = ["api", "shop"].map(|name| {
+        let path = root.join(name);
+        std::fs::create_dir(&path).unwrap();
+        path
+    });
+    // The list names a project by its path without links.
+    #[cfg(unix)]
+    let written_otherwise = {
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&api, &link).unwrap();
+        link
+    };
+    // This path starts with two backslashes and a question mark, and the one in the list does not.
+    #[cfg(windows)]
+    let written_otherwise = api.clone();
+    let api = api.real_path().unwrap();
+    let mut state = State::default();
+    // The one that is gone is first here and last once the list is sorted.
+    state.settings.recent = vec![root.join("removed"), written_otherwise, shop];
+    let mut rt = start(state);
+    rt.state.known.chosen = 1;
+    rt.state.jobs.handle().unwrap().update(|s, _| s.read_projects());
+    wait(&mut rt, |rt| rt.state.known.read);
+    assert_eq!(rt.state.listed_projects()[rt.state.known.chosen].path, api);
 }

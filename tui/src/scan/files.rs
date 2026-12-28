@@ -43,8 +43,11 @@ fn language(file: &str) -> Option<&'static str> {
     LANGUAGES.iter().find(|(_, _, extensions)| extensions.contains(&extension)).map(|(name, ..)| *name)
 }
 
+/// Each file of a project with its size and time.
+pub(super) type Files = BTreeMap<String, (u64, u128)>;
+
 /// The files below `root` with their size and time, without those of tools. None when there are too many.
-fn files(root: &Path, reports_dir: &Path) -> Option<BTreeMap<String, (u64, u128)>> {
+pub(super) fn files(root: &Path, reports_dir: &Path) -> Option<Files> {
     let mut found = BTreeMap::new();
     let mut pending = vec![root.to_path_buf()];
     let mut seen = 0;
@@ -72,7 +75,7 @@ fn files(root: &Path, reports_dir: &Path) -> Option<BTreeMap<String, (u64, u128)
 }
 
 /// Whether a source file is one to analyze: no test, no installed package and nothing generated.
-fn is_own(root: Option<&str>, file: &str) -> bool {
+pub(super) fn is_own(root: Option<&str>, file: &str) -> bool {
     let generated = file.contains(".min.") || file.ends_with(".d.ts") || file.contains(".config.");
     !generated && !is_test(file) && !is_dependency(root, file)
 }
@@ -165,8 +168,46 @@ pub fn copies(root: &Path, reports_dir: &Path, is_copy: impl Fn(&str) -> bool) -
     found.into_iter().collect()
 }
 
+/// Whether a file below `root` was saved, added or removed after `since`, without what [`files`]
+/// leaves out. `None` when there are more than `most` entries to look at. A file that was removed
+/// from `root` itself is not seen, since the folder of a project changes for other reasons too.
+pub fn saved_after(root: &Path, reports_dir: &Path, since: std::time::SystemTime, most: usize) -> Option<bool> {
+    let newer = |metadata: std::io::Result<std::fs::Metadata>| {
+        metadata.and_then(|m| m.modified()).is_ok_and(|time| time > since)
+    };
+    let mut pending = vec![root.to_path_buf()];
+    let mut seen = 0;
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > most {
+                return None;
+            }
+            let (path, name) = (entry.path(), entry.file_name().to_string_lossy().into_owned());
+            if name.starts_with('.') || SKIPPED.contains(&name.as_str()) || path == reports_dir {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else { continue };
+            // A link says nothing about the code that it leads to.
+            if kind.is_symlink() {
+                continue;
+            }
+            // The time of a folder says that something was added to it or taken from it.
+            if newer(entry.metadata()) {
+                return Some(true);
+            }
+            if kind.is_dir() {
+                pending.push(path);
+            }
+        }
+    }
+    Some(false)
+}
+
+/// The size and time of a file. A link is not followed: a project can hold one that leads to a
+/// device or to a file that others write, and the files of the project are compared by themselves.
 fn state(path: &Path) -> (u64, u128) {
-    let Ok(metadata) = path.metadata() else { return (0, 0) };
+    let Ok(metadata) = path.symlink_metadata() else { return (0, 0) };
     let time = metadata.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
     (metadata.len(), time.map_or(0, |t| t.as_nanos()))
 }
@@ -214,6 +255,16 @@ fn digest(results: &[PathBuf]) -> String {
 pub fn code(root: &Path, reports_dir: &Path) -> Option<String> {
     let files = files(root, reports_dir)?;
     Some(format!("{:x?}", Sha256::digest(format!("{} {files:?}", env!("CARGO_PKG_VERSION"))).as_slice()))
+}
+
+/// The state of one file that is analyzed by itself.
+pub fn code_of(file: &Path) -> String {
+    format!("{:x?}", Sha256::digest(format!("{} {:?}", env!("CARGO_PKG_VERSION"), state(file))).as_slice())
+}
+
+/// The file of `reports_dir` that says what its analysis was made from.
+pub(crate) fn stamp_path(reports_dir: &Path) -> PathBuf {
+    reports_dir.join(STAMP)
 }
 
 /// What the last analysis in `reports_dir` was made from. The stamp has a seal, so an analysis

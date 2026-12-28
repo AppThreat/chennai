@@ -5,8 +5,12 @@
 use chennai::hub::{Hub, Kind, Request, Start, parse_command};
 use chennai::hub::workflow::Status;
 use chennai::keys;
+use chennai::projects::{Page, Places, Said};
+use chennai::shared::programs::RealPath;
 use chennai::ui::sessions::{self, Job, Named, Over};
-use chennai::ui::{self, theme::Theme};
+use chennai::ui::theme::Theme;
+use chennai::ui::theme_picker::Appearance;
+use chennai::ui;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::path::PathBuf;
 
@@ -17,16 +21,76 @@ pub struct View {
     /// Where the strip that was drawn last names each session.
     named: Named,
     pub quit: bool,
+    /// A pane for the transcript of the agent was asked for.
+    pub agent_pane: bool,
+    /// The first shown line of the page of a session that is not open, with the session.
+    page: (chennai::hub::SessionId, usize),
+    /// The theme and its picker. Without it the theme that is drawn with stays.
+    pub appearance: Option<Appearance>,
+    /// The line of the workflows to go back to when the page of a run's patches is closed.
+    fix_back: Option<usize>,
+    /// The list of all projects, while it is shown.
+    projects: Option<Page>,
+}
+
+/// Show the list of all projects over the session.
+pub fn show_projects(view: &mut View) {
+    view.projects = Some(Page::new(Places::of_user()));
+    view.over = Over::Projects;
 }
 
 pub fn draw(frame: &mut ratatui::Frame, hub: &mut Hub, view: &mut View, theme: &Theme) {
+    let theme = &view.appearance.as_ref().map_or_else(|| theme.clone(), |a| a.shown().clone());
     let (strip, area) = sessions::areas(frame.area(), hub);
-    let drawn = hub.with_current(|driver| ui::render_in(frame, &mut driver.app, theme, area));
+    let mut over_strip = (false, false);
+    let drawn = hub.with_current(|driver| {
+        driver.app.under_strip = strip.is_some();
+        ui::render_in(frame, &mut driver.app, theme, area);
+        over_strip = (driver.app.help.is_some(), driver.app.palette.is_some());
+    });
     if drawn.is_none() {
-        sessions::render_page(frame, hub, theme, area);
+        let id = hub.current().map_or(0, |s| s.id);
+        if view.page.0 != id {
+            view.page = (id, 0);
+        }
+        sessions::render_page(frame, hub, theme, area, &mut view.page.1);
     }
-    view.named = strip.map(|strip| sessions::render_strip(frame, hub, theme, strip)).unwrap_or_default();
+    let (help, palette) = over_strip;
+    // The help covers the whole screen, and the strip is not drawn into it.
+    view.named = match strip.filter(|_| !help) {
+        Some(strip) => sessions::render_strip(frame, hub, theme, strip),
+        None => Named::new(),
+    };
+    // Under the palette the strip is pushed back with everything else.
+    if let Some(strip) = strip.filter(|_| palette) {
+        sessions::push_back(frame, theme, strip);
+    }
     sessions::render_over(frame, hub, theme, &view.over);
+    if let Some(page) = view.projects.as_mut().filter(|_| view.over == Over::Projects) {
+        page.open_here = hub.paths();
+        chennai::ui::projects::render(frame, theme, frame.area(), page);
+    }
+    if let Some(appearance) = &mut view.appearance {
+        appearance.render(frame);
+    }
+    ui::paint(frame, theme);
+}
+
+/// Take what the theme, its picker and the list of projects have to say. Returns whether the
+/// screen changed.
+pub fn tick(hub: &mut Hub, view: &mut View) -> bool {
+    if view.projects.as_mut().is_some_and(Page::poll) {
+        return true;
+    }
+    let Some(said) = view.appearance.as_mut().and_then(Appearance::tick) else { return false };
+    say(hub, said);
+    true
+}
+
+fn say(hub: &mut Hub, said: Option<String>) {
+    if let Some(said) = said {
+        hub.with_current(|driver| driver.app.status = said);
+    }
 }
 
 pub fn mouse(hub: &mut Hub, view: &mut View, event: MouseEvent) {
@@ -48,8 +112,28 @@ pub fn mouse(hub: &mut Hub, view: &mut View, event: MouseEvent) {
         }
         return;
     }
+    if view.over == Over::Projects {
+        if let (Some(page), Some(by)) = (&mut view.projects, wheel) {
+            page.choose(page.chosen.saturating_add_signed(by.signum()));
+        }
+        return;
+    }
+    if view.over == Over::Themes {
+        if let Some(appearance) = &mut view.appearance {
+            match wheel {
+                Some(by) => appearance.scroll(by > 0),
+                None if event.kind == MouseEventKind::Down(MouseButton::Left) => appearance.click(event.column, event.row),
+                None => {}
+            }
+        }
+        return;
+    }
     if view.over != Over::Nothing {
         return;
+    }
+    // The page of a session that is not open scrolls with the wheel.
+    if let Some(by) = wheel.filter(|_| hub.current().is_some_and(|s| s.driver().is_none())) {
+        view.page.1 = view.page.1.saturating_add_signed(by);
     }
     if !view.named.is_empty() && event.row == 0 {
         if event.kind == MouseEventKind::Down(MouseButton::Left)
@@ -68,6 +152,8 @@ pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
     match std::mem::take(&mut view.over) {
         Over::Nothing => {}
         Over::Leader => return after_leader(hub, view, key),
+        Over::Themes => return in_themes(hub, view, key),
+        Over::Projects => return in_projects(hub, view, key),
         Over::List { search, chosen } => return in_list(hub, view, key, search, chosen),
         Over::Open(typed) => return typing_path(hub, view, key, typed),
         Over::Ask { question, typed } => return typing_ask(hub, view, key, question, typed),
@@ -119,6 +205,13 @@ pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
             KeyCode::Char('n') => hub.answer(false),
             KeyCode::Char('q') => leave(hub, view),
             KeyCode::Char('c') if ctrl => leave(hub, view),
+            // A reason or a question that is longer than the page.
+            KeyCode::Up | KeyCode::Char('k') => view.page.1 = view.page.1.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => view.page.1 = view.page.1.saturating_add(1),
+            KeyCode::PageUp => view.page.1 = view.page.1.saturating_sub(10),
+            KeyCode::PageDown | KeyCode::Char(' ') => view.page.1 = view.page.1.saturating_add(10),
+            KeyCode::Home => view.page.1 = 0,
+            KeyCode::End => view.page.1 = usize::MAX / 2,
             _ => {}
         }
         return;
@@ -139,6 +232,10 @@ pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
     }
     let quit = hub.with_current(|driver| std::mem::take(&mut driver.app.should_quit));
     requested(hub, view);
+    let closed = hub.current().and_then(|s| s.driver()).is_some_and(|d| d.app.fix.is_none() && d.app.compare.is_none());
+    if closed && let Some(chosen) = view.fix_back.take() {
+        view.over = Over::Workflows { chosen };
+    }
     if quit == Some(true) {
         leave(hub, view);
     }
@@ -152,8 +249,63 @@ fn requested(hub: &mut Hub, view: &mut View) {
         Some(Request::List) => view.over = Over::List { search: String::new(), chosen: hub.current_index() },
         Some(Request::Close) => ask_to_close(hub, view, hub.current_index()),
         Some(Request::Workflows) => open_workflows(hub, view),
+        Some(Request::Theme(name)) => {
+            if let Some(appearance) = &mut view.appearance {
+                match name {
+                    Some(name) => appearance.choose(&name),
+                    None => {
+                        appearance.open();
+                        view.over = Over::Themes;
+                    }
+                }
+            }
+        }
+        Some(Request::AgentPane) => view.agent_pane = true,
+        Some(Request::Compare(file)) => {
+            hub.with_current(|driver| {
+                let reports_dir = driver.reports_dir().to_path_buf();
+                driver.app.open_compare(&reports_dir, file.map_or(chennai::compare::Chosen::Latest, |file| {
+                    chennai::compare::Chosen::File(file.into())
+                }));
+            });
+        }
+        Some(Request::Projects) => show_projects(view),
         _ => {}
     }
+}
+
+fn in_themes(hub: &mut Hub, view: &mut View, key: KeyEvent) {
+    let Some(appearance) = &mut view.appearance else { return };
+    let said = appearance.key(key);
+    if appearance.is_picking() {
+        view.over = Over::Themes;
+    }
+    say(hub, said);
+}
+
+fn in_projects(hub: &mut Hub, view: &mut View, key: KeyEvent) {
+    let Some(page) = &mut view.projects else { return view.over = Over::Nothing };
+    let said = page.key(key);
+    let paths = match said {
+        Said::Nothing => return view.over = Over::Projects,
+        Said::Leave => Vec::new(),
+        Said::Open(paths) => paths,
+    };
+    (view.over, view.projects) = (Over::Nothing, None);
+    let places: Vec<usize> = paths.iter().map(|path| session_for(hub, path)).collect();
+    if let Some(&first) = places.first() {
+        hub.switch_to(first);
+    }
+}
+
+/// The session that has `path` open, or a new one for it.
+fn session_for(hub: &mut Hub, path: &std::path::Path) -> usize {
+    let real = path.real_path().unwrap_or_else(|_| path.to_path_buf());
+    let open = hub.sessions().iter().position(|s| s.path == real);
+    open.unwrap_or_else(|| {
+        let id = hub.open(path);
+        hub.index_of(id).unwrap_or_default()
+    })
 }
 
 fn open_workflows(hub: &Hub, view: &mut View) {
@@ -214,6 +366,7 @@ fn after_leader(hub: &mut Hub, view: &mut View, key: KeyEvent) {
         'a' => view.over = Over::Ask { question: false, typed: String::new() },
         'q' => view.over = Over::Ask { question: true, typed: String::new() },
         'j' => open_workflows(hub, view),
+        'v' => view.agent_pane = true,
         'k' => {
             let here = hub.current().map(|s| s.id);
             let going = hub.workflows().iter().filter(|w| Some(w.session) == here && !w.status.is_over());
@@ -341,6 +494,25 @@ fn in_workflows(hub: &mut Hub, view: &mut View, key: KeyEvent, mut chosen: usize
                 hub.with_current(|driver| driver.app.status = why);
             }
         }
+        KeyCode::Char('d') => {
+            let run = match job {
+                Some(Job::Past(past)) => Some((past.kind().to_string(), past.folder.clone(), !past.running)),
+                _ => now.map(|w| (w.kind.name().to_string(), w.folder.clone(), w.status.is_over())),
+            };
+            match run {
+                Some((kind, folder, true)) if matches!(kind.as_str(), "scan" | "audit") => {
+                    // A workflow of now can be of another project, whose reports are compared there.
+                    if let Some(at) = now.and_then(|w| hub.index_of(w.session)) {
+                        hub.switch_to(at);
+                    }
+                    open_comparison(hub, view, folder, chosen);
+                    return;
+                }
+                _ => {
+                    hub.with_current(|driver| driver.app.status = "only a finished scan or audit can be compared".into());
+                }
+            }
+        }
         KeyCode::Char('l') => {
             let folder = match job {
                 Some(Job::Past(past)) => Some(past.folder.clone()),
@@ -353,6 +525,10 @@ fn in_workflows(hub: &mut Hub, view: &mut View, key: KeyEvent, mut chosen: usize
             }
         }
         KeyCode::Enter => match job {
+            Some(Job::Past(past)) if past.kind() == "patch" => {
+                open_patches(hub, view, past.folder.clone(), &past.about(), chosen);
+                return;
+            }
             Some(Job::Past(past)) => {
                 view.over = read(past.kind(), &first(chennai::hub::workflow::results(&past.folder)), chosen);
                 return;
@@ -367,6 +543,21 @@ fn in_workflows(hub: &mut Hub, view: &mut View, key: KeyEvent, mut chosen: usize
         _ => {}
     }
     view.over = Over::Workflows { chosen };
+}
+
+/// Show the patches of a run with what each changes, and come back here afterwards.
+fn open_patches(hub: &mut Hub, view: &mut View, folder: PathBuf, about: &str, back: usize) {
+    let shown = hub.with_current(|driver| driver.app.open_run_fix(folder, about));
+    view.fix_back = shown.map(|()| back);
+}
+
+/// Compare the run in `folder` with the one before it, and come back here afterwards.
+fn open_comparison(hub: &mut Hub, view: &mut View, folder: PathBuf, back: usize) {
+    let shown = hub.with_current(|driver| {
+        let reports_dir = driver.reports_dir().to_path_buf();
+        driver.app.open_compare(&reports_dir, chennai::compare::Chosen::Run(folder));
+    });
+    view.fix_back = shown.map(|()| back);
 }
 
 fn read(title: &str, files: &[PathBuf], back: usize) -> Over {
@@ -396,12 +587,18 @@ fn open_result(hub: &mut Hub, view: &mut View, number: u32, back: usize) {
     if shown {
         return;
     }
-    // A patch is its diffs and what was found out about them.
-    let files = match kind {
-        Kind::Patch(_) => files.into_iter().filter(|f| !f.ends_with(chennai::hub::workflow::LOG)).collect(),
-        _ => first(files),
-    };
-    view.over = read(kind.name(), &files, back);
+    if let Kind::Patch(finding) = &kind {
+        let Some((folder, at)) = hub.workflows().iter().find(|w| w.number == number).zip(hub.index_of(session))
+            .map(|(w, at)| (w.folder.clone(), at))
+        else {
+            return;
+        };
+        // The paths of the patch are those of the project that the run was for.
+        hub.switch_to(at);
+        open_patches(hub, view, folder, &finding.title, back);
+        return;
+    }
+    view.over = read(kind.name(), &first(files), back);
 }
 
 fn typing_path(hub: &mut Hub, view: &mut View, key: KeyEvent, mut typed: String) {

@@ -18,6 +18,9 @@ pub struct Args {
     /// More projects, each of which is opened as a session of its own (Ctrl+T switches).
     #[arg(value_name = "MORE_PATHS")]
     pub more: Vec<PathBuf>,
+    /// The projects were chosen on the list of all projects, which is not shown again.
+    #[arg(long, hide = true)]
+    pub chosen: bool,
     #[arg(long)]
     pub engine: Option<String>,
     /// Run the analyzers and other programs in a sandbox made with safer-exec: off (the default),
@@ -25,10 +28,14 @@ pub struct Args {
     /// ~/.config/chennai/config.toml and CHENNAI_SANDBOX.
     #[arg(long, global = true, value_enum)]
     pub sandbox: Option<shared::sandbox::Mode>,
-    /// The colors: dark, light, no-color or 16-color. Without it dark, or no colors when
-    /// NO_COLOR is set.
+    /// The colors: auto, dark, light, no-color, 16-color, ghostty or the name of a theme. Without
+    /// it `theme` of config.toml, or auto; no colors when NO_COLOR is set.
     #[arg(long)]
     pub theme: Option<String>,
+    /// The terminal that chennai opens: auto (the default; it stays where it is started), ghostty,
+    /// rex, tmux or off. Also CHENNAI_TERMINAL and `terminal` in ~/.config/chennai/config.toml.
+    #[arg(long, value_enum)]
+    pub terminal: Option<chennai::terminals::Choice>,
     #[arg(long)]
     pub source: Option<String>,
     #[arg(long)]
@@ -124,6 +131,14 @@ pub struct Args {
     pub command: Option<CliCommand>,
 }
 
+impl Args {
+    /// Whether the interface is started without anything that says on what.
+    pub fn command_names_no_project(&self) -> bool {
+        let given = self.path.is_some() || self.source.is_some() || self.reports_dir.is_some();
+        !given && self.more.is_empty() && self.ask.is_none()
+    }
+}
+
 #[derive(Parser, Debug)]
 pub enum SetupCommand {
     /// Give coding agents the skills and the MCP server of chennai, for this user.
@@ -152,6 +167,21 @@ pub enum SetupCommand {
         list: bool,
         /// Say what would change, and change nothing.
         #[arg(long)]
+        dry_run: bool,
+    },
+    /// Choose the terminal that chennai opens, Ghostty, Rex or tmux, for this user.
+    ///
+    /// Without a word it takes the terminal it runs in, or else the only one that is installed, or
+    /// else it asks. It writes `terminal` into ~/.config/chennai/config.toml.
+    Terminal {
+        /// The setting to write.
+        #[arg(value_enum, conflicts_with = "list")]
+        choice: Option<chennai::terminals::Choice>,
+        /// Say which terminals are found and which setting counts, and change nothing.
+        #[arg(long)]
+        list: bool,
+        /// Say what would change, and change nothing.
+        #[arg(long, conflicts_with = "list")]
         dry_run: bool,
     },
 }
@@ -345,6 +375,10 @@ pub enum CliCommand {
         /// Project directory, or an .atom file (default: the current directory).
         #[arg()]
         path: Option<PathBuf>,
+        /// More projects, which are scanned one after the other. A table at the end names what
+        /// each has, and the exit status is that of the worst.
+        #[arg(value_name = "MORE_PATHS")]
+        more: Vec<PathBuf>,
         /// Source root directory.
         #[arg(long)]
         source: Option<PathBuf>,
@@ -360,6 +394,14 @@ pub enum CliCommand {
         /// Print the report as JSON instead of Markdown (schema: chennai.audit.v2).
         #[arg(long, default_value_t = false)]
         json: bool,
+        /// How the output is printed. `json` is as `--json`, and with `--watch` one document on a
+        /// line for each scan (schema: chennai.watch.v1).
+        #[arg(long, value_enum, conflicts_with = "json")]
+        format: Option<PrintFormat>,
+        /// Scan again whenever files of the project were saved, and print what is new and what is
+        /// no longer reported since the scan before. Ctrl+C ends it.
+        #[arg(long, default_value_t = false, conflicts_with_all = ["fail_on", "list_rules"])]
+        watch: bool,
         /// Also write these exports into the reports directory: sarif, vdr (CycloneDX) and
         /// advisory.
         #[arg(long, value_enum, value_delimiter = ',')]
@@ -539,6 +581,27 @@ pub enum CliCommand {
         #[arg(long)]
         engine: Option<String>,
     },
+    /// Show the findings of the last scan in an editor, as a language server on stdin and stdout.
+    ///
+    /// The editor starts it. Opening a folder runs nothing: a scan starts when you choose "Scan
+    /// again", and a decision is recorded when you choose its action. docs/editors.md has the
+    /// settings for Neovim, Helix, Zed, Sublime Text and VS Code.
+    Lsp {
+        /// Accepted because some editors pass it. There is no other way of talking.
+        #[arg(long)]
+        stdio: bool,
+    },
+    /// Print the completions of chennai for a shell.
+    Completions {
+        /// The shell that they are for.
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+    /// Write the manual pages of chennai into a folder, or print the main one.
+    Man {
+        /// Where `chennai.1` and a page for each command go. It is made when it is not there.
+        folder: Option<PathBuf>,
+    },
     /// Analyze a project for later use, without a model: the atom or the report of its analyzer, the
     /// SBOM and what the BOM rules say about it. An analysis that exists is kept.
     Analyze {
@@ -551,12 +614,53 @@ pub enum CliCommand {
     },
     /// Show and remove what chennai has written for a project.
     ///
+    /// The interfaces that run are another command, `chennai sessions`, and all projects are
+    /// listed by `chennai projects`.
+    ///
     /// Atoms, caches, reports, audit state and decisions lie in the `.chen` folder of the project.
     /// Files of the project itself, `.chennai/` and `.chen/agents/` are never removed, and a file
     /// that chennai does not know is kept and named.
     Session {
         #[command(subcommand)]
         action: SessionCommand,
+    },
+    /// The projects that chennai knows on this machine: the last scan of each, its undecided
+    /// findings, whether the code changed since, and whether an interface runs with it.
+    ///
+    /// Each project is listed with what needs attention first. The interfaces that run are
+    /// another command, `chennai sessions`, and the files of one project are `chennai session`.
+    Projects {
+        #[command(subcommand)]
+        action: Option<ProjectsCommand>,
+        /// Print the list as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The chennai interfaces that run in tmux and Rex, and going to one of them.
+    ///
+    /// Each line has the number, the project, the terminal, since when it runs, its findings, what
+    /// it works on and whether somebody looks at it. The files that chennai keeps for a project are
+    /// another command, `chennai session`.
+    Sessions {
+        #[command(subcommand)]
+        action: Option<SessionsCommand>,
+        /// Print the list as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Open chennai at the left, your editor at the right and a shell below it.
+    ///
+    /// In tmux as a window or a session of its own, in Rex as a tab, and in Ghostty on macOS as a
+    /// window. The editor is the one of VISUAL or EDITOR. `--terminal` names which of the three.
+    Workspace {
+        /// Project directory (default: the current directory).
+        path: Option<PathBuf>,
+    },
+    /// Draw the transcript of an agent in a pane of its own.
+    #[command(name = "agent-pane", hide = true)]
+    AgentPane {
+        /// The folder that the interface writes the transcript to.
+        folder: PathBuf,
     },
     /// Say what a scan of a project needs and which of it is missing here.
     ///
@@ -609,6 +713,26 @@ pub enum CliCommand {
         /// Exit with status 1 when the new report asserts a finding that the old one did not.
         #[arg(long, value_enum)]
         fail_on: Option<FailOn>,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum ProjectsCommand {
+    /// Take a project off the list. Nothing of the project or of what chennai made for it is
+    /// removed, which `chennai session` does.
+    Forget {
+        /// The folder of the project, also one that is gone.
+        path: PathBuf,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum SessionsCommand {
+    /// Go to an interface that runs: attach to tmux or switch to it, or focus it in Rex.
+    Open {
+        /// Its number in `chennai sessions`, or the folder or the name of its project. Without it
+        /// you are asked, on a terminal.
+        target: Option<String>,
     },
 }
 
@@ -723,6 +847,13 @@ pub enum ThreatModelCommand {
         #[arg(long)]
         engine: Option<String>,
     },
+}
+
+/// How `chennai scan` prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum PrintFormat {
+    Text,
+    Json,
 }
 
 /// What makes `chennai diff` fail.

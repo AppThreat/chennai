@@ -40,6 +40,8 @@ mod history;
 mod input;
 mod report;
 mod requests;
+mod saves;
+pub use saves::Rescan;
 mod screen;
 mod source;
 mod starters;
@@ -407,12 +409,25 @@ pub struct App {
 
     /// What the rules found, shown in the Output panel while it has no other result.
     pub findings: Findings,
+    /// The round of triage that goes through the findings, while there is one.
+    pub round: Option<Box<crate::findings::Round>>,
+    /// The counts of the findings of the kept runs, once they are read.
+    pub trend: std::sync::Arc<crate::trend::Trend>,
+    /// The page of the fixes of a finding, while it is open.
+    pub fix: Option<Box<crate::fix::Page>>,
+    /// The comparison of two reports, while it is open.
+    pub compare: Option<Box<crate::compare::Page>>,
+    /// A text that the interface is to put on the clipboard.
+    pub clipboard_request: Option<String>,
     /// The view that `v` goes on from.
     pub view: Option<View>,
     /// The searchable list of everything that can be done, while it is open.
     pub palette: Option<Palette>,
     /// The first line shown of the key overview, while it is open.
     pub help: Option<usize>,
+    /// Whether a strip that names the open projects is above the session. The bar then leaves
+    /// out the name of the project.
+    pub under_strip: bool,
     /// Whether a key was pressed or the mouse was used.
     pub touched: bool,
     /// Called by the background threads when they have something for [`crate::driver::Driver::tick`].
@@ -528,9 +543,15 @@ impl App {
             source_root,
             session_plan: None,
             findings: Findings::default(),
+            round: None,
+            trend: Default::default(),
+            fix: None,
+            compare: None,
+            clipboard_request: None,
             view: None,
             palette: None,
             help: None,
+            under_strip: false,
             touched: false,
             waker: Waker::default(),
             context: crate::shared::context::current_or_user(),

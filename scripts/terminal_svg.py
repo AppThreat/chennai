@@ -6,7 +6,8 @@
 The picture has its own dark background, so it reads the same on a light and on a dark page. Lines
 of boxes are drawn as shapes, so that they join whatever font the reader has. `--replace OLD=NEW`
 changes a text, such as the path of a temporary folder; the line keeps its length, because the
-difference is made up with spaces where the text ends.
+difference is made up with spaces where the text ends. `--background` and `--foreground` are the
+colors of a terminal other than the dark one, such as for a picture of a light theme.
 """
 
 import argparse
@@ -24,9 +25,10 @@ BASIC = [
 # The arms of a box character: left, right, up, down.
 LINES = {
     "─": "lr", "│": "ud", "┌": "rd", "┐": "ld", "└": "ru", "┘": "lu", "├": "udr", "┤": "udl",
-    "┬": "lrd", "┴": "lru", "┼": "lrud", "╭": "rd", "╮": "ld", "╰": "ru", "╯": "lu",
+    "┬": "lrd", "┴": "lru", "┼": "lrud",
     "━": "lr", "┃": "ud", "┏": "rd", "┓": "ld", "┗": "ru", "┛": "lu", "┣": "udr", "┫": "udl",
 }
+ROUND = {"╭": "rd", "╮": "ld", "╰": "ru", "╯": "lu"}
 HEAVY = set("━┃┏┓┗┛┣┫")
 SGR = re.compile(r"\x1b\[([0-9;:]*)m")
 OTHER = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-ln-z]|\x1b[()][A-Z0-9]|[\x00-\x08\x0b-\x1a\x1c-\x1f]")
@@ -161,7 +163,16 @@ def draw(rows, title):
             left, mid = PAD + x * CELL_W, top + CELL_H / 2
             cx = left + CELL_W / 2
             shape = None
-            if char in LINES:
+            if char in ROUND:
+                thick = 1
+                a, b = ROUND[char]
+                ends = {"l": (left, mid), "r": (left + CELL_W, mid), "u": (cx, top), "d": (cx, top + CELL_H)}
+                path = f"M{ends[a][0]:.1f} {ends[a][1]:.1f}Q{cx:.1f} {mid:.1f} {ends[b][0]:.1f} {ends[b][1]:.1f}"
+                shape = f'<path d="{path}" stroke="{fg}" stroke-width="{thick}" fill="none"/>'
+            elif char in "\u258c\u2590":
+                at = left if char == "\u258c" else cx
+                shape = f'<rect x="{at:.1f}" y="{top}" width="{CELL_W / 2}" height="{CELL_H}" fill="{fg}"/>'
+            elif char in LINES:
                 thick = 2.4 if char in HEAVY else 1
                 ends = {"l": (left, mid), "r": (left + CELL_W, mid), "u": (cx, top), "d": (cx, top + CELL_H)}
                 path = "".join(f"M{cx:.1f} {mid:.1f}L{ends[a][0]:.1f} {ends[a][1]:.1f}" for a in LINES[char])
@@ -195,13 +206,17 @@ def draw(rows, title):
 
 
 def main():
+    global BACK, FORE
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("capture", nargs="?", help="a file with the capture (default: standard input)")
     parser.add_argument("-o", "--output", required=True)
     parser.add_argument("--title", default="chennai in a terminal")
     parser.add_argument("--replace", action="append", default=[], metavar="OLD=NEW")
+    parser.add_argument("--background", default=BACK, metavar="#RRGGBB")
+    parser.add_argument("--foreground", default=FORE, metavar="#RRGGBB")
     parser.add_argument("--rows", metavar="FIRST:LAST", help="keep these rows, counted from 0")
     args = parser.parse_args()
+    BACK, FORE = args.background, args.foreground
     source = open(args.capture, encoding="utf-8") if args.capture else sys.stdin
     rows = cells(source.read())
     if args.rows:

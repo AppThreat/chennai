@@ -3,6 +3,24 @@
 use super::*;
 
 impl App {
+    /// The language of the project in words, where the analysis names it by the frontend of atom.
+    /// Empty when it is not known.
+    pub fn language_in_words(&self) -> String {
+        let named = self.project_language.as_deref().unwrap_or(&self.summary.language);
+        let words = match named.to_ascii_uppercase().as_str() {
+            "PYTHONSRC" | "PYTHON" => "Python",
+            "JSSRC" | "JAVASCRIPT" => "JavaScript",
+            "JAVASRC" | "JAVA" | "JAR" => "Java",
+            "NEWC" | "C" => "C/C++",
+            "PHP" => "PHP",
+            "RUBYSRC" | "RUBY" => "Ruby",
+            "RUST" => "Rust",
+            "GO" => "Go",
+            _ => named,
+        };
+        words.to_string()
+    }
+
     /// Generate contextual starter questions based on the loaded backend, summary, and BOM data.
     /// Only generates questions when the agent is available or in non-atom mode.
     pub fn generate_starter_questions(&mut self) {
@@ -118,7 +136,7 @@ impl App {
 
         // Atom mode with agent enabled: generate questions based on summary rows.
         if questions.is_empty() && !self.non_atom && self.agent_enabled {
-            let lang = match self.summary.language.as_str() {
+            let lang = match self.language_in_words().as_str() {
                 "" => String::new(),
                 known => format!("{known} "),
             };

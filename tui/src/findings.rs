@@ -11,14 +11,17 @@ mod list;
 mod markdown;
 mod nav;
 pub mod per_file;
+mod round;
 mod scan;
 mod text;
 
 pub use code::{has_path, read_code};
 pub use decide::{Choice, Undo, name_of};
+pub(crate) use decide::record_one;
 pub use kept::found_by_audit;
 pub(crate) use kept::{Looked, as_recorded, still_counts};
 pub use list::Grouping;
+pub use round::{Counts, Did, Round, about_words};
 pub use markdown::markdown_of;
 pub use scan::Whole;
 pub use text::{explained_lines, notes_lines, plain_title, severity_mark, severity_name, short_title, without_findings};
@@ -214,6 +217,7 @@ impl Findings {
     /// chosen and typed stays.
     pub(crate) fn renew(&mut self, outcome: Outcome) {
         let chosen = self.selected().map(|f| f.id.clone());
+        let code = self.selected().and_then(|f| f.code_digest.clone());
         let filter = std::mem::take(&mut self.filter);
         let severities = std::mem::take(&mut self.severities);
         let undo = std::mem::take(&mut self.undo);
@@ -229,8 +233,9 @@ impl Findings {
         if pane != Pane::Explained {
             self.pane = pane;
         }
-        // A reason is not to be recorded for another finding than it was typed for.
-        if self.selected().map(|f| &f.id) == chosen.as_ref() {
+        // A reason is not to be recorded for another finding, or other code, than it was typed for.
+        let same = self.selected().map(|f| (&f.id, &f.code_digest)) == chosen.as_ref().map(|id| (id, &code));
+        if same {
             self.asking = asking;
         }
     }

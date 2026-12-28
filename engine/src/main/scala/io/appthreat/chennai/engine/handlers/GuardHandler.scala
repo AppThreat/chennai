@@ -113,6 +113,11 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
 
   private val SetUpMethods = Set("<module>", "<global>", "<clinit>", "<init>", "__init__")
 
+  private val RequestNames =
+      Set("fetch", "$fetch", "get", "post", "put", "patch", "delete", "head", "request", "stream",
+          "got", "needle", "ky", "axios")
+  private val ScriptFile = "(?i).*\\.([cm]?[jt]sx?|vue|svelte|astro)".r
+
   /** The most functions that a value is followed through. */
   private val MaxDepth = 6
 
@@ -895,6 +900,24 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     end match
   end starts
 
+  /** The outermost concatenation that `e` is, or is a part of. */
+  private def concatenation(e: Expression): Option[Call] =
+    def joins(node: AstNode) = node match
+      case c: Call => c.name == "<operator>.addition" || c.name == "<operator>.formatString"
+      case _       => false
+    val outer = Iterator.iterate(e: AstNode)(n =>
+        Try(n.astParent).toOption.filter(joins).orNull
+    ).takeWhile(_ != null).take(MaxDepth).toList.last
+    Some(outer).collect { case c: Call if joins(c) => c }
+
+  /** Whether `text` is the address that a request of a JavaScript or TypeScript file gets. */
+  private def isScriptAddress(text: Call): Boolean =
+      text.argumentIndex == 1 && Try(text.astParent).toOption.exists {
+          case request: Call =>
+              RequestNames(request.name) && ScriptFile.matches(request.method.filename)
+          case _ => false
+      }
+
   private def sequence(
     pieces: List[Expression],
     depth: Int,
@@ -1285,10 +1308,18 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
             if name.isDefined then a.argumentName == name else a.argumentIndex == at
         )
     )
-    // A returned concatenation is itself what reaches the outside.
-    val joined = sink.filter(s =>
-        s.name == "<operator>.addition" || s.name == "<operator>.formatString"
-    )
+    // A returned concatenation is itself what reaches the outside. A sink can also be one part of
+    // a concatenation, such as the id in `fetch("https://host/items/" + id)`: what the whole text
+    // starts with says whether that part chooses the host.
+    // Where the sink is a call that takes the value, the text around the call, such as what is made
+    // of its answer, says nothing about what the call gets. In JavaScript the engine also tags a
+    // call that only makes a part of an address, such as `encodeURIComponent(id)`.
+    val joined = elements.lastOption.collect { case e: Expression => e }.flatMap {
+        // A call that makes a request takes its own address, whatever is made of its answer.
+        case c: Call if !isOperator(c) =>
+            concatenation(c).filter(t => !RequestNames(c.name) && isScriptAddress(t))
+        case e                         => concatenation(e)
+    }
     val argumentStarts = joined.fold(carrying)(List(_))
         .flatMap(starts(_, 0, mutable.Set.empty[AstNode])).distinct
     val pathStarts = elements.dropRight(1).collect {

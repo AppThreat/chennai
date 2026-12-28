@@ -11,6 +11,7 @@ mod tests;
 
 pub use engine::{Ask, Tool, ToolAnswer, graph_of_query, graph_of_result, tool_of, whole_result};
 
+use crate::agent::diff::Diff;
 use crate::agent::finding::Finding;
 use crate::agent::markdown::visible;
 use crate::agent::redact::{redact_secrets, redact_value};
@@ -102,6 +103,8 @@ pub enum Content {
     Findings(Report),
     /// Nodes and relations only, such as a call tree.
     Graph(Graph),
+    /// What differs between the reports of two runs.
+    Comparison(Box<Diff>),
 }
 
 impl Content {
@@ -112,6 +115,7 @@ impl Content {
             Content::Flows(_) => "flows",
             Content::Findings(_) => "findings",
             Content::Graph(_) => "graph",
+            Content::Comparison(_) => "comparison",
         }
     }
 
@@ -123,6 +127,7 @@ impl Content {
             Content::Flows(flows) => (flows.total, flows.capped || flows.total > flows.flows.len() as i64),
             Content::Findings(report) => (report.total as i64, !report.complete),
             Content::Graph(graph) => (graph.nodes.len() as i64, graph.cut),
+            Content::Comparison(diff) => (diff.sections().iter().map(|(_, e)| e.len()).sum::<usize>() as i64, false),
         }
     }
 }
@@ -139,7 +144,7 @@ fn missing(content: &Content, meta: &Meta) -> Option<String> {
         Content::Flows(flows) => flows.flows.len(),
         Content::Graph(graph) => graph.nodes.len(),
         Content::Findings(_) => return cut.then(|| "The scan was not complete, so findings may be missing.".into()),
-        Content::Conversation(_) => return None,
+        Content::Conversation(_) | Content::Comparison(_) => return None,
     };
     cut.then(|| match content {
         Content::Flows(flows) if flows.capped => {
@@ -161,7 +166,7 @@ pub fn render(content: &Content, format: Format, meta: &Meta) -> Result<String, 
                 Content::Graph(graph) => Some(graph.clone()),
                 Content::Table { graph, .. } => graph.clone(),
                 Content::Flows(flows) => Some(Graph::of_flows(flows)),
-                Content::Conversation(_) | Content::Findings(_) => None,
+                Content::Conversation(_) | Content::Findings(_) | Content::Comparison(_) => None,
             };
             let mut graph = graph.ok_or("this result has no graph")?;
             graph.cut |= content.count().1;
@@ -202,6 +207,7 @@ fn markdown(content: &Content, meta: &Meta) -> String {
             }
         }
         Content::Flows(flows) => out.push_str(&flows_markdown(flows)),
+        Content::Comparison(diff) => out.push_str(&redact_secrets(&diff.render_markdown())),
         Content::Findings(report) => {
             let filtered = meta.filtered;
             let findings = findings_markdown(&report.findings, filtered, &report.left_out);
@@ -318,6 +324,11 @@ fn json_of(content: &Content, meta: &Meta) -> Result<String, String> {
             redact_value(&mut findings);
             out["findings"] = findings;
             out["leftOut"] = report.left_out.iter().map(|n| redact_secrets(n)).collect();
+        }
+        Content::Comparison(diff) => {
+            let mut diff = json!(diff);
+            redact_value(&mut diff);
+            out["comparison"] = diff;
         }
         Content::Graph(graph) => {
             out["title"] = json!(graph.title);

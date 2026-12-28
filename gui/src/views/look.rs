@@ -1,10 +1,10 @@
 //! What the window is drawn with: the kit, the colours of code and the style of Markdown, made
 //! from the chosen theme and kept until that changes.
 
-use crate::state::themes::Colors;
+use chennai::themes::{Colors, color as themes};
 use rune::{Color, SelectionStyle, TextStyle};
 use rune_kit::syntax::{Syntax, SyntaxTheme};
-use rune_kit::{PopupBackdrop, Kit, MarkdownStyle, PaletteFocus, PaletteSeed, legible_on_all};
+use rune_kit::{PopupBackdrop, Kit, MarkdownStyle, PaletteFocus, PaletteSeed, };
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -85,9 +85,20 @@ fn encode(c: f32) -> f32 {
     if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
 }
 
+/// A color of the window as `0xRRGGBB`, without its transparency.
+pub fn hex(color: Color) -> u32 {
+    let [r, g, b] = [color.r, color.g, color.b].map(|c| (encode(c).clamp(0.0, 1.0) * 255.0).round() as u8);
+    u32::from_be_bytes([0, r, g, b])
+}
+
 fn contrast(a: Color, b: Color) -> f32 {
-    let (a, b) = (a.luminance(), b.luminance());
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    themes::contrast(hex(a), hex(b)) as f32
+}
+
+/// `fg`, or its hue as much lighter or darker as it takes to read on all `fills`.
+fn legible_on_all(fg: Color, fills: &[Color], least: f32) -> Color {
+    let fills: Vec<u32> = fills.iter().map(|f| hex(*f)).collect();
+    rgb(themes::readable(hex(fg), &fills, f64::from(least)))
 }
 
 /// `top` at `alpha` over `under`, as the window paints it.
@@ -98,53 +109,18 @@ pub fn over(top: Color, under: Color, alpha: f32) -> Color {
 
 /// How far two colours are apart to the eye.
 pub fn apart(a: Color, b: Color) -> f32 {
-    let (a, b) = (a.to_oklab(), b.to_oklab());
-    (0..3).map(|i| (a[i] - b[i]) * (a[i] - b[i])).sum::<f32>().sqrt()
+    themes::apart(hex(a), hex(b)) as f32
 }
 
-/// The first of the `candidates` that keeps its hue when it is made to read on `surfaces` and is
-/// not taken for one of `taken`. A theme may have the same colour twice, or none at all.
+/// [`themes::pick`] for the colors of the window.
 fn pick(candidates: &[Color], surfaces: &[Color], taken: &[Color]) -> Color {
-    let mut best = (0.0, surfaces[0]);
-    for candidate in candidates {
-        let read = legible_on_all(*candidate, surfaces, TEXT);
-        let nearest = taken.iter().map(|t| apart(read, *t)).fold(f32::MAX, f32::min);
-        if nearest >= 0.09 {
-            return read;
-        }
-        if nearest > best.0 {
-            best = (nearest, read);
-        }
-    }
-    best.1
+    let [candidates, surfaces, taken] = [candidates, surfaces, taken].map(|all| all.iter().map(|c| hex(*c)).collect::<Vec<u32>>());
+    rgb(themes::pick(&candidates, &surfaces, &taken, |c| c))
 }
 
 /// The colours of the palette at `normal` and its bright one, the better read first.
 fn of_palette(colors: &Colors, normal: usize, fallback: Color) -> [Color; 3] {
-    let (a, b) = (rgb(colors.palette[normal]), rgb(colors.palette[normal + 8]));
-    let background = rgb(colors.background);
-    // A grey in the place of a colour would say nothing.
-    let worth = |c: Color| {
-        let [_, x, y, _] = c.to_oklab();
-        if x.hypot(y) < 0.04 { 0.0 } else { contrast(c, background) }
-    };
-    let (first, second) = if worth(b) > worth(a).max(TEXT) { (b, a) } else { (a, b) };
-    [first, second, fallback]
-}
-
-/// A background on which black or white can be read well. A theme in the middle of the two is
-/// moved away from it.
-fn background(colors: &Colors) -> Color {
-    let dark = colors.dark();
-    let pole = if dark { Color::WHITE } else { Color::BLACK };
-    let mut background = rgb(colors.background);
-    for _ in 0..20 {
-        if contrast(pole, background) >= 10.0 {
-            break;
-        }
-        background = over(if dark { Color::BLACK } else { Color::WHITE }, background, 0.1);
-    }
-    background
+    themes::of_palette(colors, normal, hex(fallback)).map(rgb)
 }
 
 /// Give the raised surfaces and the borders the hue of the background. The kit takes that of the
@@ -176,7 +152,7 @@ fn calm(k: &mut Kit, bg: Color) {
 }
 
 fn themed(colors: &Colors) -> (Kit, SyntaxTheme, SelectionStyle) {
-    let bg = background(colors);
+    let bg = rgb(themes::background(colors));
     let fg = legible_on_all(rgb(colors.foreground), &[bg], 7.0);
     let neutral = Kit::neutral(colors.dark());
     let blue = of_palette(colors, 4, neutral.c.text_accent);
@@ -350,7 +326,7 @@ fn make(colors: Option<Colors>, dark: bool, size: f32) -> Look {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::themes::{BUILTIN, Places, parse};
+    use chennai::themes::{BUILTIN, Places, parse};
 
     /// Everything that the window promises of a theme.
     fn holds(name: &str, colors: Colors) {

@@ -26,7 +26,7 @@ chennai report .chen/chennai-reports/report.json --format sarif -o report.sarif
 ```
 
 `chennai report` renders a saved `report.json` again without a model, as `short`, `detailed`, `html`, `sarif`,
-`vdr` or `advisory`. For `html` it takes the code from the project that the report is in, or from `--source DIR`.
+`vdr` or `advisory`. It prints the result, or writes it to the file that `-o` or `--output` names. For `html` it takes the code from the project that the report is in, or from `--source DIR`.
 Code that has changed since the scan is not shown, and the code in the report takes its place.
 
 ```bash

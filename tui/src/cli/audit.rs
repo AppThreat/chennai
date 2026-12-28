@@ -1,5 +1,6 @@
 //! `chennai audit`, `chennai patch` and `chennai threat-model`.
 
+use chennai::views::escaped_json;
 use chennai::agent::report::{ExportFormat, MinSeverity, Report, SchemaVersion};
 use chennai::agent::{self, AgentCtx, DebugLogger};
 use chennai::analysis::current;
@@ -13,7 +14,7 @@ use chennai::startup::{
     configure_reports, default_reports_dir, fetch_atom_tags, find_atom_file, gather_evidence, load_or_generate_bom,
     memory_index, memory_section, non_atom_prompt, project_of_own_atom, project_root,
 };
-use chennai::{evidence, session, shared};
+use chennai::{evidence, session, shared::{self, places}};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -82,6 +83,11 @@ fn open_atom(
     let copy = current::atom_copy();
     let found = match copy {
         Some(copy) => Ok(copy.to_path_buf()),
+        // A package has only the atom that chennai made of it, in the folder where the reports go.
+        None if analysis::is_package(path) => {
+            let reports = reports_dir.ok_or("a package needs a reports folder")?;
+            current::existing_atom(path, reports).ok_or_else(|| format!("{} could not be analyzed", path.display()).into())
+        }
         None => find_atom_file(path),
     };
     let project = project_root(path).to_string_lossy().into_owned();
@@ -137,7 +143,7 @@ fn open_atom(
     );
     let system_prompt = format!("{system_prompt}{}", memory_section(source_root.as_deref()));
     let reports_dir = reports_dir.map_or_else(
-        || default_reports_dir(Path::new(source_root.as_deref().unwrap_or("."))),
+        || places::reports_of(&atom_path, Path::new(source_root.as_deref().unwrap_or("."))),
         Path::to_path_buf,
     );
     Ok(AuditTarget {
@@ -181,6 +187,7 @@ pub fn run_audit_subcommand(
     exports: &[ExportFormat],
     verify: &agent::audit::Verification,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let _bar = chennai::outside::command_progress(chennai::outside::Settings::load().progress);
     // Resolve path (default: cwd).
     let path_buf = match path {
         Some(p) => p.to_path_buf(),
@@ -210,7 +217,7 @@ pub fn run_audit_subcommand(
     // An analysis from before the change describes other code.
     let written = change.as_ref().and_then(|c| c.written);
     let recorded = source.map_or_else(|| path.to_path_buf(), PathBuf::from);
-    let written_to = reports_dir.map_or_else(|| default_reports_dir(&recorded), Path::to_path_buf);
+    let written_to = reports_dir.map_or_else(|| places::reports_of(path, &recorded), Path::to_path_buf);
     let _recording = session::Recording::start(&recorded, &written_to);
     let AuditTarget { engine, backend, source_root, system_prompt, reports_dir } =
         if path.extension().is_some_and(|e| e == "json") && evidence::is_bom(path) {
@@ -220,7 +227,7 @@ pub fn run_audit_subcommand(
             // `--since` says itself which analysis is too old.
             if written.is_none() && language.as_deref() != Some("binary") && current::atom_copy().is_none() {
                 let atom = language.is_none().then(|| find_atom_file(path).ok()).flatten();
-                if language.is_some() || atom.is_some() {
+                if language.is_some() || atom.is_some() || analysis::is_package(path) {
                     let spec = current::Spec::of(
                         path, source.map(Path::new), reports_dir, language.as_deref(), atom.as_deref(), engine_cmd,
                     );
@@ -230,8 +237,11 @@ pub fn run_audit_subcommand(
                 }
             }
             match language {
-                Some(language) => open_without_atom(&language, &source_dir, reports_dir, written)?,
-                None => open_atom(path, source, engine_cmd, reports_dir, debug, written)?,
+                Some(language) => open_without_atom(&language, &source_dir, Some(&written_to), written)?,
+                None => {
+                    let reports_dir = reports_dir.or(analysis::is_package(path).then_some(written_to.as_path()));
+                    open_atom(path, source, engine_cmd, reports_dir, debug, written)?
+                }
             }
         };
     // An atom in a subdirectory makes that the source root, and files are named relative to it.
@@ -302,7 +312,7 @@ pub fn run_audit_subcommand(
                 let document = agent::report::render(schema, &ctx, "audit", Some(&path), Some(&outcome));
                 let output = serde_json::to_string_pretty(&document)
                     .map_err(|e| format!("serialize audit JSON: {e}"))?;
-                println!("{output}");
+                println!("{}", escaped_json(&output));
             }
             chennai::events::findings(&ctx.findings.lock().unwrap().findings);
             eprintln!("[audit] Done. {} findings ({} confirmed).", outcome.total_findings, outcome.confirmed_findings);
@@ -376,7 +386,7 @@ pub fn write_patches(
     let out = agent::patch::directory(&reports_dir, finding);
     let outcome = agent::patch::run(&mut ctx, finding, &path, &out, options, &analyze)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&outcome)?);
+        println!("{}", escaped_json(&serde_json::to_string_pretty(&outcome)?));
     }
     let used = ctx.token_ledger.lock().unwrap().snapshot();
     eprintln!(

@@ -20,7 +20,15 @@ pub struct Checking {
     pub(crate) reopen: bool,
     job: Option<mpsc::Receiver<Step>>,
     /// A new analysis that waits until nothing uses the old one.
-    fresh: Option<Box<Fresh>>,
+    pub(super) fresh: Option<Box<Fresh>>,
+    /// What to do about saved files, in an interface that looks for them.
+    pub rescan: Option<super::Rescan>,
+    pub(super) watching: Option<super::saves::Watching>,
+    /// Whether the code was saved since the analysis that is shown, and is to be analyzed.
+    pub(super) changed: bool,
+    pub(super) scan_due: bool,
+    /// The findings before the analysis that a save started.
+    pub(super) before: Option<std::collections::BTreeSet<String>>,
 }
 
 impl Checking {
@@ -157,6 +165,9 @@ impl App {
                 }
             }
             self.analysis.note = None;
+            // A save during the analysis is told again by the thread that looks for them.
+            self.analysis.changed = false;
+            self.analysis.scan_due = false;
             self.status = "the code was analyzed again".into();
             // What a failed start said is not about this analysis.
             if let Ok(mut tasks) = self.bg_progress.lock() {

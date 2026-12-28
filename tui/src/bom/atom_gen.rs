@@ -22,7 +22,7 @@ use crate::shared::run::{self, Errors, Launch, Tool};
 use crate::shared::sandbox;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 /// Filename used for the generated atom file.
@@ -154,7 +154,7 @@ pub fn find_atom() -> Result<PathBuf, String> {
     }
 
     Err(
-        "atom CLI not found. Install it with: npm install -g @appthreat/atom@^4.0.13 @appthreat/atom-parsetools"
+        "atom CLI not found. Install it with: npm install -g @appthreat/atom@^4.0.14 @appthreat/atom-parsetools@^2.0.12"
             .to_string(),
     )
 }
@@ -170,8 +170,8 @@ pub fn find_npm() -> Option<PathBuf> {
 
 /// Automatically install the required npm packages globally.
 ///
-/// Runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.13
-/// @appthreat/atom-parsetools`, and then the package of the sandbox engine for this machine. The
+/// Runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.14
+/// @appthreat/atom-parsetools@^2.0.12`, and then the package of the sandbox engine for this machine. The
 /// sandbox is optional, so chennai is set up without it when npm cannot install that one.
 pub fn auto_install_npm() -> Result<(), String> {
     let npm = find_npm().ok_or_else(|| "npm not found on PATH".to_string())?;
@@ -185,7 +185,7 @@ pub fn auto_install_npm() -> Result<(), String> {
             .map_err(|e| format!("failed to run npm: {e}"))?;
         if status.success() { Ok(()) } else { Err(format!("npm install exited with {status}")) }
     };
-    install(&["@cdxgen/cdxgen", "@appthreat/atom@^4.0.13", "@appthreat/atom-parsetools"])?;
+    install(&["@cdxgen/cdxgen", "@appthreat/atom@^4.0.14", "@appthreat/atom-parsetools@^2.0.12"])?;
     if let Some(engine) = crate::shared::sandbox::package_to_install() {
         match install(&[&engine]) {
             Ok(()) => crate::shared::sandbox::make_startable(),
@@ -264,16 +264,11 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str, repo
 
     // The SBOM tells atom which package a JavaScript or Python module comes from.
     let bom = super::uses::bom_for(source_dir, reports);
-    // The npm launcher of atom names a php-parse that its packages do not hold, which gives an
-    // atom without code. The one of atom-parsetools works.
-    let parser = (language == "php" && crate::shared::environment::var_os("PHP_PARSER_BIN").is_none())
-        .then(|| php_parser(&crate::shared::environment::var_os("PATH").unwrap_or_default(), source_dir))
-        .flatten();
     let place = places::open(source_dir)?;
     // The sandbox can only grant what is there.
     let _ = std::fs::create_dir(&place.state);
-    let cache = cache_dir(source_dir, language);
-    // The number of files that atom dropped, and of all that it left out.
+    // The number of files that the native program may have left out by its own fault, and of all that
+    // atom left out.
     let run = |mut command: Launch, output: &Path| -> Result<(usize, usize), String> {
         let report = left_out_path(output);
         for old in [output, &report] {
@@ -281,7 +276,6 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str, repo
                 std::fs::remove_file(old).map_err(|e| format!("{}: {e}", old.display()))?;
             }
         }
-        // atom keeps its caches below the state root.
         command.reads(source_dir).writes(&place.state);
         if let Some(parent) = output.parent() {
             command.writes(parent);
@@ -289,21 +283,9 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str, repo
         if let Some(bom) = &bom {
             command.arg("--bom-file").arg(bom).reads(bom);
         }
-        if let Some(parser) = &parser {
-            command.env("PHP_PARSER_BIN", parser);
-        }
         // atom would start sbt or Maven, which run code that the project names and use the network.
         command.arg("--no-build-tools");
-        match &cache {
-            Some(cache) => {
-                command.arg("--cache-dir").arg(cache);
-            }
-            // The other frontends write their caches into the project, wherever they are told.
-            None if place.moved() => {
-                command.arg("--no-ast-cache");
-            }
-            None => {}
-        }
+        let _cache = super::atom_cache::give(&mut command, source_dir)?;
         command.args(["--with-data-deps", "--language", language, "--parse-report"]).arg(&report);
         command.unfinished(output).unfinished(&report);
         command.arg("--output").arg(output).arg(source_dir);
@@ -315,12 +297,13 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str, repo
             return Err(format!("atom ended without writing {}", output.display()));
         }
         let left = left_out(output);
-        Ok((left.values().filter(|why| why.dropped).count(), left.len()))
+        Ok((left.values().filter(|why| why.dropped || why.native).count(), left.len()))
     };
     let first = run(Launch::new(Tool::Atom, &atom_bin), output_path);
-    // The native program of atom can fail where the same version on the JVM does not. Both come with
-    // the npm package.
-    if first.as_ref().map_or(true, |(dropped, _)| *dropped > 0)
+    // The native program of atom can fail where the same version on the JVM does not: it lacks the
+    // reflection data for some messages of the C++ parser, and leaves such a file out. Both versions
+    // come with the npm package.
+    if first.as_ref().map_or(true, |(own_fault, _)| *own_fault > 0)
         && let Some(jvm) = jvm_atom(&atom_bin, source_dir)
     {
         match &first {
@@ -350,32 +333,28 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str, repo
         return Err(e);
     }
 
-    // Give the JVM a moment to flush the atom file to disk.
-    std::thread::sleep(std::time::Duration::from_millis(500));
-
     Ok(output_path.to_path_buf())
 }
 
-/// The folder for atom's cache, for the frontends that write it where `--cache-dir` says. The
-/// JavaScript, TypeScript and Ruby frontends write to `.chen` of the project whatever it says.
-fn cache_dir(source_dir: &Path, language: &str) -> Option<PathBuf> {
-    if !matches!(language, "py" | "python" | "php" | "c" | "cpp") {
-        return None;
+/// Generate the atom of a package of compiled classes. atom takes the ending of a file for its kind and
+/// does not know every ending, so it gets a copy with one that it knows.
+pub fn generate_package_atom(package: &Path, output_path: &Path, reports: &Path) -> Result<PathBuf, String> {
+    const LANGUAGE: &str = "jar";
+    if package.extension().is_some_and(|e| e == "jar" || e == "war") {
+        return generate_atom(package, output_path, LANGUAGE, reports);
     }
-    let source_dir = std::path::absolute(source_dir).ok()?;
-    crate::session::layout::ignore(&source_dir);
-    let chen = places::state(&source_dir);
-    let cache = places::cache(&source_dir);
-    // atom uses the folder only when its parent is there, and nothing is to be written through a link.
-    let linked = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink());
-    (chen.is_dir() && !linked(&chen) && !linked(&cache)).then_some(cache)
+    let fail = |e: std::io::Error| format!("{}: {e}", package.display());
+    let folder = run::temp_dir("package").map_err(fail)?;
+    let copy = folder.path().join("package.jar");
+    std::fs::copy(package, &copy).map_err(fail)?;
+    generate_atom(&copy, output_path, LANGUAGE, reports)
 }
 
 /// Run a program, pass its messages on, and return the line that names what went wrong.
 fn watched(mut command: Launch) -> Result<(std::process::ExitStatus, Option<String>), String> {
     let mut child = command
         // Stdout belongs to the JSON document of a run.
-        .stdout(crate::shared::messages())
+        .stdout_as_messages()
         .stderr(Errors::Piped)
         .spawn()
         .map_err(|e| format!("atom did not start: {e}"))?;
@@ -388,7 +367,7 @@ fn watched(mut command: Launch) -> Result<(std::process::ExitStatus, Option<Stri
             cause = Some(text.trim_start_matches("Exception in thread \"main\" ").chars().take(200).collect());
         }
         if !crate::shared::screen_in_use() {
-            let _ = std::io::stderr().write_all(&line);
+            crate::shared::relay(&line);
         }
         line.clear();
     }
@@ -400,6 +379,8 @@ fn watched(mut command: Launch) -> Result<(std::process::ExitStatus, Option<Stri
 pub struct LeftOut {
     /// atom read the code and could not use it. Otherwise the code could not be parsed.
     dropped: bool,
+    /// The native program misses reflection data that the file needs.
+    native: bool,
     pub why: String,
 }
 
@@ -417,7 +398,9 @@ pub fn left_out(output: &Path) -> BTreeMap<String, LeftOut> {
         .filter_map(|r| {
             let outcome = r["outcome"].as_str()?;
             let why = r["message"].as_str().unwrap_or("no reason is given").to_string();
-            let left = LeftOut { dropped: outcome == "dropped", why };
+            // What GraalVM says in a native image that was built without it.
+            let native = why.contains("reachability-metadata.json");
+            let left = LeftOut { dropped: outcome == "dropped", native, why };
             // Of a partial file, the rest is in the atom.
             (outcome != "partial").then(|| Some((r["file"].as_str()?.to_string(), left)))?
         })
@@ -427,15 +410,24 @@ pub fn left_out(output: &Path) -> BTreeMap<String, LeftOut> {
 /// How many files the atom at `output` holds only a part of, because of errors in the code or in reading
 /// it, with one of them and the reason.
 pub fn read_in_part(output: &Path) -> Option<(usize, String, String)> {
-    let text = std::fs::read_to_string(left_out_path(output)).ok()?;
-    let report: Value = serde_json::from_str(&text).ok()?;
-    let mut files = BTreeMap::new();
-    for r in report["records"].as_array()?.iter().filter(|r| r["outcome"] == "partial") {
-        files.insert(r["file"].as_str()?, r["message"].as_str().unwrap_or("no reason is given"));
-    }
+    let files = partial_files(output);
     // A reason with a line says more than one about macros.
     let (file, why) = files.iter().find(|(_, why)| why.contains("line")).or_else(|| files.iter().next())?;
     Some((files.len(), file.to_string(), why.to_string()))
+}
+
+/// The files that the atom at `output` holds only a part of, with the reason for each.
+pub fn partial_files(output: &Path) -> BTreeMap<String, String> {
+    let text = std::fs::read_to_string(left_out_path(output)).unwrap_or_default();
+    let report: Value = serde_json::from_str(&text).unwrap_or_default();
+    let records = report["records"].as_array().into_iter().flatten();
+    records
+        .filter(|r| r["outcome"] == "partial")
+        .filter_map(|r| {
+            let why = r["message"].as_str().unwrap_or("no reason is given");
+            Some((r["file"].as_str()?.to_string(), why.to_string()))
+        })
+        .collect()
 }
 
 /// The command for the Java version of atom that npm installs beside the native one at `atom`.
@@ -472,32 +464,6 @@ pub fn atom_output_path(source_dir: &Path) -> PathBuf {
     source_dir.join(ATOM_FILENAME)
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/// The `php-parse` of the atom-parsetools whose `phpastgen` is on `path`. A program of the project
-/// itself is not used.
-fn php_parser(path: &std::ffi::OsStr, project: &Path) -> Option<PathBuf> {
-    let project = project.real_path().ok()?;
-    for dir in std::env::split_paths(path).filter(|d| d.is_absolute()) {
-        let Ok(program) = dir.join("phpastgen").real_path() else { continue };
-        // A link leads into the package. On Windows npm writes a script next to it instead.
-        let packages = [
-            program.parent().map(Path::to_path_buf),
-            Some(dir.join("node_modules/@appthreat/atom-parsetools")),
-            Some(dir.join("../@appthreat/atom-parsetools")),
-        ];
-        for package in packages.into_iter().flatten() {
-            let parser = package.join("plugins").join("bin").join("php-parse");
-            if parser.is_file() && parser.real_path().is_ok_and(|p| !p.starts_with(&project)) {
-                return Some(parser);
-            }
-        }
-    }
-    None
-}
-
 // ===========================================================================
 // Tests
 // ===========================================================================
@@ -523,28 +489,6 @@ mod tests {
         assert!(
             programs::on_path("this-command-definitely-does-not-exist-12345xyz").is_none()
         );
-    }
-
-    #[test]
-    fn the_php_parser_comes_from_the_tools_and_not_from_the_project() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().real_path().unwrap();
-        let project = root.join("project");
-        let install = |modules: &Path| {
-            let parser = modules.join("@appthreat/atom-parsetools/plugins/bin/php-parse");
-            for file in [&parser, &modules.join(".bin/phpastgen")] {
-                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                std::fs::write(file, "").unwrap();
-            }
-            (modules.join(".bin"), parser.real_path().unwrap())
-        };
-        let (own, _) = install(&project.join("node_modules"));
-        let (tools, parser) = install(&root.join("tools/node_modules"));
-
-        let path = std::env::join_paths([Path::new("relative"), &own]).unwrap();
-        assert_eq!(php_parser(&path, &project), None);
-        let path = std::env::join_paths([own, tools]).unwrap();
-        assert_eq!(php_parser(&path, &project).map(|p| p.real_path().unwrap()), Some(parser));
     }
 
     #[test]
@@ -750,10 +694,14 @@ mod tests {
         let atom = dir.path().join("app.atom");
         assert!(left_out(&atom).is_empty());
         let record = |file: &str, outcome: &str| serde_json::json!({"file": file, "outcome": outcome, "message": "why"});
+        let native = "Cannot reflectively read or write field 'x'. Add it to 'reachability-metadata.json'.";
         let report = serde_json::json!({"records": [record("a", "dropped"), record("b", "unparsed"), record("c", "partial")]});
         std::fs::write(left_out_path(&atom), report.to_string()).unwrap();
         let found: Vec<_> = left_out(&atom).into_iter().map(|(file, l)| (file, l.dropped, l.why)).collect();
         assert_eq!(found, [("a".into(), true, "why".into()), ("b".into(), false, "why".into())]);
         assert_eq!(super::read_in_part(&atom), Some((1, "c".into(), "why".into())));
+        let report = serde_json::json!({"records": [{"file": "d", "outcome": "unparsed", "message": native}]});
+        std::fs::write(left_out_path(&atom), report.to_string()).unwrap();
+        assert!(left_out(&atom)["d"].native);
     }
 }

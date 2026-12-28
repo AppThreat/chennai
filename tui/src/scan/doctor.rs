@@ -37,7 +37,7 @@ struct Runtime {
     fix: &'static str,
 }
 
-const PARSETOOLS: &str = "npm install -g @appthreat/atom-parsetools";
+const PARSETOOLS: &str = "npm install -g @appthreat/atom-parsetools@^2.0.12";
 const RUNTIMES: &[Runtime] = &[
     Runtime { language: "go", program: "go", why: "golem asks it for the packages", fix: "Install Go from https://go.dev/dl/" },
     Runtime { language: "rust", program: "cargo", why: "rusi asks it for the crates", fix: "Install Rust from https://rustup.rs/" },
@@ -89,6 +89,8 @@ pub struct Report {
     languages: Vec<Language>,
     tools: Vec<Tool>,
     sandbox: sandbox::Summary,
+    /// Where atom keeps what it parsed, outside of the project.
+    atom_cache: Option<PathBuf>,
 }
 
 pub fn examine(path: &Path, engine: Option<&str>) -> Result<Report, String> {
@@ -119,7 +121,8 @@ pub fn examine(path: &Path, engine: Option<&str>) -> Result<Report, String> {
             problems: problems(&part, &tools, &|program| programs::on_path(program).is_some(), &manifest),
         });
     }
-    Ok(Report { path: source, languages, tools, sandbox: sandbox::summary() })
+    let atom_cache = crate::shared::places::atom_home(&source);
+    Ok(Report { path: source, languages, tools, sandbox: sandbox::summary(), atom_cache })
 }
 
 fn analyzer(part: &Part) -> &'static str {
@@ -275,6 +278,9 @@ impl Report {
             out.push_str(&format!("  {:<7} {state}\n", tool.name));
         }
         out.push_str(&sandbox_text(&self.sandbox));
+        if let Some(cache) = &self.atom_cache {
+            out.push_str(&format!("\nThe caches of atom for this project are in {}.\n", visible(&cache.display().to_string())));
+        }
         out
     }
 
@@ -298,7 +304,7 @@ impl Report {
             "notes": self.sandbox.notes, "without": without,
         });
         json!({"schema": "chennai.doctor.v1", "path": self.path, "ready": self.is_ready(), "languages": languages,
-               "tools": tools, "sandbox": sandbox})
+               "tools": tools, "sandbox": sandbox, "atom_cache": self.atom_cache})
     }
 }
 
@@ -345,7 +351,7 @@ mod tests {
     #[test]
     fn versions_are_read_from_what_the_tools_print() {
         let cases = [
-            ("atom 4.0.12\nchen 4.0.15\n", Some("4.0.12")),
+            ("atom 4.0.14\nchen 4.0.20\n", Some("4.0.14")),
             ("5.2.0+8377c7c75a39\n", Some("5.2.0")),
             (r#"{"compiler":{"version":"2.4.20"},"version":"4.7.1"}"#, Some("4.7.1")),
             ("golem dev\n", None),
@@ -366,7 +372,7 @@ mod tests {
             notes: vec!["safer-exec-rt was not found".into()],
             without: vec![("atom", "why".into()), ("git", "why".into())],
         };
-        let report = Report { path: "/p".into(), languages: vec![], tools: vec![], sandbox };
+        let report = Report { path: "/p".into(), languages: vec![], tools: vec![], sandbox, atom_cache: None };
         assert!(report.text().contains("mode auto, safer-exec-rt not usable, level none"));
         assert!(report.text().contains("without a sandbox: atom, git (why)"));
         assert_eq!(report.json()["sandbox"]["without"]["atom"], "why");

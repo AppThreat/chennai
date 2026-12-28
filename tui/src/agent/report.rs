@@ -223,6 +223,9 @@ pub struct Report {
     /// Set when the run was limited to a change.
     #[serde(default)]
     pub change: Option<ChangeInfo>,
+    /// Set when the user gave the audit an objective, which can be about a part of the project.
+    #[serde(default)]
+    pub objective: Option<String>,
     /// The move to post-quantum cryptography. `None` when nothing looked for cryptography.
     #[serde(default)]
     pub post_quantum: Option<Vec<TransitionItem>>,
@@ -326,6 +329,7 @@ impl Report {
             coverage: Coverage::default(),
             checked_paths: Vec::new(),
             change: None,
+            objective: None,
             post_quantum: None,
         }
     }
@@ -379,6 +383,7 @@ pub fn render(
                 threat_model: run.threat_model.as_ref(),
             });
             coverage.not_assessed.extend(run.scan_notes.iter().cloned());
+            coverage.read_in_part = run.read_in_part.iter().cloned().collect();
             // What the sandbox kept from an analyzer can be missing from the findings.
             let refused = crate::shared::sandbox::refusals();
             coverage.complete &= refused.is_empty();
@@ -411,6 +416,9 @@ pub fn render(
             // Left out when there is none, so that other documents do not change.
             if !run.checked_paths.is_empty() {
                 document["checked_paths"] = json!(run.checked_paths);
+            }
+            if let Some(objective) = &run.objective {
+                document["objective"] = json!(objective);
             }
             document
         }
@@ -711,8 +719,10 @@ pub fn rerender(
     let beside = input.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let root = export::root_component(&[Some(beside)]);
     let real = input.canonicalize().map_err(|e| format!("{}: {e}", input.display()))?;
-    let mut above = real.ancestors().skip(1);
     let named = |part: Option<&Path>, name: &str| part.and_then(Path::file_name).is_some_and(|n| n == name);
+    // The reports of one file lie two folders deeper.
+    let of_file = named(real.ancestors().nth(2), crate::session::layout::FILES);
+    let mut above = real.ancestors().skip(if of_file { 3 } else { 1 });
     let in_project = named(above.next(), "chennai-reports") && named(above.next(), ".chen");
     let own = above.next().filter(|_| in_project).map(Path::to_path_buf);
     // A report below a state root outside of its project names the project too.

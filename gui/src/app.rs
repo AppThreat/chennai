@@ -2,8 +2,10 @@
 
 use std::time::Duration;
 use crate::args::Args;
+use crate::state::notify;
 use crate::state::settings::Settings;
-use crate::state::themes::Places;
+use chennai::config::Config;
+use chennai::themes::Places;
 use crate::state::projects::{self, Sessions};
 use crate::state::{Section, State};
 use crate::{bridge, environment, menu, views};
@@ -24,6 +26,8 @@ const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/Inter-SemiBold.ttf"),
     include_bytes!("../assets/IBMPlexMono-Regular.ttf"),
 ];
+
+const ICON: &[u8] = include_bytes!("../assets/icon/icon-256.png");
 
 /// What a chord of the window asks for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -145,6 +149,9 @@ fn unhandled(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if !s.ready() {
+        if views::start::key(s, ev, tx) {
+            return true;
+        }
         // The question of a start is part of its page.
         let no = ev.key == Key::Escape && s.question().is_some();
         if no {
@@ -231,6 +238,9 @@ pub fn app_sized(mut state: State, size: (f32, f32)) -> App<State> {
         .args(Vec::<String>::new())
         .on_quit(quit)
         .on_quit_cleanup(TIME_TO_END, end)
+        // Folders dropped on the icon of chennai.app and "Open With", at the start or later. macOS
+        // gives them to the window that runs. Elsewhere they are arguments.
+        .on_open_files(|s, paths, _| bridge::open_given(s, paths))
         .chrome(Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true })
         .on_key_capture(keys);
     let app = entries.into_iter().fold(app, App::menu_item);
@@ -250,25 +260,39 @@ pub fn run(args: Args) -> Result<(), String> {
     let _process = chennai::startup::prepare_process(args.sandbox, || {})?;
     chennai::shared::places::configure(args.work_dir.as_deref())?;
     chennai::startup::use_rules(&[])?;
+    // chennai.app has its icon in the bundle.
+    if !cfg!(target_os = "macos") {
+        rune::set_app_icon(ICON.to_vec()).ok();
+    }
     let path = args.path.clone();
     let theme = args.theme.clone();
     let mut state = State::new(args);
     state.themes.places = Places::of_user();
     state.remember_in(Settings::file());
+    state.notifier = std::sync::Arc::new(notify::System);
     if let Some(word) = theme {
         state.settings.theme_word(&word);
         state.load_theme();
         if let Some(why) = state.themes.problem.take() {
             return Err(format!("--theme is light, dark, system, ghostty or the name of a theme. {why}"));
         }
+    } else if let Some(Ok(word)) = Config::theme()
+        && state.settings.follow_config(&word)
+    {
+        state.load_theme();
     }
     state.shell = environment::ask_in_background();
     let (width, height) = (state.settings.width, state.settings.height);
     let size = if width >= MIN.0 && height >= MIN.1 { (width, height) } else { SIZE };
+    let notifier = state.notifier.clone();
     let app = app_sized(state, size);
     let handle = app.handle();
+    // Before the app runs, so that a click that comes early is not lost.
+    let clicks = handle.clone();
+    notifier.listen(Box::new(move |target| clicks.update(move |s, tx| s.come_to(target, tx))));
     app.on_ready(move |_| {
         handle.update(State::say_theme_problem);
+        handle.update(|s, _| s.read_projects());
         if let Some(path) = path.clone() {
             handle.update(move |s, _| bridge::open(s, path));
         }

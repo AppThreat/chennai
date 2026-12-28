@@ -125,7 +125,7 @@ The server has the prompts `review-change`, `security-review` and `check-claim`,
 
 ### `chennai dump-system-prompt`
 
-Build and print the full system prompt that would be sent to the LLM agent as a markdown document. This command detects the project language and generates the appropriate prompt (for an atom, or for the analyzer of that language). Optionally write it to a file with `-o`:
+Build and print the full system prompt that would be sent to the LLM agent as a markdown document. This command detects the project language and generates the appropriate prompt (for an atom, or for the analyzer of that language). Optionally write it to a file with `-o` or `--output`, and name the source root or the engine with `--source` and `--engine`:
 
 ```
 # Print to stdout (requires a project path for real analysis data)

@@ -1,10 +1,10 @@
 //! The list of themes, which changes the window while one moves through it.
 
 use super::common;
-use super::look::{over, rgb};
+use super::look::{hex, over, rgb};
 use crate::state::State;
 use crate::state::picker::{Row, Shade};
-use crate::state::themes::Colors;
+use chennai::themes::{Colors, color as themes};
 use rune::{Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Dialog, Kit, TextInput};
 use std::borrow::Cow;
@@ -128,6 +128,11 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
             text("No theme has these words.").font(k.ty.ui).color(k.c.text_muted),
         );
     }
+    // Of the theme that the window shows now.
+    let severities = [k.c.danger.fg, k.c.warning.fg, k.c.text_accent, k.c.text_muted].map(hex);
+    let note = themes::look_alike(severities)
+        .filter(|_| s.themes.scheme.is_some())
+        .map(|why| format!("{why} Their words still tell them apart."));
     let count = if picker.reading { "Reading the themes...".to_string() } else { format!("{} listed", picker.shown.len()) };
     let foot = row()
         .w_full()
@@ -139,7 +144,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
     // The window behind shows the theme, so it is not dimmed.
     let mut clear = k.clone();
     clear.c.scrim = Color::TRANSPARENT;
-    Dialog::new("themes", "Theme")
+    let mut dialog = Dialog::new("themes", "Theme")
         .open(true)
         .width(440.0)
         .fit()
@@ -147,7 +152,9 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .on_close(State::leave_theme_picker)
         .child(query)
         .child(row().w_full().pt(8.0).pb(6.0).child(shades))
-        .child(list)
-        .child(foot)
-        .build(&clear, layer);
+        .child(list);
+    if let Some(note) = note {
+        dialog = dialog.child(text(note).key("theme-note").w_full().pt(6.0).font(k.ty.small).color(k.c.text_muted));
+    }
+    dialog.child(foot).build(&clear, layer);
 }

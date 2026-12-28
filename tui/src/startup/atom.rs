@@ -21,18 +21,19 @@ use std::thread;
 /// Open the engine on an atom that is there.
 pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driver, StartError> {
     let spec = project.analysis(Some(&existing_atom));
+    let of_package = crate::analysis::is_package(&project.path).then(|| project.reports_dir());
     let Project { options, source_dir, custom_system_prompt, recording, .. } = project;
     let config = options.config;
     let source_root = options.source;
     let atom_str = existing_atom.to_string_lossy().to_string();
-    let reports_dir = options.reports_dir.unwrap_or_else(|| {
+    let reports_dir = options.reports_dir.or(of_package).unwrap_or_else(|| {
         let beside = existing_atom.parent().unwrap_or(Path::new("."));
         match &source_root {
-            Some(source) => places::reports(Path::new(source)),
+            Some(source) => places::reports_of(&existing_atom, Path::new(source)),
             None if project_of_own_atom(&existing_atom).is_some() && !places::keeps_unchanged(beside) => {
                 beside.to_path_buf()
             }
-            None => places::reports(beside),
+            None => places::reports_of(&existing_atom, beside),
         }
     });
 
@@ -78,7 +79,9 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     app.deferred_reports_dir = Some(reports_dir.to_string_lossy().to_string());
     // Compared with the code once the atom is open.
     app.analysis.spec = Some(spec);
-    app.analysis.due = true;
+    // A window that has the atom open, and so locked, gives a copy of it, which the engine opens in
+    // its place. The analysis is then looked after by the window.
+    app.analysis.due = !crate::analysis::current::stand_in_for(&existing_atom);
 
     Ok(Driver::started(app, provider, config, agent_source_root, reports_dir, custom_system_prompt, recording))
 }
@@ -158,7 +161,7 @@ pub(super) fn make_atom(project: Project, host: &dyn Host) -> Result<Driver, Sta
             d = path.display()
         );
         if !host.confirm(&msg) {
-            host.notice(Notice::Tip("install manually: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.13 @appthreat/atom-parsetools".into()));
+            host.notice(Notice::Tip("install manually: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.14 @appthreat/atom-parsetools@^2.0.12".into()));
             return Err("atom generation cancelled by user".into());
         }
         host.notice(Notice::Installing);

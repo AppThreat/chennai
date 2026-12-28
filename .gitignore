@@ -37,3 +37,6 @@ wrapper/nodejs/downloaded-binaries/
 
 # Part of the plugin, though many people ignore this name globally
 !agent-plugin/.mcp.json
+
+# Python
+__pycache__/

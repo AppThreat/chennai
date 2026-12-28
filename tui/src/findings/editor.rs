@@ -4,6 +4,7 @@
 use crate::agent::shell::confine_path;
 use crate::app::App;
 use crate::shared::programs;
+use crate::terminals::{self, Kind, Launch, Opened, Place};
 use crate::views::one_line;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,12 @@ pub struct EditorCommand {
 }
 
 impl EditorCommand {
+    /// Start an editor that draws in a terminal in the terminal `kind`, in the folder `dir`. It
+    /// waits until the editor has started, not until it ends.
+    pub fn open_in(&self, kind: Kind, place: Place, dir: &Path) -> Result<Opened, String> {
+        terminals::open(kind, &Launch::new(&self.program, self.args.clone()).in_folder(dir), place)
+    }
+
     /// Start the editor. One that draws in the terminal is waited for.
     pub fn run(&self) -> Result<(), String> {
         let mut command = std::process::Command::new(&self.program);
@@ -43,6 +50,19 @@ impl EditorCommand {
 /// What `VISUAL` names, or else `EDITOR`.
 fn chosen_editor() -> Option<String> {
     ["VISUAL", "EDITOR"].into_iter().filter_map(|v| std::env::var(v).ok()).find(|v| !v.trim().is_empty())
+}
+
+/// The command that opens the folder `dir` with the chosen editor. One that cannot show a folder is
+/// started without a name.
+pub fn folder_editor(dir: &Path) -> Result<EditorCommand, String> {
+    let chosen = chosen_editor().ok_or("set VISUAL or EDITOR to have an editor in the workspace")?;
+    let mut editor = command(&chosen, dir, None, find)?;
+    let name = editor.program.file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let lists = !editor.in_terminal || ["vi", "vim", "nvim", "emacs", "hx", "helix"].contains(&name.as_str());
+    if !lists {
+        editor.args.pop();
+    }
+    Ok(editor)
 }
 
 /// The command that opens `file` with the chosen editor, when that one has a window of its own.
@@ -119,14 +139,14 @@ pub fn command(
             args.extend(line.map(|l| format!("+{l}").into()));
             args.push(file.into());
         }
-        ("code" | "code-insiders" | "codium", line) => {
+        ("code" | "code-insiders" | "codium" | "cursor" | "windsurf", line) => {
             in_terminal = false;
             match line {
                 Some(line) => args.extend(["-g".into(), at(line)]),
                 None => args.push(file.into()),
             }
         }
-        ("subl", line) => {
+        ("subl" | "zed" | "zeditor", line) => {
             in_terminal = false;
             args.push(line.map_or_else(|| file.into(), at));
         }

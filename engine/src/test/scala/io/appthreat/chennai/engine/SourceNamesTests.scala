@@ -45,4 +45,18 @@ class SourceNamesTests extends AnyWordSpec with Matchers:
       cpg.file.name.toSet should contain allOf (source, "a.c")
       cpg.method.name("own").filename.l shouldBe List(source)
       cpg.method.name("lib").filename.l shouldBe List(s"${unpacked}lib/Client.class")
+
+    "name the classes of a package as the package does" in:
+      val unpacked = "/tmp/jimple2cpg-123/"
+      val cpg = MockCpg()
+          .withMetaData("JAVA", List("base"))
+          .withFile(s"${unpacked}shop/Orders$$Line.class")
+          .withMethod("own", external = false, fileName = s"${unpacked}shop/Orders$$Line.class")
+          .cpg
+      val diff = overflowdb.BatchedUpdate.DiffGraphBuilder()
+      diff.setNodeProperty(cpg.metaData.head, "ROOT", "/work/app.jar")
+      overflowdb.BatchedUpdate.applyDiff(cpg.graph, diff)
+      SourceNames.restore(cpg, Files.createTempDirectory("beside").toString)
+      cpg.file.name.toSet should contain("shop/Orders$Line.class")
+      cpg.method.name("own").filename.l shouldBe List("shop/Orders$Line.class")
 end SourceNamesTests

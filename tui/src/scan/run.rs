@@ -155,8 +155,15 @@ fn prepare(options: &Options) -> Result<Prepared, String> {
     if path.is_file() && evidence::is_bom(&path) {
         return Err(format!("{} is a BOM, and the rules need code", path.display()));
     }
+    // Anything else would give nothing but an empty report.
+    if path.is_file() && !analysis::scans_by_itself(&path) {
+        return Err(format!(
+            "{} is not a program, a package or an atom; scan the folder that it is in",
+            path.display()
+        ));
+    }
     places::open(&source)?;
-    let reports_dir = options.reports_dir.as_deref().map_or_else(|| places::reports(&source), |named| {
+    let reports_dir = options.reports_dir.as_deref().map_or_else(|| places::reports_of(&path, &source), |named| {
         // Without links, as other commands name the folder. A missing part of the path stays as it is.
         places::resolved(named)
     });
@@ -216,9 +223,14 @@ fn each_part(
         run.evidence = Some(Arc::new(evidence));
     };
     if path.is_file() {
+        let own_atom = reports_dir.join(bom::atom_gen::ATOM_FILENAME);
         let opened = match held.filter(|held| held.holds(path)) {
             Some(held) => Ok(Opened::Atom(held.engine.clone())),
-            None => open_file(path, source, reports_dir, engine),
+            // The interface that starts a scan of a package holds the atom that was made of it.
+            None => match held.filter(|held| analysis::is_package(path) && held.holds(&own_atom)) {
+                Some(held) => Ok(Opened::Atom(held.engine.clone())),
+                None => open_file(path, source, reports_dir, engine),
+            },
         };
         let result = opened.and_then(|opened| use_opened(opened, reports_dir, record()));
         return Missed { parts: result.err().map(|e| (String::new(), e)).into_iter().collect(), broken: Vec::new() };
@@ -233,7 +245,9 @@ fn each_part(
     let mut held = held;
     // The parts that failed with their language, and the languages of which a part was analyzed.
     let (mut broken, mut read) = (Vec::new(), BTreeSet::new());
+    let count = parts.len();
     for (number, part) in parts.into_iter().enumerate() {
+        crate::events::part(number, count, || format!("part {} of {count}", number + 1));
         if number == 0 && let Some(why) = &prepared.main_failed {
             failed.push((part.title(), why.clone()));
             continue;
@@ -395,6 +409,7 @@ fn gather(
             }
             run.checked_paths.extend(part.checked_paths);
             run.changed_paths.extend(part.changed_paths);
+            run.read_in_part.extend(part.read_in_part);
             Ok(())
         });
         // The records of BOM tools are about the whole project, and not about a part of it.
@@ -550,6 +565,12 @@ pub fn add_findings(ctx: &AgentCtx) -> Result<bool, String> {
     run.scan_notes = result.left_out;
     run.checked_paths = result.checked;
     run.changed_paths = result.changed_paths;
+    if ctx.engine.is_some()
+        && let Some(dir) = &ctx.reports_dir
+    {
+        let atom = Path::new(dir).join(bom::atom_gen::ATOM_FILENAME);
+        run.read_in_part = bom::atom_gen::partial_files(&atom).into_keys().collect();
+    }
     Ok(result.complete)
 }
 
@@ -568,7 +589,26 @@ fn open_file(path: &Path, source: &Path, reports_dir: &Path, engine: Option<&str
             crate::blint::runner::run_blint(path, reports_dir, false)?;
             analysis::load_or_run(&language, path, reports_dir).map(Opened::Report)
         }
+        None if analysis::is_package(path) => open_package(path, source, reports_dir, engine).map(Opened::Atom),
         None => open_atom(path, source, engine).map(Opened::Atom),
+    }
+}
+
+/// Open the atom of a package, which atom makes of its classes.
+fn open_package(path: &Path, source: &Path, reports_dir: &Path, engine: Option<&str>) -> Result<Arc<Mutex<Engine>>, String> {
+    let atom = match crate::analysis::current::atom_copy() {
+        Some(copy) => copy.to_path_buf(),
+        None => {
+            let spec = crate::analysis::current::Spec::of(path, Some(source), Some(reports_dir), None, None, engine);
+            crate::analysis::current::atom_of_package(&spec)?
+        }
+    };
+    let opened = open_atom(&atom, source, engine)?;
+    let files = opened.lock().unwrap().request::<Value>("query", json!({"kind": "files", "limit": 1}));
+    // Without a class the report would be as empty as one of a package without a finding.
+    match files.map_err(|e| e.to_string())?["total"].as_u64() {
+        Some(0) => Err(format!("atom found no classes in {}", path.display())),
+        _ => Ok(opened),
     }
 }
 
@@ -740,6 +780,10 @@ fn files_of(ctx: &AgentCtx) -> Option<Analyzed> {
         let rows = reply["rows"].as_array().into_iter().flatten();
         let names = rows.filter_map(|row| row[0]["v"].as_str());
         analyzed.files = names.map(|n| relative_file(ctx.source_root.as_deref(), n)).collect();
+        // The atom of a package says nothing about the source files that lie beside the package.
+        if !analyzed.files.is_empty() && analyzed.files.iter().all(|file| file.ends_with(".class")) {
+            return None;
+        }
     } else {
         analyzed.endings.extend(match ctx.backend.as_ref()?.backend_name() {
             "rusi" => &["rs"][..],

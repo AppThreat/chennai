@@ -224,6 +224,8 @@ pub struct RunRecord {
     pub groups: Vec<Group>,
     /// Set when only a change is audited.
     pub change: Option<std::sync::Arc<super::change::Change>>,
+    /// What the user asked an audit to look at, instead of the whole project.
+    pub objective: Option<String>,
     /// The fingerprints of findings with a path through that change, which may not be the path that
     /// the finding shows.
     pub changed_paths: std::collections::BTreeSet<String>,
@@ -231,6 +233,8 @@ pub struct RunRecord {
     pub evidence: Option<std::sync::Arc<crate::evidence::Evidence>>,
     /// What the rules of the scan did not report and could not look at, in sentences.
     pub scan_notes: Vec<String>,
+    /// The files that an analyzer read only in part.
+    pub read_in_part: std::collections::BTreeSet<String>,
     /// The paths of the rules that have a check or a change by the project's own code.
     pub checked_paths: Vec<CheckedPath>,
     /// The analyzers of the parts of the project that a scan has looked at, with their language.

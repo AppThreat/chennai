@@ -9,7 +9,12 @@ the same report.
 
 ```bash
 chennai scan ./app
+chennai scan ./app ./api ./web     # one after the other, with a table at the end
 ```
+
+With several paths each project is scanned on its own and writes its own reports. A project that cannot be scanned does not stop the others. The exit status is 1 when `--fail-on` applies to any of them, else 2 when any was not assessed in full, else 0. `--source`, `--reports-dir`, `--threat-model` and `--since` are about one project and are refused with several. With `--json` the reports are printed as one array, and the table goes to standard error. Characters in names and code that a terminal acts on are written as `\u` escapes in every `--json` document that is printed.
+
+A single file can be scanned when it is an atom, a program or a package. atom reads the classes of a `.jar`, `.war`, `.ear` or `.aar` file, and blint reads an APK, an IPA or a program. The findings in a package name the class file and the line of its source, as in `demo/Main.class:7`, when the classes have line numbers. The classes of libraries that are packed into the file are scanned with it. The atom of a package is made again only when the file changes. A program or a package has a reports folder of its own, `.chen/chennai-reports/files/<name>-<hash>` in the folder that it is in, so its report replaces neither the one of that folder nor the one of another file. `chennai explain`, `chennai triage` and `chennai projects` find it when they are given the file, as in `chennai triage --path app.apk`. The report of an atom is written to the reports folder of its project. Any other file is refused, because its report would be empty.
 
 The project is analyzed first, and that analysis is used again until a file changes. An analysis that came with
 the project is not used; name an `.atom` file to scan one that you trust. Each rule then looks at the
@@ -57,6 +62,15 @@ kosi and dosai are judged from their steps and the text of the lines on them.
 A second set of rules needs no path. They look for a password hashed with a fast algorithm, an outdated cipher, a
 certificate check that is switched off, an old version of TLS, a key that is too short, a token that is not verified,
 a secret in the code or from a predictable generator, and a debug server.
+
+For the languages that atom reads, a scan also reports Unicode that hides what the code does: a name that looks like
+another name of its file (`lookalike-name`), such as `isAdmin` spelled with a Cyrillic letter or an escape;
+bidirectional control characters in a string (`bidirectional-control`); and, in Java, a Unicode escape that ends a
+line, a comment or a literal, so that what reads as a comment is compiled (`hidden-code`). atom records these in every
+atom that chennai builds. It does not see bidirectional controls in most comments.
+A broken cipher that atom's crypto flows name is reported as `weak-cipher` also when no operation gets it, such as
+`algorithms.TripleDES(key)` in a method that only returns it. This needs a language for which atom records crypto:
+Java, Python, PHP, Ruby, C and C++.
 
 For the languages that atom reads, the rules about calls ask the code property graph which fixed values and settings
 a call gets, also when they come through a variable, a constant or the callers. Where the graph shows the weak value
@@ -118,10 +132,14 @@ chennai scan . --since origin/main --fail-on high --export sarif
 The threat model of the project can leave findings out. When you scan a change of somebody else, name the one that
 counts with `--threat-model FILE`; an empty file stands for none.
 
+`--baseline FILE` leaves out the findings that a file lists, written with [`chennai triage baseline`](triage.md), and
+`--min-severity` leaves lower severities out of the Markdown reports and the exports.
+
 A scan covers every language and every package of a repository that chennai has an analyzer for, and writes one
 report. The report names source files that no analysis has, and says that it is incomplete when code is missing.
-When atom stops with an error or leaves files out, chennai runs the Java version of atom that npm installs with it,
-which needs Java 23 or later. The report gives the reason for what is still missing, and says how many files atom
+atom is a native program. When it stops with an error, drops a file, or cannot read one because it was built without
+data that the file needs (atom 4.0.14 does so for C++ files that include `<iostream>`), chennai runs the Java version
+of atom that npm installs with it, which needs Java 23 or later. The report gives the reason for what is still missing, and says how many files atom
 could read only in part.
 
 The exit status is decided in this order:
@@ -135,6 +153,41 @@ The exit status is decided in this order:
 
 The report files are the same as those of an audit, so [exports](reports.md) work the same way, and
 `--json` prints the `chennai.audit.v2` document.
+
+### Scanning again as you work
+
+`chennai scan --watch ./app` scans, then scans again after files of the folder were saved, until Ctrl+C. After the
+first run it prints only what is new and what is no longer reported since the run before, and one line with the
+counts. `--min-severity` limits both, and `--out` and `--sarif` are written after every run.
+
+```text
+10:15:55  32 findings: 21 high, 11 medium.
+New:
+  high     app/views.py:166  Untrusted input reaches a shell command
+10:16:25  1 new; 33 findings: 22 high, 11 medium.
+```
+
+A finding that is no longer reported is not shown to be fixed. When a run did not look at everything, a missing
+finding is listed once as "Not seen" instead, and is not called new when it is reported again. The same holds for a
+finding whose path has a place in a file that atom read only in part, for example because of a syntax error: the
+report names those files under `coverage.read_in_part`, and the other findings are compared as usual. `chennai diff`
+and the comparison pages follow the same rule.
+
+Saves that follow each other within about a second make one run, and a file saved during a scan is scanned after
+it. Files that are written without a rest wait for 8 seconds at most. Scans never run side by side. Hidden folders
+such as `.git`, the folders chennai writes to, what a scan does not read and the build folders of Cargo, Maven and
+Gradle do not start one. Neither does a file that the watch writes its own output to, as with `2>err.log`, and a log
+file (`.log`, `.out`, `.err`, `.trace`, `.pid` or `.tmp`) that alone started three scans in a row without a
+difference, such as that of `| tee x.log`, starts no more, which one line says; `rescan = "on-save"` does the same.
+A link is compared by itself and not by what it leads to. A file that is saved without a change of its size or its
+time of change is not seen. chennai reads the size and time of each file at intervals instead of asking the system
+for events: 0.5 seconds for a small project and 2 seconds for one of 20,000 files, where one look takes about 0.1
+seconds, and never more than 5.
+
+`--format json` writes one JSON document on a line for each run, with `schema` `chennai.watch.v1`, `run`,
+`complete`, `compared` (false for the first run that worked), `counts`, `new`, `no_longer_reported` and `not_seen`. A run that failed writes a line with `schema`,
+`run` and `error`, and the next run is compared with the last one that worked. `--format json` also works without
+`--watch`, as `--json` does. `--watch` needs a folder and cannot be combined with `--fail-on`.
 
 ## Rules of your own
 
@@ -231,3 +284,5 @@ what is left for you to check.
 ```bash
 chennai explain F-38e2
 ```
+
+It reads the last report of the project in the current directory. `--path` names another project, and `--report` names a saved `report.json`.

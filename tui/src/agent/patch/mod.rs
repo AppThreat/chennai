@@ -77,6 +77,10 @@ pub struct Patch {
     /// Why it was rejected.
     pub reasons: Vec<String>,
     pub review: Option<PatchReview>,
+    /// The SHA-256 of the patch file, and of each file that it changes as it was when the patch was
+    /// made. A preview says whether they still are these.
+    pub digest: String,
+    pub before: std::collections::BTreeMap<String, String>,
     #[serde(skip)]
     diff: String,
 }
@@ -213,6 +217,11 @@ pub fn run(
             State::NotReviewed => "unreviewed.patch",
             _ => "patch",
         };
+        let before = candidate
+            .files
+            .iter()
+            .filter_map(|file| Some((file.clone(), crate::fix::digest(&std::fs::read(base.join(file)).ok()?))))
+            .collect();
         Patch {
             number,
             state,
@@ -223,6 +232,8 @@ pub fn run(
             checks,
             reasons,
             review,
+            digest: crate::fix::digest(candidate.diff.text.as_bytes()),
+            before,
             diff: candidate.diff.text,
         }
     };
@@ -587,7 +598,8 @@ fn write(out: &Path, outcome: &Outcome) -> Result<(), String> {
         write_file(&out.join(&patch.file), &patch.diff).map_err(fail)?;
     }
     let json = serde_json::to_string_pretty(outcome).map_err(|e| e.to_string())?;
-    write_file(&out.join("patches.json"), &(json + "\n")).map_err(fail)?;
+    // Sealed, so that a preview can tell it from a file that the project brought.
+    super::seal::write(&out.join("patches.json"), &(json + "\n"))?;
     write_file(&out.join("patches.md"), &markdown(outcome)).map_err(fail)
 }
 

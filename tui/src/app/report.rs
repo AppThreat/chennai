@@ -46,6 +46,13 @@ impl App {
     }
 
     fn save_shown(&mut self, reports_dir: &std::path::Path) {
+        if self.compare.is_some() {
+            match self.compared_markdown() {
+                Some(content) => drop(self.write_report(reports_dir, &content)),
+                None => self.status = "there is nothing to save yet".into(),
+            }
+            return;
+        }
         let content = match self.screen() {
             Screen::Findings => self.listed_findings_markdown(),
             Screen::Agent => transcript_markdown(&self.chat.transcript),

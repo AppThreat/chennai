@@ -19,7 +19,7 @@ use crate::engine::Engine;
 use crate::shared::run::Scope;
 use crate::startup::{Host, Notice, Options, Project};
 use crate::wake::Waker;
-pub use jobs::{Past, Start, parse_command, when};
+pub use jobs::{Past, Start, parse_command, read_past, reports, when};
 pub use workflow::{Kind, Status, Workflow};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -72,8 +72,16 @@ pub enum Request {
     Close,
     /// Start a workflow for the current session.
     Start(Start),
+    /// Compare the latest run with the one before it, or the saved report with this file.
+    Compare(Option<String>),
     /// Show the workflows.
     Workflows,
+    /// Choose the theme with this name, or show the picker.
+    Theme(Option<String>),
+    /// Open the transcript of the agent in a pane of its own.
+    AgentPane,
+    /// Show the list of all projects.
+    Projects,
 }
 
 enum FromOpening {
@@ -310,6 +318,8 @@ pub struct Hub {
     past_loaded: Arc<AtomicBool>,
     /// The threads that end what closed sessions ran.
     closing: Vec<std::thread::JoinHandle<()>>,
+    /// The frame of the spinners of the sessions and of the workflows.
+    pub spinner: usize,
 }
 
 impl Hub {
@@ -330,6 +340,7 @@ impl Hub {
             program: None,
             past: Default::default(),
             past_loaded: Default::default(),
+            spinner: 0,
             closing: Vec::new(),
         }
     }
@@ -360,6 +371,12 @@ impl Hub {
 
     pub fn sessions(&self) -> &[Session] {
         &self.sessions
+    }
+
+    /// Whether a session or a workflow is at work, which a spinner shows.
+    pub fn animating(&self) -> bool {
+        self.sessions.iter().any(|s| s.row.working.is_some())
+            || self.current().and_then(Session::driver).is_some_and(|d| d.app.animating())
     }
 
     pub fn current(&self) -> Option<&Session> {
@@ -476,6 +493,20 @@ impl Hub {
     /// The driver of the session at `at`, for an interface that changes it outside a tick. The
     /// session is looked at again in the next tick. The caller enters [`Hub::scope`] before it
     /// does what can start programs.
+    /// Have the files of the project that is looked at watched, and those of no other: an
+    /// analysis that nobody waits for would wake its engine or start one beyond the limit.
+    pub fn look_after_saves(&mut self, rescan: crate::app::Rescan) {
+        for (at, session) in self.sessions.iter_mut().enumerate() {
+            let wanted = (at == self.current).then_some(rescan);
+            if let State::Open(driver) = &mut session.state
+                && driver.app.rescan() != wanted
+            {
+                driver.app.set_rescan(wanted);
+                session.dirty.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
     pub fn driver_mut(&mut self, at: usize) -> Option<&mut Driver> {
         let session = self.sessions.get_mut(at)?;
         session.dirty.store(true, Ordering::SeqCst);
@@ -791,7 +822,23 @@ impl Hub {
             entries.push(("sessions".into(), "The list of open sessions (Ctrl+T t)".into(), Request::List));
             entries.push(("close this session".into(), "Ctrl+T w".into(), Request::Close));
         }
+        entries.push((
+            "agent pane".into(),
+            "Follow the transcript of the agent in a split (Ctrl+T v)".into(),
+            Request::AgentPane,
+        ));
         entries.extend(self.workflow_entries());
+        entries.push((
+            "compare runs".into(),
+            "What a scan or audit found that the one before it did not (:compare, d in the workflows)".into(),
+            Request::Compare(None),
+        ));
+        entries.push((
+            "all projects".into(),
+            "Every project that chennai knows, with its findings, as in :projects".into(),
+            Request::Projects,
+        ));
+        entries.push(("Choose a theme".into(), "The colors of chennai, as in :theme".into(), Request::Theme(None)));
         for (at, session) in self.sessions.iter().enumerate() {
             if at == self.current {
                 continue;

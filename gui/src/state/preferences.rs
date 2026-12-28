@@ -3,15 +3,18 @@
 //! and a change keeps its comments, its order and the keys that are not shown here.
 
 use super::{State, projects};
+use super::terminal::{Detected, Terminals, detect};
+use chennai::config::file::{Change, text_of, write};
 use chennai::config::{Config, Limits, ProviderKind};
 use chennai::findings::editor::{EditorCommand, window_editor};
 use chennai::shared::environment;
+use chennai::terminals::Choice;
 use rune::TextEdit;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use toml_edit::{DocumentMut, Item, Table, Value};
+use toml_edit::{DocumentMut, Item, Value};
 
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+pub const CHOICES: [Choice; 5] = [Choice::Auto, Choice::Ghostty, Choice::Rex, Choice::Tmux, Choice::Off];
 pub const PROVIDERS: [(&str, ProviderKind); 2] = [("anthropic", ProviderKind::Anthropic), ("openai", ProviderKind::OpenAI)];
 /// The most that the page sets for something that happens at once. The file may say more.
 const MOST: usize = 32;
@@ -45,14 +48,6 @@ impl AtOnce {
     }
 }
 
-/// One key of the file that is to be set, or taken out so that the default counts.
-pub struct Change {
-    /// Whether the key is in the `[limits]` table.
-    limit: bool,
-    key: &'static str,
-    value: Option<Value>,
-}
-
 /// What the command line of this run says, which wins over the file.
 #[derive(Clone, Default)]
 struct Given {
@@ -60,6 +55,7 @@ struct Given {
     model: Option<String>,
     effort: Option<String>,
     key: bool,
+    terminal: Option<Choice>,
 }
 
 /// What the file says, and what else decides.
@@ -77,6 +73,10 @@ pub struct Read {
     pub wins: [Option<&'static str>; 3],
     /// Where the key of the provider comes from, and whether it is there. Never the key.
     pub key: String,
+    /// The terminal that the file names, which is `auto` without one or with an unknown word.
+    pub terminal: Choice,
+    /// What is on the machine, and which setting counts.
+    pub detected: Detected,
 }
 
 #[derive(Default)]
@@ -93,26 +93,18 @@ pub struct Writes {
     busy: bool,
 }
 
-/// The text of the file, empty when there is none.
-fn text_of(file: &Path) -> Result<String, String> {
-    match std::fs::read_to_string(file) {
-        Ok(text) => Ok(text),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
 fn set_variable(name: &str) -> bool {
     environment::var(name).is_some_and(|value| !value.is_empty())
 }
 
-fn read(file: &Path, given: &Given) -> Read {
+fn read(file: &Path, given: &Given, terminals: &dyn Terminals) -> Read {
     let text = text_of(file);
     let broken = match &text {
         Ok(text) => Config::problem(text),
         Err(why) => Some(why.clone()),
     };
     let text = text.unwrap_or_default();
+    let detected = detect(terminals, given.terminal, &text);
     let doc = text.parse::<DocumentMut>().unwrap_or_default();
     let word = |key: &str| doc.get(key).and_then(Item::as_str).map(str::to_string);
     // The order in which chennai asks: the command line, the environment, the file.
@@ -146,62 +138,9 @@ fn read(file: &Path, given: &Given) -> Read {
         effort: word("effort").unwrap_or_else(|| "medium".to_string()),
         wins: [provider_wins, model_wins, given.effort.is_some().then_some("--effort")],
         key,
+        terminal: word("terminal").and_then(|w| CHOICES.into_iter().find(|c| c.word().eq_ignore_ascii_case(w.trim()))).unwrap_or_default(),
+        detected,
     }
-}
-
-/// `text` with `changes`.
-fn changed(text: &str, changes: &[Change]) -> Result<String, String> {
-    if let Some(why) = Config::problem(text) {
-        return Err(why);
-    }
-    let mut doc = text.parse::<DocumentMut>().map_err(|e| e.to_string())?;
-    for change in changes {
-        let table = match change.limit {
-            true => doc.entry("limits").or_insert_with(|| Item::Table(Table::new())).as_table_like_mut().ok_or("limits is not a table")?,
-            false => doc.as_table_mut(),
-        };
-        match (&change.value, table.get_mut(change.key).and_then(Item::as_value_mut)) {
-            (Some(new), Some(old)) => {
-                let decor = old.decor().clone();
-                *old = new.clone();
-                *old.decor_mut() = decor;
-            }
-            (Some(new), None) => {
-                table.insert(change.key, Item::Value(new.clone()));
-            }
-            (None, _) => {
-                table.remove(change.key);
-            }
-        }
-    }
-    let new = doc.to_string();
-    Ok(match text.contains("\r\n") {
-        true => new.replace("\r\n", "\n").replace('\n', "\r\n"),
-        false => new,
-    })
-}
-
-/// Change the file through another one that takes its place. A link stays a link.
-fn write(file: &Path, changes: &[Change]) -> Result<(), String> {
-    let failed = |why: String| format!("{} was not changed: {why}", file.display());
-    let new = changed(&text_of(file).map_err(failed)?, changes).map_err(failed)?;
-    let write = || -> std::io::Result<()> {
-        let target = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-        if let Some(folder) = target.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        let permissions = std::fs::metadata(&target).ok().map(|m| m.permissions());
-        if permissions.as_ref().is_some_and(std::fs::Permissions::readonly) {
-            return Err(std::io::Error::other("the file is read only"));
-        }
-        let beside = target.with_extension("toml.new");
-        std::fs::write(&beside, &new)?;
-        if let Some(permissions) = permissions {
-            std::fs::set_permissions(&beside, permissions)?;
-        }
-        std::fs::rename(&beside, &target)
-    };
-    write().map_err(|e| failed(e.to_string()))
 }
 
 /// What opens the file: the editor of the user when it has a window, else what the system opens
@@ -237,13 +176,22 @@ impl State {
 
     fn given(&self) -> Given {
         let args = &self.args;
-        Given { provider: args.provider.clone(), model: args.model.clone(), effort: args.effort.clone(), key: args.api_key.is_some() }
+        Given { provider: args.provider.clone(), model: args.model.clone(), effort: args.effort.clone(), key: args.api_key.is_some(), terminal: args.terminal }
     }
 
     fn read_preferences(&mut self) {
         let Some(file) = self.config_file() else { return };
-        let given = self.given();
-        self.jobs.run_for_window(move || read(&file, &given), |s, new, _| s.take_preferences(new));
+        let (given, shell, terminals) = (self.given(), self.shell.clone(), self.terminals.clone());
+        self.jobs.run_for_window(
+            move || {
+                // The variables of the login shell are part of what is said.
+                if let Some(shell) = shell {
+                    shell.wait();
+                }
+                read(&file, &given, &*terminals)
+            },
+            |s, new, _| s.take_preferences(new),
+        );
     }
 
     fn take_preferences(&mut self, new: Read) {
@@ -270,12 +218,12 @@ impl State {
         let limits = changes.iter().any(|c| c.limit);
         let keep = changes.iter().any(|c| c.key == "conversations");
         let model = changes.iter().any(|c| ["provider", "model", "effort"].contains(&c.key));
-        let (given, args) = (self.given(), self.args.clone());
+        let (given, args, terminals) = (self.given(), self.args.clone(), self.terminals.clone());
         self.jobs.run_for_window(
             move || {
                 let written = write(&file, &changes);
                 let template = (model && written.is_ok()).then(|| projects::template(&args));
-                (written, read(&file, &given), template)
+                (written, read(&file, &given, &*terminals), template)
             },
             move |s, (written, new, template), tx| {
                 s.writes.busy = false;
@@ -321,6 +269,13 @@ impl State {
         }
         *number = new;
         self.change(true, what.key(), Some(Value::from(new as i64)));
+    }
+
+    pub fn set_terminal(&mut self, at: usize) {
+        let Some(&choice) = CHOICES.get(at) else { return };
+        let Some(read) = self.shown_read() else { return };
+        read.terminal = choice;
+        self.change(false, "terminal", Some(Value::from(choice.word())));
     }
 
     pub fn toggle_keep(&mut self) {
@@ -387,17 +342,6 @@ mod tests {
     }
 
     #[test]
-    fn a_change_keeps_comments_order_and_what_is_not_shown() {
-        let before = "# mine\nsandbox = \"auto\" # keep\nmodel = \"a\"  # the model\n\n[limits] # slow machine\nengines = 1\nworkflows = 1 # one\n";
-        let after = changed(before, &[set(false, "model", "b"), set(true, "workflows", 3), set(true, "analyzers", 1), set(false, "effort", "high")]).unwrap();
-        assert_eq!(after, "# mine\nsandbox = \"auto\" # keep\nmodel = \"b\"  # the model\neffort = \"high\"\n\n[limits] # slow machine\nengines = 1\nworkflows = 3 # one\nanalyzers = 1\n");
-        let out = changed(&after, &[Change { limit: false, key: "model", value: None }]).unwrap();
-        assert!(!out.contains("model =") && out.contains("engines = 1"), "{out}");
-        assert_eq!(changed("", &[set(true, "workflows", 2)]).unwrap(), "[limits]\nworkflows = 2\n");
-        assert_eq!(changed("a = 1\r\n", &[set(false, "conversations", false)]).unwrap(), "a = 1\r\nconversations = false\r\n");
-    }
-
-    #[test]
     fn a_file_that_chennai_cannot_read_is_left_as_it_is() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config.toml");
@@ -405,22 +349,7 @@ mod tests {
             std::fs::write(&file, bad).unwrap();
             assert!(write(&file, &[set(true, "workflows", 2)]).is_err(), "{bad}");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), bad);
-            assert!(read(&file, &Given::default()).broken.is_some());
+            assert!(read(&file, &Given::default(), &super::super::terminal::System).broken.is_some());
         }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_linked_file_stays_a_link_and_keeps_its_mode() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let (real, link) = (dir.path().join("real.toml"), dir.path().join("config.toml"));
-        std::fs::write(&real, "").unwrap();
-        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-        write(&link, &[set(false, "effort", "low")]).unwrap();
-        assert!(link.symlink_metadata().unwrap().is_symlink());
-        assert_eq!(std::fs::read_to_string(&real).unwrap(), "effort = \"low\"\n");
-        assert_eq!(real.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     }
 }

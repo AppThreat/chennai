@@ -1,7 +1,6 @@
 use crate::shared::offline::{self, knows};
 use crate::shared::programs;
 use crate::shared::run::{Errors, Launch, Tool};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const GOLEM_REPORT_FILENAME: &str = "golem-report.json";
@@ -118,7 +117,7 @@ pub fn run_golem(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
         .map_err(|e| format!("failed to execute golem: {e}"))?;
 
     if !crate::shared::screen_in_use() {
-        let _ = std::io::stderr().write_all(&result.stderr);
+        crate::shared::relay(&result.stderr);
     }
     if !result.status.success() {
         return Err(failure(result.status, &String::from_utf8_lossy(&result.stderr)));

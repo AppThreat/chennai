@@ -922,5 +922,20 @@ fn joined(values: &Value) -> String {
     list(values).iter().map(text).collect::<Vec<_>>().join(", ")
 }
 
+/// `json` with the characters that a terminal acts on, or that are not seen, as `\u` and their
+/// number, which is the same document.
+pub fn escaped_json(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    let mut units = [0; 2];
+    for c in json.chars() {
+        let hidden = c == '\u{7f}' || !c.is_ascii() && (c.is_control() || visible(c.encode_utf8(&mut [0; 4])) != c.to_string());
+        match hidden {
+            true => c.encode_utf16(&mut units).iter().for_each(|u| out.push_str(&format!("\\u{u:04x}"))),
+            false => out.push(c),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 pub mod tests;

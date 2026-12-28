@@ -22,6 +22,8 @@ Each lesson has one goal and is meant to be done along the way, on a [small samp
 | [Installing](install.md) | Requirements, every way to install, analyzers, container image, platforms |
 | [The terminal interface](terminal.md) | Screen, findings, views, keys, themes, projects and workflows |
 | [The desktop interface](desktop.md) | The upcoming window for local use |
+| [Ghostty, Rex and tmux](terminals.md) | Open chennai and your editor in one of these terminals |
+| [Editors](editors.md) | See the findings in the code of Neovim, Helix, Zed, Sublime Text or VS Code, with `chennai lsp` |
 | [Scanning](scan.md) | `scan`, what it leaves out, rules of your own, `doctor`, `analyze`, `surface`, `explain` |
 | [Triage](triage.md) | Decisions, baselines and SARIF suppressions |
 | [Audits](audit.md) | Audits with a model, orchestration, the refuter and reproducer, patches |
@@ -32,12 +34,13 @@ Each lesson has one goal and is meant to be done along the way, on a [small samp
 
 | Page | What is in it |
 | --- | --- |
-| [Configuration](configuration.md) | Options, environment variables and the config file |
+| [Configuration](configuration.md) | Every option, environment variable, config key and settings file |
 | [Reports and exports](reports.md) | Report files, HTML, SARIF, VDR, `diff`, the JSON document |
 | [Dependencies and the SBOM](sbom.md) | cdxgen, `bom`, uses of packages |
 | [Queries](queries.md) | The query language, data flows, graph algorithms |
 | [Project files](project-files.md) | What is kept in `.chen`, clean-up, facts, conversations |
 | [The sandbox](sandbox.md) | Modes, incomplete reports, what each program may do, limits |
+| [Signing for macOS](signing.md) | For maintainers: the disk image, the certificate, notarization and the secrets |
 | [Development and design](development.md) | Build, native image, npm packages, architecture, design |
 
 ## Uses

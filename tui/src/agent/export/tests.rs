@@ -66,6 +66,7 @@ pub fn report(findings: Vec<Finding>, complete: bool) -> Report {
     report.path = Some("/work/shop".into());
     let status = if complete { StageStatus::Completed } else { StageStatus::Refused };
     report.coverage = Coverage {
+        read_in_part: Vec::new(),
         complete,
         languages: vec!["python".into()],
         analyzers: vec![Analyzer { name: "atom".into(), version: Some("3".into()), roots: vec![] }],

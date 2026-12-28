@@ -25,6 +25,14 @@ pub enum Context {
     FlowSteps,
     /// While the reason for dismissing a finding is typed.
     Reason,
+    /// The findings one at a time.
+    Triage,
+    /// What was done in a round of triage.
+    TriageEnd,
+    /// The page of the fixes of a finding.
+    Fix,
+    /// The comparison of two reports.
+    Compare,
     Panels,
     Table,
     Filter,
@@ -40,12 +48,16 @@ pub enum Context {
 
 impl Context {
     /// In the order of the key overview.
-    pub const ALL: [Context; 18] = [
+    pub const ALL: [Context; 22] = [
         Context::Anywhere,
         Context::Panels,
         Context::Findings,
         Context::InsideFinding,
         Context::Reason,
+        Context::Triage,
+        Context::TriageEnd,
+        Context::Fix,
+        Context::Compare,
         Context::Failure,
         Context::Flows,
         Context::FlowSteps,
@@ -71,6 +83,10 @@ impl Context {
             Context::FlowSteps => "Data flows, in the steps of a flow",
             Context::Failure => "Over the message of something that failed",
             Context::Reason => "While the reason for dismissing a finding is typed",
+            Context::Triage => "Triage, one finding at a time",
+            Context::TriageEnd => "At the end of a round of triage",
+            Context::Fix => "Fixes of a finding",
+            Context::Compare => "Comparing two runs",
             Context::Table => "Tables",
             Context::Filter => "While a filter is typed",
             Context::Detail => "Next to an open detail pane",
@@ -125,6 +141,18 @@ pub enum Action {
     Filter,
     Group,
     Editor,
+    Triage,
+    Skip,
+    Words,
+    Fix,
+    Copy,
+    NextPatch,
+    PreviousPatch,
+    StartPatch,
+    Choose,
+    ScanAgain,
+    Unchanged,
+    Severity,
     Sort,
     Erase,
     Thinking,
@@ -256,6 +284,7 @@ pub const BINDINGS: &[Binding] = &[
     bind(Context::Panels, &[HOME, on('g')], Action::Top, "Go to the first row"),
     bind(Context::Panels, &[END, on('G')], Action::Bottom, "Go to the last row"),
     bind(Context::Panels, &[ENTER], Action::Enter, "Open the row, or run it when it is a question"),
+    offer(Context::Panels, &[on('S')], Action::ScanAgain, "Analyze the code again, such as after files were saved"),
     offer(Context::Panels, &[on('c'), on('C')], Action::Cancel, "Stop a request that is still running"),
     offer(Context::Panels, &[on('q'), on('Q')], Action::Quit, "Leave chennai. It asks once more while there is something to lose"),
     bind(Context::Panels, &[ESC], Action::Leave, "Stop what is running, or go one step back"),
@@ -271,6 +300,63 @@ pub const BINDINGS: &[Binding] = &[
     offer(Context::Findings, &[on('/')], Action::Filter, "Search the findings by words"),
     offer(Context::Findings, &[on('w')], Action::Group, "Group the findings by file, call, CWE or severity"),
     offer(Context::Findings, &[on('o')], Action::Editor, "Open the place in $VISUAL or $EDITOR"),
+    offer(Context::Findings, &[on('T')], Action::Triage, "Triage: go through the undecided findings one at a time"),
+    offer(Context::Findings, &[on('F')], Action::Fix, "Show the patches of chennai patch for the finding"),
+    // Triage
+    bind(Context::Triage, &[on('a')], Action::Accept, "Accept the finding and go to the next"),
+    bind(Context::Triage, &[on('x')], Action::Dismiss, "Dismiss it for a reason that is asked for"),
+    bind(Context::Triage, &[on('z')], Action::Postpone, "Postpone it for 30 days"),
+    bind(Context::Triage, &[on('s')], Action::Skip, "Leave it undecided and go to the next"),
+    bind(Context::Triage, &[on('u')], Action::Undo, "Take back the last step and go to its finding"),
+    bind(Context::Triage, &[on('n')], Action::NextStep, "Show the code of the next step of the path"),
+    bind(Context::Triage, &[on('p')], Action::PreviousStep, "Show the code of the previous step"),
+    bind(Context::Triage, &[on('e')], Action::Words, "Give the words the room of the path and the code, or take it back"),
+    bind(Context::Triage, &[UP, on('k')], Action::Up, "Scroll the words up"),
+    bind(Context::Triage, &[DOWN, on('j')], Action::Down, "Scroll the words down"),
+    bind(Context::Triage, &[PAGE_UP, on('b')], Action::PageUp, "Scroll the words up by a page"),
+    bind(Context::Triage, &[PAGE_DOWN, on(' ')], Action::PageDown, "Scroll the words down by a page"),
+    bind(Context::Triage, &[on('o')], Action::Editor, "Open the place in $VISUAL or $EDITOR"),
+    bind(Context::Triage, &[on('F')], Action::Fix, "Show the patches for the finding"),
+    bind(Context::Triage, &[on('?')], Action::Help, "Show this overview of the keys"),
+    bind(Context::Triage, &[ESC, on('q')], Action::Leave, "Leave, after what was done in the round"),
+    bind(Context::TriageEnd, &[ENTER, ESC, on('q')], Action::Leave, "Go back to the list"),
+    bind(Context::TriageEnd, &[on('u')], Action::Undo, "Take back the last step and go to its finding"),
+    bind(Context::TriageEnd, &[on('?')], Action::Help, "Show this overview of the keys"),
+    // Fixes
+    bind(Context::Fix, &[on(']'), TAB], Action::NextPatch, "Show the next patch"),
+    bind(Context::Fix, &[on('['), BACK_TAB], Action::PreviousPatch, "Show the previous patch"),
+    bind(Context::Fix, &[UP, on('k')], Action::Up, "Scroll up"),
+    bind(Context::Fix, &[DOWN, on('j')], Action::Down, "Scroll down"),
+    bind(Context::Fix, &[PAGE_UP, on('b')], Action::PageUp, "Scroll up by a page"),
+    bind(Context::Fix, &[PAGE_DOWN, on(' ')], Action::PageDown, "Scroll down by a page"),
+    bind(Context::Fix, &[HOME, on('g')], Action::Top, "Go to the beginning"),
+    bind(Context::Fix, &[END, on('G')], Action::Bottom, "Go to the end"),
+    bind(Context::Fix, &[RIGHT, on('l')], Action::Into, "Scroll the code to the right"),
+    bind(Context::Fix, &[LEFT, on('h')], Action::Back, "Scroll the code back"),
+    bind(Context::Fix, &[on('y')], Action::Copy, "Copy the git apply command"),
+    bind(Context::Fix, &[on('o')], Action::Editor, "Open the patch file in $VISUAL or $EDITOR"),
+    bind(Context::Fix, &[on('r')], Action::StartPatch, "Start a patch run for the finding"),
+    bind(Context::Fix, &[on('?')], Action::Help, "Show this overview of the keys"),
+    bind(Context::Fix, &[ESC, on('q')], Action::Leave, "Close the page"),
+    // Comparing runs
+    bind(Context::Compare, &[UP, on('k')], Action::Up, "Choose the finding before"),
+    bind(Context::Compare, &[DOWN, on('j')], Action::Down, "Choose the next finding"),
+    bind(Context::Compare, &[PAGE_UP, on('b')], Action::PageUp, "Move up by a page"),
+    bind(Context::Compare, &[PAGE_DOWN, on(' ')], Action::PageDown, "Move down by a page"),
+    bind(Context::Compare, &[HOME, on('g')], Action::Top, "Go to the beginning"),
+    bind(Context::Compare, &[END, on('G')], Action::Bottom, "Go to the end"),
+    bind(Context::Compare, &[ENTER], Action::Enter, "Open the finding, or show what is unchanged"),
+    bind(Context::Compare, &[on('u')], Action::Unchanged, "Show or hide what is unchanged"),
+    bind(
+        Context::Compare,
+        &[on('1'), on('2'), on('3'), on('4'), on('5')],
+        Action::Severity,
+        "List only critical, high, medium, low or info findings, and once more for all",
+    ),
+    bind(Context::Compare, &[on('d')], Action::Choose, "Choose what to compare with"),
+    bind(Context::Compare, &[on('o')], Action::Editor, "Open the place in $VISUAL or $EDITOR"),
+    bind(Context::Compare, &[on('?')], Action::Help, "Show this overview of the keys"),
+    bind(Context::Compare, &[ESC, on('q')], Action::Leave, "Close the comparison"),
     bind(Context::Reason, &[ENTER], Action::Enter, "Dismiss the finding for this reason"),
     bind(Context::Reason, &[ESC], Action::Leave, "Do not dismiss the finding"),
     bind(Context::Reason, &[BACKSPACE], Action::Erase, "Delete the last character"),
@@ -374,6 +460,12 @@ pub fn contexts(app: &App) -> Vec<Context> {
     if app.palette.is_some() {
         return vec![Context::Palette];
     }
+    if app.fix.is_some() {
+        return vec![Context::Anywhere, Context::Fix];
+    }
+    if app.compare.is_some() {
+        return vec![Context::Anywhere, Context::Compare];
+    }
     let mut now = vec![Context::Anywhere];
     if app.focus == Panel::Repl {
         if app.repl.is_completing() {
@@ -391,6 +483,10 @@ pub fn contexts(app: &App) -> Vec<Context> {
             Screen::Findings => {
                 if app.findings.asking.is_some() {
                     now.push(Context::Reason);
+                    return now;
+                }
+                if let Some(round) = &app.round {
+                    now.push(if round.at_end() { Context::TriageEnd } else { Context::Triage });
                     return now;
                 }
                 if app.findings.filtering {
@@ -458,6 +554,10 @@ pub fn hints(app: &App) -> (&'static str, Vec<(String, &'static str)>) {
             [(context, Back, "back"), (Context::Findings, NextStep, "next step"), (Context::Findings, Explain, "explain")],
         ),
         Context::Reason => ("Reason", [(context, Enter, "dismiss"), (context, Leave, "cancel"), (context, Erase, "delete")]),
+        Context::Triage => ("Triage", [(context, Accept, "accept"), (context, Skip, "skip"), (context, Leave, "leave")]),
+        Context::TriageEnd => ("Triage", [(context, Leave, "back to the list"), (context, Undo, "undo"), (context, Help, "keys")]),
+        Context::Fix => ("Fix", [(context, Copy, "copy command"), (context, NextPatch, "next patch"), (context, Leave, "close")]),
+        Context::Compare => ("Compare", [(context, Enter, "open"), (context, Choose, "other run"), (context, Leave, "close")]),
         Context::Failure => ("Message", [(context, Down, "scroll"), (context, Leave, "close"), (Context::Panels, NextPanel, "next panel")]),
         Context::Flows => (
             "Flows",
@@ -555,6 +655,38 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         app.quit_asked = false;
     }
     match (context, action) {
+        (Context::Fix, Action::Leave) => app.close_fix(),
+        (Context::Fix, Action::Copy) => app.copy_fix(),
+        (Context::Fix, Action::Editor) => app.edit_fix(),
+        (Context::Fix, Action::StartPatch) => app.start_fix(),
+        (_, Action::HistoryBack | Action::HistoryForward) if app.compare.is_some() => app.compare = None,
+        (Context::Compare, action) if action != Action::Help => {
+            let severity = match code {
+                KeyCode::Char(digit @ '1'..='5') => Some(digit as usize - '1' as usize),
+                _ => None,
+            };
+            app.compare_key(action, severity);
+        }
+        // What leads to another view closes the page first.
+        (_, Action::HistoryBack | Action::HistoryForward) if app.fix.is_some() => app.close_fix(),
+        (Context::Fix, action) if action != Action::Help => app.fix_move(action),
+        (Context::Triage, Action::Accept) => app.triage_accept(),
+        (Context::Triage, Action::Postpone) => app.triage_postpone(),
+        (Context::Triage, Action::Skip) => app.triage_skip(),
+        (Context::Triage | Context::TriageEnd, Action::Undo) => app.triage_undo(),
+        (Context::Triage | Context::TriageEnd, Action::Leave) => app.triage_leave(),
+        (Context::Triage, Action::Words) => app.toggle_triage_words(),
+        (Context::Triage, Action::Up) => app.scroll_triage(-1),
+        (Context::Triage, Action::Down) => app.scroll_triage(1),
+        (Context::Triage, Action::PageUp) => app.scroll_triage(-(PAGE as isize)),
+        (Context::Triage, Action::PageDown) => app.scroll_triage(PAGE as isize),
+        (_, Action::ScanAgain) => app.scan_again(),
+        (_, Action::Triage) => app.start_triage(),
+        (_, Action::Fix) => app.open_fix(reports_dir),
+        // Bound only where the arms above take them.
+        (_, Action::Skip | Action::Words | Action::Copy | Action::StartPatch) => {}
+        (_, Action::NextPatch | Action::PreviousPatch) => {}
+        (_, Action::Choose | Action::Unchanged | Action::Severity) => {}
         (_, Action::Palette) => app.palette = Some(Palette::new(app)),
         (_, Action::Save) => app.save_report(reports_dir),
         (_, Action::Help) => app.help = Some(0),
@@ -597,6 +729,8 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         (Context::Help, _) => app.scroll_help(action),
         (Context::Palette, Action::Enter) => {
             if let Some(entry) = app.palette.take().and_then(Palette::chosen) {
+                app.close_fix();
+                app.compare = None;
                 entry.run(app, reports_dir);
             }
         }
@@ -633,6 +767,7 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         (Context::Findings, Action::Filter) => app.start_finding_filter(),
         (_, Action::Group) => app.cycle_grouping(),
         (_, Action::Editor) => app.open_in_editor(),
+        (Context::Reason, Action::Enter) if app.round.is_some() => app.triage_dismiss(),
         (Context::Reason, Action::Enter) => app.dismiss_finding(),
         (Context::Reason, Action::Erase) => {
             if let Some(reason) = &mut app.findings.asking {
@@ -801,6 +936,20 @@ fn mouse_here(app: &mut App, event: MouseEvent) {
     app.touched = true;
     app.quit_asked = false;
     app.record_place();
+    if app.fix.is_some() && app.help.is_none() && app.palette.is_none() {
+        match down {
+            Some(down) => (0..3).for_each(|_| app.fix_move(if down { Action::Down } else { Action::Up })),
+            None => app.click_fix(event.column, event.row),
+        }
+        return;
+    }
+    if app.compare.is_some() && app.help.is_none() && app.palette.is_none() {
+        match down {
+            Some(down) => (0..3).for_each(|_| app.compare_key(if down { Action::Down } else { Action::Up }, None)),
+            None => app.click_compare(event.column, event.row),
+        }
+        return;
+    }
     if app.help.is_some() || app.palette.is_some() {
         // An overlay takes the wheel, and a click does not reach what is behind it.
         let action = match down {

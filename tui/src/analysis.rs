@@ -122,6 +122,27 @@ pub fn language_without_atom(path: &Path, source_dir: &Path) -> Option<String> {
     bom::detect_language(source_dir).filter(|l| Analyzer::for_language(l).is_some())
 }
 
+/// Whether a scan can be of the file `path` alone: an atom, a program or a package.
+pub fn scans_by_itself(path: &Path) -> bool {
+    let atom = has_extension(path, &["atom", "cpg"]) || path.file_name().is_some_and(|n| n == "cpg.bin");
+    atom || is_artifact(path)
+}
+
+/// Whether `path` is a program or a package. Its reports have a folder of their own, while an atom
+/// stands for the project that it was made of.
+pub fn is_artifact(path: &Path) -> bool {
+    is_package(path) || (path.is_file() && is_binary_file(path))
+}
+
+/// Whether `path` is a package of compiled classes, of which atom makes an atom.
+pub fn is_package(path: &Path) -> bool {
+    has_extension(path, &["jar", "war", "ear", "aar"]) && path.is_file()
+}
+
+fn has_extension(path: &Path, known: &[&str]) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| known.iter().any(|k| e.eq_ignore_ascii_case(k)))
+}
+
 /// The first `.atom` file directly inside `dir`.
 pub fn atom_in(dir: &Path) -> Option<PathBuf> {
     let entries = std::fs::read_dir(dir).ok()?;

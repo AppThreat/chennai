@@ -129,9 +129,10 @@ impl Engine {
         launch.arg("--serve");
         let mut stand_in = None;
         if let Some(atom) = atom {
-            if places::keeps_unchanged(atom) && atom.is_file() {
+            let given = crate::analysis::current::copy_for(atom);
+            if (given.is_some() || places::keeps_unchanged(atom)) && atom.is_file() {
                 let copy = run::temp_file("atom")?.into_temp_path();
-                std::fs::copy(atom, &copy)?;
+                std::fs::copy(given.unwrap_or(atom), &copy)?;
                 launch.writes(&copy);
                 stand_in = Some((atom.to_path_buf(), copy));
             } else {

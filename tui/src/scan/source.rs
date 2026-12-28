@@ -29,6 +29,10 @@ pub struct Sources<'a> {
     files: HashMap<String, Rc<Vec<String>>>,
     /// The digests of whole files.
     digests: HashMap<String, String>,
+    /// The digests of the files that are read as an editor holds them.
+    given: HashMap<String, String>,
+    /// The files with a carriage return that ends no line here and does in an editor.
+    returns: BTreeSet<String>,
     /// The functions of the Go files of the project, for [`super::checks`].
     pub(super) project: super::checks::Project,
     /// The engine that has the atom of the project open, for what only the graph tells.
@@ -71,7 +75,46 @@ const MAX_AFTER: usize = 10;
 
 impl<'a> Sources<'a> {
     pub fn new(root: Option<&'a str>) -> Self {
-        Sources { root, files: HashMap::new(), digests: HashMap::new(), project: Default::default(), engine: None }
+        Sources { root, files: HashMap::new(), digests: HashMap::new(), given: HashMap::new(), returns: BTreeSet::new(), project: Default::default(), engine: None }
+    }
+
+    /// Read `file` as `text`, which an editor holds and has not saved.
+    pub(crate) fn set_text(&mut self, file: &str, text: &str) {
+        self.note_returns(file, text);
+        self.files.insert(file.to_string(), lines_of(text));
+        // An editor takes away the mark that a file of Windows can begin with.
+        let marked = !text.starts_with('\u{feff}') && self.begins_with_mark(file);
+        let mark: &[u8] = if marked { "\u{feff}".as_bytes() } else { b"" };
+        let digest = Sha256::new().chain_update(mark).chain_update(text.as_bytes()).finalize();
+        self.given.insert(file.to_string(), digest.iter().map(|b| format!("{b:02x}")).collect());
+    }
+
+    fn begins_with_mark(&self, file: &str) -> bool {
+        let path = || confine_path(Path::new(self.root?), file).ok().filter(|p| p.is_file());
+        let mut head = [0; 3];
+        let read = |p| std::io::Read::read_exact(&mut std::fs::File::open(p).ok()?, &mut head).ok();
+        path().and_then(read).is_some() && head == [0xef, 0xbb, 0xbf]
+    }
+
+    fn note_returns(&mut self, file: &str, text: &str) {
+        let bytes = text.as_bytes();
+        match bytes.iter().enumerate().any(|(i, b)| *b == b'\r' && bytes.get(i + 1) != Some(&b'\n')) {
+            true => self.returns.insert(file.to_string()),
+            false => self.returns.remove(file),
+        };
+    }
+
+    /// Whether an editor counts the lines of a file that was read in another way, since it takes a
+    /// carriage return alone for the end of one.
+    pub(crate) fn counts_differently(&self, file: &str) -> bool {
+        self.returns.contains(file)
+    }
+
+    /// What tells one content of `file` from another: its lines, and for the text of an editor also
+    /// what is beyond the part of them that is looked at.
+    pub(crate) fn content(&mut self, file: &str) -> (Rc<Vec<String>>, Option<&String>) {
+        let lines = self.lines(file);
+        (lines, self.given.get(file))
     }
 
     /// The folder that the files are read in.
@@ -108,10 +151,12 @@ impl<'a> Sources<'a> {
         if start < end && !is_cut {
             return lines[start..end].join("\n");
         }
-        if let Some(digest) = self.digests.get(file) {
+        if let Some(digest) = self.given.get(file).or_else(|| self.digests.get(file)) {
             return digest.clone();
         }
-        let read = || std::fs::read(confine_path(Path::new(self.root?), file).ok()?).ok();
+        // Reading a pipe or a device may never end.
+        let path = || confine_path(Path::new(self.root?), file).ok().filter(|p| p.is_file());
+        let read = || std::fs::read(path()?).ok();
         let hex = |bytes: Vec<u8>| Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
         let digest: String = read().map(hex).unwrap_or_default();
         self.digests.insert(file.to_string(), digest.clone());
@@ -166,7 +211,7 @@ impl<'a> Sources<'a> {
     }
 
     /// The lines of a file inside the source root. None when it cannot be read.
-    pub(super) fn lines(&mut self, file: &str) -> Rc<Vec<String>> {
+    pub(crate) fn lines(&mut self, file: &str) -> Rc<Vec<String>> {
         if let Some(lines) = self.files.get(file) {
             return lines.clone();
         }
@@ -176,11 +221,11 @@ impl<'a> Sources<'a> {
             if !metadata.is_file() || metadata.len() > MAX_BYTES {
                 return None;
             }
-            let text = std::fs::read(path).ok()?;
-            let cut = |line: &str| line.chars().take(MAX_LINE).collect();
-            Some(String::from_utf8_lossy(&text).lines().map(cut).collect())
+            Some(String::from_utf8_lossy(&std::fs::read(path).ok()?).into_owned())
         };
-        let lines: Rc<Vec<String>> = Rc::new(read().unwrap_or_default());
+        let text = read().unwrap_or_default();
+        self.note_returns(file, &text);
+        let lines = lines_of(&text);
         self.files.insert(file.to_string(), lines.clone());
         lines
     }
@@ -490,6 +535,11 @@ fn statement(lines: &[String], at: usize) -> (usize, usize) {
         }
     }
     (start, end)
+}
+
+/// The lines of a file as they are looked at.
+fn lines_of(text: &str) -> Rc<Vec<String>> {
+    Rc::new(text.lines().map(|line| line.chars().take(MAX_LINE).collect()).collect())
 }
 
 /// The code of `text` from `file` without comments.

@@ -32,6 +32,15 @@ impl Theme {
     }
 }
 
+/// Whether the system is asked to tell what happens while the window is not in front.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Notifications {
+    #[default]
+    On,
+    Off,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -39,6 +48,11 @@ pub struct Settings {
     /// The name of a colour theme, or `ghostty` for the one that Ghostty shows. Empty for the
     /// terminal light and dark ones, which `theme` chooses between.
     pub scheme: String,
+    /// Whether the theme was chosen in the window. Without that the `theme` of config.toml counts.
+    pub theme_chosen: bool,
+    /// Whether the theme that is used is that of config.toml, which is not written here.
+    #[serde(skip)]
+    pub from_config: bool,
     /// The size of the text of code; 0 is the usual one.
     pub code_size: f32,
     /// Whether long lines of code are wrapped.
@@ -51,6 +65,7 @@ pub struct Settings {
     pub recent: Vec<PathBuf>,
     /// Where the last export was saved.
     pub export_folder: Option<PathBuf>,
+    pub notifications: Notifications,
 }
 
 impl Settings {
@@ -79,16 +94,45 @@ impl Settings {
                     std::fs::write(file.with_extension("json.damaged"), old)?;
                 }
             }
-            std::fs::write(file, serde_json::to_string_pretty(self)?)
+            let mut kept = self.clone();
+            if kept.from_config {
+                (kept.theme, kept.scheme) = (Theme::System, String::new());
+            }
+            std::fs::write(file, serde_json::to_string_pretty(&kept)?)
         };
         write().map_err(|e| format!("The settings were not saved in {}: {e}", file.display()))
     }
 
-    /// Take the word of `--theme`: light, dark, system, ghostty or the name of a theme.
+    /// Take the word of `--theme`: light, dark, system, ghostty or the name of a theme. It is as
+    /// if it was chosen in the window.
     pub fn theme_word(&mut self, word: &str) {
+        (self.theme, self.scheme) = Settings::of_word(word);
+        self.chose_theme();
+    }
+
+    /// The theme of the window is the user's choice from now on.
+    pub fn chose_theme(&mut self) {
+        (self.theme_chosen, self.from_config) = (true, false);
+    }
+
+    /// Take `theme` of config.toml, unless a theme was chosen in the window. Settings from before
+    /// that was written down have a theme that is not the usual one when one was chosen.
+    pub fn follow_config(&mut self, word: &str) -> bool {
+        if self.theme_chosen || self.theme != Theme::System || !self.scheme.is_empty() {
+            return false;
+        }
+        (self.theme, self.scheme) = Settings::of_word(word);
+        self.from_config = true;
+        true
+    }
+
+    /// What a word for a theme means to the window. Those about the terminal leave it as the
+    /// system is.
+    fn of_word(word: &str) -> (Theme, String) {
         match Theme::parse(word) {
-            Some(theme) => (self.theme, self.scheme) = (theme, String::new()),
-            None => (self.theme, self.scheme) = (Theme::System, word.to_string()),
+            Some(theme) => (theme, String::new()),
+            None if matches!(word, "auto" | "no-color" | "16-color") => (Theme::System, String::new()),
+            None => (Theme::System, word.to_string()),
         }
     }
 
@@ -129,6 +173,23 @@ mod tests {
         assert_eq!((read.theme, read.scheme.as_str()), (Theme::System, "Dracula"));
         read.theme_word("light");
         assert_eq!((read.theme, read.scheme.as_str()), (Theme::Light, ""));
+        // A file from before the setting has notifications on.
+        assert_eq!(read.notifications, Notifications::On);
+    }
+
+    #[test]
+    fn the_theme_of_the_config_file_counts_until_one_is_chosen_in_the_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("gui.json");
+        let mut settings = Settings::default();
+        assert!(settings.follow_config("Nord"));
+        assert_eq!(settings.scheme, "Nord");
+        settings.save(&file).unwrap();
+        let mut read = Settings::load(&file);
+        assert_eq!((read.theme, read.scheme.as_str()), (Theme::System, ""));
+        assert!(read.follow_config("16-color") && read.scheme.is_empty());
+        read.theme_word("system");
+        assert!(!read.follow_config("Nord") && read.scheme.is_empty());
     }
 
     #[test]

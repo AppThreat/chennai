@@ -57,7 +57,8 @@ fn the_page_changes_the_file_and_keeps_what_is_in_it() {
     click(&mut rt, "effort-2");
     wait(&mut rt, |_| file(config.path()).contains("conversations = false\neffort = \"high\""));
     assert!(file(config.path()).contains("model = \"m1\" # for now"));
-    // The theme works and is not put into that file.
+    // The theme works and is not put into that file. It is at the end of the page.
+    change(&mut rt, |_, tx| tx.scroll_into_view("theme-line"));
     click(&mut rt, "settings-theme");
     wait(&mut rt, |rt| rt.state.themes.picker.as_ref().is_some_and(|p| !p.reading));
     text(&mut rt, "dracula");

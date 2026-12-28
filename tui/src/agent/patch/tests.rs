@@ -165,6 +165,11 @@ fn a_correct_fix_is_verified_and_applies() {
         .status()
         .unwrap();
     assert!(applied.success());
+    // What the run wrote is what a preview trusts.
+    let loaded = crate::fix::load_folder(tried.out.path(), project.path());
+    let shown = &loaded.proposals[0];
+    assert_eq!(shown.verdict, Some(crate::fix::Verdict::Verified), "{:?}", shown.warnings);
+    assert!(shown.warnings.iter().all(|w| w.contains("already has") || w.contains("changed")), "{:?}", shown.warnings);
     let text = std::fs::read_to_string(project.path().join("app.py")).unwrap();
     assert_eq!(text, APP.replace(SINK, "    return subprocess.call([\"cat\", \"--\", name])"));
 

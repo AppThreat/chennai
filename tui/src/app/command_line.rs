@@ -125,6 +125,12 @@ impl App {
             return;
         }
 
+        if t == ":triage" {
+            self.repl.record(&t, "triage of the undecided findings".into(), true);
+            self.start_triage();
+            return;
+        }
+
         // The findings and the views that every analysis has.
         if t.eq_ignore_ascii_case("findings") {
             self.repl.record(&t, "findings of the rules".into(), true);
@@ -591,7 +597,7 @@ impl App {
         let plan = plan::plan(&project, action)?;
         let mut status = plan.summary();
         let table = plan.table();
-        if !plan.remove.is_empty() || !plan.leftovers.is_empty() {
+        if !plan.remove.is_empty() || !plan.leftovers.is_empty() || !plan.atom_caches.is_empty() {
             status.push_str("; type :session confirm to do it");
             self.session_plan = Some(plan);
         }
@@ -645,7 +651,10 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
     s.push_str("  bom [filter]                 Show the CycloneDX SBOM components\n");
     s.push_str("  :memory list                 List per-project facts (also: show <n>, forget <n>, save [<n>], prune)\n");
     s.push_str("  :session                     What chennai keeps here (also: clear, archive, delete, then confirm)\n");
+    s.push_str("  :theme [name]                Choose the colors, from a list or by name\n");
     s.push_str("  :conversations               What was asked here before (:conversations N takes one up)\n");
+    s.push_str("  :projects                    Every project that chennai knows, to search and open\n");
+    s.push_str("  :agent-pane                  Follow the agent in a split of tmux, Rex or Ghostty (also Ctrl+T v)\n");
 
     // Run a tool directly. These are the same tools the AI agent calls — humans can
     // invoke them too via `:tool key=value …` (or `:tool {json}`). Type `:` then
@@ -783,7 +792,7 @@ pub fn looks_like_dsl_or_command(t: &str) -> bool {
     if lower == ":memory" || lower.starts_with(":memory ") {
         return true;
     }
-    if t == ":analyze" || t == ":session" || t.starts_with(":session ") || t.starts_with(":conversations") || crate::hub::parse_command(t).is_some() {
+    if t == ":analyze" || t == ":triage" || t == ":session" || t.starts_with(":session ") || t.starts_with(":conversations") || crate::hub::parse_command(t).is_some() {
         return true;
     }
     // DSL prefix.

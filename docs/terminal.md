@@ -10,9 +10,9 @@ The first screen shows findings. When the analysis of a project is open, the rul
 
 `?` shows all keys, and Ctrl+P opens a palette in which you can search all views, commands, tools and findings by what they do or say, so you do not have to know their names.
 
-The project summary of an atom is at the top, the result is in the middle, and the input line is below it. The last line says where the keys go now and which three are most useful there. Tab and Shift+Tab go from one panel to the next. Esc stops what is running or goes back one step, and never quits. `q` and Ctrl+C ask a second time while an analysis is open or something runs. `[` and `]`, or Alt+Left and Alt+Right, go back and forward through the views, each as it was left.
+A line at the top names the project, its language and its first counts, and shows the open findings by severity. The result is below it and the input box below that. The project summary of an atom opens from the top line, with a click or with Tab. The last line says where the keys go now and which three are most useful there. Tab and Shift+Tab go from one panel to the next. Esc stops what is running or goes back one step, and never quits. `q` and Ctrl+C ask a second time while an analysis is open or something runs. `[` and `]`, or Alt+Left and Alt+Right, go back and forward through the views, each as it was left.
 
-There is also a [desktop interface](desktop.md).
+chennai can open itself and your editor in [Ghostty, Rex or tmux](terminals.md). There is also a [desktop interface](desktop.md).
 
 ## Findings
 
@@ -35,6 +35,33 @@ You can decide about the chosen finding, as [`chennai triage`](triage.md) does, 
 Findings that are dismissed, postponed or in a baseline are at the end of the list, under a line of their own. The decisions are the same ones that the commands use, so the next `chennai scan` applies them. Your rules in `~/.config/chennai/rules.toml` are used here too.
 
 `f` brings the findings back from any other view.
+
+### Triage
+
+`T` goes through the undecided findings one at a time, as does `:triage` in the REPL and "Triage the findings" in the palette. It takes what the list shows, in its order and with its filter and grouping, and starts at the chosen finding. The screen says which finding of how many this is and what was decided so far, and shows why the finding is dangerous, how it is usually fixed, its path and the code.
+
+`a` accepts, `x` dismisses (the reason is asked for), `z` postpones and `s` skips, and each goes to the next finding at once. `u` takes the last step back and returns to that finding. `n` and `p` walk the path, `e` gives the words the whole height and back, `o` opens the editor, `F` shows the patches, and Esc leaves with a summary. The list is then where it was.
+
+### Comparing two runs
+
+`d` on the [workflows page](#several-projects-and-workflows) compares the chosen scan or audit with the one before
+it, and `:compare` compares the two newest of the project. `:compare FILE` compares with the `report.json` in FILE.
+`d` on the page chooses another older run.
+
+The page lists what is new, what changed, what is no longer reported (or was not seen, when the newer run did not look
+at everything) and, folded, what is unchanged. No list says that something was fixed. `1` to `5` show one or more
+severities, `u` opens the unchanged ones, Enter opens a finding, `o` opens its file, Ctrl+S saves the comparison as
+Markdown and Esc closes the page. [The window](desktop.md#comparing-runs) has the same comparison.
+
+### Fixes
+
+`F` on a finding shows the patches that [`chennai patch`](audit.md#patches) or a patch workflow wrote for it, with the old code on the left and the new code on the right, or in one column below 100 columns. `[`, `]` and Tab change between patches, and each says its state and the reason. Without a patch, `r` starts a patch run. Enter on a patch run in the list of workflows opens the same page.
+
+chennai changes no code. The page gives the `git apply` command, and `y` copies it, with the clipboard of the terminal (OSC 52) and, outside SSH, with `tmux`, `pbcopy`, `clip`, `wl-copy` or `xclip` when there is one. The page warns when a file has changed since the patch was made, when the patch holds characters that are not seen, and when this chennai did not write the patch. Such a patch may have come with the project, so its state is not shown.
+
+While a session is open, chennai looks at the sizes and times of the project's files. After you save one, the status
+line says "code changed since the analysis", and `S` (also "Scan again" in the palette) analyzes the code again. With
+[`rescan = "on-save"`](configuration.md) it does so without being asked.
 
 A session opens the analysis that is there and compares it with the code beside the screen. When files have changed, or the folder was moved, chennai says so, analyzes the code again and then replaces the findings. `:analyze` does this on request. An atom or a report that you made yourself is used as it is.
 
@@ -64,6 +91,8 @@ When a report cannot have a view, such as data flows of a binary, the view says 
 ## Summary panel
 
 For an atom, this shows its language, version, and row counts for files, methods, calls, literals, namespaces, annotations, config files, and dependencies. Pressing Enter on a row runs a query for that type and displays the results in the output panel. The other analyses have no such panel, and `summary` shows their counts.
+
+When scans or audits of the project are kept (those run as [workflows](#several-projects-and-workflows)), the last line of the panel has the open findings of the latest of them as a sparkline and as numbers, such as `Scans: █▆▃ 14, 10, 4 open`. It shows the kind and scope of the newest run only, and marks a run that did not look at everything with `*`. Fewer findings do not show that one was fixed. [The window](desktop.md#findings-over-time) draws every kind and scope.
 
 ## REPL panel
 
@@ -98,17 +127,23 @@ Failures: When a query fails, the panel shows the whole message. A query without
 
 ## Themes
 
-`--theme` takes `dark`, `light`, `no-color` or `16-color`. Without it the theme is dark. A terminal that shows neither 256 nor true colors, which chennai reads from `COLORTERM` and `TERM`, gets 16 colors, and `NO_COLOR` turns colors off. What is chosen and where the keys go can be seen without color too.
+The colors are those of `auto` unless something else is chosen. With `auto` chennai asks the terminal for its background color when it starts (an OSC 11 query that waits at most 150 milliseconds, and keeps what is typed meanwhile), takes `COLORFGBG` when the terminal does not answer, and takes its dark theme when neither says anything. It does not ask on a Windows console, on a Linux console or with `TERM=dumb`.
+
+A theme is `auto`, `dark`, `light`, `no-color`, `16-color`, `ghostty` (the one that Ghostty shows), or the name of a theme: one of the eight that are built in (Catppuccin Latte and Mocha, Dracula, Nord, One Half Light, Rose Pine, Rose Pine Dawn and iTerm2 Solarized Light), a [Ghostty theme](https://ghostty.org/docs/features/theme) file in `~/.config/ghostty/themes` or `~/.config/chennai/themes`, or one of an installed Ghostty. The names are the same as in [the desktop interface](desktop.md#themes).
+
+"Choose a theme" of the palette and `:theme` open a list of themes at the right side, while the screen beside it shows the theme that is under the cursor. Type to search, move with the arrows, keep a theme with Enter and go back with Escape. Enter writes `theme` in [config.toml](configuration.md#config-file). `:theme NAME` takes a theme without the list. Four dots beside each name show the colors of critical, high, medium and low findings. When two of them are hard to tell apart, also with red-green color blindness, the list says so below; findings carry their severity as a word too.
+
+`--theme NAME` chooses for one run and comes first. Next come `NO_COLOR` and `TERM=dumb`, which turn colors off, then `theme` in config.toml, and then `auto`. The background of the terminal is kept, and is painted only where the background of the theme differs from it. Colors of a theme that could not be read are changed until they can. A terminal that shows neither 256 nor true colors, which chennai reads from `COLORTERM` and `TERM`, gets 16 colors. What is chosen and where the keys go can be seen without color too.
 
 `chennai --theme light gui` passes the theme to the desktop interface, which knows `dark`, `light`, `system`, `ghostty` and the names of themes (see [the desktop interface](desktop.md#themes)).
 
 ## Several projects and workflows
 
-![Three projects in the top line and the page of workflows](images/terminal-workflows.svg)
+![Three projects in the strip at the top and the page of workflows](images/terminal-workflows.svg)
 
-`chennai a b c` opens several projects at once. A line at the top names each with what it does, and marks those that wait for you with `!` and those at work with `~`. Ctrl+T leads the keys for them and shows a list of these keys: a number goes to a project, `n` and `p` to the next and the previous, Ctrl+T back to the one before, `t` lists and searches them, `o` opens another and `w` closes this one. The others keep working in the meantime, each with its own sandbox and programs.
+`chennai a b c` opens several projects at once. A strip at the top has a chip for each, with its number, a sign and its name, and after the chips of the others what they are doing. `!` marks a project that asks a question, a turning spinner one at work, `●` one where something ended while you looked elsewhere, `✗` one where something failed and `○` the rest. A click on a chip goes to its project. When there is no room for all chips, those around the current project are shown and a mark at either end counts the others. Ctrl+T leads the keys for them and shows a list of these keys: a number goes to a project, `n` and `p` to the next and the previous, Ctrl+T back to the one before, `t` lists and searches them, `o` opens another and `w` closes this one. The others keep working in the meantime, each with its own sandbox and programs.
 
-When several projects were open the last time, `chennai` without a path offers them again, and Enter opens the current folder as always. The projects of earlier times are listed under Ctrl+T `o`.
+The projects of earlier times are listed under Ctrl+T `o`, and all of them with what was found in each on the page of [all projects](#all-projects).
 
 The keys after Ctrl+T:
 
@@ -127,13 +162,33 @@ The keys after Ctrl+T:
 | `b` | Make an SBOM |
 | `j` | Open the workflows page |
 | `k` | Stop the workflows of this project |
+| `v` | Open the agent in [a pane of its own](terminals.md#a-pane-for-the-agent), also `:agent-pane` |
 | Esc | Leave the list of keys |
 
 The first findings are those of the main language. The other languages follow and are added to the list, so that it ends with what `chennai scan` finds. Findings of earlier audits stay, marked "audit", while their code is unchanged. Questions and answers are kept in `.chen/conversations` with secrets removed: `:conversations` lists them, and `:conversations 2` takes the second up again with a short summary. `--no-conversations`, or `conversations = false` in the config file, turns this off.
 
 Longer work runs beside the interface: Ctrl+T and then `s` starts a scan, `a` an audit, `r` a patch for the chosen finding, `q` a question for several agents and `b` an SBOM. `:run` does the same from the REPL, as in `:run audit --budget 500000 command injection`. Ctrl+T `j` opens the page of these workflows with their stages, time, tokens and results, and there Enter opens a result, `l` its log, and `x` stops one. A scan or audit is `partial` when its report names something that it did not cover. Each writes to a folder of its own in `.chen/chennai-reports/runs`, and none changes your code.
 
-On the workflows page Enter opens a result, `l` the log, `x` stops a run, `r` starts it again, Delete removes it and Esc closes the page.
+On the workflows page Enter opens a result, `d` [compares](#comparing-two-runs) a scan or audit with the one before it, `l` the log, `x` stops a run, `r` starts it again, Delete removes it and Esc closes the page. The list has a line for each run, and beside it (below it on a narrow terminal) are the stages and folder of the chosen run and the end of its log.
+
+A project that is still opening, asks a question before it opens or could not be opened has a page that says so and names the keys. A long reason or question scrolls with the arrows, Page Up, Page Down and the wheel.
+
+## All projects
+
+The page of all projects lists what chennai knows on this machine, with what needs attention first: projects with undecided critical and high findings, then those whose code changed since their scan, then other findings, projects without a scan and clean ones, and folders that are gone at the end. Each has its name, the undecided findings by severity in words, its path, the date of its last scan, "code changed since" when a file was saved after that, and the interface that has it open in tmux or Rex.
+
+The page is shown:
+
+- when `chennai` is started without a path and several projects were open the last time,
+- when it is started without a path in a folder that holds no code, such as your home folder,
+- over the first project when several are named on the command line,
+- and with `:projects` in the REPL or "all projects" in the palette.
+
+In a folder with code, `chennai` opens that folder as before. Type to search by name or path, move with the arrows, Page Up, Page Down, Home, End or the wheel, and press Enter to open. Tab marks several, which Enter then opens together, Ctrl+A marks those that were open the last time, Ctrl+O opens the folder that you started in, Ctrl+R reads everything again and Esc clears the search and then leaves.
+
+The same list is printed by `chennai projects`, and `chennai projects --json` gives it to a program. `chennai projects forget <folder>` takes a project off the list, also one whose folder is gone. It removes nothing else: [`chennai session`](project-files.md#cleaning-up-chennai-session) does that for the files of a project, and [`chennai sessions`](terminals.md#interfaces-that-run) lists the interfaces that run.
+
+A project gets on the list when an interface opens it, or when `chennai scan` runs in a terminal. A scan whose output goes to a file or a pipe, as in a build, leaves the list alone. A list that chennai cannot read, such as one that was edited by hand with a mistake, is left as it is and nothing is added to it until you repair or remove it. Findings are counted from the newest report that `chennai scan`, `chennai audit` or a scan or audit workflow wrote in the reports folder of the project, without those that you have decided about since. What an interface found without writing a report is not counted, so such a project says "no saved scan". A report without your seal, which may have come with the project, is not counted and says "report not by chennai". A scan that could not analyze the code says "nothing was assessed" and shows no counts, and a report that is newer than the counted one and cannot be read is named beside the counts. Reports over 16 MiB are not read, and no more than 20,000 files are looked at to tell whether the code changed. A file that was removed from the top folder of a project is not noticed.
 
 ## Limits
 
@@ -159,6 +214,9 @@ How much runs at once is set in the `[limits]` table of `~/.config/chennai/confi
 | ?                            | Show all keys and the commands for the REPL                 |
 | Ctrl+P                       | Search all views, commands, tools and findings              |
 | f                            | Show the findings                                           |
+| T                            | Triage the findings one at a time                           |
+| F                            | Show the fixes of a finding                                 |
+| S                            | Analyze the code again                                      |
 | v / V                        | Go to the next or the previous view                         |
 | n / p                        | Next or previous step of the path of a finding              |
 | e                            | Tell the finding in words                                   |
@@ -191,7 +249,8 @@ How much runs at once is set in the `[limits]` table of `~/.config/chennai/confi
 | Anywhere | Ctrl+C | Stop what is running, else leave as `q` does |
 | Anywhere | Alt+Left, Alt+Right | Go back or forward through the views, also while typing |
 | Panels | `?` | Overview of the keys |
-| Panels | `f`, `F` | Findings of the rules |
+| Panels | `f` | Findings of the rules |
+| Panels | `F` | Findings of the rules; in the findings, the fixes of the chosen one |
 | Panels | `v`, `V` | Next or previous view |
 | Panels | `d`, `D` | Data flows |
 | Panels | `r`, `R` | Data flows that have to do with a package |
@@ -214,6 +273,16 @@ How much runs at once is set in the `[limits]` table of `~/.config/chennai/confi
 | Findings | `/` | Search the findings by words |
 | Findings | `w` | Group by file, call, CWE or severity |
 | Findings | `o` | Open the place in `$VISUAL` or `$EDITOR` |
+| Findings | `T`, `F` | Triage one at a time, show the fixes |
+| Triage | `a`, `x`, `z`, `s`, `u` | Accept, dismiss, postpone, skip, undo |
+| Triage | `n`, `p`, `e`, `o`, `F` | Walk the path, show the words at full height, editor, fixes |
+| Triage | Up or `k`, Down or `j`, PageUp or `b`, PageDown or Space | Scroll the words |
+| Triage | `?`, Esc or `q` | Keys, leave |
+| End of triage | Enter, Esc or `q`, `u`, `?` | Back to the list, undo, keys |
+| Fixes | `]` or Tab, `[` or Shift+Tab | Next or previous patch |
+| Fixes | Up, Down, PageUp, PageDown, Home, End, Left, Right, `h`, `l` | Scroll |
+| Fixes | `y`, `o`, `r` | Copy the command, open the file, start a patch run |
+| Fixes | `?`, Esc or `q` | Keys, back |
 | Dismiss reason | Enter, Esc, Backspace | Dismiss, do not dismiss, delete a character |
 | Data flows | Enter, Right, `l` | Go into the steps |
 | Flow steps | Up, Down, PageUp, PageDown, Home, End | Choose a step |

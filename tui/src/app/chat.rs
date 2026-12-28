@@ -45,6 +45,8 @@ pub struct Chat {
     pub auto_scroll: bool,
     /// Whether the last entry of the transcript still grows with what arrives.
     pub(crate) streaming: bool,
+    /// The transcript is only shown, in a pane that takes no commands for the agent.
+    pub(crate) read_only: bool,
     /// The lines of the transcript that are made already.
     pub(crate) lines: crate::ui::agent::Lines,
     /// The agent's last recorded query text (for scrollback entry update).
@@ -111,6 +113,7 @@ impl Default for Chat {
             viewport: 0,
             auto_scroll: true,
             streaming: false,
+            read_only: false,
             lines: Default::default(),
             query_text: String::new(),
             slash_prompt: None,

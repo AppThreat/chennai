@@ -800,9 +800,6 @@ fn scan_sample(language: &str) {
     let outcome = run::run(&options, &view, &[]).unwrap();
     assert_eq!(outcome.failed, None);
     crate::agent::report::tests::assert_valid(&outcome.document);
-    if outcome.document["coverage"]["not_assessed"].to_string().contains("4.0.12 is the first that does") {
-        expected.retain(|(rule, ..)| !["old-tls-version", "weak-tls-cipher"].contains(&rule.as_str()));
-    }
     let text = |v: &Value| v.as_str().unwrap().to_string();
     let found: BTreeSet<(String, String, u32)> = outcome.document["findings"]
         .as_array()
@@ -859,6 +856,57 @@ samples! {
     the_kotlin_sample: "kotlin", "needs kosi";
     the_rust_sample: "rust", "needs rusi";
     the_dotnet_sample: "dotnet", "needs dosai";
+}
+
+#[test]
+#[ignore = "needs atom, the engine and a JDK"]
+fn a_package_is_scanned_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().real_path().unwrap();
+    let put = |name: &str, text: &str| {
+        let path = root.join("src").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let sources = [
+        put("javax/servlet/http/HttpServlet.java", "package javax.servlet.http;\npublic class HttpServlet {}\n"),
+        put(
+            "javax/servlet/http/HttpServletRequest.java",
+            "package javax.servlet.http;\npublic interface HttpServletRequest { String getParameter(String name); }\n",
+        ),
+        put(
+            "demo/Ping.java",
+            "package demo;\nimport javax.servlet.http.*;\npublic class Ping extends HttpServlet {\n  \
+             protected void doGet(HttpServletRequest request) throws java.io.IOException {\n    \
+             Runtime.getRuntime().exec(\"sh -c \" + request.getParameter(\"host\"));\n  }\n}\n",
+        ),
+    ];
+    let start = |program: &str, args: &[&std::ffi::OsStr]| {
+        let done = std::process::Command::new(program).current_dir(&root).args(args).status().unwrap();
+        assert!(done.success(), "{program}");
+    };
+    let mut compile: Vec<&std::ffi::OsStr> = ["-g", "-d", "classes"].map(AsRef::as_ref).to_vec();
+    compile.extend(sources.iter().map(|s| s.as_os_str()));
+    start("javac", &compile);
+    // Only a package that ends in `.jar` or `.war` is known to atom by its name.
+    for name in ["app.jar", "app.ear"] {
+        start("jar", &["cf", name, "-C", "classes", "demo"].map(AsRef::as_ref));
+        let options = run::Options { path: root.join(name), ..Default::default() };
+        let view = crate::agent::report::View { min_severity: None, include_low_value: false };
+        let outcome = run::run(&options, &view, &[]).unwrap();
+        assert_eq!(outcome.failed, None);
+        let findings = outcome.document["findings"].as_array().unwrap();
+        let found: Vec<_> = findings.iter().map(|f| json!([f["cwe"], f["sink"]["file"], f["sink"]["line"]])).collect();
+        assert_eq!(found, [json!(["CWE-78", "demo/Ping.class", 5])], "{name}");
+    }
+    // A package without a class is no package without findings.
+    std::fs::write(root.join("note.txt"), "text").unwrap();
+    start("jar", &["cf", "empty.jar", "note.txt"].map(AsRef::as_ref));
+    let options = run::Options { path: root.join("empty.jar"), ..Default::default() };
+    let view = crate::agent::report::View { min_severity: None, include_low_value: false };
+    let outcome = run::run(&options, &view, &[]).unwrap();
+    assert!(outcome.failed.is_some());
 }
 
 #[test]

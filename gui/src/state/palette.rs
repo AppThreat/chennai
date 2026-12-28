@@ -38,6 +38,8 @@ pub enum Own {
     Find,
     Tree,
     Code,
+    TerminalInterface,
+    Compare,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +83,8 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
     items.extend([
         (Own::OpenFolder, format!("Open folder ({})", super::command_key("O")), "Open one more project"),
         (Own::Close, "Close project".to_string(), "Close the project on screen"),
+        (Own::TerminalInterface, "Open in the terminal interface".to_string(), "This project with chennai in another terminal"),
+        (Own::Compare, "Compare runs (d)".to_string(), "What a scan or an audit found that another one did not"),
         (Own::Theme, "Change the theme".to_string(), "Light, dark, or a theme of Ghostty"),
         (Own::CodeSize(1), format!("Larger code text ({})", super::command_key("+")), "Code and patches"),
         (Own::CodeSize(-1), format!("Smaller code text ({})", super::command_key("-")), "Code and patches"),
@@ -115,6 +119,9 @@ fn name_in_window(entry: &Entry) -> Option<String> {
     let key = match entry.action() {
         // The window has its own keys, menu and way to leave.
         Some(Action::Help | Action::Quit | Action::NextView | Action::PreviousView) => return None,
+        // The window shows patches with its workflows.
+        Some(Action::Fix) => return None,
+        Some(Action::Triage) => "T",
         Some(Action::Accept) => "a",
         Some(Action::Dismiss) => "x",
         Some(Action::Postpone) => "z",

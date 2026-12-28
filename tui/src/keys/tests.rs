@@ -76,6 +76,19 @@ fn app_in(context: Context) -> App {
         }
         Context::Palette => app.palette = Some(Palette::new(&app)),
         Context::Help => app.help = Some(0),
+        Context::Triage | Context::TriageEnd => {
+            app = with_findings();
+            app.start_triage();
+            if context == Context::TriageEnd {
+                app.triage_skip();
+                app.triage_leave();
+            }
+        }
+        Context::Fix => app.fix = Some(Box::new(crate::fix::Page::of("a.go:3 One", Default::default()))),
+        Context::Compare => {
+            let report = crate::agent::report::Report::of_findings(Vec::new());
+            app.compare = Some(Box::new(crate::compare::Page::of(crate::agent::diff::diff(&report, &report))));
+        }
     }
     app
 }
@@ -279,7 +292,7 @@ fn decisions_are_kept_and_seen_at_once() {
     press(&mut app, KeyCode::Char('a'));
     assert_eq!(saved(), [Some("accepted".into()), None]);
     let text = screen(&mut app, 80, 24);
-    assert!(text.contains("Findings (2)") && text.contains("  accepted"), "{text}");
+    assert!(text.contains("Findings 2") && text.contains("  accepted"), "{text}");
     assert_eq!(app.status, "accepted (u undoes): a.go:3 One");
 
     // The letters of a reason are text, also those that are keys elsewhere.
@@ -297,7 +310,7 @@ fn decisions_are_kept_and_seen_at_once() {
     assert!(!app.should_quit && app.findings.asking.is_none());
     assert_eq!(saved(), [Some("dismissed: quite fine?".into()), None]);
     let text = screen(&mut app, 80, 24);
-    assert!(text.contains("Findings (1)") && text.contains("1 set aside"), "{text}");
+    assert!(text.contains("Findings 1") && text.contains("1 set aside"), "{text}");
     assert_eq!(app.selected_finding().unwrap().title, "Two", "the next open finding is chosen");
     assert_eq!(app.findings.all[1].title, "One");
 
@@ -305,7 +318,7 @@ fn decisions_are_kept_and_seen_at_once() {
     let until = chrono::Local::now().date_naive() + chrono::Days::new(30);
     assert_eq!(saved()[1], Some(format!("postponed until {until}")));
     let text = screen(&mut app, 80, 24);
-    assert!(text.contains("Findings (0)") && text.contains("Set aside by a decision"), "{text}");
+    assert!(text.contains("Findings 0") && text.contains("Set aside by a decision"), "{text}");
 
     // The last decision is undone, wherever the choice is, and then the ones before it.
     press(&mut app, KeyCode::Char('u'));
@@ -382,7 +395,8 @@ fn a_finding_is_told_in_words() {
     app.open_findings(dir.path(), all);
     press(&mut app, KeyCode::Char('e'));
     let text = screen(&mut app, 80, 40);
-    for part in ["[In words]", "How the value gets there", "input enters", "A shell reads characters"] {
+    assert_eq!(crate::findings::tests::chosen_tab(&mut app, 80, 40), "In words");
+    for part in ["How the value gets there", "input enters", "A shell reads characters"] {
         assert!(text.contains(part), "no {part:?} in\n{text}");
     }
     assert!(!text.chars().any(|c| (c.is_control() && c != '\n') || c == '\u{202e}'), "{text:?}");
@@ -578,6 +592,7 @@ fn with_no_finding_the_last_line_names_keys_that_do_something() {
     for (width, height) in [(80, 24), (120, 40), (200, 60)] {
         let text = screen(&mut app, width, height);
         let last = text.lines().last().unwrap();
-        assert!(last.contains("v next view") && !last.contains("explain") && !last.contains("atom"), "{last}");
+        let words = last.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words.contains("v next view") && !words.contains("explain") && !words.contains("atom"), "{last}");
     }
 }

@@ -1,7 +1,7 @@
 # The desktop interface
 
 The desktop interface is upcoming. It is for use on your own machine and for people who like to try things early: it is
-not signed and it is not in the npm package.
+not in the npm package, and a release may not be signed.
 
 `chennai gui [path]` opens a project in a window. It shows the same analysis, findings and decisions as the terminal
 interface, but more of them at once, and everything can be clicked, selected and copied. The lesson
@@ -11,12 +11,35 @@ interface, but more of them at once, and everything can be clicked, selected and
 
 ## Installation
 
+### macOS on Apple silicon: the disk image
+
+When a release has `chennai-darwin-arm64.dmg`, it holds `chennai.app` with the window, `chennai` and `chennai-engine`.
+Nothing else of chennai has to be installed. The analyzers of the languages, such as atom, are found as
+[installation](install.md) says.
+
+1. Compare the file with `chennai-darwin-arm64.dmg.sha256`: `shasum -a 256 -c chennai-darwin-arm64.dmg.sha256`.
+2. Open the image and drag `chennai` onto Applications. Then eject the image.
+3. Open chennai from Applications. A release that is signed and notarized opens after the usual question about a
+   download. One that is not signed is blocked: open it once, then allow it under Privacy & Security in the System
+   Settings.
+
+macOS asks the first time the app reads your Desktop, Documents or Downloads folder, a removable disk or a network
+volume, and before it lets chennai tell Ghostty what to do. A folder can be dropped on the icon, or opened with "Open
+With" in the Finder. It joins the window that is open. chennai never becomes the program that opens folders. A
+`chennai-gui` that was started from a terminal is another window of its own.
+
+To use the `chennai` of the app in a terminal, link to it from a folder on your PATH, for example
+`ln -s /Applications/chennai.app/Contents/MacOS/chennai /usr/local/bin/chennai`. The minimum version of macOS is that
+of the programs inside; Finder shows it, and `vtool -show-build` tells it for each program.
+
+### The archives
+
 When a release has an archive `chennai-gui-<platform>`, unpack it into the folder that holds `chennai` and
 `chennai-engine`, or put `chennai-gui` on PATH. The npm package and the container image do not have it. `NOTICES.txt` in the archive
 lists the licences of what is built into the program.
 
-- **macOS:** the archive holds `chennai.app`. It is not signed, so macOS blocks a copy that was downloaded with a browser
-  until you allow it under Privacy & Security in the System Settings.
+- **macOS:** the archive holds `chennai.app` with the window only. When it is not signed with a Developer ID, macOS
+  blocks a copy that was downloaded with a browser until you allow it under Privacy & Security in the System Settings.
 - **Linux:** glibc 2.35 or newer, and the libraries `libxkbcommon` and `libwayland-client` for Wayland, or those of X11. A Vulkan
   driver is used when there is one. There is no build for musl.
 - **Windows:** x64.
@@ -31,12 +54,12 @@ cargo build --release --manifest-path gui/Cargo.toml
 ```
 
 Started from the Finder or a desktop entry, `chennai-gui` takes `PATH` from your login shell, and `JAVA_HOME` and the settings of the
-model too if it has none. `chennai gui` says by name when an option has no meaning in a window.
+model and `CHENNAI_TERMINAL` too if it has none. `chennai gui` says by name when an option has no meaning in a window.
 
 A folder that is itself named `gui` is opened with `chennai ./gui`.
 
 `chennai-gui` can also be started by itself and takes the same options as `chennai gui`; `chennai-gui --help` lists them. Without a
-path it shows recent projects and a button to open a folder.
+path it shows all projects and a button to open a folder.
 
 ## Several projects
 
@@ -47,8 +70,13 @@ and Ctrl+Tab and Ctrl+Shift+Tab to the next and the one before. Each project kee
 where it was scrolled to and what was typed but not sent. A question of a project that is not on screen waits there.
 Closing a project that is doing something asks first, and closing the window ends everything that runs for all of them.
 
-The same folder is one project: opening it again goes to it. The list of recent projects is the one of the terminal
+The same folder is one project: opening it again goes to it. The list of projects is the one of the terminal
 interface, and the first page offers to open again those that were open when either was last left.
+
+When no project is open, the first page lists [all projects](terminal.md#all-projects) with what needs attention first:
+the undecided findings of each by severity, the date of its last scan, "code changed since" and the interface that has
+it open. Type to search, choose with the arrows and press Enter, or click a project. "Read again" reads the list and the
+reports again.
 
 ![The workflows of one project beside the list of several projects](images/desktop-projects.png)
 
@@ -85,7 +113,7 @@ one in a tab.
 Cmd or Ctrl and the comma open the settings page, as do the File menu and the command palette, also while no project
 is open. It shows and changes what `~/.config/chennai/config.toml` says about how much happens at once, whether
 conversations are kept, and the provider, model and effort ([configuration](configuration.md)), and it has the theme
-of the window. Each line says when a change applies: conversations and workflows at once and keeping conversations
+of the window and the terminal to use ([Ghostty, Rex and tmux](terminals.md#in-the-desktop-interface)). Each line says when a change applies: conversations and workflows at once and keeping conversations
 apply at once, model calls and analyzers at once after chennai is started again, and provider, model and effort to
 projects and workflows that are started afterwards. Where a command-line option or an environment variable wins over
 the file, the line says which. A key of a model is never shown or written: the page names the variable that it comes
@@ -96,12 +124,31 @@ not show, and is written to another file that then takes its place. A file that 
 with what is wrong with it on the page. "Open the file" opens it in the editor of `VISUAL` or `EDITOR` when that one
 has a window of its own, and otherwise in what the system opens a text file with.
 
+## The terminal
+
+An editor that draws in a terminal, such as Vim, opens in Ghostty, Rex or tmux. "Open in the terminal interface", in the File
+menu and the command palette, starts `chennai` there on the project that is shown, and the window stays as it is. Which
+terminal is used, and what the terminal interface is given, is on the page [Ghostty, Rex and tmux](terminals.md#in-the-desktop-interface).
+
 ## What it shows
 
 ### Overview
 
 Overview has the open findings by severity and kind, the files with the most of them, what was left out or not
 assessed with the reason, and what did the analysis. A click on a number lists those findings.
+
+#### Findings over time
+
+Below the counts, a chart has a column for each scan and audit that was run in Workflows (or with `:run` in the
+terminal interface) and is kept with the project. A column shows its open findings by severity, with the first letter of
+each severity in its parts and the numbers below, and a `*` when the run did not look at everything. Scans and audits
+have charts of their own, as do runs limited to a change or given an objective, because their counts cannot be compared.
+Choosing a column opens the [comparison](#comparing-runs) of that run with the one before it in the same chart.
+
+The counts are those of the report of the run: the reported findings that no decision had set aside at that time. A lower
+column does not show that a finding was fixed. Only finished runs whose record and report this chennai sealed count,
+at most the 20 newest scans and audits of the project. A `chennai scan` in a shell keeps no run folder, so it has no
+column.
 
 ### Findings
 
@@ -110,6 +157,16 @@ filtered by words and severity and grouped. Several findings can be ticked and a
 together, and undone together. Other tabs explain the finding and show its evidence. Ticked findings can also be
 compared side by side (`v`, up to four) and patched at once (`p`), which asks first because each patch is a run of a model. The list says which languages are still being looked
 at or were not analyzed, and marks what an audit found and the rules did not.
+
+#### Triage
+
+`T`, the "Triage" button below the list and "Triage the findings" in the palette go through the undecided findings of
+the list one at a time, as [in the terminal interface](terminal.md#triage). The page says how far the round is and what
+was decided, and shows why the finding is dangerous, how it is usually fixed, its path and the code. `a` accepts, `x`
+dismisses (the reason is asked for), `z` postpones and `s` skips, and each goes to the next finding. `u` takes the last
+step back. `p` and `n` walk the path, `e` gives the words the whole page and back, `o` opens the editor, and Esc leaves
+with a summary. Each has a button of the same name. A round stays while another page is looked at, and ends when a
+finding is opened from elsewhere. Patches are on the Workflows page, so `F` of the terminal interface is not here.
 
 ### Files
 
@@ -157,7 +214,34 @@ and "What was not covered" shows that part of the report. A patch is shown as a 
 yourself: the window changes no code. What is copied is the patch as it was written; the window says when it holds
 characters that are not seen, or when it cannot be copied. Audits, patches and questions need the key of a model. The runs are those of the
 `chennai` program, which has to be beside `chennai-gui` or on PATH. How many run at once is set in the `[limits]` table
-of `~/.config/chennai/config.toml`, as for the terminal interface. There are no desktop notifications.
+of `~/.config/chennai/config.toml`, as for the terminal interface.
+
+#### Comparing runs
+
+"Compare with..." (`d`) on a finished scan or audit opens a page that compares its report with that of the run of the
+same kind before it. Without one, or with the "Compare with..." button of the page, another run of the project, the
+`report.json` of the reports folder or a report file is chosen. The page lists what is new, what changed and how, what
+is no longer reported or not seen, and what is unchanged, which is folded (`u`). The words and the rules are those of
+[`chennai diff`](reports.md): a finding that is missing is never called fixed. The severities above the list filter it,
+and a finding opens its page, or its place in Files when the project does not have it. A finished run also says how many
+findings are new since the one before it. The Export button saves the comparison as Markdown or JSON. A report of another
+version of the format is not read, and the page says why.
+
+### Notifications
+
+While the window is not in front, the system is told when a workflow ends as done, partial or failed, when the agent has
+answered or could not, when a project asks a question as it is opened, and when an analysis fails. A run that is stopped
+by hand is not told. A notification names the project and counts, never code, paths or words of the model. Events that
+come within two seconds of each other are one notification. They are on unless "Notifications" in the settings is off.
+
+| System | How it is sent | A click on it |
+| --- | --- | --- |
+| macOS, `chennai-gui` as a program | `osascript`, under the name of Script Editor | Does not come back to the window |
+| macOS, in an app bundle | The notification centre, which asks for permission | Brings the window to the project and the page |
+| Linux | The notification service of the desktop (`org.freedesktop.Notifications`) | The same, as far as the desktop raises the window |
+| Windows | A toast, after `chennai-gui` has registered its name for the user | The same, as far as Windows raises the window |
+
+The system decides whether a notification is shown: its settings and its do not disturb mode apply.
 
 ### Agent
 
@@ -235,7 +319,10 @@ Nord, One Half Light, Rose Pine and Rose Pine Dawn, and Solarized Light, whose l
 release. "As Ghostty" follows the `theme` of the Ghostty config, a light and a dark one included, and the colours that
 the config sets itself. Where a colour of a theme cannot be read on its background, the window uses one that can.
 
-`--theme` takes `light`, `dark`, `system`, `ghostty` or the name of a theme.
+`--theme` takes `light`, `dark`, `system`, `ghostty` or the name of a theme. What was chosen in the window, or with
+`--theme`, is kept in `gui.json` and counts. Until then the window follows `theme` in
+[config.toml](configuration.md#config-file), which the terminal interface uses too; `auto`, `no-color` and `16-color`
+there mean `System`. Below the list the window says when two severities of a theme are hard to tell apart.
 
 ## Keys
 
@@ -253,7 +340,7 @@ can blur.
 
 ## What it keeps
 
-The theme, the size of code text, whether long lines wrap, the size of the window and the section are kept in
+The theme (and whether it was chosen), the size of code text, whether long lines wrap, the size of the window and the section are kept in
 `~/.config/chennai/gui.json`, the list of projects in `~/.config/chennai/sessions.json`, and the tabs of each project in
 `~/.config/chennai/tabs.json`. Decisions go to the
 same file in the project as those of `chennai triage`. The program contacts nothing by itself. The analyzers and the model

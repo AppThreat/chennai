@@ -54,7 +54,7 @@ setup for a team, and how to connect any other agent over MCP.
 The first screen is the list of findings, with the path of the chosen one and its code side by side. `/` searches
 them and `w` groups them by file, call, CWE or severity. Ctrl+P finds any view, command, tool or finding by what it
 does. Several projects can be open at once, and scans, audits, patches and SBOMs run beside them as workflows. Dark,
-light, 16-color and no-color themes are built in.
+light, 16-color and no-color themes are built in, as are eight color themes, and Ghostty themes are read too.
 
 ![The palette of Ctrl+P](docs/images/terminal-palette.svg)
 
@@ -114,7 +114,7 @@ More about it is in [the desktop interface](docs/desktop.md).
 | blint | ELF/PE/Mach-O/WASM binaries, Android APK/AAB, iOS IPA | binary metadata, hardening findings, capability reviews, symbols, strings, SBOM components, Android and iOS behaviours |
 
 The analyzer is chosen from the target: atom languages start the Scala engine, Rust, Go, Kotlin and .NET their own
-analyzers, and a binary, APK or IPA file (by extension or first bytes) goes to blint. A Maven or Gradle project
+analyzers, and a binary, APK or IPA file (by extension or first bytes) goes to blint. A jar, war, ear or aar file goes to atom. A Maven or Gradle project
 counts as Kotlin when it has more `.kt` than `.java` files outside its tests. A folder that already holds a `.atom`
 file is opened as an atom, whatever its language.
 
@@ -169,8 +169,11 @@ Kotlin needs `kosi` and a JDK; .NET needs `dosai`; binaries need `blint`. The fu
 - [Reports and exports](docs/reports.md): HTML, SARIF, CycloneDX VDR, JSON and `chennai diff`.
 - [`chennai mcp`](docs/agent.md#chennai-mcp) serves the analysis to another agent. [`chennai setup agents`](docs/agents.md) connects the common ones.
 - [`--sandbox`](docs/sandbox.md) runs the analyzers without a network and with only the files they need.
+- [`chennai projects`](docs/terminal.md#all-projects) lists every project with what was found in it, and both interfaces start with that list.
 - [`chennai session`](docs/project-files.md#cleaning-up-chennai-session) shows and removes what chennai wrote.
-- [Configuration](docs/configuration.md): options, environment variables and the config file.
+- [Configuration](docs/configuration.md): every option, environment variable, config key and settings file.
+- [Ghostty, Rex and tmux](docs/terminals.md): open chennai and your editor in one of these terminals.
+- [Editors](docs/editors.md): `chennai lsp` shows the findings in the code of your editor, and records your decisions.
 
 </details>
 

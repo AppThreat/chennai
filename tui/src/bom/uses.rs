@@ -121,7 +121,10 @@ pub fn load(
 
     let mut command = Launch::new(Tool::Atom, &super::find_atom()?);
     command.reads(source).writes(work.path());
-    command.arg("callsites").arg("--reuse-atom").arg("-l").arg(&atom.language);
+    command.arg("callsites").arg("--reuse-atom").arg("-l").arg(&atom.language).arg("--no-build-tools");
+    // With another SBOM atom builds the atom again, and must not read the cache for that.
+    command.arg("--parse-report").arg(work.path().join("rebuild.parse.json"));
+    let _cache = super::atom_cache::give(&mut command, source)?;
     command.arg("-o").arg(&copy).arg("-s").arg(&slice);
     if let Some(bom) = bom_for(source, reports) {
         command.arg("--bom-file").arg(&bom).reads(&bom);
@@ -137,7 +140,7 @@ pub fn load(
         let said = String::from_utf8_lossy(&said);
         let error = said.lines().find(|l| l.to_ascii_lowercase().contains("error")).unwrap_or("no slice was written");
         return Err(format!(
-            "atom could not list the uses of packages ({}). This needs atom 4 or later.",
+            "atom could not list the uses of packages ({})",
             clip(error, 200)
         ));
     }
@@ -160,7 +163,11 @@ fn parse(text: &str) -> Result<Vec<Use>, String> {
 
 /// The SBOM that an analysis of the project at `source` is made with: the one in the reports folder,
 /// or else the one in the project.
+/// The reports folder of a part of the project stands for that of the project, so that every step
+/// of a scan has the same SBOM: atom builds an atom again when it gets another one.
 pub fn bom_for(source: &Path, reports: &Path) -> Option<PathBuf> {
+    let part = reports.parent().filter(|p| p.file_name().is_some_and(|n| n == "parts"));
+    let reports = part.and_then(Path::parent).unwrap_or(reports);
     sbom(reports).or_else(|| sbom(source))
 }
 
@@ -255,6 +262,18 @@ fn lines(out: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_part_of_a_project_uses_the_bom_that_the_first_analysis_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let (project, reports) = (dir.path(), dir.path().join("out"));
+        let part = reports.join("parts").join("python");
+        std::fs::create_dir_all(&part).unwrap();
+        for bom in [project.join("sbom-a.cdx.json"), reports.join("sbom-a.cdx.json")] {
+            std::fs::write(bom, "{}").unwrap();
+        }
+        assert_eq!(super::bom_for(project, &part), super::bom_for(project, &reports));
+    }
+
     use super::*;
 
     const FIXTURE: &str = r#"{"callsites":[

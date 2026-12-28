@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The icon of chennai: a lens over the path of a value through code. It keeps to the grid of
+       macOS icons (a rounded square of 824 in 1024). The PNG files beside it are drawn from it. -->
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b4a7e"/>
+      <stop offset="1" stop-color="#13213d"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#ground)"/>
+  <rect x="104" y="104" width="816" height="816" rx="182" fill="none" stroke="#8fa9d6" stroke-opacity="0.45" stroke-width="8"/>
+  <line x1="600" y1="600" x2="765" y2="765" stroke="#ffffff" stroke-width="100" stroke-linecap="round"/>
+  <circle cx="455" cy="455" r="215" fill="#0d1830" stroke="#ffffff" stroke-width="72"/>
+  <polyline points="355,520 455,400 555,480" fill="none" stroke="#ffb02e" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="355" cy="520" r="42" fill="#ffb02e"/>
+  <circle cx="455" cy="400" r="42" fill="#ffb02e"/>
+  <circle cx="555" cy="480" r="42" fill="#ffb02e"/>
+</svg>

@@ -173,9 +173,13 @@ mod tests {
         other.try_lock().unwrap();
         assert!(take_from(&limit, Kind::Analyzer, || true).is_none());
         drop(other);
-        let first = take_from(&limit, Kind::Analyzer, || true).expect("the place is free");
+        // A program that another test starts just now holds the file too, until it runs.
+        let start = std::time::Instant::now();
+        let late = || start.elapsed() > Duration::from_secs(10);
+        let first = take_from(&limit, Kind::Analyzer, late).expect("the place is free");
         assert!(try_take(&limit, Kind::Analyzer).is_none());
         drop(first);
-        assert!(try_take(&limit, Kind::Analyzer).is_some());
+        let start = std::time::Instant::now();
+        assert!(take_from(&limit, Kind::Analyzer, || start.elapsed() > Duration::from_secs(10)).is_some());
     }
 }

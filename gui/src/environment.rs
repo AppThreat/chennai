@@ -11,7 +11,7 @@ pub type Ready = Arc<OnceLock<()>>;
 
 /// Taken from the shell when the program does not have them: what Java programs need, and the
 /// variables of chennai's model.
-const IF_MISSING: [&str; 8] = [
+const IF_MISSING: [&str; 9] = [
     "JAVA_HOME",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -20,6 +20,7 @@ const IF_MISSING: [&str; 8] = [
     "CHENNAI_PROVIDER",
     "CHENNAI_MODEL",
     "CHENNAI_BASE_URL",
+    "CHENNAI_TERMINAL",
 ];
 
 /// Whether nothing of a terminal is connected. `chennai gui` leaves its terminal for errors.
@@ -161,7 +162,7 @@ mod tests {
         // Its profile prints a greeting, then it runs the script it is given.
         let shell = fake(
             dir.path(),
-            "echo welcome; unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL OPENAI_API_KEY CHENNAI_PROVIDER CHENNAI_MODEL CHENNAI_BASE_URL; export PATH=/opt/tools:/usr/bin JAVA_HOME=/opt/java ANTHROPIC_API_KEY=theirs OTHER=x\n\
+            "echo welcome; unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL OPENAI_API_KEY CHENNAI_PROVIDER CHENNAI_MODEL CHENNAI_BASE_URL CHENNAI_TERMINAL; export PATH=/opt/tools:/usr/bin JAVA_HOME=/opt/java ANTHROPIC_API_KEY=theirs OTHER=x\n\
              test \"$1\" = -ilc && test \"$(pwd)\" = / && exec /bin/sh -c \"$2\"",
         );
         let found = shell::ask(&shell, shell::LIMIT).expect("an answer");

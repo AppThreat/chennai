@@ -15,10 +15,13 @@ import scala.util.Try
   * atom reads Scala from class files, which it unpacks into a temporary folder that is gone
   * afterwards. The lines in such an atom are those of the source, so with the name of the source
   * file a place can be read, and it is seen to be in the project and not in a dependency.
+  *
+  * An atom of a package, such as a jar, has no sources. Its classes are named as in the package.
   */
 object SourceNames:
 
   private val ClassFile = """.*[/\\]jimple2cpg-\d+[/\\](.+)\.class""".r
+  private val Package   = """(?i).*\.(?:jar|war|ear|aar)""".r
   private val Definition =
       """(?m)^[ \t]*(?:[a-z]+(?:\[\w+\])?[ \t]+)*(?:class|object|trait|enum)[ \t]+(\w+)""".r
   private val NoSources = Set("target", "node_modules")
@@ -34,9 +37,13 @@ object SourceNames:
             cpg.namespaceBlock.map(n => (n, PropertyNames.FILENAME, n.filename)).l
     val compiled = named.collect { case (node, key, ClassFile(name)) => (node, key, name) }
     if compiled.nonEmpty then
-      val sources = scalaFiles(Paths.get(root))
+      val names = compiled.map(_._3).distinct
       val sourceOf =
-          compiled.map(_._3).distinct.flatMap(name => source(name, sources).map(name -> _)).toMap
+          if cpg.metaData.root.l.exists(Package.matches) then
+            names.map(name => name -> s"${name.replace('\\', '/')}.class").toMap
+          else
+            val sources = scalaFiles(Paths.get(root))
+            names.flatMap(name => source(name, sources).map(name -> _)).toMap
       val diff = BatchedUpdate.DiffGraphBuilder()
       for
         (node, key, name) <- compiled

@@ -1,6 +1,8 @@
 //! Agent configuration loaded from `~/.config/chennai/config.toml`, environment variables, and CLI
 //! overrides. Follows the convention: CLI > env > config file > defaults.
 
+pub mod file;
+
 use serde::Deserialize;
 use crate::agent::budget::{AUDIT_TOKEN_BUDGET, DEFAULT_TOKEN_BUDGET};
 use std::collections::BTreeMap;
@@ -75,6 +77,9 @@ struct FileConfig {
     conversations: Option<bool>,
     /// Where chennai keeps what it makes for projects.
     work_dir: Option<PathBuf>,
+    /// The terminal that chennai opens. Any value is taken here, so that a wrong one does not
+    /// lose the rest of the file; [`crate::terminals::resolve`] reports it.
+    terminal: Option<toml::Value>,
 }
 
 /// The `[limits]` table of the config file: how much an interface with several sessions does at
@@ -270,6 +275,36 @@ impl Config {
         let conversations = file_cfg.conversations.unwrap_or(true);
 
         Config { conversations, provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, compaction_tokens, role_models, role_efforts, debug: false, orchestrate, max_subagents, turn_budget, token_budget, requested_token_budget }
+    }
+
+    /// The value of `terminal` in the text of a config file.
+    pub(crate) fn terminal_in(text: &str) -> Option<toml::Value> {
+        toml::from_str::<FileConfig>(text).ok()?.terminal
+    }
+
+    /// `theme` of the config file of the user: a word, or why it is none.
+    pub fn theme() -> Option<Result<String, String>> {
+        // By itself, so that a wrong value of another key does not take it away.
+        let table = std::fs::read_to_string(Self::config_path()).ok()?.parse::<toml::Table>().ok()?;
+        table.get("theme").map(|value| match value.as_str().map(str::trim) {
+            Some(word) if !word.is_empty() => Ok(word.to_string()),
+            _ => Err(format!("theme in {} is not the name of a theme", Self::config_path().display())),
+        })
+    }
+
+    /// `rescan` of the config file of the user: whether saving a file analyzes the code again,
+    /// or why it is neither.
+    pub fn rescan_on_save() -> Result<bool, String> {
+        Self::rescan_in(&std::fs::read_to_string(Self::config_path()).unwrap_or_default())
+    }
+
+    pub(crate) fn rescan_in(text: &str) -> Result<bool, String> {
+        let table = text.parse::<toml::Table>().unwrap_or_default();
+        match table.get("rescan").map(|value| value.as_str()) {
+            None | Some(Some("ask")) => Ok(false),
+            Some(Some("on-save")) => Ok(true),
+            Some(_) => Err("rescan in config.toml is ask or on-save; ask counts".into()),
+        }
     }
 
     /// Why chennai would not read `text` as its config file, and so would go by none of it.

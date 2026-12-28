@@ -17,6 +17,11 @@ recon → sink-hunter → taint-prover → auth-boundary → bypass-hunter → s
 chennai audit ./app --json --objective "Audit for command injection and path traversal"
 ```
 
+`chennai audit` takes several options of `chennai scan` too: `--rules FILE` adds rules of your own, `--baseline FILE`
+leaves out the findings that the file lists, `--min-severity` leaves lower severities out of the Markdown reports and
+the exports, `--export` also writes `html`, `sarif`, `vdr` or `advisory` files, and `--schema v1` prints the `--json`
+document in the old shape.
+
 The rules of [`chennai scan`](scan.md) run first and cost no tokens. The roles get their findings and the paths that
 the rules left out, and look for what fixed rules cannot see. The refuter reviews those findings like any other.
 
@@ -294,7 +299,10 @@ chennai patch F-89064c1a ./app --test-command "npm test"
 copies in a temporary directory and changes nothing in the project. One agent writes the fixes. Code
 then applies each to a copy and analyzes that copy again, and a second agent, which is not told what the
 first one thought, looks for a reason against it. The patches go to `patches/<finding>/` in the reports
-directory, with `patches.md` and `patches.json`. Nothing is committed or pushed.
+directory, with `patches.md` and `patches.json`. Nothing is committed or pushed. `patches.json` is
+sealed with your key and names a digest of each patch and of the files it was made for, so the
+[preview of the terminal interface](terminal.md#fixes) can tell a patch of yours from one that came with a
+project, and a file that has changed since. Press `F` on a finding to see its patches.
 
 Each patch has one of these states:
 
@@ -310,6 +318,6 @@ Each patch has one of these states:
 `--max-patches` (1 to 3, default 3) limits the number of patches and `--token-budget` (default 400000) what
 they may cost, `--report` names another saved report, and the model options of `chennai audit` work here
 too. The project's own tests run only with `--test-command`, with a shell and outside a container, because they
-run code of the project. Keys of the model provider are not passed on to them. When the project has a file
+run code of the project, for at most `--test-timeout` seconds (600 by default). Keys of the model provider are not passed on to them. When the project has a file
 `.chennai/patch-guidelines.md`, the first agent follows it for style and method. The command exits with
 status 1 when no patch is verified or reviewed. Read every patch before you use it.

@@ -18,6 +18,16 @@ chennai setup agents --work-dir ~/chennai-work     # writes it into the server's
 
 What `.chen` of such a project already holds is read and never changed. A new folder starts with a copy of the reports, atom and BOM in `.chen/chennai-reports`, of `.chen/triage.json` and of `.chen/facts-memory/`. What has a seal of yours there has one in the copy, and what has none is trusted no more than before. An analysis that is current is used again when the project is at the path where it was made. At another path, such as the mount of a container, the project is analyzed anew. Roles in `.chen/agents/` and the settings in `.chennai/` are part of the project and are read from it, under the same rules as always.
 
+atom keeps what it parsed, and what it learned about a C compiler, in a cache that is never in the project: a project
+that shipped one could hide findings. It is `atom/<name>-<hash>/cache` below your cache folder (`CHENNAI_CACHE_DIR`,
+by default `~/Library/Caches/chennai`, `~/.cache/chennai` or `%LOCALAPPDATA%\chennai\cache`), or below the work folder
+that you name. Each project has its own, which only you can read. A run that cannot keep it uses a temporary one.
+That is so also when the cache or work folder that you name is inside the repository that holds the project,
+because a pull could put files there: the run says so, and the next run parses everything again. In CI, name a folder
+beside the checkout to keep the cache between runs. A repository of your home folder does not count.
+chennai removes the oldest entries of a cache that is larger than 1 GB, the cache of a project that is gone, and one
+that was not used for 30 days, and `chennai session` lists and clears it. What an earlier chennai left in `.chen/cache` is no longer read, and `session clear` removes it.
+
 The programs that chennai starts are pointed at the same folder: their temp folder, the Go build cache, the Cargo build folder of `--allow-build` and the caches of atom. The Go module cache and Cargo's home, which hold downloaded packages, stay where they are. Cargo keeps the lock file of a project that is only read in a temp folder, starting from the one of the project, which takes Cargo 1.97 or newer. With an older one the project needs an up-to-date `Cargo.lock`, which `cargo generate-lockfile` makes in a copy that can be written. rusi builds in `target` of a project that can be written even when a work folder is named, and chennai removes what that added.
 
 The key of the seals stays in `~/.config/chennai/state.key`. Only when the home folder cannot be written is it kept in the work folder, or in a folder of your own in the temp folder.
@@ -64,7 +74,7 @@ Questions and answers of an interactive session are kept in `.chen/conversations
 ## Cleaning up (`chennai session`)
 
 chennai keeps atoms, caches, reports, audit state and decisions in the `.chen` folder of a project, and
-writes `.chen/.gitignore` so that they stay out of `git status`. `chennai session` shows and removes them.
+writes `.chen/.gitignore` so that they stay out of `git status`. `chennai session` shows and removes them. (`chennai sessions`, with the `s`, lists [the interfaces that run](terminals.md#interfaces-that-run).)
 
 ```bash
 chennai session list                  # what there is, with size, age and owner
@@ -100,7 +110,7 @@ or `~/.local/share/chennai/archive` on Linux, and `%LOCALAPPDATA%\chennai\archiv
 owner can read them, because reports quote source code and the secrets found in it. A report taken out of
 an archive opens as not sealed, because a seal covers the folder of its file.
 
-For a project whose files are in a work or cache folder, `chennai session` takes the path of the project or of that folder. `--all-projects` takes no path and leaves those folders. It removes the copies of the engine's Java jars, the Go build cache that the
+For a project whose files are in a work or cache folder, `chennai session` takes the path of the project or of that folder. `--all-projects` takes no path and leaves those folders. It removes the copies of the engine's Java jars, the caches of atom, the Go build cache that the
 sandbox uses, and what ended runs of any project left behind. In the interface, `:session` shows the same,
 and a removal is shown first and needs `:session confirm`. The MCP tool `session` only lists and previews.
 

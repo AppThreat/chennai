@@ -29,6 +29,7 @@ use super::threat_model::ThreatModel;
 use super::{group, rate};
 use super::roles::{discover_roles, is_valid_role_name, resolve_role};
 use super::AgentCtx;
+use serde::Deserialize;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -106,11 +107,36 @@ impl AuditOutcome {
     /// every request. The verification stages do not count: they complete when there is nothing to
     /// check.
     pub fn assessed_nothing(&self) -> bool {
-        let asked = |s: &&StageResult| self.pipeline.contains(&s.role) && s.summary != NO_CHECKED_PATHS;
-        !self.stages.iter().filter(asked).any(|s| {
-            matches!(s.status, StageStatus::Completed | StageStatus::Truncated)
-        })
+        no_work(&self.pipeline, self.stages.iter().map(|s| (s.role.as_str(), s.summary.as_str(), s.status)))
     }
+}
+
+fn no_work<'a>(pipeline: &[String], stages: impl Iterator<Item = (&'a str, &'a str, StageStatus)>) -> bool {
+    !stages
+        .filter(|(role, summary, _)| pipeline.iter().any(|p| p == role) && *summary != NO_CHECKED_PATHS)
+        .any(|(.., status)| matches!(status, StageStatus::Completed | StageStatus::Truncated))
+}
+
+/// [`AuditOutcome::assessed_nothing`] of a written report. A report without a pipeline or without
+/// stages does not say.
+pub fn report_assessed_nothing(document: &serde_json::Value) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Stage {
+        role: String,
+        #[serde(default)]
+        summary: String,
+        status: StageStatus,
+    }
+    #[derive(serde::Deserialize)]
+    struct Ran {
+        pipeline: Vec<String>,
+        stages: Vec<Stage>,
+    }
+    Ran::deserialize(document).is_ok_and(|ran| {
+        !ran.pipeline.is_empty()
+            && !ran.stages.is_empty()
+            && no_work(&ran.pipeline, ran.stages.iter().map(|s| (s.role.as_str(), s.summary.as_str(), s.status)))
+    })
 }
 
 /// Run the deterministic audit pipeline (strict mode): a pipeline containing an
@@ -230,8 +256,12 @@ pub fn run_audit_with(
     // The files of the run that is resumed, or else those of an earlier chennai.
     let root = Path::new(ctx.source_root.as_deref().unwrap_or("."));
     let resumed = if resume { RunState::last_audit(root) } else { None };
-    if let Some(state) = &resumed {
-        ctx.run.lock().unwrap().state = state.clone();
+    {
+        let mut run = ctx.run.lock().unwrap();
+        run.objective = objective.map(str::to_string);
+        if let Some(state) = &resumed {
+            run.state = state.clone();
+        }
     }
     ctx.run_state().is_an_audit();
     let saved = |name: &str| match &resumed {
@@ -356,7 +386,8 @@ pub fn run_audit_with(
         eprintln!("[audit] Note: profile totals reflect only stages run this session, not cross-session cumulative cost.");
     }
 
-    for role_name in &pipeline_names {
+    for (number, role_name) in pipeline_names.iter().enumerate() {
+        crate::events::part(number, pipeline_names.len(), || format!("stage {role_name}"));
         if ctx.cancel.load(Ordering::Relaxed) {
             eprintln!("\n[audit] Cancelled before stage '{role_name}'.");
             break;

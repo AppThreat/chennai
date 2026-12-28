@@ -9,6 +9,38 @@ from different cases or models cannot be compared. To add one, run `chennai-benc
 | 2026-12-23 | `021638c` | GLM-5.3-Flash, effort low | audit | 3 pairs, 1 repetition | 30.0% | 100.0% (3 of 3) |
 | 2026-12-23 | the commit that adds `chennai scan` | none | scan | all 21, 1 repetition | 100.0% | 90.0% (9 of 10) |
 
+## 2026-12-28: atom 4.0.14 and chen 4.0.20
+
+Without a model. "Before" is chennai at `b591862` with atom 4.0.13 and chen 4.0.16; "now" is this change with atom
+4.0.14 and chen 4.0.20, on macOS with Apple silicon. The corpus of 43 cases gave the same verdicts both times
+(precision 93.3%, recall 70.0%), and its mean wall time for a case fell from 5.5 s to 1.8 s. The three Rust cases
+did not run, before or now, because the temporary home directory had no Rust toolchain.
+
+Seconds are those of a first and a second `chennai scan` of the same checkout, on a machine that was doing other
+work, so small differences mean nothing.
+
+| Project | Findings before | Findings | Seconds before | Seconds now |
+|---|--:|--:|--:|--:|
+| NodeGoat | 43 | 43 | 18.9, 19.6 | 18.5, 20.3 |
+| DVWA | 78 | 82 | 32.7, 18.7 | 9.1, 17.2 |
+| pygoat | 85 | 85 | 39.5, 27.0 | 15.1, 7.9 |
+| VAmPI | 3 | 3 | 9.2, 9.8 | 3.8, 4.1 |
+| java-sec-code | 57 | 57 | 16.2, 13.2 | 6.0, 5.9 |
+| juice-shop | 43 | 43 | 39.2, 41.4 | 37.5, 34.1 |
+| Damn_Vulnerable_C_Program | 184 | 184 | 9.0, 9.4 | 12.4, 9.9 |
+| hiredis | 17 | 17 | 14.2, 14.8 | 14.8, 15.4 |
+| spring-petclinic | 0 | 0 | 6.4, 6.2 | 2.6, 2.7 |
+| kanboard | 2 | 5 | 58.5, 60.8 | 80.9, 76.6 |
+
+`chennai-bench real` over DVWA, Damn_Vulnerable_C_Program, NodeGoat, VAmPI, java-sec-code, juice-shop and pygoat
+found 273 of 439 labels before and 274 now (the new one is in DVWA), with 204 findings without a label before and
+207 now.
+
+The new findings in DVWA are two uses of AES in ECB mode, and two reports of path traversal that are wrong
+(`instructions.php`, where input only chooses an entry of a fixed table, and an `unlink` of a temporary file). Those of
+kanboard are two places that switch certificate checks off when a setting says so, and one report of path traversal
+on the path of an uploaded file.
+
 ## 2026-12-24: templates, Android, .NET and checks in other functions
 
 `chennai-bench real` for the projects of the two entries below, with atom 4.0.13, chen 4.0.16, cdxgen-plugins-bin

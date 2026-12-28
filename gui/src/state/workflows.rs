@@ -1,6 +1,8 @@
 //! The state of the Workflows section: what runs and what ran for the project, which of it is
 //! chosen, and the log or result that is read.
 
+use super::comparison::{Comparison, Since};
+use chennai::compare::inside;
 use super::diff;
 use super::{Section, State};
 use chennai::agent::markdown::visible;
@@ -8,6 +10,7 @@ use chennai::findings::read_code;
 use chennai::hub::workflow::{self, Kind};
 use chennai::hub::{Hub, Past, Start, Workflow};
 use rune::{TextEdit, Tx};
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -91,12 +94,12 @@ pub struct WorkflowsState {
     asked: u64,
     /// When the times of the running ones are drawn again.
     pub ticking: Option<f64>,
-}
-
-/// The file `name` of the run folder `folder`, when it is a file inside it.
-fn inside(folder: &Path, path: &Path) -> Option<PathBuf> {
-    let (root, real) = (folder.canonicalize().ok()?, path.canonicalize().ok()?);
-    (real.starts_with(root) && real.is_file()).then_some(real)
+    /// The comparison of two reports, which takes the place of the page while it is open.
+    pub compare: Option<Comparison>,
+    /// Counts the comparisons that were asked for.
+    pub(super) compared: u64,
+    /// The new findings of finished runs, by their folders.
+    pub(super) since: HashMap<PathBuf, Since>,
 }
 
 fn lines(folder: &Path, path: &Path) -> Vec<String> {
@@ -164,7 +167,7 @@ fn result(folder: &Path) -> Content {
         all.push_str(&text);
         diffs.extend(diff::parse(&text));
     }
-    let odd = holds_hidden(&all);
+    let odd = diff::holds_hidden(&all);
     let notes = files.iter().filter(|p| p.ends_with("patches.md")).flat_map(|p| lines(folder, p)).flat_map(|l| wrapped(&l, 80)).collect();
     Content::Patch(Patch { files: diffs, notes, all, refused, odd })
 }
@@ -178,13 +181,6 @@ fn whole(path: &Path) -> Result<Vec<u8>, String> {
         return Err(format!("A file of the patch is larger than {} MiB.", MOST / 1024 / 1024));
     }
     Ok(bytes)
-}
-
-/// Whether `text` holds characters that change how it reads without being seen, beside the line
-/// ends and the mark at the start of a file that editors write.
-fn holds_hidden(text: &str) -> bool {
-    let plain = text.replace("\r\n", "\n").replace('\u{feff}', "");
-    visible(&plain) != plain
 }
 
 /// A line of words as lines of at most `width` characters, broken between words where it can be.
@@ -389,6 +385,7 @@ impl State {
             self.workflows.shown = None;
         }
         self.workflows.chosen = Some(item);
+        self.look_since();
     }
 
     pub fn move_workflow(&mut self, by: isize, tx: &mut Tx) {

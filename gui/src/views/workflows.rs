@@ -256,7 +256,7 @@ fn timeline(k: &Kit, stages: &[Stage]) -> El {
         .children(rows)
 }
 
-fn actions(k: &Kit, item: &Item, workflow: Option<&Workflow>, partial: bool) -> El {
+fn actions(k: &Kit, item: &Item, workflow: Option<&Workflow>, partial: bool, comparable: bool) -> El {
     let mut out = row().key("run-actions").w_full().gap(6.0).flex_wrap();
     let status = workflow.map(|w| w.status);
     let act = |label: &str, key: &str, change: fn(&mut State, Item, &mut Tx)| {
@@ -271,6 +271,9 @@ fn actions(k: &Kit, item: &Item, workflow: Option<&Workflow>, partial: bool) -> 
     }
     if partial {
         out = out.child(act("What was not covered  v", "open-coverage", |s, item, _| s.open_coverage(item)));
+    }
+    if comparable {
+        out = out.child(act("Compare with...  d", "compare-run", |s, item, tx| s.compare_run(item, tx)));
     }
     if status != Some(Status::Queued) {
         out = out.child(act("Log  l", "open-log", |s, item, _| s.open_log(item)));
@@ -326,12 +329,13 @@ fn detail(s: &State, k: &Kit, item: &Item) -> El {
     if !run.about.is_empty() {
         out = out.child(text(run.about.clone()).font(k.ty.ui).color(k.c.text_base).w_full().wrap().max_lines(4));
     }
+    out = out.children(super::comparison::since(s, k, item));
     let partial = run.status == Status::Partial.words();
     if partial {
         let said = "The run ended by itself, but its report does not cover everything.";
         out = out.child(text(said).key("run-partial").font(k.ty.ui).color(k.c.warning.fg).w_full().wrap());
     }
-    out = out.child(actions(k, item, workflow, partial));
+    out = out.child(actions(k, item, workflow, partial, s.can_compare(item)));
     if let Some(error) = &record.error {
         out = out.child(
             text(visible(error)).key("run-error").font(k.ty.ui).color(k.c.danger.fg).w_full().wrap().max_lines(6).selectable(true),
@@ -373,6 +377,9 @@ fn detail(s: &State, k: &Kit, item: &Item) -> El {
 }
 
 pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
+    if let Some(comparison) = &s.workflows.compare {
+        return super::comparison::view(s, k, comparison);
+    }
     let window = cx.window_size().0;
     let width = if window < 1000.0 { 220.0 } else { LIST };
     let mut out = col().key("workflows-page").w_full().h_full().min_h(0.0).padding(12.0).gap(10.0).child(starts(s, k));
@@ -490,6 +497,16 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         _ => None,
     };
     let shown = s.workflows.shown.is_some();
+    if s.workflows.compare.is_some() {
+        // The keys of the runs do not act on what is not seen.
+        match &ev.key {
+            Key::Escape => s.close_comparison(),
+            Key::Text(t) if t == "d" => s.choose_other(),
+            Key::Text(t) if t == "u" => s.toggle_unchanged(),
+            _ => return false,
+        }
+        return true;
+    }
     match &ev.key {
         Key::Up => s.move_workflow(-1, tx),
         Key::Down => s.move_workflow(1, tx),
@@ -535,6 +552,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 }
             }
             "o" => chosen.into_iter().for_each(|item| s.open_run_folder(&item, tx)),
+            "d" => chosen.into_iter().for_each(|item| s.compare_run(item, tx)),
             "c" if shown => s.copy_patch(false, tx),
             "C" if shown => s.copy_patch(true, tx),
             "x" => match workflow {

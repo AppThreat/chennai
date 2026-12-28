@@ -33,6 +33,20 @@ pub fn parse_command(line: &str) -> Option<Result<Request, String>> {
     if line == ":workflows" {
         return Some(Ok(Request::Workflows));
     }
+    if let Some(name) = line.strip_prefix(":theme").filter(|rest| rest.is_empty() || rest.starts_with(' ')) {
+        let name = name.trim();
+        return Some(Ok(Request::Theme((!name.is_empty()).then(|| name.into()))));
+    }
+    if let Some(file) = line.strip_prefix(":compare").filter(|rest| rest.is_empty() || rest.starts_with(' ')) {
+        let file = file.trim();
+        return Some(Ok(Request::Compare((!file.is_empty()).then(|| file.into()))));
+    }
+    if line == ":projects" {
+        return Some(Ok(Request::Projects));
+    }
+    if line == ":agent-pane" {
+        return Some(Ok(Request::AgentPane));
+    }
     let rest = line.strip_prefix(":run")?;
     if !rest.is_empty() && !rest.starts_with(' ') {
         return None;
@@ -417,6 +431,9 @@ impl Hub {
             if self.workflows[at].status.is_over() {
                 ended = true;
                 self.take_results(at);
+                if let Some(i) = self.index_of(session) {
+                    self.with(i, Driver::load_trend);
+                }
                 // The session takes the new analysis. One that sleeps compares when it wakes.
                 if self.workflows[at].analyzed
                     && let Some(i) = self.index_of(session)
@@ -529,6 +546,14 @@ impl Hub {
         found.filter(|p| !self.workflows.iter().any(|w| w.folder == p.folder)).cloned().collect()
     }
 
+    /// List `past` as the earlier runs of the session at `at`, as [`Hub::load_past`] does with
+    /// what it read. For tests of an interface, which cannot seal records.
+    #[doc(hidden)]
+    pub fn set_past(&mut self, at: usize, past: Vec<Past>) {
+        let Some(session) = self.sessions.get(at) else { return };
+        self.past.lock().unwrap_or_else(PoisonError::into_inner).insert(session.id, past);
+    }
+
     /// Read the runs of earlier times of the session at `at` on a thread. [`Hub::tick`] says when
     /// they are there.
     pub fn load_past(&self, at: usize) {
@@ -537,7 +562,7 @@ impl Hub {
         let (folder, id) = (driver.reports_dir().join(workflow::RUNS), session.id);
         let (past, loaded, waker) = (self.past.clone(), self.past_loaded.clone(), self.waker.clone());
         std::thread::spawn(move || {
-            let found = read_past(&folder);
+            let found = read_past(&folder, PAST_LISTED, |_| true);
             past.lock().unwrap_or_else(PoisonError::into_inner).insert(id, found);
             loaded.store(true, Ordering::SeqCst);
             waker.wake();
@@ -549,14 +574,22 @@ impl Hub {
 const PAST_LISTED: usize = 30;
 const PAST_LOOKED_AT: usize = 10_000;
 
-/// The sealed records of the newest run folders in `runs`.
-fn read_past(runs: &Path) -> Vec<Past> {
+/// Whether the run folder `name` is that of a scan or an audit, which leave a report.
+pub fn reports(name: &str) -> bool {
+    // The time has a dash of its own, and the kind comes after it.
+    matches!(name.split('-').nth(2), Some("scan" | "audit"))
+}
+
+/// The sealed records of the newest `most` run folders in `runs` whose name is `wanted`, the latest
+/// first. It reads files.
+pub fn read_past(runs: &Path, most: usize, wanted: impl Fn(&str) -> bool) -> Vec<Past> {
     if !runs.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return Vec::new();
     }
     let entries = std::fs::read_dir(runs).into_iter().flatten().flatten().take(PAST_LOOKED_AT);
     let mut folders: Vec<_> = entries
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| wanted(&e.file_name().to_string_lossy()))
         .map(|e| (e.file_name(), e.path()))
         .collect();
     // A name begins with the time.
@@ -566,7 +599,7 @@ fn read_past(runs: &Path) -> Vec<Past> {
         let running = workflow::is_followed(&folder);
         Some(Past { name: crate::views::one_line(&name.to_string_lossy()), folder, record, running })
     };
-    folders.into_iter().take(PAST_LISTED).filter_map(read).collect()
+    folders.into_iter().take(most).filter_map(read).collect()
 }
 
 /// A folder for a new run below the reports of the session.

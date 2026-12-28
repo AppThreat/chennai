@@ -1,14 +1,18 @@
 //! The subcommands, apart from those of an audit.
 
+use chennai::views::escaped_json;
 use super::args::*;
+use super::setup_terminal;
+use chennai::terminals::Choice;
 use super::audit::{init_threat_model, run_audit_subcommand, write_patches};
-use super::{begin, exit_unreadable, use_rules};
+use super::{begin, exit_unreadable, scan_many, shell_files, use_rules};
 use chennai::agent::report::{Report, View};
 use chennai::agent::{self, AgentCtx};
 use chennai::bom::{self, BomStore};
 use chennai::config::Config;
 use chennai::engine::Engine;
 use chennai::model::{OpenInfo, Summary};
+use chennai::outside;
 use chennai::shared::places;
 use chennai::shared::programs::RealPath;
 use chennai::startup::{
@@ -22,11 +26,17 @@ use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 /// Dispatch a subcommand and exit.
-/// Run `cmd`. `work_dir` is what `--work-dir` named, which `setup agents` writes down.
-pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
+/// Run `cmd`. `work_dir` is what `--work-dir` named, which `setup agents` writes down, and `flag`
+/// what `--terminal` named.
+pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Choice>) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
         // `main` opens the window, because it takes the options that come before the command.
-        CliCommand::Gui { .. } => unreachable!("handled before the other commands"),
+        CliCommand::Gui { .. }
+        | CliCommand::Sessions { .. }
+        | CliCommand::Workspace { .. }
+        | CliCommand::AgentPane { .. } => {
+            unreachable!("handled before the other commands")
+        }
         CliCommand::Setup { what: Some(SetupCommand::Agents { agents, allow_analysis, allow_exploits, allow_dir, remove, list, dry_run }) } => {
             let mut arguments = Vec::new();
             for dir in allow_dir {
@@ -62,6 +72,9 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
             }
             Ok(())
         }
+        CliCommand::Setup { what: Some(SetupCommand::Terminal { choice, list, dry_run }) } => {
+            setup_terminal::run(*choice, flag, *list, *dry_run)
+        }
         CliCommand::Setup { what: None } => {
             let npm = bom::find_npm()
                 .ok_or_else::<Box<dyn std::error::Error>, _>(|| "npm not found on PATH. Install Node.js first.".into())?;
@@ -72,7 +85,8 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
                 Ok(_) => {
                     eprintln!("\nSetup complete. You can now run chennai on a project directory.");
                     eprintln!("  chennai /path/to/project");
-                    offer_agents()
+                    offer_agents()?;
+                    setup_terminal::offer(flag)
                 }
                 Err(e) => Err(format!("npm install failed:\n{e}").into()),
             }
@@ -189,9 +203,10 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
             println!("{}", made.display());
             Ok(())
         }
+        CliCommand::Projects { action, json } => super::projects::run(action.as_ref(), *json),
         CliCommand::Scan {
-            path, source, engine, since, reports_dir, json, export, min_severity, fail_on, rules, list_rules, baseline,
-            threat_model, allow_build,
+            path, more, source, engine, since, reports_dir, json, export, min_severity, fail_on, rules, list_rules,
+            baseline, threat_model, allow_build, format, watch,
         } => {
             use_rules(rules);
             if *list_rules {
@@ -209,12 +224,31 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
                 allow_build: *allow_build,
             };
             let view = View { min_severity: min_severity.map(Into::into), include_low_value: false };
+            let json = *json || *format == Some(PrintFormat::Json);
+            if !more.is_empty() {
+                if *watch {
+                    exit_unreadable("--watch looks after one project: name one folder, or scan several without it");
+                }
+                let asked = scan_many::Asked { view, exports: export, fail_on: fail_on.map(Into::into), json };
+                return scan_many::run(options, more, &asked);
+            }
             begin(&options.path);
+            if *watch {
+                super::watch::watch(&options, &view, export, json);
+            }
+            let bar = outside::command_progress(outside::Settings::load().progress);
             let outcome = scan::run::run(&options, &view, export).unwrap_or_else(|e| exit_unreadable(&e));
-            if *json {
-                println!("{}", serde_json::to_string_pretty(&outcome.document)?);
+            drop(bar);
+            if outcome.failed.is_none() {
+                scan_many::remember(&options);
+            }
+            if json {
+                println!("{}", escaped_json(&serde_json::to_string_pretty(&outcome.document)?));
             } else {
-                print!("{}", outcome.markdown);
+                let findings = Report::parse(outcome.document.clone()).map(|r| r.findings).unwrap_or_default();
+                let root = options.source.as_deref().unwrap_or(&options.path);
+                let places = outside::say::places_of(&findings);
+                print!("{}", outside::say::printed(&outcome.markdown, places, root));
             }
             if let Some(reason) = &outcome.failed {
                 exit_unreadable(&format!("nothing was assessed: {reason}\n`chennai doctor` says what is missing for this project."));
@@ -246,7 +280,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
             begin(&options.path);
             let surface = scan::run::surface(&options).unwrap_or_else(|e| exit_unreadable(&e));
             if *json {
-                println!("{}", serde_json::to_string_pretty(&surface)?);
+                println!("{}", escaped_json(&serde_json::to_string_pretty(&surface)?));
             } else {
                 println!("{}", surface.render());
             }
@@ -331,6 +365,18 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
             mcp::Server::new(options).serve(io::stdin().lock(), io::stdout().lock())?;
             Ok(())
         }
+        CliCommand::Lsp { .. } => {
+            use_rules(&[]);
+            shared::run::sweep();
+            let options = chennai::lsp::Options {
+                program: std::env::current_exe()?,
+                every: std::time::Duration::from_secs(2),
+            };
+            let status = chennai::lsp::serve(io::BufReader::new(io::stdin()), io::stdout().lock(), options)?;
+            shared::run::exit(status);
+        }
+        CliCommand::Completions { shell } => Ok(shell_files::completions(*shell, &mut io::stdout().lock())?),
+        CliCommand::Man { folder } => Ok(shell_files::manual(folder.as_deref(), &mut io::stdout().lock())?),
         CliCommand::Analyze { path, engine } => {
             let path = path.clone().unwrap_or_else(|| PathBuf::from("."));
             begin(&path);
@@ -345,7 +391,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
             let path = path.as_deref().unwrap_or(Path::new("."));
             let report = scan::doctor::examine(path, engine.as_deref()).unwrap_or_else(|e| exit_unreadable(&e));
             if *json {
-                println!("{}", serde_json::to_string_pretty(&report.json())?);
+                println!("{}", escaped_json(&serde_json::to_string_pretty(&report.json())?));
             } else {
                 print!("{}", report.text());
             }
@@ -372,9 +418,13 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
             let (old, new) = (read(old), read(new));
             let diff = agent::diff::diff(&old, &new);
             if *json {
-                println!("{}", serde_json::to_string_pretty(&diff)?);
+                println!("{}", escaped_json(&serde_json::to_string_pretty(&diff)?));
             } else {
-                print!("{}", diff.render_text());
+                let entries = [&diff.new, &diff.no_longer_reported, &diff.not_seen, &diff.changed, &diff.unchanged];
+                let places = entries.into_iter().flatten().map(|e| (e.file.as_str(), e.line));
+                let root = new.path.as_deref().map(Path::new).filter(|p| p.is_absolute());
+                let text = diff.render_text();
+                print!("{}", root.map_or_else(|| text.clone(), |root| outside::say::printed(&text, places, root)));
             }
             if *fail_on == Some(FailOn::New) {
                 if !diff.new_complete {
@@ -410,7 +460,7 @@ fn run_session(action: &SessionCommand) -> Result<(), String> {
             let listing = plan::list(&project(path), archives.as_deref())?;
             let files = matches!(action, SessionCommand::Show { .. });
             match (json, files) {
-                (true, _) => println!("{}", pretty(listing.json(files))?),
+                (true, _) => println!("{}", escaped_json(&pretty(listing.json(files))?)),
                 (false, true) => print!("{}", listing.show()),
                 (false, false) => print!("{}", listing.words()),
             }
@@ -428,7 +478,7 @@ fn run_session(action: &SessionCommand) -> Result<(), String> {
     };
     if options.dry_run {
         match options.json {
-            true => println!("{}", pretty(plan.json())?),
+            true => println!("{}", escaped_json(&pretty(plan.json())?)),
             false => println!("{}Nothing was changed.", plan.words()),
         }
         return Ok(());
@@ -453,7 +503,7 @@ fn run_session(action: &SessionCommand) -> Result<(), String> {
         false => plan::apply(&plan, archives.as_deref())?,
     };
     match options.json {
-        true => println!("{}", pretty(serde_json::json!({"plan": plan.json(), "done": done.json()}))?),
+        true => println!("{}", escaped_json(&pretty(serde_json::json!({"plan": plan.json(), "done": done.json()}))?)),
         false => print!("{}", done.words()),
     }
     if !done.failed.is_empty() {
@@ -492,7 +542,8 @@ fn run_triage(action: Option<&TriageCommand>, path: &Path, report: Option<&Path>
     use agent::triage::{self, Decisions, POSTPONE_DAYS, Triage, TriageState};
     let (root, report, mut decisions) = open_report(path, report)?;
     let Some(action) = action else {
-        return Ok(agent::markdown::plain_list(&report.findings));
+        let places = outside::say::places_of(&report.findings);
+        return Ok(outside::say::printed(&agent::markdown::plain_list(&report.findings), places, &root));
     };
     let (id, triage) = match action {
         TriageCommand::Accept { id, reason } => {
@@ -534,7 +585,9 @@ fn run_triage(action: Option<&TriageCommand>, path: &Path, report: Option<&Path>
     };
     decisions.save(&root)?;
     let (title, place) = (&finding.title, agent::markdown::plain_place(finding));
-    Ok(agent::markdown::visible(&format!("{} {title} ({place}): {done}. The next run uses it.", finding.id)))
+    let said = agent::markdown::visible(&format!("{} {title} ({place}): {done}. The next run uses it.", finding.id));
+    let at = [(finding.sink.file.as_str(), finding.sink.line)];
+    Ok(outside::say::printed(&said, at.into_iter(), &root))
 }
 
 /// Build the full system prompt for a given project path (dump mode — no BOM enrichment).
@@ -632,7 +685,7 @@ fn offer_agents() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Ask a question in the terminal, where Enter means `default`.
-fn agreed(question: &str, default: bool) -> io::Result<bool> {
+pub(super) fn agreed(question: &str, default: bool) -> io::Result<bool> {
     eprint!("{question} {} ", if default { "[Y/n]" } else { "[y/N]" });
     let mut answer = String::new();
     io::stdin().read_line(&mut answer)?;

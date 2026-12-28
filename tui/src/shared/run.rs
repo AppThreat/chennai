@@ -494,6 +494,8 @@ pub struct Launch {
     stdin: Option<Stdio>,
     stdout: Option<Stdio>,
     stderr: Option<Errors>,
+    /// Whether what the program prints is a message, which goes to standard error.
+    messages: bool,
     /// Nothing is read from the result, so what a sandbox refused is not asked for.
     unchecked: bool,
     /// Whether the program is chennai.
@@ -555,6 +557,7 @@ impl Launch {
             stdin: None,
             stdout: None,
             stderr: None,
+            messages: false,
             unchecked: false,
             itself: false,
             scratch: None,
@@ -611,6 +614,17 @@ impl Launch {
 
     pub fn stdout(&mut self, stdout: impl Into<Stdio>) -> &mut Self {
         self.stdout = Some(stdout.into());
+        self
+    }
+
+    /// What the program prints is a message for the user and not a result. It goes to standard
+    /// error without its control characters, and nowhere while an interface is open.
+    pub fn stdout_as_messages(&mut self) -> &mut Self {
+        if crate::shared::screen_in_use() {
+            self.stdout = Some(Stdio::null());
+        } else {
+            (self.stdout, self.messages) = (Some(Stdio::piped()), true);
+        }
         self
     }
 
@@ -804,8 +818,12 @@ impl Launch {
             Errors::Inherit if quiet => Errors::Null,
             errors => errors,
         };
-        // In a sandbox the errors come through chennai, which looks in them for refusals.
+        // Messages of a program can name files of the project, so what is meant for the terminal
+        // goes through chennai, which takes the control characters out. In a sandbox the errors
+        // come through it too, and it looks in them for refusals.
+        let relayed = matches!(errors, Errors::Inherit) && !self.itself;
         let (errors, forward) = match after {
+            _ if relayed => (Stdio::piped(), Some(errors)),
             Some(_) => (Stdio::piped(), (!matches!(errors, Errors::Piped)).then_some(errors)),
             None => (errors.into(), None),
         };
@@ -849,8 +867,11 @@ impl Launch {
         let note = note(command, child.id());
         #[cfg(not(unix))]
         let note = None;
+        let printed = self.messages.then(|| child.stdout.take()).flatten();
+        let printed = printed.map(|from| forward_errors(until_ended(from, child.id()), Errors::Inherit));
         let mut errors: Option<Box<dyn Read + Send>> = match (child.stderr.take(), &after) {
             (Some(pipe), Some(after)) => Some(until_ended(after.observe(pipe), child.id())),
+            (Some(pipe), None) if relayed => Some(until_ended(pipe, child.id())),
             (Some(pipe), None) => Some(Box::new(pipe)),
             (None, _) => None,
         };
@@ -862,6 +883,7 @@ impl Launch {
             _begun: begun,
             errors,
             forwarding,
+            printed,
             after: after.map(Box::new),
             failed: None,
             _scratch: self.scratch.take(),
@@ -944,7 +966,7 @@ fn forward_errors(mut from: Box<dyn Read + Send>, to: Errors) -> std::thread::Jo
     std::thread::spawn(move || {
         let mut to: Box<dyn io::Write> = match to {
             Errors::File(file) => Box::new(file),
-            Errors::Inherit => Box::new(io::stderr()),
+            Errors::Inherit => return crate::shared::relay_all(from),
             Errors::Null | Errors::Piped => Box::new(io::sink()),
         };
         let _ = io::copy(&mut from, &mut to);
@@ -1011,6 +1033,7 @@ pub struct Running {
     errors: Option<Box<dyn Read + Send>>,
     /// Passes the errors of a program in a sandbox on.
     forwarding: Option<std::thread::JoinHandle<()>>,
+    printed: Option<std::thread::JoinHandle<()>>,
     /// What to look at when a program in a sandbox has ended.
     after: Option<Box<sandbox::After>>,
     /// Why the run of a program in a sandbox has no result, which every wait says again.
@@ -1074,7 +1097,7 @@ impl Running {
             .iter_mut()
             .find(|c| c.id == self.child.id())
             .map_or_else(Vec::new, |child| std::mem::take(&mut child.unfinished));
-        if let Some(forwarding) = self.forwarding.take() {
+        for forwarding in [self.forwarding.take(), self.printed.take()].into_iter().flatten() {
             let _ = forwarding.join();
         }
         if let Some(after) = self.after.take()
@@ -1302,6 +1325,7 @@ pub fn scoped<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
 /// Leave the process with `code`, like `std::process::exit`, which drops nothing.
 pub fn exit(code: i32) -> ! {
     crate::events::finished(code, None);
+    crate::outside::leave();
     end_all();
     std::process::exit(code)
 }

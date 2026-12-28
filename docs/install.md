@@ -4,7 +4,7 @@ This page lists the ways to install chennai, what each analyzer needs, and what 
 
 ## Requirements
 
-- For atom-based analysis: an atom file (from atom 4.0.10 or later) to open. The atom file is a Code Property Graph produced by running atom against a codebase.
+- For atom-based analysis: an atom file (from atom 4.0.14 or later) to open. The atom file is a Code Property Graph produced by running atom against a codebase.
 - For Rust and Go analysis: the `rusi` / `golem` binaries, which `chennai setup` installs with cdxgen. Override resolution with `RUSI_CMD` / `GOLEM_CMD`.
 - For Kotlin analysis: the `kosi` binary from cdxgen-plugins-bin 4.6.0 or later, and a JDK, without which kosi cannot resolve the Java types. `KOSI_CMD` overrides resolution, and may also name `kosi-portable.jar`, which runs on the Java in `JAVA_HOME` or on `PATH`.
 - For .NET analysis: the `dosai` binary (use the full release). Override with `DOSAI_CMD`. The data-flow report is the primary source; the optional methods report is best-effort and will be skipped if dosai cannot load a project's assemblies.
@@ -45,7 +45,9 @@ chennai [path-to-project-or-atom-file] [options]
 
 The path is optional; when omitted, chennai analyses the current working directory (resolved to an absolute path).
 
-The [desktop interface](desktop.md) is a separate download.
+The [desktop interface](desktop.md) is a separate download. For macOS on Apple silicon it can be a disk image with
+`chennai.app`, which holds `chennai` and `chennai-engine` too: see
+[installation of the desktop interface](desktop.md#macos-on-apple-silicon-the-disk-image).
 
 ## Analyzers for Go, Rust, Kotlin, .NET and binaries
 
@@ -71,12 +73,45 @@ Install or update the required analysis tools (cdxgen, atom, atom-parsetools) an
 chennai setup
 ```
 
-This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.13 @appthreat/atom-parsetools`.
+This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.14 @appthreat/atom-parsetools@^2.0.12`.
 On macOS, Linux and Windows for x64 and arm64 it then installs the package of the sandbox engine for that machine,
 such as `@cdxgen/safer-exec-linux-arm64@^2`. When only that fails, everything but `--sandbox` works.
 
 In a terminal it then asks whether to connect the coding agents that it finds, such as Claude Code, Kiro or OpenCode.
 `chennai setup agents` does only that part. [Use chennai from your coding agent](agents.md) describes it.
+
+When it finds Ghostty or Rex, or runs inside tmux, and `terminal` is not set yet, `chennai setup` also asks once which terminal to use.
+`chennai setup terminal` does only that part. [Ghostty, Rex and tmux](terminals.md) describes it.
+
+## Shell completions and manual pages
+
+`chennai completions SHELL` prints the completions for bash, zsh, fish, PowerShell or elvish. Run
+the line of your shell once, and again after an update of chennai:
+
+```sh
+# bash, with the bash-completion package
+mkdir -p ~/.local/share/bash-completion/completions && chennai completions bash > ~/.local/share/bash-completion/completions/chennai
+# zsh: the folder has to be in fpath before compinit, so put `fpath=(~/.zfunc $fpath)` there in ~/.zshrc
+mkdir -p ~/.zfunc && chennai completions zsh > ~/.zfunc/_chennai
+# fish
+mkdir -p ~/.config/fish/completions && chennai completions fish > ~/.config/fish/completions/chennai.fish
+# elvish
+chennai completions elvish >> ~/.config/elvish/rc.elv
+```
+
+In PowerShell, add `chennai completions powershell | Out-String | Invoke-Expression` to the file that
+`$PROFILE` names.
+
+`chennai man` prints the main manual page, and `chennai man FOLDER` writes `chennai.1` and a page for
+each command into a folder:
+
+```sh
+chennai man ~/.local/share/man/man1
+man chennai-scan
+```
+
+A package such as the Homebrew formula could install both from the program that it installs: the
+completions of bash, zsh and fish, and the pages of `chennai man`.
 
 ## Tool discovery
 

@@ -298,3 +298,19 @@ fn none_is_not_reported_while_parts_are_still_looked_at() {
     let said = tree(&rt);
     assert!(said.contains("Not all of the project was looked at yet"), "{said}");
 }
+
+#[test]
+fn folders_given_by_the_system_join_the_projects_that_are_open() {
+    let (dir, mut rt) = two();
+    let third = dir.path().join("gamma with spaces");
+    std::fs::create_dir(&third).unwrap();
+    let given = vec![third.clone(), dir.path().join("not there"), "relative".into()];
+    update(&mut rt, move |s, _| chennai_gui::bridge::open_given(s, &given));
+    wait(&mut rt, |rt| name(rt) == "gamma with spaces");
+    assert_eq!(rt.state.hub.sessions().len(), 3);
+    // One that is open already is shown, not opened again.
+    let alpha = dir.path().join("alpha");
+    update(&mut rt, move |s, _| chennai_gui::bridge::open_given(s, &[alpha]));
+    wait(&mut rt, |rt| name(rt) == "alpha");
+    assert_eq!(rt.state.hub.sessions().len(), 3);
+}

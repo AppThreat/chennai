@@ -70,8 +70,8 @@ pub fn template(args: &Args) -> Template {
 pub fn find_chennai() -> Option<PathBuf> {
     let name = format!("chennai{}", std::env::consts::EXE_SUFFIX);
     let exe = std::env::current_exe().ok();
-    // `chennai.app/Contents/MacOS/chennai-gui` has three folders above its own.
-    let beside = exe.iter().flat_map(|exe| [exe.ancestors().nth(1), exe.ancestors().nth(4)]).flatten();
+    // In `chennai.app` it is beside this program in Contents/MacOS, or else beside the application.
+    let beside = exe.iter().flat_map(|exe| programs::own_folders(exe));
     beside.map(|dir| dir.join(&name)).find(|p| p.is_file()).or_else(|| programs::on_path("chennai"))
 }
 
@@ -264,6 +264,10 @@ impl State {
         }));
         if self.shown.is_none() {
             self.bring(self.hub.current().map(|s| s.id));
+        }
+        // The start page shows what this project has by now.
+        if self.shown.is_none() {
+            self.read_projects();
         }
     }
 
