@@ -350,21 +350,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut saves = Saves::new(dir.path(), &dir.path().join("reports"), crate::scan::saves::Which::Scanned).unwrap();
         let (mut now, runs, mut kept) = (Instant::now(), std::cell::Cell::new(0), Vec::new());
-        drive(
-            &mut saves,
-            || {
-                kept.push(crate::shared::sandbox::refusals().len());
-                crate::shared::sandbox::refused(crate::shared::run::Tool::Atom, "made up".into());
-                runs.set(runs.get() + 1);
-                std::fs::write(dir.path().join("a.py"), "x".repeat(runs.get())).unwrap();
-                false
-            },
-            |_| {
-                now += Duration::from_secs(2);
-                (runs.get() < 3).then_some(now)
-            },
-            |_| {},
-        );
+        // What is refused for no project would be in the report of a scan in another test.
+        let context = crate::shared::context::ProjectContext::open(dir.path());
+        let watch = || {
+            drive(
+                &mut saves,
+                || {
+                    kept.push(crate::shared::sandbox::refusals().len());
+                    crate::shared::sandbox::refused(crate::shared::run::Tool::Atom, "made up".into());
+                    runs.set(runs.get() + 1);
+                    std::fs::write(dir.path().join("a.py"), "x".repeat(runs.get())).unwrap();
+                    false
+                },
+                |_| {
+                    now += Duration::from_secs(2);
+                    (runs.get() < 3).then_some(now)
+                },
+                |_| {},
+            );
+        };
+        context.run(watch);
         assert_eq!(kept, [0, 0, 0]);
     }
 }

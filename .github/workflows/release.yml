@@ -636,6 +636,9 @@ jobs:
         env:
           PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
         run: |
+          # The disk of the Mac is small. The tests are done, so what they built can go, and after
+          # each target everything but the program.
+          if [ "$RUNNER_OS" = macOS ]; then rm -rf gui/target/*/debug gui/target/debug; df -h .; fi
           for target in $TARGETS; do
             case "$target" in
               x86_64-unknown-linux-gnu) name=chennai-gui-linux-amd64 ;;
@@ -648,6 +651,9 @@ jobs:
             cargo build --release --locked --manifest-path gui/Cargo.toml --target "$target"
             "gui/target/$target/release/chennai-gui" --help
             "$PYTHON" -I scripts/package_gui.py --target "$target" --name "$name"
+            if [ "$RUNNER_OS" = macOS ]; then
+              rm -rf "gui/target/$target/release/"{deps,build,.fingerprint} gui/target/release; df -h .
+            fi
           done
       # For the job macos-app, which builds the disk image and signs.
       - name: Keep the programs for macOS

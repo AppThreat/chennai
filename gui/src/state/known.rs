@@ -2,6 +2,7 @@
 
 use super::State;
 use chennai::projects::{Places, Project};
+use chennai::shared::programs::RealPath;
 use rune::TextEdit;
 
 #[derive(Default)]
@@ -33,6 +34,8 @@ impl State {
                 let kept = (s.known.chosen > 0).then(|| s.listed_projects().get(s.known.chosen).map(|p| p.path.clone()));
                 (s.known.list, s.known.read) = (list, true);
                 if let Some(path) = kept.flatten() {
+                    // The list has the paths without links, and the window may remember another one.
+                    let path = path.real_path().unwrap_or(path);
                     let at = s.listed_projects().iter().position(|p| p.path == path);
                     s.known.chosen = at.unwrap_or(s.known.chosen);
                 }

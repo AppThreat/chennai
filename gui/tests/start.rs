@@ -2,6 +2,7 @@
 
 mod support;
 
+use chennai::shared::programs::RealPath;
 use chennai_gui::state::State;
 use chennai_gui::state::settings::Settings;
 use chennai_gui::state::start::Phase;
@@ -150,9 +151,20 @@ fn the_chosen_project_stays_chosen_when_the_sorted_list_arrives() {
         std::fs::create_dir(&path).unwrap();
         path
     });
+    // The list names a project by its path without links.
+    #[cfg(unix)]
+    let written_otherwise = {
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&api, &link).unwrap();
+        link
+    };
+    // This path starts with two backslashes and a question mark, and the one in the list does not.
+    #[cfg(windows)]
+    let written_otherwise = api.clone();
+    let api = api.real_path().unwrap();
     let mut state = State::default();
     // The one that is gone is first here and last once the list is sorted.
-    state.settings.recent = vec![root.join("removed"), api.clone(), shop];
+    state.settings.recent = vec![root.join("removed"), written_otherwise, shop];
     let mut rt = start(state);
     rt.state.known.chosen = 1;
     rt.state.jobs.handle().unwrap().update(|s, _| s.read_projects());
