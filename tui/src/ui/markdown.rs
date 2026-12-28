@@ -19,7 +19,7 @@ pub(super) fn render_markdown_line<'a>(line: &str, theme: &Theme) -> Line<'a> {
             Span::styled(marker.to_string(), Style::default().fg(theme.accent)),
             Span::styled(
                 text.to_string(),
-                Style::default().fg(theme.header).add_modifier(Modifier::BOLD),
+                Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
             ),
         ])
     };
@@ -31,7 +31,7 @@ pub(super) fn render_markdown_line<'a>(line: &str, theme: &Theme) -> Line<'a> {
     if trimmed.chars().all(|c| c == '-' || c == '*' || c == '_') && trimmed.len() >= 3 {
         return Line::from(Span::styled(
             "─".repeat(line.len()),
-            Style::default().fg(theme.muted),
+            Style::default().fg(theme.dim),
         ));
     }
 
@@ -39,9 +39,9 @@ pub(super) fn render_markdown_line<'a>(line: &str, theme: &Theme) -> Line<'a> {
     if let Some(rest) = trimmed.strip_prefix("> ") {
         let mut spans = vec![Span::styled(
             format!("{indent}▏"),
-            Style::default().fg(theme.muted),
+            Style::default().fg(theme.dim),
         )];
-        spans.extend(inline_spans(rest, Style::default().fg(theme.muted), theme));
+        spans.extend(inline_spans(rest, Style::default().fg(theme.dim), theme));
         return Line::from(spans);
     }
 
@@ -51,7 +51,7 @@ pub(super) fn render_markdown_line<'a>(line: &str, theme: &Theme) -> Line<'a> {
             format!("{indent}• "),
             Style::default().fg(theme.accent),
         )];
-        spans.extend(inline_spans(rest, Style::default().fg(theme.fg), theme));
+        spans.extend(inline_spans(rest, Style::default().fg(theme.text), theme));
         return Line::from(spans);
     }
 
@@ -64,11 +64,11 @@ pub(super) fn render_markdown_line<'a>(line: &str, theme: &Theme) -> Line<'a> {
             format!("{indent}{num}. "),
             Style::default().fg(theme.accent),
         )];
-        spans.extend(inline_spans(rest, Style::default().fg(theme.fg), theme));
+        spans.extend(inline_spans(rest, Style::default().fg(theme.text), theme));
         return Line::from(spans);
     }
 
-    Line::from(inline_spans(line, Style::default().fg(theme.fg), theme))
+    Line::from(inline_spans(line, Style::default().fg(theme.text), theme))
 }
 
 // ---------------------------------------------------------------------------
@@ -135,9 +135,9 @@ pub(super) fn render_table_rows<'a>(rows: &[Vec<String>], theme: &Theme) -> Vec<
         }
     }
 
-    let sep = Style::default().fg(theme.muted);
-    let head = Style::default().fg(theme.header).add_modifier(Modifier::BOLD);
-    let cell = Style::default().fg(theme.fg);
+    let sep = Style::default().fg(theme.dim);
+    let head = Style::default().fg(theme.text).add_modifier(Modifier::BOLD);
+    let cell = Style::default().fg(theme.text);
     let has_sep = rows.iter().any(|r| is_separator_row(r));
 
     let mut out = Vec::new();
@@ -169,8 +169,8 @@ pub(super) fn render_table_rows<'a>(rows: &[Vec<String>], theme: &Theme) -> Vec<
 /// `[links](url)`. (Markers are ASCII, so byte-offset slicing stays on char
 /// boundaries.)
 pub(super) fn inline_spans<'a>(text: &str, base: Style, theme: &Theme) -> Vec<Span<'a>> {
-    let code_style = Style::default().fg(theme.code).bg(theme.muted_selection_bg);
-    let link_style = Style::default().fg(theme.link);
+    let code_style = Style::default().fg(theme.text).bg(theme.surface);
+    let link_style = Style::default().fg(theme.secondary);
     let bold = base.add_modifier(Modifier::BOLD);
     let mut spans: Vec<Span> = Vec::new();
     let mut buf = String::new();

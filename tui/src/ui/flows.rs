@@ -19,11 +19,11 @@ const TWO: u16 = 100;
 fn step_decoration(kind: &str, theme: &Theme) -> (&'static str, Style) {
     let bold = Style::default().add_modifier(Modifier::BOLD);
     match kind {
-        "source" => ("⊙", bold.fg(theme.header)),
-        "sink" => ("◎", bold.fg(theme.error)),
-        "check" | "sanitizer" => ("?", bold.fg(theme.num)),
+        "source" => ("⊙", bold.fg(theme.text)),
+        "sink" => ("◎", bold.fg(theme.critical)),
+        "check" | "sanitizer" => ("?", bold.fg(theme.ok)),
         "external" => ("⌘", Style::default().fg(theme.accent)),
-        _ => ("·", Style::default().fg(theme.muted)),
+        _ => ("·", Style::default().fg(theme.dim)),
     }
 }
 
@@ -53,7 +53,7 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
         } else {
             "No flows match the current filters. Press s to show sub-flows or m to show flows with a check."
         };
-        let hint = Paragraph::new(Line::from(Span::styled(msg, Style::default().fg(theme.muted))));
+        let hint = Paragraph::new(Line::from(Span::styled(msg, Style::default().fg(theme.dim))));
         frame.render_widget(hint.wrap(Wrap { trim: true }), inner);
         return;
     }
@@ -62,7 +62,7 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
     let list = focused && app.flow_pane == FlowPane::List;
     // A border on the left sets a part apart from the one before it.
     let beside = |frame: &mut Frame, area: Rect| {
-        let block = Block::default().borders(Borders::LEFT).border_style(Style::default().fg(theme.muted));
+        let block = Block::default().borders(Borders::LEFT).border_style(Style::default().fg(theme.dim));
         let inner = block.inner(area);
         frame.render_widget(block, area);
         inner
@@ -119,9 +119,9 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, fo
             let f = &fs.flows[fi];
             let badge = if f.has_check() { "?" } else { " " };
             let badge_style = if f.has_check() {
-                Style::default().fg(theme.num).add_modifier(Modifier::BOLD)
+                Style::default().fg(theme.ok).add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(theme.muted)
+                Style::default().fg(theme.dim)
             };
             let sub = if f.sub_flow_of.is_some() { "↳" } else { " " };
             // ◆ marks flows attributable to a package (purl-tagged), i.e. "reachable".
@@ -129,16 +129,16 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, fo
             let mut line = Line::from(vec![
                 Span::styled(format!("{sub}{badge} "), badge_style),
                 Span::styled(format!("{purl} "), Style::default().fg(theme.accent)),
-                Span::styled(shorten(&f.source, half), Style::default().fg(theme.header)),
-                Span::styled(" → ", Style::default().fg(theme.muted)),
-                Span::styled(shorten(&f.sink, half), Style::default().fg(theme.error)),
-                Span::styled(format!("  [{}]", f.length), Style::default().fg(theme.muted)),
+                Span::styled(shorten(&f.source, half), Style::default().fg(theme.text)),
+                Span::styled(" → ", Style::default().fg(theme.dim)),
+                Span::styled(shorten(&f.sink, half), Style::default().fg(theme.critical)),
+                Span::styled(format!("  [{}]", f.length), Style::default().fg(theme.dim)),
             ]);
             // Where the flow ends tells flows apart that have the same names.
             if let Some(end) = f.steps.last().filter(|s| !s.file.is_empty()) {
                 let end = format!("  {}", place(end));
                 if line.width() + end.chars().count() < area.width as usize {
-                    line.push_span(Span::styled(end, Style::default().fg(theme.link)));
+                    line.push_span(Span::styled(end, Style::default().fg(theme.secondary)));
                 }
             }
             line.style(row_style(scroll + i == selected, focused, theme))
@@ -165,8 +165,8 @@ fn step_spans(step: &FlowStep, theme: &Theme, indent: bool) -> Vec<Span<'static>
     let lead = if indent { "    " } else { "  " };
     let mut spans = vec![
         Span::styled(format!("{lead}{icon} "), icon_style),
-        Span::styled(format!("{} ", place(step)), Style::default().fg(theme.link)),
-        Span::styled(shorten(&step.code, 56), Style::default().fg(theme.code)),
+        Span::styled(format!("{} ", place(step)), Style::default().fg(theme.secondary)),
+        Span::styled(shorten(&step.code, 56), Style::default().fg(theme.text)),
     ];
     // What a narrow pane cuts off is what matters least.
     if !step.symbol.is_empty() {
@@ -175,9 +175,9 @@ fn step_spans(step: &FlowStep, theme: &Theme, indent: bool) -> Vec<Span<'static>
             Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
         ));
     }
-    spans.push(Span::styled(format!(" in {}", shorten(&step.method, 24)), Style::default().fg(theme.muted)));
+    spans.push(Span::styled(format!(" in {}", shorten(&step.method, 24)), Style::default().fg(theme.dim)));
     if !step.tags.is_empty() {
-        spans.push(Span::styled(format!("  [{}]", step.tags.join(",")), Style::default().fg(theme.num)));
+        spans.push(Span::styled(format!("  [{}]", step.tags.join(",")), Style::default().fg(theme.ok)));
     }
     spans
 }
@@ -191,20 +191,20 @@ fn render_steps(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, foc
     };
     let mut lines = vec![
         Line::from(vec![
-            Span::styled("Source: ", Style::default().fg(theme.muted)),
-            Span::styled(shorten(&flow.source, 50), Style::default().fg(theme.header)),
-            Span::styled(tag_str(&flow.source_tags), Style::default().fg(theme.num)),
+            Span::styled("Source: ", Style::default().fg(theme.dim)),
+            Span::styled(shorten(&flow.source, 50), Style::default().fg(theme.text)),
+            Span::styled(tag_str(&flow.source_tags), Style::default().fg(theme.ok)),
         ]),
         Line::from(vec![
-            Span::styled("Sink:   ", Style::default().fg(theme.muted)),
-            Span::styled(shorten(&flow.sink, 50), Style::default().fg(theme.error)),
-            Span::styled(tag_str(&flow.sink_tags), Style::default().fg(theme.num)),
+            Span::styled("Sink:   ", Style::default().fg(theme.dim)),
+            Span::styled(shorten(&flow.sink, 50), Style::default().fg(theme.critical)),
+            Span::styled(tag_str(&flow.sink_tags), Style::default().fg(theme.ok)),
         ]),
     ];
     if flow.has_check() {
         lines.push(Line::from(Span::styled(
             "? A check or change is on the way. Read it: it may not be enough.",
-            Style::default().fg(theme.num).add_modifier(Modifier::BOLD),
+            Style::default().fg(theme.ok).add_modifier(Modifier::BOLD),
         )));
     }
     lines.push(Line::from(""));
@@ -219,11 +219,11 @@ fn render_steps(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, foc
                 let (icon, icon_style) = step_decoration(&step.kind, theme);
                 let caret = if *open { "▾" } else { "▸" };
                 Line::from(vec![
-                    Span::styled(format!("{caret} "), Style::default().fg(theme.muted)),
+                    Span::styled(format!("{caret} "), Style::default().fg(theme.dim)),
                     Span::styled(format!("{icon} "), icon_style),
-                    Span::styled(format!("{} ", place(step)), Style::default().fg(theme.link)),
-                    Span::styled(format!("({count}) "), Style::default().fg(theme.muted)),
-                    Span::styled(shorten(&step.code, 50), Style::default().fg(theme.code)),
+                    Span::styled(format!("{} ", place(step)), Style::default().fg(theme.secondary)),
+                    Span::styled(format!("({count}) "), Style::default().fg(theme.dim)),
+                    Span::styled(shorten(&step.code, 50), Style::default().fg(theme.text)),
                 ])
             }
         };
@@ -267,12 +267,12 @@ fn render_code(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     ));
     let block = Block::default()
         .borders(Borders::TOP)
-        .border_style(Style::default().fg(theme.muted))
+        .border_style(Style::default().fg(theme.dim))
         .title(title)
-        .title_style(Style::default().fg(theme.header));
+        .title_style(Style::default().fg(theme.text));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let muted = Style::default().fg(theme.muted);
+    let muted = Style::default().fg(theme.dim);
     let Some(source) = app.flow_code.as_ref().filter(|c| c.file == file) else { return };
     let lines = match &source.lines {
         Ok(lines) => lines,

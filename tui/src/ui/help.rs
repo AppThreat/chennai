@@ -81,13 +81,13 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme) {
         .take(viewport)
         .map(|row| match row {
             Row::Heading(text) => {
-                Line::styled(text.clone(), Style::default().fg(theme.header).add_modifier(Modifier::BOLD))
+                Line::styled(text.clone(), Style::default().fg(theme.text).add_modifier(Modifier::BOLD))
             }
             Row::Entry(keys, what) => Line::from(vec![
                 Span::styled(format!("{keys:KEYS$} "), Style::default().fg(theme.accent)),
-                Span::styled(what.clone(), Style::default().fg(theme.fg)),
+                Span::styled(what.clone(), Style::default().fg(theme.text)),
             ]),
-            Row::Text(text) => Line::styled(text.clone(), Style::default().fg(theme.fg)),
+            Row::Text(text) => Line::styled(text.clone(), Style::default().fg(theme.text)),
             Row::Gap => Line::default(),
         })
         .collect();

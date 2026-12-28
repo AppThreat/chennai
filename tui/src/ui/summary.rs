@@ -3,9 +3,9 @@
 use super::{header_row, panel_block, render_scrollbar, row_style, theme::Theme};
 use crate::app::{App, Panel};
 use ratatui::layout::{Constraint, Rect};
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Paragraph, Row, Table};
+use ratatui::style::Style;
+use ratatui::text::Span;
+use ratatui::widgets::{Cell, Row, Table};
 use ratatui::Frame;
 
 pub(super) fn render_summary(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
@@ -52,29 +52,11 @@ pub(super) fn render_summary(frame: &mut Frame, app: &mut App, theme: &Theme, ar
     render_scrollbar(frame, area, theme, len, scroll, viewport);
 }
 
-/// One-line summary shown when the panel is collapsed: language + a few top counts + a hint.
-pub(super) fn render_summary_collapsed(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
-    app.summary_rows_area = None; // no rows to hit-test while collapsed
-    let counts = app
-        .summary
-        .rows
-        .iter()
-        .take(4)
-        .map(|r| format!("{} {}", r.label, r.count))
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let line = Line::from(vec![
-        Span::styled("▸ Atom Summary ", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
-        Span::styled(counts, Style::default().fg(theme.fg)),
-        Span::styled("  (Tab/click to expand)", Style::default().fg(theme.muted)),
-    ]);
-    frame.render_widget(Paragraph::new(line), area);
-}
-
 #[cfg(test)]
 mod tests {
     use crate::app::{App, Panel};
-    use crate::ui::testing::rendered_text;
+    use crate::ui::testing::{drawn, lines_of, rendered_text};
+    use crate::ui::theme::Theme;
     use crate::model::Summary;
 
     #[test]
@@ -95,16 +77,17 @@ mod tests {
         }));
         app.recompute_table_view();
 
-        // Output focused → summary collapses to the one-line hint, no full table header.
+        // Output focused: the panel gives way to the bar at the top, which has its counts.
         app.focus = Panel::Output;
-        let text = rendered_text(&mut app);
-        assert!(text.contains("Tab/click to expand"));
-        assert!(!text.contains("Node Type"));
+        let bar = lines_of(&drawn(&mut app, &Theme::dark(), 100, 40)).remove(0);
+        assert!(bar.contains("\u{25b8} 1,484 files"), "{bar}");
+        assert!(!rendered_text(&mut app).contains("Node Type"));
 
-        // Focusing the summary expands it again.
-        app.focus = Panel::Summary;
+        // A click on the bar opens it again.
+        app.on_click(20, 0);
+        assert_eq!(app.focus, Panel::Summary);
         let text = rendered_text(&mut app);
         assert!(text.contains("Node Type"));
-        assert!(!text.contains("Tab/click to expand"));
+        assert!(!text.contains('\u{25b8}'));
     }
 }

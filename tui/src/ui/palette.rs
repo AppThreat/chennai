@@ -26,13 +26,13 @@ pub fn render(frame: &mut Frame, app: &App, theme: &Theme) {
     let [search, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
     frame.render_widget(
         Paragraph::new(Line::from(vec![
-            Span::styled("Search: ", Style::default().fg(theme.muted)),
-            Span::styled(format!("{}_", one_line(palette.search())), Style::default().fg(theme.fg)),
+            Span::styled("Search: ", Style::default().fg(theme.dim)),
+            Span::styled(format!("{}_", one_line(palette.search())), Style::default().fg(theme.text)),
         ])),
         search,
     );
     if found.is_empty() {
-        let none = Span::styled("Nothing fits. Backspace removes letters.", Style::default().fg(theme.muted));
+        let none = Span::styled("Nothing fits. Backspace removes letters.", Style::default().fg(theme.dim));
         frame.render_widget(Paragraph::new(Line::from(none)), list);
         return;
     }

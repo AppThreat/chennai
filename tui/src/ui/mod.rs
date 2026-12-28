@@ -1,8 +1,11 @@
-//! Rendering: three stacked panels (Summary, REPL, Output) plus a status bar.
+//! Rendering: the bar at the top, the panels (Summary and Output), the input box and the status
+//! line.
 
 pub(crate) mod agent;
+mod bar;
 mod code;
 mod detail;
+pub(crate) mod draw;
 mod failure;
 pub mod findings;
 mod flows;
@@ -19,16 +22,17 @@ pub mod theme;
 use crate::app::{App, Panel, Screen};
 use agent::render_agent_transcript;
 use flows::render_flows;
-use repl::{render_completion_popup, render_repl};
+use repl::{input_height, render_completion_popup, render_repl};
 use status::render_status;
-use summary::{render_summary, render_summary_collapsed};
+use summary::render_summary;
 use table::render_output_table;
 use detail::render_node_detail;
 use theme::Theme;
 
 use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
-use ratatui::widgets::{Block, BorderType, Borders, Cell, Row, Scrollbar, ScrollbarOrientation, ScrollbarState};
+use ratatui::text::Line;
+use ratatui::widgets::{Block, Cell, Row, Scrollbar, ScrollbarOrientation, ScrollbarState};
 use ratatui::Frame;
 
 pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme) {
@@ -46,76 +50,46 @@ pub fn render_in(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
 
 fn render_panels(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     app.panel_rects.clear();
+    let input = input_height(app, area);
 
-    if app.non_atom {
-        // Non-atom mode: hide the atom summary panel, put the agent/repl panel at the bottom.
-        let chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Min(6),    // output (full remaining space)
-                Constraint::Length(4), // repl (agent panel) at the bottom
-                Constraint::Length(1), // status
-            ])
-            .split(area);
+    // Atom-supported languages have the Summary panel. Once a result is showing, the bar at the
+    // top stands for it, and it opens again when it has the focus (Tab or a click on the bar).
+    // The other projects have no such panel.
+    let collapsed = !app.non_atom && app.focus != Panel::Summary && app.screen() != Screen::Start;
+    let summary = !app.non_atom && !collapsed;
+    let [bar, top, output, repl, status] = Layout::vertical([
+        Constraint::Length(1),
+        if summary { Constraint::Percentage(42) } else { Constraint::Length(0) },
+        Constraint::Min(6),
+        Constraint::Length(input),
+        Constraint::Length(1),
+    ])
+    .areas(area);
 
-        app.panel_rects.push((Panel::Output, chunks[0]));
-        app.panel_rects.push((Panel::Repl, chunks[1]));
-
-        render_output(frame, app, theme, chunks[0]);
-        render_repl(frame, app, theme, chunks[1]);
-        render_status(frame, app, theme, chunks[2]);
-        render_completion_popup(frame, app, theme);
-        return;
+    if summary {
+        app.panel_rects.push((Panel::Summary, top));
+    } else if collapsed {
+        app.panel_rects.push((Panel::Summary, bar));
     }
+    app.panel_rects.push((Panel::Output, output));
+    app.panel_rects.push((Panel::Repl, repl));
 
-    // Atom-supported languages: three-panel layout (Summary, Output, REPL bottom).
-    // Once a result is showing, the Summary panel collapses to a single line to give the result
-    // more room; it expands again whenever it has focus (Tab or a click lands on it).
-    let summary_collapsed = app.focus != Panel::Summary && app.screen() != Screen::Start;
-    let summary_constraint = if summary_collapsed {
-        Constraint::Length(1)
+    bar::render(frame, app, theme, bar, collapsed);
+    if summary {
+        render_summary(frame, app, theme, top);
     } else {
-        Constraint::Percentage(42)
-    };
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            summary_constraint,    // summary (collapsible)
-            Constraint::Min(6),    // output
-            Constraint::Length(4), // repl at the bottom
-            Constraint::Length(1), // status
-        ])
-        .split(area);
-
-    app.panel_rects.push((Panel::Summary, chunks[0]));
-    app.panel_rects.push((Panel::Output, chunks[1]));
-    app.panel_rects.push((Panel::Repl, chunks[2]));
-
-    if summary_collapsed {
-        render_summary_collapsed(frame, app, theme, chunks[0]);
-    } else {
-        render_summary(frame, app, theme, chunks[0]);
+        app.summary_rows_area = None; // no rows to hit-test while it is not shown
     }
-    render_output(frame, app, theme, chunks[1]);
-    render_repl(frame, app, theme, chunks[2]);
-    render_status(frame, app, theme, chunks[3]);
+    render_output(frame, app, theme, output);
+    render_repl(frame, app, theme, repl);
+    render_status(frame, app, theme, status);
     // Drawn last so it overlays the panels below the REPL input.
     render_completion_popup(frame, app, theme);
 }
 
+/// A panel of its own, with the border and title that all panels have.
 fn panel_block<'a>(title: String, focused: bool, theme: &Theme) -> Block<'a> {
-    let border = if focused { theme.accent } else { theme.muted };
-    let (kind, weight) = match focused {
-        true => (BorderType::Thick, Modifier::BOLD),
-        false => (BorderType::Plain, Modifier::empty()),
-    };
-    Block::default()
-        .borders(Borders::ALL)
-        .border_type(kind)
-        .title(title)
-        .border_style(Style::default().fg(border))
-        .title_style(Style::default().fg(if focused { theme.accent } else { theme.header }).add_modifier(weight))
+    draw::border(theme, focused).title(Line::styled(title, draw::title_style(theme, focused)))
 }
 
 /// Render a vertical scrollbar on the right edge of `area` when content overflows.
@@ -124,17 +98,20 @@ fn render_scrollbar(frame: &mut Frame, area: Rect, theme: &Theme, len: usize, po
         return;
     }
     let mut state = ScrollbarState::new(len).position(pos).viewport_content_length(viewport);
+    // A thin thumb on the border, without a track.
     let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
         .begin_symbol(None)
         .end_symbol(None)
-        .style(Style::default().fg(theme.muted));
+        .track_symbol(None)
+        .thumb_symbol("\u{2590}")
+        .thumb_style(Style::default().fg(theme.line));
     frame.render_stateful_widget(bar, area.inner(Margin { vertical: 1, horizontal: 0 }), &mut state);
 }
 
 fn header_row<'a>(cols: &[&str], theme: &Theme) -> Row<'a> {
     Row::new(
         cols.iter()
-            .map(|c| Cell::from(c.to_string()).style(Style::default().fg(theme.header).add_modifier(Modifier::BOLD)))
+            .map(|c| Cell::from(c.to_string()).style(Style::default().fg(theme.text).add_modifier(Modifier::BOLD)))
             .collect::<Vec<_>>(),
     )
 }
@@ -179,26 +156,19 @@ fn render_output(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     }
 }
 
-/// `text` in at most `max` characters. A path keeps its end, where the file name and the line
-/// are, and other text keeps its beginning.
+/// `text` in at most `max` columns. A path keeps its end, where the file name and the line are,
+/// and other text keeps its beginning.
 fn shorten(text: &str, max: usize) -> String {
-    let length = text.chars().count();
     let path = text.contains(['/', '\\']) && !text.contains(char::is_whitespace);
-    if length <= max || !path {
-        return truncate(text, max);
+    match path {
+        true => draw::cut_start(text, max),
+        false => draw::cut(text, max),
     }
-    std::iter::once('…').chain(text.chars().skip(length + 1 - max.max(1))).collect()
 }
 
-/// Truncate a string to `max` display chars, appending an ellipsis when shortened.
+/// Cut a string to `max` columns, with an ellipsis when it is shortened.
 fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
-        out.push('…');
-        out
-    }
+    draw::cut(s, max)
 }
 
 #[cfg(test)]
@@ -283,8 +253,8 @@ mod tests {
             }
             // The thick border is the one of the focused panel, and the chosen row is reversed.
             let lines = lines_of(&screen);
-            assert!(lines[0].starts_with('┏'), "{width}x{height}: {}", lines[0]);
-            let row = lines.iter().position(|l| l.contains("Files")).unwrap();
+            assert!(lines[1].starts_with('┏'), "{width}x{height}: {}", lines[1]);
+            let row = lines.iter().position(|l| l.contains("Files") && l.starts_with('┃')).unwrap();
             let cell = &screen[(2u16, row as u16)];
             assert!(cell.modifier.contains(Modifier::REVERSED | Modifier::BOLD));
         }
@@ -293,9 +263,12 @@ mod tests {
     #[test]
     fn a_light_theme_draws_the_input_in_its_own_colors() {
         let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
+        app.focus = Panel::Repl;
         let theme = Theme::light();
         let screen = drawn(&mut app, &theme, 80, 24);
-        assert!(screen.content().iter().any(|c| c.bg == theme.input_bg));
-        assert!(screen.content().iter().all(|c| c.bg != Theme::dark().input_bg));
+        let prompt = screen.content().iter().find(|c| c.symbol() == REPL_PROMPT.trim()).unwrap();
+        assert_eq!(prompt.fg, theme.accent);
+        let dark = Theme::dark();
+        assert!(screen.content().iter().all(|c| c.fg != dark.accent && c.bg != dark.raised));
     }
 }

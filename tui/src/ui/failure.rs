@@ -39,11 +39,11 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let focused = app.focus == Panel::Output;
     let Some(failure) = &mut app.failure else { return };
     let width = (area.width as usize).saturating_sub(2);
-    let error = Style::default().fg(theme.error);
+    let error = Style::default().fg(theme.critical);
     let mut lines: Vec<Line> =
         message_lines(&failure.message, width).into_iter().map(|l| Line::styled(l, error)).collect();
     lines.push(Line::from(""));
-    lines.push(Line::styled("Esc closes this message.", Style::default().fg(theme.muted)));
+    lines.push(Line::styled("Esc closes this message.", Style::default().fg(theme.dim)));
     let title = match failure.what.is_empty() {
         true => " Failed ".to_string(),
         false => format!(" Failed: {} ", failure.what.chars().take(width.saturating_sub(12)).collect::<String>()),
@@ -54,10 +54,10 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
 /// What to do after a start that left no analysis.
 pub fn render_start_problem(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, why: &str) {
     let width = (area.width as usize).saturating_sub(2);
-    let bold = Style::default().fg(theme.header).add_modifier(Modifier::BOLD);
-    let text = Style::default().fg(theme.fg);
+    let bold = Style::default().fg(theme.text).add_modifier(Modifier::BOLD);
+    let text = Style::default().fg(theme.text);
     let mut lines: Vec<Line> =
-        message_lines(why, width).into_iter().map(|l| Line::styled(l, Style::default().fg(theme.error))).collect();
+        message_lines(why, width).into_iter().map(|l| Line::styled(l, Style::default().fg(theme.critical))).collect();
     lines.push(Line::from(""));
     lines.push(Line::styled("What to do next", bold));
     let folder = app.source_root.as_deref().unwrap_or("<folder>");

@@ -13,10 +13,10 @@ use ratatui::Frame;
 pub(super) fn style_for_kind(kind: &str, theme: &Theme) -> Style {
     match kind {
         "name" => Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
-        "code" => Style::default().fg(theme.code),
-        "path" => Style::default().fg(theme.link).add_modifier(Modifier::UNDERLINED),
-        "num" => Style::default().fg(theme.num),
-        _ => Style::default().fg(theme.fg),
+        "code" => Style::default().fg(theme.text),
+        "path" => Style::default().fg(theme.secondary).add_modifier(Modifier::UNDERLINED),
+        "num" => Style::default().fg(theme.ok),
+        _ => Style::default().fg(theme.text),
     }
 }
 
@@ -69,12 +69,12 @@ pub(super) fn render_output_table(frame: &mut Frame, app: &mut App, theme: &Them
             let heading_lines = vec![
                 Line::from(Span::styled(
                     format!("How can I help you with the {lang} project today?"),
-                    Style::default().fg(theme.muted),
+                    Style::default().fg(theme.dim),
                 )),
                 Line::from(""),
                 Line::from(Span::styled(
                     "Try asking:",
-                    Style::default().fg(theme.header).add_modifier(Modifier::BOLD),
+                    Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
                 )),
             ];
 
@@ -100,8 +100,8 @@ pub(super) fn render_output_table(frame: &mut Frame, app: &mut App, theme: &Them
             let outer_block = Block::default()
                 .borders(Borders::ALL)
                 .border_type(if focused { BorderType::Thick } else { BorderType::Plain })
-                .border_style(Style::default().fg(theme.input_border))
-                .style(Style::default().bg(theme.input_bg));
+                .border_style(Style::default().fg(theme.line))
+                .style(Style::default().bg(theme.surface));
             let q_inner = outer_block.inner(q_area);
             frame.render_widget(outer_block, q_area);
 
@@ -119,7 +119,7 @@ pub(super) fn render_output_table(frame: &mut Frame, app: &mut App, theme: &Them
             let list_top = q_inner.y + heading_h;
             for (i, q) in qs.iter().enumerate() {
                 let is_sel = i == selected;
-                let text_color = if is_sel { theme.accent } else { theme.fg };
+                let text_color = if is_sel { theme.accent } else { theme.text };
                 let marker = if is_sel { "❯ " } else { "  " };
                 let mut style = Style::default().fg(text_color);
                 if is_sel {
@@ -148,11 +148,11 @@ pub(super) fn render_output_table(frame: &mut Frame, app: &mut App, theme: &Them
             let hint = Paragraph::new(vec![
                 Line::from(Span::styled(
                     "Select a Summary row (Enter / double-click) or type a query in the REPL.",
-                    Style::default().fg(theme.muted),
+                    Style::default().fg(theme.dim),
                 )),
                 Line::from(Span::styled(
                     "Press d for data flows · / to filter · 1-9 to sort by column.",
-                    Style::default().fg(theme.muted),
+                    Style::default().fg(theme.dim),
                 )),
             ]);
             frame.render_widget(hint, inner);
@@ -225,7 +225,7 @@ pub(super) fn render_output_table(frame: &mut Frame, app: &mut App, theme: &Them
             format!("No row matches /{}. Press / and erase it to see all rows.", one_line(&app.table_filter))
         };
         let below = Rect { y: inner.y + 1, height: inner.height - 1, ..inner };
-        let message = Paragraph::new(message).style(Style::default().fg(theme.muted)).wrap(Wrap { trim: true });
+        let message = Paragraph::new(message).style(Style::default().fg(theme.dim)).wrap(Wrap { trim: true });
         frame.render_widget(message, below);
     }
 }

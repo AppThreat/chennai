@@ -10,13 +10,13 @@ pub fn style_of(kind: Kind, theme: &Theme) -> Style {
         Kind::Keyword => Style::default().fg(theme.keyword).add_modifier(Modifier::BOLD),
         Kind::String => Style::default().fg(theme.string),
         Kind::Number => Style::default().fg(theme.number),
-        Kind::Comment => Style::default().fg(theme.comment).add_modifier(Modifier::ITALIC),
+        Kind::Comment => Style::default().fg(theme.faint).add_modifier(Modifier::ITALIC),
     }
 }
 
 /// The spans of `line` from the byte `skip` on. `marks` are those of the whole line.
 pub fn spans(line: &str, marks: &[Mark], skip: usize, theme: &Theme) -> Vec<Span<'static>> {
-    let plain = Style::default().fg(theme.code);
+    let plain = Style::default().fg(theme.text);
     let mut at = skip.min(line.len());
     // A cut through a character leaves the line as it is.
     if !line.is_char_boundary(at) {

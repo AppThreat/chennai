@@ -157,9 +157,13 @@ impl App {
         self.chat.turn
     }
 
-    /// Whether something that is drawn moves without anything happening: the spinner of a run.
+    /// Whether something that is drawn moves without anything happening: the spinner of a run of
+    /// the agent, of a scan or of a start.
     pub fn animating(&self) -> bool {
+        let starting = |t: &crate::app::BgTaskInfo| t.status == crate::app::BgStatus::Running;
         self.chat.active
+            || self.scan_is_running()
+            || self.bg_progress.lock().is_ok_and(|tasks| tasks.iter().any(starting))
     }
 
     /// Show the next frame of the spinner.

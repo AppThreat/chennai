@@ -47,8 +47,8 @@ pub(super) fn render_node_detail(frame: &mut Frame, app: &mut App, theme: &Theme
 
     let prop_lines: Vec<Line> = detail.props.iter().map(|p| {
         Line::from(vec![
-            Span::styled(format!("{}: ", p.label), Style::default().fg(theme.muted)),
-            Span::styled(p.value.clone(), Style::default().fg(theme.fg)),
+            Span::styled(format!("{}: ", p.label), Style::default().fg(theme.dim)),
+            Span::styled(p.value.clone(), Style::default().fg(theme.text)),
         ])
     }).collect();
     frame.render_widget(Paragraph::new(prop_lines), sections[0]);
@@ -99,14 +99,14 @@ pub(super) fn render_node_detail(frame: &mut Frame, app: &mut App, theme: &Theme
                     }
                 };
                 let label_style = if node.depth == 0 {
-                    Style::default().fg(theme.header).add_modifier(Modifier::BOLD)
+                    Style::default().fg(theme.text).add_modifier(Modifier::BOLD)
                 } else {
                     Style::default().fg(theme.accent)
                 };
                 Line::from(vec![
-                    Span::styled(format!("{}{}", indent, connector), Style::default().fg(theme.muted)),
+                    Span::styled(format!("{}{}", indent, connector), Style::default().fg(theme.dim)),
                     Span::styled(short_label, label_style),
-                    Span::styled(loc, Style::default().fg(theme.muted)),
+                    Span::styled(loc, Style::default().fg(theme.dim)),
                 ])
             }).collect()
         } else {
@@ -139,7 +139,7 @@ pub(super) fn render_node_detail(frame: &mut Frame, app: &mut App, theme: &Theme
     } else if child_rows_count == 0 && !detail.child_title.is_empty() && !has_call_tree {
         let hint = Paragraph::new(Line::from(Span::styled(
             format!("No {}.", detail.child_title.to_lowercase()),
-            Style::default().fg(theme.muted),
+            Style::default().fg(theme.dim),
         )));
         frame.render_widget(hint, child_area);
     }
@@ -167,7 +167,7 @@ fn render_source(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
             let chosen = source.chosen == Some(number);
             let mark = if chosen { '>' } else { ' ' };
             let mut spans =
-                vec![Span::styled(format!("{mark}{number:digits$} "), Style::default().fg(theme.muted))];
+                vec![Span::styled(format!("{mark}{number:digits$} "), Style::default().fg(theme.dim))];
             spans.extend(code::spans(&source.lines[i], &source.marks[i], 0, theme));
             let line = Line::from(spans);
             if chosen { line.style(theme.chosen_line()) } else { line }
@@ -176,8 +176,8 @@ fn render_source(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let block = Block::default()
         .borders(Borders::TOP)
         .title(" Source ")
-        .border_style(Style::default().fg(theme.muted))
-        .title_style(Style::default().fg(theme.header));
+        .border_style(Style::default().fg(theme.dim))
+        .title_style(Style::default().fg(theme.text));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     frame.render_widget(Paragraph::new(lines), inner);

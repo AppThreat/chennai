@@ -107,8 +107,8 @@ fn mark(row: &Row) -> char {
 fn row_style(row: &Row, current: bool, theme: &Theme) -> Style {
     match (current, row.needs_you()) {
         (true, _) => Style::default().fg(theme.accent).add_modifier(Modifier::BOLD | Modifier::REVERSED),
-        (false, true) => Style::default().fg(theme.error).add_modifier(Modifier::BOLD),
-        _ => Style::default().fg(theme.fg),
+        (false, true) => Style::default().fg(theme.critical).add_modifier(Modifier::BOLD),
+        _ => Style::default().fg(theme.text),
     }
 }
 
@@ -168,7 +168,7 @@ pub fn render_strip(frame: &mut Frame, hub: &Hub, theme: &Theme, area: Rect) -> 
 pub fn render_page(frame: &mut Frame, hub: &Hub, theme: &Theme, area: Rect) {
     let Some(session) = hub.current() else { return };
     let plain = |s: &str| Line::raw(crate::agent::markdown::visible(s));
-    let strong = Style::default().fg(theme.header).add_modifier(Modifier::BOLD);
+    let strong = Style::default().fg(theme.text).add_modifier(Modifier::BOLD);
     let mut lines = vec![
         Line::styled(crate::views::one_line(&session.path.display().to_string()), strong),
         Line::raw(""),
@@ -188,7 +188,7 @@ pub fn render_page(frame: &mut Frame, hub: &Hub, theme: &Theme, area: Rect) {
         }
         State::Open(_) => {}
     }
-    let block = Block::default().borders(Borders::ALL).border_style(Style::default().fg(theme.muted));
+    let block = Block::default().borders(Borders::ALL).border_style(Style::default().fg(theme.dim));
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(block), area);
 }
 
@@ -224,7 +224,7 @@ const LEADER: [(&str, &str); 13] = [
 ];
 
 pub fn render_over(frame: &mut Frame, hub: &Hub, theme: &Theme, over: &Over) {
-    let muted = Style::default().fg(theme.muted);
+    let muted = Style::default().fg(theme.dim);
     let accent = Style::default().fg(theme.accent).add_modifier(Modifier::BOLD);
     match over {
         Over::Nothing => {}
@@ -283,7 +283,7 @@ pub fn render_over(frame: &mut Frame, hub: &Hub, theme: &Theme, over: &Over) {
 }
 
 fn list(frame: &mut Frame, hub: &Hub, theme: &Theme, search: &str, chosen: usize) {
-    let muted = Style::default().fg(theme.muted);
+    let muted = Style::default().fg(theme.dim);
     let width = frame.area().width.min(100);
     let inner = width.saturating_sub(2) as usize;
     let shown = found(hub, search);
@@ -298,7 +298,7 @@ fn list(frame: &mut Frame, hub: &Hub, theme: &Theme, search: &str, chosen: usize
         let session = &hub.sessions()[at];
         let row = session.row();
         let text = format!("{}{} {:<22} {}", at + 1, mark(row), cut(&row.name, 22), row.state);
-        let mut style = Style::default().fg(if row.needs_you() { theme.error } else { theme.fg });
+        let mut style = Style::default().fg(if row.needs_you() { theme.critical } else { theme.text });
         if line == chosen {
             style = style.add_modifier(Modifier::REVERSED);
         }
@@ -348,7 +348,7 @@ fn stage_lines(record: &crate::hub::workflow::Record, inner: usize) -> Vec<Strin
 }
 
 fn workflows(frame: &mut Frame, hub: &Hub, theme: &Theme, chosen: usize) {
-    let muted = Style::default().fg(theme.muted);
+    let muted = Style::default().fg(theme.dim);
     let screen = frame.area();
     let width = screen.width.min(110);
     let inner = width.saturating_sub(2) as usize;
@@ -400,7 +400,7 @@ fn workflows(frame: &mut Frame, hub: &Hub, theme: &Theme, chosen: usize) {
         };
         if n == chosen {
             at_chosen = lines.len();
-            lines.push(Line::styled(text, Style::default().fg(theme.fg).add_modifier(Modifier::REVERSED)));
+            lines.push(Line::styled(text, Style::default().fg(theme.text).add_modifier(Modifier::REVERSED)));
             lines.extend(detail.into_iter().map(|d| Line::styled(d, muted)));
         } else {
             lines.push(Line::raw(text));
@@ -423,10 +423,10 @@ fn reader(frame: &mut Frame, theme: &Theme, title: &str, lines: &[String], top: 
     let shown = lines.iter().skip(top).take(room).map(|line| {
         let color = match line.as_bytes().first() {
             Some(b'+') => theme.string,
-            Some(b'-') => theme.error,
+            Some(b'-') => theme.critical,
             Some(b'@') => theme.accent,
-            Some(b'=') => theme.header,
-            _ => theme.fg,
+            Some(b'=') => theme.text,
+            _ => theme.text,
         };
         Line::styled(cut(line, width), Style::default().fg(color))
     });

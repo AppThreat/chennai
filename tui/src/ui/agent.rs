@@ -60,7 +60,7 @@ pub(super) fn render_agent_transcript(frame: &mut Frame, app: &mut App, theme: &
             "Type a question in the REPL or use a /slash command to start the agent.\n\nExample: /security-review, /explain, what does this codebase do?"
         };
         let hint_lines: Vec<Line> = hint.lines().map(|l| {
-            Line::from(Span::styled(l.to_string(), Style::default().fg(theme.muted)))
+            Line::from(Span::styled(l.to_string(), Style::default().fg(theme.dim)))
         }).collect();
         frame.render_widget(Paragraph::new(hint_lines).wrap(Wrap { trim: false }), content_area);
         return;
@@ -430,14 +430,14 @@ fn entry_lines(
                     let prefix = if i == 0 && j == 0 { "❯ " } else { "  " };
                     lines.push(Line::from(vec![
                         Span::styled(prefix, Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
-                        Span::styled(wrapped, Style::default().fg(theme.fg).add_modifier(Modifier::BOLD)),
+                        Span::styled(wrapped, Style::default().fg(theme.text).add_modifier(Modifier::BOLD)),
                     ]));
                 }
             }
         }
         AgentEntry::Text(text) => markdown_lines(&mut lines, &visible(text), theme, width),
         AgentEntry::Thinking(text) => {
-            let muted = Style::default().fg(theme.muted);
+            let muted = Style::default().fg(theme.dim);
             if thinking_expanded {
                 for line in visible(text).split('\n') {
                     for wrapped in wrap_line(line, width.saturating_sub(2)) {
@@ -460,28 +460,28 @@ fn entry_lines(
                 let display = visible(tool_label(name));
                 let mut spans = vec![
                     Span::styled(SPINNER_FRAMES[spinner], Style::default().fg(theme.accent)),
-                    Span::styled(" ", Style::default().fg(theme.fg)),
+                    Span::styled(" ", Style::default().fg(theme.text)),
                     Span::styled(display.clone(), Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
                 ];
                 if display == *name {
                     let input_str = serde_json::to_string(input).unwrap_or_default();
                     let preview: String = input_str.chars().take(width.saturating_sub(8)).collect();
-                    spans.push(Span::styled(format!("({})", visible(&preview)), Style::default().fg(theme.muted)));
+                    spans.push(Span::styled(format!("({})", visible(&preview)), Style::default().fg(theme.dim)));
                 }
                 lines.push(Line::from(spans));
             }
         }
         AgentEntry::Error(msg) => {
             for wrapped in wrap_line(&visible(msg), width) {
-                lines.push(Line::from(Span::styled(format!("✗ {wrapped}"), Style::default().fg(theme.error))));
+                lines.push(Line::from(Span::styled(format!("✗ {wrapped}"), Style::default().fg(theme.critical))));
             }
         }
         AgentEntry::StopReason(reason) if reason == "cancelled" => {
-            lines.push(Line::from(Span::styled("  cancelled", Style::default().fg(theme.muted))));
+            lines.push(Line::from(Span::styled("  cancelled", Style::default().fg(theme.dim))));
         }
         AgentEntry::Usage { .. } | AgentEntry::StopReason(_) => {}
         AgentEntry::Done => {
-            lines.push(Line::from(Span::styled("  ✓ done", Style::default().fg(theme.num))));
+            lines.push(Line::from(Span::styled("  ✓ done", Style::default().fg(theme.ok))));
         }
     }
     // Add a blank separator after each rendered entry for vertical spacing.
@@ -493,7 +493,7 @@ fn entry_lines(
 
 /// The lines of a text of the model: Markdown, with its code highlighted.
 fn markdown_lines(lines: &mut Vec<Line<'static>>, text: &str, theme: &Theme, width: usize) {
-    let muted = Style::default().fg(theme.muted);
+    let muted = Style::default().fg(theme.dim);
     // The language and the lines of the code block that is open.
     let mut block: Option<(String, Vec<&str>)> = None;
     let mut table_buf: Vec<&str> = Vec::new();
@@ -551,7 +551,7 @@ fn code_lines(lines: &mut Vec<Line<'static>>, language: &str, code: &[&str], the
         for wrapped in wrap_line(line, width.saturating_sub(2)) {
             let start = line[from..].find(&wrapped).map_or(from, |at| from + at);
             from = (start + wrapped.len()).min(line.len());
-            let mut spans = vec![Span::styled("│ ", Style::default().fg(theme.muted))];
+            let mut spans = vec![Span::styled("│ ", Style::default().fg(theme.dim))];
             spans.extend(code::spans(&line[..from], marks, start, theme));
             lines.push(Line::from(spans));
         }
@@ -617,12 +617,12 @@ pub(super) fn agent_footer_line<'a>(app: &App, theme: &Theme) -> Line<'a> {
         let spin = SPINNER_FRAMES[app.chat.spinner % SPINNER_FRAMES.len()];
         spans.push(Span::styled(format!("{spin} working "), Style::default().fg(theme.accent)));
         if let Some(tool) = &app.chat.last_tool {
-            spans.push(Span::styled(format!("· ⚙ {tool} "), Style::default().fg(theme.muted)));
+            spans.push(Span::styled(format!("· ⚙ {tool} "), Style::default().fg(theme.dim)));
         }
     } else if matches!(app.chat.transcript.last(), Some(AgentEntry::StopReason(r)) if r == "cancelled") {
-        spans.push(Span::styled("cancelled ", Style::default().fg(theme.muted)));
+        spans.push(Span::styled("cancelled ", Style::default().fg(theme.dim)));
     } else {
-        spans.push(Span::styled("✓ done ", Style::default().fg(theme.num)));
+        spans.push(Span::styled("✓ done ", Style::default().fg(theme.ok)));
     }
     if app.chat.total_in > 0 || app.chat.total_out > 0 {
         spans.push(Span::styled(
@@ -631,11 +631,11 @@ pub(super) fn agent_footer_line<'a>(app: &App, theme: &Theme) -> Line<'a> {
                 humanize_count(app.chat.total_in),
                 humanize_count(app.chat.total_out)
             ),
-            Style::default().fg(theme.muted),
+            Style::default().fg(theme.dim),
         ));
     }
     let hint = if app.chat.active { "· Esc stops it" } else { "· [t] thinking" };
-    spans.push(Span::styled(hint.to_string(), Style::default().fg(theme.muted)));
+    spans.push(Span::styled(hint.to_string(), Style::default().fg(theme.dim)));
     Line::from(spans)
 }
 

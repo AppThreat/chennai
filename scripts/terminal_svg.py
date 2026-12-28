@@ -24,9 +24,10 @@ BASIC = [
 # The arms of a box character: left, right, up, down.
 LINES = {
     "─": "lr", "│": "ud", "┌": "rd", "┐": "ld", "└": "ru", "┘": "lu", "├": "udr", "┤": "udl",
-    "┬": "lrd", "┴": "lru", "┼": "lrud", "╭": "rd", "╮": "ld", "╰": "ru", "╯": "lu",
+    "┬": "lrd", "┴": "lru", "┼": "lrud",
     "━": "lr", "┃": "ud", "┏": "rd", "┓": "ld", "┗": "ru", "┛": "lu", "┣": "udr", "┫": "udl",
 }
+ROUND = {"╭": "rd", "╮": "ld", "╰": "ru", "╯": "lu"}
 HEAVY = set("━┃┏┓┗┛┣┫")
 SGR = re.compile(r"\x1b\[([0-9;:]*)m")
 OTHER = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-ln-z]|\x1b[()][A-Z0-9]|[\x00-\x08\x0b-\x1a\x1c-\x1f]")
@@ -161,7 +162,16 @@ def draw(rows, title):
             left, mid = PAD + x * CELL_W, top + CELL_H / 2
             cx = left + CELL_W / 2
             shape = None
-            if char in LINES:
+            if char in ROUND:
+                thick = 1
+                a, b = ROUND[char]
+                ends = {"l": (left, mid), "r": (left + CELL_W, mid), "u": (cx, top), "d": (cx, top + CELL_H)}
+                path = f"M{ends[a][0]:.1f} {ends[a][1]:.1f}Q{cx:.1f} {mid:.1f} {ends[b][0]:.1f} {ends[b][1]:.1f}"
+                shape = f'<path d="{path}" stroke="{fg}" stroke-width="{thick}" fill="none"/>'
+            elif char in "\u258c\u2590":
+                at = left if char == "\u258c" else cx
+                shape = f'<rect x="{at:.1f}" y="{top}" width="{CELL_W / 2}" height="{CELL_H}" fill="{fg}"/>'
+            elif char in LINES:
                 thick = 2.4 if char in HEAVY else 1
                 ends = {"l": (left, mid), "r": (left + CELL_W, mid), "u": (cx, top), "d": (cx, top + CELL_H)}
                 path = "".join(f"M{cx:.1f} {mid:.1f}L{ends[a][0]:.1f} {ends[a][1]:.1f}" for a in LINES[char])
