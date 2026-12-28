@@ -1,0 +1,55 @@
+.github/workflows/release.yml
+  s_c158a6ffa3141b::t_7211d12e7c736f 52-53,652-659,669-762,774
+.gitignore
+  s_c158a6ffa3141b::t_c1fc6bc7e5aa87 40-42
+docs/README.md
+  s_c158a6ffa3141b::t_e5446a718f3b75 43
+docs/desktop.md
+  s_c158a6ffa3141b::t_add6f692632332 4,14-36,41-42
+docs/install.md
+  s_c158a6ffa3141b::t_9ca21f302b55c4 48-50
+docs/signing.md
+  s_c158a6ffa3141b::t_e99c579d9632b6 1-92
+gui/assets/icon/chennai.svg
+  s_c158a6ffa3141b::t_34f0255bc4e443 1-18
+gui/macos/chennai-gui.entitlements
+  s_c158a6ffa3141b::t_d4915cce316629 1-10
+gui/src/app.rs
+  s_c158a6ffa3141b::t_2ae32c89849752 30-31,241-243,263-266
+gui/src/bridge.rs
+  s_c158a6ffa3141b::t_f67d8845f4bd23 89-100
+gui/src/state/projects.rs
+  s_c158a6ffa3141b::t_530c8dde072d82 73-74
+gui/tests/projects.rs
+  s_c158a6ffa3141b::t_fd6014993de1bb 301-316
+scripts/macos_bundle.py
+  s_c158a6ffa3141b::t_c5498a75f484de 1-123
+scripts/macos_sign.py
+  s_c158a6ffa3141b::t_f892921c5e5a18 1-128
+scripts/package_gui.py
+  s_c158a6ffa3141b::t_93ea3f8151cd9c 7-10,15,26-30,38-39,41-49,64,75-109,114-135,139-141,143-149
+scripts/signing_keychain.py
+  s_c158a6ffa3141b::t_1e3151185b5aae 1-125
+scripts/test_package_gui.py
+  s_c158a6ffa3141b::t_2ad705415cf20b 1-234
+tui/src/cli/gui.rs
+  s_c158a6ffa3141b::t_ce52c1325e513f 139-141,143,159-160,189
+tui/src/shared/programs.rs
+  s_c158a6ffa3141b::t_d29947902f7b8e 38-39,41-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "edf7a77e1dbbb8db8e706203d6cff21596483ddf",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
