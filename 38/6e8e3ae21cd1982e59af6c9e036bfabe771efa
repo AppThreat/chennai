@@ -1,0 +1,75 @@
+tui/src/ui/fix.rs
+  s_c158a6ffa3141b::t_5deae8d2f93f73 189
+tui/src/fix/tests.rs
+  s_c158a6ffa3141b::t_bd36d2eb4b306f 70,81-101
+  s_c158a6ffa3141b::t_8d8413cf8bc758 102
+tui/src/agent/record.rs
+  s_c158a6ffa3141b::t_ef7bb12a4bf32f 227-228
+tui/src/agent/diff.rs
+  s_c158a6ffa3141b::t_ef7bb12a4bf32f 84-86,104-108,294-304
+  s_c158a6ffa3141b::t_ec0822c0c0bde2 305
+tui/src/config.rs
+  s_c158a6ffa3141b::t_ef7bb12a4bf32f 287-289
+tui/src/ui/mod.rs
+  s_c158a6ffa3141b::t_bd36d2eb4b306f 306
+tui/src/outside/say.rs
+  s_c158a6ffa3141b::t_ef7bb12a4bf32f 8,10,39-41,43,46-47,49,51-52,55-57,60-73,76-81
+  s_c158a6ffa3141b::t_bd36d2eb4b306f 116-126
+gui/src/state/notify.rs
+  s_c158a6ffa3141b::t_ef7bb12a4bf32f 125
+tui/src/agent/audit.rs
+  s_c158a6ffa3141b::t_ef7bb12a4bf32f 233-238
+tui/src/agent/patch/workspace.rs
+  s_c158a6ffa3141b::t_bd36d2eb4b306f 292
+tui/src/agent/report.rs
+  s_c158a6ffa3141b::t_ef7bb12a4bf32f 226-228,332,419-420
+  s_c158a6ffa3141b::t_2ae168045ecbbd 421
+tui/src/cli/terminal.rs
+  s_c158a6ffa3141b::t_ef7bb12a4bf32f 172
+tui/src/outside/uri.rs
+  s_c158a6ffa3141b::t_ef7bb12a4bf32f 37-39,161-163,169,186-187
+tui/src/shared/clipboard.rs
+  s_c158a6ffa3141b::t_ef7bb12a4bf32f 63-67,69
+tui/src/terminals/background.rs
+  s_c158a6ffa3141b::t_ef7bb12a4bf32f 26-27,99-104,182-184,196-197,206
+tui/src/fix/command.rs
+  s_c158a6ffa3141b::t_ef7bb12a4bf32f 20-29,60-63
+tui/src/outside/places.rs
+  s_c158a6ffa3141b::t_ef7bb12a4bf32f 113-150,185-186,199-204,216-220,243
+  s_c158a6ffa3141b::t_bd36d2eb4b306f 372-408
+  s_c158a6ffa3141b::t_4b3714509ef2e9 371
+tui/src/terminals/background/tests.rs
+  s_c158a6ffa3141b::t_bd36d2eb4b306f 40,108-118
+  s_c158a6ffa3141b::t_beb0f9871d5b23 119
+tui/src/fix/form.rs
+  s_c158a6ffa3141b::t_5deae8d2f93f73 1-117
+tui/src/diff.rs
+  s_c158a6ffa3141b::t_7bce85fc80ceb7 281
+  s_c158a6ffa3141b::t_5deae8d2f93f73 130-132
+  s_c158a6ffa3141b::t_bd36d2eb4b306f 279-280,282-284
+  s_c158a6ffa3141b::t_24f0d55b92a8f4 278
+tui/src/ui/agent/links.rs
+  s_c158a6ffa3141b::t_ef7bb12a4bf32f 25-34
+tui/src/fix/mod.rs
+  s_c158a6ffa3141b::t_5deae8d2f93f73 9,77-78,83,160-161,200-203,261-266,268-270,276-278,281,284
+docs/terminals.md
+  s_c158a6ffa3141b::t_e20d904db188cb 99
+tui/src/ui/fix/tests.rs
+  s_c158a6ffa3141b::t_1974d8ad7226a6 11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "386e8e3ae21cd1982e59af6c9e036bfabe771efa",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
