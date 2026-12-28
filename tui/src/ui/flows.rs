@@ -1,6 +1,6 @@
 //! Data flows: the list of them, the steps of the chosen one and the code around the chosen step.
 
-use super::draw::{self, Framed, cut, cut_start, fit_path, split_path, width_of};
+use super::draw::{self, Framed, cut, cut_start, width_of};
 use super::{code, render_scrollbar, shorten, theme::Theme};
 use crate::app::{App, FlowPane, StepRow};
 use crate::model::{Flow, FlowStep};
@@ -131,7 +131,7 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
             Part::Code => {
                 let room = (at.width as usize).saturating_sub(4);
                 let title = place_of.as_ref().map_or_else(Line::default, |(file, line)| {
-                    breadcrumb(theme, file, *line, room)
+                    draw::breadcrumb(theme, file, &format!(":{line}"), room)
                 });
                 Framed::new(at, title, false)
             }
@@ -145,19 +145,6 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
             Part::Code => render_code(frame, app, theme, at, panel.inner()),
         }
     }
-}
-
-/// The file and line of the code that is shown, in at most `room` columns.
-fn breadcrumb(theme: &Theme, file: &str, line: i64, room: usize) -> Line<'static> {
-    let line = format!(":{line}");
-    let path = fit_path(&one_line(file), room.saturating_sub(line.len() + 2).max(8));
-    let (folder, name) = split_path(&path);
-    Line::from(vec![
-        Span::raw(" "),
-        Span::styled(folder.to_string(), Style::default().fg(theme.dim)),
-        Span::styled(name.to_string(), Style::default().fg(theme.text).add_modifier(Modifier::BOLD)),
-        Span::styled(format!("{line} "), Style::default().fg(theme.dim)),
-    ])
 }
 
 /// The list: what each flow goes from and to, with its length and where it ends at the right.
@@ -212,7 +199,7 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, in
             let mut end = vec![Span::styled(format!("{:>lengths$}", f.length), dim)];
             if places > 0 {
                 let at = cut_start(&ends(f), places);
-                let pad = " ".repeat(places - width_of(&at));
+                let pad = " ".repeat(places.saturating_sub(width_of(&at)));
                 end.push(Span::styled(format!("  {pad}{at}"), Style::default().fg(theme.secondary)));
             }
             let spans = draw::apart(left, end, width.saturating_sub(2));
@@ -449,12 +436,12 @@ fn render_code(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, inne
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::app::{App, Panel};
     use crate::ui::testing::rendered_text;
     use crate::model::Summary;
 
-    fn flow_app() -> App {
+    pub(crate) fn flow_app() -> App {
         use crate::model::{Flow, FlowSet, FlowStep};
         let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
         let step = |kind: &str, sym: &str| FlowStep {

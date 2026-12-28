@@ -14,14 +14,24 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::merge::MergeStrategy;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// The columns that `text` takes.
 pub fn width_of(text: &str) -> usize {
     Span::raw(text).width()
 }
 
-fn width_of_char(c: char) -> usize {
-    width_of(c.encode_utf8(&mut [0; 4]))
+/// The graphemes of `text` that fit into `max` columns, one after the other. A character can change
+/// the width of the one before it, so characters cannot be counted one by one.
+fn fitting<'a>(graphemes: impl Iterator<Item = &'a str>, max: usize) -> Vec<&'a str> {
+    let mut left = max;
+    let fits = |symbol: &&str| {
+        let width = width_of(symbol);
+        let fits = width <= left;
+        left = left.saturating_sub(width);
+        fits
+    };
+    graphemes.take_while(fits).collect()
 }
 
 /// The start of `text` in at most `max` columns, with an ellipsis where it is cut.
@@ -29,17 +39,7 @@ pub fn cut(text: &str, max: usize) -> String {
     if width_of(text) <= max {
         return text.to_string();
     }
-    let mut left = max.saturating_sub(1);
-    let mut out: String = text
-        .chars()
-        .take_while(|&c| {
-            let fits = width_of_char(c) <= left;
-            left = left.saturating_sub(width_of_char(c));
-            fits
-        })
-        .collect();
-    out.push('\u{2026}');
-    out
+    fitting(text.graphemes(true), max.saturating_sub(1)).concat() + "\u{2026}"
 }
 
 /// The end of `text` in at most `max` columns, with an ellipsis where it is cut.
@@ -47,16 +47,22 @@ pub fn cut_start(text: &str, max: usize) -> String {
     if width_of(text) <= max {
         return text.to_string();
     }
-    let mut left = max.saturating_sub(1);
-    let mut start = text.len();
-    for (at, c) in text.char_indices().rev() {
-        if width_of_char(c) > left {
-            break;
-        }
-        left -= width_of_char(c);
-        start = at;
-    }
-    format!("\u{2026}{}", &text[start..])
+    let mut end = fitting(text.graphemes(true).rev(), max.saturating_sub(1));
+    end.push("\u{2026}");
+    end.reverse();
+    end.concat()
+}
+
+/// The file and line of the code that is shown, in at most `room` columns. `line` has its colon.
+pub fn breadcrumb(theme: &Theme, file: &str, line: &str, room: usize) -> Line<'static> {
+    let path = fit_path(&crate::views::one_line(file), room.saturating_sub(line.len() + 2).max(8));
+    let (folder, name) = split_path(&path);
+    Line::from(vec![
+        Span::raw(" "),
+        Span::styled(folder.to_string(), Style::default().fg(theme.dim)),
+        Span::styled(name.to_string(), Style::default().fg(theme.text).add_modifier(Modifier::BOLD)),
+        Span::styled(format!("{line} "), Style::default().fg(theme.dim)),
+    ])
 }
 
 /// The folder of a path, with its separator, and the name of its file.
@@ -189,6 +195,7 @@ pub fn step_glyph(role: &str) -> &'static str {
     match role {
         "source" => "\u{25cf}",
         "sink" => "\u{25c6}",
+        "check" | "sanitizer" => "?",
         _ => "\u{25cb}",
     }
 }

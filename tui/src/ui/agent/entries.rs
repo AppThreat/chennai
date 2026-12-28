@@ -69,7 +69,7 @@ pub(super) fn entry_lines(
             let mut more = |text: String, style: Style, spans: &mut Vec<Span<'static>>| {
                 if left > 4 && !text.is_empty() {
                     let text = cut(&text, left - 2);
-                    left -= 2 + width_of(&text);
+                    left = left.saturating_sub(2 + width_of(&text));
                     spans.push(Span::raw("  "));
                     spans.push(Span::styled(text, style));
                 }

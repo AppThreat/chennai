@@ -67,7 +67,8 @@ fn render_panels(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     // The two panels share a line. The note of an analysis stands above the findings, so there
     // is no line to share then.
     let noted = app.screen() == Screen::Findings && app.analysis.note.is_some();
-    let shared = summary && !noted;
+    // A screen that is too low has no room for the summary.
+    let shared = summary && !noted && top.height > 0 && output.y > 0;
     if shared {
         output = Rect { y: output.y - 1, height: output.height + 1, ..output };
     }
@@ -220,6 +221,86 @@ mod tests {
     use super::repl::REPL_PROMPT;
     use ratatui::style::Color;
     use crate::model::{Summary, SummaryRow};
+
+    /// Texts in which characters make others wider, or narrower, or have no width.
+    fn odd() -> [String; 2] {
+        ["\u{2602}\u{fe0f}".repeat(40), "\u{6f22}e\u{301}\u{1f468}\u{200d}\u{1f4bb}\u{1f1ee}\u{1f1f3}".repeat(12)]
+    }
+
+    #[test]
+    fn every_screen_can_be_drawn_at_every_size_with_odd_text() {
+        for odd in odd() {
+            draw_every_screen(&odd);
+        }
+    }
+
+    fn draw_every_screen(odd: &str) {
+        let odd = odd.to_string();
+        use crate::agent::finding::Severity;
+        use crate::app::{AgentEntry, FlowPane};
+        let bare = || App::new(None, "x.atom".into(), Summary::default(), None);
+        let start = || {
+            let mut app = bare();
+            app.summary = Summary { language: odd.clone(), rows: vec![SummaryRow { label: "files".into(), count: 3 }], ..Default::default() };
+            app.focus = Panel::Summary;
+            app
+        };
+        let flows = |pane| {
+            let mut app = super::flows::tests::flow_app();
+            for step in app.flows.iter_mut().flat_map(|f| &mut f.flows).flat_map(|f| &mut f.steps) {
+                step.file = format!("src/{}", odd.clone());
+            }
+            app.focus_flow_pane(pane);
+            app
+        };
+        let found = || {
+            let mut app = bare();
+            let file = odd.clone();
+            let found = crate::findings::tests::finding(&odd, (&file, 3), Severity::High, &[(&file, 3, &file)]);
+            app.open_findings(std::path::Path::new("."), vec![found]);
+            app
+        };
+        let answered = || {
+            let mut app = bare();
+            app.focus = Panel::Output;
+            let input = serde_json::json!({ "path": odd.clone() });
+            let call = |result: Option<String>| AgentEntry::ToolCall {
+                _id: "1".into(),
+                name: "read_file".into(),
+                input: input.clone(),
+                is_error: result.is_some(),
+                result,
+            };
+            let table = format!("| a | {} |\n|---|---|\n| {} | b |\n", odd.clone(), odd.clone());
+            app.chat.transcript =
+                vec![AgentEntry::UserQuery(odd.clone()), call(None), call(Some(odd.clone())), AgentEntry::Text(format!("{}\n\n{table}", odd.clone()))];
+            app
+        };
+        let help = || {
+            let mut app = found();
+            app.help = Some(0);
+            app
+        };
+        let mut screens = [start(), flows(FlowPane::List), flows(FlowPane::Steps), found(), answered(), help()];
+        let widths = [1, 2, 3, 5, 8, 13, 20, 33, 49, 80, 120];
+        for theme in [Theme::dark(), Theme::no_color()] {
+            for app in &mut screens {
+                for (width, height) in widths.into_iter().flat_map(|w| (1..=13).chain([24]).map(move |h| (w, h))) {
+                    drawn(app, &theme, width, height);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cut_text_is_never_wider_than_its_room() {
+        for text in odd().into_iter().chain(["a\u{6f22}".repeat(20)]) {
+            for max in 1..60 {
+                let (start, end) = (draw::cut(&text, max), draw::cut_start(&text, max));
+                assert!(draw::width_of(&start) <= max && draw::width_of(&end) <= max, "{max}: {start} {end}");
+            }
+        }
+    }
 
     #[test]
     fn renders_three_panels_with_repl_prompt() {

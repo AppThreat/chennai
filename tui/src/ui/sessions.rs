@@ -157,7 +157,8 @@ fn glyph(row: &Row, theme: &Theme, tick: usize) -> (&'static str, Style) {
     } else if row.unread {
         ("\u{25cf}", strong(theme.accent))
     } else {
-        ("\u{25cb}", faint(theme))
+        // Not the faintest color, which with 16 colors is that of the chip behind it.
+        ("\u{25cb}", dim(theme))
     }
 }
 
@@ -523,7 +524,7 @@ fn leader(frame: &mut Frame, theme: &Theme) {
             let mut spans = Vec::new();
             for (name, what) in LEADER.iter().skip(line).step_by(each) {
                 spans.push(Span::styled(format!(" {name} "), key));
-                spans.push(Span::raw(" ".repeat(named - width_of(name) + 2)));
+                spans.push(Span::raw(" ".repeat(named.saturating_sub(width_of(name)) + 2)));
                 spans.push(Span::styled(padded(what, cell - named - 4), Style::default().fg(theme.text)));
             }
             Line::from(spans)

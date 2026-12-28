@@ -7,7 +7,7 @@
 //! Panels that lie next to each other share their border. The shared line belongs, for the mouse,
 //! to the panel on the right or below, whose title is on it.
 
-use super::draw::{self, Framed, badge, chip, cut, cut_start, fit_path, split_path, width_of};
+use super::draw::{self, Framed, badge, breadcrumb, chip, cut, cut_start, fit_path, split_path, width_of};
 use super::{code, render_scrollbar, theme::Theme};
 use crate::agent::finding::{Finding, Severity};
 use crate::app::{App, Panel};
@@ -165,7 +165,7 @@ fn render_beside(
             let title = format!(" Path {}/{places} ", findings.places.selected + 1);
             let path_panel = Framed::new(path, title, at(Pane::Path));
             let room = (code.width as usize).saturating_sub(4);
-            let code_panel = Framed::new(code, breadcrumb(theme, &place, room), at(Pane::Code));
+            let code_panel = Framed::new(code, breadcrumb(theme, &place.file, &line_of(place.line), room), at(Pane::Code));
             let (in_path, in_code) = (path_panel.inner(), code_panel.inner());
             let path_focus = path_panel.focused;
             draw::frame_panels(frame, theme, &[list_panel, path_panel, code_panel]);
@@ -265,7 +265,7 @@ fn render_tabbed(
     let mut panel = Framed::new(area, Line::from(tabs), inside);
     let room = (area.right().saturating_sub(x) as usize).saturating_sub(3);
     if tab == Pane::Code && room > 8 {
-        panel = panel.note(breadcrumb(theme, &place, room));
+        panel = panel.note(breadcrumb(theme, &place.file, &line_of(place.line), room));
     }
     let inner = panel.inner();
     draw::frame_panels(frame, theme, &[list_panel, panel]);
@@ -285,19 +285,6 @@ fn render_tabbed(
             render_code(frame, findings, marks, &place, theme, inner, area);
         }
     }
-}
-
-/// The file and line of the code that is shown, in at most `room` columns.
-fn breadcrumb(theme: &Theme, place: &Place, room: usize) -> Line<'static> {
-    let line = line_of(place.line);
-    let path = fit_path(&one_line(&place.file), room.saturating_sub(line.len() + 2).max(8));
-    let (folder, name) = split_path(&path);
-    Line::from(vec![
-        Span::raw(" "),
-        Span::styled(folder.to_string(), Style::default().fg(theme.dim)),
-        Span::styled(name.to_string(), Style::default().fg(theme.text).add_modifier(Modifier::BOLD)),
-        Span::styled(format!("{line} "), Style::default().fg(theme.dim)),
-    ])
 }
 
 /// Text in the place of findings or of code. It scrolls as code does.

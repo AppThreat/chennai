@@ -160,6 +160,8 @@ pub(super) fn breaks(chars: &[char], width: usize) -> Vec<(usize, usize)> {
 fn columns(c: char) -> usize {
     match c.is_ascii() {
         true => 1,
+        // It makes the character before it two columns wide.
+        _ if c == '\u{fe0f}' => 1,
         false => super::draw::width_of(c.encode_utf8(&mut [0; 4])),
     }
 }

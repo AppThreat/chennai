@@ -279,6 +279,7 @@ dependencies = [
  "thiserror 2.0.24",
  "toml",
  "toml_edit",
+ "unicode-segmentation",
  "ureq",
  "windows-sys 0.61.2",
 ]
