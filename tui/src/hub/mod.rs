@@ -74,6 +74,8 @@ pub enum Request {
     Start(Start),
     /// Show the workflows.
     Workflows,
+    /// Open the transcript of the agent in a pane of its own.
+    AgentPane,
 }
 
 enum FromOpening {
@@ -800,6 +802,11 @@ impl Hub {
             entries.push(("sessions".into(), "The list of open sessions (Ctrl+T t)".into(), Request::List));
             entries.push(("close this session".into(), "Ctrl+T w".into(), Request::Close));
         }
+        entries.push((
+            "agent pane".into(),
+            "Follow the transcript of the agent in a split (Ctrl+T v)".into(),
+            Request::AgentPane,
+        ));
         entries.extend(self.workflow_entries());
         for (at, session) in self.sessions.iter().enumerate() {
             if at == self.current {

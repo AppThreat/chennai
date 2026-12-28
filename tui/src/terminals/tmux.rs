@@ -7,7 +7,10 @@
 //! hash.
 
 use super::detect::Host;
-use super::{Kind, Launch, Opened, Place, answer, complaint};
+use super::presence::Record;
+use super::workspace::{CHENNAI_WIDTH, Commands, SHELL_HEIGHT, Workspace};
+use super::{Gone, Kind, Launch, Opened, Place, answer, complaint};
+use crate::views::one_line;
 use sha2::{Digest, Sha256};
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
@@ -89,11 +92,18 @@ fn session_in_view(clients: &str) -> Option<&str> {
 }
 
 /// A session of its own, that nobody looks at yet. Returns its name and its pane.
-fn new_session(host: &Host, tmux: &Path, launch: &Launch, program: &[OsString]) -> Result<(String, String), String> {
+fn new_session(
+    host: &Host,
+    tmux: &Path,
+    launch: &Launch,
+    size: &[&str],
+    program: &[OsString],
+) -> Result<(String, String), String> {
     let mut nth = 0;
     loop {
         let name = session_name(launch, nth);
-        let args = with_program(&["new-session", "-d", "-s", &name, "-P", "-F", "#{pane_id}"], program);
+        let args = [&["new-session", "-d", "-s", &name], size, &["-P", "-F", "#{pane_id}"]].concat();
+        let args = with_program(&args, program);
         match ask(host, tmux, Some(&launch.cwd), &args) {
             Ok(pane) => return Ok((name, pane)),
             Err(why) if why.contains("duplicate session") && nth + 1 < NAMES => nth += 1,
@@ -118,7 +128,9 @@ pub(super) fn open(host: &Host, tmux: &Path, launch: &Launch, place: Place, prog
     const WINDOW: &str = "opened in a new window in tmux";
     let (said, pane, session) = match (place, present) {
         (Place::Beside, Some(pane)) => {
-            let split = with_program(&["split-window", "-h", "-t", pane, "-P", "-F", "#{pane_id}"], program);
+            let kept: &[&str] = if launch.keep_focus { &["-d"] } else { &[] };
+            let args = [&["split-window", "-h"], kept, &["-t", pane, "-P", "-F", "#{pane_id}"]].concat();
+            let split = with_program(&args, program);
             match ask(host, tmux, cwd, &split) {
                 Ok(pane) => ("opened in a split in tmux".to_string(), pane, None),
                 // A narrow pane has no room for another one.
@@ -134,21 +146,18 @@ pub(super) fn open(host: &Host, tmux: &Path, launch: &Launch, place: Place, prog
             match session_in_view(&clients) {
                 Some(session) => (WINDOW.into(), window(&["-t", &format!("{session}:")])?, None),
                 None => {
-                    let (name, pane) = new_session(host, tmux, launch, program)?;
+                    let (name, pane) = new_session(host, tmux, launch, &[], program)?;
                     (format!("opened in tmux. To see it, run: tmux attach -t {name}"), pane, None)
                 }
             }
         }
         (Place::Here, _) => {
-            let (name, pane) = new_session(host, tmux, launch, program)?;
+            let (name, pane) = new_session(host, tmux, launch, &[], program)?;
             (format!("opened in the tmux session {name}"), pane.clone(), Some(pane))
         }
     };
-    if place == Place::Here
-        && let Some(project) = launch.project.as_deref().and_then(mark)
-    {
-        // An old tmux has no options of panes, and then a second start makes a second session.
-        let _ = ask(host, tmux, None, &["set-option", "-p", "-t", &pane, PROJECT, &project].map(OsString::from));
+    if place == Place::Here {
+        mark_pane(host, tmux, &pane, launch);
     }
     Ok(Opened { said, pane: Some(pane), attach: session })
 }
@@ -161,6 +170,109 @@ pub(super) fn running(host: &Host, tmux: &Path, project: &Path) -> Option<String
     let panes = ask(host, tmux, None, &list).ok()?;
     let mut panes = panes.lines().filter_map(|line| line.split_once(' '));
     panes.find(|(_, of)| *of == project).map(|(pane, _)| pane.to_string())
+}
+
+/// Whether a client looks at the session of the pane of `record`, when its server answers.
+pub(super) fn attached(host: &Host, tmux: &Path, record: &Record) -> Option<bool> {
+    let host = on_server(host, record.server.as_deref());
+    let args = ["display-message", "-p", "-t", &record.pane, "#{pane_id} #{session_attached}"];
+    let answer = ask(&host, tmux, None, &args.map(OsString::from)).ok()?;
+    let (pane, clients) = answer.split_once(' ')?;
+    (pane == record.pane).then(|| clients != "0")
+}
+
+/// `host` with the server of `socket` as the one that is asked.
+fn on_server(host: &Host, socket: Option<&Path>) -> Host {
+    let mut host = host.clone();
+    if let Some(socket) = socket {
+        host.tmux_server = vec!["-S".into(), socket.into()];
+    }
+    host
+}
+
+/// Go to the pane of `record`: the client of this pane switches to it, or this terminal is to show
+/// it, or the command that shows it is said.
+pub(super) fn go(host: &Host, tmux: &Path, record: &Record, tty: bool) -> Result<Gone, String> {
+    if attached(host, tmux, record).is_none() {
+        return Err("the pane is gone".into());
+    }
+    let server = record.server.clone();
+    let there = on_server(host, server.as_deref());
+    let inside = host.runs_in(Kind::Tmux);
+    let here = host.var("TMUX").and_then(OsStr::to_str).and_then(|t| t.split(',').next());
+    let same = inside && server.as_deref().is_none_or(|s| here.is_some_and(|h| Path::new(h) == s));
+    let by_hand = || {
+        let at = server.as_deref().map_or(String::new(), |s| format!(" -S {}", one_line(&s.display().to_string())));
+        format!("tmux{at} attach -t '{}'", one_line(&record.pane))
+    };
+    if same {
+        let pane = record.pane.as_str();
+        for args in [["select-window", "-t", pane], ["select-pane", "-t", pane], ["switch-client", "-t", pane]] {
+            ask(&there, tmux, None, &args.map(OsString::from))?;
+        }
+        Ok(Gone::There("switched to it in tmux".into()))
+    } else if inside {
+        Err(format!("it runs in another tmux server. To see it, run outside tmux: {}", by_hand()))
+    } else if tty {
+        Ok(Gone::Attach { pane: record.pane.clone(), server })
+    } else {
+        Err(format!("there is no terminal to show it in. Run: {}", by_hand()))
+    }
+}
+
+/// A window with chennai, the editor and the shell, or a session of its own when this process is in
+/// no pane of tmux.
+pub(super) fn workspace(
+    host: &Host,
+    tmux: &Path,
+    workspace: &Workspace,
+    commands: &Commands,
+) -> Result<Opened, String> {
+    let cwd = Some(workspace.chennai.cwd.as_path());
+    let present = host.runs_in(Kind::Tmux).then(|| host.var("TMUX_PANE")).flatten().and_then(OsStr::to_str);
+    let (first, session) = match present {
+        Some(pane) => {
+            let of = ask(host, tmux, None, &["display-message", "-p", "-t", pane, "#{window_id}"].map(OsString::from))?;
+            let label = plain(&workspace.chennai.label);
+            let args = ["new-window", "-a", "-t", &of, "-n", &label, "-P", "-F", "#{pane_id}"];
+            (ask(host, tmux, cwd, &with_program(&args, &commands.chennai))?, false)
+        }
+        None => {
+            let size = workspace.size.map(|(w, h)| (w.to_string(), h.to_string()));
+            let size: Vec<&str> = size.iter().flat_map(|(w, h)| ["-x", w, "-y", h]).collect();
+            (new_session(host, tmux, &workspace.chennai, &size, &commands.chennai)?.1, true)
+        }
+    };
+    let split = |of: &str, direction: &str, share: u8, program: &[OsString]| {
+        let share = format!("{share}%");
+        let args = ["split-window", direction, "-d", "-l", &share, "-t", of, "-P", "-F", "#{pane_id}"];
+        ask(host, tmux, cwd, &with_program(&args, program))
+    };
+    let right = 100 - CHENNAI_WIDTH;
+    let made = match &commands.editor {
+        Some(editor) => split(&first, "-h", right, editor).and_then(|editor| split(&editor, "-v", SHELL_HEIGHT, &commands.shell)),
+        None => split(&first, "-h", right, &commands.shell),
+    };
+    if let Err(why) = made {
+        // Only what was made here, which is in the window of the first pane.
+        let _ = ask(host, tmux, None, &["kill-window", "-t", &first].map(OsString::from));
+        return Err(why);
+    }
+    mark_pane(host, tmux, &first, &workspace.chennai);
+    ask(host, tmux, None, &["select-pane", "-t", &first].map(OsString::from))?;
+    let said = match session {
+        true => "opened a workspace in a session of tmux",
+        false => "opened a workspace in a new window of tmux",
+    };
+    Ok(Opened { said: said.into(), pane: Some(first.clone()), attach: session.then_some(first) })
+}
+
+/// Note on `pane` which project chennai has open in it.
+fn mark_pane(host: &Host, tmux: &Path, pane: &str, launch: &Launch) {
+    if let Some(project) = launch.project.as_deref().and_then(mark) {
+        // An old tmux has no options of panes, and then a second start makes a second session.
+        let _ = ask(host, tmux, None, &["set-option", "-p", "-t", pane, PROJECT, &project].map(OsString::from));
+    }
 }
 
 /// The command that shows `pane` in this terminal, until the user detaches or its session ends.

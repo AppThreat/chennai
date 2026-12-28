@@ -29,7 +29,12 @@ use std::path::{Path, PathBuf};
 pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Choice>) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
         // `main` opens the window, because it takes the options that come before the command.
-        CliCommand::Gui { .. } => unreachable!("handled before the other commands"),
+        CliCommand::Gui { .. }
+        | CliCommand::Sessions { .. }
+        | CliCommand::Workspace { .. }
+        | CliCommand::AgentPane { .. } => {
+            unreachable!("handled before the other commands")
+        }
         CliCommand::Setup { what: Some(SetupCommand::Agents { agents, allow_analysis, allow_exploits, allow_dir, remove, list, dry_run }) } => {
             let mut arguments = Vec::new();
             for dir in allow_dir {

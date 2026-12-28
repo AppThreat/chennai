@@ -33,6 +33,9 @@ pub fn parse_command(line: &str) -> Option<Result<Request, String>> {
     if line == ":workflows" {
         return Some(Ok(Request::Workflows));
     }
+    if line == ":agent-pane" {
+        return Some(Ok(Request::AgentPane));
+    }
     let rest = line.strip_prefix(":run")?;
     if !rest.is_empty() && !rest.starts_with(' ') {
         return None;

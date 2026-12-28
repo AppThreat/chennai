@@ -26,6 +26,9 @@ impl State {
                 Some(Request::Open) => crate::views::start::choose_folder(tx),
                 Some(Request::Close) => self.shut(tx),
                 Some(Request::List) => self.toast("The projects are listed at the top of the sidebar", tx),
+                Some(Request::AgentPane) => {
+                    self.toast("The answers of the agent are on the Agent page", tx)
+                }
                 _ => self.show_current(tx),
             },
         }

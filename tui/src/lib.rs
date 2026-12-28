@@ -5,6 +5,7 @@
 //! state with [`ui::render`]; another interface draws it in its own way.
 
 pub mod agent;
+pub mod agent_pane;
 pub mod analysis;
 pub mod app;
 #[cfg(test)]

@@ -11,12 +11,19 @@ mod choice;
 mod detect;
 mod ghostty;
 mod handover;
+mod presence;
 mod rex;
+mod running;
 mod tmux;
+mod workspace;
 
 pub use choice::{Choice, FLAG, Setting, Source, VARIABLE, resolve, setting};
 pub use detect::{Found, installed, inside, unsupported};
 pub use handover::{OPENED_IN, RUN, run_if_asked, take_opened_in};
+pub(crate) use presence::{held, private_file};
+pub use presence::{OpenProject, Presence, Record};
+pub use running::{Gone, Interface, attach_to, focus_in_rex, go, list, named};
+pub use workspace::{CHENNAI_WIDTH, SHELL_HEIGHT, Workspace, open_workspace, workspace_terminal};
 
 use detect::Host;
 use std::ffi::OsString;
@@ -86,6 +93,11 @@ pub struct Launch {
     pub label: String,
     /// The project that the terminal interface is started on, where it is one.
     pub project: Option<PathBuf>,
+    /// A shell or another program of the user rather than one of chennai: its pane closes with it,
+    /// whatever its status, and it is not told that chennai opened it.
+    pub plain: bool,
+    /// The pane that opens does not take the keys from the one they are in.
+    pub keep_focus: bool,
 }
 
 /// The folder of `project`, which can be a file.
@@ -102,12 +114,34 @@ impl Launch {
         let program = program.into();
         let label = program.file_stem().map_or_else(|| "chennai".into(), |n| n.to_string_lossy().into_owned());
         let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
-        Launch { program, args, cwd, env: crate::shared::environment::vars_os(), label, project: None }
+        Launch { program, args, cwd, env: crate::shared::environment::vars_os(), label, project: None, plain: false, keep_focus: false }
     }
 
     pub fn in_folder(mut self, dir: impl Into<PathBuf>) -> Self {
         self.cwd = dir.into();
         self
+    }
+
+    /// Put the provider, the model and the key of a command line into the environment of the
+    /// program, which only the program gets. None of them is on a command line.
+    pub fn set_model(
+        &mut self,
+        provider: Option<&str>,
+        model: Option<&str>,
+        base_url: Option<&str>,
+        api_key: Option<&str>,
+    ) {
+        let key = api_key.map(|key| {
+            let config = crate::config::Config::load_with_base_url(
+                provider, None, None, None, false, None, false, None, None, None,
+            );
+            (config.provider.key_variables()[0], key)
+        });
+        let named = [("CHENNAI_PROVIDER", provider), ("CHENNAI_MODEL", model), ("CHENNAI_BASE_URL", base_url)];
+        for (name, value) in named.into_iter().filter_map(|(n, v)| Some((n, v?))).chain(key) {
+            self.env.retain(|(n, _)| n != name);
+            self.env.push((name.into(), value.into()));
+        }
     }
 
     pub fn on(mut self, project: impl Into<PathBuf>) -> Self {
@@ -164,6 +198,12 @@ pub fn split(choice: Choice) -> Option<Kind> {
     Host::system(None).split(choice)
 }
 
+/// Whether an interface on a project that a Rex pane already has goes there instead: Rex is chosen,
+/// or chennai was started in Rex and is left where it is.
+pub fn looks_in_rex(choice: Choice, headless: bool, tty: bool) -> bool {
+    Host::system(None).looks_in_rex(choice, headless, tty, handover::opened_in())
+}
+
 /// Start `launch` in the terminal `kind`, and wait until it has started.
 pub fn open(kind: Kind, launch: &Launch, place: Place) -> Result<Opened, String> {
     Host::system(Some(&launch.cwd)).open(kind, launch, place)
@@ -177,9 +217,12 @@ pub fn running(project: &Path) -> Option<String> {
 
 /// Show `pane` of tmux in this terminal. Returns only when that fails, with the reason.
 pub fn attach(pane: &str) -> String {
-    let host = Host::system(None);
+    attach_with(&Host::system(None), pane)
+}
+
+fn attach_with(host: &Host, pane: &str) -> String {
     let Some(tmux) = host.find(Kind::Tmux) else { return "tmux was not found".into() };
-    let mut command = tmux::attach(&host, &tmux, pane);
+    let mut command = tmux::attach(host, &tmux, pane);
     #[cfg(unix)]
     let error = std::os::unix::process::CommandExt::exec(&mut command);
     #[cfg(not(unix))]
@@ -209,6 +252,12 @@ impl Host {
         }
         // tmux needs no window, so it is also there for the shell of another machine.
         choice.kind().filter(|kind| !self.runs_in(*kind) && !(remote && kind.has_windows()))
+    }
+
+    fn looks_in_rex(&self, choice: Choice, headless: bool, tty: bool, opened_in: Option<Kind>) -> bool {
+        let remote = self.var("SSH_CONNECTION").or_else(|| self.var("SSH_TTY")).is_some();
+        let wanted = choice == Choice::Rex || choice == Choice::Auto && self.inside() == Some(Kind::Rex);
+        wanted && !headless && tty && !remote && opened_in.is_none()
     }
 
     fn split(&self, choice: Choice) -> Option<Kind> {

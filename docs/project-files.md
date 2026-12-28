@@ -64,7 +64,7 @@ Questions and answers of an interactive session are kept in `.chen/conversations
 ## Cleaning up (`chennai session`)
 
 chennai keeps atoms, caches, reports, audit state and decisions in the `.chen` folder of a project, and
-writes `.chen/.gitignore` so that they stay out of `git status`. `chennai session` shows and removes them.
+writes `.chen/.gitignore` so that they stay out of `git status`. `chennai session` shows and removes them. (`chennai sessions`, with the `s`, lists [the interfaces that run](terminals.md#interfaces-that-run).)
 
 ```bash
 chennai session list                  # what there is, with size, age and owner

@@ -22,6 +22,8 @@ PAGES = {
     "gui": [REFERENCE, "docs/desktop.md"],
     "setup agents": ["docs/agents.md"],
     "setup terminal": ["docs/terminals.md"],
+    "sessions": ["docs/terminals.md"],
+    "workspace": ["docs/terminals.md"],
     "dump-system-prompt": ["docs/agent.md"],
     "audit": ["docs/audit.md"],
     "patch": ["docs/audit.md"],

@@ -6,7 +6,8 @@ use chennai::findings::editor::EditorCommand;
 use chennai::hub::Hub;
 use chennai::shared;
 use chennai::startup::{Host, Notice};
-use chennai::terminals::{Kind, Opened, Place};
+use chennai::agent_pane::AgentPane;
+use chennai::terminals::{Kind, Launch, OpenProject, Opened, Place, Presence};
 use chennai::ui::theme::Theme;
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton, MouseEventKind},
@@ -118,7 +119,13 @@ pub fn restore() {
 
 /// Take the screen, show the sessions until they are left, and give the screen back. An editor that
 /// draws in a terminal opens in a split of `split`, where there is one.
-pub fn run(mut hub: Hub, theme: &Theme, split: Option<Kind>) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(
+    mut hub: Hub,
+    theme: &Theme,
+    split: Option<Kind>,
+    presence: Option<Presence>,
+    theme_flag: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
     // The message of a panic is lost on the other screen, and the shell gets a raw terminal.
     let drawing = thread::current().id();
     let before = std::panic::take_hook();
@@ -134,7 +141,7 @@ pub fn run(mut hub: Hub, theme: &Theme, split: Option<Kind>) -> Result<(), Box<d
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = ratatui::Terminal::new(backend)?;
 
-    let result = run_app(&mut terminal, &mut hub, theme, split);
+    let result = run_app(&mut terminal, &mut hub, theme, split, presence, theme_flag);
 
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
@@ -150,12 +157,15 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     hub: &mut Hub,
     theme: &Theme,
     split: Option<Kind>,
+    mut presence: Option<Presence>,
+    theme_flag: Option<&str>,
 ) -> io::Result<()> {
     let mut view = View::default();
     // The projects that were written down last, to offer them when chennai is started again.
     let mut remembered = Vec::new();
     let mut frames = Frames::new(Instant::now());
     let mut splitting: Option<Splitting> = None;
+    let mut pane = PaneOfAgent::default();
     loop {
         shared::run::hold_if_stopping();
         frames.changed |= hub.tick();
@@ -176,7 +186,21 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
             hub.with_current(|driver| driver.app.status = status);
             frames.changed = true;
         }
+        if std::mem::take(&mut view.agent_pane) {
+            let status = pane.open(theme_flag);
+            hub.with_current(|driver| driver.app.status = status);
+            frames.changed = true;
+        }
+        if let Some(status) = pane.ended() {
+            hub.with_current(|driver| driver.app.status = status);
+            frames.changed = true;
+        }
+        pane.follow(hub);
+
         if std::mem::take(&mut frames.changed) {
+            if let Some(presence) = &mut presence {
+                presence.note(open_projects(hub), hub.current_index());
+            }
             terminal.draw(|frame| sessions::draw(frame, hub, &mut view, theme))?;
         }
 
@@ -212,6 +236,85 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
         };
         hub.with_current(|driver| driver.app.status = status);
     }
+}
+
+/// The pane that follows the transcript of the agent, when one was asked for.
+#[derive(Default)]
+struct PaneOfAgent {
+    pane: Option<AgentPane>,
+    opening: Option<mpsc::Receiver<Result<Opened, String>>>,
+}
+
+impl PaneOfAgent {
+    /// Open one in a split beside this one, with the colors that were named here. Says what happens.
+    fn open(&mut self, theme: Option<&str>) -> String {
+        if self.opening.is_some() || self.pane.as_mut().is_some_and(AgentPane::alive) {
+            return "the agent pane is open".into();
+        }
+        let Some(kind) = chennai::terminals::inside() else {
+            return "the agent pane needs chennai to run in tmux, Rex or Ghostty".into();
+        };
+        let made = AgentPane::new().and_then(|pane| Ok((pane, std::env::current_exe()?)));
+        let (pane, program) = match made {
+            Ok(made) => made,
+            Err(why) => return format!("the agent pane could not be made: {why}"),
+        };
+        let theme = theme.map(|t| ["--theme".into(), t.into()]).into_iter().flatten();
+        let args = theme.chain(["agent-pane".into(), pane.folder().into()]).collect();
+        let mut launch = Launch::new(program, args);
+        launch.keep_focus = true;
+        launch.label = "chennai-agent".into();
+        // The pane only reads a file, so it needs no secret.
+        launch.env.retain(|(name, value)| {
+            !chennai::agent::redact::is_secret_variable(&name.to_string_lossy(), &value.to_string_lossy())
+        });
+        let (tell, opening) = mpsc::channel();
+        thread::spawn(move || tell.send(chennai::terminals::open(kind, &launch, Place::Beside)));
+        (self.pane, self.opening) = (Some(pane), Some(opening));
+        format!("opening the agent pane in {}", kind.title())
+    }
+
+    /// What came of the opening, once that is known.
+    fn ended(&mut self) -> Option<String> {
+        let ended = match self.opening.as_ref()?.try_recv() {
+            Ok(ended) => ended,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Err("the agent pane could not be opened".into()),
+        };
+        self.opening = None;
+        Some(match ended {
+            Ok(opened) => format!("the agent pane {}", opened.said),
+            Err(why) => {
+                self.pane = None;
+                chennai::views::one_line(&why).to_string()
+            }
+        })
+    }
+
+    /// Hand the pane what changed in the conversation that is shown, and forget one that was closed.
+    fn follow(&mut self, hub: &Hub) {
+        let Some(pane) = &mut self.pane else { return };
+        if self.opening.is_none() && !pane.alive() {
+            self.pane = None;
+            return;
+        }
+        if let Some(driver) = hub.current().and_then(chennai::hub::Session::driver) {
+            pane.follow(&driver.app.chat);
+        }
+    }
+}
+
+/// What the list of the interfaces that run says about each project here.
+fn open_projects(hub: &Hub) -> Vec<OpenProject> {
+    let project = |session: &chennai::hub::Session| {
+        let findings = session.driver().map(|d| &d.app.findings).filter(|f| f.complete || !f.all.is_empty());
+        OpenProject {
+            path: session.path.clone(),
+            findings: findings.map(|f| f.open_count()),
+            working: session.row().working.map(str::to_string),
+        }
+    };
+    hub.sessions().iter().map(project).collect()
 }
 
 /// An editor that is being opened in a split. Another terminal can take its time, such as when macOS

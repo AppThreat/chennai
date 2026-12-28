@@ -35,6 +35,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(file) = &args.events {
         report_to(file, &args)?;
     }
+    // These two need the options that stand before them.
+    match &args.command {
+        Some(cli::args::CliCommand::Sessions { action, json }) => {
+            return ended(cli::running::sessions(action.as_ref(), *json).or_else(|why| exit_unreadable(&why.to_string())));
+        }
+        Some(cli::args::CliCommand::Workspace { path }) => {
+            let opened = cli::running::workspace(&args, path.as_deref());
+            return ended(opened.or_else(|why| exit_unreadable(&why.to_string())));
+        }
+        Some(cli::args::CliCommand::AgentPane { folder }) => {
+            return ended(cli::agent_pane::run(folder, args.theme.as_deref()));
+        }
+        _ => {}
+    }
     // Check for subcommands before anything else.
     if let Some(cmd) = &args.command {
         return ended(commands::run_subcommand(cmd, args.work_dir.as_deref(), args.terminal));
@@ -64,6 +78,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut terminal_args: Vec<OsString> = std::env::args_os().skip(1).filter(|a| a != "--" || args.path.is_some()).collect();
     let headless = args.ask.is_some() || args.events.is_some();
     let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    if args.more.is_empty()
+        && terminals::looks_in_rex(terminal, headless, tty)
+        && let Some(project) = args.path.clone().or_else(|| std::env::current_dir().ok())
+        && terminals::focus_in_rex(&project).is_some()
+    {
+        eprintln!("chennai has this project open in Rex, with the options that it was started with. It is in front now.");
+        return Ok(());
+    }
     let destination = terminals::destination(terminal, headless, tty);
     if destination == Some(Kind::Tmux) && args.command_names_no_project() {
         // Asked here and not in the session, which is named after the project and found by it.
@@ -116,6 +138,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         hub.set_program(program);
     }
     let first = hub.reserve(args.path.as_deref().unwrap_or(Path::new(".")));
+    // Listed from here on, also while the analysis is made.
+    let mut presence = terminals::Presence::start();
+    if let Some(presence) = &mut presence {
+        let path = args.path.clone().or_else(|| std::env::current_dir().ok()).unwrap_or_default();
+        presence.note(vec![terminals::OpenProject { path, findings: None, working: Some("opening".into()) }], 0);
+    }
     let driver = first
         .scope()
         .run(|| Project::open(options(first.waker.clone()))?.start(&terminal::Prompts))
@@ -129,7 +157,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for path in &args.more {
         hub.open(path);
     }
-    terminal::run(hub, &theme, terminals::split(terminal))
+    terminal::run(hub, &theme, terminals::split(terminal), presence, args.theme.as_deref())
 }
 
 /// The setting `terminal` that counts. A wrong value of the config file is said and passed over.

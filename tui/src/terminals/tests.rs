@@ -88,6 +88,17 @@ fn headless_runs_runs_without_a_terminal_remote_ones_and_moved_ones_stay() {
 }
 
 #[test]
+fn a_project_that_a_rex_pane_has_is_gone_to_when_rex_is_chosen_or_present() {
+    let rex = host(System::Mac, &REX);
+    let looks = |host: &Host, choice| host.looks_in_rex(choice, false, true, None);
+    assert!(looks(&rex, Choice::Auto) && looks(&rex, Choice::Rex));
+    assert!(looks(&host(System::Mac, &[]), Choice::Rex));
+    assert!(!looks(&host(System::Mac, &[]), Choice::Auto) && !looks(&rex, Choice::Off) && !looks(&rex, Choice::Tmux));
+    assert!(!rex.looks_in_rex(Choice::Rex, true, true, None) && !rex.looks_in_rex(Choice::Rex, false, false, None));
+    assert!(!rex.looks_in_rex(Choice::Rex, false, true, Some(Kind::Rex)));
+}
+
+#[test]
 fn an_editor_is_split_off_only_in_the_chosen_terminal() {
     let rex = host(System::Mac, &REX);
     assert_eq!(rex.split(Choice::Rex), Some(Kind::Rex));
@@ -99,6 +110,7 @@ fn an_editor_is_split_off_only_in_the_chosen_terminal() {
 #[cfg(unix)]
 mod machine {
     use super::*;
+    use super::super::presence::Record;
     use std::path::Path;
 
     /// A machine with a Rex and a Ghostty application below `dir`.
@@ -173,7 +185,7 @@ mod machine {
         put(
             &dir.join(APP_REX),
             &format!(
-                "echo \"$*\" >> '{}'\ncase \"$1 $2\" in\n'client ls') echo '{{\"clients\":[{{\"info\":{{\"kind\":\"app\"}},\"session_ids\":[\"session:9\"]}}]}}';;\n\
+                "echo \"$*\" >> '{}'\n[ \"$1\" = --autostart=false ] && shift\ncase \"$1 $2\" in\n'client ls') echo '{{\"clients\":[{{\"info\":{{\"kind\":\"app\"}},\"session_ids\":[\"session:9\"]}}]}}';;\n\
                  'block inspect') echo '{{\"session_id\":\"session:3\"}}';;\n*) {rm}; echo '{{\"block_ids\":[\"block:7\"]}}';;\nesac",
                 log.display()
             ),
@@ -203,6 +215,22 @@ mod machine {
         let (_, calls) = open(&[], Place::Beside);
         assert_eq!(calls[0], "client ls --json");
         assert!(calls[1].starts_with("window new vim -s session:9"), "{calls:?}");
+    }
+
+    #[test]
+    fn a_rex_pane_is_focused_and_shown_where_an_application_is_connected() {
+        let dir = tempfile::tempdir().unwrap();
+        fake_rex(dir.path(), true);
+        let mut host = mac(dir.path(), &[]);
+        host.open = dir.path().join("open");
+        put(&host.open, &format!("echo \"open $*\" >> '{}/log'", dir.path().display()));
+        let rex = host.find(Kind::Rex).unwrap();
+        super::super::rex::focus(&host, &rex, "block:4").unwrap();
+        let calls = calls(dir.path());
+        assert_eq!(calls[0], "--autostart=false block inspect block:4 --json");
+        assert_eq!(calls[1], "--autostart=false focus -s session:3 block:4");
+        assert_eq!(calls[2], "client ls --json");
+        assert_eq!(calls.last().unwrap(), "open -b com.superlogical.rex");
     }
 
     #[test]
@@ -236,7 +264,7 @@ mod machine {
         let opened = host.open(Kind::Ghostty, &launch, Place::Beside).unwrap();
         assert_eq!(opened, Opened { said: "opened in a split in Ghostty".into(), pane: Some("42".into()), attach: None });
         let args = std::fs::read_to_string(dir.path().join("args")).unwrap();
-        assert!(args.ends_with("/dev/ttys009\n"), "{args}");
+        assert!(args.ends_with("/dev/ttys009\n\n"), "{args}");
         assert!(std::fs::read_to_string(dir.path().join("script")).unwrap().contains("com.mitchellh.ghostty"));
     }
 
@@ -369,6 +397,83 @@ mod machine {
         assert_eq!(server.run(&["list-windows", "-t", "=chennai-shop:", "-F", "x"]), "x");
         drop(client.stdin.take());
         let _ = client.wait();
+    }
+
+    fn workspace(server: &Server) -> super::super::workspace::Workspace {
+        let chennai = server.launch("shop");
+        let mut shell = Launch::new("/bin/sh", Vec::new()).in_folder(&chennai.cwd);
+        shell.plain = true;
+        let editor = Some(Launch::new("/usr/bin/vi", vec![".".into()]).in_folder(&chennai.cwd));
+        super::super::workspace::Workspace { chennai, editor, shell, size: Some((200, 50)) }
+    }
+
+    #[test]
+    fn a_workspace_of_tmux_has_chennai_at_the_left_and_is_gone_to_and_listed() {
+        let Some(mut server) = Server::start() else { return };
+        let mut space = workspace(&server);
+        let opened = server.host.open_workspace(Kind::Tmux, &space).unwrap();
+        let first = opened.pane.unwrap();
+        let sizes = server.run(&["list-panes", "-t", &first, "-F", "#{pane_left} #{pane_top} #{pane_width} #{pane_height}"]);
+        let panes: Vec<Vec<u32>> =
+            sizes.lines().map(|l| l.split(' ').map(|w| w.parse().unwrap()).collect()).collect();
+        assert_eq!(panes.len(), 3, "{sizes}");
+        assert!((115..=125).contains(&panes[0][2]) && panes[1][0] > panes[0][2] && panes[2][1] > 0, "{sizes}");
+        assert_eq!(server.run(&["display-message", "-p", "-t", "chennai-shop", "#{pane_id}"]), first);
+        let tmux = server.host.find(Kind::Tmux).unwrap();
+        let project = space.chennai.project.as_deref().unwrap();
+        assert_eq!(super::super::tmux::running(&server.host, &tmux, project), Some(first.clone()));
+
+        let record = Record {
+            pid: 1, since: 0, terminal: Kind::Tmux, pane: first.clone(), server: None, projects: Vec::new(), current: 0,
+        };
+        assert_eq!(super::super::tmux::attached(&server.host, &tmux, &record), Some(false));
+        let gone = super::super::tmux::go(&server.host, &tmux, &record, true).unwrap();
+        assert_eq!(gone, Gone::Attach { pane: first.clone(), server: None });
+        let why = super::super::tmux::go(&server.host, &tmux, &record, false).unwrap_err();
+        assert!(why.contains("attach -t"), "{why}");
+        let gone_pane = Record { pane: "%999".into(), ..record };
+        assert_eq!(super::super::tmux::attached(&server.host, &tmux, &gone_pane), None);
+        assert!(super::super::tmux::go(&server.host, &tmux, &gone_pane, true).is_err());
+
+        // Without an editor the shell has the right side, and inside tmux the window is new.
+        space.editor = None;
+        server.host.env.extend([("TMUX", "x"), ("TMUX_PANE", &first), ("TERM_PROGRAM", "tmux")].map(|(n, v)| (n.into(), v.into())));
+        let second = server.host.open_workspace(Kind::Tmux, &space).unwrap();
+        assert_eq!((second.said.as_str(), second.attach), ("opened a workspace in a new window of tmux", None));
+        assert_eq!(server.run(&["list-panes", "-t", second.pane.as_deref().unwrap(), "-F", "x"]), "x\nx");
+    }
+
+    #[test]
+    fn a_split_that_keeps_the_focus_leaves_it_where_the_keys_are() {
+        let Some(mut server) = Server::start() else { return };
+        let mut launch = server.launch("shop");
+        let first = server.open(&launch, Place::Here).pane.unwrap();
+        server.host.env.extend([("TMUX", "x"), ("TMUX_PANE", &first), ("TERM_PROGRAM", "tmux")].map(|(n, v)| (n.into(), v.into())));
+        launch.keep_focus = true;
+        server.open(&launch, Place::Beside);
+        assert_eq!(server.run(&["display-message", "-p", "-t", "chennai-shop", "#{pane_id}"]), first);
+    }
+
+    #[test]
+    fn a_workspace_of_rex_is_a_tab_with_two_splits_and_one_that_fails_is_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        fake_rex(dir.path(), true);
+        let host = mac(dir.path(), &REX);
+        let project = dir.path().to_path_buf();
+        let chennai = Launch::new("/opt/chennai", Vec::new()).in_folder(&project).on(&project);
+        let editor = Launch::new("/usr/bin/vim", vec![".".into()]).in_folder(&project);
+        let mut shell = Launch::new("/bin/sh", Vec::new()).in_folder(&project);
+        shell.plain = true;
+        let space = super::super::workspace::Workspace { chennai, editor: Some(editor), shell, size: None };
+        // The stand-in takes only the file of the last command that it is given.
+        let mut waiting = host.clone();
+        waiting.patience = Duration::from_millis(300);
+        let _ = waiting.open_workspace(Kind::Rex, &space);
+        let calls = calls(dir.path());
+        assert!(calls[1].starts_with("window new chennai -s session:3 -c "), "{calls:?}");
+        assert!(calls[2].starts_with("split -b block:7 --split=right --ratio 40 --label vim --focus=false "), "{calls:?}");
+        assert!(calls[3].starts_with("split -b block:7 --split=below --ratio 30 --label shell --focus=false "), "{calls:?}");
+        assert!(calls.iter().any(|c| c.contains("focus block:7")), "{calls:?}");
     }
 
     #[test]

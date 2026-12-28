@@ -14,6 +14,7 @@ For most settings a command-line option comes before an environment variable, wh
 | `~/.config/chennai/rules.toml` | [Rules of your own](scan.md#rules-of-your-own), used by every scan and audit |
 | `~/.config/chennai/agents/` | Your prompts for slash commands, and roles in `agents/roles/` |
 | `~/.config/chennai/themes/` | Themes for the [desktop interface](desktop.md#themes) |
+| `~/.config/chennai/running/` | A record of each terminal interface that runs in tmux or Rex, for [`chennai sessions`](terminals.md#interfaces-that-run) |
 | `~/.config/chennai/state.key` | The key that seals what chennai keeps about projects |
 | `.chennai/` and `.chen/` in a project | [Files of a project](#files-of-a-project) |
 
@@ -135,6 +136,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | `chennai audit`, `patch`, `threat-model` | [Audits](audit.md) |
 | `chennai report`, `diff` | [Reports and exports](reports.md) |
 | `chennai session` | [Project files](project-files.md#cleaning-up-chennai-session) |
+| `chennai sessions`, `workspace` | [Ghostty, Rex and tmux](terminals.md#interfaces-that-run) |
 | `chennai gui` | [The desktop interface](desktop.md). Its own options are `--source`, `--engine` and `--reports-dir` |
 | `chennai setup` | [Installing](install.md#chennai-setup), [your coding agent](agents.md) and [Ghostty, Rex and tmux](terminals.md#setting-it-up) |
 | `chennai mcp` | [Your coding agent](agents.md) |
