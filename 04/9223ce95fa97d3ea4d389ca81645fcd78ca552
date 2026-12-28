@@ -1,0 +1,232 @@
+gui/src/views/detail.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 166
+tui/src/lsp/mod.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-455
+tui/src/cli/shell_files.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-82
+tui/src/app/command_line.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 656
+tui/src/app.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 414-415,547
+tui/src/projects/tests.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-187
+docs/install.md
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 84-113
+docs/desktop.md
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 39,50,53-57,117-128,137-145
+  s_c158a6ffa3141b::t_f0b1c1e3f3c189 146
+tui/src/agent/explain.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 271-275,356-358
+tui/src/cli/gui.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 40,55-56
+  s_c158a6ffa3141b::t_54c9834cb3c399 57
+docs/README.md
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 26
+gui/src/state/palette.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 122-124
+tui/src/cli/terminal.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 8-9,75-82,85-93,97-100,103-134,136-171,232,244-246,598-606
+tui/src/lsp/scan.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-70
+tui/src/trend/tests.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-72
+tui/src/main.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 83-84,98-101,103-105,113-118,171
+tui/src/ui/triage.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 10,144,209
+tui/src/lsp/project.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-270
+gui/src/views/history.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-155
+ci/check_settings.py
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 25,43,68
+tui/src/projects/page.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-211
+tui/src/agent/triage.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 130-138
+gui/src/views/dialogs.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 123,125-131
+tui/src/terminals/running.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 28-32
+tui/src/lsp/show.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-189
+gui/src/views/mod.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 8,25
+gui/tests/history.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-83
+tui/src/scan/watch.rs
+  s_c158a6ffa3141b::t_12a0347cb1d0e4 8,10,174-190
+  s_c158a6ffa3141b::t_8d47f2486b39e0 191,248-277
+  s_c158a6ffa3141b::t_c6bd1fbca6cb03 192-193
+docs/editors.md
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-159
+docs/terminal.md
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 95-96,146,176-191
+  s_c158a6ffa3141b::t_61da5ef2568031 192
+gui/src/state/projects.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 268-271
+tui/src/cli/scan_many.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-157
+tui/Cargo.toml
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 29,47-48
+tui/src/lsp/place.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-218
+tui/src/cli/sessions/tests.rs
+  s_c158a6ffa3141b::t_29ae47d53bef92 191-227
+gui/src/state/known.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-51
+tui/src/lsp/documents.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-72
+gui/src/views/start.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 9,11,13-14,78-131,133-141,143-217,333,336
+tui/src/hub/mod.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 83-84,823-825
+  s_c158a6ffa3141b::t_2b5b08c7f10b23 822
+  s_c158a6ffa3141b::t_6b3a8da96ebfc3 826
+tui/src/driver.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 51-53,81-82,141-144,171-193,195
+  s_c158a6ffa3141b::t_aedf4f4316f11d 194,196
+gui/src/views/overview.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 309,324
+gui/tests/shots_projects.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-62
+tui/src/lsp/tests.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-479
+gui/src/state/overview.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 8-10,16-25,50-71
+gui/src/views/findings.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 289-299,310-313,320-321,326-328,347
+tui/src/cli/sessions.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 8-9,32-39,69-72,79-80,82-84,115-120,156,272,286-309
+  s_c158a6ffa3141b::t_f84d18f02064e7 310
+tui/src/findings/round.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 5,10,107-139,227-234
+  s_c158a6ffa3141b::t_fea9e1820b03cc 235
+gui/src/views/keys.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 10-11,31-35,71,74-78
+gui/src/views/triage.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-258
+docs/terminals.md
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 45-46
+tui/src/scan/files.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 171-206
+tui/src/scan/source.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 77-81,119-121,176,186,188,500-502
+  s_c158a6ffa3141b::t_28f884be684a12 503-504
+tui/src/ui/sessions.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 42-43,473
+tui/src/scan/saves.rs
+  s_c158a6ffa3141b::t_12a0347cb1d0e4 3-5,10-11,13-14,25-47,69-75,93-96,105-129,134,138,148,150-153,157-172,177,264-300
+  s_c158a6ffa3141b::t_e7c6c92f8ce83e 301
+tui/src/cli/watch.rs
+  s_c158a6ffa3141b::t_12a0347cb1d0e4 11,14,37-42,44-53,56-57,78,87
+tui/src/ui/status.rs
+  s_c158a6ffa3141b::t_2fc1d9b4ba8d0d 5
+  s_c158a6ffa3141b::t_29ae47d53bef92 27-36,49
+tui/src/hub/recent.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 9,36-50,53,69,71-74,78,83-119,135-142
+gui/src/state/mod.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 17,31,133-134,215,350-353,460,623-627,639-643
+tui/src/app/analysis.rs
+  s_c158a6ffa3141b::t_2fc1d9b4ba8d0d 23
+  s_c158a6ffa3141b::t_8b887cbea510c4 30-31
+docs/configuration.md
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 13,144,149-150
+gui/src/app.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 150-152,286
+gui/src/state/rich.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 16-18,24-26,148
+README.md
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 172,176
+gui/tests/triage.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-95
+gui/tests/keys.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 148-151,169
+tui/src/findings.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 20,24
+tui/src/lsp/commands.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-197
+tui/src/terminals/mod.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 27
+tui/src/trend.rs
+  s_c158a6ffa3141b::t_f19e3abd2c3add 8,112-113,118,142
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-7,9-111,114-117,119-141,143-162
+tui/src/ui/summary.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 21-22,50-52,91-94,137-154
+  s_c158a6ffa3141b::t_8c44f90477fb85 155
+tui/tests/watch.rs
+  s_c158a6ffa3141b::t_19fc051c91288b 92-106
+  s_c158a6ffa3141b::t_8d47f2486b39e0 1-91
+tui/src/ui/mod.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 17,262-265,377-388
+  s_c158a6ffa3141b::t_bec4d9041ea473 203
+tui/src/projects/read.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-108
+gui/src/state/commands.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 32-34,47,61,92-95
+  s_c158a6ffa3141b::t_13a9e69687e7c7 96
+gui/tests/shots_triage.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-176
+tui/src/cli/commands.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 7,205,207,227,232-233,241-243,367-378
+  s_c158a6ffa3141b::t_f19e3abd2c3add 208,228-231
+tui/src/projects/mod.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-352
+tui/src/lsp/wire.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-212
+tui/src/findings/decide.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 92
+docs/scan.md
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 12,15
+  s_c158a6ffa3141b::t_29ae47d53bef92 163-165
+  s_c158a6ffa3141b::t_c56e37da23fffe 16
+gui/src/state/triage.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-48
+tui/src/ui/projects.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-243
+tui/src/cli/projects.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 1-47
+tui/src/app/saves.rs
+  s_c158a6ffa3141b::t_8b887cbea510c4 101-112,114,116,118,126-143
+  s_c158a6ffa3141b::t_2fc1d9b4ba8d0d 6,72-73
+  s_c158a6ffa3141b::t_8d47f2486b39e0 144,195-214,217-231
+  s_c158a6ffa3141b::t_12a0347cb1d0e4 10,12,22-29,32-34,42-43,46-65,74,79
+  s_c158a6ffa3141b::t_29ae47d53bef92 215-216
+  s_c158a6ffa3141b::t_1a215cde7bcae2 145
+tui/src/hub/jobs.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 44-46,434-436
+  s_c158a6ffa3141b::t_29ae47d53bef92 549-556
+gui/tests/start.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 112-142
+gui/src/state/findings.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 140-141,363-370
+tui/src/cli/mod.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 9-10,14
+tui/src/lib.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 34,48,59
+tui/src/compare/mod.rs
+  s_c158a6ffa3141b::t_f19e3abd2c3add 35-39
+tui/src/cli/args.rs
+  s_c158a6ffa3141b::t_e7fa8165e30fa3 21-23,378-381,584-604,617-618,627-638,719-726
+  s_c158a6ffa3141b::t_c85e3840c818a5 727-728
+gui/Cargo.lock
+  s_c158a6ffa3141b::t_334aace118eeb7 266-267,342-350,369-378,1642-1647
+tui/Cargo.lock
+  s_c158a6ffa3141b::t_20ed17445bfcc8 301-302,362-370,389-398,1816-1821
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "049223ce95fa97d3ea4d389ca81645fcd78ca552",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
