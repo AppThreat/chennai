@@ -71,4 +71,3 @@ fn scan(program: &Path, root: &Path, stop: &AtomicBool) -> Result<(), String> {
     log.read_to_end(&mut said).map_err(fail)?;
     Err(crate::shared::complaint(&String::from_utf8_lossy(&said)).unwrap_or_else(|| "the scan failed".into()))
 }
-
