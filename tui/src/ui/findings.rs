@@ -12,6 +12,7 @@ use super::{code, render_scrollbar, theme::Theme};
 use crate::agent::finding::{Finding, Severity};
 use crate::app::{App, Panel};
 use crate::highlight::Cache;
+use crate::outside::places;
 use crate::findings::{
     Findings, Grouping, Pane, Place, Progress, explained_lines, has_path, name_of, notes_lines, set_aside,
     short_title, without_findings,
@@ -174,6 +175,8 @@ fn render_beside(
             render_path(frame, findings, theme, in_path, path, path_focus);
             findings.code_area = Some(code);
             render_code(frame, findings, marks, &place, theme, in_code, code);
+            let title = Rect { height: 1, ..code };
+            places::place(frame.buffer_mut(), title, findings.root(), &place.file, place.line);
         }
         shown => {
             let (title, note) = match shown {
@@ -271,6 +274,8 @@ fn render_tabbed(
     draw::frame_panels(frame, theme, &[list_panel, panel]);
     render_list(frame, findings, theme, list, path_or_list(focused, findings.pane));
     findings.list_area = Some(list_hit);
+    let title = Rect { height: 1, ..area };
+    places::place(frame.buffer_mut(), title, findings.root(), &place.file, place.line);
     match tab {
         Pane::Explained => {
             findings.code_area = Some(area);
@@ -610,6 +615,16 @@ fn render_list(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: 
     }
     frame.render_widget(Paragraph::new(rows), inner);
     render_scrollbar(frame, area, theme, total, top, viewport);
+    if !places::collecting() {
+        return;
+    }
+    // The rows that show where a finding is, and the headings that name a file or a place.
+    for &(y, i) in &findings.list_rows {
+        let Some(finding) = findings.visible.get(i).map(|&at| &findings.all[at]) else { continue };
+        let row = Rect { y, height: 1, ..inner };
+        let (file, line) = (finding.sink.file.as_str(), finding.sink.line);
+        places::place(frame.buffer_mut(), row, findings.root(), file, line);
+    }
 }
 
 /// The path as a line of places from the source to the sink, each with a mark, where it is and
@@ -678,6 +693,11 @@ fn render_path(frame: &mut Frame, findings: &mut Findings, theme: &Theme, inner:
     }
     let first = findings.places.scroll;
     frame.render_widget(Paragraph::new(lines), inner);
+    for (row, place) in places.iter().skip(first).take(fits).enumerate() {
+        let y = inner.y + (row * if tall { 2 } else { 1 }) as u16;
+        let at = Rect { y, height: 1, ..inner };
+        places::place(frame.buffer_mut(), at, findings.root(), &place.file, place.line);
+    }
     render_scrollbar(frame, area, theme, places.len(), first, fits);
 }
 

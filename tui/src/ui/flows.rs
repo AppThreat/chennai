@@ -4,6 +4,8 @@ use super::draw::{self, Framed, cut, cut_start, width_of};
 use super::{code, render_scrollbar, shorten, theme::Theme};
 use crate::app::{App, FlowPane, StepRow};
 use crate::model::{Flow, FlowStep};
+use crate::outside::places;
+use std::path::Path;
 use crate::views::one_line;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -143,6 +145,50 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
             Part::List => render_master(frame, app, theme, at, panel.inner(), list),
             Part::Steps => render_steps(frame, app, theme, at, panel.inner(), inside),
             Part::Code => render_code(frame, app, theme, at, panel.inner()),
+        }
+    }
+    if places::collecting() {
+        link(frame, app, &parts);
+    }
+}
+
+/// Make links of where the code is from, and where each step and the end of each flow are.
+fn link(frame: &mut Frame, app: &App, parts: &[(Part, Rect)]) {
+    let root = app.source_root.as_deref().map(Path::new);
+    let buffer = frame.buffer_mut();
+    let place = |buffer: &mut _, at: Rect, step: &FlowStep| {
+        let line = u32::try_from(step.line).ok().filter(|&l| l > 0);
+        places::place(buffer, at, root, &step.file, line);
+    };
+    for &(part, at) in parts {
+        let row = |y| Rect { y, height: 1, ..at };
+        match part {
+            Part::Code => {
+                if let Some(step) = app.chosen_step() {
+                    place(buffer, row(at.y), step);
+                }
+            }
+            Part::Steps => {
+                let (Some(flow), rows) = (app.selected_flow(), app.step_rows()) else { continue };
+                for &(y, i) in &app.flow_step_rows {
+                    let step = rows.get(i).map(|r| match r {
+                        StepRow::Step(at, _) => *at,
+                        StepRow::Group { chosen, .. } => *chosen,
+                    });
+                    if let Some(step) = step.and_then(|at| flow.steps.get(at)) {
+                        place(buffer, row(y), step);
+                    }
+                }
+            }
+            Part::List => {
+                let (Some(flows), Some(rows)) = (&app.flows, app.flow_rows_area) else { continue };
+                let shown = app.flow_visible.iter().skip(app.flow_state.scroll).take(rows.height as usize);
+                for (y, flow) in (rows.y..).zip(shown.filter_map(|&i| flows.flows.get(i))) {
+                    if let Some(step) = flow.steps.last() {
+                        place(buffer, row(y), step);
+                    }
+                }
+            }
         }
     }
 }

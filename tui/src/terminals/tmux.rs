@@ -17,13 +17,13 @@ use std::time::Duration;
 const LIMIT: Duration = Duration::from_secs(10);
 
 /// The option of a pane that says which project chennai has open in it.
-const PROJECT: &str = "@chennai-project";
+pub(super) const PROJECT: &str = "@chennai-project";
 
 /// How many names are tried for a session before giving up.
 const NAMES: usize = 50;
 
 /// `text` as an argument that does not end a command.
-fn argument(text: &OsStr) -> OsString {
+pub(super) fn argument(text: &OsStr) -> OsString {
     match text.to_str().and_then(|t| t.strip_suffix(';')) {
         Some(start) => format!("{start}\\;").into(),
         None => text.to_os_string(),
@@ -65,7 +65,7 @@ fn command(host: &Host, tmux: &Path, cwd: Option<&Path>) -> Command {
 }
 
 /// What `tmux` with `args` writes.
-fn ask(host: &Host, tmux: &Path, cwd: Option<&Path>, args: &[OsString]) -> Result<String, String> {
+pub(super) fn ask(host: &Host, tmux: &Path, cwd: Option<&Path>, args: &[OsString]) -> Result<String, String> {
     let mut command = command(host, tmux, cwd);
     command.args(args);
     let output = answer(command, "", LIMIT)?;

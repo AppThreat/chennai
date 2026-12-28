@@ -4,6 +4,7 @@
 use super::sessions::{self, View};
 use chennai::findings::editor::EditorCommand;
 use chennai::hub::Hub;
+use chennai::outside;
 use chennai::shared;
 use chennai::startup::{Host, Notice};
 use chennai::terminals::{Kind, Opened, Place};
@@ -17,7 +18,6 @@ use crossterm::{
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
-use ratatui::backend::CrosstermBackend;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -116,6 +116,7 @@ pub fn restore() {
     }
     // Let a frame that is being drawn finish.
     thread::sleep(Duration::from_millis(60));
+    outside::leave();
     let _ = disable_raw_mode();
     let _ = execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::Show);
 }
@@ -171,11 +172,12 @@ pub fn run(mut hub: Hub, asked: Asked, split: Option<Kind>) -> Result<(), Box<dy
     let late = answer.late.then(Late::new);
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
-    let backend = CrosstermBackend::new(stdout);
+    let backend = outside::screen::Screen::new(stdout);
     let mut terminal = ratatui::Terminal::new(backend)?;
 
     let result = run_app(&mut terminal, &mut hub, view, late, split);
 
+    outside::leave();
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
     terminal.show_cursor()?;
@@ -197,6 +199,15 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     let mut remembered = Vec::new();
     let mut frames = Frames::new(Instant::now());
     let mut splitting: Option<Splitting> = None;
+    let settings = outside::Settings::load();
+    if let Some(problem) = settings.problems.first() {
+        let problem = problem.clone();
+        hub.with_current(|driver| driver.app.status = problem);
+    }
+    let links = settings.links && outside::Terminal::here().links;
+    let links = links.then(outside::Links::here);
+    let (mut teller, mut watch) = (outside::Teller::new(settings.progress), outside::Watch::default());
+    let mut said = outside::Said::default();
     loop {
         shared::run::hold_if_stopping();
         frames.changed |= hub.tick();
@@ -210,7 +221,9 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
             let editor = splitting.take().map(|s| s.editor);
             let status = match (ended, editor) {
                 (Err(why), Some(editor)) => {
-                    edit_here(terminal, &editor, Some(chennai::views::one_line(&why).to_string()))?
+                    let status = edit_here(terminal, &editor, Some(chennai::views::one_line(&why).to_string()))?;
+                    teller.again();
+                    status
                 }
                 (Err(why), None) => why,
                 (Ok(opened), _) => format!("the editor {}", opened.said),
@@ -218,9 +231,19 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
             hub.with_current(|driver| driver.app.status = status);
             frames.changed = true;
         }
+        // A file that was looked up in the meantime can be a link now.
+        frames.changed |= links.is_some() && outside::places::found_more();
         if std::mem::take(&mut frames.changed) {
-            terminal.draw(|frame| sessions::draw(frame, hub, &mut view, &theme))?;
+            terminal.draw(|frame| {
+                if let Some(links) = &links {
+                    outside::places::begin(links);
+                }
+                sessions::draw(frame, hub, &mut view, &theme);
+                outside::places::end(frame.buffer_mut());
+            })?;
+            said = watch.look(hub);
         }
+        teller.tell(&said, Instant::now());
 
         let open = hub.paths();
         if open != remembered {
@@ -239,6 +262,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 if !late.as_mut().is_some_and(|late| late.takes(&key)) {
+                    frames.changed |= watch.seen();
                     sessions::key(hub, &mut view, key);
                 }
             }
@@ -254,7 +278,11 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
                 splitting = Some(Splitting::start(kind, editor)?);
                 format!("opening the editor in {}", kind.title())
             }
-            None => edit_here(terminal, &editor, None)?,
+            None => {
+                let status = edit_here(terminal, &editor, None)?;
+                teller.again();
+                status
+            }
         };
         hub.with_current(|driver| driver.app.status = status);
     }
@@ -293,6 +321,8 @@ fn edit_here<B: ratatui::backend::Backend<Error = io::Error>>(
     editor: &EditorCommand,
     no_split: Option<String>,
 ) -> io::Result<String> {
+    // The editor has a title of its own.
+    outside::leave_screen();
     disable_raw_mode()?;
     execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::Show)?;
     let ran = editor.run();

@@ -143,6 +143,9 @@ pub struct Record {
     pub pid: u32,
     pub stages: Vec<Stage>,
     pub message: String,
+    /// How much of the run is over, where it said so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
     pub input_tokens: u64,
     pub output_tokens: u64,
     /// The tokens as they are counted against a budget, which follows their price.
@@ -179,7 +182,10 @@ impl Record {
                     None => {}
                 }
             }
-            Event::Progress { message } => self.message = crate::views::one_line(&message),
+            Event::Progress { message, percent } => {
+                self.message = crate::views::one_line(&message);
+                self.percent = percent.map(|p| p.min(100)).or(self.percent);
+            }
             Event::Usage { input_tokens, output_tokens, weighted_tokens } => {
                 (self.input_tokens, self.output_tokens) = (input_tokens, output_tokens);
                 self.weighted_tokens = weighted_tokens;

@@ -233,7 +233,9 @@ fn each_part(
     let mut held = held;
     // The parts that failed with their language, and the languages of which a part was analyzed.
     let (mut broken, mut read) = (Vec::new(), BTreeSet::new());
+    let count = parts.len();
     for (number, part) in parts.into_iter().enumerate() {
+        crate::events::part(number, count, || format!("part {} of {count}", number + 1));
         if number == 0 && let Some(why) = &prepared.main_failed {
             failed.push((part.title(), why.clone()));
             continue;

@@ -13,6 +13,7 @@ mod detect;
 mod ghostty;
 mod handover;
 mod rex;
+pub mod status;
 mod tmux;
 
 pub use choice::{Choice, FLAG, Setting, Source, VARIABLE, resolve, setting};

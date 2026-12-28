@@ -952,6 +952,7 @@ fn workflows(frame: &mut Frame, hub: &Hub, theme: &Theme, chosen: usize) {
     let padded = |r: Rect| Rect { x: r.x + 1.min(r.width), width: r.width.saturating_sub(2), ..r };
     let at = padded(inner[1]);
     frame.render_widget(Paragraph::new(details(theme, picked, at.width as usize, at.height as usize)), at);
+    crate::outside::places::folder(frame.buffer_mut(), at, picked.folder);
     if let Some(&inside) = inner.get(2) {
         let at = padded(inside);
         let tail = log_tail(picked.folder, at.height as usize);
