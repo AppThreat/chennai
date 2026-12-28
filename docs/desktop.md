@@ -31,7 +31,7 @@ cargo build --release --manifest-path gui/Cargo.toml
 ```
 
 Started from the Finder or a desktop entry, `chennai-gui` takes `PATH` from your login shell, and `JAVA_HOME` and the settings of the
-model too if it has none. `chennai gui` says by name when an option has no meaning in a window.
+model and `CHENNAI_TERMINAL` too if it has none. `chennai gui` says by name when an option has no meaning in a window.
 
 A folder that is itself named `gui` is opened with `chennai ./gui`.
 
@@ -85,7 +85,7 @@ one in a tab.
 Cmd or Ctrl and the comma open the settings page, as do the File menu and the command palette, also while no project
 is open. It shows and changes what `~/.config/chennai/config.toml` says about how much happens at once, whether
 conversations are kept, and the provider, model and effort ([configuration](configuration.md)), and it has the theme
-of the window. Each line says when a change applies: conversations and workflows at once and keeping conversations
+of the window and the terminal to use ([Ghostty and Rex](terminals.md#in-the-desktop-interface)). Each line says when a change applies: conversations and workflows at once and keeping conversations
 apply at once, model calls and analyzers at once after chennai is started again, and provider, model and effort to
 projects and workflows that are started afterwards. Where a command-line option or an environment variable wins over
 the file, the line says which. A key of a model is never shown or written: the page names the variable that it comes
@@ -95,6 +95,12 @@ The file is read each time the page is opened. A change keeps its comments, its 
 not show, and is written to another file that then takes its place. A file that chennai cannot read is left as it is,
 with what is wrong with it on the page. "Open the file" opens it in the editor of `VISUAL` or `EDITOR` when that one
 has a window of its own, and otherwise in what the system opens a text file with.
+
+## The terminal
+
+An editor that draws in a terminal, such as Vim, opens in Ghostty or Rex. "Open in the terminal interface", in the File
+menu and the command palette, starts `chennai` there on the project that is shown, and the window stays as it is. Which
+terminal is used, and what the terminal interface is given, is on the page [Ghostty and Rex](terminals.md#in-the-desktop-interface).
 
 ## What it shows
 

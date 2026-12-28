@@ -12,7 +12,7 @@ The first screen shows findings. When the analysis of a project is open, the rul
 
 The project summary of an atom is at the top, the result is in the middle, and the input line is below it. The last line says where the keys go now and which three are most useful there. Tab and Shift+Tab go from one panel to the next. Esc stops what is running or goes back one step, and never quits. `q` and Ctrl+C ask a second time while an analysis is open or something runs. `[` and `]`, or Alt+Left and Alt+Right, go back and forward through the views, each as it was left.
 
-There is also a [desktop interface](desktop.md).
+chennai can open itself and your editor in [Ghostty or Rex](terminals.md). There is also a [desktop interface](desktop.md).
 
 ## Findings
 

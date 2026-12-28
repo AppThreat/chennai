@@ -17,6 +17,11 @@ recon → sink-hunter → taint-prover → auth-boundary → bypass-hunter → s
 chennai audit ./app --json --objective "Audit for command injection and path traversal"
 ```
 
+`chennai audit` takes several options of `chennai scan` too: `--rules FILE` adds rules of your own, `--baseline FILE`
+leaves out the findings that the file lists, `--min-severity` leaves lower severities out of the Markdown reports and
+the exports, `--export` also writes `html`, `sarif`, `vdr` or `advisory` files, and `--schema v1` prints the `--json`
+document in the old shape.
+
 The rules of [`chennai scan`](scan.md) run first and cost no tokens. The roles get their findings and the paths that
 the rules left out, and look for what fixed rules cannot see. The refuter reviews those findings like any other.
 
@@ -310,6 +315,6 @@ Each patch has one of these states:
 `--max-patches` (1 to 3, default 3) limits the number of patches and `--token-budget` (default 400000) what
 they may cost, `--report` names another saved report, and the model options of `chennai audit` work here
 too. The project's own tests run only with `--test-command`, with a shell and outside a container, because they
-run code of the project. Keys of the model provider are not passed on to them. When the project has a file
+run code of the project, for at most `--test-timeout` seconds (600 by default). Keys of the model provider are not passed on to them. When the project has a file
 `.chennai/patch-guidelines.md`, the first agent follows it for style and method. The command exits with
 status 1 when no patch is verified or reviewed. Read every patch before you use it.

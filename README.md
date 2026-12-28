@@ -170,7 +170,8 @@ Kotlin needs `kosi` and a JDK; .NET needs `dosai`; binaries need `blint`. The fu
 - [`chennai mcp`](docs/agent.md#chennai-mcp) serves the analysis to another agent. [`chennai setup agents`](docs/agents.md) connects the common ones.
 - [`--sandbox`](docs/sandbox.md) runs the analyzers without a network and with only the files they need.
 - [`chennai session`](docs/project-files.md#cleaning-up-chennai-session) shows and removes what chennai wrote.
-- [Configuration](docs/configuration.md): options, environment variables and the config file.
+- [Configuration](docs/configuration.md): every option, environment variable, config key and settings file.
+- [Ghostty and Rex](docs/terminals.md): open chennai and your editor in one of these terminals.
 
 </details>
 

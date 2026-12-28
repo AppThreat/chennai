@@ -118,6 +118,9 @@ chennai scan . --since origin/main --fail-on high --export sarif
 The threat model of the project can leave findings out. When you scan a change of somebody else, name the one that
 counts with `--threat-model FILE`; an empty file stands for none.
 
+`--baseline FILE` leaves out the findings that a file lists, written with [`chennai triage baseline`](triage.md), and
+`--min-severity` leaves lower severities out of the Markdown reports and the exports.
+
 A scan covers every language and every package of a repository that chennai has an analyzer for, and writes one
 report. The report names source files that no analysis has, and says that it is incomplete when code is missing.
 When atom stops with an error or leaves files out, chennai runs the Java version of atom that npm installs with it,
@@ -231,3 +234,5 @@ what is left for you to check.
 ```bash
 chennai explain F-38e2
 ```
+
+It reads the last report of the project in the current directory. `--path` names another project, and `--report` names a saved `report.json`.
