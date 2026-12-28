@@ -6,6 +6,7 @@ use chennai::findings::editor::EditorCommand;
 use chennai::hub::Hub;
 use chennai::shared;
 use chennai::startup::{Host, Notice};
+use chennai::terminals::{Kind, Place};
 use chennai::ui::theme::Theme;
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton, MouseEventKind},
@@ -114,8 +115,9 @@ pub fn restore() {
     let _ = execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::Show);
 }
 
-/// Take the screen, show the sessions until they are left, and give the screen back.
-pub fn run(mut hub: Hub, theme: &Theme) -> Result<(), Box<dyn std::error::Error>> {
+/// Take the screen, show the sessions until they are left, and give the screen back. An editor that
+/// draws in a terminal opens in a split of `split`, where there is one.
+pub fn run(mut hub: Hub, theme: &Theme, split: Option<Kind>) -> Result<(), Box<dyn std::error::Error>> {
     // The message of a panic is lost on the other screen, and the shell gets a raw terminal.
     let drawing = thread::current().id();
     let before = std::panic::take_hook();
@@ -131,7 +133,7 @@ pub fn run(mut hub: Hub, theme: &Theme) -> Result<(), Box<dyn std::error::Error>
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = ratatui::Terminal::new(backend)?;
 
-    let result = run_app(&mut terminal, &mut hub, theme);
+    let result = run_app(&mut terminal, &mut hub, theme, split);
 
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
@@ -146,6 +148,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     terminal: &mut ratatui::Terminal<B>,
     hub: &mut Hub,
     theme: &Theme,
+    split: Option<Kind>,
 ) -> io::Result<()> {
     let mut view = View::default();
     // The projects that were written down last, to offer them when chennai is started again.
@@ -183,7 +186,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
             _ => {}
         }
         let edited = hub.with_current(|driver| driver.app.editor_request.take().map(|editor| {
-            open_editor(terminal, &mut driver.app.status, &editor)
+            open_editor(terminal, &mut driver.app.status, &editor, split)
         }));
         if let Some(Some(ran)) = edited {
             ran?;
@@ -192,15 +195,29 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     }
 }
 
-/// Run the editor, with the screen given back to it while one that draws in the terminal runs.
+/// Run the editor. One that draws in the terminal gets a split of `split`, or else the screen until
+/// it ends.
 fn open_editor<B: ratatui::backend::Backend<Error = io::Error>>(
     terminal: &mut ratatui::Terminal<B>,
     status: &mut String,
     editor: &EditorCommand,
+    split: Option<Kind>,
 ) -> io::Result<()> {
     if !editor.in_terminal {
         *status = editor.run().map_or_else(|why| why, |()| "opened in the editor".into());
         return Ok(());
+    }
+    // Why there is no split, which is said when the editor that ran here instead has ended.
+    let mut no_split = None;
+    if let Some(kind) = split {
+        let dir = std::env::current_dir()?;
+        match editor.open_in(kind, Place::Beside, &dir) {
+            Ok(opened) => {
+                *status = format!("the editor {}", opened.said);
+                return Ok(());
+            }
+            Err(why) => no_split = Some(chennai::views::one_line(&why).to_string()),
+        }
     }
     disable_raw_mode()?;
     execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::Show)?;
@@ -209,7 +226,7 @@ fn open_editor<B: ratatui::backend::Backend<Error = io::Error>>(
     execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
     // The screen holds nothing of what was drawn before.
     terminal.clear()?;
-    *status = ran.map_or_else(|why| why, |()| "back from the editor".into());
+    *status = ran.err().or(no_split).unwrap_or_else(|| "back from the editor".into());
     Ok(())
 }
 

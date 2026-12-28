@@ -326,6 +326,25 @@ pub fn atom_copy() -> Option<&'static Path> {
     ATOM_COPY.get().map(PathBuf::as_path)
 }
 
+/// The atom that the copy of an interface was made of, with when that file was made.
+static COPIED: std::sync::OnceLock<(PathBuf, Option<std::time::SystemTime>)> = std::sync::OnceLock::new();
+
+fn made_at(file: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(file).and_then(|m| m.created()).ok()
+}
+
+/// Let the copy stand in for `atom` in an interface: for the first project that asks, which is the
+/// one that the copy was made of. Returns whether it does.
+pub(crate) fn stand_in_for(atom: &Path) -> bool {
+    atom_copy().is_some() && COPIED.get_or_init(|| (atom.to_path_buf(), made_at(atom))).0 == atom
+}
+
+/// The copy that the engine opens in place of `atom`, until the analysis is made again.
+pub(crate) fn copy_for(atom: &Path) -> Option<&'static Path> {
+    let (copied, made) = COPIED.get()?;
+    atom_copy().filter(|_| copied == atom && *made == made_at(atom))
+}
+
 /// A new analysis, open.
 pub enum Fresh {
     Report(BackendCtx),

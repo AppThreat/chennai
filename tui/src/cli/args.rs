@@ -29,6 +29,10 @@ pub struct Args {
     /// NO_COLOR is set.
     #[arg(long)]
     pub theme: Option<String>,
+    /// The terminal that chennai opens: auto (the default; it stays where it is started), ghostty,
+    /// rex or off. Also CHENNAI_TERMINAL and `terminal` in ~/.config/chennai/config.toml.
+    #[arg(long, value_enum)]
+    pub terminal: Option<chennai::terminals::Choice>,
     #[arg(long)]
     pub source: Option<String>,
     #[arg(long)]
@@ -152,6 +156,21 @@ pub enum SetupCommand {
         list: bool,
         /// Say what would change, and change nothing.
         #[arg(long)]
+        dry_run: bool,
+    },
+    /// Choose the terminal that chennai opens, Ghostty or Rex, for this user.
+    ///
+    /// Without a word it takes the terminal it runs in, or else the only one that is installed, or
+    /// else it asks. It writes `terminal` into ~/.config/chennai/config.toml.
+    Terminal {
+        /// The setting to write.
+        #[arg(value_enum, conflicts_with = "list")]
+        choice: Option<chennai::terminals::Choice>,
+        /// Say which terminals are found and which setting counts, and change nothing.
+        #[arg(long)]
+        list: bool,
+        /// Say what would change, and change nothing.
+        #[arg(long, conflicts_with = "list")]
         dry_run: bool,
     },
 }

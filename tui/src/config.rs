@@ -1,6 +1,8 @@
 //! Agent configuration loaded from `~/.config/chennai/config.toml`, environment variables, and CLI
 //! overrides. Follows the convention: CLI > env > config file > defaults.
 
+pub mod file;
+
 use serde::Deserialize;
 use crate::agent::budget::{AUDIT_TOKEN_BUDGET, DEFAULT_TOKEN_BUDGET};
 use std::collections::BTreeMap;
@@ -75,6 +77,9 @@ struct FileConfig {
     conversations: Option<bool>,
     /// Where chennai keeps what it makes for projects.
     work_dir: Option<PathBuf>,
+    /// The terminal that chennai opens. Any value is taken here, so that a wrong one does not
+    /// lose the rest of the file; [`crate::terminals::resolve`] reports it.
+    terminal: Option<toml::Value>,
 }
 
 /// The `[limits]` table of the config file: how much an interface with several sessions does at
@@ -270,6 +275,11 @@ impl Config {
         let conversations = file_cfg.conversations.unwrap_or(true);
 
         Config { conversations, provider, model, base_url, api_key, enabled, no_thinking: cli_no_thinking, effort, compaction_tokens, role_models, role_efforts, debug: false, orchestrate, max_subagents, turn_budget, token_budget, requested_token_budget }
+    }
+
+    /// The value of `terminal` in the text of a config file.
+    pub(crate) fn terminal_in(text: &str) -> Option<toml::Value> {
+        toml::from_str::<FileConfig>(text).ok()?.terminal
     }
 
     /// Why chennai would not read `text` as its config file, and so would go by none of it.

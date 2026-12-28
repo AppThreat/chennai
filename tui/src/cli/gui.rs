@@ -37,7 +37,7 @@ fn given(args: &Args) -> Result<Given, String> {
         path, more, engine, sandbox, theme, source, ask, provider, model, api_key, base_url, reports_dir,
         no_thinking, effort, role_model, role_effort, system_prompt, debug, orchestrate,
         max_subagents, turn_budget, token_budget, json, schema, export, min_severity, command, events, atom_copy,
-        no_conversations, work_dir,
+        no_conversations, work_dir, terminal,
     } = args;
     let Some(CliCommand::Gui { path: own_path, source: own_source, engine: own_engine, reports_dir: own_reports }) = command else {
         return Ok(Given::default());
@@ -76,6 +76,7 @@ fn given(args: &Args) -> Result<Given, String> {
     option("--engine", text(own_engine).or_else(|| text(engine)));
     option("--reports-dir", own_reports.as_ref().or(reports_dir.as_ref()).map(Into::into));
     option("--theme", theme.map(Into::into));
+    option("--terminal", terminal.as_ref().and_then(word).map(Into::into));
     option("--work-dir", work_dir.as_ref().map(Into::into));
     option("--provider", text(provider));
     option("--model", text(model));

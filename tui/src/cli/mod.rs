@@ -6,6 +6,7 @@ pub mod commands;
 pub mod gui;
 pub mod headless;
 pub mod sessions;
+mod setup_terminal;
 pub mod terminal;
 
 use std::path::{Path, PathBuf};

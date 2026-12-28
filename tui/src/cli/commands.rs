@@ -1,6 +1,8 @@
 //! The subcommands, apart from those of an audit.
 
 use super::args::*;
+use super::setup_terminal;
+use chennai::terminals::Choice;
 use super::audit::{init_threat_model, run_audit_subcommand, write_patches};
 use super::{begin, exit_unreadable, use_rules};
 use chennai::agent::report::{Report, View};
@@ -22,8 +24,9 @@ use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 /// Dispatch a subcommand and exit.
-/// Run `cmd`. `work_dir` is what `--work-dir` named, which `setup agents` writes down.
-pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
+/// Run `cmd`. `work_dir` is what `--work-dir` named, which `setup agents` writes down, and `flag`
+/// what `--terminal` named.
+pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Choice>) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
         // `main` opens the window, because it takes the options that come before the command.
         CliCommand::Gui { .. } => unreachable!("handled before the other commands"),
@@ -62,6 +65,9 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
             }
             Ok(())
         }
+        CliCommand::Setup { what: Some(SetupCommand::Terminal { choice, list, dry_run }) } => {
+            setup_terminal::run(*choice, flag, *list, *dry_run)
+        }
         CliCommand::Setup { what: None } => {
             let npm = bom::find_npm()
                 .ok_or_else::<Box<dyn std::error::Error>, _>(|| "npm not found on PATH. Install Node.js first.".into())?;
@@ -72,7 +78,8 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>) -> Result<(), B
                 Ok(_) => {
                     eprintln!("\nSetup complete. You can now run chennai on a project directory.");
                     eprintln!("  chennai /path/to/project");
-                    offer_agents()
+                    offer_agents()?;
+                    setup_terminal::offer(flag)
                 }
                 Err(e) => Err(format!("npm install failed:\n{e}").into()),
             }
@@ -632,7 +639,7 @@ fn offer_agents() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Ask a question in the terminal, where Enter means `default`.
-fn agreed(question: &str, default: bool) -> io::Result<bool> {
+pub(super) fn agreed(question: &str, default: bool) -> io::Result<bool> {
     eprint!("{question} {} ", if default { "[Y/n]" } else { "[y/N]" });
     let mut answer = String::new();
     io::stdin().read_line(&mut answer)?;

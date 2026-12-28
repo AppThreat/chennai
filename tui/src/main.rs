@@ -5,15 +5,20 @@ mod cli;
 use chennai::config::{Config, Limits};
 use chennai::hub::{Hub, Template};
 use chennai::startup::{self, Options, Project, StartError};
+use chennai::terminals::{self, Choice, Kind, Launch, Place};
 use chennai::ui::theme::Theme;
 use chennai::wake::Waker;
 use clap::Parser;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use cli::args::Args;
 use cli::{commands, exit_unreadable, headless, terminal, use_rules};
 
 /// Set up what every command needs: programs that are ended with chennai, however it ends.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // A program that another terminal was opened with, which nothing else comes before.
+    terminals::run_if_asked();
+    terminals::take_opened_in();
     let mut args = Args::parse();
     let _process = startup::prepare_process(args.sandbox, terminal::restore)
         .unwrap_or_else(|e| exit_unreadable(&e));
@@ -31,16 +36,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Check for subcommands before anything else.
     if let Some(cmd) = &args.command {
-        return ended(commands::run_subcommand(cmd, args.work_dir.as_deref()));
+        return ended(commands::run_subcommand(cmd, args.work_dir.as_deref(), args.terminal));
     }
     use_rules(&[]);
 
-    eprintln!(
-        r#"
-                         _  _  _  _  __
- _ |_  _ __ __  _  o    |_ / \/ \/ \  /|_|
-(_ | |(/_| || |(_| |    |_)\_/\_/\_/ /   |
-        "#);
 
     let mut config = Config::load_with_base_url(args.provider.as_deref(), args.model.as_deref(), args.api_key.as_deref(), args.base_url.as_deref(), args.no_thinking, args.effort.as_deref(), args.orchestrate, args.max_subagents, args.turn_budget, args.token_budget);
     config.debug = args.debug;
@@ -56,6 +55,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             exit_unreadable(&why);
         }
     }
+
+    let terminal = match args.ask {
+        Some(_) => Choice::Off,
+        None => chosen_terminal(args.terminal),
+    };
+    let headless = args.ask.is_some() || args.events.is_some();
+    let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    if let Some(kind) = terminals::destination(terminal, headless, tty)
+        && moved(kind)
+    {
+        return Ok(());
+    }
+    eprintln!(
+        r#"
+                         _  _  _  _  __
+ _ |_  _ __ __  _  o    |_ / \/ \/ \  /|_|
+(_ | |(/_| || |(_| |    |_)\_/\_/\_/ /   |
+        "#);
 
     let plain = args.path.is_none() && args.more.is_empty() && args.ask.is_none();
     if plain && args.source.is_none() && args.reports_dir.is_none() {
@@ -103,7 +120,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for path in &args.more {
         hub.open(path);
     }
-    terminal::run(hub, &theme)
+    terminal::run(hub, &theme, terminals::split(terminal))
+}
+
+/// The setting `terminal` that counts. A wrong value of the config file is said and passed over.
+fn chosen_terminal(flag: Option<Choice>) -> Choice {
+    let setting = terminals::setting(flag).unwrap_or_else(|why| exit_unreadable(&why));
+    if let Some(problem) = setting.problem {
+        eprintln!("chennai: {problem}");
+    }
+    setting.choice
+}
+
+/// Start this command again in the terminal `kind`. `false` when it has to run here, after saying why.
+fn moved(kind: Kind) -> bool {
+    let opened = std::env::current_exe().map_err(|e| e.to_string()).and_then(|own| {
+        let launch = Launch::new(own, std::env::args_os().skip(1).collect());
+        terminals::open(kind, &launch, Place::Window)
+    });
+    match opened {
+        Ok(opened) => eprintln!("chennai {}.", opened.said),
+        Err(why) => {
+            eprintln!("chennai stays here. {}", chennai::views::one_line(&why));
+            return false;
+        }
+    }
+    true
 }
 
 /// Say in the events how a run ended.

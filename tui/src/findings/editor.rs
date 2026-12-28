@@ -4,6 +4,7 @@
 use crate::agent::shell::confine_path;
 use crate::app::App;
 use crate::shared::programs;
+use crate::terminals::{self, Kind, Launch, Opened, Place};
 use crate::views::one_line;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,12 @@ pub struct EditorCommand {
 }
 
 impl EditorCommand {
+    /// Start an editor that draws in a terminal in the terminal `kind`, in the folder `dir`. It
+    /// waits until the editor has started, not until it ends.
+    pub fn open_in(&self, kind: Kind, place: Place, dir: &Path) -> Result<Opened, String> {
+        terminals::open(kind, &Launch::new(&self.program, self.args.clone()).in_folder(dir), place)
+    }
+
     /// Start the editor. One that draws in the terminal is waited for.
     pub fn run(&self) -> Result<(), String> {
         let mut command = std::process::Command::new(&self.program);

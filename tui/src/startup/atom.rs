@@ -78,7 +78,9 @@ pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driv
     app.deferred_reports_dir = Some(reports_dir.to_string_lossy().to_string());
     // Compared with the code once the atom is open.
     app.analysis.spec = Some(spec);
-    app.analysis.due = true;
+    // A window that has the atom open, and so locked, gives a copy of it, which the engine opens in
+    // its place. The analysis is then looked after by the window.
+    app.analysis.due = !crate::analysis::current::stand_in_for(&existing_atom);
 
     Ok(Driver::started(app, provider, config, agent_source_root, reports_dir, custom_system_prompt, recording))
 }

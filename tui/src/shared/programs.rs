@@ -101,7 +101,7 @@ pub fn path_outside(project: Option<&Path>) -> Option<OsString> {
     std::env::join_paths(folders).ok()
 }
 
-pub(super) fn outside(folders: impl Iterator<Item = PathBuf>, project: Option<&Path>) -> Vec<PathBuf> {
+pub(crate) fn outside(folders: impl Iterator<Item = PathBuf>, project: Option<&Path>) -> Vec<PathBuf> {
     let project = project.and_then(|p| p.real_path().ok());
     // Whoever analyzes the whole home folder has the programs of the user in it.
     let home = std::env::home_dir().and_then(|h| h.real_path().ok());
