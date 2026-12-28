@@ -1,0 +1,75 @@
+docs/configuration.md
+  s_c158a6ffa3141b::t_860fc25c386df3 262
+docs/desktop.md
+  s_c158a6ffa3141b::t_c61b781640f5aa 166-193
+gui/Cargo.lock
+  s_c158a6ffa3141b::t_b4a9dcf29c8811 296,1997-2009
+gui/Cargo.toml
+  s_c158a6ffa3141b::t_22b14d26a8dc96 29-30
+gui/src/app.rs
+  s_c158a6ffa3141b::t_c5f8a4f54788c6 5,259,270,273-275
+gui/src/state/comparison.rs
+  s_c158a6ffa3141b::t_5a39613b07b5f4 1-305
+gui/src/state/export.rs
+  s_c158a6ffa3141b::t_01ed1194789660 6,38-39,308-310,349-357,375-378
+gui/src/state/mod.rs
+  s_c158a6ffa3141b::t_f019b90b38cc0a 15,17,193-197,250-252,457,459,512-514,591
+gui/src/state/notify.rs
+  s_fad397a5cbb758::t_cde3313b977f57 1-301
+gui/src/state/notify/system.rs
+  s_c158a6ffa3141b::t_c5ee769e28e112 1-118
+gui/src/state/palette.rs
+  s_c158a6ffa3141b::t_caf5a0df37c372 42,87
+gui/src/state/settings.rs
+  s_c158a6ffa3141b::t_55941771b489f1 35-43,63,142-143
+gui/src/state/workflows.rs
+  s_c158a6ffa3141b::t_ae7136c190ad9e 4,12,96-101,105,400
+gui/src/views/comparison.rs
+  s_fad397a5cbb758::t_485b06af0eca7e 1-305
+gui/src/views/dialogs.rs
+  s_c158a6ffa3141b::t_d8b60e93fce02d 150-156,476,487
+gui/src/views/keys.rs
+  s_c158a6ffa3141b::t_9185116c52b3d9 99
+gui/src/views/mod.rs
+  s_c158a6ffa3141b::t_55fc8751de1a10 25,143
+gui/src/views/settings.rs
+  s_c158a6ffa3141b::t_4e75928e8d0c5e 1,6,80-89,161
+gui/src/views/workflows.rs
+  s_c158a6ffa3141b::t_fbfa265a108f36 259,275-277,332,338,380-382,500-509,555
+gui/tests/comparison.rs
+  s_c158a6ffa3141b::t_102649337a4cbb 1-153
+gui/tests/keys.rs
+  s_c158a6ffa3141b::t_e4f1c845a19c67 137-142
+gui/tests/notifications.rs
+  s_c158a6ffa3141b::t_87d08a748b9ffc 1-179
+gui/tests/shots_compare.rs
+  s_c158a6ffa3141b::t_5806ee68d07617 1-160
+tui/src/agent/diff.rs
+  s_c158a6ffa3141b::t_ee7e8c944ca46c 8,15,28,156-161,163-210,304-335
+tui/src/export/mod.rs
+  s_c158a6ffa3141b::t_c6b794b1a1d792 14,106-107,118,130,147,169,210,328-332
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "16d58b9bef8c0b967a55a94ae75a21d36bd4353f",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    },
+    "s_fad397a5cbb758": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "sess_30fd7571-e2e2-4104-a3af-e23d4eda8a02",
+        "model": "GLM-5.3-Flash"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
