@@ -49,6 +49,8 @@ jobs:
         run: python3 ci/check_docs.py
       - name: Check that the documentation names every setting
         run: python3 ci/check_settings.py
+      - name: Test the packaging and signing scripts
+        run: python3 -I -B -m unittest discover -s scripts
       - name: Set up GraalVM
         uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37  # v1.6.11
         with:
@@ -647,6 +649,14 @@ jobs:
             "gui/target/$target/release/chennai-gui" --help
             "$PYTHON" -I scripts/package_gui.py --target "$target" --name "$name"
           done
+      # For the job macos-app, which builds the disk image and signs.
+      - name: Keep the programs for macOS
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: chennai-gui-darwin-programs
+          path: gui/target/*-apple-darwin/release/chennai-gui
+          retention-days: 1
       - name: Upload to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         env:
@@ -655,6 +665,100 @@ jobs:
           gh release create ${{ github.ref_name }} --notes "" --verify-tag || true
           shopt -s nullglob
           gh release upload ${{ github.ref_name }} chennai-gui-*.tar.gz* chennai-gui-*.zip* --clobber
+
+  # ──────────────────────────────────────────────────────────────
+  # chennai.app in a disk image, with chennai and chennai-engine of this run.
+  # No release step needs this job. It signs and notarizes for a tag only, when
+  # the secrets exist (docs/signing.md). The keychain it makes for that is
+  # removed again, because the Mac is kept between jobs.
+  # ──────────────────────────────────────────────────────────────
+  macos-app:
+    name: Application for macOS
+    needs:
+      - build-darwin-arm64
+      - build-gui
+    # A failure of build-gui on another system does not stop this job.
+    if: >-
+      !cancelled() && needs.build-darwin-arm64.result == 'success'
+      && github.repository_owner == 'appthreat' && github.event.inputs.container_only != 'true'
+      && github.event_name != 'merge_group'
+    runs-on: >-
+      ${{ (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && fromJSON('["self-hosted", "appthreat-mac"]')
+      || 'macos-15' }}
+    # macos-signing holds the secrets and admits tags only. Every other run names an
+    # environment without any.
+    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-signing' || 'macos-adhoc' }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # scripts/notices.py asks cargo for the licences of the crates.
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410  # v2.0.2
+        with:
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: chennai-darwin-arm64
+          path: ${{ runner.temp }}/programs/cli
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: chennai-gui-darwin-programs
+          path: ${{ runner.temp }}/programs/gui
+      - name: Make a keychain for the signing identity
+        id: signing
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python3 -I -B scripts/signing_keychain.py setup "$RUNNER_TEMP/chennai-signing"
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      - name: Build the disk image
+        run: |
+          programs="$RUNNER_TEMP/programs"
+          signing=()
+          if [ -n "$IDENTITY" ]; then
+            signing+=(--identity "$IDENTITY")
+          else
+            echo "The application is not signed with a Developer ID and not notarized."
+          fi
+          if [ "$NOTARIZE" = true ]; then signing+=(--notarize); fi
+          # The engine is built for Apple silicon only, so there is one image.
+          python3 -I -B scripts/package_gui.py --target aarch64-apple-darwin --name chennai-darwin-arm64 \
+            --binary "$programs/gui/aarch64-apple-darwin/release/chennai-gui" \
+            --cli "$programs/cli/chennai-darwin-arm64" \
+            --engine "$programs/cli/chennai-engine-darwin-arm64" \
+            --image --no-archive ${signing[@]+"${signing[@]}"}
+          # The archives that build-gui uploaded are replaced by signed ones.
+          if [ -n "$IDENTITY" ]; then
+            for pair in aarch64-apple-darwin:arm64 x86_64-apple-darwin:amd64; do
+              python3 -I -B scripts/package_gui.py --target "${pair%:*}" --name "chennai-gui-darwin-${pair#*:}" \
+                --binary "$programs/gui/${pair%:*}/release/chennai-gui" "${signing[@]}"
+            done
+          fi
+        env:
+          IDENTITY: ${{ steps.signing.outputs.identity }}
+          NOTARIZE: ${{ steps.signing.outputs.notarize }}
+          # APPLE_API_KEY_PATH was set by the step that made the keychain.
+          APPLE_API_KEY_ID: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_API_ISSUER || '' }}
+      - name: Remove the keychain and the key
+        if: always()
+        run: python3 -I -B scripts/signing_keychain.py cleanup "$RUNNER_TEMP/chennai-signing"
+      - name: Upload to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create ${{ github.ref_name }} --notes "" --verify-tag || true
+          shopt -s nullglob
+          gh release upload ${{ github.ref_name }} chennai-darwin-arm64.dmg* chennai-gui-darwin-*.tar.gz* --clobber
 
   # ──────────────────────────────────────────────────────────────
   # The check that main requires: every build above has passed
@@ -667,6 +771,7 @@ jobs:
       - build-darwin-arm64
       - build-windows-amd64
       - build-gui
+      - macos-app
     # Without this the job is skipped when a build fails, and a skipped check counts as passed.
     if: always()
     runs-on: ubuntu-24.04

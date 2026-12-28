@@ -40,6 +40,7 @@ Each lesson has one goal and is meant to be done along the way, on a [small samp
 | [Queries](queries.md) | The query language, data flows, graph algorithms |
 | [Project files](project-files.md) | What is kept in `.chen`, clean-up, facts, conversations |
 | [The sandbox](sandbox.md) | Modes, incomplete reports, what each program may do, limits |
+| [Signing for macOS](signing.md) | For maintainers: the disk image, the certificate, notarization and the secrets |
 | [Development and design](development.md) | Build, native image, npm packages, architecture, design |
 
 ## Uses

@@ -1,7 +1,7 @@
 # The desktop interface
 
 The desktop interface is upcoming. It is for use on your own machine and for people who like to try things early: it is
-not signed and it is not in the npm package.
+not in the npm package, and a release may not be signed.
 
 `chennai gui [path]` opens a project in a window. It shows the same analysis, findings and decisions as the terminal
 interface, but more of them at once, and everything can be clicked, selected and copied. The lesson
@@ -11,12 +11,35 @@ interface, but more of them at once, and everything can be clicked, selected and
 
 ## Installation
 
+### macOS on Apple silicon: the disk image
+
+When a release has `chennai-darwin-arm64.dmg`, it holds `chennai.app` with the window, `chennai` and `chennai-engine`.
+Nothing else of chennai has to be installed. The analyzers of the languages, such as atom, are found as
+[installation](install.md) says.
+
+1. Compare the file with `chennai-darwin-arm64.dmg.sha256`: `shasum -a 256 -c chennai-darwin-arm64.dmg.sha256`.
+2. Open the image and drag `chennai` onto Applications. Then eject the image.
+3. Open chennai from Applications. A release that is signed and notarized opens after the usual question about a
+   download. One that is not signed is blocked: open it once, then allow it under Privacy & Security in the System
+   Settings.
+
+macOS asks the first time the app reads your Desktop, Documents or Downloads folder, a removable disk or a network
+volume, and before it lets chennai tell Ghostty what to do. A folder can be dropped on the icon, or opened with "Open
+With" in the Finder. It joins the window that is open. chennai never becomes the program that opens folders. A
+`chennai-gui` that was started from a terminal is another window of its own.
+
+To use the `chennai` of the app in a terminal, link to it from a folder on your PATH, for example
+`ln -s /Applications/chennai.app/Contents/MacOS/chennai /usr/local/bin/chennai`. The minimum version of macOS is that
+of the programs inside; Finder shows it, and `vtool -show-build` tells it for each program.
+
+### The archives
+
 When a release has an archive `chennai-gui-<platform>`, unpack it into the folder that holds `chennai` and
 `chennai-engine`, or put `chennai-gui` on PATH. The npm package and the container image do not have it. `NOTICES.txt` in the archive
 lists the licences of what is built into the program.
 
-- **macOS:** the archive holds `chennai.app`. It is not signed, so macOS blocks a copy that was downloaded with a browser
-  until you allow it under Privacy & Security in the System Settings.
+- **macOS:** the archive holds `chennai.app` with the window only. When it is not signed with a Developer ID, macOS
+  blocks a copy that was downloaded with a browser until you allow it under Privacy & Security in the System Settings.
 - **Linux:** glibc 2.35 or newer, and the libraries `libxkbcommon` and `libwayland-client` for Wayland, or those of X11. A Vulkan
   driver is used when there is one. There is no build for musl.
 - **Windows:** x64.

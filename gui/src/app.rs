@@ -27,6 +27,8 @@ const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/IBMPlexMono-Regular.ttf"),
 ];
 
+const ICON: &[u8] = include_bytes!("../assets/icon/icon-256.png");
+
 /// What a chord of the window asks for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Chord {
@@ -236,6 +238,9 @@ pub fn app_sized(mut state: State, size: (f32, f32)) -> App<State> {
         .args(Vec::<String>::new())
         .on_quit(quit)
         .on_quit_cleanup(TIME_TO_END, end)
+        // Folders dropped on the icon of chennai.app and "Open With", at the start or later. macOS
+        // gives them to the window that runs. Elsewhere they are arguments.
+        .on_open_files(|s, paths, _| bridge::open_given(s, paths))
         .chrome(Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true })
         .on_key_capture(keys);
     let app = entries.into_iter().fold(app, App::menu_item);
@@ -255,6 +260,10 @@ pub fn run(args: Args) -> Result<(), String> {
     let _process = chennai::startup::prepare_process(args.sandbox, || {})?;
     chennai::shared::places::configure(args.work_dir.as_deref())?;
     chennai::startup::use_rules(&[])?;
+    // chennai.app has its icon in the bundle.
+    if !cfg!(target_os = "macos") {
+        rune::set_app_icon(ICON.to_vec()).ok();
+    }
     let path = args.path.clone();
     let theme = args.theme.clone();
     let mut state = State::new(args);

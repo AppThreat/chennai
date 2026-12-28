@@ -136,10 +136,11 @@ fn desktop() -> bool {
             .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()))
 }
 
-/// chennai-gui next to chennai, in the macOS application next to it, or else on `PATH`.
-fn find(own: Option<&Path>, kept_out: &[PathBuf]) -> Option<PathBuf> {
+/// chennai-gui next to chennai, in the macOS application next to it, or else on `PATH`. `own` is
+/// where chennai is, which inside chennai.app is where chennai-gui is too.
+fn find(own: &[PathBuf], kept_out: &[PathBuf]) -> Option<PathBuf> {
     let bundle = |dir: &Path| dir.join("chennai.app/Contents/MacOS");
-    let beside = own.and_then(|dir| {
+    let beside = own.iter().find_map(|dir| {
         programs::startable(&dir.join(NAME))
             .or_else(|| cfg!(target_os = "macos").then(|| programs::startable(&bundle(dir).join(NAME))).flatten())
     });
@@ -155,8 +156,8 @@ pub fn open(args: &Args) -> Result<i32, Box<dyn std::error::Error>> {
             return Ok(2);
         }
     };
-    let beside = std::env::current_exe().ok();
-    let found = find(beside.as_deref().and_then(Path::parent), &kept_out(args));
+    let own = std::env::current_exe().map(|exe| programs::own_folders(&exe)).unwrap_or_default();
+    let found = find(&own, &kept_out(args));
     let Some(program) = found else {
         eprintln!("{MISSING}");
         return Ok(2);
@@ -185,7 +186,7 @@ mod tests {
         let bundled = dir.path().join("chennai.app/Contents/MacOS");
         std::fs::create_dir_all(&bundled).unwrap();
         std::fs::write(bundled.join(name), "").unwrap();
-        let found = || find(Some(dir.path()), &[dir.path().join("project")]);
+        let found = || find(&[dir.path().to_path_buf()], &[dir.path().join("project")]);
         if cfg!(target_os = "macos") {
             assert_eq!(found(), Some(bundled.join(name)));
         }
