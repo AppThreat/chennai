@@ -19,7 +19,7 @@ use crate::engine::Engine;
 use crate::shared::run::Scope;
 use crate::startup::{Host, Notice, Options, Project};
 use crate::wake::Waker;
-pub use jobs::{Past, Start, parse_command, read_past, when};
+pub use jobs::{Past, Start, parse_command, read_past, reports, when};
 pub use workflow::{Kind, Status, Workflow};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

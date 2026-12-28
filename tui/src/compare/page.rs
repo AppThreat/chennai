@@ -5,6 +5,7 @@ use super::{Run, Side, before, compare, lists, listed_sections, meaning, newest,
 use crate::agent::diff::{Diff, Entry};
 use crate::agent::finding::Severity;
 use crate::app::App;
+use crate::hub;
 use crate::keys::Action;
 use ratatui::layout::Rect;
 use std::path::{Path, PathBuf};
@@ -78,9 +79,12 @@ pub struct Page {
     waiting: Option<mpsc::Receiver<Read>>,
 }
 
+/// The most scans and audits that are looked at.
+const LOOKED_AT: usize = 30;
+
 /// The runs of the project that are over, with their reports below `reports_dir`.
 fn ended_runs(reports_dir: &Path) -> Vec<Run> {
-    let past = crate::hub::read_past(&reports_dir.join(crate::hub::workflow::RUNS));
+    let past = hub::read_past(&reports_dir.join(hub::workflow::RUNS), LOOKED_AT, hub::reports);
     past.iter().filter(|p| !p.running).filter_map(|p| Run::new(p.kind(), &p.folder)).collect()
 }
 

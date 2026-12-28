@@ -5,14 +5,17 @@
 
 use crate::agent::finding::Finding;
 use crate::agent::report::Report;
+use crate::agent::seal;
 use crate::compare::Side;
 use crate::findings::per_file::severities;
-use crate::hub::{Past, read_past, when};
+use crate::hub::{Past, read_past, reports, when};
 use crate::views::one_line;
 use std::path::{Path, PathBuf};
 
-/// The most reports that are read, the newest first.
+/// The most reports that are read, the newest first, and the most scan and audit folders that are
+/// looked at for them.
 const MOST_READ: usize = 20;
+const MOST_LOOKED_AT: usize = 3 * MOST_READ;
 /// The largest report that is read, and the most of all of them together.
 const MOST_BYTES: u64 = 16 * 1024 * 1024;
 const MOST_TOTAL: u64 = 64 * 1024 * 1024;
@@ -108,21 +111,24 @@ fn scope(report: &Report) -> String {
     parts.join(" ")
 }
 
-/// The report of a run and its size, when it is a file of the run and not too large.
+/// The report of a run and its size, when this user's chennai wrote it there and it is not too
+/// large.
 fn report_of(side: &Side, room: u64) -> Option<(Report, u64)> {
     let file = &side.report;
     let metadata = file.symlink_metadata().ok()?;
     if !metadata.is_file() || metadata.len() > MOST_BYTES.min(room) {
         return None;
     }
-    Report::read(file).ok().map(|(report, _)| (report, metadata.len()))
+    seal::refuse_links(file).ok()?;
+    let report = serde_json::from_str(&seal::read(file)?).ok()?;
+    Some((Report::parse(report).ok()?, metadata.len()))
 }
 
 /// The series of the runs that are kept in `runs`, the `runs` folder of a reports directory. Only
-/// runs that this chennai sealed there count.
+/// runs whose record and report this chennai sealed there count.
 pub fn read(runs: &Path) -> Trend {
     let today = chrono::Local::now().date_naive();
-    let mut past = read_past(runs);
+    let mut past = read_past(runs, MOST_LOOKED_AT, reports);
     // The time, and the number among those of the same second.
     let order = |p: &Past| {
         let number: u64 = p.name.rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or(0);

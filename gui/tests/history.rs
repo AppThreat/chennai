@@ -6,6 +6,7 @@ mod support;
 
 use chennai::agent::coverage::Coverage;
 use chennai::agent::finding::{Finding, Severity};
+use chennai::agent::report::{View, write_files};
 use chennai_gui::state::{Section, State};
 use rune::Runtime;
 use std::path::Path;
@@ -41,9 +42,13 @@ fn run(rt: &mut Runtime<State>, dir: &Path, findings: &[Finding]) {
         "coverage": Coverage { complete: true, ..Default::default() },
     });
     std::fs::write(dir.join("run.sh.report"), report.to_string()).unwrap();
+    let done = |s: &State| s.workflows_here().filter(|w| w.status == chennai::hub::Status::Done).count();
+    let before = done(&rt.state);
     rt.state.jobs.handle().unwrap().update(|s, tx| {
         s.start_workflow(chennai::hub::Start::Scan, tx);
     });
+    wait(rt, |rt| done(&rt.state) > before);
+    rt.state.jobs.handle().unwrap().update(|s, _| sealed(s));
     settle(rt);
 }
 
@@ -80,4 +85,18 @@ fn the_overview_counts_the_runs_and_a_column_opens_their_comparison() {
     let compare = rt.state.workflows.compare.as_ref().unwrap();
     let diff = compare.result.as_ref().unwrap().as_ref().unwrap();
     assert_eq!((diff.no_longer_reported.len(), diff.unchanged.len()), (1, 1));
+}
+
+/// Seal the report of each kept run, as the chennai that writes it does, and count again.
+fn sealed(s: &mut State) {
+    let Some(project) = s.hub.project(s.shown) else { return };
+    let runs = project.driver.reports_dir().join("runs");
+    for run in std::fs::read_dir(runs).into_iter().flatten().flatten() {
+        let report = run.path().join("report.json");
+        let text = std::fs::read_to_string(&report).ok();
+        if let Some(document) = text.and_then(|t| serde_json::from_str(&t).ok()) {
+            write_files(&document, &run.path(), None, &View::default(), &[]);
+        }
+    }
+    project.driver.load_trend();
 }

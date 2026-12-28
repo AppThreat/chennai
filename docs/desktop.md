@@ -123,8 +123,9 @@ have charts of their own, as do runs limited to a change or given an objective, 
 Choosing a column opens the [comparison](#comparing-runs) of that run with the one before it in the same chart.
 
 The counts are those of the report of the run: the reported findings that no decision had set aside at that time. A lower
-column does not show that a finding was fixed. Only finished runs that this chennai sealed count, taken from the 30
-newest run folders of the project. A `chennai scan` in a shell keeps no run folder, so it has no column.
+column does not show that a finding was fixed. Only finished runs whose record and report this chennai sealed count,
+at most the 20 newest scans and audits of the project. A `chennai scan` in a shell keeps no run folder, so it has no
+column.
 
 ### Findings
 

@@ -48,6 +48,8 @@ pub struct Reason {
     pub text: TextEdit,
     /// The findings that were meant when the question was opened.
     pub about: Vec<String>,
+    /// The digest of the code of each of them at that time.
+    pub code: Vec<Option<String>>,
 }
 
 #[derive(Default)]
@@ -356,10 +358,23 @@ impl State {
     pub fn dismiss_with_reason(&mut self, tx: &mut Tx) {
         let Some(typed) = self.findings.reason.as_ref() else { return };
         let (reason, about) = (typed.text.text.trim().to_string(), typed.about.clone());
+        let code = typed.code.clone();
         if reason.is_empty() {
             return;
         }
         self.findings.reason = None;
+        // A new analysis can have arrived while the reason was typed.
+        let same = self.app().is_some_and(|app| {
+            let still = |(id, code): (&String, &Option<String>)| {
+                app.findings.all.iter().any(|f| f.id == *id && f.code_digest == *code)
+            };
+            let of_round = app.round.as_ref().is_none_or(|r| about.iter().map(String::as_str).eq(r.current()));
+            of_round && about.iter().zip(&code).all(still)
+        });
+        if !same {
+            self.toast("Nothing was dismissed: a finding is gone or its code changed since you were asked", tx);
+            return;
+        }
         if self.in_triage() {
             self.triage(tx, |app| {
                 app.findings.asking = Some(reason);

@@ -224,6 +224,20 @@ impl App {
         }
     }
 
+    /// Bring the round in line with findings that were replaced, such as by a new analysis. What
+    /// is said is about the code as it is now, and a finding that is gone is passed over.
+    pub(super) fn refresh_round(&mut self) {
+        let Some(id) = self.round.as_ref().and_then(|r| r.current()) else { return };
+        let Some(finding) = self.findings.all.iter().find(|f| f.id == id) else {
+            return self.show_of_round();
+        };
+        let root = self.findings.root().map(|r| r.to_string_lossy().into_owned());
+        let words = words_of(finding, root.as_deref());
+        if let Some(round) = &mut self.round {
+            round.words = words;
+        }
+    }
+
     /// Choose the finding of the round again, for an interface in which another one can be
     /// chosen while a round goes on.
     pub fn triage_return(&mut self) {
@@ -294,8 +308,10 @@ impl App {
                 self.status = "another decision was made since; leave triage and use u in the list".into();
                 return;
             }
+            let steps = self.findings.undo_steps();
             self.undo_decision();
-            if self.findings.all.iter().any(|f| f.id == id && f.triage.is_some()) {
+            // Nothing was taken back, and the status says why.
+            if self.findings.undo_steps() == steps {
                 return;
             }
         }
