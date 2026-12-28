@@ -207,7 +207,7 @@ pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
     }
     let quit = hub.with_current(|driver| std::mem::take(&mut driver.app.should_quit));
     requested(hub, view);
-    let closed = hub.current().and_then(|s| s.driver()).is_some_and(|d| d.app.fix.is_none());
+    let closed = hub.current().and_then(|s| s.driver()).is_some_and(|d| d.app.fix.is_none() && d.app.compare.is_none());
     if closed && let Some(chosen) = view.fix_back.take() {
         view.over = Over::Workflows { chosen };
     }
@@ -236,6 +236,14 @@ fn requested(hub: &mut Hub, view: &mut View) {
             }
         }
         Some(Request::AgentPane) => view.agent_pane = true,
+        Some(Request::Compare(file)) => {
+            hub.with_current(|driver| {
+                let reports_dir = driver.reports_dir().to_path_buf();
+                driver.app.open_compare(&reports_dir, file.map_or(chennai::compare::Chosen::Latest, |file| {
+                    chennai::compare::Chosen::File(file.into())
+                }));
+            });
+        }
         _ => {}
     }
 }
@@ -435,6 +443,25 @@ fn in_workflows(hub: &mut Hub, view: &mut View, key: KeyEvent, mut chosen: usize
                 hub.with_current(|driver| driver.app.status = why);
             }
         }
+        KeyCode::Char('d') => {
+            let run = match job {
+                Some(Job::Past(past)) => Some((past.kind().to_string(), past.folder.clone(), !past.running)),
+                _ => now.map(|w| (w.kind.name().to_string(), w.folder.clone(), w.status.is_over())),
+            };
+            match run {
+                Some((kind, folder, true)) if matches!(kind.as_str(), "scan" | "audit") => {
+                    // A workflow of now can be of another project, whose reports are compared there.
+                    if let Some(at) = now.and_then(|w| hub.index_of(w.session)) {
+                        hub.switch_to(at);
+                    }
+                    open_comparison(hub, view, folder, chosen);
+                    return;
+                }
+                _ => {
+                    hub.with_current(|driver| driver.app.status = "only a finished scan or audit can be compared".into());
+                }
+            }
+        }
         KeyCode::Char('l') => {
             let folder = match job {
                 Some(Job::Past(past)) => Some(past.folder.clone()),
@@ -470,6 +497,15 @@ fn in_workflows(hub: &mut Hub, view: &mut View, key: KeyEvent, mut chosen: usize
 /// Show the patches of a run with what each changes, and come back here afterwards.
 fn open_patches(hub: &mut Hub, view: &mut View, folder: PathBuf, about: &str, back: usize) {
     let shown = hub.with_current(|driver| driver.app.open_run_fix(folder, about));
+    view.fix_back = shown.map(|()| back);
+}
+
+/// Compare the run in `folder` with the one before it, and come back here afterwards.
+fn open_comparison(hub: &mut Hub, view: &mut View, folder: PathBuf, back: usize) {
+    let shown = hub.with_current(|driver| {
+        let reports_dir = driver.reports_dir().to_path_buf();
+        driver.app.open_compare(&reports_dir, chennai::compare::Chosen::Run(folder));
+    });
     view.fix_back = shown.map(|()| back);
 }
 

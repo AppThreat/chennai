@@ -387,6 +387,14 @@ pub enum CliCommand {
         /// Print the report as JSON instead of Markdown (schema: chennai.audit.v2).
         #[arg(long, default_value_t = false)]
         json: bool,
+        /// How the output is printed. `json` is as `--json`, and with `--watch` one document on a
+        /// line for each scan (schema: chennai.watch.v1).
+        #[arg(long, value_enum, conflicts_with = "json")]
+        format: Option<PrintFormat>,
+        /// Scan again whenever files of the project were saved, and print what is new and what is
+        /// no longer reported since the scan before. Ctrl+C ends it.
+        #[arg(long, default_value_t = false, conflicts_with_all = ["fail_on", "list_rules"])]
+        watch: bool,
         /// Also write these exports into the reports directory: sarif, vdr (CycloneDX) and
         /// advisory.
         #[arg(long, value_enum, value_delimiter = ',')]
@@ -788,6 +796,13 @@ pub enum ThreatModelCommand {
         #[arg(long)]
         engine: Option<String>,
     },
+}
+
+/// How `chennai scan` prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum PrintFormat {
+    Text,
+    Json,
 }
 
 /// What makes `chennai diff` fail.

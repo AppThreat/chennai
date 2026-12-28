@@ -4,6 +4,7 @@
 pub(crate) mod agent;
 mod bar;
 mod code;
+mod compare;
 mod detail;
 pub(crate) mod draw;
 mod failure;
@@ -55,6 +56,7 @@ pub fn render_in(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     render_panels(frame, app, theme, area);
     // Drawn last, over the panels.
     fix::render(frame, app, theme, area);
+    compare::render(frame, app, theme, area);
     palette::render(frame, app, theme);
     help::render(frame, app, theme);
 }
@@ -326,9 +328,18 @@ mod tests {
             app.fix = Some(Box::new(crate::fix::Page::of(&odd, read)));
             app
         };
+        let compared = || {
+            let mut app = found();
+            let report = crate::agent::report::Report::of_findings(app.findings.all.clone());
+            let diff = crate::agent::diff::diff(&report, &report);
+            let mut page = crate::compare::Page::of(diff);
+            page.toggle_unchanged();
+            app.compare = Some(Box::new(page));
+            app
+        };
         let mut screens = [
             start(), flows(FlowPane::List), flows(FlowPane::Steps), found(), answered(), help(), triage(false),
-            triage(true), fix(false), fix(true),
+            triage(true), fix(false), fix(true), compared(),
         ];
         let widths = [1, 2, 3, 5, 8, 13, 20, 33, 49, 80, 120];
         for theme in [Theme::dark(), Theme::no_color()] {

@@ -42,11 +42,26 @@ Findings that are dismissed, postponed or in a baseline are at the end of the li
 
 `a` accepts, `x` dismisses (the reason is asked for), `z` postpones and `s` skips, and each goes to the next finding at once. `u` takes the last step back and returns to that finding. `n` and `p` walk the path, `e` gives the words the whole height and back, `o` opens the editor, `F` shows the patches, and Esc leaves with a summary. The list is then where it was.
 
+### Comparing two runs
+
+`d` on the [workflows page](#several-projects-and-workflows) compares the chosen scan or audit with the one before
+it, and `:compare` compares the two newest of the project. `:compare FILE` compares with the `report.json` in FILE.
+`d` on the page chooses another older run.
+
+The page lists what is new, what changed, what is no longer reported (or was not seen, when the newer run did not look
+at everything) and, folded, what is unchanged. No list says that something was fixed. `1` to `5` show one or more
+severities, `u` opens the unchanged ones, Enter opens a finding, `o` opens its file, Ctrl+S saves the comparison as
+Markdown and Esc closes the page. [The window](desktop.md#comparing-runs) has the same comparison.
+
 ### Fixes
 
 `F` on a finding shows the patches that [`chennai patch`](audit.md#patches) or a patch workflow wrote for it, with the old code on the left and the new code on the right, or in one column below 100 columns. `[`, `]` and Tab change between patches, and each says its state and the reason. Without a patch, `r` starts a patch run. Enter on a patch run in the list of workflows opens the same page.
 
 chennai changes no code. The page gives the `git apply` command, and `y` copies it, with the clipboard of the terminal (OSC 52) and, outside SSH, with `tmux`, `pbcopy`, `clip`, `wl-copy` or `xclip` when there is one. The page warns when a file has changed since the patch was made, when the patch holds characters that are not seen, and when this chennai did not write the patch. Such a patch may have come with the project, so its state is not shown.
+
+While a session is open, chennai looks at the sizes and times of the project's files. After you save one, the status
+line says "code changed since the analysis", and `S` (also "Scan again" in the palette) analyzes the code again. With
+[`rescan = "on-save"`](configuration.md) it does so without being asked.
 
 A session opens the analysis that is there and compares it with the code beside the screen. When files have changed, or the folder was moved, chennai says so, analyzes the code again and then replaces the findings. `:analyze` does this on request. An atom or a report that you made yourself is used as it is.
 
@@ -152,7 +167,7 @@ The first findings are those of the main language. The other languages follow an
 
 Longer work runs beside the interface: Ctrl+T and then `s` starts a scan, `a` an audit, `r` a patch for the chosen finding, `q` a question for several agents and `b` an SBOM. `:run` does the same from the REPL, as in `:run audit --budget 500000 command injection`. Ctrl+T `j` opens the page of these workflows with their stages, time, tokens and results, and there Enter opens a result, `l` its log, and `x` stops one. A scan or audit is `partial` when its report names something that it did not cover. Each writes to a folder of its own in `.chen/chennai-reports/runs`, and none changes your code.
 
-On the workflows page Enter opens a result, `l` the log, `x` stops a run, `r` starts it again, Delete removes it and Esc closes the page. The list has a line for each run, and beside it (below it on a narrow terminal) are the stages and folder of the chosen run and the end of its log.
+On the workflows page Enter opens a result, `d` [compares](#comparing-two-runs) a scan or audit with the one before it, `l` the log, `x` stops a run, `r` starts it again, Delete removes it and Esc closes the page. The list has a line for each run, and beside it (below it on a narrow terminal) are the stages and folder of the chosen run and the end of its log.
 
 A project that is still opening, asks a question before it opens or could not be opened has a page that says so and names the keys. A long reason or question scrolls with the arrows, Page Up, Page Down and the wheel.
 
@@ -182,6 +197,7 @@ How much runs at once is set in the `[limits]` table of `~/.config/chennai/confi
 | f                            | Show the findings                                           |
 | T                            | Triage the findings one at a time                           |
 | F                            | Show the fixes of a finding                                 |
+| S                            | Analyze the code again                                      |
 | v / V                        | Go to the next or the previous view                         |
 | n / p                        | Next or previous step of the path of a finding              |
 | e                            | Tell the finding in words                                   |

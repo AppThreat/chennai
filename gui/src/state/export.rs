@@ -349,9 +349,8 @@ impl State {
     /// The comparison on screen, which says in its notes what was compared.
     fn compared(&self) -> Option<Diff> {
         let comparison = self.workflows.compare.as_ref()?;
-        let old = &comparison.old.as_ref()?.words;
-        let mut diff = Diff::clone(comparison.result.as_ref()?.as_ref().ok()?);
-        diff.notes.insert(0, format!("{} compared with {old}.", comparison.new.words));
+        let old = comparison.old.as_ref()?;
+        let diff = chennai::compare::noted(comparison.result.as_ref()?.as_ref().ok()?, old, &comparison.new);
         Some(diff)
     }
 

@@ -204,7 +204,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
         }
         CliCommand::Scan {
             path, source, engine, since, reports_dir, json, export, min_severity, fail_on, rules, list_rules, baseline,
-            threat_model, allow_build,
+            threat_model, allow_build, format, watch,
         } => {
             use_rules(rules);
             if *list_rules {
@@ -222,11 +222,15 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
                 allow_build: *allow_build,
             };
             let view = View { min_severity: min_severity.map(Into::into), include_low_value: false };
+            let json = *json || *format == Some(PrintFormat::Json);
             begin(&options.path);
+            if *watch {
+                super::watch::watch(&options, &view, export, json);
+            }
             let bar = outside::command_progress(outside::Settings::load().progress);
             let outcome = scan::run::run(&options, &view, export).unwrap_or_else(|e| exit_unreadable(&e));
             drop(bar);
-            if *json {
+            if json {
                 println!("{}", serde_json::to_string_pretty(&outcome.document)?);
             } else {
                 let findings = Report::parse(outcome.document.clone()).map(|r| r.findings).unwrap_or_default();

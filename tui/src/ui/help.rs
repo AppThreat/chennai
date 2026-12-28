@@ -65,6 +65,7 @@ pub fn rows(app: &App, width: usize) -> Vec<Row> {
     rows.push(Row::Heading(WORDS.into()));
     entry(&mut rows, "findings".into(), "What the rules found");
     entry(&mut rows, ":triage".into(), "The undecided findings one at a time");
+    entry(&mut rows, ":compare".into(), "What the latest scan or audit found that the one before it did not");
     for view in View::ALL {
         entry(&mut rows, view.command().into(), view.what());
     }

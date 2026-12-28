@@ -144,9 +144,11 @@ impl Driver {
 
         changed |= self.app.poll_result();
         changed |= self.app.poll_fix();
+        changed |= self.app.poll_compare();
         changed |= self.app.run_waiting();
         if self.app.init_phase == InitPhase::Ready {
             changed |= self.app.poll_analysis(self.source_root.as_deref(), &self.reports_dir);
+            changed |= self.app.poll_saves();
             changed |= self.app.poll_findings(self.source_root.as_deref(), &self.reports_dir);
         }
 

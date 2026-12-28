@@ -292,6 +292,21 @@ impl Config {
         })
     }
 
+    /// `rescan` of the config file of the user: whether saving a file analyzes the code again,
+    /// or why it is neither.
+    pub fn rescan_on_save() -> Result<bool, String> {
+        Self::rescan_in(&std::fs::read_to_string(Self::config_path()).unwrap_or_default())
+    }
+
+    pub(crate) fn rescan_in(text: &str) -> Result<bool, String> {
+        let table = text.parse::<toml::Table>().unwrap_or_default();
+        match table.get("rescan").map(|value| value.as_str()) {
+            None | Some(Some("ask")) => Ok(false),
+            Some(Some("on-save")) => Ok(true),
+            Some(_) => Err("rescan in config.toml is ask or on-save; ask counts".into()),
+        }
+    }
+
     /// Why chennai would not read `text` as its config file, and so would go by none of it.
     pub fn problem(text: &str) -> Option<String> {
         let why = toml::from_str::<FileConfig>(text).err().or_else(|| toml::from_str::<LimitsFile>(text).err())?;

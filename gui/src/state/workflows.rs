@@ -2,6 +2,7 @@
 //! chosen, and the log or result that is read.
 
 use super::comparison::{Comparison, Since};
+use chennai::compare::inside;
 use super::diff;
 use super::{Section, State};
 use chennai::agent::markdown::visible;
@@ -99,12 +100,6 @@ pub struct WorkflowsState {
     pub(super) compared: u64,
     /// The new findings of finished runs, by their folders.
     pub(super) since: HashMap<PathBuf, Since>,
-}
-
-/// The file `name` of the run folder `folder`, when it is a file inside it.
-pub(super) fn inside(folder: &Path, path: &Path) -> Option<PathBuf> {
-    let (root, real) = (folder.canonicalize().ok()?, path.canonicalize().ok()?);
-    (real.starts_with(root) && real.is_file()).then_some(real)
 }
 
 fn lines(folder: &Path, path: &Path) -> Vec<String> {

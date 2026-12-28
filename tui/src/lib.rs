@@ -13,6 +13,7 @@ mod bench;
 mod blint;
 pub mod bom;
 pub mod commands;
+pub mod compare;
 pub mod config;
 pub mod diff;
 mod dosai;

@@ -37,6 +37,10 @@ pub fn parse_command(line: &str) -> Option<Result<Request, String>> {
         let name = name.trim();
         return Some(Ok(Request::Theme((!name.is_empty()).then(|| name.into()))));
     }
+    if let Some(file) = line.strip_prefix(":compare").filter(|rest| rest.is_empty() || rest.starts_with(' ')) {
+        let file = file.trim();
+        return Some(Ok(Request::Compare((!file.is_empty()).then(|| file.into()))));
+    }
     if line == ":agent-pane" {
         return Some(Ok(Request::AgentPane));
     }
@@ -556,8 +560,8 @@ impl Hub {
 const PAST_LISTED: usize = 30;
 const PAST_LOOKED_AT: usize = 10_000;
 
-/// The sealed records of the newest run folders in `runs`.
-fn read_past(runs: &Path) -> Vec<Past> {
+/// The sealed records of the newest run folders in `runs`, the latest first. It reads files.
+pub fn read_past(runs: &Path) -> Vec<Past> {
     if !runs.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return Vec::new();
     }

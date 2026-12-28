@@ -139,6 +139,33 @@ The exit status is decided in this order:
 The report files are the same as those of an audit, so [exports](reports.md) work the same way, and
 `--json` prints the `chennai.audit.v2` document.
 
+### Scanning again as you work
+
+`chennai scan --watch ./app` scans, then scans again after files of the folder were saved, until Ctrl+C. After the
+first run it prints only what is new and what is no longer reported since the run before, and one line with the
+counts. `--min-severity` limits both, and `--out` and `--sarif` are written after every run.
+
+```text
+10:15:55  32 findings: 21 high, 11 medium.
+New:
+  high     app/views.py:166  Untrusted input reaches a shell command
+10:16:25  1 new; 33 findings: 22 high, 11 medium.
+```
+
+A finding that is no longer reported is not shown to be fixed. When a run did not look at everything, a missing
+finding is listed as "Not seen" instead, and is not called new when it is reported again.
+
+Saves that follow each other within about a second make one run, and a file saved during a scan is scanned after
+it. Scans never run side by side. Hidden folders such as `.git`, the folders chennai writes to and what a scan does
+not read do not start one. A file that is saved without a change of its size or its time of change is not seen.
+chennai reads the size and time of each file at intervals instead of asking the system for events: 0.5 seconds for a
+small project and 2 seconds for one of 20,000 files, where one look takes about 0.1 seconds, and never more than 5.
+
+`--format json` writes one JSON document on a line for each run, with `schema` `chennai.watch.v1`, `run`,
+`complete`, `counts`, `new`, `no_longer_reported` and `not_seen`. A run that failed writes a line with `schema`,
+`run` and `error`, and the next run is compared with the last one that worked. `--format json` also works without
+`--watch`, as `--json` does. `--watch` needs a folder and cannot be combined with `--fail-on`.
+
 ## Rules of your own
 
 A TOML file adds rules, names sources and validators that only your project has, and switches built-in rules off:

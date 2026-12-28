@@ -85,6 +85,10 @@ fn app_in(context: Context) -> App {
             }
         }
         Context::Fix => app.fix = Some(Box::new(crate::fix::Page::of("a.go:3 One", Default::default()))),
+        Context::Compare => {
+            let report = crate::agent::report::Report::of_findings(Vec::new());
+            app.compare = Some(Box::new(crate::compare::Page::of(crate::agent::diff::diff(&report, &report))));
+        }
     }
     app
 }

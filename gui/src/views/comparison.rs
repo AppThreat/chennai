@@ -7,7 +7,7 @@ use crate::state::State;
 use crate::state::comparison::Comparison;
 use crate::state::scrolls::Watched;
 use crate::state::workflows::Item;
-use chennai::agent::diff::{Diff, Entry, NO_LONGER_REPORTED, NOT_SEEN};
+use chennai::agent::diff::{Diff, Entry};
 use chennai::agent::finding::Severity;
 use chennai::agent::markdown::visible;
 use chennai::findings::plain_title;
@@ -177,12 +177,7 @@ fn section(k: &Kit, comparison: &Comparison, at: usize, name: &str, entries: &[E
         false => head.role("heading"),
     };
     let mut out = col().w_full().gap(1.0).child(row().w_full().child(head));
-    let said = match name {
-        "No longer reported" => Some(NO_LONGER_REPORTED),
-        "Not seen" => Some(NOT_SEEN),
-        _ => None,
-    };
-    if let Some(said) = said.filter(|_| !entries.is_empty()) {
+    if let Some(said) = chennai::compare::meaning(name).filter(|_| !entries.is_empty()) {
         out = out.child(text(said).font(k.ty.small).color(k.c.text_muted).px(8.0).pb(2.0).w_full().wrap());
     }
     if !open {
@@ -229,15 +224,7 @@ pub fn view(s: &State, k: &Kit, comparison: &Comparison) -> El {
             return page.child(text(why).font(k.ty.ui).color(k.c.text_muted));
         }
     };
-    let both_gone_empty = diff.no_longer_reported.is_empty() && diff.not_seen.is_empty();
-    let sections = diff.sections().into_iter().enumerate().filter(|(_, (name, entries))| {
-        // Of the two words for a finding that is gone, only the one that applies is shown.
-        match *name {
-            "No longer reported" => !entries.is_empty() || both_gone_empty,
-            "Not seen" => !entries.is_empty(),
-            _ => true,
-        }
-    });
+    let sections = chennai::compare::listed_sections(diff);
     let body = col()
         .key("compare-list")
         .w_full()
@@ -245,7 +232,7 @@ pub fn view(s: &State, k: &Kit, comparison: &Comparison) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .watched(&s.scrolls, "compare-list")
-        .children(sections.map(|(at, (name, entries))| section(k, comparison, at, name, entries)));
+        .children(sections.map(|(at, name, entries)| section(k, comparison, at, name, entries)));
     page.children(notes(k, diff)).child(chips(k, comparison, diff)).child(body)
 }
 

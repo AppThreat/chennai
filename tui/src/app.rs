@@ -40,6 +40,8 @@ mod history;
 mod input;
 mod report;
 mod requests;
+mod saves;
+pub use saves::Rescan;
 mod screen;
 mod source;
 mod starters;
@@ -411,6 +413,8 @@ pub struct App {
     pub round: Option<Box<crate::findings::Round>>,
     /// The page of the fixes of a finding, while it is open.
     pub fix: Option<Box<crate::fix::Page>>,
+    /// The comparison of two reports, while it is open.
+    pub compare: Option<Box<crate::compare::Page>>,
     /// A text that the interface is to put on the clipboard.
     pub clipboard_request: Option<String>,
     /// The view that `v` goes on from.
@@ -539,6 +543,7 @@ impl App {
             findings: Findings::default(),
             round: None,
             fix: None,
+            compare: None,
             clipboard_request: None,
             view: None,
             palette: None,

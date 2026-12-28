@@ -43,8 +43,11 @@ fn language(file: &str) -> Option<&'static str> {
     LANGUAGES.iter().find(|(_, _, extensions)| extensions.contains(&extension)).map(|(name, ..)| *name)
 }
 
+/// Each file of a project with its size and time.
+pub(super) type Files = BTreeMap<String, (u64, u128)>;
+
 /// The files below `root` with their size and time, without those of tools. None when there are too many.
-fn files(root: &Path, reports_dir: &Path) -> Option<BTreeMap<String, (u64, u128)>> {
+pub(super) fn files(root: &Path, reports_dir: &Path) -> Option<Files> {
     let mut found = BTreeMap::new();
     let mut pending = vec![root.to_path_buf()];
     let mut seen = 0;
@@ -72,7 +75,7 @@ fn files(root: &Path, reports_dir: &Path) -> Option<BTreeMap<String, (u64, u128)
 }
 
 /// Whether a source file is one to analyze: no test, no installed package and nothing generated.
-fn is_own(root: Option<&str>, file: &str) -> bool {
+pub(super) fn is_own(root: Option<&str>, file: &str) -> bool {
     let generated = file.contains(".min.") || file.ends_with(".d.ts") || file.contains(".config.");
     !generated && !is_test(file) && !is_dependency(root, file)
 }
@@ -214,6 +217,11 @@ fn digest(results: &[PathBuf]) -> String {
 pub fn code(root: &Path, reports_dir: &Path) -> Option<String> {
     let files = files(root, reports_dir)?;
     Some(format!("{:x?}", Sha256::digest(format!("{} {files:?}", env!("CARGO_PKG_VERSION"))).as_slice()))
+}
+
+/// The file of `reports_dir` that says what its analysis was made from.
+pub(crate) fn stamp_path(reports_dir: &Path) -> PathBuf {
+    reports_dir.join(STAMP)
 }
 
 /// What the last analysis in `reports_dir` was made from. The stamp has a seal, so an analysis

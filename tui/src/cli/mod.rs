@@ -10,6 +10,7 @@ pub mod running;
 pub mod sessions;
 mod setup_terminal;
 pub mod terminal;
+mod watch;
 
 use std::path::{Path, PathBuf};
 

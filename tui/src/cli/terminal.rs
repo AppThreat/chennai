@@ -7,6 +7,7 @@ use chennai::hub::Hub;
 use chennai::outside;
 use chennai::shared;
 use chennai::startup::{Host, Notice};
+use chennai::app::Rescan;
 use chennai::config::Config;
 use chennai::terminals::background::{self, Answer, Late};
 use chennai::themes::Places;
@@ -216,6 +217,14 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
         let problem = problem.clone();
         hub.with_current(|driver| driver.app.status = problem);
     }
+    let rescan = match Config::rescan_on_save() {
+        Ok(true) => Rescan::OnSave,
+        Ok(false) => Rescan::Ask,
+        Err(problem) => {
+            hub.with_current(|driver| driver.app.status = problem);
+            Rescan::Ask
+        }
+    };
     let links = settings.links && outside::Terminal::here().links;
     let links = links.then(outside::Links::here);
     let (mut teller, mut watch) = (outside::Teller::new(settings.progress), outside::Watch::default());
@@ -223,6 +232,8 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     let mut pane = PaneOfAgent::default();
     loop {
         shared::run::hold_if_stopping();
+        // The project that is looked at has its files looked after.
+        hub.with_current(|driver| driver.app.analysis.rescan = Some(rescan));
         frames.changed |= hub.tick();
         frames.changed |= sessions::tick(hub, &mut view);
         let copy = |driver: &mut chennai::driver::Driver| {

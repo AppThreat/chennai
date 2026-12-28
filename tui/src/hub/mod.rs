@@ -19,7 +19,7 @@ use crate::engine::Engine;
 use crate::shared::run::Scope;
 use crate::startup::{Host, Notice, Options, Project};
 use crate::wake::Waker;
-pub use jobs::{Past, Start, parse_command, when};
+pub use jobs::{Past, Start, parse_command, read_past, when};
 pub use workflow::{Kind, Status, Workflow};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -72,6 +72,8 @@ pub enum Request {
     Close,
     /// Start a workflow for the current session.
     Start(Start),
+    /// Compare the latest run with the one before it, or the saved report with this file.
+    Compare(Option<String>),
     /// Show the workflows.
     Workflows,
     /// Choose the theme with this name, or show the picker.
@@ -810,6 +812,11 @@ impl Hub {
             Request::AgentPane,
         ));
         entries.extend(self.workflow_entries());
+        entries.push((
+            "compare runs".into(),
+            "What a scan or audit found that the one before it did not (:compare, d in the workflows)".into(),
+            Request::Compare(None),
+        ));
         entries.push(("Choose a theme".into(), "The colors of chennai, as in :theme".into(), Request::Theme(None)));
         for (at, session) in self.sessions.iter().enumerate() {
             if at == self.current {

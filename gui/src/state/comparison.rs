@@ -2,77 +2,14 @@
 //! none is chosen, and how many findings a finished scan has that the one before it did not. What
 //! differs is worked out by [`chennai::agent::diff`], on a thread.
 
-use super::workflows::{Item, inside};
+use super::workflows::Item;
 use super::{Section, State};
 use chennai::agent::diff::{Diff, Entry, diff};
 use chennai::agent::finding::Severity;
-use chennai::agent::report::Report;
-use chennai::hub::when;
+pub use chennai::compare::Side;
+use chennai::compare::{Run, before};
 use rune::{FileDialogOptions, Tx};
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-/// A report that can be compared.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Side {
-    /// What it is, as it is listed.
-    pub words: String,
-    pub report: PathBuf,
-    /// The run folder that the report must be inside of. A file that the user chose has none.
-    folder: Option<PathBuf>,
-}
-
-impl Side {
-    fn of_run(run: &Run) -> Side {
-        Side { words: run.words.clone(), report: run.folder.join("report.json"), folder: Some(run.folder.clone()) }
-    }
-
-    fn is_there(&self) -> bool {
-        match &self.folder {
-            Some(folder) => inside(folder, &self.report).is_some(),
-            None => self.report.is_file(),
-        }
-    }
-
-    fn read(&self) -> Result<Report, String> {
-        if !self.is_there() {
-            return Err(format!("{}: there is no report.", self.words));
-        }
-        Report::read(&self.report).map(|(report, _)| report).map_err(|why| chennai::views::one_line(&why))
-    }
-}
-
-/// A run whose report says what it found: a scan or an audit that is over.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Run {
-    kind: String,
-    words: String,
-    folder: PathBuf,
-    /// When it started, and its number among those of the same second.
-    order: (String, u64),
-}
-
-impl Run {
-    fn new(kind: &str, folder: &Path) -> Option<Run> {
-        if !matches!(kind, "scan" | "audit") {
-            return None;
-        }
-        let name = folder.file_name()?.to_string_lossy();
-        let started: String = name.chars().take(15).collect();
-        let number = name.rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or(0);
-        let mut title = kind.to_string();
-        title[..1].make_ascii_uppercase();
-        let words = format!("{title}, {}", when(&name, chrono::Local::now().date_naive()));
-        Some(Run { kind: kind.into(), words: chennai::views::one_line(&words), folder: folder.into(), order: (started, number) })
-    }
-}
-
-/// The newest of `runs` of the same kind as `run` that started before it and has a report. It
-/// looks at files.
-fn before<'a>(run: &Run, runs: &'a [Run]) -> Option<&'a Run> {
-    let earlier = runs.iter().filter(|r| r.kind == run.kind && r.order < run.order);
-    earlier.filter(|r| Side::of_run(r).is_there()).max_by(|a, b| a.order.cmp(&b.order))
-}
 
 /// The list of the reports that the shown one can be compared with.
 #[derive(Debug, Default)]
@@ -97,7 +34,7 @@ pub struct Comparison {
 
 impl Comparison {
     pub fn listed(&self, entry: &Entry) -> bool {
-        self.severities.is_empty() || self.severities.contains(&entry.severity)
+        chennai::compare::lists(&self.severities, &entry.severity)
     }
 }
 
@@ -174,18 +111,10 @@ impl State {
         let Some(comparison) = &mut self.workflows.compare else { return };
         comparison.picker = Some(Picker::default());
         let new = comparison.new.clone();
-        let mut runs = self.ended_runs();
-        runs.sort_by(|a, b| b.order.cmp(&a.order));
-        let saved = self.driver().map(|d| Side {
-            words: "The report.json of the reports folder".into(),
-            report: d.reports_dir().join("report.json"),
-            folder: Some(d.reports_dir().to_path_buf()),
-        });
+        let runs = self.ended_runs();
+        let reports = self.driver().map(|d| d.reports_dir().to_path_buf());
         self.jobs.run(
-            move || {
-                let all = runs.iter().map(Side::of_run).chain(saved);
-                all.filter(|s| s.report != new.report && s.is_there()).collect::<Vec<_>>()
-            },
+            move || chennai::compare::others(runs, reports.as_deref(), &new),
             |s, sides, _| {
                 if let Some(picker) = s.workflows.compare.as_mut().and_then(|c| c.picker.as_mut()) {
                     picker.sides = Some(sides);
@@ -203,7 +132,7 @@ impl State {
         comparison.asked = asked;
         let new = comparison.new.clone();
         self.jobs.run(
-            move || Ok(Arc::new(diff(&old.read()?, &new.read()?))),
+            move || chennai::compare::compare(&old, &new).map(Arc::new),
             move |s, result: Result<Arc<Diff>, String>, _| {
                 if let Some(comparison) = s.workflows.compare.as_mut().filter(|c| c.asked == asked) {
                     comparison.result = Some(result);
@@ -221,11 +150,7 @@ impl State {
         }
         .filter("Report", &["json"]);
         tx.open_file(options, |s: &mut State, chosen, tx| match chosen {
-            Ok(Some(path)) => {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                let words = chennai::views::one_line(&format!("The file {name}"));
-                s.compare_with(Side { words, report: path, folder: None });
-            }
+            Ok(Some(path)) => s.compare_with(Side::file(path)),
             Ok(None) => {}
             Err(why) => s.toast(format!("No file can be chosen here: {why}"), tx),
         });
@@ -237,10 +162,7 @@ impl State {
 
     pub fn toggle_compared_severity(&mut self, severity: Severity) {
         if let Some(c) = &mut self.workflows.compare {
-            match c.severities.iter().position(|s| *s == severity) {
-                Some(at) => drop(c.severities.remove(at)),
-                None => c.severities.push(severity),
-            }
+            chennai::compare::toggle(&mut c.severities, severity);
         }
     }
 

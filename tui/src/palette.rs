@@ -347,6 +347,7 @@ fn action_name(action: Action) -> &'static str {
         Action::Editor => "Open in the editor",
         Action::Triage => "Triage the findings",
         Action::Fix => "Show the fixes",
+        Action::ScanAgain => "Scan again",
         Action::HistoryBack => "Back",
         Action::HistoryForward => "Forward",
         Action::Cancel => "Stop",

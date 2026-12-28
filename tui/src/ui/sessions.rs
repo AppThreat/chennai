@@ -870,8 +870,8 @@ fn log_tail(folder: &Path, count: usize) -> Vec<String> {
     lines.iter().skip(lines.len().saturating_sub(count)).map(|l| crate::agent::markdown::visible(l)).collect()
 }
 
-const WORKFLOW_KEYS: [(&str, &str); 6] =
-    [("Enter", "result"), ("l", "log"), ("x", "stop"), ("r", "again"), ("Del", "remove"), ("Esc", "back")];
+const WORKFLOW_KEYS: [(&str, &str); 7] =
+    [("Enter", "result"), ("d", "compare"), ("l", "log"), ("x", "stop"), ("r", "again"), ("Del", "remove"), ("Esc", "back")];
 
 /// The page of the runs: the list, and beside or below it the details and the log of the chosen
 /// one. Neighbouring panels share a border.
@@ -885,7 +885,7 @@ fn workflows(frame: &mut Frame, hub: &Hub, theme: &Theme, chosen: usize) {
     .areas(area);
     let jobs = jobs(hub);
     // Without a run there is only the way back.
-    let shortcuts = if jobs.is_empty() { &WORKFLOW_KEYS[5..] } else { &WORKFLOW_KEYS[..] };
+    let shortcuts = if jobs.is_empty() { &WORKFLOW_KEYS[6..] } else { &WORKFLOW_KEYS[..] };
     let mut spans = vec![Span::raw(" ")];
     spans.extend(keys(theme, shortcuts));
     frame.render_widget(Paragraph::new(Line::from(spans)), foot);

@@ -37,6 +37,11 @@ pub(super) fn render_status(frame: &mut Frame, app: &App, theme: &Theme, area: R
     let mut spans = vec![accent_chip(theme, place), Span::raw(" ")];
     spans.extend(keys(theme, &shortcuts));
     spans.push(Span::raw("   "));
+    // Said quietly, before what was done last.
+    if app.code_changed() && app.analysis.note.is_none() {
+        let said = "code changed since the analysis, S scans again   ";
+        spans.push(Span::styled(said, Style::default().fg(theme.medium)));
+    }
     spans.push(Span::styled(text, Style::default().fg(theme.dim)));
 
     let hint = Line::from(keys(theme, hint));

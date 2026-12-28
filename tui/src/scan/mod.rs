@@ -20,6 +20,8 @@ pub mod own;
 pub(crate) mod parts;
 pub mod rules;
 pub mod run;
+pub mod saves;
+pub mod watch;
 pub mod source;
 pub mod surface;
 mod templates;

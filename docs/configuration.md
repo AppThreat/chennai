@@ -49,6 +49,7 @@ workflows = 1
 | `sandbox` | `off`, `auto` or `require` | `off` | `--sandbox` | `CHENNAI_SANDBOX` |
 | `terminal` | `auto`, `ghostty`, `rex`, `tmux` or `off` | `auto` | `--terminal` | `CHENNAI_TERMINAL` |
 | `theme` | `auto`, `dark`, `light`, `no-color`, `16-color`, `ghostty` or the name of a [theme](terminal.md#themes) | `auto` | `--theme` | `NO_COLOR` |
+| `rescan` | `ask` or `on-save`: whether the terminal interface analyzes the code again after a file was saved | `ask` | none | none |
 | `links` | `auto` or `off` | `auto` | none | none |
 | `progress` | `auto` or `off` | `auto` | none | none |
 
