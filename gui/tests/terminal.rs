@@ -188,7 +188,7 @@ fn the_terminal_interface_is_started_on_the_project_with_what_the_window_was_giv
         path: Some(w.project.clone()),
         source: Some("code".into()),
         reports_dir: Some("out".into()),
-        work_dir: Some("/work".into()),
+        work_dir: Some("work".into()),
         engine: Some("chennai-engine-of-mine".into()),
         model: Some("m1".into()),
         api_key: Some("sk-very-secret".into()),
@@ -205,7 +205,7 @@ fn the_terminal_interface_is_started_on_the_project_with_what_the_window_was_giv
     let full = |name: &str| here.join(name).display().to_string();
     assert_eq!(option(launch, "--source"), Some(full("code")));
     assert_eq!(option(launch, "--reports-dir"), Some(full("out")));
-    assert_eq!(option(launch, "--work-dir").as_deref(), Some("/work"));
+    assert_eq!(option(launch, "--work-dir"), Some(full("work")));
     assert_eq!(option(launch, "--engine").as_deref(), Some("chennai-engine-of-mine"));
     assert_eq!(option(launch, "--terminal").as_deref(), Some("ghostty"));
     // The key is in the environment of the program only, and no argument holds it.
