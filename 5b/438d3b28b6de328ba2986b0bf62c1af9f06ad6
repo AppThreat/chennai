@@ -1,0 +1,109 @@
+.github/workflows/release.yml
+  s_c158a6ffa3141b::t_8aad6ab2181e3e 164-165,254-255,336-337,438-439,555-556
+README.md
+  s_c158a6ffa3141b::t_650aefd9103abc 57
+ci/check_settings.py
+  s_c158a6ffa3141b::t_06106a53dcf8b6 61
+docs/configuration.md
+  s_c158a6ffa3141b::t_bd6ca7bed26cbb 16,31,50,83,124,221,259
+docs/desktop.md
+  s_c158a6ffa3141b::t_df8731d51c9906 244-247,265
+docs/terminal.md
+  s_c158a6ffa3141b::t_43950c773356ad 101-107
+gui/Cargo.lock
+  s_c158a6ffa3141b::t_5b984f57567c3f 271
+gui/src/app.rs
+  s_fad397a5cbb758::t_d07c0c322446e1 6-7,265-268
+gui/src/state/picker.rs
+  s_fad397a5cbb758::t_b0acd566ccbe53 5,95,145,226
+gui/src/state/settings.rs
+  s_c158a6ffa3141b::t_01ed898230cf53 42-46,87-91,96-97,99-121,123-125,168-182
+gui/src/views/look.rs
+  s_c158a6ffa3141b::t_a0cdb3933ec509 4,7,88-93,95-101,112,115,117-118,123,155,329
+gui/src/views/themes.rs
+  s_c158a6ffa3141b::t_610ec3ebeb0550 4,7,131-135,147,155-159
+gui/tests/shots_look.rs
+  s_c158a6ffa3141b::t_0ee50c115aeffe 21
+gui/tests/themes.rs
+  s_c158a6ffa3141b::t_854ec7894c77fc 8
+scripts/notices.py
+  s_c158a6ffa3141b::t_d5959825ac3486 156
+scripts/terminal_svg.py
+  s_c158a6ffa3141b::t_756aefb4810451 9-10,209,215-216,219
+tui/Cargo.lock
+  s_fad397a5cbb758::t_1d1a9ce288e31b 307
+tui/Cargo.toml
+  s_c158a6ffa3141b::t_5e38bb766d82c3 53-56
+tui/src/app/command_line.rs
+  s_fad397a5cbb758::t_b241545c9533bb 648
+tui/src/cli/args.rs
+  s_c158a6ffa3141b::t_adf3bdbd167a3b 28-29
+tui/src/cli/sessions.rs
+  s_fad397a5cbb758::t_aa47d7f68c5b1b 9-11,24-25,29,55-71,93-102,127,219-229,234-242
+tui/src/cli/terminal.rs
+  s_c158a6ffa3141b::t_acb6013b1ea6bd 10-14,123-146,149,160-171,177,191-192,195,203,222,240-244
+tui/src/config.rs
+  s_c158a6ffa3141b::t_08447aa7d4e129 83-84,287-294
+tui/src/hub/jobs.rs
+  s_fad397a5cbb758::t_d254ad4a9b4839 36-39
+tui/src/hub/mod.rs
+  s_fad397a5cbb758::t_849e34e74812ae 77-78,806
+tui/src/lib.rs
+  s_c158a6ffa3141b::t_a1f1661f809900 50
+tui/src/main.rs
+  s_fad397a5cbb758::t_a78118bf2013fb 9-11,52-55,136
+tui/src/terminals/background.rs
+  s_c158a6ffa3141b::t_e5622cc042b2e1 1-201
+tui/src/terminals/background/tests.rs
+  s_c158a6ffa3141b::t_25f196f9752723 1-107
+tui/src/terminals/mod.rs
+  s_c158a6ffa3141b::t_a1204cf52bc0cb 10
+tui/src/themes.rs
+  s_c158a6ffa3141b::t_4836871fb3374c 1-5,20-27,215,344
+tui/src/themes/color.rs
+  s_c158a6ffa3141b::t_45ebed1ee36172 1-280
+tui/src/ui/draw.rs
+  s_fad397a5cbb758::t_3099281f78d3a7 311-327
+tui/src/ui/mod.rs
+  s_c158a6ffa3141b::t_036a1af55dcd57 21,38-39,42,297-306
+tui/src/ui/sessions.rs
+  s_fad397a5cbb758::t_2e74208c5ba4b2 40-41,470
+tui/src/ui/theme.rs
+  s_fad397a5cbb758::t_7b5a8a1ba886f0 3-4,13-17,23-27,92-94,121-123,151-153,178,180,217,220,276,295
+tui/src/ui/theme/choose.rs
+  s_c158a6ffa3141b::t_bade43b77ec08b 1-139
+tui/src/ui/theme/derive.rs
+  s_c158a6ffa3141b::t_4dec35e46886e2 1-167
+tui/src/ui/theme/tests.rs
+  s_c158a6ffa3141b::t_d6f44f3b1f0935 1-177
+tui/src/ui/theme_picker.rs
+  s_c158a6ffa3141b::t_39c735a7ed7c14 1-292
+tui/src/ui/theme_picker/draw.rs
+  s_fad397a5cbb758::t_acd249dcad7346 1-143
+tui/src/ui/theme_picker/tests.rs
+  s_c158a6ffa3141b::t_4cddcde6b9b0af 1-161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5b438d3b28b6de328ba2986b0bf62c1af9f06ad6",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    },
+    "s_fad397a5cbb758": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "sess_30fd7571-e2e2-4104-a3af-e23d4eda8a02",
+        "model": "GLM-5.3-Flash"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
