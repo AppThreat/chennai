@@ -131,7 +131,12 @@ pub fn scans_by_itself(path: &Path) -> bool {
 /// Whether `path` is a program or a package. Its reports have a folder of their own, while an atom
 /// stands for the project that it was made of.
 pub fn is_artifact(path: &Path) -> bool {
-    path.is_file() && (has_extension(path, &["jar", "war", "ear", "aar"]) || is_binary_file(path))
+    is_package(path) || (path.is_file() && is_binary_file(path))
+}
+
+/// Whether `path` is a package of compiled classes, of which atom makes an atom.
+pub fn is_package(path: &Path) -> bool {
+    has_extension(path, &["jar", "war", "ear", "aar"]) && path.is_file()
 }
 
 fn has_extension(path: &Path, known: &[&str]) -> bool {

@@ -336,6 +336,20 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str, repo
     Ok(output_path.to_path_buf())
 }
 
+/// Generate the atom of a package of compiled classes. atom takes the ending of a file for its kind and
+/// does not know every ending, so it gets a copy with one that it knows.
+pub fn generate_package_atom(package: &Path, output_path: &Path, reports: &Path) -> Result<PathBuf, String> {
+    const LANGUAGE: &str = "jar";
+    if package.extension().is_some_and(|e| e == "jar" || e == "war") {
+        return generate_atom(package, output_path, LANGUAGE, reports);
+    }
+    let fail = |e: std::io::Error| format!("{}: {e}", package.display());
+    let folder = run::temp_dir("package").map_err(fail)?;
+    let copy = folder.path().join("package.jar");
+    std::fs::copy(package, &copy).map_err(fail)?;
+    generate_atom(&copy, output_path, LANGUAGE, reports)
+}
+
 /// Run a program, pass its messages on, and return the line that names what went wrong.
 fn watched(mut command: Launch) -> Result<(std::process::ExitStatus, Option<String>), String> {
     let mut child = command

@@ -223,9 +223,14 @@ fn each_part(
         run.evidence = Some(Arc::new(evidence));
     };
     if path.is_file() {
+        let own_atom = reports_dir.join(bom::atom_gen::ATOM_FILENAME);
         let opened = match held.filter(|held| held.holds(path)) {
             Some(held) => Ok(Opened::Atom(held.engine.clone())),
-            None => open_file(path, source, reports_dir, engine),
+            // The interface that starts a scan of a package holds the atom that was made of it.
+            None => match held.filter(|held| analysis::is_package(path) && held.holds(&own_atom)) {
+                Some(held) => Ok(Opened::Atom(held.engine.clone())),
+                None => open_file(path, source, reports_dir, engine),
+            },
         };
         let result = opened.and_then(|opened| use_opened(opened, reports_dir, record()));
         return Missed { parts: result.err().map(|e| (String::new(), e)).into_iter().collect(), broken: Vec::new() };
@@ -584,7 +589,26 @@ fn open_file(path: &Path, source: &Path, reports_dir: &Path, engine: Option<&str
             crate::blint::runner::run_blint(path, reports_dir, false)?;
             analysis::load_or_run(&language, path, reports_dir).map(Opened::Report)
         }
+        None if analysis::is_package(path) => open_package(path, source, reports_dir, engine).map(Opened::Atom),
         None => open_atom(path, source, engine).map(Opened::Atom),
+    }
+}
+
+/// Open the atom of a package, which atom makes of its classes.
+fn open_package(path: &Path, source: &Path, reports_dir: &Path, engine: Option<&str>) -> Result<Arc<Mutex<Engine>>, String> {
+    let atom = match crate::analysis::current::atom_copy() {
+        Some(copy) => copy.to_path_buf(),
+        None => {
+            let spec = crate::analysis::current::Spec::of(path, Some(source), Some(reports_dir), None, None, engine);
+            crate::analysis::current::atom_of_package(&spec)?
+        }
+    };
+    let opened = open_atom(&atom, source, engine)?;
+    let files = opened.lock().unwrap().request::<Value>("query", json!({"kind": "files", "limit": 1}));
+    // Without a class the report would be as empty as one of a package without a finding.
+    match files.map_err(|e| e.to_string())?["total"].as_u64() {
+        Some(0) => Err(format!("atom found no classes in {}", path.display())),
+        _ => Ok(opened),
     }
 }
 
@@ -756,6 +780,10 @@ fn files_of(ctx: &AgentCtx) -> Option<Analyzed> {
         let rows = reply["rows"].as_array().into_iter().flatten();
         let names = rows.filter_map(|row| row[0]["v"].as_str());
         analyzed.files = names.map(|n| relative_file(ctx.source_root.as_deref(), n)).collect();
+        // The atom of a package says nothing about the source files that lie beside the package.
+        if !analyzed.files.is_empty() && analyzed.files.iter().all(|file| file.ends_with(".class")) {
+            return None;
+        }
     } else {
         analyzed.endings.extend(match ctx.backend.as_ref()?.backend_name() {
             "rusi" => &["rs"][..],

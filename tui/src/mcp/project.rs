@@ -1,6 +1,5 @@
 //! The project a session works on, and the limits on what may be opened.
 
-use crate::session::layout;
 use crate::shared::places;
 use crate::shared::programs::RealPath;
 use super::Options;
@@ -46,7 +45,8 @@ impl Project {
         };
         let context = crate::shared::run::about(&source);
         crate::shared::sandbox::ready()?;
-        let reports_dir = places::open(&source)?.state.join(layout::REPORTS);
+        places::open(&source)?;
+        let reports_dir = places::reports_of(&path, &source);
         check_links(options, &source)?;
         check_reports(options, &source, &reports_dir)?;
 
@@ -56,7 +56,7 @@ impl Project {
         if !is_bom {
             let language = analysis::language_without_atom(&path, &source);
             let atom = language.is_none().then(|| current::existing_atom(&path, &reports_dir)).flatten();
-            if language.as_deref() != Some("binary") && (language.is_some() || atom.is_some()) {
+            if language.as_deref() != Some("binary") && (language.is_some() || atom.is_some() || analysis::is_package(&path)) {
                 let spec = current::Spec::of(
                     &path, Some(&source), None, language.as_deref(), atom.as_deref(), options.engine.as_deref(),
                 );
@@ -67,7 +67,7 @@ impl Project {
                 Some(language) => {
                     backend = open_report(options, &language, &path, &source, &reports_dir, &mut notes)
                 }
-                None => engine = open_atom(options, &path, &source, &mut notes)?,
+                None => engine = open_atom(options, &path, &source, &reports_dir, &mut notes)?,
             }
         }
         if options.analysis && !is_bom {
@@ -227,10 +227,13 @@ fn open_atom(
     options: &Options,
     path: &Path,
     source: &Path,
+    reports_dir: &Path,
     notes: &mut Vec<String>,
 ) -> Result<Option<Arc<Mutex<Engine>>>, String> {
     let is_atom = path.extension().is_some_and(|e| e == "atom");
-    let found = if path.is_file() {
+    let found = if analysis::is_package(path) {
+        current::existing_atom(path, reports_dir)
+    } else if path.is_file() {
         is_atom.then(|| path.to_path_buf())
     } else {
         current::existing_atom(path, &places::reports(source))

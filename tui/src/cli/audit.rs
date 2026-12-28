@@ -83,6 +83,11 @@ fn open_atom(
     let copy = current::atom_copy();
     let found = match copy {
         Some(copy) => Ok(copy.to_path_buf()),
+        // A package has only the atom that chennai made of it, in the folder where the reports go.
+        None if analysis::is_package(path) => {
+            let reports = reports_dir.ok_or("a package needs a reports folder")?;
+            current::existing_atom(path, reports).ok_or_else(|| format!("{} could not be analyzed", path.display()).into())
+        }
         None => find_atom_file(path),
     };
     let project = project_root(path).to_string_lossy().into_owned();
@@ -222,7 +227,7 @@ pub fn run_audit_subcommand(
             // `--since` says itself which analysis is too old.
             if written.is_none() && language.as_deref() != Some("binary") && current::atom_copy().is_none() {
                 let atom = language.is_none().then(|| find_atom_file(path).ok()).flatten();
-                if language.is_some() || atom.is_some() {
+                if language.is_some() || atom.is_some() || analysis::is_package(path) {
                     let spec = current::Spec::of(
                         path, source.map(Path::new), reports_dir, language.as_deref(), atom.as_deref(), engine_cmd,
                     );
@@ -233,7 +238,10 @@ pub fn run_audit_subcommand(
             }
             match language {
                 Some(language) => open_without_atom(&language, &source_dir, Some(&written_to), written)?,
-                None => open_atom(path, source, engine_cmd, reports_dir, debug, written)?,
+                None => {
+                    let reports_dir = reports_dir.or(analysis::is_package(path).then_some(written_to.as_path()));
+                    open_atom(path, source, engine_cmd, reports_dir, debug, written)?
+                }
             }
         };
     // An atom in a subdirectory makes that the source root, and files are named relative to it.

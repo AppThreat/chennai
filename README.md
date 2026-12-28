@@ -114,7 +114,7 @@ More about it is in [the desktop interface](docs/desktop.md).
 | blint | ELF/PE/Mach-O/WASM binaries, Android APK/AAB, iOS IPA | binary metadata, hardening findings, capability reviews, symbols, strings, SBOM components, Android and iOS behaviours |
 
 The analyzer is chosen from the target: atom languages start the Scala engine, Rust, Go, Kotlin and .NET their own
-analyzers, and a binary, APK or IPA file (by extension or first bytes) goes to blint. A Maven or Gradle project
+analyzers, and a binary, APK or IPA file (by extension or first bytes) goes to blint. A jar, war, ear or aar file goes to atom. A Maven or Gradle project
 counts as Kotlin when it has more `.kt` than `.java` files outside its tests. A folder that already holds a `.atom`
 file is opened as an atom, whatever its language.
 

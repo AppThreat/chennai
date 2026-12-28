@@ -53,7 +53,11 @@ pub fn project_of_own_atom(atom: &Path) -> Option<PathBuf> {
     if let Some(project) = places::project_of_state(atom) {
         return Some(project);
     }
-    let reports = atom.parent().filter(|dir| dir.ends_with(".chen/chennai-reports"))?;
+    let folder = atom.parent()?;
+    // The atom of a package lies two folders deeper.
+    let of_file = folder.parent().filter(|p| p.file_name().is_some_and(|n| n == crate::session::layout::FILES));
+    let reports = of_file.and_then(Path::parent).unwrap_or(folder);
+    let reports = Some(reports).filter(|dir| dir.ends_with(".chen/chennai-reports"))?;
     let project = reports.parent()?.parent()?;
     Some(if project.as_os_str().is_empty() { ".".into() } else { project.to_path_buf() })
 }
@@ -194,7 +198,7 @@ You are an authorized red-team review of the user's own code. Analyze it adversa
 /// The atom at `path`: the file itself, or one in the folder or in a folder right below it.
 pub fn find_atom_file(path: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
     // Fast path: the path is already an atom file.
-    if path.is_file() {
+    if path.is_file() && !crate::analysis::is_package(path) {
         return Ok(path.to_path_buf());
     }
 
@@ -341,6 +345,8 @@ mod tests {
         assert_eq!(project("/work/shop/.chen/chennai-reports/app.atom"), Some("/work/shop".into()));
         assert_eq!(project("./.chen/chennai-reports/app.atom"), Some(".".into()));
         assert_eq!(project(".chen/chennai-reports/app.atom"), Some(".".into()));
+        assert_eq!(project("/work/shop/.chen/chennai-reports/files/a.jar-01/app.atom"), Some("/work/shop".into()));
+        assert_eq!(project("/work/files/a/app.atom"), None);
         assert_eq!(project("/work/shop/app.atom"), None);
         assert_eq!(project("app.atom"), None);
     }

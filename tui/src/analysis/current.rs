@@ -24,6 +24,8 @@ use std::time::UNIX_EPOCH;
 pub struct Spec {
     /// The folder of the project.
     pub source: PathBuf,
+    /// The package of compiled classes that is open by itself.
+    pub package: Option<PathBuf>,
     /// Where `chennai scan` of this project writes.
     pub reports_dir: PathBuf,
     /// Whether the user named that folder, which may hold reports that they made.
@@ -58,12 +60,15 @@ pub struct Subject<'a> {
 }
 
 /// The atom of a project: the named file, the one that chennai made in its reports folder, or one
-/// that lies in the project.
+/// that lies in the project. For a package it is only the one that chennai made of it.
 pub fn existing_atom(path: &Path, reports_dir: &Path) -> Option<PathBuf> {
+    let own = reports_dir.join(bom::atom_gen::ATOM_FILENAME);
+    if super::is_package(path) {
+        return Some(own).filter(|own| own.is_file() && files::stamped(reports_dir).is_some());
+    }
     if path.is_file() {
         return Some(path.to_path_buf());
     }
-    let own = reports_dir.join(bom::atom_gen::ATOM_FILENAME);
     if own.is_file() && files::stamped(reports_dir).is_some() {
         return Some(own);
     }
@@ -136,7 +141,8 @@ impl Spec {
         engine: Option<&str>,
     ) -> Spec {
         let real = |p: &Path| p.real_path().unwrap_or_else(|_| p.to_path_buf());
-        let named_atom = language.is_none() && path.is_file();
+        let package = super::is_package(path).then(|| real(path));
+        let named_atom = language.is_none() && path.is_file() && package.is_none();
         let source = match source {
             Some(source) => real(source),
             // A named atom may lie in the reports folder of its project.
@@ -147,6 +153,7 @@ impl Spec {
             // Without links, as the source and the atom are, so that the two can be compared.
             reports_dir: reports_dir.map_or_else(|| places::reports_of(path, &source), places::resolved),
             source,
+            package,
             named_reports: reports_dir.is_some(),
             language: language.map(String::from),
             atom: atom.map(real),
@@ -166,6 +173,11 @@ impl Spec {
 
     /// Look at the project, which reads the names of all its files.
     pub fn subject(&self) -> Subject<'_> {
+        if self.package.is_some() {
+            let reports_dir = self.reports_dir.clone();
+            let part = Part { name: "the package", language: "jar", analyzer: None, directory: String::new(), reports_dir };
+            return Subject { spec: self, analyzer: None, directory: self.source.clone(), part };
+        }
         let analyzer = self.language.as_deref().and_then(Analyzer::for_language);
         let found = parts::parts(&self.source, &self.reports_dir).0.into_iter().find(|part| {
             part.analyzer.map(|a| a.name) == analyzer.map(|a| a.name) && (analyzer.is_some() || part.directory.is_empty())
@@ -186,6 +198,19 @@ impl Subject<'_> {
     /// Where the analysis of this part is.
     pub fn reports_dir(&self) -> &Path {
         &self.spec.reports_dir
+    }
+
+    /// What is analyzed: the package, or the folder of the project.
+    fn input(&self) -> &Path {
+        self.spec.package.as_deref().unwrap_or(&self.spec.source)
+    }
+
+    /// The state of the code, or `None` where there is too much of it.
+    fn code(&self) -> Option<String> {
+        match &self.spec.package {
+            Some(package) => Some(files::code_of(package)),
+            None => files::code(&self.spec.source, &self.spec.reports_dir),
+        }
     }
 
     fn atom_path(&self) -> PathBuf {
@@ -212,7 +237,7 @@ impl Subject<'_> {
     }
 
     pub fn state(&self) -> State {
-        let Some(code) = files::code(&self.spec.source, &self.spec.reports_dir) else {
+        let Some(code) = self.code() else {
             return State::Unknown("the project has too many files to compare");
         };
         // An atom or a report that lies elsewhere than where chennai makes one has no stamp.
@@ -223,7 +248,7 @@ impl Subject<'_> {
         let verdict = match elsewhere {
             true => Verdict::Unknown,
             false => {
-                let made = made(&self.spec.source, self.reports_dir(), &self.part, &code);
+                let made = made(self.input(), self.reports_dir(), &self.part, &code);
                 files::compare(&made, self.reports_dir(), &self.results())
             }
         };
@@ -263,15 +288,19 @@ impl Subject<'_> {
         }
         let fail = |e: std::io::Error| format!("{}: {e}", self.reports_dir().display());
         std::fs::create_dir_all(self.reports_dir()).map_err(fail)?;
-        let code = files::code(&spec.source, &spec.reports_dir);
-        let made = code.map(|code| made(&spec.source, self.reports_dir(), &self.part, &code));
+        let code = self.code();
+        let made = code.map(|code| made(self.input(), self.reports_dir(), &self.part, &code));
         // Beside the reports, so that its files can be moved into place.
         let staging = crate::shared::run::temp_dir_beside(self.reports_dir()).map_err(fail)?;
         match self.analyzer {
             Some(analyzer) => analyzer.run(&self.directory, staging.path())?,
             None => {
                 let atom = staging.path().join(bom::atom_gen::ATOM_FILENAME);
-                bom::atom_gen::unless_refused(bom::generate_atom(&spec.source, &atom, self.part.language, self.reports_dir())?)?;
+                let made = match &spec.package {
+                    Some(package) => bom::atom_gen::generate_package_atom(package, &atom, self.reports_dir()),
+                    None => bom::generate_atom(&spec.source, &atom, self.part.language, self.reports_dir()),
+                };
+                bom::atom_gen::unless_refused(made?)?;
             }
         }
         for entry in std::fs::read_dir(staging.path()).map_err(fail)?.flatten() {
@@ -311,6 +340,29 @@ impl Subject<'_> {
                 Ok(Fresh::Atom(engine, summary, atom))
             }
         }
+    }
+}
+
+/// The atom of the package that `spec` is about, which is made where there is none of the package as
+/// it is now.
+pub fn atom_of_package(spec: &Spec) -> Result<PathBuf, String> {
+    let subject = spec.subject();
+    let (atom, folder) = (subject.atom_path(), subject.reports_dir());
+    if places::holds(folder) {
+        seal::refuse_links(folder)?;
+    }
+    std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let _one = seal::lock_analysis(folder)?;
+    if subject.state() == State::Current {
+        return Ok(atom);
+    }
+    if !crate::shared::screen_in_use() {
+        eprintln!("Analyzing {} with atom...", visible(&subject.input().display().to_string()));
+    }
+    subject.analyze()?;
+    match atom.is_file() {
+        true => Ok(atom),
+        false => Err("the sandbox refused something to atom, so its atom is not used".into()),
     }
 }
 
@@ -390,7 +442,8 @@ pub fn bring_up_to_date(spec: &Spec) -> Option<String> {
     }
     let subject = spec.subject();
     let exists = subject.exists();
-    if !exists && (subject.analyzer.is_none() || subject.barrier().is_some()) {
+    let made_first = subject.analyzer.is_some() || spec.package.is_some();
+    if !exists && (!made_first || subject.barrier().is_some()) {
         return None;
     }
     let _one = seal::lock_analysis(subject.reports_dir()).ok()?;
@@ -402,7 +455,8 @@ pub fn bring_up_to_date(spec: &Spec) -> Option<String> {
     if barrier.is_some() || (exists && matches!(state, State::Unknown(_))) {
         return sentence(&state, barrier.as_deref());
     }
-    eprintln!("Analyzing {}...", visible(&subject.directory.display().to_string()));
+    let what = spec.package.as_ref().unwrap_or(&subject.directory);
+    eprintln!("Analyzing {}...", visible(&what.display().to_string()));
     let failed = subject.analyze().err()?;
     let before = sentence(&state, None).unwrap_or_default();
     Some(format!("Analyzing the code again failed: {}. {before}", visible(&failed)))
@@ -470,6 +524,32 @@ pub(crate) mod tests {
             let spec = Spec::of(&atom, Some(&root), Some(&named), None, Some(&atom), None);
             assert_eq!(spec.named_elsewhere(), None);
         }
+    }
+
+    #[test]
+    fn a_package_is_analyzed_by_itself_and_only_an_atom_that_chennai_made_of_it_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("app.jar");
+        std::fs::write(&jar, "one").unwrap();
+        let spec = Spec::of(&jar, None, None, None, None, None);
+        assert_eq!(spec.package, Some(jar.real_path().unwrap()));
+        assert!(!spec.named_atom && spec.reports_dir.parent().unwrap().ends_with(".chen/chennai-reports/files"));
+        std::fs::create_dir_all(&spec.reports_dir).unwrap();
+        std::fs::write(spec.reports_dir.join("app.atom"), "atom").unwrap();
+        // It could have come with the project.
+        assert_eq!(existing_atom(&jar, &spec.reports_dir), None);
+
+        let subject = spec.subject();
+        assert_eq!(subject.part.language, "jar");
+        let made = made(subject.input(), &spec.reports_dir, &subject.part, &subject.code().unwrap());
+        files::remember(&made, &spec.reports_dir, &subject.results());
+        assert_eq!(subject.state(), State::Current);
+        assert_eq!(existing_atom(&jar, &spec.reports_dir), Some(spec.reports_dir.join("app.atom")));
+        // Another file beside it changes nothing, and another content does.
+        std::fs::write(dir.path().join("a.py"), "x = 1").unwrap();
+        assert_eq!(subject.state(), State::Current);
+        std::fs::write(&jar, "another").unwrap();
+        assert_eq!(subject.state(), State::Older("files have changed since it was made"));
     }
 
     #[test]

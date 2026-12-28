@@ -275,6 +275,13 @@ impl Project {
             without_atom::open(self)
         } else if let Some(atom) = self.atom() {
             atom::with_atom(self, atom)
+        } else if crate::analysis::is_package(&self.path) {
+            let question = format!("Make an atom of {}, to analyze it?", self.path.display());
+            if !host.confirm(&question) {
+                return Err("atom generation cancelled by user".into());
+            }
+            let atom = current::atom_of_package(&self.analysis(None))?;
+            atom::with_atom(self, atom)
         } else {
             atom::make_atom(self, host)
         }

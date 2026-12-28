@@ -257,6 +257,11 @@ pub fn code(root: &Path, reports_dir: &Path) -> Option<String> {
     Some(format!("{:x?}", Sha256::digest(format!("{} {files:?}", env!("CARGO_PKG_VERSION"))).as_slice()))
 }
 
+/// The state of one file that is analyzed by itself.
+pub fn code_of(file: &Path) -> String {
+    format!("{:x?}", Sha256::digest(format!("{} {:?}", env!("CARGO_PKG_VERSION"), state(file))).as_slice())
+}
+
 /// The file of `reports_dir` that says what its analysis was made from.
 pub(crate) fn stamp_path(reports_dir: &Path) -> PathBuf {
     reports_dir.join(STAMP)

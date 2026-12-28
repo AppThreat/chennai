@@ -47,7 +47,11 @@ fn ask_atom(
     // Fall back to the atom's parent directory when --source is not provided,
     // so the memory store and other source-root-dependent features work.
     let atom_dir = atom.parent().unwrap_or(Path::new(".")).to_string_lossy().to_string();
-    let reports_dir = options.reports_dir.clone().unwrap_or_else(|| {
+    let of_package = || {
+        let source = options.source.as_deref().map_or(project.path.as_path(), Path::new);
+        analysis::is_package(&project.path).then(|| places::reports_of(&project.path, source))
+    };
+    let reports_dir = options.reports_dir.clone().or_else(of_package).unwrap_or_else(|| {
         places::reports_of(atom, source_root.as_deref().map_or(atom, Path::new))
     });
     let source_root = source_root.or(Some(atom_dir));

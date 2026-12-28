@@ -360,7 +360,7 @@ fn candidate(flow: &Value, tag: &str, library: bool) -> Candidate {
             code.trim_start_matches("new ").split(['(', '<']).next().unwrap_or("").to_string()
         }
         // Any `exec` of Java is that of its runtime.
-        name if name == "exec" && last["file"].as_str().is_some_and(|f| f.ends_with(".java") || f.ends_with(".scala")) => {
+        name if name == "exec" && last["file"].as_str().is_some_and(|f| [".java", ".scala", ".class"].iter().any(|e| f.ends_with(e))) => {
             "Runtime.exec".to_string()
         }
         // The rules know calls without a tag by their class or receiver too.

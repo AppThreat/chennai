@@ -163,9 +163,10 @@ macro_rules! checks {
 }
 
 const JS: &[&str] = &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte"];
-const JAVA: &[&str] = &["java"];
+/// The classes of a package count too.
+const JAVA: &[&str] = &["java", "class"];
 const PYTHON: &[&str] = &["py"];
-const NOT_PYTHON: &[&str] = &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "php", "rb", "java", "scala"];
+const NOT_PYTHON: &[&str] = &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "php", "rb", "java", "scala", "class"];
 const PHP: &[&str] = &["php"];
 
 const SQL_NAMES: &[&str] = &["sql", "query", "statement", "operation"];

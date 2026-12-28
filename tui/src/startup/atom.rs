@@ -21,11 +21,12 @@ use std::thread;
 /// Open the engine on an atom that is there.
 pub(super) fn with_atom(project: Project, existing_atom: PathBuf) -> Result<Driver, StartError> {
     let spec = project.analysis(Some(&existing_atom));
+    let of_package = crate::analysis::is_package(&project.path).then(|| project.reports_dir());
     let Project { options, source_dir, custom_system_prompt, recording, .. } = project;
     let config = options.config;
     let source_root = options.source;
     let atom_str = existing_atom.to_string_lossy().to_string();
-    let reports_dir = options.reports_dir.unwrap_or_else(|| {
+    let reports_dir = options.reports_dir.or(of_package).unwrap_or_else(|| {
         let beside = existing_atom.parent().unwrap_or(Path::new("."));
         match &source_root {
             Some(source) => places::reports_of(&existing_atom, Path::new(source)),
