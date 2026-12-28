@@ -1,8 +1,8 @@
 //! `chennai diff`: what changed between two `report.json` files, by fingerprint.
 //!
 //! A finding that the new report no longer has is "no longer reported" when the new run is complete
-//! and had every stage of the old one. Otherwise it is "not seen": the stage that would have found
-//! it again may not have run. Neither is called fixed, since a model can miss what it found before.
+//! and had every stage of the old one, and read the files of the finding as a whole. Otherwise it
+//! is "not seen": what would have found it again may not have run or not have read the code. Neither is called fixed, since a model can miss what it found before.
 
 use super::finding::{Finding, Severity};
 use super::markdown::{inline, review_words, visible};
@@ -75,6 +75,14 @@ fn changes(old: &Finding, new: &Finding) -> Vec<String> {
     out
 }
 
+/// The files that the path of a finding goes through.
+fn places(f: &Finding) -> impl Iterator<Item = &str> {
+    let steps = f.proof.witness.iter().flat_map(|w| w.steps.iter().map(|s| s.file.as_str()));
+    let sources = std::iter::once(&f.source).chain(&f.other_sources).map(|l| l.file.as_str());
+    let sinks = std::iter::once(f.sink.file.as_str()).chain(f.other_sinks.iter().map(|s| s.file.as_str()));
+    sources.chain(sinks).chain(steps)
+}
+
 pub fn diff(old: &Report, new: &Report) -> Diff {
     let by_fingerprint = |report: &'_ Report| -> BTreeMap<String, Finding> {
         report.findings.iter().map(|f| (f.fingerprint.clone(), f.clone())).collect()
@@ -142,15 +150,24 @@ pub fn diff(old: &Report, new: &Report) -> Diff {
             }
         }
     }
+    let partial = &new.coverage.read_in_part;
+    let mut unread = 0;
     for (fingerprint, finding) in &before {
         if !after.contains_key(fingerprint) {
-            let gone = if complete && covers_old {
+            let in_part = places(finding).any(|file| partial.iter().any(|p| p == file));
+            unread += usize::from(in_part);
+            let gone = if complete && covers_old && !in_part {
                 &mut diff.no_longer_reported
             } else {
                 &mut diff.not_seen
             };
             gone.push(entry(finding, Vec::new()));
         }
+    }
+    if unread > 0 {
+        diff.notes.push(format!(
+            "{unread} finding(s) that the new report does not have are in files that were read only in part."
+        ));
     }
     for list in
         [&mut diff.new, &mut diff.no_longer_reported, &mut diff.not_seen, &mut diff.changed, &mut diff.unchanged]
@@ -163,8 +180,8 @@ pub fn diff(old: &Report, new: &Report) -> Diff {
 /// What the reader of a comparison is told about the findings that are gone from the new run.
 pub const NO_LONGER_REPORTED: &str = "The new run is complete and had every stage of the old one. \
     Whether the code was fixed is for a person to check.";
-pub const NOT_SEEN: &str = "The stage that would have found these again may not have run, \
-    so they may still be there.";
+pub const NOT_SEEN: &str = "The stage that would have found these again may not have run, or the \
+    code was read only in part, so they may still be there.";
 
 impl Diff {
     /// The sections in the order in which they are listed, with their names.
@@ -357,5 +374,19 @@ mod tests {
         let nasty = finding("x\nFixed: 99\u{1b}[2J", "a.py", 1, ProofState::Proven);
         let text = diff(&report(vec![], true), &report(vec![nasty], true)).render_text();
         assert!(!text.contains("\nFixed: 99") && !text.contains('\u{1b}'), "{text}");
+    }
+
+    #[test]
+    fn a_finding_in_a_file_that_was_read_only_in_part_is_not_seen() {
+        use crate::compare::tests::a;
+        let old = Report::of_findings(vec![a("One", 1, Severity::High), a("Two", 2, Severity::High)]);
+        let mut new = Report::of_findings(Vec::new());
+        new.coverage.complete = true;
+        let mut document = serde_json::to_value(&new.coverage).unwrap();
+        document["read_in_part"] = serde_json::json!(["One.py"]);
+        new.coverage = serde_json::from_value(document).unwrap();
+        let diff = diff(&old, &new);
+        let titles = |list: &[Entry]| list.iter().map(|e| e.title.clone()).collect::<Vec<_>>();
+        assert_eq!((titles(&diff.not_seen), titles(&diff.no_longer_reported)), (vec!["One".into()], vec!["Two".into()]));
     }
 }

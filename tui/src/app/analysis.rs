@@ -167,6 +167,7 @@ impl App {
             self.analysis.note = None;
             // A save during the analysis is told again by the thread that looks for them.
             self.analysis.changed = false;
+            self.analysis.scan_due = false;
             self.status = "the code was analyzed again".into();
             // What a failed start said is not about this analysis.
             if let Ok(mut tasks) = self.bg_progress.lock() {

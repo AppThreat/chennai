@@ -119,11 +119,13 @@ pub fn broken_ciphers(slices: &Value) -> Vec<Value> {
     let tagged = |step: &Value, tag: &str| text(&step["tags"]).split(", ").any(|t| t == tag);
     let steps = flows.flat_map(|flow| {
         let steps: Vec<&Value> = flow["flows"].as_array().into_iter().flatten().collect();
-        // Each step, with the lines of the operations that the flow reaches after it, which a rule
-        // about calls may report.
+        // Each step, with the lines of the calls that a name written as text goes to, which a rule
+        // about calls may report. A call that stands for an algorithm is named on its own.
         steps.clone().into_iter().enumerate().map(move |(at, step)| {
-            let later = steps[at..].iter().filter(|s| tagged(s, "crypto-generate") && s["parentFileName"] == step["parentFileName"]);
-            (step, later.map(|s| s["lineNumber"].clone()).collect::<Vec<_>>())
+            let literal = text(&step["label"]) == "LITERAL";
+            let later = steps[at..].iter().filter(|s| literal && text(&s["label"]) == "CALL");
+            let here = later.filter(|s| s["parentFileName"] == step["parentFileName"]);
+            (step, here.map(|s| s["lineNumber"].clone()).collect::<Vec<_>>())
         })
     });
     let mut found: Vec<Value> = steps
@@ -395,12 +397,24 @@ mod tests {
     }
 
     #[test]
+    fn a_cipher_that_is_named_as_text_is_used_by_the_calls_it_goes_to() {
+        let step = |label: &str, code: &str, tags: &str, line: u32| json!({"label": label, "name": "getInstance",
+            "code": code, "tags": tags, "parentFileName": "A.java", "lineNumber": line});
+        let slices = json!([{"flows": [
+            step("LITERAL", "\"DES\"", "crypto-algorithm", 5),
+            step("CALL", "Cipher.getInstance(MODE)", "crypto", 10),
+            step("CALL", "c.doFinal(x)", "crypto, crypto-generate", 11),
+        ]}]);
+        assert_eq!(broken_ciphers(&slices)[0]["uses"], json!([10, 11]));
+    }
+
+    #[test]
     fn a_call_before_a_cipher_in_a_flow_does_not_use_it() {
         let step = |name: &str, tags: &str, line: u32| json!({"label": "CALL", "name": name, "tags": tags,
             "parentFileName": "a.py", "lineNumber": line});
         let slices = json!([{"flows": [
-            step("new", "crypto, crypto-generate", 11),
             step("TripleDES", "crypto, crypto-algorithm", 12),
+            step("new", "crypto, crypto-generate", 14),
         ]}]);
         assert_eq!(broken_ciphers(&slices)[0]["uses"], json!([]));
     }

@@ -493,6 +493,20 @@ impl Hub {
     /// The driver of the session at `at`, for an interface that changes it outside a tick. The
     /// session is looked at again in the next tick. The caller enters [`Hub::scope`] before it
     /// does what can start programs.
+    /// Have the files of the project that is looked at watched, and those of no other: an
+    /// analysis that nobody waits for would wake its engine or start one beyond the limit.
+    pub fn look_after_saves(&mut self, rescan: crate::app::Rescan) {
+        for (at, session) in self.sessions.iter_mut().enumerate() {
+            let wanted = (at == self.current).then_some(rescan);
+            if let State::Open(driver) = &mut session.state
+                && driver.app.rescan() != wanted
+            {
+                driver.app.set_rescan(wanted);
+                session.dirty.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
     pub fn driver_mut(&mut self, at: usize) -> Option<&mut Driver> {
         let session = self.sessions.get_mut(at)?;
         session.dirty.store(true, Ordering::SeqCst);

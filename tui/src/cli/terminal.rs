@@ -298,8 +298,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     let mut pane = PaneOfAgent::default();
     loop {
         shared::run::hold_if_stopping();
-        // The project that is looked at has its files looked after.
-        hub.with_current(|driver| driver.app.analysis.rescan = Some(rescan));
+        hub.look_after_saves(rescan);
         frames.changed |= hub.tick();
         frames.changed |= sessions::tick(hub, &mut view);
         let copy = |driver: &mut chennai::driver::Driver| {

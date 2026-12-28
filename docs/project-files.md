@@ -22,8 +22,8 @@ atom keeps what it parsed, and what it learned about a C compiler, in a cache th
 that shipped one could hide findings. It is `atom/<name>-<hash>/cache` below your cache folder (`CHENNAI_CACHE_DIR`,
 by default `~/Library/Caches/chennai`, `~/.cache/chennai` or `%LOCALAPPDATA%\chennai\cache`), or below the work folder
 that you name. Each project has its own, which only you can read. A run that cannot keep it uses a temporary one.
-chennai removes the cache of a project that is gone, and one that was not used for 30 days, and `chennai session`
-lists and clears it. What an earlier chennai left in `.chen/cache` is no longer read, and `session clear` removes it.
+chennai removes the oldest entries of a cache that is larger than 1 GB, the cache of a project that is gone, and one
+that was not used for 30 days, and `chennai session` lists and clears it. What an earlier chennai left in `.chen/cache` is no longer read, and `session clear` removes it.
 
 The programs that chennai starts are pointed at the same folder: their temp folder, the Go build cache, the Cargo build folder of `--allow-build` and the caches of atom. The Go module cache and Cargo's home, which hold downloaded packages, stay where they are. Cargo keeps the lock file of a project that is only read in a temp folder, starting from the one of the project, which takes Cargo 1.97 or newer. With an older one the project needs an up-to-date `Cargo.lock`, which `cargo generate-lockfile` makes in a copy that can be written. rusi builds in `target` of a project that can be written even when a work folder is named, and chennai removes what that added.
 

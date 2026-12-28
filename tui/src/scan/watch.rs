@@ -7,6 +7,7 @@ use crate::agent::finding::{Finding, Severity};
 use crate::agent::report::Report;
 use crate::scan::saves::Saves;
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 pub const SCHEMA: &str = "chennai.watch.v1";
@@ -67,6 +68,8 @@ pub struct Round {
     pub run: u32,
     /// Whether the run assessed everything it set out to.
     pub complete: bool,
+    /// Whether there was a run before to compare with: false for the first run that worked.
+    pub compared: bool,
     pub counts: Counts,
     /// Empty for the first run, which has none before it.
     pub new: Vec<Entry>,
@@ -80,6 +83,8 @@ pub struct Watch {
     runs: u32,
     /// The last report, with the findings of earlier ones that it may not have looked for.
     before: Option<Report>,
+    /// The fingerprints that were listed as not seen and have not come back.
+    told_not_seen: BTreeSet<String>,
     /// Findings below this severity are not named.
     min_severity: Option<Severity>,
 }
@@ -103,25 +108,36 @@ impl Watch {
         };
         let found: Vec<&Finding> = report.findings.iter().filter(|f| f.asserted && shown(&f.severity)).collect();
         let (counts, complete) = (Counts::of(&found), report.coverage.complete);
-        let (new, gone, not_seen) = match &self.before {
-            Some(before) => {
-                let diff = diff(before, &report);
-                (kept(diff.new), kept(diff.no_longer_reported), kept(diff.not_seen))
-            }
-            None => Default::default(),
-        };
-        // What was not looked for again stays, so that it is not told as new the next time.
+        let compared = self.before.is_some();
+        let (mut new, mut gone, mut not_seen) = Default::default();
         if let Some(before) = &self.before {
+            let diff = diff(before, &report);
+            let was: BTreeSet<&str> = before
+                .findings
+                .iter()
+                .filter(|f| f.asserted && shown(&f.severity))
+                .map(|f| f.fingerprint.as_str())
+                .collect();
+            // New is what is shown now and was not before, also a finding that the report had.
+            new = kept(diff.new.into_iter().chain(diff.changed).collect());
+            new.retain(|e: &Entry| !was.contains(e.fingerprint.as_str()));
+            new.sort_by(|a, b| (&a.severity, &a.fingerprint).cmp(&(&b.severity, &b.fingerprint)));
+            gone = kept(diff.no_longer_reported);
+            not_seen = kept(diff.not_seen);
+            // What was not looked for again stays, so that it is not told as new the next time.
             let missed: Vec<Finding> = before
                 .findings
                 .iter()
-                .filter(|f| not_seen.iter().any(|e| e.fingerprint == f.fingerprint))
+                .filter(|f| not_seen.iter().any(|e: &Entry| e.fingerprint == f.fingerprint))
                 .cloned()
                 .collect();
             report.findings.extend(missed);
         }
+        let told = not_seen.iter().map(|e| e.fingerprint.clone()).collect();
+        not_seen.retain(|e| !self.told_not_seen.contains(&e.fingerprint));
+        self.told_not_seen = told;
         self.before = Some(report);
-        Round { schema: SCHEMA, run: self.runs, complete, counts, new, no_longer_reported: gone, not_seen }
+        Round { schema: SCHEMA, run: self.runs, complete, compared, counts, new, no_longer_reported: gone, not_seen }
     }
 }
 
@@ -146,7 +162,10 @@ impl Round {
             }
         }
         let mut summary = Vec::new();
-        if self.run > 1 {
+        if !self.compared && self.run > 1 {
+            summary.push("first run that worked".into());
+        }
+        if self.compared {
             for (word, entries) in
                 [("new", &self.new), ("no longer reported", &self.no_longer_reported), ("not seen", &self.not_seen)]
             {
@@ -180,10 +199,19 @@ pub fn drive(
     mut pause: impl FnMut(Duration) -> Option<Instant>,
     mut say: impl FnMut(String),
 ) {
-    scan();
+    // What the sandbox refused is about one run.
+    let mut run = || {
+        crate::shared::sandbox::forget_refusals();
+        scan()
+    };
+    run();
     while let Some(now) = pause(saves.interval()) {
-        if saves.look(now) {
-            let same = scan();
+        let saved = saves.look(now);
+        if let Some(said) = saves.said() {
+            say(said);
+        }
+        if saved {
+            let same = run();
             if let Some(said) = saves.found(same) {
                 say(said);
             }
@@ -274,5 +302,69 @@ mod tests {
         assert_eq!(scans, 5, "one, one for the save and three for the log");
         assert_eq!(said.len(), 1);
         assert!(said[0].contains("x.log"), "{said:?}");
+    }
+
+    #[test]
+    fn what_is_shown_now_and_was_not_before_is_new() {
+        let shown = |round: &Round| round.new.iter().map(|e| e.title.clone()).collect::<Vec<_>>();
+        // A finding that becomes asserted.
+        let mut quiet = a("One", 1, Severity::High);
+        quiet.asserted = false;
+        let mut watch = Watch::new(None);
+        watch.next_run();
+        watch.take(report(vec![quiet], true));
+        watch.next_run();
+        assert_eq!(shown(&watch.take(report(vec![a("One", 1, Severity::High)], true))), ["One"]);
+        // One that rises to the severity that is shown.
+        let mut watch = Watch::new(Some(Severity::High));
+        watch.next_run();
+        watch.take(report(vec![a("One", 1, Severity::Low)], true));
+        watch.next_run();
+        assert_eq!(shown(&watch.take(report(vec![a("One", 1, Severity::Critical)], true))), ["One"]);
+        // Nothing to compare with when the first run failed.
+        let mut watch = Watch::new(None);
+        watch.next_run();
+        watch.next_run();
+        let round = watch.take(report(vec![a("One", 1, Severity::High)], true));
+        let text = round.text("10:00:00");
+        assert!(text.contains("first run that worked") && !text.contains("nothing new"), "{text}");
+    }
+
+    #[test]
+    fn a_finding_that_is_not_seen_is_listed_once() {
+        let mut watch = Watch::new(None);
+        let mut run = |findings| {
+            watch.next_run();
+            watch.take(report(findings, false))
+        };
+        run(vec![a("One", 1, Severity::High)]);
+        assert_eq!(run(vec![]).not_seen.len(), 1);
+        assert_eq!(run(vec![]).not_seen.len(), 0);
+        let back = run(vec![a("One", 1, Severity::High)]);
+        assert!(back.new.is_empty() && back.not_seen.is_empty());
+        assert_eq!(run(vec![]).not_seen.len(), 1, "it went again");
+    }
+
+    #[test]
+    fn what_the_sandbox_refused_a_run_does_not_stay_for_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut saves = Saves::new(dir.path(), &dir.path().join("reports"), crate::scan::saves::Which::Scanned).unwrap();
+        let (mut now, runs, mut kept) = (Instant::now(), std::cell::Cell::new(0), Vec::new());
+        drive(
+            &mut saves,
+            || {
+                kept.push(crate::shared::sandbox::refusals().len());
+                crate::shared::sandbox::refused(crate::shared::run::Tool::Atom, "made up".into());
+                runs.set(runs.get() + 1);
+                std::fs::write(dir.path().join("a.py"), "x".repeat(runs.get())).unwrap();
+                false
+            },
+            |_| {
+                now += Duration::from_secs(2);
+                (runs.get() < 3).then_some(now)
+            },
+            |_| {},
+        );
+        assert_eq!(kept, [0, 0, 0]);
     }
 }

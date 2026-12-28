@@ -704,7 +704,7 @@ fn tls_settings(ctx: &AgentCtx) -> Result<String, String> {
         .arg(work.path().join("slices.json"))
         .arg(root)
         .current_dir(work.path())
-        .stdout(crate::shared::messages())
+        .stdout_as_messages()
         .status()
         .map_err(|e| format!("atom did not start: {e}"))?;
     let text = std::fs::read_to_string(work.path().join("slices.crypto.json"))
@@ -833,7 +833,7 @@ fn memory_safety(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
         .arg("--slice-outfile")
         .arg(&out)
         .arg(root)
-        .stdout(crate::shared::messages())
+        .stdout_as_messages()
         .status()
         .map_err(|e| format!("atom did not start: {e}"))?;
     let text = std::fs::read_to_string(&out).map_err(|_| format!("atom memory-safety gave no report ({status})"))?;

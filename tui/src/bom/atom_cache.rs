@@ -3,7 +3,8 @@
 //! It is below the cache folder of the user, never in the project: atom takes what is in it for its
 //! own work, so a project that shipped it could hide findings. Each project has a folder
 //! `atom/<name>`, with the caches in `cache` and a sealed file that names the project. Only a folder
-//! with that file is read, listed or removed.
+//! with that file is read, listed or removed. A cache over 1 GB loses its oldest entries when it is
+//! used, and a whole cache goes when its project is gone or it was not used for 30 days.
 
 use crate::agent::seal;
 use crate::shared::places;
@@ -19,6 +20,9 @@ const FILES: &str = "cache";
 const PRUNED: &str = "pruned";
 /// A cache that was not used for this long is removed.
 const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// atom keeps an entry for each version of a source file that it parsed and removes none. Above
+/// this size the oldest entries of a project go, until half of it is left.
+const MAX_BYTES: u64 = 1024 * 1024 * 1024;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The cache of one run of atom.
@@ -49,7 +53,10 @@ fn of(project: &Path, home: Option<&Path>) -> Result<Cache, String> {
         None => Err("there is no cache folder outside of the project".into()),
     };
     match kept {
-        Ok(dir) => Ok(Cache { dir, _own: None }),
+        Ok(dir) => {
+            trim(&dir, MAX_BYTES);
+            Ok(Cache { dir, _own: None })
+        }
         Err(why) => {
             let own = run::temp_dir("cache").map_err(|e| format!("no folder for the cache of atom: {e}"))?;
             crate::shared::remark(&format!("[atom] The cache of this run is not kept: {why}."));
@@ -79,6 +86,40 @@ fn keep(project: &Path, home: &Path) -> Result<PathBuf, String> {
     }
     places::own_folder(&dir)?;
     Ok(dir)
+}
+
+/// Remove the oldest of atom's entries in `dir` when they take more than `most` bytes. Only files
+/// with a name that atom gives count. One that is still wanted is made again.
+fn trim(dir: &Path, most: u64) {
+    let named = |name: &str| {
+        let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
+        let parsed = name.strip_suffix(".frag").or_else(|| name.strip_suffix(".ast"));
+        let graph = name.strip_prefix("cpg-").and_then(|n| n.strip_suffix(".atom"));
+        parsed.is_some_and(|n| hex(n, 64)) || graph.is_some_and(|n| hex(n, 16))
+    };
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| named(&e.file_name().to_string_lossy()))
+        .filter_map(|e| {
+            let metadata = e.metadata().ok().filter(|m| m.is_file())?;
+            Some((metadata.modified().ok()?, metadata.len(), e.path()))
+        })
+        .collect();
+    let mut size: u64 = entries.iter().map(|(_, len, _)| len).sum();
+    if size <= most {
+        return;
+    }
+    entries.sort();
+    for (_, len, path) in entries {
+        if size <= most / 2 {
+            return;
+        }
+        if std::fs::remove_file(path).is_ok() {
+            size -= len;
+        }
+    }
 }
 
 /// Remove a folder or a link to one, without following links.
@@ -220,6 +261,24 @@ mod tests {
         assert!(of(&project, Some(&home)).unwrap().dir.join("kept").is_file());
         std::fs::remove_file(home.join(MARKER)).unwrap();
         assert!(!of(&project, Some(&home)).unwrap().dir.join("kept").exists());
+    }
+
+    #[test]
+    fn the_oldest_entries_of_atom_go_when_they_take_too_much() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = |n: u64| dir.path().join(format!("{n:064x}.frag"));
+        let start = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
+        for n in 0..6 {
+            std::fs::write(entry(n), [0; 100]).unwrap();
+            let file = std::fs::File::options().write(true).open(entry(n)).unwrap();
+            file.set_modified(start + std::time::Duration::from_secs(n)).unwrap();
+        }
+        std::fs::write(dir.path().join("notes.txt"), [0; 1000]).unwrap();
+        trim(dir.path(), 600);
+        assert!(entry(0).is_file(), "within the bound nothing goes");
+        trim(dir.path(), 500);
+        assert_eq!((0..6).map(|n| entry(n).is_file()).collect::<Vec<_>>(), [false, false, false, false, true, true]);
+        assert!(dir.path().join("notes.txt").is_file());
     }
 
     #[cfg(unix)]

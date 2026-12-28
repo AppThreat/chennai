@@ -66,7 +66,7 @@ pub fn run_blint(artifact_path: &Path, output_dir: &Path, deep: bool) -> Result<
         .unfinished(&metadata_path)
         .args(&scan_args)
         // Stdout belongs to the JSON document of a run.
-        .stdout(crate::shared::messages())
+        .stdout_as_messages()
         .stderr(crate::shared::messages())
         .status_and_complaint()
         .map_err(|e| format!("failed to execute blint scan: {e}"))?;

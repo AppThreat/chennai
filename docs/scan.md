@@ -168,18 +168,24 @@ New:
 ```
 
 A finding that is no longer reported is not shown to be fixed. When a run did not look at everything, a missing
-finding is listed as "Not seen" instead, and is not called new when it is reported again.
+finding is listed once as "Not seen" instead, and is not called new when it is reported again. The same holds for a
+finding whose path has a place in a file that atom read only in part, for example because of a syntax error: the
+report names those files under `coverage.read_in_part`, and the other findings are compared as usual. `chennai diff`
+and the comparison pages follow the same rule.
 
 Saves that follow each other within about a second make one run, and a file saved during a scan is scanned after
-it. Scans never run side by side. Hidden folders such as `.git`, the folders chennai writes to and what a scan does
-not read do not start one. Neither does a file that the watch writes its own output to, as with `2>err.log`, and
-a file other than source code that alone started three scans in a row without a difference, such as the file of
-`| tee x.log`, starts no more, which one line says; `rescan = "on-save"` does the same. A file that is saved without a change of its size or its time of change is not seen.
-chennai reads the size and time of each file at intervals instead of asking the system for events: 0.5 seconds for a
-small project and 2 seconds for one of 20,000 files, where one look takes about 0.1 seconds, and never more than 5.
+it. Files that are written without a rest wait for 8 seconds at most. Scans never run side by side. Hidden folders
+such as `.git`, the folders chennai writes to, what a scan does not read and the build folders of Cargo, Maven and
+Gradle do not start one. Neither does a file that the watch writes its own output to, as with `2>err.log`, and a log
+file (`.log`, `.out`, `.err`, `.trace`, `.pid` or `.tmp`) that alone started three scans in a row without a
+difference, such as that of `| tee x.log`, starts no more, which one line says; `rescan = "on-save"` does the same.
+A link is compared by itself and not by what it leads to. A file that is saved without a change of its size or its
+time of change is not seen. chennai reads the size and time of each file at intervals instead of asking the system
+for events: 0.5 seconds for a small project and 2 seconds for one of 20,000 files, where one look takes about 0.1
+seconds, and never more than 5.
 
 `--format json` writes one JSON document on a line for each run, with `schema` `chennai.watch.v1`, `run`,
-`complete`, `counts`, `new`, `no_longer_reported` and `not_seen`. A run that failed writes a line with `schema`,
+`complete`, `compared` (false for the first run that worked), `counts`, `new`, `no_longer_reported` and `not_seen`. A run that failed writes a line with `schema`,
 `run` and `error`, and the next run is compared with the last one that worked. `--format json` also works without
 `--watch`, as `--json` does. `--watch` needs a folder and cannot be combined with `--fail-on`.
 

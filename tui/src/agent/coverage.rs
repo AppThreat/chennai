@@ -20,6 +20,10 @@ pub struct Coverage {
     pub stages: Vec<CoveredStage>,
     /// What the run did not look at or could not decide, in sentences.
     pub not_assessed: Vec<String>,
+    /// The files that the analyzer read only in part, for example because of a syntax error. A
+    /// finding with a place in one of them that a later run lacks is not seen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_in_part: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -121,6 +125,7 @@ pub fn assess(run: Run<'_>) -> Coverage {
         entry_points,
         stages,
         not_assessed,
+        read_in_part: Vec::new(),
     }
 }
 

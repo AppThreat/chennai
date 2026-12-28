@@ -22,6 +22,19 @@ fn print(text: &str) {
     }
 }
 
+/// A reader that went away ends the watch with status 0, also where the message that found it
+/// out is written by `eprintln!`, which panics.
+fn end_well_without_a_reader() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        let said = panic.payload().downcast_ref::<String>();
+        if said.is_some_and(|said| said.starts_with("failed printing to ")) {
+            chennai::shared::run::exit(0);
+        }
+        before(panic);
+    }));
+}
+
 pub fn watch(options: &Options, view: &View, exports: &[ExportFormat], json: bool) -> ! {
     if !options.path.is_dir() {
         exit_unreadable("--watch needs the folder of a project");
@@ -34,6 +47,7 @@ pub fn watch(options: &Options, view: &View, exports: &[ExportFormat], json: boo
     // The files as they are before the first scan, so that what is saved during it counts.
     let mut saves = Saves::new(root, reports_dir, Which::Scanned)
         .unwrap_or_else(|| exit_unreadable("the project has too many files to watch"));
+    end_well_without_a_reader();
     let mut watch = Watch::new(view.min_severity.clone());
     drive(
         &mut saves,

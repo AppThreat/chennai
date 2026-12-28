@@ -574,3 +574,18 @@ fn a_session_where_something_was_not_looked_at_says_that_it_failed() {
     };
     assert_eq!(state(&mut hub, &analyzer), "failed: golem");
 }
+
+#[test]
+fn only_the_project_that_is_looked_at_has_its_files_looked_after() {
+    use crate::app::Rescan;
+    let (_dir, paths) = projects(&["alpha", "beta"]);
+    let (mut hub, _woken) = hub(4);
+    paths.iter().for_each(|path| {
+        add(&mut hub, path);
+    });
+    hub.look_after_saves(Rescan::OnSave);
+    hub.switch_to(1);
+    hub.look_after_saves(Rescan::OnSave);
+    let rescans: Vec<_> = hub.sessions().iter().filter_map(|s| s.driver()).map(|d| d.app.rescan()).collect();
+    assert_eq!(rescans, [None, Some(Rescan::OnSave)]);
+}

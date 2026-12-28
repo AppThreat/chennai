@@ -111,12 +111,15 @@ impl State {
         let Some(comparison) = &mut self.workflows.compare else { return };
         comparison.picker = Some(Picker::default());
         let new = comparison.new.clone();
+        let listed_for = new.clone();
         let runs = self.ended_runs();
         let reports = self.driver().map(|d| d.reports_dir().to_path_buf());
         self.jobs.run(
             move || chennai::compare::others(runs, reports.as_deref(), &new),
-            |s, sides, _| {
-                if let Some(picker) = s.workflows.compare.as_mut().and_then(|c| c.picker.as_mut()) {
+            move |s, sides, _| {
+                // The comparison can have been closed and another opened since this was asked.
+                let comparison = s.workflows.compare.as_mut().filter(|c| c.new == listed_for);
+                if let Some(picker) = comparison.and_then(|c| c.picker.as_mut()) {
                     picker.sides = Some(sides);
                 }
             },
