@@ -1,0 +1,43 @@
+docs/editors.md
+  s_c158a6ffa3141b::t_0809266ec4595c 37-41,46-48,162-163
+tui/src/lsp/commands.rs
+  s_c158a6ffa3141b::t_bd57421fc2d0f7 6,22-32,53-58,65-67,110-114,134-136,139-141,158-165,167,174,177-190,192-196,198,203
+tui/src/lsp/documents.rs
+  s_c158a6ffa3141b::t_0933aa70bb09a6 8,13-14,20-22,30,33-36,38-43,66-69,76-77,79-80
+tui/src/lsp/mod.rs
+  s_c158a6ffa3141b::t_fe9824fc443640 20,25,34-35,86-87,131-133,319-321,325-326,328-331,333-336,338,342-344,346-352,375-376
+tui/src/lsp/place.rs
+  s_c158a6ffa3141b::t_05a94be2197dfc 16-21,127-128,159-162,165-168,200
+tui/src/lsp/project.rs
+  s_c158a6ffa3141b::t_5b220d01216aa5 13,16,49-52,103-110,122-125,127,132-133,136,148-155,165,170,174-175,178,198-200,204,209-211,216-220,222,227,233-234,246,253-257,289
+tui/src/lsp/scan.rs
+  s_c158a6ffa3141b::t_77c35e465a91d0 57,62-63,74
+tui/src/lsp/show.rs
+  s_c158a6ffa3141b::t_43726e5d7e8c98 156-162
+tui/src/lsp/tests.rs
+  s_c158a6ffa3141b::t_7fca14dbd1deca 15-16,38-51
+tui/src/lsp/tests/faults.rs
+  s_c158a6ffa3141b::t_696d893097fa86 1-294
+tui/src/lsp/wire.rs
+  s_c158a6ffa3141b::t_3159ade2e0c830 126-132,195,197
+tui/src/scan/source.rs
+  s_c158a6ffa3141b::t_f3bbcd36ab1068 32-35,78,83,85-117,154,224,226-228
+tui/tests/lsp_scan.rs
+  s_c158a6ffa3141b::t_33d5b56e5006e9 1-98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fc8311a850f38e15a1b70e943f4ffa74a52449eb",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
