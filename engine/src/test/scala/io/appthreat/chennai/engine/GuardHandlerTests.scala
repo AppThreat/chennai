@@ -218,6 +218,20 @@ class GuardHandlerTests extends AnyWordSpec with Matchers:
       json.hcursor.downField("starts").downArray.get[String]("text").toOption shouldBe
           Some("https://a.example/")
 
+  private def textAround(sink: Code, value: String): Json =
+    val text = Text("\"https://a.example/ says \"", 2)
+    val whole = call("<operator>.addition", "\"https://a.example/ says \" + get(x)", 2, text, sink)
+    val cpg = graph(read, call("log", "log(...)", 2, whole))
+    new Guards(cpg).facts(Path(List(
+      cpg.identifier.name(value).lineNumber(2).head,
+      cpg.call.name("get").head
+    )))
+
+  "The text around a call" should:
+    "not be taken for the start of what the call takes" in:
+      val json = textAround(call("get", "get(x)", 2, Name("x", 2)), "x")
+      json.hcursor.downField("starts").downArray.get[String]("text").toOption shouldBe Some("")
+
   private def assign(name: String, value: String, line: Int) =
       call("<operator>.assignment", s"$name = $value", line, Name(name, line), Text(value, line))
 

@@ -641,8 +641,7 @@ fn judge(
         return no("the code runs in a browser, so the server sends no request");
     }
     // Only the content of an uploaded file is that of the sender, not the path that PHP puts it at.
-    // The engine also follows a flow from one element of `$_FILES` to another.
-    if rule.id == "path-traversal" && path.steps.iter().any(|s| is_upload_path(&s.code)) {
+    if rule.id == "path-traversal" && is_made_by_php(path.steps.iter().map(|s| s.code.as_str())) {
         return no("the value is the path that PHP makes for an uploaded file");
     }
     let validators = set.validators(rule.id);
@@ -721,6 +720,15 @@ fn not_judged(check: &str, at: &str) -> String {
 fn is_elsewhere(root: Option<&str>, file: &str) -> bool {
     let has_drive = file.as_bytes().get(1..3) == Some(b":/");
     file.starts_with('/') || has_drive || is_dependency(root, file)
+}
+
+/// Whether what reaches the sink on a path with these steps is a path that PHP made.
+/// That is so where the path starts at an element of `$_FILES` that the sender does not name a file
+/// with, and passes through `tmp_name`: the engine follows flows between the elements.
+fn is_made_by_php<'a>(mut steps: impl Iterator<Item = &'a str>) -> bool {
+    let Some(first) = steps.next() else { return false };
+    let named = ["name", "full_path"].iter().any(|n| first.ends_with(&format!("['{n}']")) || first.ends_with(&format!("[\"{n}\"]")));
+    first.starts_with("$_FILES[") && !named && std::iter::once(first).chain(steps).any(is_upload_path)
 }
 
 /// Whether `code` reads where PHP put an uploaded file.
@@ -870,6 +878,14 @@ pub fn list_rules() -> String {
 
 #[cfg(test)]
 mod upload_tests {
+    #[test]
+    fn a_value_that_input_put_at_the_path_of_an_upload_is_not_one_of_php() {
+        assert!(!super::is_made_by_php(["$_GET[\"p\"]", "$_GET[\"p\"]", "$_FILES[\"f\"][\"tmp_name\"]"].into_iter()));
+        assert!(!super::is_made_by_php(["$_FILES[\"f\"][\"name\"]", "$_FILES[\"f\"][\"tmp_name\"]"].into_iter()));
+        assert!(super::is_made_by_php(["$_FILES[\"f\"][\"type\"]", "$_FILES[\"f\"][\"tmp_name\"]", "$t"].into_iter()));
+        assert!(super::is_made_by_php(["$_FILES[\"f\"][\"tmp_name\"]"].into_iter()));
+    }
+
     #[test]
     fn the_path_of_an_upload_is_one_of_php() {
         assert!(super::is_upload_path("$_FILES[\"f\"][\"tmp_name\"]"));

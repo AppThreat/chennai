@@ -25,6 +25,17 @@ function read() {
     return file_get_contents("/srv/files/" . $name); // scan: path-traversal
 }
 
+function remove_upload() {
+    $_FILES['f']['tmp_name'] = $_GET['p'];
+    unlink($_FILES['f']['tmp_name']); // scan: path-traversal
+}
+
+// The path of an upload is one that PHP makes.
+function keep_upload() {
+    $type = $_FILES['f']['type'];
+    move_uploaded_file($_FILES['f']['tmp_name'], "/srv/files/" . md5($type));
+}
+
 function read_base() {
     $name = basename($_GET['name']);
     return file_get_contents("/srv/files/" . $name);

@@ -21,6 +21,12 @@ module.exports = (app, db) => {
     res.json(await answer.json());
   });
 
+  // A call as a part of the address chooses no more of it than a value does.
+  app.get('/partner-encoded', async (req, res) => {
+    const answer = await fetch('https://partner.example/items/' + encodeURIComponent(req.query.id));
+    res.json(await answer.json());
+  });
+
   app.post('/login', async (req, res) => {
     const user = await db.collection('users').findOne({ name: req.body.name }); // scan: nosql-injection
     res.json({ found: Boolean(user) });

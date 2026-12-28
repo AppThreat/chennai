@@ -1,54 +1,96 @@
-//! The folder of atom's caches, which every atom command of a project gets with `--cache-dir`: the
-//! parsed files of every language and the flow summaries.
+//! The folder of atom's caches, which every atom command of a project gets with `--cache-dir`.
+//!
+//! It is below the cache folder of the user, never in the project: atom takes what is in it for its
+//! own work, so a project that shipped it could hide findings. Each project has a folder
+//! `atom/<name>`, with the caches in `cache` and a sealed file that names the project. Only a folder
+//! with that file is read, listed or removed. A cache over 1 GB loses its oldest entries when it is
+//! used, and a whole cache goes when its project is gone or it was not used for 30 days.
 
+use crate::agent::seal;
 use crate::shared::places;
 use crate::shared::run::{self, Launch};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
-/// The most entries of a cache that are looked at for links. A larger one is not used.
-const MAX_ENTRIES: usize = 500_000;
+/// The sealed file that names the project of a cache folder. Its time is that of the last use.
+const MARKER: &str = "chennai-atom-cache.json";
+/// The folder that atom writes, beside the marker.
+const FILES: &str = "cache";
+/// The file whose time says when the unused caches were last looked for.
+const PRUNED: &str = "pruned";
+/// A cache that was not used for this long is removed.
+const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// atom keeps an entry for each version of a source file that it parsed and removes none. Above
-/// this size the oldest go, until half of it is left.
+/// this size the oldest entries of a project go, until half of it is left.
 const MAX_BYTES: u64 = 1024 * 1024 * 1024;
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The cache of one run of atom.
 pub struct Cache {
     pub dir: PathBuf,
-    /// The folder of a run that cannot use the one of the project, removed with this value.
+    /// The folder of a run that cannot keep a cache, removed with this value.
     _own: Option<tempfile::TempDir>,
 }
 
 /// Give `command` the caches of the project at `source`, and keep the value until atom has ended.
-///
-/// They are below the state root of the project, which is outside of a project that cannot be
-/// written. A project can ship a `.chen` with symbolic links in it, and atom would write where
-/// they lead, so such a cache is not used: the run gets a folder of its own.
 pub fn give(command: &mut Launch, source: &Path) -> Result<Cache, String> {
-    let cache = of(source)?;
+    let source = std::path::absolute(source).map_err(|e| format!("{}: {e}", source.display()))?;
+    crate::session::layout::ignore(&source);
+    let project = places::project(&source);
+    let home = places::atom_home(&project);
+    if let Some(all) = home.as_deref().and_then(Path::parent) {
+        prune_now_and_then(all.to_path_buf());
+    }
+    let cache = of(&project, home.as_deref())?;
     command.arg("--cache-dir").arg(&cache.dir).writes(&cache.dir);
     Ok(cache)
 }
 
-fn of(source: &Path) -> Result<Cache, String> {
-    let source = std::path::absolute(source).map_err(|e| format!("{}: {e}", source.display()))?;
-    crate::session::layout::ignore(&source);
-    let state = places::state(&source);
-    let dir = places::cache(&source);
-    if !is_link(&state) && !holds_link(&dir) && std::fs::create_dir_all(&dir).is_ok() {
-        prune(&dir, MAX_BYTES);
-        return Ok(Cache { dir, _own: None });
+/// The cache of `project` in `home`, or else a folder of this run.
+fn of(project: &Path, home: Option<&Path>) -> Result<Cache, String> {
+    let kept = match home {
+        Some(home) => keep(project, home),
+        None => Err("there is no cache folder outside of the project".into()),
+    };
+    match kept {
+        Ok(dir) => {
+            trim(&dir, MAX_BYTES);
+            Ok(Cache { dir, _own: None })
+        }
+        Err(why) => {
+            let own = run::temp_dir("cache").map_err(|e| format!("no folder for the cache of atom: {e}"))?;
+            crate::shared::remark(&format!("[atom] The cache of this run is not kept: {why}."));
+            Ok(Cache { dir: own.path().to_path_buf(), _own: Some(own) })
+        }
     }
-    let own = run::temp_dir("cache").map_err(|e| format!("no folder for the cache of atom: {e}"))?;
-    crate::shared::remark(&format!(
-        "[atom] {} holds a symbolic link or cannot be made, so the cache of this run is not kept.",
-        dir.display()
-    ));
-    Ok(Cache { dir: own.path().to_path_buf(), _own: Some(own) })
+}
+
+/// Make the folders of the cache of `project`. Each is a folder of this user and no link.
+fn keep(project: &Path, home: &Path) -> Result<PathBuf, String> {
+    let all = home.parent().ok_or("the cache folder has no parent")?;
+    places::own_folder(all)?;
+    places::own_folder(home)?;
+    let dir = home.join(FILES);
+    let marker = home.join(MARKER);
+    let record = serde_json::json!({ "project": places::resolved(project) }).to_string();
+    if seal::read(&marker).as_deref() == Some(record.as_str()) {
+        if let Ok(file) = std::fs::File::options().write(true).open(&marker) {
+            let _ = file.set_modified(SystemTime::now());
+        }
+    } else {
+        // What chennai did not mark for this user is not for atom to read.
+        if dir.symlink_metadata().is_ok() {
+            remove_files(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        seal::write(&marker, &record)?;
+    }
+    places::own_folder(&dir)?;
+    Ok(dir)
 }
 
 /// Remove the oldest of atom's entries in `dir` when they take more than `most` bytes. Only files
 /// with a name that atom gives count. One that is still wanted is made again.
-fn prune(dir: &Path, most: u64) {
+fn trim(dir: &Path, most: u64) {
     let named = |name: &str| {
         let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
         let parsed = name.strip_suffix(".frag").or_else(|| name.strip_suffix(".ast"));
@@ -80,34 +122,97 @@ fn prune(dir: &Path, most: u64) {
     }
 }
 
-fn is_link(path: &Path) -> bool {
-    path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())
+/// Remove a folder or a link to one, without following links.
+fn remove_files(dir: &Path) -> std::io::Result<()> {
+    if dir.symlink_metadata()?.is_dir() { std::fs::remove_dir_all(dir) } else { std::fs::remove_file(dir) }
 }
 
-/// Whether `dir` or anything below it is a link. What cannot be looked at counts as one.
-fn holds_link(dir: &Path) -> bool {
-    if dir.symlink_metadata().is_err() {
-        return false;
+/// The project that chennai marked the folder at `home` for. None for any other folder.
+fn project_of(home: &Path) -> Option<PathBuf> {
+    let metadata = home.symlink_metadata().ok()?;
+    if !metadata.is_dir() || !run::is_mine(&metadata) {
+        return None;
     }
+    let record: serde_json::Value = serde_json::from_str(&seal::read(&home.join(MARKER))?).ok()?;
+    let project = PathBuf::from(record["project"].as_str()?);
+    (home.file_name()?.to_str()? == places::name_of(&project)).then_some(project)
+}
+
+/// The bytes of the files below `dir`. Links are not followed.
+fn bytes(dir: &Path) -> u64 {
     let mut open = vec![dir.to_path_buf()];
-    let mut seen = 0;
-    if is_link(dir) {
-        return true;
-    }
+    let mut total = 0;
     while let Some(folder) = open.pop() {
-        let Ok(entries) = std::fs::read_dir(&folder) else { return true };
-        for entry in entries {
-            let Ok((entry, kind)) = entry.and_then(|e| e.file_type().map(|kind| (e, kind))) else { return true };
-            seen += 1;
-            if kind.is_symlink() || seen > MAX_ENTRIES {
-                return true;
-            }
-            if kind.is_dir() {
-                open.push(entry.path());
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            match entry.metadata() {
+                Ok(metadata) if metadata.is_dir() => open.push(entry.path()),
+                Ok(metadata) => total += metadata.len(),
+                Err(_) => {}
             }
         }
     }
-    false
+    total
+}
+
+/// The cache that is kept for `project`, with its size.
+pub fn kept(project: &Path) -> Option<(PathBuf, u64)> {
+    let home = places::atom_home(project)?;
+    (project_of(&home)? == places::resolved(project)).then(|| (home.clone(), bytes(&home)))
+}
+
+/// The caches of all projects in the folder `atom` of a cache folder, with their sizes.
+pub fn all(atom: &Path) -> Vec<(PathBuf, u64)> {
+    let entries = std::fs::read_dir(atom).into_iter().flatten().flatten();
+    let mut found: Vec<_> =
+        entries.map(|e| e.path()).filter(|p| project_of(p).is_some()).map(|p| (p.clone(), bytes(&p))).collect();
+    found.sort();
+    found
+}
+
+/// Remove the cache in `home`, if chennai marked it. The marker goes last, so that a removal that
+/// stops in the middle can be done again. Anything else in the folder stays, and so does the folder.
+pub fn remove(home: &Path) -> Result<(), String> {
+    if project_of(home).is_none() {
+        return Err(format!("{} is not a cache that chennai marked", home.display()));
+    }
+    let failed = |e: std::io::Error| format!("{}: {e}", home.display());
+    if home.join(FILES).symlink_metadata().is_ok() {
+        remove_files(&home.join(FILES)).map_err(failed)?;
+    }
+    let marker = home.join(MARKER);
+    let _ = std::fs::remove_file(format!("{}.seal", marker.display()));
+    std::fs::remove_file(&marker).map_err(failed)?;
+    let _ = std::fs::remove_dir(home);
+    Ok(())
+}
+
+/// Remove the caches of projects that are gone, and those that were not used for 30 days.
+fn prune(atom: &Path, now: SystemTime) {
+    for entry in std::fs::read_dir(atom).into_iter().flatten().flatten() {
+        let home = entry.path();
+        let Some(project) = project_of(&home) else { continue };
+        let used = home.join(MARKER).metadata().and_then(|m| m.modified()).unwrap_or(now);
+        let old = now.duration_since(used).is_ok_and(|age| age > UNUSED);
+        if (old || !project.is_dir()) && let Err(why) = remove(&home) {
+            crate::shared::remark(&format!("[atom] A cache that is no longer used stays: {why}."));
+        }
+    }
+}
+
+/// Once a day, look for unused caches beside the analysis, which nobody waits for. A run that ends
+/// before this is done leaves the rest to a later one.
+fn prune_now_and_then(atom: PathBuf) {
+    static DONE: std::sync::Once = std::sync::Once::new();
+    DONE.call_once(|| {
+        let stamp = atom.join(PRUNED);
+        let recent = stamp.symlink_metadata().and_then(|m| m.modified());
+        if recent.is_ok_and(|at| SystemTime::now().duration_since(at).is_ok_and(|age| age < DAY)) {
+            return;
+        }
+        if places::own_folder(&atom).is_ok() && !stamp.is_symlink() && std::fs::write(&stamp, "").is_ok() {
+            std::thread::spawn(move || prune(&atom, SystemTime::now()));
+        }
+    });
 }
 
 #[cfg(test)]
@@ -115,13 +220,47 @@ mod tests {
     use super::*;
     use crate::shared::programs::RealPath;
 
-    #[test]
-    fn every_project_keeps_its_cache_below_its_state_root() {
+    /// A temp folder with a project in it, and the cache folder of the project outside of it.
+    fn setup() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        let project = dir.path().real_path().unwrap();
-        let cache = of(&project).unwrap();
-        assert_eq!(cache.dir, places::cache(&project));
-        assert!(cache.dir.is_dir() && cache._own.is_none());
+        let root = dir.path().real_path().unwrap();
+        let project = root.join("project");
+        std::fs::create_dir(&project).unwrap();
+        let home = places::atom_home_in(&root.join("caches"), &project).unwrap();
+        (dir, project, home)
+    }
+
+    #[test]
+    fn what_a_project_ships_as_its_cache_is_not_used() {
+        let (_dir, project, home) = setup();
+        std::fs::create_dir_all(project.join(".chen/cache/compilers")).unwrap();
+        let cache = of(&project, Some(&home)).unwrap();
+        assert!(!cache.dir.starts_with(&project) && cache._own.is_none(), "{}", cache.dir.display());
+        assert_eq!(cache.dir, home.join(FILES));
+        assert_eq!(places::atom_home_in(&project.join(".cache"), &project), None);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(home.metadata().unwrap().permissions().mode() & 0o077, 0);
+        }
+    }
+
+    #[test]
+    fn two_projects_never_share_a_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("caches");
+        let of = |p: &str| places::atom_home_in(&base, &dir.path().join(p)).unwrap();
+        assert_ne!(of("a/app"), of("b/app"));
+    }
+
+    #[test]
+    fn only_what_chennai_marked_is_read() {
+        let (_dir, project, home) = setup();
+        let cache = of(&project, Some(&home)).unwrap();
+        std::fs::write(cache.dir.join("kept"), "x").unwrap();
+        assert!(of(&project, Some(&home)).unwrap().dir.join("kept").is_file());
+        std::fs::remove_file(home.join(MARKER)).unwrap();
+        assert!(!of(&project, Some(&home)).unwrap().dir.join("kept").exists());
     }
 
     #[test]
@@ -135,27 +274,55 @@ mod tests {
             file.set_modified(start + std::time::Duration::from_secs(n)).unwrap();
         }
         std::fs::write(dir.path().join("notes.txt"), [0; 1000]).unwrap();
-        prune(dir.path(), 600);
+        trim(dir.path(), 600);
         assert!(entry(0).is_file(), "within the bound nothing goes");
-        prune(dir.path(), 500);
+        trim(dir.path(), 500);
         assert_eq!((0..6).map(|n| entry(n).is_file()).collect::<Vec<_>>(), [false, false, false, false, true, true]);
         assert!(dir.path().join("notes.txt").is_file());
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_cache_with_a_link_in_it_is_not_used() {
-        for link in [".chen", ".chen/cache", ".chen/cache/astgen/key"] {
-            let dir = tempfile::tempdir().unwrap();
-            let root = dir.path().real_path().unwrap();
-            let (project, elsewhere) = (root.join("project"), root.join("elsewhere"));
-            let at = project.join(link);
+    fn a_cache_behind_a_link_is_not_used() {
+        for link in ["atom", "home", "cache"] {
+            let (dir, project, home) = setup();
+            let elsewhere = dir.path().join("elsewhere");
+            std::fs::create_dir(&elsewhere).unwrap();
+            let at = match link {
+                "atom" => home.parent().unwrap().to_path_buf(),
+                "home" => home.clone(),
+                _ => home.join(FILES),
+            };
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-            std::fs::create_dir_all(&elsewhere).unwrap();
             std::os::unix::fs::symlink(&elsewhere, &at).unwrap();
-            let cache = of(&project).unwrap();
-            assert!(cache._own.is_some() && !cache.dir.starts_with(&project), "{link}: {}", cache.dir.display());
+            let cache = of(&project, Some(&home)).unwrap();
+            if link == "cache" {
+                // The link was not marked, so it goes and what it leads to stays.
+                assert!(cache.dir.symlink_metadata().unwrap().is_dir(), "{link}");
+            } else {
+                assert!(cache._own.is_some() && !cache.dir.starts_with(&home), "{link}");
+            }
             assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0, "{link}");
         }
+    }
+
+    #[test]
+    fn caches_that_are_unused_or_of_a_project_that_is_gone_are_removed() {
+        let (dir, project, home) = setup();
+        let atom = home.parent().unwrap();
+        let gone = dir.path().real_path().unwrap().join("gone");
+        std::fs::create_dir(&gone).unwrap();
+        let other = places::atom_home_in(atom.parent().unwrap(), &gone).unwrap();
+        drop(of(&project, Some(&home)).unwrap());
+        drop(of(&gone, Some(&other)).unwrap());
+        let unmarked = atom.join("unmarked");
+        std::fs::create_dir(&unmarked).unwrap();
+        std::fs::remove_dir(&gone).unwrap();
+        prune(atom, SystemTime::now());
+        assert!(home.is_dir() && !other.exists() && unmarked.is_dir());
+        assert_eq!(all(atom).len(), 1);
+        prune(atom, SystemTime::now() + UNUSED + DAY);
+        assert!(!home.exists() && unmarked.is_dir());
+        assert!(remove(&unmarked).is_err());
     }
 }

@@ -597,7 +597,7 @@ impl App {
         let plan = plan::plan(&project, action)?;
         let mut status = plan.summary();
         let table = plan.table();
-        if !plan.remove.is_empty() || !plan.leftovers.is_empty() {
+        if !plan.remove.is_empty() || !plan.leftovers.is_empty() || !plan.atom_caches.is_empty() {
             status.push_str("; type :session confirm to do it");
             self.session_plan = Some(plan);
         }

@@ -276,7 +276,6 @@ pub fn generate_atom(source_dir: &Path, output_path: &Path, language: &str, repo
                 std::fs::remove_file(old).map_err(|e| format!("{}: {e}", old.display()))?;
             }
         }
-        // atom keeps its caches below the state root.
         command.reads(source_dir).writes(&place.state);
         if let Some(parent) = output.parent() {
             command.writes(parent);
