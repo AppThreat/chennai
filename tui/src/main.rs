@@ -9,6 +9,7 @@ use chennai::terminals::{self, Choice, Kind, Launch, Place};
 use chennai::ui::theme::Theme;
 use chennai::wake::Waker;
 use clap::Parser;
+use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use cli::args::Args;
@@ -60,10 +61,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(_) => Choice::Off,
         None => chosen_terminal(args.terminal),
     };
+    let mut terminal_args: Vec<OsString> = std::env::args_os().skip(1).filter(|a| a != "--" || args.path.is_some()).collect();
     let headless = args.ask.is_some() || args.events.is_some();
     let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    if let Some(kind) = terminals::destination(terminal, headless, tty)
-        && moved(kind, &args)
+    let destination = terminals::destination(terminal, headless, tty);
+    if destination == Some(Kind::Tmux) && args.command_names_no_project() {
+        // Asked here and not in the session, which is named after the project and found by it.
+        let mut chosen = terminal::offer_recent().into_iter();
+        args.path = chosen.next().or_else(|| std::env::current_dir().ok());
+        args.more = chosen.collect();
+        terminal_args.extend(args.path.iter().chain(&args.more).map(|path| path.clone().into()));
+    }
+    if let Some(kind) = destination
+        && moved(kind, &args, terminal_args)
     {
         return Ok(());
     }
@@ -74,8 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 (_ | |(/_| || |(_| |    |_)\_/\_/\_/ /   |
         "#);
 
-    let plain = args.path.is_none() && args.more.is_empty() && args.ask.is_none();
-    if plain && args.source.is_none() && args.reports_dir.is_none() {
+    if args.command_names_no_project() {
         let mut chosen = terminal::offer_recent().into_iter();
         args.path = chosen.next();
         args.more = chosen.collect();
@@ -133,8 +142,9 @@ fn chosen_terminal(flag: Option<Choice>) -> Choice {
 }
 
 /// Start this command again in the terminal `kind`. `false` when it has to run here, after saying why.
-fn moved(kind: Kind, args: &Args) -> bool {
-    let project = args.path.clone().filter(|_| args.more.is_empty());
+fn moved(kind: Kind, args: &Args, own_args: Vec<OsString>) -> bool {
+    let here = || std::env::current_dir().ok();
+    let project = args.path.clone().or_else(here).filter(|_| args.more.is_empty());
     if kind == Kind::Tmux
         && let Some(pane) = project.as_deref().and_then(terminals::running)
     {
@@ -144,7 +154,7 @@ fn moved(kind: Kind, args: &Args) -> bool {
         return false;
     }
     let opened = std::env::current_exe().map_err(|e| e.to_string()).and_then(|own| {
-        let mut launch = Launch::new(own, std::env::args_os().skip(1).collect());
+        let mut launch = Launch::new(own, own_args);
         launch.project = project;
         terminals::open(kind, &launch, Place::Here)
     });

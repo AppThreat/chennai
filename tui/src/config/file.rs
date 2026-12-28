@@ -41,6 +41,9 @@ pub fn changed(text: &str, changes: &[Change]) -> Result<String, String> {
             true => doc.entry("limits").or_insert_with(|| Item::Table(Table::new())).as_table_like_mut().ok_or("limits is not a table")?,
             false => doc.as_table_mut(),
         };
+        if table.get(change.key).is_some_and(|item| !item.is_value()) {
+            return Err(format!("{} is a table there, and not a value", change.key));
+        }
         match (&change.value, table.get_mut(change.key).and_then(Item::as_value_mut)) {
             (Some(new), Some(old)) => {
                 let decor = old.decor().clone();
@@ -67,7 +70,11 @@ pub fn write(file: &Path, changes: &[Change]) -> Result<(), String> {
     let failed = |why: String| format!("{} was not changed: {why}", file.display());
     let new = changed(&text_of(file).map_err(failed)?, changes).map_err(failed)?;
     let write = || -> std::io::Result<()> {
-        let target = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+        let target = match std::fs::canonicalize(file) {
+            Ok(target) => target,
+            Err(_) if file.is_symlink() => return Err(std::io::Error::other("it is a link to a file that is not there")),
+            Err(_) => file.to_path_buf(),
+        };
         if let Some(folder) = target.parent() {
             std::fs::create_dir_all(folder)?;
         }
@@ -110,6 +117,8 @@ mod tests {
         assert_eq!(changed(limits, &[Change::word("terminal", "rex")]).unwrap(), "terminal = \"rex\"\n[limits]\nengines = 1\n");
         let before = "terminal = 3 # mine\n";
         assert_eq!(changed(before, &[Change::word("terminal", "off")]).unwrap(), "terminal = \"off\" # mine\n");
+        // A table has more than one value, which are not thrown away.
+        assert!(changed("[terminal]\nkind = \"rex\"\n", &[Change::word("terminal", "off")]).unwrap_err().contains("table"));
     }
 
     #[test]
@@ -133,5 +142,9 @@ mod tests {
         assert!(link.symlink_metadata().unwrap().is_symlink());
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "effort = \"low\"\n");
         assert_eq!(real.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        // One that leads nowhere is not replaced.
+        std::fs::remove_file(&real).unwrap();
+        assert!(write(&link, &[set(false, "effort", "low")]).unwrap_err().contains("not there"));
+        assert!(link.is_symlink());
     }
 }

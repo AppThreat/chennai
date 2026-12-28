@@ -47,6 +47,7 @@ pub mod orchestrator;
 pub mod transcript;
 pub mod roles;
 pub(crate) mod seal;
+pub use seal::refuse_links;
 pub mod change;
 pub(crate) mod scope;
 pub mod patch;

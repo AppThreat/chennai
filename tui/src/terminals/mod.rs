@@ -88,6 +88,14 @@ pub struct Launch {
     pub project: Option<PathBuf>,
 }
 
+/// The folder of `project`, which can be a file.
+fn folder_of(project: &Path) -> &Path {
+    match project.is_dir() {
+        true => project,
+        false => project.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")),
+    }
+}
+
 impl Launch {
     /// `program` with `args`, in the folder and with the environment of this process.
     pub fn new(program: impl Into<PathBuf>, args: Vec<OsString>) -> Self {
@@ -110,10 +118,7 @@ impl Launch {
     /// The terminal interface on `project`, with the `chennai` of this release: the one beside this
     /// program or beside the application that holds it, or else one on `PATH`.
     pub fn terminal_interface(project: &Path) -> Result<Self, String> {
-        let folder = match project.is_dir() {
-            true => project,
-            false => project.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")),
-        };
+        let folder = folder_of(project);
         let own = std::env::current_exe().ok();
         let beside = own.iter().flat_map(|exe| crate::shared::programs::own_folders(exe));
         let program = beside
@@ -121,7 +126,12 @@ impl Launch {
             .find_map(|dir| crate::shared::programs::startable(&dir.join("chennai")))
             .or_else(|| crate::shared::programs::on_path_outside("chennai", &[folder.to_path_buf()]))
             .ok_or("chennai, the terminal interface, was not found next to this program or on PATH")?;
-        Ok(Launch::new(program, vec!["--".into(), project.into()]).in_folder(folder).on(project))
+        Ok(Launch::terminal_interface_with(program, project))
+    }
+
+    /// The terminal interface on `project`, with this `chennai`.
+    pub fn terminal_interface_with(program: impl Into<PathBuf>, project: &Path) -> Self {
+        Launch::new(program, vec!["--".into(), project.into()]).in_folder(folder_of(project)).on(project)
     }
 }
 

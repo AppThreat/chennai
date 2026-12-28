@@ -105,7 +105,7 @@ pub(super) fn open(host: &Host, ghostty: &Path, launch: &Launch, place: Place, c
 fn window(host: &Host, ghostty: &Path, launch: &Launch, command: &[OsString]) -> Result<Opened, String> {
     let mut process = Command::new(ghostty);
     let own = |name: &OsStr| !super::handover::of_a_terminal(name);
-    process.args(window_args(&launch.cwd, command)).env_clear().envs(host.env.iter().filter(|(n, _)| own(n)).map(|(n, v)| (n, v)));
+    process.args(window_args(&launch.cwd, command)).env_clear().envs(host.env_without_secrets().filter(|(n, _)| own(n)));
     process.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // A Ctrl+C here is not meant for the window.
     #[cfg(unix)]

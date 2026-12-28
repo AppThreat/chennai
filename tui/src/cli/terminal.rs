@@ -6,7 +6,7 @@ use chennai::findings::editor::EditorCommand;
 use chennai::hub::Hub;
 use chennai::shared;
 use chennai::startup::{Host, Notice};
-use chennai::terminals::{Kind, Place};
+use chennai::terminals::{Kind, Opened, Place};
 use chennai::ui::theme::Theme;
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton, MouseEventKind},
@@ -16,6 +16,7 @@ use crossterm::{
 use ratatui::backend::CrosstermBackend;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -154,12 +155,25 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     // The projects that were written down last, to offer them when chennai is started again.
     let mut remembered = Vec::new();
     let mut frames = Frames::new(Instant::now());
+    let mut splitting: Option<Splitting> = None;
     loop {
         shared::run::hold_if_stopping();
         frames.changed |= hub.tick();
         if frames.due(Instant::now(), hub.animating()) {
             hub.spinner = hub.spinner.wrapping_add(1);
             hub.with_current(|driver| driver.app.advance_spinner());
+            frames.changed = true;
+        }
+        if let Some(ended) = splitting.as_ref().and_then(Splitting::ended) {
+            let editor = splitting.take().map(|s| s.editor);
+            let status = match (ended, editor) {
+                (Err(why), Some(editor)) => {
+                    edit_here(terminal, &editor, Some(chennai::views::one_line(&why).to_string()))?
+                }
+                (Err(why), None) => why,
+                (Ok(opened), _) => format!("the editor {}", opened.said),
+            };
+            hub.with_current(|driver| driver.app.status = status);
             frames.changed = true;
         }
         if std::mem::take(&mut frames.changed) {
@@ -185,40 +199,54 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
             Event::Mouse(m) => sessions::mouse(hub, &mut view, m),
             _ => {}
         }
-        let edited = hub.with_current(|driver| driver.app.editor_request.take().map(|editor| {
-            open_editor(terminal, &mut driver.app.status, &editor, split)
-        }));
-        if let Some(Some(ran)) = edited {
-            ran?;
-            frames.changed = true;
+        let Some(editor) = hub.with_current(|driver| driver.app.editor_request.take()).flatten() else { continue };
+        frames.changed = true;
+        let status = match split {
+            _ if !editor.in_terminal => editor.run().map_or_else(|why| why, |()| "opened in the editor".into()),
+            Some(_) if splitting.is_some() => "an editor is still being opened".into(),
+            Some(kind) => {
+                splitting = Some(Splitting::start(kind, editor)?);
+                format!("opening the editor in {}", kind.title())
+            }
+            None => edit_here(terminal, &editor, None)?,
+        };
+        hub.with_current(|driver| driver.app.status = status);
+    }
+}
+
+/// An editor that is being opened in a split. Another terminal can take its time, such as when macOS
+/// asks the user whether it may be controlled, so the interface goes on meanwhile.
+struct Splitting {
+    editor: EditorCommand,
+    opened: mpsc::Receiver<Result<Opened, String>>,
+}
+
+impl Splitting {
+    fn start(kind: Kind, editor: EditorCommand) -> io::Result<Self> {
+        let dir = std::env::current_dir()?;
+        let (tell, opened) = mpsc::channel();
+        let asked = editor.clone();
+        thread::spawn(move || tell.send(asked.open_in(kind, Place::Beside, &dir)));
+        Ok(Splitting { editor, opened })
+    }
+
+    /// What came of it, once that is known.
+    fn ended(&self) -> Option<Result<Opened, String>> {
+        match self.opened.try_recv() {
+            Ok(ended) => Some(ended),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err("the editor could not be opened in a split".into())),
         }
     }
 }
 
-/// Run the editor. One that draws in the terminal gets a split of `split`, or else the screen until
-/// it ends.
-fn open_editor<B: ratatui::backend::Backend<Error = io::Error>>(
+/// Give the screen to an editor that draws in the terminal until it ends. `no_split` is why it did
+/// not get a split, which is said after that.
+fn edit_here<B: ratatui::backend::Backend<Error = io::Error>>(
     terminal: &mut ratatui::Terminal<B>,
-    status: &mut String,
     editor: &EditorCommand,
-    split: Option<Kind>,
-) -> io::Result<()> {
-    if !editor.in_terminal {
-        *status = editor.run().map_or_else(|why| why, |()| "opened in the editor".into());
-        return Ok(());
-    }
-    // Why there is no split, which is said when the editor that ran here instead has ended.
-    let mut no_split = None;
-    if let Some(kind) = split {
-        let dir = std::env::current_dir()?;
-        match editor.open_in(kind, Place::Beside, &dir) {
-            Ok(opened) => {
-                *status = format!("the editor {}", opened.said);
-                return Ok(());
-            }
-            Err(why) => no_split = Some(chennai::views::one_line(&why).to_string()),
-        }
-    }
+    no_split: Option<String>,
+) -> io::Result<String> {
     disable_raw_mode()?;
     execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::Show)?;
     let ran = editor.run();
@@ -226,8 +254,7 @@ fn open_editor<B: ratatui::backend::Backend<Error = io::Error>>(
     execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
     // The screen holds nothing of what was drawn before.
     terminal.clear()?;
-    *status = ran.err().or(no_split).unwrap_or_else(|| "back from the editor".into());
-    Ok(())
+    Ok(ran.err().or(no_split).unwrap_or_else(|| "back from the editor".into()))
 }
 
 /// How long a frame of the spinner stays.

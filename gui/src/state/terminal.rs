@@ -48,11 +48,7 @@ pub trait Terminals: Send + Sync {
     fn terminal_interface(&self, project: &Path) -> Result<Launch, String> {
         Launch::terminal_interface(project).or_else(|why| {
             let program = super::projects::find_chennai().ok_or(why)?;
-            let folder = match project.is_dir() {
-                true => project,
-                false => project.parent().unwrap_or(project),
-            };
-            Ok(Launch::new(program, vec!["--".into(), project.into()]).in_folder(folder))
+            Ok(Launch::terminal_interface_with(program, project))
         })
     }
 }
@@ -180,9 +176,17 @@ impl Atom {
     fn copy(&self) -> Result<PathBuf, String> {
         static COPIES: AtomicU32 = AtomicU32::new(0);
         let folders = self.reports.join("terminal");
+        // A project can come with a link here, to a folder that is not its own.
+        chennai::agent::refuse_links(&folders)?;
+        if folders.is_symlink() {
+            return Err(format!("{} is a symbolic link; nothing was written", folders.display()));
+        }
         // Those that a terminal interface has emptied.
         for entry in std::fs::read_dir(&folders).into_iter().flatten().flatten() {
-            let _ = std::fs::remove_dir(entry.path());
+            let ours = |name: &str| name.split('-').count() == 3 && name.chars().all(|c| c == '-' || c.is_ascii_digit());
+            if entry.file_name().to_str().is_some_and(ours) {
+                let _ = std::fs::remove_dir(entry.path());
+            }
         }
         let number = COPIES.fetch_add(1, Ordering::SeqCst);
         let time = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
@@ -321,5 +325,31 @@ impl State {
             },
             |s, said, tx| s.toast(said.unwrap_or_else(|why| why), tx),
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_of_the_project_leads_no_copy_and_no_clean_up_out_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mine, reports) = (dir.path().join("mine"), dir.path().join("project/.chen/reports"));
+        std::fs::create_dir_all(mine.join("1-2-3")).unwrap();
+        std::fs::create_dir_all(&reports).unwrap();
+        let path = dir.path().join("app.atom");
+        std::fs::write(&path, "atom").unwrap();
+        let atom = Atom { path, reports: reports.clone() };
+        std::os::unix::fs::symlink(&mine, reports.join("terminal")).unwrap();
+        assert!(atom.copy().unwrap_err().contains("symbolic link"));
+        assert_eq!(std::fs::read_dir(&mine).unwrap().count(), 1);
+
+        std::fs::remove_file(reports.join("terminal")).unwrap();
+        for folder in ["1-2-3", "notes"] {
+            std::fs::create_dir_all(reports.join("terminal").join(folder)).unwrap();
+        }
+        assert!(atom.copy().unwrap().is_file());
+        assert!(!reports.join("terminal/1-2-3").exists() && reports.join("terminal/notes").exists());
     }
 }

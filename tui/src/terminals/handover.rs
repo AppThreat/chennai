@@ -78,8 +78,8 @@ impl Handover {
     pub fn taken(self, limit: Duration) -> Result<(), String> {
         let start = Instant::now();
         while self.file.symlink_metadata().is_ok() {
-            if start.elapsed() > limit {
-                let _ = std::fs::remove_file(&self.file);
+            // One that is gone by now was taken at the last moment.
+            if start.elapsed() > limit && std::fs::remove_file(&self.file).is_ok() {
                 return Err(format!("the program did not start within {} seconds", limit.as_secs()));
             }
             std::thread::sleep(Duration::from_millis(20));

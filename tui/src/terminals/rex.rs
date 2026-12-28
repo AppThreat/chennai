@@ -85,7 +85,7 @@ pub(super) fn open(host: &Host, rex: &Path, launch: &Launch, place: Place, comma
     };
     if host.system == System::Mac && said != "opened in a split in Rex" {
         let mut front = Command::new(&host.open);
-        front.args(["-b", "com.superlogical.rex"]);
+        front.args(["-b", "com.superlogical.rex"]).env_clear().envs(host.env_without_secrets());
         // The pane is there also when the application cannot be brought forward.
         let _ = answer(front, "", LIMIT);
     }

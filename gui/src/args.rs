@@ -43,7 +43,7 @@ pub struct Args {
     #[arg(long)]
     pub theme: Option<String>,
     /// The terminal that is opened for an editor that draws in one and for the terminal interface:
-    /// auto, ghostty, rex or off. Also CHENNAI_TERMINAL and `terminal` in the config file.
+    /// auto, ghostty, rex, tmux or off. Also CHENNAI_TERMINAL and `terminal` in the config file.
     #[arg(long, value_enum)]
     pub terminal: Option<chennai::terminals::Choice>,
     #[arg(long)]

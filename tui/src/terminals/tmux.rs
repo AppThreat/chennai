@@ -147,7 +147,7 @@ pub(super) fn open(host: &Host, tmux: &Path, launch: &Launch, place: Place, prog
     if place == Place::Here
         && let Some(project) = launch.project.as_deref().and_then(mark)
     {
-        // A tmux before 3.0 has no options of panes, and then a second start makes a second session.
+        // An old tmux has no options of panes, and then a second start makes a second session.
         let _ = ask(host, tmux, None, &["set-option", "-p", "-t", &pane, PROJECT, &project].map(OsString::from));
     }
     Ok(Opened { said, pane: Some(pane), attach: session })

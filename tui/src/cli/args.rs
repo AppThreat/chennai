@@ -30,7 +30,7 @@ pub struct Args {
     #[arg(long)]
     pub theme: Option<String>,
     /// The terminal that chennai opens: auto (the default; it stays where it is started), ghostty,
-    /// rex or off. Also CHENNAI_TERMINAL and `terminal` in ~/.config/chennai/config.toml.
+    /// rex, tmux or off. Also CHENNAI_TERMINAL and `terminal` in ~/.config/chennai/config.toml.
     #[arg(long, value_enum)]
     pub terminal: Option<chennai::terminals::Choice>,
     #[arg(long)]
@@ -126,6 +126,14 @@ pub struct Args {
     /// Subcommand to run instead of launching the TUI.
     #[command(subcommand)]
     pub command: Option<CliCommand>,
+}
+
+impl Args {
+    /// Whether the interface is started without anything that says on what.
+    pub fn command_names_no_project(&self) -> bool {
+        let given = self.path.is_some() || self.source.is_some() || self.reports_dir.is_some();
+        !given && self.more.is_empty() && self.ask.is_none()
+    }
 }
 
 #[derive(Parser, Debug)]

@@ -232,7 +232,7 @@ A desktop interface that was started from the Finder or a desktop entry has a sh
 | `CHENNAI_TERMINAL` | `auto`, `ghostty`, `rex`, `tmux` or `off`, as `--terminal` |
 | `REX_BIN_DIR` | Folder that holds the `rex` program, looked at before `PATH` |
 | `TERM_PROGRAM`, `REX_BLOCK`, `GHOSTTY_SURFACE_ID`, `TMUX`, `TMUX_PANE` | Set by the terminals. chennai reads them to see which one it runs in |
-| `SSH_CONNECTION`, `SSH_TTY` | Set by SSH. chennai then does not move to another terminal |
+| `SSH_CONNECTION`, `SSH_TTY` | Set by SSH. chennai then does not open Ghostty or Rex |
 
 ### The npm launcher
 

@@ -73,7 +73,7 @@ Inside Rex, a split opens to the right of the pane in which chennai runs. Otherw
 
 ## tmux
 
-The session is named after the project, such as `chennai-shop`, with a number behind it when the name is taken. Detach from it with the keys of tmux (`Ctrl+B`, then `d`), and chennai goes on working. Starting chennai on the same project again brings you back to it, with the options that it was first started with. This needs tmux 3.0 or newer. The session ends when you quit chennai, unless you opened other windows in it.
+The session is named after the project, such as `chennai-shop`, with a number behind it when the name is taken. Detach from it with the keys of tmux (`Ctrl+B`, then `d`), and chennai goes on working. Starting chennai on the same project again brings you back to it, with the options that it was first started with. This needs tmux 3.2 or newer. The session ends when you quit chennai, unless you opened other windows in it.
 
 ```bash
 chennai --terminal tmux ~/work/shop    # start, or come back
@@ -82,7 +82,7 @@ tmux attach -t chennai-shop            # the same without chennai
 
 This also keeps a scan alive on another machine: when the SSH connection drops, connect again and run the same command. An editor opens in a new window of the session when the pane has no room for a split.
 
-When chennai is the first to start the tmux server, that server gets your environment without the variables whose names end like those of a secret, such as `ANTHROPIC_API_KEY`, because it would keep them for every later pane. chennai itself still gets them. The same holds for Rex.
+When chennai is the first to start the tmux server, that server gets your environment without the variables whose names end like those of a secret, such as `ANTHROPIC_API_KEY`, because it would keep them for every later pane. chennai itself still gets them. The same holds for Rex, and for Ghostty on Linux.
 
 chennai looks for `tmux` on `PATH` outside of the project, and then in `/opt/homebrew/bin` and `/usr/local/bin` on macOS and in `/usr/bin`, `/usr/local/bin` and `~/.local/bin` on Linux.
 

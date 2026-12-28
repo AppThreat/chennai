@@ -35,12 +35,10 @@ impl From<Kind> for Choice {
 
 impl Choice {
     pub fn word(self) -> &'static str {
-        match self {
-            Choice::Auto => "auto",
-            Choice::Ghostty => "ghostty",
-            Choice::Rex => "rex",
-            Choice::Tmux => "tmux",
-            Choice::Off => "off",
+        match self.kind() {
+            Some(kind) => kind.word(),
+            None if self == Choice::Off => "off",
+            None => "auto",
         }
     }
 
