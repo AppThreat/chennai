@@ -413,6 +413,9 @@ pub struct App {
     pub palette: Option<Palette>,
     /// The first line shown of the key overview, while it is open.
     pub help: Option<usize>,
+    /// Whether a strip that names the open projects is above the session. The bar then leaves
+    /// out the name of the project.
+    pub under_strip: bool,
     /// Whether a key was pressed or the mouse was used.
     pub touched: bool,
     /// Called by the background threads when they have something for [`crate::driver::Driver::tick`].
@@ -531,6 +534,7 @@ impl App {
             view: None,
             palette: None,
             help: None,
+            under_strip: false,
             touched: false,
             waker: Waker::default(),
             context: crate::shared::context::current_or_user(),

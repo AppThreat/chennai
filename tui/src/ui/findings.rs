@@ -667,34 +667,27 @@ fn render_path(frame: &mut Frame, findings: &mut Findings, theme: &Theme, inner:
         let at = cut_start(&shown_at(place), place_width);
         let padding = " ".repeat(place_width.saturating_sub(width_of(&at)));
         let code = one_line(&place.code);
-        let code_style = Style::default().fg(theme.text);
-        let mut first = vec![Span::styled(format!("{} ", draw::step_glyph(place.role)), mark)];
+        let role = (label > 0).then(|| {
+            let role = if place.role == "step" { "" } else { place.role };
+            Span::styled(format!("{role:label$} "), name)
+        });
+        let beside = match (tall, place.role) {
+            (true, _) => vec![Span::styled(one_line(&place.method), Style::default().fg(theme.faint))],
+            (false, "also from") => vec![Span::styled("also from", Style::default().fg(theme.faint))],
+            (false, _) => Vec::new(),
+        };
+        let stop = draw::Stop {
+            mark: Span::styled(format!("{} ", draw::step_glyph(place.role)), mark),
+            role,
+            at: vec![Span::styled(at, dim), Span::raw(padding)],
+            beside,
+            code: vec![Span::styled(code, Style::default().fg(theme.text))],
+            stem: i < sink,
+        };
         if tall {
-            if label > 0 {
-                let role = if place.role == "step" { "" } else { place.role };
-                first.push(Span::styled(format!("{role:label$} "), name));
-            }
-            first.push(Span::styled(at, dim));
-            first.push(Span::styled(format!("{padding}  {}", one_line(&place.method)), Style::default().fg(theme.faint)));
-            lines.push(draw::row(theme, first, width, selected, focused));
             findings.path_rows.push((row + 1, i));
-            let stem = if i < sink { draw::STEM } else { " " };
-            let second = vec![
-                Span::styled(format!("{stem} "), Style::default().fg(theme.faint)),
-                Span::styled(code, code_style),
-            ];
-            lines.push(draw::row(theme, second, width, selected, focused));
-        } else {
-            first.push(Span::styled(format!("{at}{padding}  "), dim));
-            if place.role == "also from" {
-                let joint = if code.is_empty() { "" } else { "  " };
-                first.push(Span::styled(code, code_style));
-                first.push(Span::styled(format!("{joint}also from"), Style::default().fg(theme.faint)));
-            } else {
-                first.push(Span::styled(code, code_style));
-            }
-            lines.push(draw::row(theme, first, width, selected, focused));
         }
+        lines.extend(draw::stop_lines(theme, stop, tall, width, selected, focused));
     }
     let first = findings.places.scroll;
     frame.render_widget(Paragraph::new(lines), inner);
@@ -755,16 +748,10 @@ fn render_code(
         .map(|(i, line)| {
             let number = top + i;
             let here = number == step && place.line.is_some();
-            let style = if here { theme.chosen_line() } else { Style::default() };
-            let number_style = match here {
-                true => Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
-                false => Style::default().fg(theme.faint),
-            };
-            let mut spans = vec![Span::styled(format!("{:digits$} ", number + 1), number_style)];
             let marked = marks.get(number).map(Vec::as_slice).unwrap_or_default();
-            spans.extend(scrolled(code::spans(line, marked, 0, theme), column));
-            let bar = here.then(|| Style::default().fg(theme.severity(&severity)));
-            draw::filled(spans, inner.width as usize, style, bar)
+            let spans = scrolled(code::spans(line, marked, 0, theme), column).collect();
+            let bar = Style::default().fg(theme.severity(&severity));
+            code::numbered(theme, number + 1, digits, spans, inner.width as usize, here.then_some(bar))
         })
         .collect();
     frame.render_widget(Paragraph::new(text), inner);

@@ -17,15 +17,35 @@ pub struct View {
     /// Where the strip that was drawn last names each session.
     named: Named,
     pub quit: bool,
+    /// The first shown line of the page of a session that is not open, with the session.
+    page: (chennai::hub::SessionId, usize),
 }
 
 pub fn draw(frame: &mut ratatui::Frame, hub: &mut Hub, view: &mut View, theme: &Theme) {
     let (strip, area) = sessions::areas(frame.area(), hub);
-    let drawn = hub.with_current(|driver| ui::render_in(frame, &mut driver.app, theme, area));
+    let mut over_strip = (false, false);
+    let drawn = hub.with_current(|driver| {
+        driver.app.under_strip = strip.is_some();
+        ui::render_in(frame, &mut driver.app, theme, area);
+        over_strip = (driver.app.help.is_some(), driver.app.palette.is_some());
+    });
     if drawn.is_none() {
-        sessions::render_page(frame, hub, theme, area);
+        let id = hub.current().map_or(0, |s| s.id);
+        if view.page.0 != id {
+            view.page = (id, 0);
+        }
+        sessions::render_page(frame, hub, theme, area, &mut view.page.1);
     }
-    view.named = strip.map(|strip| sessions::render_strip(frame, hub, theme, strip)).unwrap_or_default();
+    let (help, palette) = over_strip;
+    // The help covers the whole screen, and the strip is not drawn into it.
+    view.named = match strip.filter(|_| !help) {
+        Some(strip) => sessions::render_strip(frame, hub, theme, strip),
+        None => Named::new(),
+    };
+    // Under the palette the strip is pushed back with everything else.
+    if let Some(strip) = strip.filter(|_| palette) {
+        sessions::push_back(frame, theme, strip);
+    }
     sessions::render_over(frame, hub, theme, &view.over);
 }
 
@@ -50,6 +70,10 @@ pub fn mouse(hub: &mut Hub, view: &mut View, event: MouseEvent) {
     }
     if view.over != Over::Nothing {
         return;
+    }
+    // The page of a session that is not open scrolls with the wheel.
+    if let Some(by) = wheel.filter(|_| hub.current().is_some_and(|s| s.driver().is_none())) {
+        view.page.1 = view.page.1.saturating_add_signed(by);
     }
     if !view.named.is_empty() && event.row == 0 {
         if event.kind == MouseEventKind::Down(MouseButton::Left)
@@ -119,6 +143,13 @@ pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
             KeyCode::Char('n') => hub.answer(false),
             KeyCode::Char('q') => leave(hub, view),
             KeyCode::Char('c') if ctrl => leave(hub, view),
+            // A reason or a question that is longer than the page.
+            KeyCode::Up | KeyCode::Char('k') => view.page.1 = view.page.1.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => view.page.1 = view.page.1.saturating_add(1),
+            KeyCode::PageUp => view.page.1 = view.page.1.saturating_sub(10),
+            KeyCode::PageDown | KeyCode::Char(' ') => view.page.1 = view.page.1.saturating_add(10),
+            KeyCode::Home => view.page.1 = 0,
+            KeyCode::End => view.page.1 = usize::MAX / 2,
             _ => {}
         }
         return;

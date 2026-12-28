@@ -24,15 +24,14 @@ use agent::render_agent_transcript;
 use flows::render_flows;
 use repl::{input_height, render_completion_popup, render_repl};
 use status::render_status;
-use summary::render_summary;
-use table::render_output_table;
-use detail::render_node_detail;
+use summary::{render_summary, summary_height, summary_panel};
+use table::{render_output_table, table_panel};
+use detail::{detail_panels, render_node_detail};
 use theme::Theme;
 
-use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
-use ratatui::style::{Modifier, Style};
-use ratatui::text::Line;
-use ratatui::widgets::{Block, Cell, Row, Scrollbar, ScrollbarOrientation, ScrollbarState};
+use ratatui::layout::{Constraint, Layout, Margin, Rect};
+use ratatui::style::Style;
+use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
 use ratatui::Frame;
 
 pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme) {
@@ -57,17 +56,25 @@ fn render_panels(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     // The other projects have no such panel.
     let collapsed = !app.non_atom && app.focus != Panel::Summary && app.screen() != Screen::Start;
     let summary = !app.non_atom && !collapsed;
-    let [bar, top, output, repl, status] = Layout::vertical([
+    let [bar, top, mut output, repl, status] = Layout::vertical([
         Constraint::Length(1),
-        if summary { Constraint::Percentage(42) } else { Constraint::Length(0) },
+        Constraint::Length(if summary { summary_height(app, area.height) } else { 0 }),
         Constraint::Min(6),
         Constraint::Length(input),
         Constraint::Length(1),
     ])
     .areas(area);
+    // The two panels share a line. The note of an analysis stands above the findings, so there
+    // is no line to share then.
+    let noted = app.screen() == Screen::Findings && app.analysis.note.is_some();
+    let shared = summary && !noted;
+    if shared {
+        output = Rect { y: output.y - 1, height: output.height + 1, ..output };
+    }
 
     if summary {
-        app.panel_rects.push((Panel::Summary, top));
+        let hit = Rect { height: top.height - u16::from(shared), ..top };
+        app.panel_rects.push((Panel::Summary, hit));
     } else if collapsed {
         app.panel_rects.push((Panel::Summary, bar));
     }
@@ -76,20 +83,19 @@ fn render_panels(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
 
     bar::render(frame, app, theme, bar, collapsed);
     if summary {
+        draw::frame_panels(frame, theme, &[summary_panel(app, top)]);
         render_summary(frame, app, theme, top);
     } else {
         app.summary_rows_area = None; // no rows to hit-test while it is not shown
     }
     render_output(frame, app, theme, output);
+    if shared && app.focus == Panel::Summary {
+        mark_shared_line(frame, theme, top);
+    }
     render_repl(frame, app, theme, repl);
     render_status(frame, app, theme, status);
     // Drawn last so it overlays the panels below the REPL input.
     render_completion_popup(frame, app, theme);
-}
-
-/// A panel of its own, with the border and title that all panels have.
-fn panel_block<'a>(title: String, focused: bool, theme: &Theme) -> Block<'a> {
-    draw::border(theme, focused).title(Line::styled(title, draw::title_style(theme, focused)))
 }
 
 /// Render a vertical scrollbar on the right edge of `area` when content overflows.
@@ -106,18 +112,6 @@ fn render_scrollbar(frame: &mut Frame, area: Rect, theme: &Theme, len: usize, po
         .thumb_symbol("\u{2590}")
         .thumb_style(Style::default().fg(theme.line));
     frame.render_stateful_widget(bar, area.inner(Margin { vertical: 1, horizontal: 0 }), &mut state);
-}
-
-fn header_row<'a>(cols: &[&str], theme: &Theme) -> Row<'a> {
-    Row::new(
-        cols.iter()
-            .map(|c| Cell::from(c.to_string()).style(Style::default().fg(theme.text).add_modifier(Modifier::BOLD)))
-            .collect::<Vec<_>>(),
-    )
-}
-
-fn row_style(selected: bool, focused: bool, theme: &Theme) -> Style {
-    theme.row(selected, focused)
 }
 
 fn render_output(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
@@ -143,16 +137,38 @@ fn render_output(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
         Screen::Agent => render_agent_transcript(frame, app, theme, area, focused),
         // A flow result takes over the Output panel as a view of its own.
         Screen::Flows => render_flows(frame, app, theme, area, focused),
-        // When a node detail panel is open, split horizontally 40/60.
+        // With the details of a row open, the table takes two fifths and they take the rest.
         Screen::Table if app.detail.is_some() => {
-            let halves = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
-                .split(area);
-            render_output_table(frame, app, theme, halves[0]);
-            render_node_detail(frame, app, theme, halves[1]);
+            let [table, detail] =
+                Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)]).spacing(-1).areas(area);
+            let mut panels = vec![table_panel(app, table)];
+            panels.extend(detail_panels(app, detail));
+            draw::frame_panels(frame, theme, &panels);
+            render_output_table(frame, app, theme, table);
+            render_node_detail(frame, app, theme, &panels[1..]);
         }
-        Screen::Table | Screen::Start => render_output_table(frame, app, theme, area),
+        Screen::Table | Screen::Start => {
+            draw::frame_panels(frame, theme, &[table_panel(app, area)]);
+            render_output_table(frame, app, theme, area);
+        }
+    }
+}
+
+/// The bottom line of the focused Summary panel is also the top line of the panel below, which
+/// was drawn after it. Its border takes the accent again, and the titles on it stay.
+fn mark_shared_line(frame: &mut Frame, theme: &Theme, summary: Rect) {
+    let y = summary.bottom() - 1;
+    let buffer = frame.buffer_mut();
+    for x in summary.left()..summary.right() {
+        let cell = &mut buffer[(x, y)];
+        if !cell.symbol().chars().all(|c| ('\u{2500}'..='\u{257f}').contains(&c)) {
+            continue;
+        }
+        cell.set_fg(theme.accent);
+        // Without colors the focus is told by the thick line.
+        if theme.mono && cell.symbol() == "\u{2500}" {
+            cell.set_symbol("\u{2501}");
+        }
     }
 }
 
@@ -164,11 +180,6 @@ fn shorten(text: &str, max: usize) -> String {
         true => draw::cut_start(text, max),
         false => draw::cut(text, max),
     }
-}
-
-/// Cut a string to `max` columns, with an ellipsis when it is shortened.
-fn truncate(s: &str, max: usize) -> String {
-    draw::cut(s, max)
 }
 
 #[cfg(test)]
@@ -204,6 +215,7 @@ mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Modifier;
     use super::testing::{SIZES, drawn, lines_of, rendered_text};
     use super::repl::REPL_PROMPT;
     use ratatui::style::Color;
@@ -270,5 +282,31 @@ mod tests {
         assert_eq!(prompt.fg, theme.accent);
         let dark = Theme::dark();
         assert!(screen.content().iter().all(|c| c.fg != dark.accent && c.bg != dark.raised));
+    }
+
+    #[test]
+    fn the_summary_and_the_output_share_a_line_that_shows_which_has_the_focus() {
+        for (width, height) in SIZES {
+            for theme in [Theme::dark(), Theme::no_color()] {
+                let summary = Summary {
+                    language: "JSSRC".into(),
+                    version: "1".into(),
+                    rows: vec![SummaryRow { label: "Files".into(), count: 8 }],
+                };
+                let mut app = App::new(None, "x.atom".into(), summary, None);
+                let screen = drawn(&mut app, &theme, width, height);
+                let lines = lines_of(&screen);
+                let shared = lines.iter().position(|l| l.contains("Output")).unwrap();
+                assert!(!lines[shared - 1].contains('\u{2570}') && !lines[shared - 1].contains('\u{2517}'));
+                let cell = &screen[(width / 2, shared as u16)];
+                match theme.mono {
+                    true => assert_eq!(cell.symbol(), "\u{2501}", "{width}x{height}"),
+                    false => assert_eq!(cell.fg, theme.accent, "{width}x{height}"),
+                }
+                // The line belongs to the panel whose title is on it.
+                app.on_click(width / 2, shared as u16);
+                assert_eq!(app.focus, Panel::Output);
+            }
+        }
     }
 }

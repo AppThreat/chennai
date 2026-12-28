@@ -10,7 +10,7 @@ The first screen shows findings. When the analysis of a project is open, the rul
 
 `?` shows all keys, and Ctrl+P opens a palette in which you can search all views, commands, tools and findings by what they do or say, so you do not have to know their names.
 
-The project summary of an atom is at the top, the result is in the middle, and the input line is below it. The last line says where the keys go now and which three are most useful there. Tab and Shift+Tab go from one panel to the next. Esc stops what is running or goes back one step, and never quits. `q` and Ctrl+C ask a second time while an analysis is open or something runs. `[` and `]`, or Alt+Left and Alt+Right, go back and forward through the views, each as it was left.
+A line at the top names the project, its language and its first counts, and shows the open findings by severity. The result is below it and the input box below that. The project summary of an atom opens from the top line, with a click or with Tab. The last line says where the keys go now and which three are most useful there. Tab and Shift+Tab go from one panel to the next. Esc stops what is running or goes back one step, and never quits. `q` and Ctrl+C ask a second time while an analysis is open or something runs. `[` and `]`, or Alt+Left and Alt+Right, go back and forward through the views, each as it was left.
 
 There is also a [desktop interface](desktop.md).
 
@@ -104,9 +104,9 @@ Failures: When a query fails, the panel shows the whole message. A query without
 
 ## Several projects and workflows
 
-![Three projects in the top line and the page of workflows](images/terminal-workflows.svg)
+![Three projects in the strip at the top and the page of workflows](images/terminal-workflows.svg)
 
-`chennai a b c` opens several projects at once. A line at the top names each with what it does, and marks those that wait for you with `!` and those at work with `~`. Ctrl+T leads the keys for them and shows a list of these keys: a number goes to a project, `n` and `p` to the next and the previous, Ctrl+T back to the one before, `t` lists and searches them, `o` opens another and `w` closes this one. The others keep working in the meantime, each with its own sandbox and programs.
+`chennai a b c` opens several projects at once. A strip at the top has a chip for each, with its number, a sign and its name, and after the chips of the others what they are doing. `!` marks a project that asks a question, a turning spinner one at work, `●` one where something ended while you looked elsewhere, `✗` one where something failed and `○` the rest. A click on a chip goes to its project. When there is no room for all chips, those around the current project are shown and a mark at either end counts the others. Ctrl+T leads the keys for them and shows a list of these keys: a number goes to a project, `n` and `p` to the next and the previous, Ctrl+T back to the one before, `t` lists and searches them, `o` opens another and `w` closes this one. The others keep working in the meantime, each with its own sandbox and programs.
 
 When several projects were open the last time, `chennai` without a path offers them again, and Enter opens the current folder as always. The projects of earlier times are listed under Ctrl+T `o`.
 
@@ -133,7 +133,9 @@ The first findings are those of the main language. The other languages follow an
 
 Longer work runs beside the interface: Ctrl+T and then `s` starts a scan, `a` an audit, `r` a patch for the chosen finding, `q` a question for several agents and `b` an SBOM. `:run` does the same from the REPL, as in `:run audit --budget 500000 command injection`. Ctrl+T `j` opens the page of these workflows with their stages, time, tokens and results, and there Enter opens a result, `l` its log, and `x` stops one. A scan or audit is `partial` when its report names something that it did not cover. Each writes to a folder of its own in `.chen/chennai-reports/runs`, and none changes your code.
 
-On the workflows page Enter opens a result, `l` the log, `x` stops a run, `r` starts it again, Delete removes it and Esc closes the page.
+On the workflows page Enter opens a result, `l` the log, `x` stops a run, `r` starts it again, Delete removes it and Esc closes the page. The list has a line for each run, and beside it (below it on a narrow terminal) are the stages and folder of the chosen run and the end of its log.
+
+A project that is still opening, asks a question before it opens or could not be opened has a page that says so and names the keys. A long reason or question scrolls with the arrows, Page Up, Page Down and the wheel.
 
 ## Limits
 

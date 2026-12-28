@@ -1,12 +1,13 @@
 //! The input box with the last commands, the line that is typed, and the completions.
 
-use super::draw::{border, cut, title_style, width_of};
+use super::draw::{border, cut, popup, row, title_style, width_of};
+use super::palette::marked;
 use super::theme::Theme;
 use crate::app::{App, Panel};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
 pub(super) const REPL_PROMPT: &str = "\u{203a} ";
@@ -150,6 +151,9 @@ pub(super) fn render_repl(frame: &mut Frame, app: &mut App, theme: &Theme, area:
     }
 }
 
+/// The most completions that are shown at once.
+const COMPLETIONS: usize = 8;
+
 /// Render the autocomplete popup anchored under the REPL caret, when open.
 pub(super) fn render_completion_popup(frame: &mut Frame, app: &App, theme: &Theme) {
     let Some(comp) = app.repl.completion.as_ref() else {
@@ -160,51 +164,57 @@ pub(super) fn render_completion_popup(frame: &mut Frame, app: &App, theme: &Them
     };
     let area = frame.area();
 
-    // Popup dimensions, clamped to the screen.
-    let max_items = 8usize;
-    let visible = comp.items.len().min(max_items);
-    let width = comp
-        .items
-        .iter()
-        .map(|s| s.chars().count())
-        .max()
-        .unwrap_or(8)
-        .clamp(8, 40) as u16
-        + 2;
+    // What is typed of the word that is completed.
+    let typed: String = app.repl.text().chars().take(app.repl.cursor()).skip(comp.start).collect();
+
+    // Popup dimensions, clamped to the screen: the borders, the bar of the chosen row and a free
+    // column at the end are beside the text.
+    let longest = comp.items.iter().map(|s| width_of(s)).max().unwrap_or(0);
+    let width = (longest.clamp(12, 48) as u16 + 4).min(area.width);
+    let visible = comp.items.len().min(COMPLETIONS).min(area.height.saturating_sub(2) as usize);
     let height = visible as u16 + 2;
 
-    // Prefer below the caret; flip above if there is not enough room.
-    let x = cx.min(area.width.saturating_sub(width));
+    // The items stand under the word. Prefer below the caret; else above the input box, which
+    // stays whole.
+    let x = cx.saturating_sub(width_of(&typed) as u16 + 2).min(area.width - width);
     let y = if cy + 1 + height <= area.height {
         cy + 1
     } else {
-        cy.saturating_sub(height)
+        let input = app.panel_rects.iter().find(|(panel, _)| *panel == Panel::Repl);
+        input.map_or(cy, |(_, rect)| rect.y).saturating_sub(height)
     };
-    let popup = Rect { x, y, width, height };
+    let box_area = Rect { x, y, width, height }.intersection(area);
 
     // Scroll the candidate window to keep the selection visible.
     let scroll = comp.selected.saturating_sub(visible.saturating_sub(1));
-    let lines: Vec<Line> = comp.items[scroll..scroll + visible]
+    let inside = (width as usize).saturating_sub(2);
+    let needle = typed.to_lowercase();
+    let lines: Vec<Line> = comp
+        .items
         .iter()
         .enumerate()
+        .skip(scroll)
+        .take(visible)
         .map(|(i, item)| {
-            let sel = scroll + i == comp.selected;
-            let style = if sel {
-                theme.row(true, true)
-            } else {
-                Style::default().fg(theme.text)
-            };
-            Line::from(Span::styled(item.clone(), style))
+            let shown = cut(item, inside.saturating_sub(2));
+            let lower = shown.to_lowercase();
+            let mut marks = vec![false; shown.chars().count()];
+            if let Some(at) = lower.find(&needle).filter(|_| !needle.is_empty()) {
+                let from = lower[..at].chars().count();
+                marks.iter_mut().skip(from).take(needle.chars().count()).for_each(|m| *m = true);
+            }
+            let spans = marked(&shown, &marks, Style::default().fg(theme.text), theme);
+            row(theme, spans, inside, i == comp.selected, true)
         })
         .collect();
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(theme.accent))
-        .title(format!(" {} ", comp.items.len()))
-        .title_style(Style::default().fg(theme.dim));
-    frame.render_widget(Clear, popup);
-    frame.render_widget(Paragraph::new(lines).block(block), popup);
+    let count = Line::styled(
+        format!(" {}/{} ", comp.selected + 1, comp.items.len()),
+        Style::default().fg(theme.dim),
+    );
+    let block = popup(theme).title_bottom(count.right_aligned());
+    frame.render_widget(Clear, box_area);
+    frame.render_widget(Paragraph::new(lines).block(block), box_area);
 }
 
 #[cfg(test)]
@@ -239,6 +249,37 @@ mod tests {
             assert_eq!(rect.height, 5, "{width}x{height}");
             let (x, y) = app.repl_caret.unwrap();
             assert!(x < width - 1 && y == rect.bottom() - 2, "{width}x{height}: {x} {y}");
+        }
+    }
+
+    fn completing(items: Vec<String>) -> App {
+        let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
+        app.focus = Panel::Repl;
+        "atom.me".chars().for_each(|c| app.repl.insert(c));
+        app.repl.completion = Some(crate::repl::Completion { items, selected: 9, start: 5 });
+        app
+    }
+
+    #[test]
+    fn the_completions_stand_under_the_word_and_show_the_chosen_one() {
+        let items: Vec<String> =
+            (0..12).map(|i| format!("method{i}")).chain(["\u{6f22}".repeat(60)]).collect();
+        for (width, height) in SIZES {
+            for theme in [Theme::dark(), Theme::light(), Theme::no_color()] {
+                let mut app = completing(items.clone());
+                let screen = drawn(&mut app, &theme, width, height);
+                let lines = lines_of(&screen);
+                let chosen = lines.iter().position(|l| l.contains("\u{258c}method9")).unwrap();
+                assert!(lines.iter().any(|l| l.contains(" 10/13 ")), "{lines:#?}");
+                let column = lines[chosen].chars().position(|c| c == '\u{258c}').unwrap() as u16;
+                let word = app.repl_caret.unwrap().0 - 2;
+                assert_eq!(column + 1, word, "{width}x{height}: the items stand under the word");
+                let found = &screen[(column + 1, chosen as u16)];
+                match theme.mono {
+                    true => assert!(found.modifier.contains(ratatui::style::Modifier::UNDERLINED)),
+                    false => assert_eq!(found.fg, theme.accent),
+                }
+            }
         }
     }
 }

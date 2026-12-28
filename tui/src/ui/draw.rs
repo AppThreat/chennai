@@ -10,7 +10,7 @@ use crate::agent::finding::Severity;
 use crate::findings::severity_mark;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::merge::MergeStrategy;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
@@ -159,16 +159,21 @@ pub fn accent_chip(theme: &Theme, word: &str) -> Span<'static> {
     Span::styled(format!(" {word} "), style)
 }
 
+/// One key on its chip.
+pub fn key_chip(theme: &Theme, name: &str) -> Span<'static> {
+    let style = Style::default().bg(theme.raised).fg(theme.text).add_modifier(Modifier::BOLD);
+    Span::styled(format!(" {name} "), style)
+}
+
 /// Keys as chips, each with what it does.
 pub fn keys(theme: &Theme, keys: &[(&str, &str)]) -> Vec<Span<'static>> {
-    let key = Style::default().bg(theme.raised).fg(theme.text).add_modifier(Modifier::BOLD);
     let what = Style::default().fg(theme.dim);
     let mut spans = Vec::new();
     for (i, (name, does)) in keys.iter().enumerate() {
         if i > 0 {
             spans.push(Span::raw("  "));
         }
-        spans.push(Span::styled(format!(" {name} "), key));
+        spans.push(key_chip(theme, name));
         spans.push(Span::styled(format!(" {does}"), what));
     }
     spans
@@ -190,6 +195,54 @@ pub fn step_glyph(role: &str) -> &'static str {
 
 /// The line of a path from one place to the next.
 pub const STEM: &str = "\u{2502}";
+
+/// One place of a path, in the parts that [`stop_lines`] puts in order.
+pub struct Stop {
+    /// The mark of the place with the space after it.
+    pub mark: Span<'static>,
+    /// The column of the role, which only the tall form shows.
+    pub role: Option<Span<'static>>,
+    /// Where the place is, padded to its column.
+    pub at: Vec<Span<'static>>,
+    /// What else is said about the place.
+    pub beside: Vec<Span<'static>>,
+    pub code: Vec<Span<'static>>,
+    /// Whether the line of the path goes on to the next place.
+    pub stem: bool,
+}
+
+/// The rows of a place on a path. The tall form has where it is on one row and its code on the
+/// next, the other form has one row.
+pub fn stop_lines(
+    theme: &Theme,
+    stop: Stop,
+    tall: bool,
+    width: usize,
+    selected: bool,
+    focused: bool,
+) -> Vec<Line<'static>> {
+    let mut first = vec![stop.mark];
+    if tall {
+        first.extend(stop.role);
+        first.extend(stop.at);
+        first.push(Span::raw("  "));
+        first.extend(stop.beside);
+        let stem = if stop.stem { STEM } else { " " };
+        let mut second = vec![Span::styled(format!("{stem} "), Style::default().fg(theme.faint))];
+        second.extend(stop.code);
+        return vec![row(theme, first, width, selected, focused), row(theme, second, width, selected, focused)];
+    }
+    first.extend(stop.at);
+    first.push(Span::raw("  "));
+    if spans_width(&stop.code) > 0 && !stop.beside.is_empty() {
+        first.extend(stop.code);
+        first.push(Span::raw("  "));
+    } else {
+        first.extend(stop.code);
+    }
+    first.extend(stop.beside);
+    vec![row(theme, first, width, selected, focused)]
+}
 
 /// A panel to frame: where it is, its title, what else there is to say at the right of the title,
 /// and whether it has the focus.
@@ -226,6 +279,26 @@ pub fn border(theme: &Theme, focused: bool) -> Block<'static> {
         .border_type(kind)
         .border_style(Style::default().fg(color))
         .merge_borders(MergeStrategy::Fuzzy)
+}
+
+/// The border and the fill of a box that lies over the rest, such as the palette.
+pub fn popup(theme: &Theme) -> Block<'static> {
+    border(theme, true).style(Style::default().bg(theme.surface).fg(theme.text))
+}
+
+/// Let what is drawn in `area` step back behind a box that is drawn over it: text turns faint and
+/// loses its fills and weights. Without colors it is only dimmed.
+pub fn recede(frame: &mut Frame, theme: &Theme, area: Rect) {
+    let buffer = frame.buffer_mut();
+    for at in area.intersection(buffer.area).positions() {
+        let cell = &mut buffer[at];
+        cell.modifier.remove(Modifier::BOLD | Modifier::REVERSED | Modifier::UNDERLINED);
+        cell.modifier.insert(Modifier::DIM);
+        if !theme.mono {
+            cell.fg = if cell.fg == theme.line { theme.line } else { theme.faint };
+            cell.bg = Color::Reset;
+        }
+    }
 }
 
 /// The style of the title of a panel.
@@ -270,16 +343,45 @@ pub fn empty_state(
     shortcuts: &[(&str, &str)],
     scroll: usize,
 ) -> (usize, usize) {
-    let width = column(area) as usize;
-    let bold = Style::default().fg(theme.text).add_modifier(Modifier::BOLD);
     let dim = Style::default().fg(theme.dim);
+    let detail = detail.iter().map(|l| Line::styled(l.clone(), dim)).collect();
+    empty_state_of(frame, theme, area, headline, detail, shortcuts, scroll)
+}
+
+/// [`empty_state`] with lines that have styles of their own.
+pub fn empty_state_of(
+    frame: &mut Frame,
+    theme: &Theme,
+    area: Rect,
+    headline: &str,
+    detail: Vec<Line<'static>>,
+    shortcuts: &[(&str, &str)],
+    scroll: usize,
+) -> (usize, usize) {
+    empty_state_in(frame, theme, column(area), area, headline, detail, shortcuts, scroll)
+}
+
+/// [`empty_state_of`] in a column of `wide` columns, see [`column_of`].
+#[allow(clippy::too_many_arguments)]
+pub fn empty_state_in(
+    frame: &mut Frame,
+    theme: &Theme,
+    wide: u16,
+    area: Rect,
+    headline: &str,
+    detail: Vec<Line<'static>>,
+    shortcuts: &[(&str, &str)],
+    scroll: usize,
+) -> (usize, usize) {
+    let width = wide as usize;
+    let bold = Style::default().fg(theme.text).add_modifier(Modifier::BOLD);
     // Each line with whether it stands in the middle. The text stays in one column.
     let mut lines: Vec<(Line<'static>, bool)> =
         crate::views::wrap(headline, width).into_iter().map(|l| (Line::styled(l, bold), true)).collect();
     if !detail.is_empty() {
         lines.push((Line::default(), false));
         let short = detail.len() == 1;
-        lines.extend(detail.iter().map(|l| (Line::styled(l.clone(), dim), short)));
+        lines.extend(detail.into_iter().map(|l| (l, short)));
     }
     if !shortcuts.is_empty() {
         lines.push((Line::default(), false));
@@ -289,9 +391,9 @@ pub fn empty_state(
     let viewport = area.height as usize;
     let top = scroll.min(total.saturating_sub(viewport));
     let above = (viewport.saturating_sub(total) / 2) as u16;
-    let left = area.x + (area.width - column(area)) / 2;
+    let left = area.x + (area.width - wide) / 2;
     for (i, (line, middle)) in lines.into_iter().skip(top).take(viewport).enumerate() {
-        let at = Rect { x: left, y: area.y + above + i as u16, width: column(area), height: 1 };
+        let at = Rect { x: left, y: area.y + above + i as u16, width: wide, height: 1 };
         let line = if middle { line.centered() } else { line };
         frame.render_widget(Paragraph::new(line), at);
     }
@@ -300,7 +402,12 @@ pub fn empty_state(
 
 /// The columns of the text of [`empty_state`] in `area`, for text that is wrapped before.
 pub fn column(area: Rect) -> u16 {
-    area.width.saturating_sub(4).clamp(1, 76).min(area.width)
+    column_of(area, 76)
+}
+
+/// The columns of a text in `area` that is at most `most` columns wide.
+pub fn column_of(area: Rect, most: u16) -> u16 {
+    area.width.saturating_sub(4).clamp(1, most).min(area.width)
 }
 
 #[cfg(test)]

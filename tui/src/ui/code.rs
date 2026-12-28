@@ -1,9 +1,10 @@
 //! A line of source code with its strings, comments, numbers and keywords told apart.
 
+use super::draw;
 use super::theme::Theme;
 use crate::highlight::{Kind, Mark};
 use ratatui::style::{Modifier, Style};
-use ratatui::text::Span;
+use ratatui::text::{Line, Span};
 
 pub fn style_of(kind: Kind, theme: &Theme) -> Style {
     match kind {
@@ -38,6 +39,25 @@ pub fn spans(line: &str, marks: &[Mark], skip: usize, theme: &Theme) -> Vec<Span
         spans.push(Span::styled(line[at..].to_string(), plain));
     }
     spans
+}
+
+/// A row of source code with its number. The line that is looked at has a `bar` at its left and
+/// is filled over `width` columns.
+pub fn numbered(
+    theme: &Theme,
+    number: usize,
+    digits: usize,
+    code: Vec<Span<'static>>,
+    width: usize,
+    bar: Option<Style>,
+) -> Line<'static> {
+    let (style, number_style) = match bar {
+        Some(_) => (theme.chosen_line(), Style::default().fg(theme.text).add_modifier(Modifier::BOLD)),
+        None => (Style::default(), Style::default().fg(theme.faint)),
+    };
+    let mut spans = vec![Span::styled(format!("{number:digits$} "), number_style)];
+    spans.extend(code);
+    draw::filled(spans, width, style, bar)
 }
 
 #[cfg(test)]

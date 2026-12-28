@@ -27,6 +27,11 @@ impl App {
                         let len = self.flow_visible.len();
                         Some((&mut self.flow_state, len))
                     }
+                    // The reason of a start that did not work is scrolled like a list without end.
+                    // Drawing keeps the first line within the text.
+                    Screen::Start if self.start_problem().is_some() => {
+                        Some((&mut self.output_state, usize::MAX))
+                    }
                     // Starter questions in the empty Output panel (atom and non-atom alike).
                     Screen::Start if !self.starter_questions.is_empty() => {
                         let len = self.starter_questions.len();

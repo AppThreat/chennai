@@ -21,7 +21,7 @@ fn project(app: &App) -> String {
 }
 
 /// The language in words, where the analysis names it by the frontend of atom.
-fn language(app: &App) -> String {
+pub(super) fn language(app: &App) -> String {
     let named = app.project_language.as_deref().unwrap_or(&app.summary.language);
     let words = match named.to_ascii_uppercase().as_str() {
         "PYTHONSRC" | "PYTHON" => "Python",
@@ -38,7 +38,7 @@ fn language(app: &App) -> String {
 }
 
 /// A number with its thousands set apart.
-fn grouped(count: i64) -> String {
+pub(super) fn grouped(count: i64) -> String {
     let digits = count.unsigned_abs().to_string();
     let mut out = String::from(if count < 0 { "-" } else { "" });
     for (i, digit) in digits.chars().enumerate() {
@@ -115,20 +115,28 @@ pub(super) fn render(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, co
     right.extend(severities(app, theme));
     right.push(Span::raw(" "));
     let dim = Style::default().fg(theme.dim);
-    let mut left = vec![accent_chip(theme, "chennai"), Span::raw(" ")];
-    let room = width.saturating_sub(spans_width(&right) + spans_width(&left) + 1);
-    let bold = Style::default().fg(theme.text).add_modifier(Modifier::BOLD);
-    left.push(Span::styled(cut(&project(app), room.clamp(8, 40)), bold));
+    // The strip above has the chip of the program and the name of each project.
+    let mut left = Vec::new();
+    if !app.under_strip {
+        left.push(accent_chip(theme, "chennai"));
+        left.push(Span::raw(" "));
+        let room = width.saturating_sub(spans_width(&right) + spans_width(&left) + 1);
+        let bold = Style::default().fg(theme.text).add_modifier(Modifier::BOLD);
+        left.push(Span::styled(cut(&project(app), room.clamp(8, 40)), bold));
+    }
     // What does not fit is left out, the counts before the language.
     let fits = |left: &[Span], more: &str| spans_width(left) + more.chars().count() + spans_width(&right) <= width;
-    let spoken = format!("  {}", language(app));
-    if spoken.len() > 2 && fits(&left, &spoken) {
+    // Under the strip the line begins where the text of the chip above it does.
+    let apart = if app.under_strip { " " } else { "  " };
+    let spoken = format!("{apart}{}", language(app));
+    if spoken.trim() != "" && fits(&left, &spoken) {
         left.push(Span::styled(spoken, dim));
     }
     let counted = counts(app);
     if !counted.is_empty() {
         let marker = if collapsed { "\u{25b8} " } else { "" };
-        let shown = format!("  {marker}{counted}");
+        let gap = if left.is_empty() { " " } else { "  " };
+        let shown = format!("{gap}{marker}{counted}");
         if fits(&left, &shown) {
             left.push(Span::styled(shown, Style::default().fg(theme.faint)));
         }

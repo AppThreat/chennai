@@ -30,10 +30,12 @@ From the folder that holds `shop` and `worker`:
 chennai shop worker
 ```
 
-The top line names each project and what it is doing. `!` marks one that waits for you, and `~` one that is working:
+A strip at the top has a chip for each project, with its number and name. `!` marks one that asks a question, a turning
+spinner one that is working, and `✗` one where something failed. What the other project is doing is written after its
+chip:
 
 ```
-1  shop: 6 findings   2! worker: asks a question
+ chennai   1 ○ shop   2 ! worker  asks a question
 ```
 
 Ctrl+T is the key that leads everything about several projects. It shows the list of the keys that may follow.
@@ -49,7 +51,7 @@ Generate one for analysis?  This will:
   2. Run atom --with-data-deps ...
 ```
 
-Press `y`. When the analysis and the rules are done, the line reads `worker: 1 finding`. Press Ctrl+T and `t` for
+Press `y`. When the analysis and the rules are done, the screen has one finding. Press Ctrl+T and `t` for
 the list of projects, with their paths and finding counts. Enter goes to one, Esc leaves the list, and Ctrl+T twice
 goes back to the project before.
 
@@ -59,14 +61,16 @@ Go to `shop` with Ctrl+T `1`. Press Ctrl+T `s` to start a scan and Ctrl+T `b` to
 keep reading findings. Then press Ctrl+T `j` for the workflows page:
 
 ```
-#1  shop  done  1s  0 tok  6 found  scan done
-#2  shop  done  ...                 bom done
+   #   kind     project  state       time found  tokens
+ ✓ #1  scan     shop     done          1s     6       -
+ ✓ #2  bom      shop     done          3s     0       -
 ```
 
-The line below the chosen run names its folder, under `.chen/chennai-reports/runs/`. Press `l` to read its log, Esc
-to return, and Enter to open the result. `x` stops a run, `r` starts it again and Delete removes it.
+Beside the list, or below it on a narrow terminal, are the stages of the chosen run, the folder it wrote to under
+`.chen/chennai-reports/runs/` and the end of its log. Press `l` to read the whole log, Esc to return, and Enter to open
+the result. `x` stops a run, `r` starts it again and Delete removes it.
 
-![Three projects in the top line and the workflows page](../images/terminal-workflows.svg)
+![Three projects in the strip at the top and the workflows page](../images/terminal-workflows.svg)
 
 ## Runs that need a model
 
