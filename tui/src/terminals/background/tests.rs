@@ -37,7 +37,7 @@ fn a_terminal_without_a_color_or_with_a_broken_one_gives_none() {
 fn a_late_answer_is_not_taken_for_typing() {
     let alt = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT);
     let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
-    let mut late = Late::new();
+    let mut late = Late::new(false);
     assert!(!late.takes(&key('a')));
     assert!(late.takes(&alt(']')));
     assert!("11;rgb:0/0/0".chars().all(|c| late.takes(&key(c))));
@@ -104,4 +104,16 @@ mod pty {
         assert!(took >= WAIT && took < Duration::from_secs(1), "{took:?}");
         assert_eq!((answer.color, answer.late, chars(&answer.typed).as_str()), (None, true, "q"));
     }
+}
+
+#[test]
+fn an_answer_that_is_cut_off_goes_on_later_and_is_not_typed() {
+    let answer = sorted(b"j\x1b]11;rgb:1e1e/22");
+    assert!(answer.begun && answer.late && answer.color.is_none());
+    assert_eq!(answer.typed.len(), 1);
+    let mut late = Late::new(answer.begun);
+    for c in "22/2727\\".chars() {
+        assert!(late.takes(&KeyCode::Char(c).into()), "{c}");
+    }
+    assert!(!late.takes(&KeyCode::Char('q').into()));
 }

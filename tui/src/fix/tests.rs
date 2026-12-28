@@ -67,6 +67,7 @@ fn a_sealed_run_says_what_it_found_and_a_file_of_the_project_does_not() {
     let shown = &project.load().proposals[0];
     assert_eq!(shown.verdict, None);
     assert!(shown.warnings[0].contains("may have come with the project"), "{:?}", shown.warnings);
+    assert!(shown.why.is_empty(), "{:?}", shown.why);
 
     // A patch that was changed after the run wrote it.
     let project = Project::new();
@@ -75,6 +76,28 @@ fn a_sealed_run_says_what_it_found_and_a_file_of_the_project_does_not() {
     let shown = &project.load().proposals[0];
     assert_eq!(shown.verdict, None);
     assert!(shown.warnings[0].contains("was changed after"), "{:?}", shown.warnings);
+}
+
+#[test]
+fn what_a_project_brings_comes_after_what_a_run_wrote() {
+    let project = Project::new();
+    project.write("", DIFF, true);
+    for i in 0..MOST + 5 {
+        project.write(&format!("runs/2{i}"), DIFF, false);
+    }
+    let loaded = project.load();
+    assert_eq!(loaded.proposals.len(), MOST);
+    assert_eq!(loaded.proposals[0].verdict, Some(Verdict::Verified));
+    assert!(loaded.proposals[1..].iter().all(|p| !p.trusted));
+}
+
+#[test]
+fn a_patch_that_does_more_than_change_lines_has_no_command_and_says_so() {
+    let project = Project::new();
+    project.write("", &DIFF.replace("--- a/app.py", "old mode 100644\nnew mode 100755\n--- a/app.py"), true);
+    let shown = &project.load().proposals[0];
+    assert!(shown.command.is_err());
+    assert!(shown.warnings.iter().any(|w| w.contains("old mode 100644")), "{:?}", shown.warnings);
 }
 
 #[test]

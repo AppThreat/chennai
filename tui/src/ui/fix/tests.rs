@@ -8,6 +8,7 @@ use crate::ui::theme::Theme;
 fn proposal(number: usize, verdict: Option<Verdict>) -> Proposal {
     let patch = "--- a/a.py\n+++ b/a.py\n@@ -1,2 +1,2 @@\n import os\n-os.system(\"cat \" + name)\n+run([\"cat\", name])\n";
     Proposal {
+        trusted: true,
         number,
         verdict,
         title: "Run without a shell".into(),

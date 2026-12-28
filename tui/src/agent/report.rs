@@ -223,6 +223,9 @@ pub struct Report {
     /// Set when the run was limited to a change.
     #[serde(default)]
     pub change: Option<ChangeInfo>,
+    /// Set when the user gave the audit an objective, which can be about a part of the project.
+    #[serde(default)]
+    pub objective: Option<String>,
     /// The move to post-quantum cryptography. `None` when nothing looked for cryptography.
     #[serde(default)]
     pub post_quantum: Option<Vec<TransitionItem>>,
@@ -326,6 +329,7 @@ impl Report {
             coverage: Coverage::default(),
             checked_paths: Vec::new(),
             change: None,
+            objective: None,
             post_quantum: None,
         }
     }
@@ -411,6 +415,9 @@ pub fn render(
             // Left out when there is none, so that other documents do not change.
             if !run.checked_paths.is_empty() {
                 document["checked_paths"] = json!(run.checked_paths);
+            }
+            if let Some(objective) = &run.objective {
+                document["objective"] = json!(objective);
             }
             document
         }

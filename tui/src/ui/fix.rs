@@ -186,7 +186,7 @@ fn items(theme: &Theme, proposal: &Proposal, width: usize, side_by_side: bool) -
         out.push(Item::Text(Line::default()));
     }
     if !proposal.explanation.is_empty() {
-        out.push(Item::Text(Line::styled("What it does", bold)));
+        out.push(Item::Text(Line::styled(if proposal.trusted { "What it does" } else { "What the file says it does" }, bold)));
         wrapped(&mut out, &proposal.explanation, width, text, 2);
     }
     if !proposal.why.is_empty() {

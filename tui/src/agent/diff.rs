@@ -81,7 +81,9 @@ pub fn diff(old: &Report, new: &Report) -> Diff {
     };
     let (before, after) = (by_fingerprint(old), by_fingerprint(new));
     // A run about a change says nothing about the findings elsewhere.
-    let complete = new.coverage.complete && new.change.is_none();
+    // Neither does one with an objective of its own, unless the old one had the same.
+    let narrower = new.objective.is_some() && new.objective != old.objective;
+    let complete = new.coverage.complete && new.change.is_none() && !narrower;
     let mut diff = Diff {
         schema: SCHEMA,
         new_complete: new.coverage.complete,
@@ -98,6 +100,11 @@ pub fn diff(old: &Report, new: &Report) -> Diff {
             "The new run looked only at the change since {}, so findings elsewhere are not seen.",
             change.since
         ));
+    }
+    if narrower {
+        diff.notes.push(
+            "The new run had an objective of its own, so what lies outside of it is not seen.".to_string(),
+        );
     }
     if !new.coverage.complete {
         diff.notes.push(
@@ -282,6 +289,18 @@ mod tests {
         let diff = diff(&old, &new);
         assert_eq!((diff.no_longer_reported.len(), diff.not_seen.len()), (0, 1));
         assert!(diff.notes[0].contains("since origin/main"), "{:?}", diff.notes);
+    }
+
+    #[test]
+    fn a_run_with_an_objective_says_nothing_about_what_lies_outside() {
+        let mut old = report(vec![finding("elsewhere", "b.py", 2, ProofState::Proven)], true);
+        let mut new = report(vec![], true);
+        new.objective = Some("Look at the login".into());
+        let narrow = diff(&old, &new);
+        assert_eq!((narrow.no_longer_reported.len(), narrow.not_seen.len()), (0, 1));
+        assert!(narrow.notes[0].contains("objective"), "{:?}", narrow.notes);
+        old.objective = new.objective.clone();
+        assert_eq!(diff(&old, &new).no_longer_reported.len(), 1);
     }
 
     #[test]

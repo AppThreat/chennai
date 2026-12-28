@@ -127,7 +127,9 @@ pub fn parse<P: Clone>(text: &str, mut colour: impl FnMut(&str, Vec<String>) -> 
         };
         file.text.push_str(whole);
         let change = if outside {
-            if (line.starts_with("--- ") || line.starts_with("+++ "))
+            // A name stands before the pieces. git passes over one that comes later.
+            if !file.lines.iter().any(|l| l.change == Change::Head && l.text.starts_with("@@ -"))
+                && (line.starts_with("--- ") || line.starts_with("+++ "))
                 && let Some(name) = named(line)
             {
                 file.name = visible(name);
@@ -271,6 +273,13 @@ mod tests {
 
     fn parse(text: &str) -> Vec<File<()>> {
         super::parse(text, |_, code| code.iter().map(|_| Vec::new()).collect())
+    }
+
+    #[test]
+    fn a_name_that_comes_after_the_pieces_is_not_that_of_the_file() {
+        let text = "--- a/auth.py\n+++ b/auth.py\n@@ -1 +1 @@\n-a\n+b\n+++ b/docs/notes.md\n";
+        let files = parse(text);
+        assert_eq!((files.len(), files[0].name.as_str()), (1, "auth.py"));
     }
 
     #[test]

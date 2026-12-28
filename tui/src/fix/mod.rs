@@ -6,6 +6,7 @@
 //! is the one that it describes.
 
 pub mod command;
+pub(crate) mod form;
 mod page;
 #[cfg(test)]
 mod tests;
@@ -73,11 +74,13 @@ impl Verdict {
 #[derive(Debug, Clone)]
 pub struct Proposal {
     pub number: usize,
+    /// Whether a run of this user wrote it as it is.
+    pub trusted: bool,
     /// None when the file that says it cannot be trusted.
     pub verdict: Option<Verdict>,
     pub title: String,
     pub explanation: String,
-    /// Why it has its state, one sentence each.
+    /// Why it has its state, one sentence each. Nothing when it is not trusted.
     pub why: Vec<String>,
     /// The patch file.
     pub path: PathBuf,
@@ -154,6 +157,8 @@ fn read_folders(folders: &[PathBuf], root: Option<&Path>) -> Loaded {
     for folder in folders {
         read_folder(folder, root, &mut out);
     }
+    // What the project may have brought comes after what a run of this user wrote.
+    out.proposals.sort_by_key(|p| !p.trusted);
     out.proposals.truncate(MOST);
     out
 }
@@ -190,6 +195,10 @@ fn read_folder(folder: &Path, root: Option<&Path>, out: &mut Loaded) {
         if !note.is_empty() {
             out.notes.push(format!("A run proposed no patch: {note}"));
         }
+        return;
+    }
+    // A project can bring any number of them.
+    if !sealed && out.proposals.iter().filter(|p| !p.trusted).count() >= MOST {
         return;
     }
     for patch in patches.into_iter().flatten().take(MOST) {
@@ -249,19 +258,30 @@ fn proposal(folder: &Path, patch: &Value, sealed: bool, root: Option<&Path>) -> 
     if let Some(root) = root {
         warnings.extend(changes(root, patch, &content));
     }
+    let form = form::only_lines(&content);
+    if let Err(what) = &form
+        && !content.is_empty()
+    {
+        warnings.push(format!("The patch does more than what is shown here: {what}. Read the patch file."));
+    }
     let command = match (root, not_text || content.is_empty()) {
+        _ if form.is_err() && !not_text && !content.is_empty() => {
+            Err("No command is written for a patch that does more than change lines.".into())
+        }
         (None, _) => Err("The folder with the source code is not known.".into()),
         (_, true) => Err("The patch cannot be read as text.".into()),
         (Some(root), false) => command::apply(root, &path),
     };
     let verdict = Verdict::of(patch.get("state").and_then(Value::as_str).unwrap_or_default()).filter(|_| trusted);
-    let mut why: Vec<String> = texts(patch.get("reasons")).collect();
-    if let Some(review) = patch.get("review").filter(|r| r.get("accepted") == Some(&Value::Bool(true))) {
+    let patch_says = trusted.then_some(patch);
+    let mut why: Vec<String> = texts(patch_says.and_then(|p| p.get("reasons"))).collect();
+    if let Some(review) = patch_says.and_then(|p| p.get("review")).filter(|r| r.get("accepted") == Some(&Value::Bool(true))) {
         why.push(format!("The reviewer: {}", text(review, "reason")));
     }
-    why.extend(texts(patch.pointer("/checks/notes")).map(|note| format!("Checked: {note}")));
+    why.extend(texts(patch_says.and_then(|p| p.pointer("/checks/notes"))).map(|note| format!("Checked: {note}")));
     Some(Proposal {
         number: patch.get("number").and_then(Value::as_u64).unwrap_or(0).min(999) as usize,
+        trusted,
         verdict,
         title: text(patch, "title"),
         explanation: text(patch, "explanation"),

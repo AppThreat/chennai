@@ -80,8 +80,6 @@ struct FileConfig {
     /// The terminal that chennai opens. Any value is taken here, so that a wrong one does not
     /// lose the rest of the file; [`crate::terminals::resolve`] reports it.
     terminal: Option<toml::Value>,
-    /// The colors of the interfaces. Any value is taken, as for `terminal`.
-    theme: Option<toml::Value>,
 }
 
 /// The `[limits]` table of the config file: how much an interface with several sessions does at
@@ -286,7 +284,9 @@ impl Config {
 
     /// `theme` of the config file of the user: a word, or why it is none.
     pub fn theme() -> Option<Result<String, String>> {
-        Self::load_file().theme.map(|value| match value.as_str().map(str::trim) {
+        // By itself, so that a wrong value of another key does not take it away.
+        let table = std::fs::read_to_string(Self::config_path()).ok()?.parse::<toml::Table>().ok()?;
+        table.get("theme").map(|value| match value.as_str().map(str::trim) {
             Some(word) if !word.is_empty() => Ok(word.to_string()),
             _ => Err(format!("theme in {} is not the name of a theme", Self::config_path().display())),
         })

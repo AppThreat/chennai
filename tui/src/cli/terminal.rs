@@ -169,7 +169,7 @@ pub fn run(mut hub: Hub, asked: Asked, split: Option<Kind>) -> Result<(), Box<dy
     for key in std::mem::take(&mut answer.typed) {
         sessions::key(&mut hub, &mut view, key);
     }
-    let late = answer.late.then(Late::new);
+    let late = answer.late.then(|| Late::new(answer.begun));
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
     let backend = outside::screen::Screen::new(stdout);

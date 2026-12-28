@@ -23,6 +23,8 @@ pub struct Answer {
     pub typed: Vec<KeyEvent>,
     /// Whether the terminal did not answer in time, so that its answer may still come.
     pub late: bool,
+    /// Whether the answer had begun, so that what comes next is the rest of it.
+    pub begun: bool,
 }
 
 /// Ask the terminal that reads `output` and writes `input`, and wait at most `wait`.
@@ -94,6 +96,12 @@ fn sorted(bytes: &[u8]) -> Answer {
     let mut at = 0;
     while at < bytes.len() {
         let rest = &bytes[at..];
+        // Nobody types the start of an answer, so what is cut off there goes on later.
+        let whole = rest.iter().skip(2).any(|b| matches!(b, 7 | b'\\'));
+        if rest.starts_with(b"\x1b]") && !whole && !rest[2..].windows(3).any(|w| w == b"\x1b[?") {
+            answer.begun = true;
+            break;
+        }
         if rest.starts_with(b"\x1b]11;") {
             // It ends with BEL or ESC \. A part of an answer is not typed text either.
             let body = &rest[5..];
@@ -171,8 +179,9 @@ pub struct Late {
 }
 
 impl Late {
-    pub fn new() -> Late {
-        Late { until: Instant::now() + Duration::from_secs(5), inside: None }
+    /// `begun` when a part of the answer has been read.
+    pub fn new(begun: bool) -> Late {
+        Late { until: Instant::now() + Duration::from_secs(5), inside: begun.then_some(0) }
     }
 
     /// Whether `key` is a part of the late answer.
@@ -184,7 +193,8 @@ impl Late {
             self.inside = starts.then_some(0);
             return starts;
         };
-        let ends = alt && key.code == KeyCode::Char('\\') || ctrl && key.code == KeyCode::Char('g');
+        // The answer holds no backslash. Its `Esc` can have been read before.
+        let ends = key.code == KeyCode::Char('\\') || ctrl && key.code == KeyCode::Char('g');
         // An answer is short, so that a key that only looks like its start cannot take all others.
         self.inside = (!ends && taken < 40).then_some(taken + 1);
         true
@@ -193,7 +203,7 @@ impl Late {
 
 impl Default for Late {
     fn default() -> Self {
-        Late::new()
+        Late::new(false)
     }
 }
 

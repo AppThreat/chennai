@@ -5,9 +5,9 @@ use super::places::look;
 use super::{Links, Settings, Terminal, uri};
 use crate::agent::finding::Finding;
 use crate::agent::markdown::{inline, visible};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::IsTerminal;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A place as the reports name it.
 pub type Place<'a> = (&'a str, Option<u32>);
@@ -36,42 +36,49 @@ pub fn printed<'a>(text: &str, places: impl Iterator<Item = Place<'a>>, root: &P
     }
 }
 
-/// The forms in which a report names `file` at `line`: as it is, as code and escaped for Markdown.
-fn forms(file: &str, line: u32) -> impl Iterator<Item = String> {
+/// The forms in which a report names `file`, before the line: as it is, as code and escaped for
+/// Markdown.
+fn forms(file: &str) -> [String; 3] {
     let plain = visible(file);
-    [format!("{plain}:{line}"), format!("`{plain}`:{line}"), format!("{}:{line}", inline(file))].into_iter()
+    [format!("`{plain}`"), plain, inline(file)]
 }
 
+/// One pass over `text`: where it has `:` and a number, what stands before is looked up among the
+/// files that have a place at that line.
 fn linked<'a>(text: &str, places: impl Iterator<Item = Place<'a>>, root: &Path, links: &Links) -> String {
-    let mut targets = BTreeMap::new();
+    let mut at_line: BTreeMap<u32, BTreeSet<&str>> = BTreeMap::new();
     for (file, line) in places {
-        let Some(line) = line else { continue };
-        if forms(file, line).all(|form| !text.contains(&form)) {
-            continue;
-        }
-        let Some((path, folder)) = look(root, file) else { continue };
-        let Some(target) = links.target(&path, Some(line), folder) else { continue };
-        for form in forms(file, line) {
-            targets.insert(form, target.clone());
+        if let Some(line) = line.filter(|_| !file.is_empty()) {
+            at_line.entry(line).or_default().insert(file);
         }
     }
-    // Where each form stands, the longest first at one start, and none inside another.
-    let mut found: Vec<(usize, usize, &String)> = targets
-        .iter()
-        .flat_map(|(form, target)| text.match_indices(form.as_str()).map(move |(at, _)| (at, form.len(), target)))
-        .collect();
-    found.sort_by_key(|&(at, length, _)| (at, usize::MAX - length));
+    let files: BTreeSet<&str> = at_line.values().flatten().copied().collect();
+    let forms: BTreeMap<&str, [String; 3]> = files.into_iter().map(|file| (file, forms(file))).collect();
+    let mut looked: BTreeMap<&str, Option<(PathBuf, bool)>> = BTreeMap::new();
     let part_of_a_name = |c: char| c.is_alphanumeric() || "_-./\\".contains(c);
     let (mut out, mut done) = (String::with_capacity(text.len()), 0);
-    for (at, length, target) in found {
-        let end = at + length;
-        let inside = text[..at].ends_with(part_of_a_name) || text[end..].starts_with(|c: char| c.is_ascii_digit());
-        if at < done || inside {
+    for (colon, _) in text.match_indices(':') {
+        let digits = text[colon + 1..].bytes().take_while(u8::is_ascii_digit).count();
+        let end = colon + 1 + digits;
+        // As it is printed, which is without a zero in front.
+        let Ok(line) = text[colon + 1..end].parse::<u32>() else { continue };
+        if text[colon + 1..].starts_with('0') {
             continue;
         }
-        out += &text[done..at];
-        out += &uri::open(target);
-        out += &text[at..end];
+        let Some(files) = at_line.get(&line) else { continue };
+        let before = &text[..colon];
+        let named = files.iter().flat_map(|file| forms[file].iter().map(move |form| (form.len(), *file, form)));
+        let Some((length, file, _)) = named.filter(|(_, _, form)| before.ends_with(form.as_str())).max() else { continue };
+        let from = colon - length;
+        if from < done || text[..from].ends_with(part_of_a_name) {
+            continue;
+        }
+        let found = looked.entry(file).or_insert_with(|| look(root, file));
+        let Some((path, folder)) = found else { continue };
+        let Some(target) = links.target(path, Some(line), *folder) else { continue };
+        out += &text[done..from];
+        out += &uri::open(&target);
+        out += &text[from..end];
         out += uri::CLOSE;
         done = end;
     }
@@ -105,5 +112,16 @@ mod tests {
         assert_eq!(plain, text);
         assert_eq!(shown, ["`src/app.py`:3", "app.py:1", "my\\_db.py:4"]);
         assert!(out.contains("/src/app.py\x1b\\") && !out.contains("gone.py\x1b"));
+    }
+
+    #[test]
+    fn a_large_report_is_linked_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let files: Vec<String> = (0..2000).map(|i| format!("src/part{i}/file.py")).collect();
+        let text: String = files.iter().map(|f| format!("- {f}:7 is a place like many others\n")).collect();
+        let places = (0..8).flat_map(|line| files.iter().map(move |f| (f.as_str(), Some(line + 1))));
+        let start = std::time::Instant::now();
+        assert_eq!(linked(&text, places, dir.path(), &Links::of(|_| None, "host".into())), text);
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 }

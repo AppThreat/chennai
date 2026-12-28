@@ -34,6 +34,9 @@ impl Links {
         let env = |name: &str| env(name).filter(|v| !v.trim().is_empty());
         let remote = env("SSH_CONNECTION").or_else(|| env("SSH_TTY")).is_some();
         let editor = env("VISUAL").or_else(|| env("EDITOR")).filter(|_| !remote);
+        // Windows takes a file with the name of a machine for one on the network, and Windows
+        // Terminal does not open those.
+        let host = if cfg!(windows) && !remote { String::new() } else { host };
         Links { host, editor: editor.as_deref().and_then(editor_of) }
     }
 
@@ -155,12 +158,15 @@ mod tests {
         if cfg!(windows) { (r"C:\shop", "C:/shop") } else { ("/shop", "shop") }
     }
 
+    /// The machine in the target of a file that is on this one.
+    const HOST: &str = if cfg!(windows) { "" } else { "box.local" };
+
     #[test]
     fn a_file_has_the_machine_in_its_target_and_no_character_that_could_end_the_link() {
         let (root, url) = folder();
         let path = Path::new(root).join("a b;#\u{1b}]8\u{e9}.py");
         let target = links(&[]).target(&path, Some(3), false).unwrap();
-        assert_eq!(target, format!("file://box.local/{url}/a%20b%3B%23%1B%5D8%C3%A9.py"));
+        assert_eq!(target, format!("file://{HOST}/{url}/a%20b%3B%23%1B%5D8%C3%A9.py"));
         assert!(open(&target).bytes().filter(|&b| b == 0x1b).count() == 2);
         assert_eq!(links(&[]).target(Path::new("relative"), None, false), None);
         assert_eq!(links(&[]).target(&Path::new(root).join("x".repeat(3000)), None, false), None);
@@ -177,8 +183,8 @@ mod tests {
             ("windsurf", format!("windsurf://file/{url}/app.py:7")),
             ("'/Apps/My Zed/zed' --wait", format!("zed://file/{url}/app.py:7")),
             ("idea", format!("idea://open?file={idea}/app.py&line=7")),
-            ("subl -w", format!("file://box.local/{url}/app.py")),
-            ("vim", format!("file://box.local/{url}/app.py")),
+            ("subl -w", format!("file://{HOST}/{url}/app.py")),
+            ("vim", format!("file://{HOST}/{url}/app.py")),
         ] {
             let target = links(&[("EDITOR", editor)]).target(&path, Some(7), false).unwrap();
             assert_eq!(target, expected, "{editor}");

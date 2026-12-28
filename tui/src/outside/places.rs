@@ -110,6 +110,44 @@ pub fn place(buffer: &Buffer, area: Rect, root: Option<&Path>, file: &str, line:
     }
 }
 
+/// Mark `file` where a row of `area` shows all of its path. This is for rows that can show any
+/// file, where a part of a path could be that of another one.
+pub fn whole(buffer: &Buffer, area: Rect, root: Option<&Path>, file: &str) {
+    let Some(root) = root.filter(|_| collecting() && !file.is_empty()) else { return };
+    let shown = crate::views::one_line(file);
+    let mut spots = Vec::new();
+    for row in area.intersection(buffer.area).rows() {
+        let symbols: Vec<&str> = (row.x..row.right()).map(|x| buffer[(x, row.y)].symbol()).collect();
+        let (text, columns) = text_and_columns(&symbols);
+        let alone = |from: usize| {
+            let mut after = text[from + shown.len()..].chars();
+            let next = after.next();
+            starts_a_name(&text, from)
+                && !next.is_some_and(of_a_path)
+                && !(next == Some('.') && after.next().is_some_and(of_a_path))
+        };
+        if let Some((from, _)) = text.match_indices(&*shown).find(|(from, _)| alone(*from)) {
+            let last = columns[from + shown.len() - 1];
+            let to = last + crate::ui::draw::width_of(symbols[last]).max(1);
+            spots.push((row.y, row.x + columns[from] as u16, row.x + to as u16));
+        }
+    }
+    if !spots.is_empty()
+        && let Some((path, folder)) = resolved(root, file)
+    {
+        add(buffer, &spots, &path, None, folder);
+    }
+}
+
+fn of_a_path(c: char) -> bool {
+    c.is_alphanumeric() || "_-/\\\u{2026}".contains(c)
+}
+
+/// Whether what begins at `from` is not the end of a longer name or path.
+fn starts_a_name(text: &str, from: usize) -> bool {
+    !text[..from].ends_with(|c| of_a_path(c) || c == '.')
+}
+
 /// Mark a folder that chennai made, such as that of a run, where a row of `area` shows it.
 pub fn folder(buffer: &Buffer, area: Rect, path: &Path) {
     let parent = path.parent().filter(|_| collecting());
@@ -144,9 +182,8 @@ fn add(buffer: &Buffer, spots: &[(u16, u16, u16)], path: &Path, line: Option<u32
     });
 }
 
-/// The columns of `symbols`, one for each cell, that show `file` at `line`.
-fn find(symbols: &[&str], file: &str, line: Option<u32>) -> Option<(usize, usize)> {
-    // The row as one text, with the column of every byte.
+/// The cells of a row as one text, with the column of every byte.
+fn text_and_columns(symbols: &[&str]) -> (String, Vec<usize>) {
     let mut text = String::new();
     let mut columns = Vec::new();
     let mut covered = 0;
@@ -159,6 +196,12 @@ fn find(symbols: &[&str], file: &str, line: Option<u32>) -> Option<(usize, usize
         columns.extend(std::iter::repeat_n(column, symbol.len()));
         text.push_str(symbol);
     }
+    (text, columns)
+}
+
+/// The columns of `symbols`, one for each cell, that show `file` at `line`.
+fn find(symbols: &[&str], file: &str, line: Option<u32>) -> Option<(usize, usize)> {
+    let (text, columns) = text_and_columns(symbols);
     let span = |from: usize, to: usize| {
         let last = columns[to - 1];
         (columns[from], last + crate::ui::draw::width_of(symbols[last]).max(1))
@@ -170,7 +213,11 @@ fn find(symbols: &[&str], file: &str, line: Option<u32>) -> Option<(usize, usize
     // A longer number behind it is another line.
     let ends = |end: usize| !text[end..].starts_with(|c: char| c.is_ascii_digit());
 
-    if let Some(from) = text.find(&whole).filter(|&from| ends(from + whole.len())) {
+    let stands = |form: &str| {
+        let mut all = text.match_indices(form).map(|(from, _)| from);
+        all.find(|&from| starts_a_name(&text, from) && ends(from + form.len()))
+    };
+    if let Some(from) = stands(&whole) {
         return Some(span(from, from + whole.len()));
     }
     // Cut: an ellipsis, before which the first folders can stand and after which the end stands.
@@ -193,7 +240,7 @@ fn find(symbols: &[&str], file: &str, line: Option<u32>) -> Option<(usize, usize
             return Some(span(from, after));
         }
     }
-    if let Some(from) = text.find(&named).filter(|&from| ends(from + named.len()) && name.len() >= 3) {
+    if let Some(from) = stands(&named).filter(|_| name.len() >= 3) {
         return Some(span(from, from + named.len()));
     }
     // The line alone, in the column of the lines at the right.
@@ -321,6 +368,44 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn a_row_with_any_file_links_only_to_the_whole_path_that_it_shows() {
+        let area = Rect::new(0, 0, 30, 1);
+        for (row, file, links) in [
+            ("  > read api/config.py", "api/config.py", true),
+            ("  > read api/config.py", "config.py", false),
+            ("  > read api/config.py", "web/config.py", false),
+            ("  > read test_app.py", "app.py", false),
+            ("  > read app.py.bak", "app.py", false),
+            ("  > read \u{2026}/config.py", "web/config.py", false),
+        ] {
+            let mut buffer = Buffer::empty(area);
+            buffer.set_string(0, 0, row, ratatui::style::Style::default());
+            let dir = tempfile::tempdir().unwrap();
+            for name in ["api", "web"] {
+                std::fs::create_dir(dir.path().join(name)).unwrap();
+                std::fs::write(dir.path().join(name).join("config.py"), "").unwrap();
+            }
+            for name in ["app.py", "config.py"] {
+                std::fs::write(dir.path().join(name), "").unwrap();
+            }
+            let mark = || {
+                begin(&Links::of(|_| None, "host".into()));
+                whole(&buffer, area, Some(dir.path()), file);
+                end(&buffer);
+                !take().is_empty()
+            };
+            let start = Instant::now();
+            let mut linked = mark();
+            // The file is looked up by another thread.
+            while !linked && start.elapsed() < Duration::from_millis(if links { 2000 } else { 60 }) {
+                std::thread::sleep(Duration::from_millis(5));
+                linked = mark();
+            }
+            assert_eq!(linked, links, "{row} {file}");
+        }
+    }
+
     #[test]
     fn only_files_inside_the_folder_are_looked_up() {
         let dir = tempfile::tempdir().unwrap();

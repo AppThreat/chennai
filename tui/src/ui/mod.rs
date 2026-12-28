@@ -303,6 +303,7 @@ mod tests {
         let fix = |loaded: bool| {
             let mut app = found();
             let proposal = crate::fix::Proposal {
+                trusted: true,
                 number: 1,
                 verdict: None,
                 title: odd.clone(),

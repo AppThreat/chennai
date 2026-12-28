@@ -224,6 +224,8 @@ pub struct RunRecord {
     pub groups: Vec<Group>,
     /// Set when only a change is audited.
     pub change: Option<std::sync::Arc<super::change::Change>>,
+    /// What the user asked an audit to look at, instead of the whole project.
+    pub objective: Option<String>,
     /// The fingerprints of findings with a path through that change, which may not be the path that
     /// the finding shows.
     pub changed_paths: std::collections::BTreeSet<String>,

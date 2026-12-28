@@ -122,7 +122,7 @@ fn failed(app: &App) -> bool {
         tasks.iter().any(|t| t.name != "cdxgen" && failed(t))
     });
     let again = app.analysis.note.as_deref().is_some_and(|n| n.contains("failed") || n.contains("could not be opened"));
-    task || again || !app.findings.missed.is_empty() || matches!(app.findings.progress, Progress::Failed(_))
+    task || again || matches!(app.findings.progress, Progress::Failed(_))
 }
 
 /// Put the events that came together into one notification. There is at least one.

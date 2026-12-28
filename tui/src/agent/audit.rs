@@ -230,8 +230,12 @@ pub fn run_audit_with(
     // The files of the run that is resumed, or else those of an earlier chennai.
     let root = Path::new(ctx.source_root.as_deref().unwrap_or("."));
     let resumed = if resume { RunState::last_audit(root) } else { None };
-    if let Some(state) = &resumed {
-        ctx.run.lock().unwrap().state = state.clone();
+    {
+        let mut run = ctx.run.lock().unwrap();
+        run.objective = objective.map(str::to_string);
+        if let Some(state) = &resumed {
+            run.state = state.clone();
+        }
     }
     ctx.run_state().is_an_audit();
     let saved = |name: &str| match &resumed {

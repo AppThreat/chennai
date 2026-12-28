@@ -22,12 +22,16 @@ pub(super) fn mark(frame: &mut Frame, app: &App, area: Rect) {
         AgentEntry::ToolCall { input, .. } => Some(input),
         _ => None,
     });
-    for input in inputs.take(CALLS) {
-        for name in ["path", "file", "file_path"] {
-            let Some(file) = input.get(name).and_then(serde_json::Value::as_str) else { continue };
-            for &row in &rows {
-                places::place(buffer, row, root, file, None);
-            }
+    let named = |input: &'_ serde_json::Value| {
+        ["path", "file", "file_path"].map(|name| input.get(name).and_then(|f| f.as_str()).map(str::to_string))
+    };
+    let mut files: Vec<String> = inputs.take(CALLS).flat_map(named).flatten().collect();
+    // Of two that a row shows, the longer one is marked last and stays.
+    files.sort_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
+    files.dedup();
+    for file in &files {
+        for &row in &rows {
+            places::whole(buffer, row, root, file);
         }
     }
 }

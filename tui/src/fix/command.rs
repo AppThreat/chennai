@@ -17,12 +17,16 @@ fn quoted(word: &str, windows: bool) -> Result<String, String> {
     if !word.is_empty() && word.chars().all(plain) {
         return Ok(word.into());
     }
-    Ok(match windows {
-        // Within double quotes cmd and PowerShell read `%`, `$` and a backtick.
-        true if !word.contains(['%', '$', '`', '"']) => format!("\"{word}\""),
-        true => format!("'{}'", word.replace('\'', "''")),
-        false => format!("'{}'", word.replace('\'', r"'\''")),
-    })
+    if !windows {
+        return Ok(format!("'{}'", word.replace('\'', r"'\''")));
+    }
+    // The command can be pasted into cmd or PowerShell, and only double quotes are quotes for
+    // both. What one of them reads within those has no form that is safe in the other. For
+    // PowerShell the curved double quotes are quotes too.
+    if word.contains(['%', '$', '`', '"', '!', '\u{201c}', '\u{201d}', '\u{201e}']) {
+        return Err("A path has characters that a shell of Windows reads, so no command is written for it.".into());
+    }
+    Ok(format!("\"{word}\""))
 }
 
 /// `git apply` of `patch` to the project in `root`, which works from any folder. A project that is
@@ -53,7 +57,10 @@ mod tests {
         assert_eq!(quoted("a/b-1.patch", false).unwrap(), "a/b-1.patch");
         assert_eq!(quoted("my dir/$(x)'", false).unwrap(), r"'my dir/$(x)'\'''");
         assert_eq!(quoted(r"C:\a b", true).unwrap(), "\"C:\\a b\"");
-        assert_eq!(quoted(r"C:\a$b'", true).unwrap(), r"'C:\a$b'''");
+        assert_eq!(quoted(r"C:\a & b'", true).unwrap(), "\"C:\\a & b'\"");
+        for bad in ["C:\\a$ & calc & b", "C:\\a\u{201d};calc;\u{201d}", "C:\\%PATH%", "C:\\a`b"] {
+            assert!(quoted(bad, true).is_err(), "{bad:?}");
+        }
         for bad in ["a\nb", "a\u{202e}b", "a\u{1b}[2J"] {
             assert!(quoted(bad, false).is_err(), "{bad:?}");
         }

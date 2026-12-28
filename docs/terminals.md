@@ -96,7 +96,7 @@ chennai opens no other terminal on Windows, and says so.
 
 In a terminal that understands `OSC 8` links, the places of files are links: in the findings list and the path of a finding, in the titles above code, in data flows and the details of a row, on the files that the agent's tools read, on the folder of a run in the workflows page, and in what `chennai scan`, `chennai triage` and `chennai diff` print to a terminal. Only files inside the project, and the folders that chennai made for its runs, become links. A symbolic link that leads out of the project is not one.
 
-A link is a `file://` address with the name of the machine. When `VISUAL`, or else `EDITOR`, is `code`, `code-insiders`, `cursor`, `windsurf`, `zed` or `idea`, the link has the URL scheme of that editor and the line, so that the editor opens at it. Sublime Text registers no scheme of its own, so `subl` gets a `file://` link. Over SSH the link is always a `file://` link with the name of the remote machine, which most terminals do not open.
+A link is a `file://` address with the name of the machine. On Windows it has no name, because Windows Terminal opens no file of a named machine. When `VISUAL`, or else `EDITOR`, is `code`, `code-insiders`, `cursor`, `windsurf`, `zed` or `idea`, the link has the URL scheme of that editor and the line, so that the editor opens at it. Sublime Text registers no scheme of its own, so `subl` gets a `file://` link. Over SSH the link is always a `file://` link with the name of the remote machine, which most terminals do not open.
 
 While chennai has the mouse, a plain click goes to chennai. These keys open a link instead:
 

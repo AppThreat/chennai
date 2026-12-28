@@ -60,8 +60,13 @@ pub fn hand_to_helper(context: Arc<ProjectContext>, text: &str) {
         super::environment::apply(&mut command);
         super::console::without_window(&mut command);
         let Ok(mut child) = command.spawn() else { return };
+        // `clip` reads bytes in the old code page of the console, unless they are UTF-16.
+        let bytes = match name {
+            "clip" => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            _ => text.into_bytes(),
+        };
         if let Some(mut input) = child.stdin.take() {
-            let _ = input.write_all(text.as_bytes());
+            let _ = input.write_all(&bytes);
         }
         let _ = child.wait();
     });

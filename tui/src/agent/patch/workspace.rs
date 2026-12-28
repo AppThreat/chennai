@@ -289,6 +289,7 @@ mod tests {
         let files = apply_edits(&work.path().join("new"), &edits).unwrap();
         assert_eq!(files, ["src/a.py", "src/new.py"]);
         let diff = Diff::between(work.path(), "base", "new", &files).unwrap();
+        assert_eq!(crate::fix::form::only_lines(&diff.text), Ok(()));
         assert_eq!(diff.now("src/a.py", 2), 3..4);
         assert_eq!(diff.now("src/a.py", 3), 4..6);
         assert_eq!(diff.now("src/a.py", 4), 6..7);
