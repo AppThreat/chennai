@@ -125,6 +125,12 @@ impl App {
             return;
         }
 
+        if t == ":triage" {
+            self.repl.record(&t, "triage of the undecided findings".into(), true);
+            self.start_triage();
+            return;
+        }
+
         // The findings and the views that every analysis has.
         if t.eq_ignore_ascii_case("findings") {
             self.repl.record(&t, "findings of the rules".into(), true);
@@ -784,7 +790,7 @@ pub fn looks_like_dsl_or_command(t: &str) -> bool {
     if lower == ":memory" || lower.starts_with(":memory ") {
         return true;
     }
-    if t == ":analyze" || t == ":session" || t.starts_with(":session ") || t.starts_with(":conversations") || crate::hub::parse_command(t).is_some() {
+    if t == ":analyze" || t == ":triage" || t == ":session" || t.starts_with(":session ") || t.starts_with(":conversations") || crate::hub::parse_command(t).is_some() {
         return true;
     }
     // DSL prefix.

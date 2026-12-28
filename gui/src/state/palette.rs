@@ -119,6 +119,8 @@ fn name_in_window(entry: &Entry) -> Option<String> {
     let key = match entry.action() {
         // The window has its own keys, menu and way to leave.
         Some(Action::Help | Action::Quit | Action::NextView | Action::PreviousView) => return None,
+        // The window has no triage and shows patches with its workflows.
+        Some(Action::Triage | Action::Fix) => return None,
         Some(Action::Accept) => "a",
         Some(Action::Dismiss) => "x",
         Some(Action::Postpone) => "z",

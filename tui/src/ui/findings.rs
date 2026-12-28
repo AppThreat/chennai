@@ -52,29 +52,7 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
         None => area,
     };
     findings.list_area = Some(area);
-    let area = match &findings.asking {
-        Some(reason) => {
-            let [rest, line] = Layout::vertical([Constraint::Min(3), Constraint::Length(3)]).areas(area);
-            let name = findings.selected().map(name_of).unwrap_or_default();
-            let asked = "Why is it dismissed? Enter records, Esc cancels:";
-            let room = (line.width as usize).saturating_sub(asked.len() + 5);
-            let title = Line::from(vec![
-                Span::raw(format!(" {asked} ")),
-                Span::styled(format!("{} ", cut(&name, room)), Style::default().fg(theme.dim)),
-            ]);
-            let panel = Framed::new(line, title, focused);
-            let inner = panel.inner();
-            draw::frame_panels(frame, theme, &[panel]);
-            let typed = cut_start(&one_line(reason), (inner.width as usize).saturating_sub(4));
-            let text = Line::from(vec![
-                Span::styled(" \u{203a} ", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
-                Span::styled(format!("{typed}_"), Style::default().fg(theme.text)),
-            ]);
-            frame.render_widget(Paragraph::new(text), inner);
-            rest
-        }
-        None => area,
-    };
+    let area = render_reason(frame, findings, theme, area, focused);
 
     if findings.all.is_empty() {
         render_without(frame, findings, theme, area, turning, focused);
@@ -201,6 +179,30 @@ fn render_beside(
         }
     }
     findings.list_area = Some(list_hit);
+}
+
+/// The box in which the reason for dismissing the chosen finding is typed, at the bottom of
+/// `area`. Returns what is left of it.
+pub(super) fn render_reason(frame: &mut Frame, findings: &Findings, theme: &Theme, area: Rect, focused: bool) -> Rect {
+    let Some(reason) = &findings.asking else { return area };
+    let [rest, line] = Layout::vertical([Constraint::Min(3), Constraint::Length(3)]).areas(area);
+    let name = findings.selected().map(name_of).unwrap_or_default();
+    let asked = "Why is it dismissed? Enter records, Esc cancels:";
+    let room = (line.width as usize).saturating_sub(asked.len() + 5);
+    let title = Line::from(vec![
+        Span::raw(format!(" {asked} ")),
+        Span::styled(format!("{} ", cut(&name, room)), Style::default().fg(theme.dim)),
+    ]);
+    let panel = Framed::new(line, title, focused);
+    let inner = panel.inner();
+    draw::frame_panels(frame, theme, &[panel]);
+    let typed = cut_start(&one_line(reason), (inner.width as usize).saturating_sub(4));
+    let text = Line::from(vec![
+        Span::styled(" \u{203a} ", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+        Span::styled(format!("{typed}_"), Style::default().fg(theme.text)),
+    ]);
+    frame.render_widget(Paragraph::new(text), inner);
+    rest
 }
 
 /// Whether the list has the keys.
@@ -629,7 +631,7 @@ fn render_list(frame: &mut Frame, findings: &mut Findings, theme: &Theme, area: 
 
 /// The path as a line of places from the source to the sink, each with a mark, where it is and
 /// its code.
-fn render_path(frame: &mut Frame, findings: &mut Findings, theme: &Theme, inner: Rect, area: Rect, focused: bool) {
+pub(super) fn render_path(frame: &mut Frame, findings: &mut Findings, theme: &Theme, inner: Rect, area: Rect, focused: bool) {
     let severity = findings.selected().map_or(theme.high, |f| theme.severity(&f.severity));
     let places = findings.places_of_selected();
     let viewport = inner.height as usize;
@@ -714,7 +716,7 @@ fn scrolled(spans: Vec<Span<'static>>, mut columns: usize) -> impl Iterator<Item
     })
 }
 
-fn render_code(
+pub(super) fn render_code(
     frame: &mut Frame,
     findings: &mut Findings,
     highlights: &mut Cache,

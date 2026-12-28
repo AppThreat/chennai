@@ -11,6 +11,7 @@ mod list;
 mod markdown;
 mod nav;
 pub mod per_file;
+mod round;
 mod scan;
 mod text;
 
@@ -19,6 +20,7 @@ pub use decide::{Choice, Undo, name_of};
 pub use kept::found_by_audit;
 pub(crate) use kept::{Looked, as_recorded, still_counts};
 pub use list::Grouping;
+pub use round::{Counts, Did, Round};
 pub use markdown::markdown_of;
 pub use scan::Whole;
 pub use text::{explained_lines, notes_lines, plain_title, severity_mark, severity_name, short_title, without_findings};

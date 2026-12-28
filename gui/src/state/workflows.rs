@@ -172,7 +172,7 @@ fn result(folder: &Path) -> Content {
         all.push_str(&text);
         diffs.extend(diff::parse(&text));
     }
-    let odd = holds_hidden(&all);
+    let odd = diff::holds_hidden(&all);
     let notes = files.iter().filter(|p| p.ends_with("patches.md")).flat_map(|p| lines(folder, p)).flat_map(|l| wrapped(&l, 80)).collect();
     Content::Patch(Patch { files: diffs, notes, all, refused, odd })
 }
@@ -186,13 +186,6 @@ fn whole(path: &Path) -> Result<Vec<u8>, String> {
         return Err(format!("A file of the patch is larger than {} MiB.", MOST / 1024 / 1024));
     }
     Ok(bytes)
-}
-
-/// Whether `text` holds characters that change how it reads without being seen, beside the line
-/// ends and the mark at the start of a file that editors write.
-fn holds_hidden(text: &str) -> bool {
-    let plain = text.replace("\r\n", "\n").replace('\u{feff}', "");
-    visible(&plain) != plain
 }
 
 /// A line of words as lines of at most `width` characters, broken between words where it can be.

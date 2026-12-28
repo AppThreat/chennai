@@ -23,6 +23,8 @@ pub struct View {
     page: (chennai::hub::SessionId, usize),
     /// The theme and its picker. Without it the theme that is drawn with stays.
     pub appearance: Option<Appearance>,
+    /// The line of the workflows to go back to when the page of a run's patches is closed.
+    fix_back: Option<usize>,
 }
 
 pub fn draw(frame: &mut ratatui::Frame, hub: &mut Hub, view: &mut View, theme: &Theme) {
@@ -203,6 +205,10 @@ pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
     }
     let quit = hub.with_current(|driver| std::mem::take(&mut driver.app.should_quit));
     requested(hub, view);
+    let closed = hub.current().and_then(|s| s.driver()).is_some_and(|d| d.app.fix.is_none());
+    if closed && let Some(chosen) = view.fix_back.take() {
+        view.over = Over::Workflows { chosen };
+    }
     if quit == Some(true) {
         leave(hub, view);
     }
@@ -437,6 +443,10 @@ fn in_workflows(hub: &mut Hub, view: &mut View, key: KeyEvent, mut chosen: usize
             }
         }
         KeyCode::Enter => match job {
+            Some(Job::Past(past)) if past.kind() == "patch" => {
+                open_patches(hub, view, past.folder.clone(), &past.about(), chosen);
+                return;
+            }
             Some(Job::Past(past)) => {
                 view.over = read(past.kind(), &first(chennai::hub::workflow::results(&past.folder)), chosen);
                 return;
@@ -451,6 +461,12 @@ fn in_workflows(hub: &mut Hub, view: &mut View, key: KeyEvent, mut chosen: usize
         _ => {}
     }
     view.over = Over::Workflows { chosen };
+}
+
+/// Show the patches of a run with what each changes, and come back here afterwards.
+fn open_patches(hub: &mut Hub, view: &mut View, folder: PathBuf, about: &str, back: usize) {
+    let shown = hub.with_current(|driver| driver.app.open_run_fix(folder, about));
+    view.fix_back = shown.map(|()| back);
 }
 
 fn read(title: &str, files: &[PathBuf], back: usize) -> Over {
@@ -480,12 +496,18 @@ fn open_result(hub: &mut Hub, view: &mut View, number: u32, back: usize) {
     if shown {
         return;
     }
-    // A patch is its diffs and what was found out about them.
-    let files = match kind {
-        Kind::Patch(_) => files.into_iter().filter(|f| !f.ends_with(chennai::hub::workflow::LOG)).collect(),
-        _ => first(files),
-    };
-    view.over = read(kind.name(), &files, back);
+    if let Kind::Patch(finding) = &kind {
+        let Some((folder, at)) = hub.workflows().iter().find(|w| w.number == number).zip(hub.index_of(session))
+            .map(|(w, at)| (w.folder.clone(), at))
+        else {
+            return;
+        };
+        // The paths of the patch are those of the project that the run was for.
+        hub.switch_to(at);
+        open_patches(hub, view, folder, &finding.title, back);
+        return;
+    }
+    view.over = read(kind.name(), &first(files), back);
 }
 
 fn typing_path(hub: &mut Hub, view: &mut View, key: KeyEvent, mut typed: String) {

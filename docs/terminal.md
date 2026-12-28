@@ -36,6 +36,18 @@ Findings that are dismissed, postponed or in a baseline are at the end of the li
 
 `f` brings the findings back from any other view.
 
+### Triage
+
+`T` goes through the undecided findings one at a time, as does `:triage` in the REPL and "Triage the findings" in the palette. It takes what the list shows, in its order and with its filter and grouping, and starts at the chosen finding. The screen says which finding of how many this is and what was decided so far, and shows why the finding is dangerous, how it is usually fixed, its path and the code.
+
+`a` accepts, `x` dismisses (the reason is asked for), `z` postpones and `s` skips, and each goes to the next finding at once. `u` takes the last step back and returns to that finding. `n` and `p` walk the path, `e` gives the words the whole height and back, `o` opens the editor, `F` shows the patches, and Esc leaves with a summary. The list is then where it was.
+
+### Fixes
+
+`F` on a finding shows the patches that [`chennai patch`](audit.md#patches) or a patch workflow wrote for it, with the old code on the left and the new code on the right, or in one column below 100 columns. `[`, `]` and Tab change between patches, and each says its state and the reason. Without a patch, `r` starts a patch run. Enter on a patch run in the list of workflows opens the same page.
+
+chennai changes no code. The page gives the `git apply` command, and `y` copies it, with the clipboard of the terminal (OSC 52) and, outside SSH, with `tmux`, `pbcopy`, `clip`, `wl-copy` or `xclip` when there is one. The page warns when a file has changed since the patch was made, when the patch holds characters that are not seen, and when this chennai did not write the patch. Such a patch may have come with the project, so its state is not shown.
+
 A session opens the analysis that is there and compares it with the code beside the screen. When files have changed, or the folder was moved, chennai says so, analyzes the code again and then replaces the findings. `:analyze` does this on request. An atom or a report that you made yourself is used as it is.
 
 ## The palette
@@ -167,6 +179,8 @@ How much runs at once is set in the `[limits]` table of `~/.config/chennai/confi
 | ?                            | Show all keys and the commands for the REPL                 |
 | Ctrl+P                       | Search all views, commands, tools and findings              |
 | f                            | Show the findings                                           |
+| T                            | Triage the findings one at a time                           |
+| F                            | Show the fixes of a finding                                 |
 | v / V                        | Go to the next or the previous view                         |
 | n / p                        | Next or previous step of the path of a finding              |
 | e                            | Tell the finding in words                                   |
@@ -199,7 +213,8 @@ How much runs at once is set in the `[limits]` table of `~/.config/chennai/confi
 | Anywhere | Ctrl+C | Stop what is running, else leave as `q` does |
 | Anywhere | Alt+Left, Alt+Right | Go back or forward through the views, also while typing |
 | Panels | `?` | Overview of the keys |
-| Panels | `f`, `F` | Findings of the rules |
+| Panels | `f` | Findings of the rules |
+| Panels | `F` | Findings of the rules; in the findings, the fixes of the chosen one |
 | Panels | `v`, `V` | Next or previous view |
 | Panels | `d`, `D` | Data flows |
 | Panels | `r`, `R` | Data flows that have to do with a package |
@@ -222,6 +237,16 @@ How much runs at once is set in the `[limits]` table of `~/.config/chennai/confi
 | Findings | `/` | Search the findings by words |
 | Findings | `w` | Group by file, call, CWE or severity |
 | Findings | `o` | Open the place in `$VISUAL` or `$EDITOR` |
+| Findings | `T`, `F` | Triage one at a time, show the fixes |
+| Triage | `a`, `x`, `z`, `s`, `u` | Accept, dismiss, postpone, skip, undo |
+| Triage | `n`, `p`, `e`, `o`, `F` | Walk the path, show the words at full height, editor, fixes |
+| Triage | Up or `k`, Down or `j`, PageUp or `b`, PageDown or Space | Scroll the words |
+| Triage | `?`, Esc or `q` | Keys, leave |
+| End of triage | Enter, Esc or `q`, `u`, `?` | Back to the list, undo, keys |
+| Fixes | `]` or Tab, `[` or Shift+Tab | Next or previous patch |
+| Fixes | Up, Down, PageUp, PageDown, Home, End, Left, Right, `h`, `l` | Scroll |
+| Fixes | `y`, `o`, `r` | Copy the command, open the file, start a patch run |
+| Fixes | `?`, Esc or `q` | Keys, back |
 | Dismiss reason | Enter, Esc, Backspace | Dismiss, do not dismiss, delete a character |
 | Data flows | Enter, Right, `l` | Go into the steps |
 | Flow steps | Up, Down, PageUp, PageDown, Home, End | Choose a step |

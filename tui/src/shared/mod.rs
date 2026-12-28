@@ -1,4 +1,5 @@
 pub mod backend;
+pub mod clipboard;
 pub mod console;
 pub mod context;
 pub mod environment;
