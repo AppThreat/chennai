@@ -412,6 +412,7 @@ mod tests {
         let root = dir.path().join("project");
         std::fs::create_dir(&root).unwrap();
         std::fs::write(dir.path().join("secret"), "").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(dir.path().join("secret"), root.join("link")).unwrap();
         std::fs::write(root.join("own"), "").unwrap();
         assert!(look(&root, "own").is_some());

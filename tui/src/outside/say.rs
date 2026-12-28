@@ -5,7 +5,8 @@ use super::places::look;
 use super::{Links, Settings, Terminal, uri};
 use crate::agent::finding::Finding;
 use crate::agent::markdown::{inline, visible};
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
@@ -46,14 +47,17 @@ fn forms(file: &str) -> [String; 3] {
 /// One pass over `text`: where it has `:` and a number, what stands before is looked up among the
 /// files that have a place at that line.
 fn linked<'a>(text: &str, places: impl Iterator<Item = Place<'a>>, root: &Path, links: &Links) -> String {
-    let mut at_line: BTreeMap<u32, BTreeSet<&str>> = BTreeMap::new();
+    // For each line, the forms of its files, and how long these are, the longest first.
+    let mut at_line: HashMap<u32, (HashMap<String, &str>, BTreeSet<Reverse<usize>>)> = HashMap::new();
+    let places: BTreeSet<Place> = places.filter(|(file, _)| !file.is_empty()).collect();
     for (file, line) in places {
-        if let Some(line) = line.filter(|_| !file.is_empty()) {
-            at_line.entry(line).or_default().insert(file);
+        let Some(line) = line else { continue };
+        let (files, lengths) = at_line.entry(line).or_default();
+        for form in forms(file) {
+            lengths.insert(Reverse(form.len()));
+            files.insert(form, file);
         }
     }
-    let files: BTreeSet<&str> = at_line.values().flatten().copied().collect();
-    let forms: BTreeMap<&str, [String; 3]> = files.into_iter().map(|file| (file, forms(file))).collect();
     let mut looked: BTreeMap<&str, Option<(PathBuf, bool)>> = BTreeMap::new();
     let part_of_a_name = |c: char| c.is_alphanumeric() || "_-./\\".contains(c);
     let (mut out, mut done) = (String::with_capacity(text.len()), 0);
@@ -65,11 +69,12 @@ fn linked<'a>(text: &str, places: impl Iterator<Item = Place<'a>>, root: &Path, 
         if text[colon + 1..].starts_with('0') {
             continue;
         }
-        let Some(files) = at_line.get(&line) else { continue };
-        let before = &text[..colon];
-        let named = files.iter().flat_map(|file| forms[file].iter().map(move |form| (form.len(), *file, form)));
-        let Some((length, file, _)) = named.filter(|(_, _, form)| before.ends_with(form.as_str())).max() else { continue };
-        let from = colon - length;
+        let Some((files, lengths)) = at_line.get(&line) else { continue };
+        let named = lengths.iter().find_map(|&Reverse(length)| {
+            let from = colon.checked_sub(length)?;
+            Some((from, *files.get(text.get(from..colon)?)?))
+        });
+        let Some((from, file)) = named else { continue };
         if from < done || text[..from].ends_with(part_of_a_name) {
             continue;
         }
@@ -122,6 +127,6 @@ mod tests {
         let places = (0..8).flat_map(|line| files.iter().map(move |f| (f.as_str(), Some(line + 1))));
         let start = std::time::Instant::now();
         assert_eq!(linked(&text, places, dir.path(), &Links::of(|_| None, "host".into())), text);
-        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
     }
 }
