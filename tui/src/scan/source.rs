@@ -74,6 +74,11 @@ impl<'a> Sources<'a> {
         Sources { root, files: HashMap::new(), digests: HashMap::new(), project: Default::default(), engine: None }
     }
 
+    /// Read `file` as `text`, which an editor holds and has not saved.
+    pub(crate) fn set_text(&mut self, file: &str, text: &str) {
+        self.files.insert(file.to_string(), lines_of(text));
+    }
+
     /// The folder that the files are read in.
     pub fn root(&self) -> Option<&'a str> {
         self.root
@@ -111,7 +116,9 @@ impl<'a> Sources<'a> {
         if let Some(digest) = self.digests.get(file) {
             return digest.clone();
         }
-        let read = || std::fs::read(confine_path(Path::new(self.root?), file).ok()?).ok();
+        // Reading a pipe or a device may never end.
+        let path = || confine_path(Path::new(self.root?), file).ok().filter(|p| p.is_file());
+        let read = || std::fs::read(path()?).ok();
         let hex = |bytes: Vec<u8>| Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
         let digest: String = read().map(hex).unwrap_or_default();
         self.digests.insert(file.to_string(), digest.clone());
@@ -166,7 +173,7 @@ impl<'a> Sources<'a> {
     }
 
     /// The lines of a file inside the source root. None when it cannot be read.
-    pub(super) fn lines(&mut self, file: &str) -> Rc<Vec<String>> {
+    pub(crate) fn lines(&mut self, file: &str) -> Rc<Vec<String>> {
         if let Some(lines) = self.files.get(file) {
             return lines.clone();
         }
@@ -176,11 +183,9 @@ impl<'a> Sources<'a> {
             if !metadata.is_file() || metadata.len() > MAX_BYTES {
                 return None;
             }
-            let text = std::fs::read(path).ok()?;
-            let cut = |line: &str| line.chars().take(MAX_LINE).collect();
-            Some(String::from_utf8_lossy(&text).lines().map(cut).collect())
+            Some(lines_of(&String::from_utf8_lossy(&std::fs::read(path).ok()?)))
         };
-        let lines: Rc<Vec<String>> = Rc::new(read().unwrap_or_default());
+        let lines = read().unwrap_or_default();
         self.files.insert(file.to_string(), lines.clone());
         lines
     }
@@ -490,6 +495,11 @@ fn statement(lines: &[String], at: usize) -> (usize, usize) {
         }
     }
     (start, end)
+}
+
+/// The lines of a file as they are looked at.
+fn lines_of(text: &str) -> Rc<Vec<String>> {
+    Rc::new(text.lines().map(|line| line.chars().take(MAX_LINE).collect()).collect())
 }
 
 /// The code of `text` from `file` without comments.

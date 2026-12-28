@@ -40,6 +40,7 @@ PAGES = {
     "report": ["docs/reports.md"],
     "diff": ["docs/reports.md"],
     "mcp": ["docs/agents.md", "docs/agent.md"],
+    "lsp": ["docs/editors.md"],
 }
 
 # Options that mean the same wherever they are, so that the reference says it once.

@@ -173,6 +173,7 @@ Kotlin needs `kosi` and a JDK; .NET needs `dosai`; binaries need `blint`. The fu
 - [`chennai session`](docs/project-files.md#cleaning-up-chennai-session) shows and removes what chennai wrote.
 - [Configuration](docs/configuration.md): every option, environment variable, config key and settings file.
 - [Ghostty, Rex and tmux](docs/terminals.md): open chennai and your editor in one of these terminals.
+- [Editors](docs/editors.md): `chennai lsp` shows the findings in the code of your editor, and records your decisions.
 
 </details>
 

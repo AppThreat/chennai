@@ -11,6 +11,7 @@ mod scan_many;
 pub mod running;
 pub mod sessions;
 mod setup_terminal;
+mod shell_files;
 pub mod terminal;
 
 use std::path::{Path, PathBuf};
