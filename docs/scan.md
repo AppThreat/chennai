@@ -43,6 +43,12 @@ callers. For the memory errors of C, the check for NULL, the bound or the limit 
 control flow and be about the same variable, with no new value in between. The report names the check with its
 file and line.
 
+In C and C++ a command is often put together in a buffer. The rule for commands follows a value through `snprintf`,
+`strcpy`, `strcat` and the like to `system` and `popen`, and to `execl` and its relatives where they start a shell. A
+number, or a value that `strcmp` compares with a fixed text first, does not count as weak there. The input that it
+knows in these languages is the arguments of the program; what a program reads from a socket, from standard input or
+from the environment is not followed.
+
 Some guards cannot be judged: a condition whose branch cannot be told, or a function that only its name calls a
 check. The path then stays a finding with low confidence, and the reason names the guard. A path also stays a
 finding when anything on the way is not understood.
