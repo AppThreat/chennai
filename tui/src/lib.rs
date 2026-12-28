@@ -43,6 +43,7 @@ pub mod overview;
 pub mod palette;
 mod pool;
 pub mod present;
+pub mod projects;
 pub mod repl;
 mod rusi;
 pub mod scan;

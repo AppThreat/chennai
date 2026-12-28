@@ -80,6 +80,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => chosen_terminal(args.terminal),
     };
     let mut terminal_args: Vec<OsString> = std::env::args_os().skip(1).filter(|a| a != "--" || args.path.is_some()).collect();
+    // Several projects on the command line begin with the list of projects over them.
+    let listed = !args.more.is_empty() && !args.chosen;
     let headless = args.ask.is_some() || args.events.is_some();
     let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     if args.more.is_empty()
@@ -93,9 +95,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let destination = terminals::destination(terminal, headless, tty);
     if destination == Some(Kind::Tmux) && args.command_names_no_project() {
         // Asked here and not in the session, which is named after the project and found by it.
-        let mut chosen = terminal::offer_recent().into_iter();
-        args.path = chosen.next().or_else(|| std::env::current_dir().ok());
+        let mut chosen = terminal::choose_start(&theme).into_iter();
+        let first = chosen.next();
+        let listed = first.is_some();
+        args.path = first.or_else(|| std::env::current_dir().ok());
         args.more = chosen.collect();
+        if listed {
+            terminal_args.push("--chosen".into());
+        }
         terminal_args.extend(args.path.iter().chain(&args.more).map(|path| path.clone().into()));
     }
     if let Some(kind) = destination
@@ -103,18 +110,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         return Ok(());
     }
+    // Asked before the banner, and not again for what was chosen before the terminal was chosen.
+    if destination != Some(Kind::Tmux) && args.command_names_no_project() {
+        let mut chosen = terminal::choose_start(&theme).into_iter();
+        args.path = chosen.next();
+        args.more = chosen.collect();
+    }
     eprintln!(
         r#"
                          _  _  _  _  __
  _ |_  _ __ __  _  o    |_ / \/ \/ \  /|_|
 (_ | |(/_| || |(_| |    |_)\_/\_/\_/ /   |
         "#);
-
-    if args.command_names_no_project() {
-        let mut chosen = terminal::offer_recent().into_iter();
-        args.path = chosen.next();
-        args.more = chosen.collect();
-    }
 
     let template = Template {
         config,
@@ -161,7 +168,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for path in &args.more {
         hub.open(path);
     }
-    terminal::run(hub, theme, terminals::split(terminal), presence)
+    terminal::run(hub, theme, terminals::split(terminal), presence, listed)
 }
 
 /// The setting `terminal` that counts. A wrong value of the config file is said and passed over.

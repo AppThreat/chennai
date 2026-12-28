@@ -14,6 +14,7 @@ pub mod findings;
 pub mod graph;
 pub mod comparison;
 pub mod jobs;
+pub mod known;
 pub mod notify;
 pub mod overview;
 pub mod palette;
@@ -128,6 +129,8 @@ pub struct State {
     shared: Option<PathBuf>,
     /// The projects that were open when an interface was last left.
     pub last_open: Vec<PathBuf>,
+    /// All projects that are known, for the start page.
+    pub known: known::Known,
     /// The project that is to be closed once the question about it is answered.
     pub closing: Option<SessionId>,
     pub section: Section,
@@ -208,6 +211,7 @@ impl Default for State {
             ending: None,
             shared: None,
             last_open: Vec::new(),
+            known: Default::default(),
             closing: None,
             section: Section::default(),
             start: Default::default(),
@@ -342,7 +346,10 @@ impl State {
     pub fn shut(&mut self, tx: &mut Tx) {
         match self.shown {
             Some(id) => self.close_project(id, tx),
-            None => self.start = Default::default(),
+            None => {
+                self.start = Default::default();
+                self.read_projects();
+            }
         }
     }
 

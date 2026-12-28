@@ -37,6 +37,9 @@ pub fn parse_command(line: &str) -> Option<Result<Request, String>> {
         let name = name.trim();
         return Some(Ok(Request::Theme((!name.is_empty()).then(|| name.into()))));
     }
+    if line == ":projects" {
+        return Some(Ok(Request::Projects));
+    }
     if line == ":agent-pane" {
         return Some(Ok(Request::AgentPane));
     }

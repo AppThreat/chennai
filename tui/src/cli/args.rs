@@ -18,6 +18,9 @@ pub struct Args {
     /// More projects, each of which is opened as a session of its own (Ctrl+T switches).
     #[arg(value_name = "MORE_PATHS")]
     pub more: Vec<PathBuf>,
+    /// The projects were chosen on the list of all projects, which is not shown again.
+    #[arg(long, hide = true)]
+    pub chosen: bool,
     #[arg(long)]
     pub engine: Option<String>,
     /// Run the analyzers and other programs in a sandbox made with safer-exec: off (the default),
@@ -372,6 +375,10 @@ pub enum CliCommand {
         /// Project directory, or an .atom file (default: the current directory).
         #[arg()]
         path: Option<PathBuf>,
+        /// More projects, which are scanned one after the other. A table at the end names what
+        /// each has, and the exit status is that of the worst.
+        #[arg(value_name = "MORE_PATHS")]
+        more: Vec<PathBuf>,
         /// Source root directory.
         #[arg(long)]
         source: Option<PathBuf>,
@@ -578,7 +585,8 @@ pub enum CliCommand {
     },
     /// Show and remove what chennai has written for a project.
     ///
-    /// The interfaces that run are another command, `chennai sessions`.
+    /// The interfaces that run are another command, `chennai sessions`, and all projects are
+    /// listed by `chennai projects`.
     ///
     /// Atoms, caches, reports, audit state and decisions lie in the `.chen` folder of the project.
     /// Files of the project itself, `.chennai/` and `.chen/agents/` are never removed, and a file
@@ -586,6 +594,18 @@ pub enum CliCommand {
     Session {
         #[command(subcommand)]
         action: SessionCommand,
+    },
+    /// The projects that chennai knows on this machine: the last scan of each, its undecided
+    /// findings, whether the code changed since, and whether an interface runs with it.
+    ///
+    /// Each project is listed with what needs attention first. The interfaces that run are
+    /// another command, `chennai sessions`, and the files of one project are `chennai session`.
+    Projects {
+        #[command(subcommand)]
+        action: Option<ProjectsCommand>,
+        /// Print the list as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// The chennai interfaces that run in tmux and Rex, and going to one of them.
     ///
@@ -664,6 +684,16 @@ pub enum CliCommand {
         /// Exit with status 1 when the new report asserts a finding that the old one did not.
         #[arg(long, value_enum)]
         fail_on: Option<FailOn>,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum ProjectsCommand {
+    /// Take a project off the list. Nothing of the project or of what chennai made for it is
+    /// removed, which `chennai session` does.
+    Forget {
+        /// The folder of the project, also one that is gone.
+        path: PathBuf,
     },
 }
 

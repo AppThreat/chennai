@@ -265,6 +265,10 @@ impl State {
         if self.shown.is_none() {
             self.bring(self.hub.current().map(|s| s.id));
         }
+        // The start page shows what this project has by now.
+        if self.shown.is_none() {
+            self.read_projects();
+        }
     }
 
     /// Close every project, because the window is left. The threads that end what they ran are

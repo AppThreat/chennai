@@ -29,6 +29,9 @@ impl State {
                 Some(Request::AgentPane) => {
                     self.toast("The answers of the agent are on the Agent page", tx)
                 }
+                Some(Request::Projects) => {
+                    self.toast("All projects are listed on the start page, which is shown when none is open", tx)
+                }
                 _ => self.show_current(tx),
             },
         }
