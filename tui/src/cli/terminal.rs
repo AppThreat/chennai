@@ -7,12 +7,13 @@ use chennai::hub::Hub;
 use chennai::outside;
 use chennai::shared;
 use chennai::startup::{Host, Notice};
-use chennai::terminals::{Kind, Opened, Place};
 use chennai::config::Config;
 use chennai::terminals::background::{self, Answer, Late};
 use chennai::themes::Places;
 use chennai::ui::theme::{Asked, Terminal, Wanted};
 use chennai::ui::theme_picker::Appearance;
+use chennai::agent_pane::AgentPane;
+use chennai::terminals::{Kind, Launch, OpenProject, Opened, Place, Presence};
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton, MouseEventKind},
     execute,
@@ -122,7 +123,7 @@ pub fn restore() {
 }
 
 /// Ask the terminal for its background, unless nothing is colored or it cannot be asked.
-fn ask_background(wanted: &Wanted) -> Answer {
+pub(super) fn ask_background(wanted: &Wanted) -> Answer {
     #[cfg(unix)]
     {
         use std::os::fd::AsFd;
@@ -137,7 +138,7 @@ fn ask_background(wanted: &Wanted) -> Answer {
 }
 
 /// The colors for a terminal with the background `color`, and why they are not those asked for.
-fn appearance(asked: &Asked, color: Option<u32>) -> (Appearance, Option<String>) {
+pub(super) fn appearance(asked: &Asked, color: Option<u32>) -> (Appearance, Option<String>) {
     let env = |name: &str| std::env::var(name).ok();
     let terminal = Terminal::new(env, color);
     let file = Config::config_dir().join("config.toml");
@@ -147,7 +148,12 @@ fn appearance(asked: &Asked, color: Option<u32>) -> (Appearance, Option<String>)
 
 /// Take the screen, show the sessions until they are left, and give the screen back. An editor that
 /// draws in a terminal opens in a split of `split`, where there is one.
-pub fn run(mut hub: Hub, asked: Asked, split: Option<Kind>) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(
+    mut hub: Hub,
+    asked: Asked,
+    split: Option<Kind>,
+    presence: Option<Presence>,
+) -> Result<(), Box<dyn std::error::Error>> {
     // The message of a panic is lost on the other screen, and the shell gets a raw terminal.
     let drawing = thread::current().id();
     let before = std::panic::take_hook();
@@ -175,7 +181,7 @@ pub fn run(mut hub: Hub, asked: Asked, split: Option<Kind>) -> Result<(), Box<dy
     let backend = outside::screen::Screen::new(stdout);
     let mut terminal = ratatui::Terminal::new(backend)?;
 
-    let result = run_app(&mut terminal, &mut hub, view, late, split);
+    let result = run_app(&mut terminal, &mut hub, view, late, split, presence);
 
     outside::leave();
     disable_raw_mode()?;
@@ -193,6 +199,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     mut view: View,
     mut late: Option<Late>,
     split: Option<Kind>,
+    mut presence: Option<Presence>,
 ) -> io::Result<()> {
     let theme = chennai::ui::theme::Theme::dark();
     // The projects that were written down last, to offer them when chennai is started again.
@@ -208,6 +215,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
     let links = links.then(outside::Links::here);
     let (mut teller, mut watch) = (outside::Teller::new(settings.progress), outside::Watch::default());
     let mut said = outside::Said::default();
+    let mut pane = PaneOfAgent::default();
     loop {
         shared::run::hold_if_stopping();
         frames.changed |= hub.tick();
@@ -241,9 +249,23 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
             hub.with_current(|driver| driver.app.status = status);
             frames.changed = true;
         }
+        if std::mem::take(&mut view.agent_pane) {
+            let status = pane.open(view.appearance.as_ref().map(Appearance::word));
+            hub.with_current(|driver| driver.app.status = status);
+            frames.changed = true;
+        }
+        if let Some(status) = pane.ended() {
+            hub.with_current(|driver| driver.app.status = status);
+            frames.changed = true;
+        }
+        pane.follow(hub);
+
         // A file that was looked up in the meantime can be a link now.
         frames.changed |= links.is_some() && outside::places::found_more();
         if std::mem::take(&mut frames.changed) {
+            if let Some(presence) = &mut presence {
+                presence.note(open_projects(hub), hub.current_index());
+            }
             terminal.draw(|frame| {
                 if let Some(links) = &links {
                     outside::places::begin(links);
@@ -296,6 +318,85 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
         };
         hub.with_current(|driver| driver.app.status = status);
     }
+}
+
+/// The pane that follows the transcript of the agent, when one was asked for.
+#[derive(Default)]
+struct PaneOfAgent {
+    pane: Option<AgentPane>,
+    opening: Option<mpsc::Receiver<Result<Opened, String>>>,
+}
+
+impl PaneOfAgent {
+    /// Open one in a split beside this one, with the colors that were named here. Says what happens.
+    fn open(&mut self, theme: Option<&str>) -> String {
+        if self.opening.is_some() || self.pane.as_mut().is_some_and(AgentPane::alive) {
+            return "the agent pane is open".into();
+        }
+        let Some(kind) = chennai::terminals::inside() else {
+            return "the agent pane needs chennai to run in tmux, Rex or Ghostty".into();
+        };
+        let made = AgentPane::new().and_then(|pane| Ok((pane, std::env::current_exe()?)));
+        let (pane, program) = match made {
+            Ok(made) => made,
+            Err(why) => return format!("the agent pane could not be made: {why}"),
+        };
+        let theme = theme.map(|t| format!("--theme={t}").into()).into_iter();
+        let args = theme.chain(["agent-pane".into(), pane.folder().into()]).collect();
+        let mut launch = Launch::new(program, args);
+        launch.keep_focus = true;
+        launch.label = "chennai-agent".into();
+        // The pane only reads a file, so it needs no secret.
+        launch.env.retain(|(name, value)| {
+            !chennai::agent::redact::is_secret_variable(&name.to_string_lossy(), &value.to_string_lossy())
+        });
+        let (tell, opening) = mpsc::channel();
+        thread::spawn(move || tell.send(chennai::terminals::open(kind, &launch, Place::Beside)));
+        (self.pane, self.opening) = (Some(pane), Some(opening));
+        format!("opening the agent pane in {}", kind.title())
+    }
+
+    /// What came of the opening, once that is known.
+    fn ended(&mut self) -> Option<String> {
+        let ended = match self.opening.as_ref()?.try_recv() {
+            Ok(ended) => ended,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Err("the agent pane could not be opened".into()),
+        };
+        self.opening = None;
+        Some(match ended {
+            Ok(opened) => format!("the agent pane {}", opened.said),
+            Err(why) => {
+                self.pane = None;
+                chennai::views::one_line(&why).to_string()
+            }
+        })
+    }
+
+    /// Hand the pane what changed in the conversation that is shown, and forget one that was closed.
+    fn follow(&mut self, hub: &Hub) {
+        let Some(pane) = &mut self.pane else { return };
+        if self.opening.is_none() && !pane.alive() {
+            self.pane = None;
+            return;
+        }
+        if let Some(driver) = hub.current().and_then(chennai::hub::Session::driver) {
+            pane.follow(&driver.app.chat);
+        }
+    }
+}
+
+/// What the list of the interfaces that run says about each project here.
+fn open_projects(hub: &Hub) -> Vec<OpenProject> {
+    let project = |session: &chennai::hub::Session| {
+        let findings = session.driver().map(|d| &d.app.findings).filter(|f| f.complete || !f.all.is_empty());
+        OpenProject {
+            path: session.path.clone(),
+            findings: findings.map(|f| f.open_count()),
+            working: session.row().working.map(str::to_string),
+        }
+    };
+    hub.sessions().iter().map(project).collect()
 }
 
 /// An editor that is being opened in a split. Another terminal can take its time, such as when macOS

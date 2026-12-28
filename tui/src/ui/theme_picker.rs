@@ -149,6 +149,11 @@ impl Appearance {
         preview.unwrap_or(&self.theme)
     }
 
+    /// The word of the theme in use, as `--theme` takes it.
+    pub fn word(&self) -> &str {
+        self.wanted.word()
+    }
+
     pub fn is_picking(&self) -> bool {
         self.picker.is_some()
     }

@@ -578,12 +578,40 @@ pub enum CliCommand {
     },
     /// Show and remove what chennai has written for a project.
     ///
+    /// The interfaces that run are another command, `chennai sessions`.
+    ///
     /// Atoms, caches, reports, audit state and decisions lie in the `.chen` folder of the project.
     /// Files of the project itself, `.chennai/` and `.chen/agents/` are never removed, and a file
     /// that chennai does not know is kept and named.
     Session {
         #[command(subcommand)]
         action: SessionCommand,
+    },
+    /// The chennai interfaces that run in tmux and Rex, and going to one of them.
+    ///
+    /// Each line has the number, the project, the terminal, since when it runs, its findings, what
+    /// it works on and whether somebody looks at it. The files that chennai keeps for a project are
+    /// another command, `chennai session`.
+    Sessions {
+        #[command(subcommand)]
+        action: Option<SessionsCommand>,
+        /// Print the list as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Open chennai at the left, your editor at the right and a shell below it.
+    ///
+    /// In tmux as a window or a session of its own, in Rex as a tab, and in Ghostty on macOS as a
+    /// window. The editor is the one of VISUAL or EDITOR. `--terminal` names which of the three.
+    Workspace {
+        /// Project directory (default: the current directory).
+        path: Option<PathBuf>,
+    },
+    /// Draw the transcript of an agent in a pane of its own.
+    #[command(name = "agent-pane", hide = true)]
+    AgentPane {
+        /// The folder that the interface writes the transcript to.
+        folder: PathBuf,
     },
     /// Say what a scan of a project needs and which of it is missing here.
     ///
@@ -636,6 +664,16 @@ pub enum CliCommand {
         /// Exit with status 1 when the new report asserts a finding that the old one did not.
         #[arg(long, value_enum)]
         fail_on: Option<FailOn>,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum SessionsCommand {
+    /// Go to an interface that runs: attach to tmux or switch to it, or focus it in Rex.
+    Open {
+        /// Its number in `chennai sessions`, or the folder or the name of its project. Without it
+        /// you are asked, on a terminal.
+        target: Option<String>,
     },
 }
 

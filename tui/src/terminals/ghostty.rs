@@ -2,6 +2,7 @@
 //! where Ghostty has no command for a split.
 
 use super::detect::{Host, System};
+use super::workspace::{CHENNAI_WIDTH, Commands, SHELL_HEIGHT, Workspace};
 use super::{Found, Kind, Launch, Opened, Place, answer, complaint};
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
@@ -29,6 +30,7 @@ const SCRIPT: &str = r#"on run argv
 				end try
 				if found then
 					set made to split pane direction right with configuration settings
+					if (item 4 of argv) is "keep" then focus pane
 					return "split " & (id of made)
 				end if
 			end repeat
@@ -39,6 +41,136 @@ const SCRIPT: &str = r#"on run argv
 	end tell
 end run
 "#;
+
+/// A window with chennai at the left, the editor at the right and the shell below it. The commands
+/// are arguments, and the editor's is empty when there is none. It says the IDs and the devices of
+/// the panes.
+const WORKSPACE: &str = r#"on run argv
+	set theFolder to item 1 of argv
+	tell application id "com.mitchellh.ghostty"
+		set settings to new surface configuration
+		set initial working directory of settings to theFolder
+		set command of settings to item 2 of argv
+		set made to new window with configuration settings
+		set mainPane to focused terminal of selected tab of made
+		if (item 3 of argv) is not "" then
+			set command of settings to item 3 of argv
+			set upperPane to split mainPane direction right with configuration settings
+			set command of settings to item 4 of argv
+			set lowerPane to split upperPane direction down with configuration settings
+		else
+			set command of settings to item 4 of argv
+			set upperPane to split mainPane direction right with configuration settings
+			set lowerPane to upperPane
+		end if
+		focus mainPane
+		activate
+		delay 0.5
+		return (id of mainPane) & " " & (id of upperPane) & " " & (tty of mainPane) & " " & (tty of upperPane) & " " & (tty of lowerPane)
+	end tell
+end run
+"#;
+
+/// Moves a divider by a number of pixels. The arguments are the ID of the pane and the action.
+const RESIZE: &str = r#"on run argv
+	tell application id "com.mitchellh.ghostty"
+		perform action (item 2 of argv) on (first terminal whose id is (item 1 of argv))
+	end tell
+end run
+"#;
+
+/// How far to move the divider so that the first pane has `share` percent of the two, in the pixels
+/// of the panes, and which way: `more` when the first has to grow, else `less`.
+fn move_by<'a>(first: u32, second: u32, share: u8, more: &'a str, less: &'a str) -> Option<(&'a str, u32)> {
+    let want = (first + second) * u32::from(share) / 100;
+    let by = want.abs_diff(first);
+    (by > 4).then_some((if want > first { more } else { less }, by))
+}
+
+/// The width and the height of the pane of the device `tty`, in pixels.
+#[cfg(unix)]
+fn pixels(tty: &str) -> Option<(u32, u32)> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::fd::AsRawFd;
+    #[repr(C)]
+    struct Size {
+        rows: u16,
+        columns: u16,
+        width: u16,
+        height: u16,
+    }
+    unsafe extern "C" {
+        fn ioctl(file: i32, request: std::ffi::c_ulong, ...) -> i32;
+    }
+    // TIOCGWINSZ of macOS, the only system on which Ghostty is scripted.
+    const WINDOW_SIZE: std::ffi::c_ulong = 0x4008_7468;
+    // O_NOCTTY of macOS, so that the device does not become the terminal of this process.
+    const NO_CONTROL: i32 = 0x2_0000;
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(NO_CONTROL).open(tty).ok()?;
+    let mut size = Size { rows: 0, columns: 0, width: 0, height: 0 };
+    // SAFETY: the request writes one `Size` to the place that is given.
+    let done = unsafe { ioctl(file.as_raw_fd(), WINDOW_SIZE, &raw mut size) };
+    (done == 0 && size.width > 0 && size.height > 0).then(|| (size.width.into(), size.height.into()))
+}
+
+#[cfg(not(unix))]
+fn pixels(_: &str) -> Option<(u32, u32)> {
+    None
+}
+
+/// Give chennai its share of the width and the shell its share of the height. A pane whose size
+/// cannot be read stays at half.
+fn resize(host: &Host, ids: [&str; 2], ttys: [&str; 3], editor: bool) {
+    let [left, upper, lower] = ttys.map(pixels);
+    let run = |id: &str, action: &str, by: u32| {
+        let mut script = Command::new(&host.osascript);
+        script.args(["-", id, &format!("resize_split:{action},{by}")]);
+        let _ = answer(script, RESIZE, PERMISSION);
+    };
+    if let (Some(left), Some(upper)) = (left, upper)
+        && let Some((way, by)) = move_by(left.0, upper.0, CHENNAI_WIDTH, "right", "left")
+    {
+        run(ids[0], way, by);
+    }
+    if editor
+        && let (Some(upper), Some(lower)) = (upper, lower)
+        && let Some((way, by)) = move_by(upper.1, lower.1, 100 - SHELL_HEIGHT, "down", "up")
+    {
+        run(ids[1], way, by);
+    }
+}
+
+pub(super) fn workspace(
+    host: &Host,
+    ghostty: &Path,
+    workspace: &Workspace,
+    commands: &Commands,
+) -> Result<Opened, String> {
+    check_version(ghostty)?;
+    let editor = commands.editor.as_ref().map(|c| shell_line(c)).transpose()?.unwrap_or_default();
+    let mut script = Command::new(&host.osascript);
+    script.arg("-").arg(&workspace.chennai.cwd);
+    script.args([shell_line(&commands.chennai)?, editor.clone(), shell_line(&commands.shell)?]);
+    let output = answer(script, WORKSPACE, PERMISSION)?;
+    if !output.status.success() {
+        return Err(refusal(&complaint(&output)));
+    }
+    let said = String::from_utf8_lossy(&output.stdout);
+    let words: Vec<&str> = said.split_whitespace().collect();
+    if let [left, upper, a, b, c] = words[..] {
+        resize(host, [left, upper], [a, b, c], !editor.is_empty());
+    }
+    let pane = words.first().map(|w| w.to_string());
+    Ok(Opened { said: "opened a workspace in a new window of Ghostty".into(), pane, attach: None })
+}
+
+fn check_version(ghostty: &Path) -> Result<(), String> {
+    let found = Found { kind: Kind::Ghostty, program: ghostty.to_path_buf() };
+    match found.version().filter(|v| !has_scripting(v)) {
+        Some(version) => Err(format!("Ghostty {version} is too old: chennai needs 1.3 or later")),
+        None => Ok(()),
+    }
+}
 
 /// `word` as one word for a shell, whatever it holds.
 pub(super) fn quoted(word: &str) -> String {
@@ -51,8 +183,9 @@ fn shell_line(command: &[OsString]) -> Result<String, String> {
     Ok(words.ok_or("Ghostty takes only commands whose names are Unicode")?.join(" "))
 }
 
-fn script_args(cwd: &Path, command: &[OsString], device: Option<&str>) -> Result<Vec<OsString>, String> {
-    Ok(vec!["-".into(), cwd.into(), shell_line(command)?.into(), device.unwrap_or_default().into()])
+fn script_args(cwd: &Path, command: &[OsString], device: Option<&str>, keep: bool) -> Result<Vec<OsString>, String> {
+    let keep = if keep { "keep" } else { "" };
+    Ok(vec!["-".into(), cwd.into(), shell_line(command)?.into(), device.unwrap_or_default().into(), keep.into()])
 }
 
 fn window_args(cwd: &Path, command: &[OsString]) -> Vec<OsString> {
@@ -82,13 +215,10 @@ pub(super) fn open(host: &Host, ghostty: &Path, launch: &Launch, place: Place, c
     if host.system != System::Mac {
         return window(host, ghostty, launch, command);
     }
-    let found = Found { kind: Kind::Ghostty, program: ghostty.to_path_buf() };
-    if let Some(version) = found.version().filter(|v| !has_scripting(v)) {
-        return Err(format!("Ghostty {version} is too old: chennai needs 1.3 or later"));
-    }
+    check_version(ghostty)?;
     let device = (place == Place::Beside && host.runs_in(Kind::Ghostty)).then_some(host.tty.as_deref()).flatten();
     let mut script = Command::new(&host.osascript);
-    script.args(script_args(&launch.cwd, command, device)?);
+    script.args(script_args(&launch.cwd, command, device, launch.keep_focus)?);
     let output = answer(script, SCRIPT, PERMISSION)?;
     if !output.status.success() {
         return Err(refusal(&complaint(&output)));
@@ -122,13 +252,13 @@ mod tests {
     #[test]
     fn the_values_of_the_script_are_arguments_and_the_command_is_quoted_for_a_shell() {
         let command: Vec<OsString> = ["/My Apps/chennai", "terminal-run", "/tmp/a \"b\" $HOME 'c'/run.json"].map(Into::into).into();
-        let args = script_args(Path::new("/a \"b\"; do shell script"), &command, Some("/dev/ttys004")).unwrap();
-        assert_eq!(args.len(), 4);
+        let args = script_args(Path::new("/a \"b\"; do shell script"), &command, Some("/dev/ttys004"), false).unwrap();
+        assert_eq!(args.len(), 5);
         assert_eq!(args[0], "-");
         assert_eq!(args[1], "/a \"b\"; do shell script");
         assert_eq!(args[3], "/dev/ttys004");
         assert_eq!(args[2], r#"'/My Apps/chennai' 'terminal-run' '/tmp/a "b" $HOME '\''c'\''/run.json'"#);
-        assert_eq!(script_args(Path::new("/"), &command, None).unwrap()[3], "");
+        assert_eq!(script_args(Path::new("/"), &command, None, true).unwrap()[3..], ["", "keep"].map(OsString::from));
     }
 
     #[cfg(unix)]
@@ -159,7 +289,17 @@ mod tests {
     }
 
     #[test]
+    fn a_divider_moves_to_give_the_first_pane_its_share() {
+        assert_eq!(move_by(919, 919, 60, "right", "left"), Some(("right", 183)));
+        assert_eq!(move_by(492, 492, 70, "down", "up"), Some(("down", 196)));
+        assert_eq!(move_by(700, 300, 60, "right", "left"), Some(("left", 100)));
+        assert_eq!(move_by(600, 400, 60, "right", "left"), None);
+    }
+
+    #[test]
     fn the_script_takes_no_value_into_its_text() {
-        assert!(SCRIPT.contains("on run argv") && !SCRIPT.contains('{') && !SCRIPT.contains('%'));
+        for script in [SCRIPT, WORKSPACE, RESIZE] {
+            assert!(script.contains("on run argv") && !script.contains('{') && !script.contains('%'));
+        }
     }
 }

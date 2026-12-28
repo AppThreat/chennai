@@ -38,6 +38,46 @@ The command writes `terminal` into the config file and keeps the comments, the o
 
 Only the interactive interface moves. chennai stays where it is for `--ask`, for every subcommand, and when input or output is not a terminal. Over SSH (when `SSH_CONNECTION` or `SSH_TTY` is set) it does not open Ghostty or Rex, whose window you would not see, and tmux works as it does locally. When the terminal that you chose cannot be used, chennai says why in one line and runs the interface where it is.
 
+## Interfaces that run
+
+`chennai sessions` lists the terminal interfaces of yours that run in tmux and Rex: a number, the project (with `+1` and so on when it has more projects open), the terminal, since when it runs, the findings that are not set aside, what it works on, and whether somebody looks at it. Interfaces in other terminals, Ghostty among them, are not listed. A dash stands for what is not known. The numbers count from the oldest interface and can change when one ends.
+
+```bash
+chennai sessions                  # the list
+chennai sessions --json           # the same for a program
+chennai sessions open             # ask which one, when run in a terminal
+chennai sessions open 2           # by number
+chennai sessions open shop        # by project folder or its name
+```
+
+For tmux, `open` switches the client when you are in the same tmux server, and attaches otherwise. For Rex it focuses the pane, shows its session in the Rex app and brings the app forward on macOS.
+
+Starting chennai on a project that is open in a Rex pane focuses that pane instead of starting a second interface, as it does for tmux. This happens when `--terminal rex` is chosen, or with `auto` inside Rex, on a terminal and not over SSH.
+
+Each interface writes a small record into `~/.config/chennai/running`, which only you can read, and removes it when it ends. The record of an interface that was killed is removed the next time the list is read. No project name or path is given to tmux or Rex for this beyond the name of the tmux session.
+
+`chennai session`, without the `s`, is a different command: it shows and removes [the files that chennai keeps for a project](project-files.md#cleaning-up-chennai-session).
+
+## A workspace
+
+`chennai workspace [path]` opens chennai at the left (60 percent of the width), your editor at the right in the folder of the project, and a shell below the editor (30 percent of the height).
+
+| Where | What it opens |
+| --- | --- |
+| tmux | A window of its own inside tmux, and else a session of its own |
+| Rex | A tab |
+| Ghostty on macOS | A window with splits |
+
+It uses the terminal that you run it in, or the one that `--terminal` or the `terminal` setting names, and says so when it can use none. The editor is the one of `VISUAL` or `EDITOR`. One with a window of its own opens in that window, and no editor pane is made. The shell and the editor get your environment, and not a key that you gave chennai with `--api-key`. `--theme`, `--work-dir`, `--engine`, `--sandbox`, `--effort`, `--system-prompt`, `--no-thinking`, `--no-conversations`, `--orchestrate` and the model options go to the chennai pane. When chennai has the project open already, the command names the `chennai sessions open` that goes there.
+
+## A pane for the agent
+
+In tmux, Rex or Ghostty, Ctrl+T and then `v`, `:agent-pane`, or "agent pane" in the command palette opens the transcript of the agent in a split, which follows it as it answers: text, tools and thinking. The first pane keeps the keyboard, so you can go through the findings meanwhile. The pane shows the conversation of the project that is shown.
+
+The pane only reads. In it, `q` or Esc closes it, the arrows, `j` and `k`, Page Up, Page Down and the wheel scroll, `g` and `G` go to the beginning and the end, and `t` shows the thinking in full. Closing it does not stop the agent, and it closes when chennai ends.
+
+The transcript reaches the pane through a file that only you can read, in a temporary folder of the run, with secrets taken out as in kept conversations. A text that is still arriving is shown up to its last space. The file is removed when the pane or chennai ends.
+
 ## In the desktop interface
 
 | Value | What happens |

@@ -5,7 +5,6 @@
 use super::State;
 use crate::args::{Args, absolute};
 use chennai::bom::atom_gen::left_out_path;
-use chennai::config::Config;
 use chennai::findings::editor::EditorCommand;
 use chennai::shared::{environment, sandbox};
 use chennai::terminals::{self, Choice, Found, Kind, Launch, Opened, Place, Setting, Source};
@@ -248,20 +247,12 @@ impl Given {
         launch.args.splice(0..0, options);
 
         // In the environment, which only the program gets, and never on a command line.
-        let key = args.api_key.as_ref().map(|key| {
-            let config = Config::load_with_base_url(args.provider.as_deref(), None, None, None, false, None, false, None, None, None);
-            (config.provider.key_variables()[0], key.clone())
-        });
-        let model = [
-            ("CHENNAI_PROVIDER", &args.provider),
-            ("CHENNAI_MODEL", &args.model),
-            ("CHENNAI_BASE_URL", &args.base_url),
-        ];
-        let set = model.into_iter().filter_map(|(name, value)| Some((name, value.clone()?))).chain(key);
-        for (name, value) in set {
-            launch.env.retain(|(n, _)| n != name);
-            launch.env.push((name.into(), value.into()));
-        }
+        launch.set_model(
+            args.provider.as_deref(),
+            args.model.as_deref(),
+            args.base_url.as_deref(),
+            args.api_key.as_deref(),
+        );
     }
 }
 

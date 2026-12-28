@@ -76,6 +76,8 @@ pub enum Request {
     Workflows,
     /// Choose the theme with this name, or show the picker.
     Theme(Option<String>),
+    /// Open the transcript of the agent in a pane of its own.
+    AgentPane,
 }
 
 enum FromOpening {
@@ -802,6 +804,11 @@ impl Hub {
             entries.push(("sessions".into(), "The list of open sessions (Ctrl+T t)".into(), Request::List));
             entries.push(("close this session".into(), "Ctrl+T w".into(), Request::Close));
         }
+        entries.push((
+            "agent pane".into(),
+            "Follow the transcript of the agent in a split (Ctrl+T v)".into(),
+            Request::AgentPane,
+        ));
         entries.extend(self.workflow_entries());
         entries.push(("Choose a theme".into(), "The colors of chennai, as in :theme".into(), Request::Theme(None)));
         for (at, session) in self.sessions.iter().enumerate() {

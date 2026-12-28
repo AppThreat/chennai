@@ -145,6 +145,7 @@ The keys after Ctrl+T:
 | `b` | Make an SBOM |
 | `j` | Open the workflows page |
 | `k` | Stop the workflows of this project |
+| `v` | Open the agent in [a pane of its own](terminals.md#a-pane-for-the-agent), also `:agent-pane` |
 | Esc | Leave the list of keys |
 
 The first findings are those of the main language. The other languages follow and are added to the list, so that it ends with what `chennai scan` finds. Findings of earlier audits stay, marked "audit", while their code is unchanged. Questions and answers are kept in `.chen/conversations` with secrets removed: `:conversations` lists them, and `:conversations 2` takes the second up again with a short summary. `--no-conversations`, or `conversations = false` in the config file, turns this off.

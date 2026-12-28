@@ -52,6 +52,19 @@ fn chosen_editor() -> Option<String> {
     ["VISUAL", "EDITOR"].into_iter().filter_map(|v| std::env::var(v).ok()).find(|v| !v.trim().is_empty())
 }
 
+/// The command that opens the folder `dir` with the chosen editor. One that cannot show a folder is
+/// started without a name.
+pub fn folder_editor(dir: &Path) -> Result<EditorCommand, String> {
+    let chosen = chosen_editor().ok_or("set VISUAL or EDITOR to have an editor in the workspace")?;
+    let mut editor = command(&chosen, dir, None, find)?;
+    let name = editor.program.file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let lists = !editor.in_terminal || ["vi", "vim", "nvim", "emacs", "hx", "helix"].contains(&name.as_str());
+    if !lists {
+        editor.args.pop();
+    }
+    Ok(editor)
+}
+
 /// The command that opens `file` with the chosen editor, when that one has a window of its own.
 pub fn window_editor(file: &Path) -> Option<EditorCommand> {
     command(&chosen_editor()?, file, None, find).ok().filter(|editor| !editor.in_terminal)

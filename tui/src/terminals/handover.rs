@@ -42,6 +42,8 @@ struct Run {
     args: Vec<OsString>,
     cwd: OsString,
     env: Vec<(OsString, OsString)>,
+    #[serde(default)]
+    plain: bool,
 }
 
 /// A written file that waits to be taken.
@@ -62,6 +64,7 @@ impl Handover {
             args: launch.args.clone(),
             cwd: launch.cwd.clone().into(),
             env: launch.env.iter().filter(|(name, _)| !of_a_terminal(name)).cloned().collect(),
+            plain: launch.plain,
         };
         let text = serde_json::to_vec(&run).map_err(|e| failed(e.into()))?;
         let mut options = std::fs::OpenOptions::new();
@@ -143,7 +146,9 @@ fn environment(run: &Run, own: impl Iterator<Item = (OsString, OsString)>) -> Ve
         }
     }
     env.push(("PWD".into(), run.cwd.clone()));
-    env.push((OPENED_IN.into(), run.terminal.word().into()));
+    if !run.plain {
+        env.push((OPENED_IN.into(), run.terminal.word().into()));
+    }
     env
 }
 
@@ -181,15 +186,16 @@ END
 
 /// What the shell of a pane in `kind` runs.
 #[cfg(unix)]
-fn script(kind: Kind, mac: bool) -> String {
+fn script(kind: Kind, mac: bool, plain: bool) -> String {
     let close = if mac && kind == Kind::Ghostty { CLOSE } else { "" };
-    format!("{KEEP}{close}exit \"$status\"")
+    let run = if plain { "\"$@\"\nstatus=$?\n" } else { KEEP };
+    format!("{run}{close}exit \"$status\"")
 }
 
 #[cfg(unix)]
 fn command(run: &Run, own: impl Iterator<Item = (OsString, OsString)>) -> Command {
     let mut command = Command::new("/bin/sh");
-    command.args(["-c", &script(run.terminal, cfg!(target_os = "macos")), "chennai"]).arg(&run.program).args(&run.args);
+    command.args(["-c", &script(run.terminal, cfg!(target_os = "macos"), run.plain), "chennai"]).arg(&run.program).args(&run.args);
     command.env_clear().envs(environment(run, own));
     command.current_dir(&run.cwd);
     command
@@ -272,6 +278,8 @@ mod tests {
             ],
             label: "vim".into(),
             project: None,
+            plain: false,
+            keep_focus: false,
         }
     }
 
@@ -340,6 +348,7 @@ mod tests {
             args: Vec::new(),
             cwd: "/work".into(),
             env: vec![pair("PATH", "/caller"), pair("TERM", "dumb")],
+            plain: false,
         };
         let own = [
             pair("PATH", "/terminal"),
@@ -365,10 +374,12 @@ mod tests {
 
     #[test]
     fn only_ghostty_on_macos_is_told_to_close_the_pane() {
-        assert!(script(Kind::Ghostty, true).contains("close pane"));
-        for other in [script(Kind::Ghostty, false), script(Kind::Rex, true)] {
+        assert!(script(Kind::Ghostty, true, false).contains("close pane"));
+        for other in [script(Kind::Ghostty, false, false), script(Kind::Rex, true, false)] {
             assert!(!other.contains("osascript") && other.ends_with("esac\nexit \"$status\""), "{other}");
         }
+        // A shell of the user closes its pane whatever it ends with.
+        assert!(!script(Kind::Rex, true, true).contains("Press Enter"));
     }
 
     #[test]
@@ -379,6 +390,7 @@ mod tests {
             args: args.iter().map(Into::into).collect(),
             cwd: "/".into(),
             env: vec![pair("PATH", "/usr/bin:/bin")],
+            plain: false,
         };
         let words = ["a b", "say \"x\"", "$HOME", "it's"];
         let mut args = vec!["%s|"];

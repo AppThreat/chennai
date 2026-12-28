@@ -19,6 +19,8 @@ pub struct View {
     /// Where the strip that was drawn last names each session.
     named: Named,
     pub quit: bool,
+    /// A pane for the transcript of the agent was asked for.
+    pub agent_pane: bool,
     /// The first shown line of the page of a session that is not open, with the session.
     page: (chennai::hub::SessionId, usize),
     /// The theme and its picker. Without it the theme that is drawn with stays.
@@ -233,6 +235,7 @@ fn requested(hub: &mut Hub, view: &mut View) {
                 }
             }
         }
+        Some(Request::AgentPane) => view.agent_pane = true,
         _ => {}
     }
 }
@@ -304,6 +307,7 @@ fn after_leader(hub: &mut Hub, view: &mut View, key: KeyEvent) {
         'a' => view.over = Over::Ask { question: false, typed: String::new() },
         'q' => view.over = Over::Ask { question: true, typed: String::new() },
         'j' => open_workflows(hub, view),
+        'v' => view.agent_pane = true,
         'k' => {
             let here = hub.current().map(|s| s.id);
             let going = hub.workflows().iter().filter(|w| Some(w.session) == here && !w.status.is_over());

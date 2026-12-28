@@ -653,6 +653,7 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
     s.push_str("  :session                     What chennai keeps here (also: clear, archive, delete, then confirm)\n");
     s.push_str("  :theme [name]                Choose the colors, from a list or by name\n");
     s.push_str("  :conversations               What was asked here before (:conversations N takes one up)\n");
+    s.push_str("  :agent-pane                  Follow the agent in a split of tmux, Rex or Ghostty (also Ctrl+T v)\n");
 
     // Run a tool directly. These are the same tools the AI agent calls — humans can
     // invoke them too via `:tool key=value …` (or `:tool {json}`). Type `:` then

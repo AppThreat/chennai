@@ -38,6 +38,11 @@ use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
 use ratatui::Frame;
 
 pub use draw::paint;
+/// The transcript of the agent alone, in a pane that follows an interface.
+pub fn render_agent_pane(frame: &mut Frame, app: &mut App, theme: &Theme) {
+    let area = frame.area();
+    agent::render_agent_transcript(frame, app, theme, area, true);
+}
 
 pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme) {
     render_in(frame, app, theme, frame.area());
@@ -330,6 +335,16 @@ mod tests {
             for app in &mut screens {
                 for (width, height) in widths.into_iter().flat_map(|w| (1..=13).chain([24]).map(move |h| (w, h))) {
                     drawn(app, &theme, width, height);
+                }
+            }
+            // The pane of the agent, with an answer and before one.
+            let mut followed = [answered(), bare()];
+            for app in &mut followed {
+                app.chat.read_only = true;
+                let sizes = widths.into_iter().flat_map(|w| (1..=13).chain([24, 60]).map(move |h| (w, h)));
+                for (width, height) in sizes.chain([(200, 60)]) {
+                    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+                    terminal.draw(|frame| super::render_agent_pane(frame, app, &theme)).unwrap();
                 }
             }
         }

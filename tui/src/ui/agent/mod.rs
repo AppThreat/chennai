@@ -90,7 +90,10 @@ pub(super) fn render_agent_transcript(frame: &mut Frame, app: &mut App, theme: &
 
 /// What the panel says before there is a line of an answer.
 fn render_nothing_yet(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
-    if app.chat.active {
+    if app.chat.read_only {
+        let detail = ["What is asked in chennai is shown here as it is answered.".to_string()];
+        empty_state(frame, theme, area, "Nothing was asked yet", &detail, &[("q", "close")], 0);
+    } else if app.chat.active {
         // The footer has the spinner and the key that stops it.
         let detail = ["The answer is shown here as it arrives.".to_string()];
         empty_state(frame, theme, area, "Waiting for the agent", &detail, &[], 0);
@@ -226,8 +229,11 @@ pub(super) fn agent_footer_line(app: &App, theme: &Theme, width: usize) -> Line<
         );
         part(&mut left, used, dim);
     }
-    let shortcuts: &[(&str, &str)] =
-        if app.chat.active { &[("Esc", "stop")] } else { &[("t", "thinking")] };
+    let shortcuts: &[(&str, &str)] = match (app.chat.read_only, app.chat.active) {
+        (true, _) => &[("t", "thinking"), ("q", "close")],
+        (false, true) => &[("Esc", "stop")],
+        (false, false) => &[("t", "thinking")],
+    };
     let mut right = keys(theme, shortcuts);
     right.push(Span::raw(" "));
     if spans_width(&left) + spans_width(&right) >= width {
