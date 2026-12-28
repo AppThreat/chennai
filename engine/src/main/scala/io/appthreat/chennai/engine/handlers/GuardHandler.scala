@@ -1315,7 +1315,9 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     // of its answer, says nothing about what the call gets. In JavaScript the engine also tags a
     // call that only makes a part of an address, such as `encodeURIComponent(id)`.
     val joined = elements.lastOption.collect { case e: Expression => e }.flatMap {
-        case c: Call if !isOperator(c) => concatenation(c).filter(isScriptAddress)
+        // A call that makes a request takes its own address, whatever is made of its answer.
+        case c: Call if !isOperator(c) =>
+            concatenation(c).filter(t => !RequestNames(c.name) && isScriptAddress(t))
         case e                         => concatenation(e)
     }
     val argumentStarts = joined.fold(carrying)(List(_))

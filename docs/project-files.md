@@ -22,6 +22,9 @@ atom keeps what it parsed, and what it learned about a C compiler, in a cache th
 that shipped one could hide findings. It is `atom/<name>-<hash>/cache` below your cache folder (`CHENNAI_CACHE_DIR`,
 by default `~/Library/Caches/chennai`, `~/.cache/chennai` or `%LOCALAPPDATA%\chennai\cache`), or below the work folder
 that you name. Each project has its own, which only you can read. A run that cannot keep it uses a temporary one.
+That is so also when the cache or work folder that you name is inside the repository that holds the project,
+because a pull could put files there: the run says so, and the next run parses everything again. In CI, name a folder
+beside the checkout to keep the cache between runs. A repository of your home folder does not count.
 chennai removes the oldest entries of a cache that is larger than 1 GB, the cache of a project that is gone, and one
 that was not used for 30 days, and `chennai session` lists and clears it. What an earlier chennai left in `.chen/cache` is no longer read, and `session clear` removes it.
 

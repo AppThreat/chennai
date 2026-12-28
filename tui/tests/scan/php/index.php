@@ -30,10 +30,19 @@ function remove_upload() {
     unlink($_FILES['f']['tmp_name']); // scan: path-traversal
 }
 
+function remove_upload_by_type() {
+    $_FILES["f"]["tmp_name"] = "up/" . $_FILES["f"]["type"];
+    unlink($_FILES["f"]["tmp_name"]); // scan: path-traversal
+}
+
+function remove_upload_by_name() {
+    $_FILES["g"]["tmp_name"] = "up/" . $_FILES["g"]["name"][0];
+    unlink($_FILES["g"]["tmp_name"]); // scan: path-traversal
+}
+
 // The path of an upload is one that PHP makes.
 function keep_upload() {
-    $type = $_FILES['f']['type'];
-    move_uploaded_file($_FILES['f']['tmp_name'], "/srv/files/" . md5($type));
+    move_uploaded_file($_FILES['f']['tmp_name'], "/srv/files/avatar");
 }
 
 function read_base() {
