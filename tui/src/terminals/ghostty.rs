@@ -72,6 +72,12 @@ const WORKSPACE: &str = r#"on run argv
 		focus mainPane
 		activate
 		delay 0.5
+		try
+			set upperSeen to (id of upperPane) & (tty of upperPane)
+		on error
+			-- The editor ended in the meantime, and the shell has its place.
+			set upperPane to lowerPane
+		end try
 		return (id of mainPane) & " " & (id of upperPane) & " " & (tty of mainPane) & " " & (tty of upperPane) & " " & (tty of lowerPane)
 	end tell
 end run
