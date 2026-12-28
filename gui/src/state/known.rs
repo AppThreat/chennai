@@ -29,7 +29,13 @@ impl State {
         };
         self.jobs.run_for_window(move || places.all_with(&own), move |s: &mut State, list, tx| {
             if s.known.asked == asked {
+                // The order can change under the chosen row, so it is the project that is kept.
+                let kept = (s.known.chosen > 0).then(|| s.listed_projects().get(s.known.chosen).map(|p| p.path.clone()));
                 (s.known.list, s.known.read) = (list, true);
+                if let Some(path) = kept.flatten() {
+                    let at = s.listed_projects().iter().position(|p| p.path == path);
+                    s.known.chosen = at.unwrap_or(s.known.chosen);
+                }
                 // What is typed searches, where there is a list to search.
                 if s.shown.is_none() && !s.known.list.is_empty() {
                     tx.focus("project-search", false);

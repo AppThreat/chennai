@@ -6,8 +6,7 @@ use chennai::findings::editor;
 use chennai::hub;
 use chennai::shared::programs::RealPath;
 use chennai::terminals::{self, Gone, Interface, Launch, Workspace};
-use chennai::agent::markdown::visible;
-use chennai::views::one_line;
+use chennai::views::{escaped_json, one_line};
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -17,26 +16,11 @@ type Outcome = Result<(), Box<dyn std::error::Error>>;
 pub fn sessions(action: Option<&SessionsCommand>, json: bool) -> Outcome {
     let all = terminals::list();
     match action {
-        None if json => println!("{}", escaped(&serde_json::to_string_pretty(&all)?)),
+        None if json => println!("{}", escaped_json(&serde_json::to_string_pretty(&all)?)),
         None => print!("{}", table(&all, chrono::Local::now())),
         Some(SessionsCommand::Open { target }) => open(&all, target.as_deref())?,
     }
     Ok(())
-}
-
-/// `json` with the characters that a terminal acts on, or that are not seen, as `\u` and their
-/// number, which is the same document.
-fn escaped(json: &str) -> String {
-    let mut out = String::with_capacity(json.len());
-    let mut units = [0; 2];
-    for c in json.chars() {
-        let hidden = c == '\u{7f}' || !c.is_ascii() && (c.is_control() || visible(c.encode_utf8(&mut [0; 4])) != c.to_string());
-        match hidden {
-            true => c.encode_utf16(&mut units).iter().for_each(|u| out.push_str(&format!("\\u{u:04x}"))),
-            false => out.push(c),
-        }
-    }
-    out
 }
 
 /// The list as a person reads it.
@@ -274,7 +258,7 @@ mod tests {
     #[test]
     fn a_name_in_the_json_cannot_act_on_a_terminal() {
         let name = "a\u{9b}31m\u{202e}\u{7f}\u{e9}\u{1f600}";
-        let json = escaped(&serde_json::to_string(name).unwrap());
+        let json = escaped_json(&serde_json::to_string(name).unwrap());
         assert_eq!(json, "\"a\\u009b31m\\u202e\\u007f\u{e9}\u{1f600}\"");
         assert_eq!(serde_json::from_str::<String>(&json).unwrap(), name);
     }

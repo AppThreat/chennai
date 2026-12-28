@@ -12,7 +12,9 @@ chennai scan ./app
 chennai scan ./app ./api ./web     # one after the other, with a table at the end
 ```
 
-With several paths each project is scanned on its own and writes its own reports. A project that cannot be scanned does not stop the others. The exit status is 1 when `--fail-on` applies to any of them, else 2 when any was not assessed in full, else 0. `--source`, `--reports-dir`, `--threat-model` and `--since` are about one project and are refused with several. With `--json` the reports are printed as one array, and the table goes to standard error.
+With several paths each project is scanned on its own and writes its own reports. A project that cannot be scanned does not stop the others. The exit status is 1 when `--fail-on` applies to any of them, else 2 when any was not assessed in full, else 0. `--source`, `--reports-dir`, `--threat-model` and `--since` are about one project and are refused with several. With `--json` the reports are printed as one array, and the table goes to standard error. Characters in names and code that a terminal acts on are written as `\u` escapes in every `--json` document that is printed.
+
+A single file can be scanned when it is an atom, a program or a package, such as an APK or a jar. Its reports are written beside it, in the reports folder of the folder that it is in. Any other file is refused, so that `chennai scan *` does not replace the report of that folder with an empty one.
 
 The project is analyzed first, and that analysis is used again until a file changes. An analysis that came with
 the project is not used; name an `.atom` file to scan one that you trust. Each rule then looks at the

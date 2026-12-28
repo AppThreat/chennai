@@ -1,5 +1,6 @@
 //! The subcommands, apart from those of an audit.
 
+use chennai::views::escaped_json;
 use super::args::*;
 use super::setup_terminal;
 use chennai::terminals::Choice;
@@ -235,7 +236,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
                 scan_many::remember(&options);
             }
             if *json {
-                println!("{}", serde_json::to_string_pretty(&outcome.document)?);
+                println!("{}", escaped_json(&serde_json::to_string_pretty(&outcome.document)?));
             } else {
                 let findings = Report::parse(outcome.document.clone()).map(|r| r.findings).unwrap_or_default();
                 let root = options.source.as_deref().unwrap_or(&options.path);
@@ -272,7 +273,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
             begin(&options.path);
             let surface = scan::run::surface(&options).unwrap_or_else(|e| exit_unreadable(&e));
             if *json {
-                println!("{}", serde_json::to_string_pretty(&surface)?);
+                println!("{}", escaped_json(&serde_json::to_string_pretty(&surface)?));
             } else {
                 println!("{}", surface.render());
             }
@@ -383,7 +384,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
             let path = path.as_deref().unwrap_or(Path::new("."));
             let report = scan::doctor::examine(path, engine.as_deref()).unwrap_or_else(|e| exit_unreadable(&e));
             if *json {
-                println!("{}", serde_json::to_string_pretty(&report.json())?);
+                println!("{}", escaped_json(&serde_json::to_string_pretty(&report.json())?));
             } else {
                 print!("{}", report.text());
             }
@@ -410,7 +411,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
             let (old, new) = (read(old), read(new));
             let diff = agent::diff::diff(&old, &new);
             if *json {
-                println!("{}", serde_json::to_string_pretty(&diff)?);
+                println!("{}", escaped_json(&serde_json::to_string_pretty(&diff)?));
             } else {
                 let entries = [&diff.new, &diff.no_longer_reported, &diff.not_seen, &diff.changed, &diff.unchanged];
                 let places = entries.into_iter().flatten().map(|e| (e.file.as_str(), e.line));
@@ -452,7 +453,7 @@ fn run_session(action: &SessionCommand) -> Result<(), String> {
             let listing = plan::list(&project(path), archives.as_deref())?;
             let files = matches!(action, SessionCommand::Show { .. });
             match (json, files) {
-                (true, _) => println!("{}", pretty(listing.json(files))?),
+                (true, _) => println!("{}", escaped_json(&pretty(listing.json(files))?)),
                 (false, true) => print!("{}", listing.show()),
                 (false, false) => print!("{}", listing.words()),
             }
@@ -470,7 +471,7 @@ fn run_session(action: &SessionCommand) -> Result<(), String> {
     };
     if options.dry_run {
         match options.json {
-            true => println!("{}", pretty(plan.json())?),
+            true => println!("{}", escaped_json(&pretty(plan.json())?)),
             false => println!("{}Nothing was changed.", plan.words()),
         }
         return Ok(());
@@ -495,7 +496,7 @@ fn run_session(action: &SessionCommand) -> Result<(), String> {
         false => plan::apply(&plan, archives.as_deref())?,
     };
     match options.json {
-        true => println!("{}", pretty(serde_json::json!({"plan": plan.json(), "done": done.json()}))?),
+        true => println!("{}", escaped_json(&pretty(serde_json::json!({"plan": plan.json(), "done": done.json()}))?)),
         false => print!("{}", done.words()),
     }
     if !done.failed.is_empty() {

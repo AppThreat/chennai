@@ -140,3 +140,22 @@ fn the_start_page_lists_all_projects_with_what_needs_attention_first() {
     wait(&mut rt, |rt| rt.state.start.phase != Phase::Welcome);
     assert_eq!(rt.state.start.path.as_deref().and_then(|p| p.file_name()), api.file_name());
 }
+
+#[test]
+fn the_chosen_project_stays_chosen_when_the_sorted_list_arrives() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let [api, shop] = ["api", "shop"].map(|name| {
+        let path = root.join(name);
+        std::fs::create_dir(&path).unwrap();
+        path
+    });
+    let mut state = State::default();
+    // The one that is gone is first here and last once the list is sorted.
+    state.settings.recent = vec![root.join("removed"), api.clone(), shop];
+    let mut rt = start(state);
+    rt.state.known.chosen = 1;
+    rt.state.jobs.handle().unwrap().update(|s, _| s.read_projects());
+    wait(&mut rt, |rt| rt.state.known.read);
+    assert_eq!(rt.state.listed_projects()[rt.state.known.chosen].path, api);
+}

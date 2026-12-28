@@ -70,7 +70,8 @@ pub struct Scan {
     /// Seconds since 1970 of when the report was written.
     pub at: u64,
     /// Without what a decision of the user takes off the list.
-    pub undecided: Counts,
+    /// `None` when the scan assessed nothing.
+    pub undecided: Option<Counts>,
     /// The report does not cover all of the project.
     pub partial: bool,
 }
@@ -147,7 +148,7 @@ impl Project {
             return "reading\u{2026}".into();
         }
         match &self.scan {
-            Some(scan) => scan.undecided.words(),
+            Some(scan) => scan.undecided.map_or_else(|| "nothing was assessed".into(), |c| c.words()),
             None if self.problem.is_some() => "the report cannot be read".into(),
             None if self.foreign => "report not by chennai".into(),
             None => "no saved scan".into(),
@@ -158,8 +159,9 @@ impl Project {
     pub fn facts(&self) -> Vec<String> {
         let mut facts = Vec::new();
         if let Some(scan) = &self.scan {
-            facts.push(format!("scanned {}", when(scan.at)));
-            if scan.partial {
+            let assessed = scan.undecided.is_some();
+            facts.push(format!("{} {}", if assessed { "scanned" } else { "tried" }, when(scan.at)));
+            if scan.partial && assessed {
                 facts.push("the scan was not of the whole project".into());
             }
         }
@@ -168,6 +170,9 @@ impl Project {
         }
         if self.foreign && self.scan.is_some() {
             facts.push("a newer report is not by chennai".into());
+        }
+        if self.problem.is_some() && self.scan.is_some() {
+            facts.push("a newer report cannot be read".into());
         }
         for running in &self.running {
             facts.push(match &running.working {
@@ -184,7 +189,7 @@ impl Project {
     /// Smaller comes first: what has severe findings, then what changed, then what has other
     /// findings or nothing to show, and what is gone at the end.
     fn attention(&self) -> impl Ord + use<'_> {
-        let counts = self.scan.as_ref().map(|s| s.undecided).unwrap_or_default();
+        let counts = self.scan.as_ref().and_then(|s| s.undecided).unwrap_or_default();
         (
             self.gone,
             Reverse((counts.critical, counts.high)),
@@ -306,7 +311,7 @@ pub fn json(projects: &[Project]) -> serde_json::Value {
             "gone": p.gone,
             "lastScan": time.map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
             "partial": p.scan.as_ref().map(|s| s.partial),
-            "undecided": p.scan.as_ref().map(|s| s.undecided),
+            "undecided": p.scan.as_ref().and_then(|s| s.undecided),
             "codeChangedSince": p.changed,
             "foreignReport": p.foreign,
             "problem": p.problem,

@@ -4,7 +4,7 @@
 use super::draw::{Framed, apart, cut, cut_start, empty_state, fit_path, frame_panels, keys, row, width_of};
 use super::theme::Theme;
 use crate::agent::finding::Severity;
-use crate::projects::{Counts, Page, Project};
+use crate::projects::{Counts, Page, Project, Scan};
 use crate::views::one_line;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -44,9 +44,9 @@ fn counts(theme: &Theme, counts: &Counts) -> Vec<Span<'static>> {
 
 fn said(theme: &Theme, project: &Project) -> Vec<Span<'static>> {
     match &project.scan {
-        Some(scan) if !project.gone => counts(theme, &scan.undecided),
-        _ => {
-            let warns = project.gone || project.foreign || project.problem.is_some();
+        Some(Scan { undecided: Some(undecided), .. }) if !project.gone => counts(theme, undecided),
+        scan => {
+            let warns = scan.is_some() || project.gone || project.foreign || project.problem.is_some();
             let color = if warns { theme.medium } else { theme.dim };
             vec![Span::styled(project.findings_words(), style(color))]
         }
@@ -161,6 +161,7 @@ pub fn render(frame: &mut Frame, theme: &Theme, area: Rect, page: &mut Page) {
     }
     if found.is_empty() {
         let (headline, detail) = match page.projects.is_empty() {
+            true if page.is_reading() => ("Reading the projects", ""),
             true => ("No projects yet", "`chennai scan <folder>` or `chennai <folder>` adds one."),
             false => ("No project fits", "Backspace removes letters."),
         };
@@ -185,7 +186,7 @@ pub fn render(frame: &mut Frame, theme: &Theme, area: Rect, page: &mut Page) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projects::{Running, Scan};
+    use crate::projects::Running;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use std::path::PathBuf;
@@ -197,7 +198,7 @@ mod tests {
             name: name.clone(),
             gone,
             read: true,
-            scan: Some(Scan { at: 1_700_000_000, undecided: Counts { critical: 2, high: 40, medium: 1, low: 0 }, partial: true }),
+            scan: Some(Scan { at: 1_700_000_000, undecided: Some(Counts { critical: 2, high: 40, medium: 1, low: 0 }), partial: true }),
             foreign: true,
             problem: None,
             changed: Some(true),

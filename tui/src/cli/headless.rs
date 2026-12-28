@@ -1,5 +1,6 @@
 //! `--ask`: one question, answered on stdout without an interface.
 
+use chennai::views::escaped_json;
 use chennai::agent::report::SchemaVersion;
 use chennai::agent::{self, AgentCtx, DebugLogger};
 use chennai::analysis::current;
@@ -155,6 +156,6 @@ fn print_headless_result(
     let mode = if config.orchestrate { "orchestrate" } else { "single" };
     let document = agent::report::render(schema, ctx, mode, Some(&path.to_string_lossy()), None);
     let output = serde_json::to_string_pretty(&document).map_err(|e| format!("serialize JSON: {e}"))?;
-    println!("{output}");
+    println!("{}", escaped_json(&output));
     whole
 }

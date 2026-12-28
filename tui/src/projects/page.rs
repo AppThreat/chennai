@@ -19,6 +19,12 @@ pub enum Said {
     Leave,
 }
 
+/// What the reading thread sends: the projects that are known, then each one as it is read.
+enum Read {
+    List(Vec<Project>),
+    One(Box<Project>),
+}
+
 #[derive(Default)]
 pub struct Page {
     pub projects: Vec<Project>,
@@ -37,7 +43,7 @@ pub struct Page {
     /// Whether the user has moved, so that the chosen project is kept when the order changes.
     moved: bool,
     places: Option<Places>,
-    reading: Option<mpsc::Receiver<Project>>,
+    reading: Option<mpsc::Receiver<Read>>,
 }
 
 impl Page {
@@ -54,29 +60,36 @@ impl Page {
         Page { projects, ..Page::default() }
     }
 
-    /// Read the list and every project again.
+    /// Read the list and every project again. Resolving a path can wait on a mount that no longer
+    /// answers, so the list is read on the thread too.
     pub fn refresh(&mut self) {
         let Some(places) = &self.places else { return };
-        let old = std::mem::replace(&mut self.projects, places.known());
-        // What was shown stays until it is read again.
+        let places = Places { list: places.list.clone() };
+        let (send, reading) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut wanted = places.known();
+            if send.send(Read::List(wanted.clone())).is_err() {
+                return;
+            }
+            for project in &mut wanted {
+                project.fill();
+                if send.send(Read::One(Box::new(project.clone()))).is_err() {
+                    return;
+                }
+            }
+        });
+        self.reading = Some(reading);
+    }
+
+    /// Take the list of what is known. What was shown stays until it is read again.
+    fn list(&mut self, known: Vec<Project>) {
+        let old = std::mem::replace(&mut self.projects, known);
         for project in &mut self.projects {
             if let Some(was) = old.iter().find(|p| p.path == project.path && p.read) {
                 let running = std::mem::take(&mut project.running);
                 *project = Project { running, ..was.clone() };
             }
         }
-        sort(&mut self.projects);
-        let mut wanted = self.projects.clone();
-        let (send, reading) = mpsc::channel();
-        std::thread::spawn(move || {
-            for project in &mut wanted {
-                project.fill();
-                if send.send(project.clone()).is_err() {
-                    return;
-                }
-            }
-        });
-        self.reading = Some(reading);
     }
 
     /// Whether projects are still being read.
@@ -86,20 +99,26 @@ impl Page {
 
     /// Take what was read. Returns whether the page changed.
     pub fn poll(&mut self) -> bool {
-        let Some(reading) = &self.reading else { return false };
+        let Some(reading) = self.reading.take() else { return false };
         let mut changed = false;
         let kept = self.moved.then(|| self.selected().map(|p| p.path.clone())).flatten();
         loop {
             match reading.try_recv() {
-                Ok(read) => {
+                Ok(Read::List(known)) => {
+                    self.list(known);
+                    changed = true;
+                }
+                Ok(Read::One(read)) => {
                     if let Some(project) = self.projects.iter_mut().find(|p| p.path == read.path) {
-                        *project = read;
+                        *project = *read;
                         changed = true;
                     }
                 }
-                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.reading = Some(reading);
+                    break;
+                }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.reading = None;
                     changed = true;
                     break;
                 }

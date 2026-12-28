@@ -1,5 +1,6 @@
 //! `chennai audit`, `chennai patch` and `chennai threat-model`.
 
+use chennai::views::escaped_json;
 use chennai::agent::report::{ExportFormat, MinSeverity, Report, SchemaVersion};
 use chennai::agent::{self, AgentCtx, DebugLogger};
 use chennai::analysis::current;
@@ -303,7 +304,7 @@ pub fn run_audit_subcommand(
                 let document = agent::report::render(schema, &ctx, "audit", Some(&path), Some(&outcome));
                 let output = serde_json::to_string_pretty(&document)
                     .map_err(|e| format!("serialize audit JSON: {e}"))?;
-                println!("{output}");
+                println!("{}", escaped_json(&output));
             }
             chennai::events::findings(&ctx.findings.lock().unwrap().findings);
             eprintln!("[audit] Done. {} findings ({} confirmed).", outcome.total_findings, outcome.confirmed_findings);
@@ -377,7 +378,7 @@ pub fn write_patches(
     let out = agent::patch::directory(&reports_dir, finding);
     let outcome = agent::patch::run(&mut ctx, finding, &path, &out, options, &analyze)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&outcome)?);
+        println!("{}", escaped_json(&serde_json::to_string_pretty(&outcome)?));
     }
     let used = ctx.token_ledger.lock().unwrap().snapshot();
     eprintln!(
