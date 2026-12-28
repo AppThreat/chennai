@@ -99,8 +99,56 @@ pub fn of_blint(report: &Value) -> Vec<Fact> {
 /// The settings of TLS that atom writes beside its slices.
 pub fn of_tls_records(report: &Value) -> Vec<Fact> {
     let records = report["records"].as_array().into_iter().flatten();
-    let known = |r: &&Value| text(&r["type"]) == "tls-setting";
-    records.filter(known).flat_map(of_tls_record).collect()
+    records
+        .flat_map(|r| match text(&r["type"]).as_str() {
+            "tls-setting" => of_tls_record(r),
+            CIPHER => vec![cipher_fact(r)],
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+/// The type of a record that [`broken_ciphers`] makes.
+const CIPHER: &str = "broken-cipher";
+
+/// Records of the broken ciphers that the crypto flows of `atom reachables --include-crypto` name,
+/// also those that reach no operation, such as a cipher that is only stored or returned. They have
+/// the shape of the records that atom writes, so that they are kept with them.
+pub fn broken_ciphers(slices: &Value) -> Vec<Value> {
+    let flows = slices.as_array().or_else(|| slices["reachables"].as_array()).into_iter().flatten();
+    let steps = flows.flat_map(|flow| flow["flows"].as_array().into_iter().flatten());
+    let mut found: Vec<Value> = steps
+        .filter(|step| text(&step["tags"]).split(", ").any(|tag| tag == "crypto-algorithm"))
+        .filter_map(|step| {
+            // A literal holds the name of a transformation, a call is named after the algorithm.
+            let literal = text(&step["label"]) == "LITERAL";
+            let name = if literal { &step["code"] } else { &step["name"] };
+            let name = text(name).trim_matches(['"', '\'', '`']).to_string();
+            crate::scan::calls::is_weak_transformation(&name).then(|| {
+                serde_json::json!({
+                    "type": CIPHER, "name": name,
+                    "file": step["parentFileName"], "line": step["lineNumber"],
+                })
+            })
+        })
+        .collect();
+    found.sort_by_key(|r| (text(&r["file"]), line(&r["line"])));
+    found.dedup();
+    found
+}
+
+fn cipher_fact(record: &Value) -> Fact {
+    Fact {
+        rule: "weak-cipher".into(),
+        cwe: Some("CWE-327".into()),
+        severity: "high".into(),
+        unsure: false,
+        title: format!("A broken cipher or ECB mode is named ({})", text(&record["name"])),
+        file: text(&record["file"]),
+        line: line(&record["line"]),
+        advice: Some("Use an authenticated mode such as AES-GCM with a new nonce for each message.".into()),
+        reference: "rule weak-cipher".into(),
+    }
 }
 
 fn of_tls_record(record: &Value) -> Vec<Fact> {
@@ -312,6 +360,22 @@ mod tests {
         assert_eq!(record("min-version", "TLS1_VERSION", "unknown"), 0);
         assert_eq!(record("options", "SSL_OP_NO_TLSv1", "constant"), 0);
         assert_eq!(record("cipher-suites", "RC4-SHA", "literal"), 1);
+    }
+
+    #[test]
+    fn a_broken_cipher_of_the_crypto_flows_is_a_record() {
+        let step = |label: &str, name: &str, code: &str, tags: &str, line: u32| json!({"label": label, "name": name,
+            "code": code, "tags": tags, "parentFileName": "a.py", "lineNumber": line});
+        let slices = json!([
+            {"flows": [step("CALL", "TripleDES", "algorithms.TripleDES(k)", "crypto, crypto-algorithm", 3)]},
+            {"flows": [step("LITERAL", "", "\"des-ede3-cbc\"", "crypto-algorithm", 4),
+                step("CALL", "createCipheriv", "createCipheriv(a)", "crypto, crypto-generate", 4)]},
+            {"flows": [step("CALL", "SHA1", "hashes.SHA1()", "crypto, crypto-algorithm", 5)]},
+            {"flows": [step("CALL", "TripleDES", "algorithms.TripleDES(k)", "crypto, crypto-algorithm", 3)]},
+        ]);
+        let records = json!({"records": broken_ciphers(&slices)});
+        let found: Vec<_> = of_tls_records(&records).into_iter().map(|f| (f.rule, f.line)).collect();
+        assert_eq!(found, [("weak-cipher".to_string(), Some(3)), ("weak-cipher".to_string(), Some(4))]);
     }
 
     #[test]

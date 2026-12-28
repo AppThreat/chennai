@@ -4,7 +4,7 @@ This page lists the ways to install chennai, what each analyzer needs, and what 
 
 ## Requirements
 
-- For atom-based analysis: an atom file (from atom 4.0.10 or later) to open. The atom file is a Code Property Graph produced by running atom against a codebase.
+- For atom-based analysis: an atom file (from atom 4.0.14 or later) to open. The atom file is a Code Property Graph produced by running atom against a codebase.
 - For Rust and Go analysis: the `rusi` / `golem` binaries, which `chennai setup` installs with cdxgen. Override resolution with `RUSI_CMD` / `GOLEM_CMD`.
 - For Kotlin analysis: the `kosi` binary from cdxgen-plugins-bin 4.6.0 or later, and a JDK, without which kosi cannot resolve the Java types. `KOSI_CMD` overrides resolution, and may also name `kosi-portable.jar`, which runs on the Java in `JAVA_HOME` or on `PATH`.
 - For .NET analysis: the `dosai` binary (use the full release). Override with `DOSAI_CMD`. The data-flow report is the primary source; the optional methods report is best-effort and will be skipped if dosai cannot load a project's assemblies.
@@ -71,7 +71,7 @@ Install or update the required analysis tools (cdxgen, atom, atom-parsetools) an
 chennai setup
 ```
 
-This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.13 @appthreat/atom-parsetools`.
+This runs `npm install -g --ignore-scripts @cdxgen/cdxgen @appthreat/atom@^4.0.14 @appthreat/atom-parsetools@^2.0.12`.
 On macOS, Linux and Windows for x64 and arm64 it then installs the package of the sandbox engine for that machine,
 such as `@cdxgen/safer-exec-linux-arm64@^2`. When only that fails, everything but `--sandbox` works.
 

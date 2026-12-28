@@ -269,9 +269,9 @@ fn weak_password_hash(call: &Call) -> Answer {
 }
 
 /// Whether a transformation such as `DES/CBC/PKCS5Padding` or `aes-256-ecb` is broken.
-fn is_weak_transformation(name: &str) -> bool {
-    const BROKEN: [&str; 10] =
-        ["des", "desede", "des3", "3des", "tripledes", "rc2", "rc4", "arcfour", "blowfish", "bf"];
+pub(crate) fn is_weak_transformation(name: &str) -> bool {
+    const BROKEN: [&str; 12] =
+        ["des", "desede", "des3", "3des", "tripledes", "rc2", "rc4", "arc2", "arc4", "arcfour", "blowfish", "bf"];
     let name = name.to_lowercase();
     let parts: Vec<_> = name.split(['/', '-', '_']).collect();
     // "ECB" in the name of a transformation of RSA has no meaning.

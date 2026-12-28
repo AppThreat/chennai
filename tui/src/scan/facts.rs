@@ -375,12 +375,29 @@ pub fn facts(ctx: &AgentCtx, calls: &[&CallRule]) -> Facts {
                 all.left_out.entry((rule, reason.to_string())).or_default().insert(format!("{file}:{line}"));
             }
         }
+        if let Some(engine) = &ctx.engine {
+            match super::unicode::source_integrity(&mut engine.lock().unwrap()) {
+                Ok((facts, more)) => {
+                    if more {
+                        result.incomplete = true;
+                        result.left_out.push("There is more Unicode that hides code than was read.".into());
+                    }
+                    let analyzer = Analyzer { name: "atom".into(), version: None, roots: Vec::new() };
+                    facts.into_iter().for_each(|f| all.add(f, &analyzer, false));
+                }
+                Err(e) => {
+                    result.incomplete = true;
+                    result.left_out.push(format!("Unicode that hides code was not looked for: {e}"));
+                }
+            }
+        }
+        // The records also hold the broken ciphers of atom's crypto flows.
         match tls_settings(ctx) {
             Ok(facts) => {
                 let analyzer = Analyzer { name: "atom".into(), version: None, roots: Vec::new() };
                 facts.into_iter().for_each(|f| all.add(f, &analyzer, false));
             }
-            Err(e) => result.left_out.push(format!("The settings of TLS were not looked at: {e}")),
+            Err(e) => result.left_out.push(format!("The settings of TLS and atom's crypto flows were not looked at: {e}")),
         }
         if is_c(ctx) {
             match memory_safety(ctx) {
@@ -614,7 +631,21 @@ const TLS_LANGUAGES: &[(&str, &str)] = &[
 /// The records of TLS that atom wrote last, kept in the reports directory.
 const TLS_RECORDS: &str = "tls-records.json";
 
-/// Ask atom for the settings of TLS. Versions before 4.0.12 write no such file.
+/// What every atom command that reuses an atom gets: the caches and the BOM of the project, and no
+/// build tools, because `reachables` builds an atom that was made with another BOM again from the
+/// source.
+fn reusing(command: &mut Launch, root: &str, reports: Option<&Path>) -> Result<bom::atom_cache::Cache, String> {
+    command.arg("--no-build-tools");
+    let root = Path::new(root);
+    let reports = reports.map_or_else(|| crate::shared::places::reports(root), Path::to_path_buf);
+    if let Some(bom) = bom::uses::bom_for(root, &reports) {
+        command.arg("--bom-file").arg(&bom).reads(&bom);
+    }
+    bom::atom_cache::give(command, root)
+}
+
+/// Ask atom for the settings of TLS and, from the same run, for the broken ciphers that its crypto
+/// flows name.
 fn tls_settings(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
     let language = atom_language(ctx).unwrap_or_default();
     let Some((_, language)) = TLS_LANGUAGES.iter().find(|(name, _)| *name == language) else {
@@ -633,10 +664,14 @@ fn tls_settings(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
     if let Some(text) = kept.as_ref().and_then(|(file, key)| kept_records(file, key)) {
         return records(&text, root);
     }
-    let status = Launch::new(Tool::Atom, &atom)
+    let mut command = Launch::new(Tool::Atom, &atom);
+    // The name of the command comes before every option.
+    command.arg("reachables");
+    let _cache = reusing(&mut command, root, ctx.reports_dir.as_deref())?;
+    let status = command
         .reads(root)
         .writes(work.path())
-        .args(["reachables", "--reuse-atom", "--include-crypto", "--language", language, "--output"])
+        .args(["--reuse-atom", "--include-crypto", "--language", language, "--output"])
         .arg(&copy)
         .arg("--slice-outfile")
         .arg(work.path().join("slices.json"))
@@ -646,7 +681,8 @@ fn tls_settings(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
         .status()
         .map_err(|e| format!("atom did not start: {e}"))?;
     let text = std::fs::read_to_string(work.path().join("slices.crypto.json"))
-        .map_err(|_| format!("this version of atom does not record them ({status}); 4.0.12 is the first that does"))?;
+        .map_err(|_| format!("atom wrote no records of them ({status})"))?;
+    let text = with_ciphers(&text, &work.path().join("slices.json"))?;
     let found = records(&text, root)?;
     // What a failed run wrote may not be all.
     if let Some((file, key)) = kept.filter(|_| status.success()) {
@@ -654,6 +690,17 @@ fn tls_settings(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
         let _ = seal::write(&file, &format!("{key}\n{text}"));
     }
     Ok(found)
+}
+
+/// The records of atom in `text`, with those of the broken ciphers that the crypto flows of the
+/// slices at `slices` name. atom writes no slices when it found no flow.
+fn with_ciphers(text: &str, slices: &Path) -> Result<String, String> {
+    let mut report: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let Ok(flows) = std::fs::read_to_string(slices) else { return Ok(text.to_string()) };
+    let flows: Value = serde_json::from_str(&flows).map_err(|e| format!("the slices cannot be read: {e}"))?;
+    let records = report["records"].as_array_mut().ok_or("the records of atom have no list")?;
+    records.extend(facts::broken_ciphers(&flows));
+    Ok(report.to_string())
 }
 
 /// The records of TLS in a file that atom wrote.
@@ -745,13 +792,16 @@ fn memory_safety(ctx: &AgentCtx) -> Result<Vec<Fact>, String> {
     let work = run::temp_dir("atom").map_err(|e| e.to_string())?;
     let copy = work.path().join("copy.atom");
     engine.lock().unwrap().copy_atom(&copy)?;
-    let status = Launch::new(Tool::Atom, &bom::atom_gen::find_atom()?)
+    let mut command = Launch::new(Tool::Atom, &bom::atom_gen::find_atom()?);
+    command.arg("memory-safety");
+    let _cache = reusing(&mut command, root, Some(reports_dir))?;
+    let status = command
         .reads(root)
         .writes(work.path())
         // atom writes a file beside the report and renames it.
         .writes(reports_dir)
         .unfinished(&out)
-        .args(["memory-safety", "--reuse-atom", "--language", "c", "--output"])
+        .args(["--reuse-atom", "--language", "c", "--output"])
         .arg(&copy)
         .arg("--slice-outfile")
         .arg(&out)

@@ -121,7 +121,8 @@ pub fn load(
 
     let mut command = Launch::new(Tool::Atom, &super::find_atom()?);
     command.reads(source).writes(work.path());
-    command.arg("callsites").arg("--reuse-atom").arg("-l").arg(&atom.language);
+    command.arg("callsites").arg("--reuse-atom").arg("-l").arg(&atom.language).arg("--no-build-tools");
+    let _cache = super::atom_cache::give(&mut command, source)?;
     command.arg("-o").arg(&copy).arg("-s").arg(&slice);
     if let Some(bom) = bom_for(source, reports) {
         command.arg("--bom-file").arg(&bom).reads(&bom);
@@ -137,7 +138,7 @@ pub fn load(
         let said = String::from_utf8_lossy(&said);
         let error = said.lines().find(|l| l.to_ascii_lowercase().contains("error")).unwrap_or("no slice was written");
         return Err(format!(
-            "atom could not list the uses of packages ({}). This needs atom 4 or later.",
+            "atom could not list the uses of packages ({})",
             clip(error, 200)
         ));
     }

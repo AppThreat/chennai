@@ -202,6 +202,22 @@ class GuardHandlerTests extends AnyWordSpec with Matchers:
       json.hcursor.downField("starts").downArray.get[String]("text").toOption shouldBe
           Some("https://a.example/")
 
+    "give the fixed text before a value that is one part of the text" in:
+      val url = call(
+        "<operator>.addition",
+        "\"https://a.example/\" + x",
+        2,
+        Text("\"https://a.example/\"", 2),
+        Name("x", 2)
+      )
+      val cpg = graph(read, call("use", "use(\"https://a.example/\" + x)", 2, url))
+      val json = new Guards(cpg).facts(Path(List(
+        cpg.identifier.name("x").lineNumber(1).head,
+        cpg.identifier.name("x").lineNumber(2).head
+      )))
+      json.hcursor.downField("starts").downArray.get[String]("text").toOption shouldBe
+          Some("https://a.example/")
+
   private def assign(name: String, value: String, line: Int) =
       call("<operator>.assignment", s"$name = $value", line, Name(name, line), Text(value, line))
 

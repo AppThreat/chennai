@@ -226,7 +226,7 @@ pub fn debug_logs(source: &Path) -> PathBuf {
     state(source).join("chennai-debug-logs")
 }
 
-/// Where atom keeps its caches, for the frontends that are told where.
+/// Where atom keeps its caches.
 pub fn cache(source: &Path) -> PathBuf {
     state(source).join("cache")
 }

@@ -895,6 +895,16 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     end match
   end starts
 
+  /** The outermost concatenation that `e` is, or is a part of. */
+  private def concatenation(e: Expression): Option[Call] =
+    def joins(node: AstNode) = node match
+      case c: Call => c.name == "<operator>.addition" || c.name == "<operator>.formatString"
+      case _       => false
+    val outer = Iterator.iterate(e: AstNode)(n =>
+        Try(n.astParent).toOption.filter(joins).orNull
+    ).takeWhile(_ != null).take(MaxDepth).toList.last
+    Some(outer).collect { case c: Call if joins(c) => c }
+
   private def sequence(
     pieces: List[Expression],
     depth: Int,
@@ -1285,10 +1295,10 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
             if name.isDefined then a.argumentName == name else a.argumentIndex == at
         )
     )
-    // A returned concatenation is itself what reaches the outside.
-    val joined = sink.filter(s =>
-        s.name == "<operator>.addition" || s.name == "<operator>.formatString"
-    )
+    // A returned concatenation is itself what reaches the outside. A sink can also be one part of
+    // a concatenation, such as the id in `fetch("https://host/items/" + id)`: what the whole text
+    // starts with says whether that part chooses the host.
+    val joined = elements.lastOption.collect { case e: Expression => e }.flatMap(concatenation)
     val argumentStarts = joined.fold(carrying)(List(_))
         .flatMap(starts(_, 0, mutable.Set.empty[AstNode])).distinct
     val pathStarts = elements.dropRight(1).collect {

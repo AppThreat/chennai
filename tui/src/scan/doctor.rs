@@ -37,7 +37,7 @@ struct Runtime {
     fix: &'static str,
 }
 
-const PARSETOOLS: &str = "npm install -g @appthreat/atom-parsetools";
+const PARSETOOLS: &str = "npm install -g @appthreat/atom-parsetools@^2.0.12";
 const RUNTIMES: &[Runtime] = &[
     Runtime { language: "go", program: "go", why: "golem asks it for the packages", fix: "Install Go from https://go.dev/dl/" },
     Runtime { language: "rust", program: "cargo", why: "rusi asks it for the crates", fix: "Install Rust from https://rustup.rs/" },
@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn versions_are_read_from_what_the_tools_print() {
         let cases = [
-            ("atom 4.0.12\nchen 4.0.15\n", Some("4.0.12")),
+            ("atom 4.0.14\nchen 4.0.20\n", Some("4.0.14")),
             ("5.2.0+8377c7c75a39\n", Some("5.2.0")),
             (r#"{"compiler":{"version":"2.4.20"},"version":"4.7.1"}"#, Some("4.7.1")),
             ("golem dev\n", None),
