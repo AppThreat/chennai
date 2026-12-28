@@ -1,0 +1,75 @@
+docs/project-files.md
+  s_c158a6ffa3141b::t_87d91a80023de8 25-26
+docs/scan.md
+  s_c158a6ffa3141b::t_cac71fcc86292d 171-174,177-185,188
+docs/schema/chennai.audit.v2.schema.json
+  s_c158a6ffa3141b::t_5c670b97df95e5 232-236
+gui/src/state/comparison.rs
+  s_c158a6ffa3141b::t_26838c70c67a2f 114,119-122
+tui/src/agent/coverage.rs
+  s_c158a6ffa3141b::t_3d12676663aab9 23-26,128
+tui/src/agent/diff.rs
+  s_c158a6ffa3141b::t_03153784f1ce49 4-5,78-85,153-154,157-159,167-171,183-184,378-391
+tui/src/agent/export/tests.rs
+  s_c158a6ffa3141b::t_125afea837f0ce 69
+tui/src/agent/record.rs
+  s_c158a6ffa3141b::t_717c094b8487d1 236-237
+tui/src/agent/report.rs
+  s_c158a6ffa3141b::t_7f4313ba91a98d 386
+tui/src/app/analysis.rs
+  s_c158a6ffa3141b::t_41941de8ed3b49 170
+tui/src/app/saves.rs
+  s_c158a6ffa3141b::t_a03b204195b3ce 52-57,70-72,96-110,139-146,257-273
+tui/src/blint/runner.rs
+  s_c158a6ffa3141b::t_a72c1d0e046d08 69
+tui/src/bom/atom_cache.rs
+  s_c158a6ffa3141b::t_7c9933f511dc82 6-7,23-25,56-59,91-124,266-283
+tui/src/bom/atom_gen.rs
+  s_c158a6ffa3141b::t_0f463711d0df9e 25,343,356,399,405-418
+tui/src/cli/terminal.rs
+  s_c158a6ffa3141b::t_de1b178060abef 301
+tui/src/cli/watch.rs
+  s_c158a6ffa3141b::t_d3cfa3d92eeb94 25-37,50
+tui/src/golem/runner.rs
+  s_c158a6ffa3141b::t_92ada8c725d50d 120
+tui/src/hub/mod.rs
+  s_c158a6ffa3141b::t_b408dca7fc387e 496-509
+tui/src/hub/tests.rs
+  s_c158a6ffa3141b::t_3232656f255ef7 577-591
+tui/src/rusi/runner.rs
+  s_c158a6ffa3141b::t_f54c1d76837b2f 280
+tui/src/scan/facts.rs
+  s_c158a6ffa3141b::t_9ff4ab463f5fb5 707,836
+tui/src/scan/files.rs
+  s_c158a6ffa3141b::t_a1e29ab493e06c 207-208,210
+tui/src/scan/run.rs
+  s_c158a6ffa3141b::t_1deefb0cc8fbed 407,563-568
+tui/src/scan/saves.rs
+  s_c158a6ffa3141b::t_24018a7f335c52 3-6,21-22,46-54,80-81,83-85,109-111,137-139,154-171,175-176,178,181-183,186,220,226-227,229-232,347-423
+tui/src/scan/watch.rs
+  s_c158a6ffa3141b::t_f6615e04d2fe76 10,71-72,86-87,111-112,114-127,131,136-138,140,165-168,202-207,209-214,306-369
+tui/src/shared/facts.rs
+  s_c158a6ffa3141b::t_3084db6f07f31b 122-123,125-128,399-410,417
+tui/src/shared/mod.rs
+  s_c158a6ffa3141b::t_aab3dac21cd873 37-60
+tui/src/shared/run.rs
+  s_c158a6ffa3141b::t_9a9806116ad920 497-498,560,620-630,821-824,826,870-871,874,886,969,1036,1100
+tui/tests/watch.rs
+  s_c158a6ffa3141b::t_074ab2dd8fe785 107-165
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c343e28d56be319b92ed02ec261eed18e1f15e2d",
+  "prompts": {},
+  "sessions": {
+    "s_c158a6ffa3141b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c7af34f-c6b0-440b-af14-436ee8234540",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
