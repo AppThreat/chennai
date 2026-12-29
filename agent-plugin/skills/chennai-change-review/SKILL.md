@@ -22,6 +22,6 @@ Read [../../reference/safety.md](../../reference/safety.md) first and follow its
 7. Look for a mismatch between the stated purpose and the change: a formatting change that touches a release script, a test file that is binary, a new host name.
 8. Call `report_finding` for further weaknesses that the change adds or makes worse. List those that were there before apart from them.
 
-For a check of every pull request, suggest the GitHub Action `AppThreat/chennai`, which runs the same scan. `chennai audit . --since <base>` is a separate run that calls a model with the user's own key, so start it only when the user asks for it. Do not post the review on the pull request without a yes.
+For a check of every pull request, suggest the GitHub Action `AppThreat/chennai`, which runs the same scan. `chennai audit . --since <base>` is a separate run that calls a model with the user's own key, so start it only when the user asks for it. So is `chennai review <number>`, which writes a few remarks on lines and columns and posts them only with `--post`. Do not post the review on the pull request without a yes.
 
 End with a decision a reviewer can use: what blocks the merge, what should be followed up, and which changed files you did not look at.

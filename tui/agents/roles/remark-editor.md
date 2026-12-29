@@ -1,5 +1,6 @@
 ---
-max_turns: 12
+effort: medium
+max_turns: 10
 ---
 ## Role: Remark Editor
 

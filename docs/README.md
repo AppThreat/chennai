@@ -25,6 +25,7 @@ Each lesson has one goal and is meant to be done along the way, on a [small samp
 | [Ghostty, Rex and tmux](terminals.md) | Open chennai and your editor in one of these terminals |
 | [Editors](editors.md) | See the findings in the code of Neovim, Helix, Zed, Sublime Text or VS Code, with `chennai lsp` |
 | [Scanning](scan.md) | `scan`, what it leaves out, rules of your own, `doctor`, `analyze`, `surface`, `explain` |
+| [Reviewing](review.md) | Pull requests, commits and branches: remarks on lines and columns, and posting them on GitHub |
 | [Triage](triage.md) | Decisions, baselines and SARIF suppressions |
 | [Audits](audit.md) | Audits with a model, orchestration, the refuter and reproducer, patches |
 | [Your coding agent](agents.md) | Connect Claude Code, Codex, Cursor, Gemini CLI, Kiro, OpenCode or ZCode, and what to ask |

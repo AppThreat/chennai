@@ -92,6 +92,12 @@ real and cannot be fixed now, `chennai triage postpone <id> --until <date>` leav
 A [connected coding agent](../agents.md) does the same scan when you ask it to review your branch against `main`. It
 also reads the code around each finding and looks for what no rule covers, such as a check that was removed.
 
+## Let chennai write the remarks
+
+`chennai review` puts what the rules and a model find in the change into a few short remarks, and can post them on the
+pull request when you have read them. `chennai review pr` takes the pull request of your branch. The page
+[Reviewing pull requests and commits](../review.md) describes it.
+
 ## In a pull request
 
 This workflow scans what a pull request changes and shows the findings on its files. On the main branch it scans

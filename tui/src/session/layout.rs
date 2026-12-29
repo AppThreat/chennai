@@ -171,7 +171,7 @@ fn report_file(name: &str) -> Option<Class> {
     // The files that are sealed, and the atom with what atom says about it.
     match base.unwrap_or(name) {
         "scan-stamp" | "tls-records.json" | "callsites.slices.json" => return Some(Class::Cache),
-        "report.json" => return Some(Class::Result),
+        "report.json" | crate::reviews::FILE => return Some(Class::Result),
         _ if base.is_some() => return None,
         n if Path::new(n) == atom || Path::new(n) == left_out => return Some(Class::Cache),
         _ => {}
@@ -353,6 +353,7 @@ mod tests {
             ("chennai-reports/report.json.seal", Class::Result),
             ("chennai-reports/.report.md.812.tmp", Class::Result),
             ("chennai-reports/report.html", Class::Result),
+            ("chennai-reports/review.json.seal", Class::Result),
             ("chennai-reports/sbom-js-build.cdx.json", Class::Result),
             ("chennai-reports/sbom-build.cdx.json", Class::Result),
             ("chennai-reports/chennai_report_20261224_101500.md", Class::Result),
