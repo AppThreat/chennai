@@ -108,10 +108,11 @@ impl File {
 }
 
 /// The columns of `quote` in `text`. None when it is not there, or is all of the line but the
-/// spaces around it.
+/// spaces around it and what ends it, because marking that would say no more than the line does.
 pub fn columns(text: &str, quote: &str) -> Option<(u32, u32)> {
     let quote = quote.trim();
-    if quote.is_empty() || quote == text.trim() {
+    let bare = |text: &str| text.trim().trim_end_matches([';', ',', '{', ' ']).to_string();
+    if quote.is_empty() || bare(quote) == bare(text) {
         return None;
     }
     let from = text[..text.find(quote)?].chars().count() as u32 + 1;
@@ -286,6 +287,8 @@ mod tests {
         assert_eq!(columns("    é = os.system(v)", "os.system"), Some((9, 18)));
         assert_eq!(between("    é = os.system(v)", (9, 18)), "os.system");
         assert_eq!(columns("    x = 1", "x = 1"), None);
+        assert_eq!(columns("    while a && b {", "while a && b"), None);
+        assert_eq!(columns("    while a && b {", "a && b"), Some((11, 17)));
         assert_eq!(columns("    x = 1", "y"), None);
     }
 
