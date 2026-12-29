@@ -1,0 +1,21 @@
+docs/terminal.md
+  s_0ee19365910653::t_a0b35d4ce87c8b 68-84,180
+tui/src/reviews/model.rs
+  s_0ee19365910653::t_cfe25bb7ed20fd 237-239,251,284
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9db5716cae0d0db0f1b94e324bae2ec5d8e45a11",
+  "prompts": {},
+  "sessions": {
+    "s_0ee19365910653": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "46ff764a-a846-4795-b896-768342cc7cb7",
+        "model": "unknown"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
