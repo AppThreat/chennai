@@ -212,6 +212,15 @@ fn key() -> Option<&'static [u8; 32]> {
     KEY.get_or_init(|| if cfg!(test) { Some([7; 32]) } else { load_key(&key_file()?) }).as_ref()
 }
 
+/// The seed of the key that signs the facts this user shares. It is derived, so that the state key
+/// stays in this file and a seal can never pass for a signature. `None` without a state key.
+pub(crate) fn signing_seed() -> Option<[u8; 32]> {
+    let mut hash = Sha256::new();
+    hash.update(b"chennai-memory-signing-v1\0");
+    hash.update(key()?);
+    Some(hash.finalize().into())
+}
+
 fn key_file() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(KEY_FILE_VAR).filter(|p| !p.is_empty()) {
         return Some(path.into());

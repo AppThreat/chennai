@@ -36,6 +36,8 @@ toml_edit = "0.25"
 serde_norway = "0.9"
 chrono = { version = "0.4", features = ["serde"] }
 sha2 = "0.11"
+# Signs the facts that people share, and checks those of others.
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
 unicode-segmentation = "1.13"
 regex = "1"
 ctrlc = { version = "3.5.4", features = ["termination"] }

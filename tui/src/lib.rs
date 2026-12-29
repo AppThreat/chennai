@@ -39,6 +39,7 @@ mod many_sessions_tests;
 #[path = "../tests/common/program.rs"]
 mod test_program;
 pub mod mcp;
+pub mod memory;
 pub mod model;
 pub mod outside;
 pub mod overview;
