@@ -18,7 +18,7 @@ Commit 2cbc740736: Simplify path handling and add report pages
      Suggested instead:
      +     while i > 0 && !s.is_char_boundary(i) {
 
-1 remark in 4 changed file(s).
+1 remark in 4 changed files.
 `chennai review --saved --post` posts them, and --only 1,2 some of them.
 ```
 

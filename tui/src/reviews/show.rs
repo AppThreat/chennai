@@ -33,6 +33,23 @@ fn code(remark: &Remark, out: &mut String) {
     }
 }
 
+fn counted(count: usize, what: &str) -> String {
+    if count == 1 { format!("1 {what}") } else { format!("{count} {what}s") }
+}
+
+impl Review {
+    /// How many remarks there are, and in how many files.
+    pub fn count(&self) -> String {
+        let remarks = match self.remarks.len() {
+            0 if self.notes.is_empty() => "Nothing to remark on".to_string(),
+            // The notes say what was not looked at, so this is no word that all is well.
+            0 => "No remarks".to_string(),
+            n => counted(n, "remark"),
+        };
+        if self.files == 0 { remarks } else { format!("{remarks} in {}", counted(self.files, "changed file")) }
+    }
+}
+
 /// The review for a terminal, with a number before each remark.
 pub fn printed(review: &Review) -> String {
     let subject = &review.subject;
@@ -56,17 +73,11 @@ pub fn printed(review: &Review) -> String {
             suggestion.lines().for_each(|line| out.push_str(&format!("     + {}\n", visible(line))));
         }
     }
-    let count = match review.remarks.len() {
-        0 => "Nothing to remark on".to_string(),
-        1 => "1 remark".to_string(),
-        n => format!("{n} remarks"),
-    };
-    let files = if review.files > 0 { format!(" in {} changed file(s)", review.files) } else { String::new() };
     let left_out = match review.left_out.len() {
         0 => String::new(),
         n => format!(" {n} more were left out; --json says which and why."),
     };
-    out.push_str(&format!("\n{count}{files}.{left_out}\n"));
+    out.push_str(&format!("\n{}.{left_out}\n", review.count()));
     review.notes.iter().for_each(|note| out.push_str(&format!("{}\n", visible(note))));
     out
 }

@@ -186,3 +186,11 @@ mod changes {
         assert_eq!(run("HEAD..HEAD").unwrap().notes, ["There is no change to look at."]);
     }
 }
+
+#[test]
+fn a_review_that_missed_something_does_not_say_that_all_is_well() {
+    let mut review = review(Vec::new());
+    assert_eq!(review.count(), "Nothing to remark on in 2 changed files");
+    review.notes.push("The model did not finish.".into());
+    assert_eq!(review.count(), "No remarks in 2 changed files");
+}

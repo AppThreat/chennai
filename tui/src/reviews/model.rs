@@ -234,6 +234,21 @@ pub struct Read {
     pub notes: Vec<String>,
 }
 
+/// How often the reader of a part may look something up. Without an end to it, a model goes on
+/// looking for as long as it may, also for a change of a few lines.
+fn lookups(part: &str) -> usize {
+    (8 + part.lines().count() / 40).min(20)
+}
+
+/// What is added to the answer of a lookup when few are left.
+fn left(count: usize) -> &'static str {
+    match count {
+        0 => "\n\n(That was the last lookup. Record what you are sure of, and end.)",
+        1..=3 => "\n\n(Few lookups are left. Use them only for what decides about a remark.)",
+        _ => "",
+    }
+}
+
 /// The remarks on one part, and why the reading of it stopped before it was done.
 type PartRead = (Vec<Remark>, Option<Stopped>);
 
@@ -288,18 +303,27 @@ fn read_part(ctx: &AgentCtx, opened: &Opened, files: &[File], part: &str, budget
     let seed = format!(
         "## The change\n{}. Its files are {}.\n\nWhat its author says about it:\n<project-text>\n{}\n</project-text>\n\n\
          ## The part to review\nEach line has its number in the old file, its number in the new file and its sign.\n\
-         <project-text>\n{}\n</project-text>",
+         <project-text>\n{}\n</project-text>\n\nYou can look something up {} times.",
         opened.subject.words,
         names.join(", "),
         data(&about),
         data(part),
+        lookups(part),
     );
     let mut offered = reading(ctx);
     offered.push(remark_tool());
     let mut remarks: Vec<Remark> = Vec::new();
+    let mut lookups = lookups(part);
     let mut dispatch = |call_id: &str, name: &str, input: &Value| {
         if name != "remark" {
-            return (dispatch_read_only(ctx, &offered, call_id, name, input), false);
+            let Some(rest) = lookups.checked_sub(1) else {
+                let content = "Not run: no lookup is left. Record what you are sure of, and end.".into();
+                return (ToolExecResult { call_id: call_id.into(), content, is_error: true }, false);
+            };
+            lookups = rest;
+            let mut found = dispatch_read_only(ctx, &offered, call_id, name, input);
+            found.content.push_str(left(rest));
+            return (found, false);
         }
         let made = if remarks.len() == MOST_OF_PART { Err("these are enough remarks".into()) } else { remark(files, input) };
         let (content, is_error) = match made {
@@ -482,6 +506,12 @@ mod tests {
 
     fn input(line: u32, quote: &str) -> Value {
         json!({ "file": "app.py", "line": line, "quote": quote, "severity": "high", "comment": "The check is gone." })
+    }
+
+    #[test]
+    fn a_longer_part_may_look_up_more_and_the_end_is_announced() {
+        assert_eq!([1, 400, 9000].map(|lines| lookups(&"x\n".repeat(lines))), [8, 18, 20]);
+        assert!(left(0).contains("last") && left(3).contains("Few") && left(4).is_empty());
     }
 
     #[test]

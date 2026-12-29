@@ -80,14 +80,7 @@ pub fn render(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
 /// How many remarks there are and what becomes of them, and then what was not looked at.
 fn notes(theme: &Theme, open: &ReviewPage, width: usize) -> Vec<Line<'static>> {
     let review = open.page.review();
-    let count = match review.remarks.len() {
-        0 => "Nothing to remark on".to_string(),
-        n => counted(n, "remark"),
-    };
-    let mut parts = vec![match review.files {
-        0 => count,
-        n => format!("{count} in {}", counted(n, "changed file")),
-    }];
+    let mut parts = vec![review.count()];
     let posted = review.remarks.iter().filter(|r| r.posted).count();
     if review.cannot_post().is_none() && review.remarks.len() > posted {
         parts.push(format!("{} chosen to post", review.chosen().count()));

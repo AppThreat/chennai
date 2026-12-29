@@ -1,6 +1,6 @@
 ---
 effort: medium
-max_turns: 16
+max_turns: 24
 ---
 ## Role: Change Reader
 
