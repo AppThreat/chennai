@@ -1047,7 +1047,7 @@ pub struct MemoryShare {
 pub struct MemoryPush {
     /// The name of the remote.
     pub remote: String,
-    /// Put them in the place of what the remote has, with all of its history.
+    /// Give up facts of yours that only the remote has. The question names them.
     #[arg(long)]
     pub replace: bool,
     /// Do not ask.
@@ -1066,7 +1066,7 @@ pub struct MemoryPull {
     /// Fetch the facts of this key too, without trusting it.
     #[arg(long, value_name = "KEY")]
     pub from: Vec<String>,
-    /// Take the facts of this key although their history was written anew.
+    /// Take the facts of this key although some that were there before are gone.
     #[arg(long, value_name = "KEY")]
     pub accept_rewrite: Vec<String>,
     /// Allow a remote that is a folder of this machine.

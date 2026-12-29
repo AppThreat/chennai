@@ -20,10 +20,12 @@ pub struct Trusted {
     pub key: String,
     /// What the user calls this person.
     pub name: String,
-    /// The root commits of the projects in which this person is trusted, or `None` for every
-    /// project. A file without this field is damaged, and does not mean every project.
+    /// The projects in which this person is trusted, each by all of its root commits, or `None` for
+    /// every project. A project that took in the history of another one has the root commits of both,
+    /// so one of them alone does not tell the two apart. A file without this field is damaged, and
+    /// does not mean every project.
     #[serde(deserialize_with = "Option::deserialize")]
-    pub roots: Option<Vec<String>>,
+    pub roots: Option<Vec<Vec<String>>>,
     pub added: String,
 }
 
@@ -40,9 +42,15 @@ impl Trust {
     /// own key of the user is not in the list.
     pub fn is_trusted(&self, key: &str, roots: &[String]) -> Option<&str> {
         let person = self.0.iter().find(|t| t.key == key)?;
-        let here = person.roots.as_ref().is_none_or(|own| own.iter().any(|r| roots.contains(r)));
+        let here = person.roots.as_ref().is_none_or(|projects| projects.iter().any(|own| is_project(own, roots)));
         here.then_some(person.name.as_str())
     }
+}
+
+/// Whether something said for the project with the root commits `own` holds in the one with `roots`,
+/// which has to go back to every one of them.
+pub fn is_project(own: &[String], roots: &[String]) -> bool {
+    !own.is_empty() && own.iter().all(|root| roots.contains(root))
 }
 
 /// The file that the list is kept in.
@@ -69,7 +77,8 @@ impl TrustFile {
         let people: Vec<Trusted> = serde_json::from_str(&text).map_err(|e| self.damaged(&e.to_string()))?;
         for (at, person) in people.iter().enumerate() {
             let before = &people[..at];
-            let roots = person.roots.as_ref().is_none_or(|r| !r.is_empty() && r.iter().all(|r| is_oid(r)));
+            let project = |r: &Vec<String>| !r.is_empty() && r.iter().all(|r| is_oid(r));
+            let roots = person.roots.as_ref().is_none_or(|all| !all.is_empty() && all.iter().all(project));
             if !is_key(&person.key) || !roots || !is_time(&person.added) || before.iter().any(|b| b.key == person.key) {
                 return Err(self.damaged(&format!("entry {} is not valid", at + 1)));
             }
@@ -94,9 +103,9 @@ impl TrustFile {
             let old = people.iter().position(|p| p.key == key).map(|at| people.remove(at));
             let (before, added) = old.map_or((Some(Vec::new()), now()), |p| (p.roots, p.added));
             let roots = before.zip(roots).map(|(mut all, new)| {
-                all.extend_from_slice(new);
-                all.sort();
-                all.dedup();
+                if !all.iter().any(|own| is_project(own, new)) {
+                    all.push(new.to_vec());
+                }
                 all
             });
             let person = Trusted { key: key.into(), name, roots, added };
@@ -192,6 +201,12 @@ mod tests {
         assert_eq!(trust.is_trusted(&bob, &root('b')), Some("Bob B."));
         assert_eq!(trust.is_trusted(&bob[..12], &root('b')), None);
 
+        // One root commit of several that a project has is not enough.
+        file.trust(&ada, "Ada", Some(&[root('d'), root('e')].concat())).unwrap();
+        let trust = file.load().unwrap();
+        assert_eq!(trust.is_trusted(&ada, &root('d')), None);
+        assert_eq!(trust.is_trusted(&ada, &[root('e'), root('c'), root('d')].concat()), Some("Ada"));
+
         file.trust(&ada, "Ada L.", Some(&root('b'))).unwrap();
         let trust = file.load().unwrap();
         assert_eq!(trust.is_trusted(&ada, &root('a')), Some("Ada L."));
@@ -254,6 +269,7 @@ mod tests {
             good.replace(&bob, &ada),
             good.replace(&bob, &bob[..12]),
             good.replace(&root('a')[0], "a"),
+            good.replace(&format!("\"{}\"", root('a')[0]), ""),
             good.replace("\"added\"", "\"since\""),
         ] {
             std::fs::write(&file.0, &bad).unwrap();

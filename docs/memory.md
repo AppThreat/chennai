@@ -77,7 +77,7 @@ short facts, but only for about 120 with the longest text. When it is full, forg
 
 | `--scope` | `--at` | The fact is used when |
 | --- | --- | --- |
-| `project`, the default | none | The checked out commit has the same first commit |
+| `project`, the default | none | The checked out commit goes back to all first commits that the project had when the fact was saved |
 | `commit` | a revision, or the commit that is checked out | That commit is part of the history of the one that is checked out |
 | `tag` | the name of the tag | The same, for the commit of the tag |
 | `branch` | the name of the branch | The same, for the commit that the branch was at when the fact was saved |
@@ -136,6 +136,7 @@ they have decided to trust that key. The steps:
    ```
 
 `share` and `push` ask before they do anything and refuse when there is nobody to ask. `--yes` answers for a script.
+When you answer the question of `push` with no, nothing is sent and the exit status is 2.
 `pull` never trusts anybody. It names the keys that it does not know, and you can read the facts of one before you
 decide. No agent sees them until you trust the key:
 
@@ -145,7 +146,8 @@ chennai memory list --untrusted --author KEY
 chennai memory show auth-boundary --untrusted --author KEY
 ```
 
-Trust holds for this project, by its first commit. `--everywhere` makes it hold for every project.
+Trust holds for this project, by its first commit. A project that took in the history of another one has several, and
+all of them have to be there, so trust in the one is not trust in the other. `--everywhere` makes it hold for every project.
 `chennai memory distrust Alice` ends it, in all of them. The list is in `~/.config/chennai/memory-trust.json`. If it
 is damaged, nobody is trusted until it is repaired, and chennai says so.
 
@@ -160,12 +162,13 @@ the others to forget it.
 ### Several machines
 
 Copy `~/.config/chennai/state.key` to your other machine and you are the same author there. `pull` adds what the other
-machine sent to your shared facts. When a push says that the remote has facts that are not here, pull first. Private
-facts do not travel.
+machine sent to your shared facts. A push first looks at what the remote has of you. When facts there are not here, or
+were changed there later, it names them and stops: pull first. `chennai memory push origin --replace` puts yours in
+their place, and names in its question what is lost by that. Private facts do not travel.
 
 ### Remove text for good
 
-`forget` and `unshare` leave the old text in the history of the notes. These take it out:
+`forget` and `unshare` leave the old text in the history of the notes in your repository. These take it out:
 
 ```bash
 chennai memory purge
@@ -173,11 +176,22 @@ chennai memory purge --shared
 git gc --prune=now
 ```
 
-If the text was sent, `chennai memory push origin --replace` puts the new history in the place of the old one at the
-remote. Run `git gc --prune=now` after that, because until then your repository remembers what was sent. The others then
-see that the history was written anew and have to accept it with `chennai memory pull origin --accept-rewrite KEY`. The
-server decides when it deletes the old objects, and a copy that somebody fetched cannot be recalled. If it was a
-password, change the password.
+If the text was sent, run `chennai memory push origin` as well. What is sent is always one commit without a history, in
+the place of the one before, so nothing at the remote leads to the old text any more, and with their next pull the
+others have nothing that leads to it either. The server decides when it deletes the old objects, and a copy that
+somebody fetched cannot be recalled. If it was a password, change the password.
+
+### When a pull is refused
+
+`pull` compares what the remote has of an author with what it had before. A fact that was there must still be there, or
+the note that it was forgotten, and no change may be older than the one you have. Otherwise the facts of this author
+stay as you have them, the names of the missing ones are printed, and the exit status is 1. Anybody who can write to
+the remote can cause that by bringing back an old state, and so does an author who used `--replace`. Ask the author,
+and then take the new state with:
+
+```bash
+chennai memory pull origin --accept-rewrite KEY
+```
 
 ## In CI
 
@@ -199,29 +213,38 @@ token that `actions/checkout` uses by default.
 
 ## What is protected
 
-- Private facts are not sent by chennai. `push` makes a new commit from the shared facts that it showed, so neither
-  private facts nor text that was forgotten before the first push are in it.
+- Private facts are not sent by chennai, and neither is anything else of your repository. `push` and `pull` talk to the
+  remote from an empty repository in the temp folder, into which `push` writes the shared facts and nothing else. A
+  server that asks for more finds nothing there.
+- What a remote sends is read in that repository too. Only lines with a good signature of their author are written into
+  yours, in a commit that chennai makes.
 - A fact that somebody forged, changed, or copied from another author, commit or audience is not used, because its
   signature does not fit. Limits on size and number keep one author from filling the prompt.
 - What somebody wrote whom you do not trust does not get to the agent of chennai, not in a list, a count or an error.
   Its git tools do not read `refs/notes/chennai`, and leave out facts that git would print in another way. Another
   agent, or anybody else who runs git in the repository, can read all notes there.
 - git runs without the hooks, filters and helper programs of the project. A remote with settings that start a program
-  is refused, and so is a remote that is a folder, unless you add `--allow-local-remote`. In the
+  is refused, and so is a remote that is a folder, unless you add `--allow-local-remote`. A folder inside of the
+  project, or of another working tree of it, is refused even then. In the
   [sandbox](sandbox.md) modes `auto` and `require`, `push` and `pull` are refused; add `--sandbox off` for them.
+- An address that can be read in two ways, such as `ssh://github.com?@example.org/x`, is refused, and the host that is
+  shown is the one that was checked. Your own `~/.ssh/config` can still give a host another address.
+- What git and the server say is printed with `remote said: ` in front of each line, so it cannot pass for words of
+  chennai.
 
 ## What is not protected
 
 - A fact of a trusted person can be wrong or, if the person or the key was taken over, hostile. The agent is told to
   treat it as a hint, and a model can still be misled.
 - Whoever has your `state.key` can sign as you.
-- A project is known by its first commit. A fork, or any repository that contains that commit, passes for the same
-  project.
+- A project is known by its first commit, or by all of them when it has several. A fork, or any repository that
+  contains them, passes for the same project.
 - `git push --mirror`, and settings such as `remote.origin.mirror`, send all refs, your private facts included.
   chennai warns about such settings when you save the first private fact, in `list`, and when you share or push. It
-  cannot warn about the option.
+  cannot warn about the option, or about a refspec that you type.
 - When you fetch from a remote for the first time, you cannot notice that it serves an old state. Later, a state that
-  went back is refused.
+  went back is refused. A remote that keeps the latest changes back looks like one where nothing is
+  new.
 - A fetch has a time limit and no limit on its size. A hostile server can fill the disk.
 - A `.git` folder that somebody else prepared can hold a made-up history, and so make facts apply that should not.
 - Private facts are not encrypted. Whoever can read your `.git` folder can read them.

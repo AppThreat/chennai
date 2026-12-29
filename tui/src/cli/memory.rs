@@ -5,9 +5,9 @@ use super::commands::agreed;
 use chennai::agent::markdown::visible;
 use chennai::agent::memory::{Fact, FactMeta, FactStore, FactType};
 use chennai::memory::command::{self, About, Filter};
-use chennai::memory::notes::{Author, Found, NoteStore, Place, Problem, Sent};
+use chennai::memory::notes::{Author, Found, NoteStore, Place, Problem, Pulled, Sent};
 use chennai::memory::record::{self, Audience, Op, Origin, Record};
-use chennai::memory::remote::{Fetched, Remote};
+use chennai::memory::remote::Remote;
 use chennai::memory::store::{self, Opened, Store};
 use chennai::memory::trust::{Trust, TrustFile};
 use chennai::memory::{remote, show};
@@ -227,7 +227,7 @@ fn of_notes(notes: &NoteStore, action: &MemoryCommand, json: bool) -> Result<Sai
     match action {
         MemoryCommand::List { filter: given } => {
             let mut said = list(notes, &filter(given, None))?;
-            let exposing = remote::exposing(notes.repo())?;
+            let exposing = notes.exposing();
             if let Some(warning) = command::exposed(&exposing) {
                 said.text = format!("{}\n{warning}", said.text);
             }
@@ -320,7 +320,7 @@ fn purge(notes: &NoteStore, shared: bool) -> Result<String, Problem> {
     }
     let mut text = "the notes were written again without the text and history of forgotten facts. The old objects stay in the repository until `git gc --prune=now`".to_string();
     if shared {
-        text.push_str("\ncopies that were sent or fetched cannot be recalled. `chennai memory push <remote> --replace` takes the history out of a remote");
+        text.push_str("\ncopies that were sent or fetched cannot be recalled. `chennai memory push <remote>` leaves only the present facts at a remote");
     }
     Ok(text)
 }
@@ -408,6 +408,18 @@ fn push(notes: &NoteStore, name: &str, replace: bool, yes: bool, local: bool, js
         return Err(Problem::Plain("nothing is shared yet; `chennai memory share <name>` does that".into()));
     }
     let remote = open_remote(notes, name, local)?;
+    let there = notes.look_there(&remote, &shared)?;
+    let ahead = there.ahead.join(", ");
+    let lost = match &there.unread {
+        Some(why) => format!("What the remote has of you cannot all be read, so facts can be lost there: {why}"),
+        None => format!("These facts of yours at the remote are not here, or were changed there later: {ahead}"),
+    };
+    let lost = (there.unread.is_some() || !ahead.is_empty()).then_some(lost);
+    if let Some(lost) = lost.as_ref().filter(|_| !replace) {
+        return Err(Problem::Plain(format!(
+            "{lost}\nPerhaps another machine sent them. Run `chennai memory pull {name}` first, or put yours in their place with --replace"
+        )));
+    }
     let before = notes.sent_before(remote.name())?;
     let is_new = |r: &Record| !before.iter().any(|b| b.line() == r.line());
     let facts: Vec<&Record> = shared.iter().filter(|r| r.payload().op == Op::Set).collect();
@@ -427,27 +439,25 @@ fn push(notes: &NoteStore, name: &str, replace: bool, yes: bool, local: bool, js
         let forgotten = shared.iter().filter(|r| r.payload().op == Op::Forget && is_new(r));
         named("Others are told to forget", forgotten.filter(was_sent).map(|r| r.payload().name.as_str()).collect());
         println!("Everybody who can read {} gets these facts, signed with your key {}.", remote.push_destination(), notes.key());
-        if replace {
-            println!("What the remote has of you is replaced, with its history.");
-        }
+        lost.iter().for_each(|lost| println!("{}\nThey are given up there.", visible(lost)));
         command::exposed(remote.exposing()).into_iter().for_each(|warning| println!("{warning}"));
     }
-    if !may("push", &format!("Send them to {}?", remote.push_destination()), yes)? {
-        return Ok(Said::done("Nothing was sent.".into()));
+    let question = match (&lost, ahead.is_empty()) {
+        (None, _) => format!("Send them to {}?", remote.push_destination()),
+        (Some(_), false) => format!("Send them to {} and lose {ahead} there?", remote.push_destination()),
+        (Some(_), true) => format!("Send them to {} and lose what cannot be read there?", remote.push_destination()),
+    };
+    if !may("push", &question, yes)? {
+        return Err(Problem::Plain("nothing was sent".into()));
     }
-    let text = match notes.push(&remote, &shared, replace)? {
+    let text = match notes.push(&remote, &shared, &there)? {
         Sent::UpToDate => "the remote has all of it already".to_string(),
         Sent::Sent => format!("{} fact(s) are at {} now", facts.len(), remote.push_destination()),
-        Sent::Behind => {
-            return Err(Problem::Plain(format!(
-                "the remote has shared facts of yours that are not here, perhaps from another machine; run `chennai memory pull {name}` first, or put yours in their place with --replace"
-            )));
-        }
         Sent::Moved => return Err(Problem::Plain("the remote changed meanwhile; try again".into())),
-        Sent::Rejected(why) => return Err(Problem::Plain(format!("the remote did not take it: {why}"))),
+        Sent::Rejected(why) => return Err(Problem::Plain(format!("the remote did not take it\n{why}"))),
     };
     let sent: Vec<&str> = facts.iter().map(|r| r.payload().name.as_str()).collect();
-    Ok(Said::new(text, json!({ "destination": remote.push_destination(), "facts": sent, "exposing": remote.exposing() })))
+    Ok(Said::new(text, json!({ "destination": remote.push_destination(), "facts": sent, "replaced": there.ahead, "exposing": remote.exposing() })))
 }
 
 fn load_trust() -> Result<Trust, String> {
@@ -472,35 +482,39 @@ fn pull(notes: &NoteStore, name: &str, from: &[String], accept: &[String], local
 
     let mut lines = vec![format!("from {}", remote.destination())];
     let (mut rows, mut failed) = (Vec::new(), false);
-    for (key, fetched) in remote.fetch(notes.repo(), &there, &keys, &accept) {
+    for (key, pulled) in notes.pull(&remote, &there, &keys, &accept) {
         let who = match trusted.iter().find(|(k, _)| *k == key) {
             Some((_, name)) => name.clone(),
             None if key == notes.key() => "you".into(),
             None => format!("{key} (UNTRUSTED)"),
         };
-        let (word, said) = match &fetched {
-            Fetched::UpToDate(_) => ("up-to-date", "nothing new".to_string()),
-            Fetched::New(_) => ("new", "fetched for the first time".into()),
-            Fetched::Updated { .. } => ("updated", "fetched".into()),
-            Fetched::Replaced { .. } => ("replaced", "fetched, in the place of what was here".into()),
-            Fetched::Missing => ("missing", "has no facts there".into()),
-            Fetched::Rewritten { .. } => (
-                "rewritten",
-                format!("NOT fetched: the history there was written anew. That happens after a purge, and when somebody brings back an old state. Ask, and then add --accept-rewrite {key}"),
+        let (word, said) = match &pulled {
+            Pulled::UpToDate => ("up-to-date", "nothing new".to_string()),
+            Pulled::New => ("new", "fetched for the first time".into()),
+            Pulled::Updated => ("updated", "fetched".into()),
+            Pulled::Replaced => ("replaced", "fetched, in the place of what was here".into()),
+            Pulled::Missing => ("missing", "has no facts there".into()),
+            Pulled::WentBack(gone) => (
+                "went-back",
+                format!(
+                    "NOT fetched: what the remote had before is gone or older now: {}. That happens when somebody brings back an old state, and when the author replaced the facts there. Ask, and then add --accept-rewrite {key}",
+                    gone.join(", ")
+                ),
             ),
-            Fetched::Failed(why) => ("failed", format!("NOT fetched: {why}")),
+            Pulled::Failed(why) => ("failed", format!("NOT fetched: {why}")),
         };
         // Nobody misses facts that the user never sent.
         if key != notes.key() || word != "missing" {
             lines.push(format!("{who}: {said}"));
         }
-        let bad = ["rewritten", "failed"].contains(&word);
+        let bad = ["went-back", "failed"].contains(&word);
         failed |= bad;
         if key == notes.key() && !bad && word != "missing" && notes.take_own(remote.name())? {
             lines.push("your facts from another machine were added to the shared ones here".into());
         }
         let name = trusted.iter().find(|(k, _)| *k == key).map(|(_, name)| name);
-        rows.push(json!({ "key": key, "name": name, "own": key == notes.key(), "trusted": known(&key), "result": word }));
+        let gone = if let Pulled::WentBack(gone) = &pulled { gone.as_slice() } else { &[] };
+        rows.push(json!({ "key": key, "name": name, "own": key == notes.key(), "trusted": known(&key), "result": word, "gone": gone }));
     }
     let unknown: Vec<&str> = there.found.iter().map(|(key, _)| key.as_str()).filter(|key| record::is_key(key) && !known(key)).collect();
     if !unknown.is_empty() {

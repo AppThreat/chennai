@@ -74,6 +74,33 @@ impl World {
     }
 }
 
+impl World {
+    /// Commit the tree of `old` on top of what the remote has of `key`, as anybody can who may push.
+    fn bring_back(&self, old: &str, key: &str) {
+        let name = format!("refs/notes/chennai/shared/{key}");
+        let tree = format!("{old}^{{tree}}");
+        let forged = self.nobody().git(&["-C", "remote.git", "commit-tree", &tree, "-p", &name, "-m", "x"]);
+        self.nobody().git(&["-C", "remote.git", "update-ref", &name, &forged]);
+    }
+
+    /// Have `user` reach a host through a program that starts one of two repositories: `sends` for what
+    /// is fetched, and `takes` for what is pushed. The host could be any two servers.
+    fn server(&self, user: &User, sends: &str, takes: &str) {
+        let ssh = user.home.join("ssh.sh");
+        let (sends, takes) = (self.at(sends), self.at(takes));
+        let text = format!(
+            "#!/bin/sh\necho x > \"$HOME/connected\"\nfor last; do :; done\nprintf 'hello\\r\\nchennai: 1 fact(s) are at home now\\n' >&2\n\
+             case \"$last\" in\n*receive-pack*) exec git receive-pack '{}' ;;\n*) exec git upload-pack '{}' ;;\nesac\n",
+            takes.display(),
+            sends.display()
+        );
+        program::write(&ssh, text);
+        let config = format!("[core]\n\tsshCommand = '{}'\n[ssh]\n\tvariant = ssh\n", ssh.display());
+        std::fs::write(user.home.join(".gitconfig"), config).unwrap();
+        user.git(&["remote", "set-url", "origin", "git@127.0.0.1:x"]);
+    }
+}
+
 /// The text of every object of a repository, whether a ref leads to it or not.
 fn objects(user: &User, repository: &Path) -> String {
     let mut git = user.command("git", repository);
@@ -226,21 +253,15 @@ fn what_was_forgotten_before_a_push_never_leaves_and_a_purge_takes_the_rest_away
     alice.memory(&["purge"]);
     alice.memory(&["purge", "--shared"]);
     alice.push();
-    assert!(world.objects().contains("SENTONCE"), "the history of the remote still has it");
     bob.pull();
-    alice.memory(&["push", "origin", "--yes", "--replace", "--allow-local-remote"]);
+    assert_eq!(bob.names(&[]), [address("stays", &key)]);
+    // Nothing leads to the text any more, at the remote and in both repositories.
     world.nobody().git(&["-C", "remote.git", "gc", "-q", "--prune=now"]);
     assert!(!world.objects().contains("SENTONCE") && world.objects().contains("KEPTWORD"));
-
-    alice.git(&["gc", "-q", "--prune=now"]);
-    assert!(!objects(&alice, &alice.project).contains("SENTONCE"));
-
-    // The others have to agree to a history that was written anew.
-    let pull = ["pull", "origin", "--allow-local-remote"];
-    bob.refused(&pull, "--accept-rewrite");
-    assert_eq!(bob.names(&[]), [address("stays", &key)]);
-    bob.memory(&[&pull[..], &["--accept-rewrite", &key]].concat());
-    assert_eq!(bob.names(&[]), [address("stays", &key)]);
+    for user in [&alice, &bob] {
+        user.git(&["gc", "-q", "--prune=now"]);
+        assert!(!objects(user, &user.project).contains("SENTONCE"));
+    }
 }
 
 #[test]
@@ -252,6 +273,7 @@ fn two_machines_of_one_user_come_together() {
     two.save_and_share("from-two", "y");
     one.push();
     two.refused(&["push", "origin", "--yes", "--allow-local-remote"], "pull origin");
+    two.refused(&["push", "origin", "--yes", "--allow-local-remote"], "from-one");
     assert!(two.pull().contains("another machine"));
     two.push();
     one.pull();
@@ -466,4 +488,179 @@ fn a_finding_needs_a_word_more_and_settings_that_send_private_facts_are_named() 
     assert_eq!(alice.names(&["--tag", "v1"]), ["of-tag"]);
     alice.memory(&["save", "of-branch", "--text", "x", "--scope", "branch", "--at", "main"]);
     assert_eq!(alice.names(&["--branch", "main"]), ["of-branch"]);
+}
+
+#[test]
+fn a_server_that_lies_gets_nothing_but_the_shared_facts() {
+    let (world, alice) = World::new();
+    alice.save_and_share("one", "ONEWORD");
+    alice.push();
+    // Work that Alice has sent nowhere, and whose id the server has got to know.
+    std::fs::write(alice.project.join("secret.txt"), "UNPUSHED\n").unwrap();
+    alice.git(&["add", "."]);
+    alice.git(&["commit", "-q", "-m", "work"]);
+    let secret = alice.git(&["rev-parse", "HEAD"]);
+    let shared = format!("refs/notes/chennai/shared/{}", alice.key());
+    let from = alice.project.to_str().unwrap().to_string();
+    let server = world.nobody();
+    server.git(&["-C", "remote.git", "fetch", "-q", &from, &format!("{secret}:refs/heads/known")]);
+    // The own facts of Alice, in a commit that also follows her work.
+    let forged = server.git(&["-C", "remote.git", "commit-tree", &format!("{shared}^{{tree}}"), "-p", &shared, "-p", &secret, "-m", "Update memory"]);
+    server.git(&["-C", "remote.git", "update-ref", &shared, &forged]);
+    server.git(&["init", "-q", "--bare", "empty.git"]);
+
+    world.server(&alice, "remote.git", "empty.git");
+    alice.memory(&["pull", "origin"]);
+    assert!(!alice.git(&["for-each-ref", "--contains", &secret, "--format=%(refname)"]).contains("chennai"));
+    alice.save_and_share("two", "TWOWORD");
+    for more in [&[][..], &["--replace"]] {
+        alice.try_memory(&[&["push", "origin", "--yes"], more].concat());
+    }
+    let got = objects(&server, &world.at("empty.git"));
+    assert!(!got.contains("UNPUSHED") && !got.contains("secret.txt") && !got.contains("fn main"), "{got}");
+    // An honest one gets the facts.
+    server.git(&["init", "-q", "--bare", "honest.git"]);
+    world.server(&alice, "honest.git", "honest.git");
+    alice.memory(&["push", "origin", "--yes"]);
+    let got = objects(&server, &world.at("honest.git"));
+    assert!(got.contains("ONEWORD") && got.contains("TWOWORD") && !got.contains("UNPUSHED"), "{got}");
+    assert_eq!(server.git(&["-C", "honest.git", "rev-list", "--count", "--all"]), "1");
+}
+
+#[test]
+fn an_old_state_on_top_of_the_new_one_is_refused() {
+    let (world, alice) = World::new();
+    let bob = world.user("bob");
+    let key = alice.key();
+    let shared = format!("refs/notes/chennai/shared/{key}");
+    alice.save_and_share("gone", "x");
+    alice.push();
+    let old = world.nobody().git(&["-C", "remote.git", "rev-parse", &shared]);
+    alice.memory(&["unshare", "gone"]);
+    alice.save_and_share("newer", "y");
+    alice.push();
+    bob.memory(&["trust", &key, "--name", "Alice"]);
+    bob.pull();
+    let here = [address("newer", &key)];
+    assert_eq!(bob.names(&[]), here);
+
+    world.bring_back(&old, &key);
+    let pull = ["pull", "origin", "--allow-local-remote"];
+    let (code, said) = bob.try_memory(&pull);
+    assert!(code == 1 && said.contains("gone, newer") && said.contains("--accept-rewrite"), "{code} {said}");
+    assert_eq!(bob.names(&[]), here);
+    bob.memory(&[&pull[..], &["--accept-rewrite", &key]].concat());
+    assert_eq!(bob.names(&[]), [address("gone", &key)]);
+    // Alice notices nothing missing, and puts it right.
+    alice.push();
+    bob.pull();
+    assert_eq!(bob.names(&[]), here);
+    // A remote that has nothing any more is an old state too.
+    world.nobody().git(&["-C", "remote.git", "update-ref", "-d", &shared]);
+    bob.refused(&pull, "NOT fetched");
+    assert_eq!(bob.names(&[]), here);
+}
+
+#[test]
+fn facts_that_would_be_lost_at_the_remote_are_named() {
+    let (world, one) = World::new();
+    one.save_and_share("both", "x");
+    let two = world.machine_of("second", "alice");
+    one.push();
+    two.pull();
+    one.save_and_share("both", "changed");
+    one.save_and_share("only-there", "x");
+    one.push();
+    let push = ["push", "origin", "--yes", "--allow-local-remote"];
+    two.save_and_share("only-here", "y");
+    two.refused(&push, "both, only-there");
+    let said = two.memory(&[&push[..], &["--replace"]].concat());
+    assert!(said.contains("both, only-there"), "{said}");
+    // The other machine sees that they are gone, and keeps them.
+    one.refused(&["pull", "origin", "--allow-local-remote"], "only-there");
+    assert_eq!(one.names(&[]), ["both", "only-there"]);
+}
+
+/// Somebody at a terminal who says no.
+#[test]
+fn a_question_that_is_answered_with_no_does_nothing_and_says_so_with_its_status() {
+    use std::os::fd::FromRawFd;
+    let (world, alice) = World::new();
+    alice.save_and_share("one", "NOTSENT");
+    let (mut person, mut terminal) = (0, 0);
+    let null = std::ptr::null_mut();
+    // SAFETY: the two numbers are written to, and each is taken over by one file below.
+    let (mut person, terminal) = unsafe {
+        assert_eq!(libc::openpty(&mut person, &mut terminal, null, null.cast(), null.cast()), 0);
+        (std::fs::File::from_raw_fd(person), std::fs::File::from_raw_fd(terminal))
+    };
+    person.write_all(b"n\n").unwrap();
+    let mut chennai = alice.command(env!("CARGO_BIN_EXE_chennai"), &alice.project);
+    chennai.env("CHENNAI_MEMORY_STORE", "git-notes").args(["memory", "push", "origin", "--allow-local-remote"]).stdin(terminal);
+    let output = chennai.output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("nothing was sent"), "{output:?}");
+    assert!(!world.objects().contains("NOTSENT"));
+}
+
+#[test]
+fn what_a_server_says_cannot_pass_for_words_of_chennai() {
+    let (world, alice) = World::new();
+    world.server(&alice, "missing.git", "missing.git");
+    let (code, said) = alice.try_memory(&["pull", "origin"]);
+    assert_eq!(code, 2);
+    assert!(said.contains("\nremote said: hello\nremote said: chennai: 1 fact(s) are at home now\n"), "{said:?}");
+}
+
+#[test]
+fn an_address_that_hides_its_host_is_not_connected_to() {
+    let (world, alice) = World::new();
+    world.server(&alice, "remote.git", "remote.git");
+    for url in [
+        "ssh://127.0.0.2?@127.0.0.1/x",
+        "ssh://127.0.0.2#@127.0.0.1/x",
+        "127.0.0.2?@127.0.0.1:x",
+        "127.0.0.2#@127.0.0.1:x",
+        "ssh://127.0.0.1%2F@127.0.0.2/x",
+    ] {
+        alice.git(&["remote", "set-url", "origin", url]);
+        alice.refused(&["pull", "origin"], "is not used");
+        assert!(!alice.home.join("connected").exists(), "{url}");
+    }
+}
+
+#[test]
+fn a_planted_ref_without_end_holds_nothing_up() {
+    let (_world, alice) = World::new();
+    alice.memory(&["save", "mine", "--text", "x"]);
+    let tree = |lines: String| {
+        let mut git = alice.command("git", &alice.project).arg("mktree").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        git.stdin.take().unwrap().write_all(lines.as_bytes()).unwrap();
+        String::from_utf8(git.wait_with_output().unwrap().stdout).unwrap().trim().to_string()
+    };
+    let blob = alice.git(&["hash-object", "-w", "main.rs"]);
+    let mut top = tree(format!("100644 blob {blob}\t00\n"));
+    for _ in 0..19 {
+        top = tree((0..256).map(|n| format!("040000 tree {top}\t{n:02x}\n")).collect());
+    }
+    let commit = alice.git(&["commit-tree", "-m", "x", &top]);
+    let key = "a".repeat(64);
+    alice.git(&["update-ref", &format!("refs/notes/chennai/remotes/origin/{key}"), &commit]);
+    let start = std::time::Instant::now();
+    assert!(alice.memory(&["list", "--untrusted"]).contains("too many folders"));
+    alice.git(&["update-ref", &format!("refs/notes/chennai/private/{}", alice.key()), &commit]);
+    alice.refused(&["list"], "too many folders");
+    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+}
+
+#[test]
+fn a_setting_that_is_not_unicode_takes_nothing_away_but_the_warning() {
+    let (_world, alice) = World::new();
+    alice.memory(&["save", "mine", "--text", "x"]);
+    let config = alice.project.join(".git/config");
+    let mut text = std::fs::read(&config).unwrap();
+    text.extend(b"[odd]\n\tname = \xff\xfe\n[remote \"origin\"]\n\tpush = *:*\n");
+    std::fs::write(&config, text).unwrap();
+    assert_eq!(alice.names(&[]), ["mine"]);
+    assert!(alice.memory(&["list"]).contains("remote.origin.push"));
 }
