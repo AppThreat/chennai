@@ -1,6 +1,7 @@
 use super::super::repo::tests::World;
 use super::super::{show, tool};
 use super::*;
+use crate::agent::shell::{git_diff, git_log, git_show, git_text};
 use serde_json::json;
 
 /// The most of one author, and what stands around it.
@@ -262,4 +263,57 @@ fn files_are_named_from_the_folder_of_the_project() {
     assert!(show::full(&me, found).contains("unchanged"));
     std::fs::write(world.project.join("sub/a.rs"), "two").unwrap();
     assert!(show::full(&me, found).contains("changed since, or gone: \"a.rs:3\""));
+}
+
+fn fact_line(key: &str, text: &str) -> String {
+    format!("chennai1 {} {} {{\"body\":\"{text}\"}}", key.repeat(64), "b".repeat(128))
+}
+
+#[test]
+fn no_way_to_a_note_shows_a_fact() {
+    let world = World::new();
+    std::fs::write(world.at("note"), format!("{}\n{}\n", fact_line("a", "SECRETFACT"), "PLANTED text")).unwrap();
+    let file = world.at("note").display().to_string();
+    world.git(&["notes", "--ref=chennai/shared/x", "add", "-F", &file, "HEAD"]);
+    world.git(&["notes", "add", "-m", "NOTE OF THE USER", "HEAD"]);
+    let show = |rev: &str| git_show(&world.project, &serde_json::json!({ "rev": rev }));
+    for rev in ["refs/notes/chennai/shared/x", "notes/chennai/shared/x", "Refs/Notes/Chennai/shared/x", "HEAD..notes/chennai/shared/x"] {
+        assert!(show(rev).unwrap_err().contains("project_memory"), "{rev}");
+    }
+    assert!(git_log(&world.project, &serde_json::json!({ "rev": "notes/chennai/shared/x" })).is_err());
+    assert!(git_diff(&world.project, &serde_json::json!({ "rev_range": "HEAD...notes/chennai/shared/x" })).is_err());
+    // A file of such a name is a file.
+    assert!(show("HEAD:docs/notes/chennai/a").is_ok());
+
+    let head = world.git(&["rev-parse", "HEAD"]);
+    let commit = world.git(&["rev-parse", "refs/notes/chennai/shared/x"]);
+    let blob = world.git(&["rev-parse", &format!("{commit}:{head}")]);
+    for id in [&commit, &blob] {
+        let shown = show(id).unwrap();
+        assert!(!shown.contains("SECRETFACT") && shown.contains("was left out here"), "{shown}");
+    }
+    assert!(!git_text(&world.project, &["show", &blob]).unwrap().contains("SECRETFACT"));
+    assert!(!git_diff(&world.project, &serde_json::json!({ "rev_range": commit })).unwrap().contains("SECRETFACT"));
+    assert!(show("HEAD").unwrap().contains("NOTE OF THE USER"));
+
+    // The settings can put the notes beside every commit, in other words and letters.
+    world.git(&["config", "notes.displayRef", "refs/notes/*"]);
+    world.git(&["config", "i18n.logOutputEncoding", "UTF-16"]);
+    for pretty in ["medium", "format:%w(40)%N", "format:%<(60,ltrunc)%N"] {
+        world.git(&["config", "format.pretty", pretty]);
+        let shown = show("HEAD").unwrap();
+        assert!(!shown.contains("SECRETFACT") && !shown.contains("PLANTED"), "{pretty}: {shown}");
+        assert!(shown.contains("NOTE OF THE USER") && shown.contains("first"), "{pretty}: {shown}");
+    }
+}
+
+#[test]
+fn a_fact_behind_much_text_is_left_out_before_the_text_is_cut() {
+    let world = World::new();
+    let facts: String = (0..400).map(|_| fact_line("a", "SECRETFACT") + "\n").collect();
+    std::fs::write(world.project.join("facts"), format!("{}\n{facts}", "x".repeat(32 * 1024 - 5000))).unwrap();
+    world.git(&["add", "."]);
+    world.git(&["commit", "-q", "-m", "x"]);
+    let shown = git_show(&world.project, &serde_json::json!({ "rev": "HEAD" })).unwrap();
+    assert!(!shown.contains("SECRET") && !shown.contains(&"b".repeat(20)) && shown.contains("TRUNCATED"));
 }

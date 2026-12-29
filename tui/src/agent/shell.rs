@@ -4,12 +4,15 @@
 //! canonicalised and verified to not escape via `..` or symlinks. Arguments are passed as argv
 //! vectors — never as a shell string — so no shell injection is possible.
 
+use crate::memory::repo::REPOSITORY_VARS;
 use crate::shared::programs::RealPath;
+use regex::Regex;
 use serde_json::Value;
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::LazyLock;
 use crate::shared::run::{Errors, Launch, Running, Tool};
 use std::time::Duration;
 
@@ -71,12 +74,12 @@ pub(crate) fn confine_path(root: &Path, path_str: &str) -> Result<PathBuf, Strin
 
 /// The output of a child process, truncated to [`MAX_OUTPUT_BYTES`]. It is read while the child
 /// runs, since one that has much to say waits until it is read. `None` when the child did not end
-/// within [`TOOL_TIMEOUT`].
-fn read_output(child: &mut Running) -> Result<Option<String>, String> {
+/// within [`TOOL_TIMEOUT`]. `seen` gets the text before it is cut, and whether the end is missing.
+fn read_output(child: &mut Running, most: usize, seen: impl FnOnce(String, bool) -> String) -> Result<Option<String>, String> {
     let mut stdout = child.take_stdout().ok_or("no stdout")?;
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
-        let kept = stdout.by_ref().take(MAX_OUTPUT_BYTES as u64 + 1).read_to_end(&mut buf);
+        let kept = stdout.by_ref().take(most as u64 + 1).read_to_end(&mut buf);
         kept.and_then(|_| std::io::copy(&mut stdout, &mut std::io::sink())).map(|_| buf)
     });
     let start = std::time::Instant::now();
@@ -89,13 +92,76 @@ fn read_output(child: &mut Running) -> Result<Option<String>, String> {
     }
     let buf = reader.join().map_err(|_| "read error".to_string())?;
     let mut buf = buf.map_err(|e| format!("read error: {e}"))?;
-    Ok(Some(if buf.len() > MAX_OUTPUT_BYTES {
-        buf.truncate(MAX_OUTPUT_BYTES);
-        let text = String::from_utf8_lossy(&buf).to_string();
-        format!("{text}\n--- OUTPUT TRUNCATED at {} KiB ---", MAX_OUTPUT_BYTES / 1024)
-    } else {
-        String::from_utf8_lossy(&buf).to_string()
-    }))
+    let cut = buf.len() > most;
+    buf.truncate(most);
+    let mut text = seen(String::from_utf8_lossy(&buf).into_owned(), cut);
+    if cut || text.len() > MAX_OUTPUT_BYTES {
+        text.truncate(floor_char_boundary(&text, MAX_OUTPUT_BYTES));
+        text.push_str(&format!("\n--- OUTPUT TRUNCATED at {} KiB ---", MAX_OUTPUT_BYTES / 1024));
+    }
+    Ok(Some(text))
+}
+
+/// How much of what git says is looked through for facts, before it is cut to what a model gets.
+const MAX_GIT_OUTPUT: usize = 8 * 1024 * 1024;
+
+const FACT_LEFT_OUT: &str = "[A fact of the project memory was left out here. The tool project_memory has those that may be read.]";
+
+/// What git prints, without the facts that chennai keeps in git notes. The notes also hold those of
+/// people who are not trusted and those that were forgotten, and git shows them for the name of a
+/// ref, for the id of an object, and beside a commit when the settings ask for it. `cut` says that
+/// the end of the text is missing.
+fn without_facts(text: String, cut: bool) -> String {
+    /// A signed line, also one whose words a format of git has put on several lines.
+    static FACT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"chennai[0-9]+\s+[0-9a-f]{64}\s+[0-9a-f]{128}(?:\s|\z)").expect("a valid pattern"));
+    /// The start of one, at the end of the text.
+    static START: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"chennai[0-9]+(?:\s+[0-9a-f]*){0,2}\z").expect("a valid pattern"));
+    if !text.contains("chennai") {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < text.len() {
+        let rest = &text[at..];
+        let found = FACT.find(rest).or_else(|| START.find(rest).filter(|_| cut));
+        // Notes that chennai did not write can stand below its refs too. git names the ref and indents them.
+        let block = notes_of_chennai(rest).filter(|(start, _)| found.is_none_or(|found| *start < found.start()));
+        let (start, end) = match (block, found) {
+            (Some(block), _) => block,
+            (None, None) => break,
+            (None, Some(found)) => {
+                let start = rest[..found.start()].rfind('\n').map_or(0, |end| end + 1);
+                // The text of a fact that is on several lines has no end that can be told.
+                let whole = found.as_str().trim_end().contains('\n');
+                let end = if whole { None } else { rest[found.start()..].find('\n').map(|end| found.start() + end) };
+                (start, end.unwrap_or(rest.len()))
+            }
+        };
+        out.push_str(&rest[..start]);
+        out.push_str(FACT_LEFT_OUT);
+        at += end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// Where the first notes from a ref of chennai are, as git prints them beside a commit.
+fn notes_of_chennai(text: &str) -> Option<(usize, usize)> {
+    let start = match text.starts_with("Notes (chennai/") {
+        true => 0,
+        false => text.find("\nNotes (chennai/")? + 1,
+    };
+    let mut end = start;
+    for (index, line) in text[start..].split_inclusive('\n').enumerate() {
+        if index > 0 && !line.starts_with("    ") && !line.trim().is_empty() {
+            break;
+        }
+        end += line.len();
+    }
+    // The line end stays, as after every other line.
+    Some((start, if text[..end].ends_with('\n') { end - 1 } else { end }))
 }
 
 // ---------------------------------------------------------------------------
@@ -129,7 +195,7 @@ pub fn ripgrep(source_root: &Path, args: &serde_json::Value) -> Result<String, S
     cmd.stdout(Stdio::piped()).stderr(Errors::Null);
     let mut child = cmd.spawn().map_err(|e| format!("failed to spawn rg: {e}"))?;
 
-    read_output(&mut child)?.ok_or_else(|| "ripgrep timed out after 30s".into())
+    read_output(&mut child, MAX_OUTPUT_BYTES, |text, _| text)?.ok_or_else(|| "ripgrep timed out after 30s".into())
 }
 
 // ---------------------------------------------------------------------------
@@ -214,6 +280,7 @@ impl Hardened {
         for (name, value) in &env {
             listing.env(name, value);
         }
+        without_other_repository(&mut listing);
         let listed = listing
             .args(["config", "--show-scope", "--name-only", "-z", "--get-regexp", "^(filter|hook)[.]"])
             .output_within(None, TOOL_TIMEOUT, MAX_SETTINGS)
@@ -227,6 +294,8 @@ impl Hardened {
         let mut settings: Vec<(String, String)> = [
             ("core.fsmonitor", "false"),
             ("log.showSignature", "false"),
+            // In another encoding, what is looked for in the output would not be found.
+            ("i18n.logOutputEncoding", "UTF-8"),
             ("core.hooksPath", NULL_DEVICE),
             // The empty file of grafts would be complained about.
             ("advice.graftFileDeprecated", "false"),
@@ -260,11 +329,21 @@ impl Hardened {
         for (name, value) in &self.env {
             command.env(name, value);
         }
+        without_other_repository(&mut command);
         without_other_history(&mut command);
         // Without this `status` writes the index, and leaves its lock when it is ended.
         command.env("GIT_OPTIONAL_LOCKS", "0");
         set_through_env(&mut command, &self.settings);
         command
+    }
+}
+
+/// Take out the variables that lead git to another repository than the one of the folder. They are
+/// there when a hook of git starts chennai. The settings that are listed have to be those that the
+/// commands after it read.
+fn without_other_repository(command: &mut Launch) {
+    for name in &REPOSITORY_VARS {
+        command.env_remove(name);
     }
 }
 
@@ -299,13 +378,16 @@ fn run_git(source_root: &Path, args: &[&str]) -> Result<String, String> {
         .args(args.first())
         .args(args.first().filter(|c| ["diff", "log", "show"].contains(*c)).map(|_| "--no-ext-diff"))
         .args(args.first().filter(|c| ["diff", "log", "show"].contains(*c)).map(|_| "--no-textconv"))
+        // A format of the settings can print a part of a note, which nothing shows to be one. With a
+        // format git has to be asked for the notes of the user.
+        .args(args.first().filter(|c| **c == "show").into_iter().flat_map(|_| ["--pretty=medium", "--notes"]))
         .args(args.iter().skip(1))
         .stdout(Stdio::piped())
         .stderr(Errors::Piped);
 
     let mut child = cmd.spawn().map_err(|e| format!("failed to spawn git: {e}"))?;
 
-    read_output(&mut child)?.ok_or_else(|| "git command timed out after 30s".into())
+    read_output(&mut child, MAX_GIT_OUTPUT, without_facts)?.ok_or_else(|| "git command timed out after 30s".into())
 }
 
 /// The whole output of a git command that chennai itself runs. File names are taken as they are.
@@ -324,14 +406,22 @@ pub fn git_text(source_root: &Path, args: &[&str]) -> Result<String, String> {
     if !output.status.success() {
         return Err(format!("git: {}", String::from_utf8_lossy(&output.stderr).trim()));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    // A list of names is taken as it is: it has no lines when they end with a zero byte.
+    Ok(if args.first().is_some_and(|c| ["diff", "log", "show"].contains(c)) { without_facts(text, false) } else { text })
 }
 
 /// A revision from the model. One that starts with `-` would be read as an option, and git has
-/// options that write files.
+/// options that write files. The refs of the project memory are not for a model.
 fn revision(rev: &str) -> Result<&str, String> {
     if rev.starts_with('-') {
         return Err(format!("'{rev}' is not a revision"));
+    }
+    // What stands after a colon is a file. Some file systems find a ref in other letters too.
+    let lower = rev.to_lowercase();
+    let named = lower.split("..").map(|part| part.split(':').next().unwrap_or_default());
+    if named.into_iter().any(|name| name.trim_start_matches(['^', '.']).split('/').collect::<Vec<_>>().windows(2).any(|w| w == ["notes", "chennai"])) {
+        return Err("The refs below refs/notes/chennai hold the project memory. Use the tool project_memory to read it.".into());
     }
     Ok(rev)
 }
@@ -499,6 +589,25 @@ mod tests {
             git_show(&root, &serde_json::json!({ "rev": option })),
         ] {
             assert!(result.unwrap_err().contains("not a revision"));
+        }
+    }
+
+    fn fact_line(key: &str, text: &str) -> String {
+        format!("chennai1 {} {} {{\"body\":\"{text}\"}}", key.repeat(64), "b".repeat(128))
+    }
+
+    #[test]
+    fn a_fact_is_found_when_it_is_cut_or_on_several_lines() {
+        let line = fact_line("a", "SECRETFACT");
+        assert_eq!(without_facts(format!("+one\n+{line}\n+two\n"), false), format!("+one\n{FACT_LEFT_OUT}\n+two\n"));
+        for end in [9, 20, 73, 74, 100, 202, 203, 210] {
+            let cut = without_facts(format!("one\n{}", &line[..end]), true);
+            assert_eq!(cut, format!("one\n{FACT_LEFT_OUT}"), "{end}");
+        }
+        let wrapped = line.replace(' ', "\n    ");
+        assert_eq!(without_facts(format!("one\n    {wrapped}\nmore"), false), format!("one\n{FACT_LEFT_OUT}"));
+        for same in ["chennai1 is a word", "Notes:\n    chennai keeps notes\n", "a\nb"] {
+            assert_eq!(without_facts(same.into(), false), same);
         }
     }
 

@@ -36,7 +36,7 @@ const TRIES: u32 = 25;
 
 /// Variables that name another repository, or another part of this one. They are there when chennai
 /// is started by a hook.
-pub(super) const REPOSITORY_VARS: [&str; 14] = [
+pub(crate) const REPOSITORY_VARS: [&str; 14] = [
     "GIT_DIR",
     "GIT_COMMON_DIR",
     "GIT_WORK_TREE",

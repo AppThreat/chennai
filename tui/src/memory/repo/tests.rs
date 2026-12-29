@@ -282,6 +282,21 @@ fn no_hook_runs_when_notes_are_read_or_written() {
 }
 
 #[test]
+fn a_hook_of_the_project_is_seen_when_a_variable_names_another_repository() {
+    let world = World::new();
+    let (ran, line) = world.marker();
+    world.init(&world.at("other"), &[]);
+    world.git(&["config", "hook.a.event", "reference-transaction"]);
+    world.git(&["config", "hook.a.command", &format!("{line} #")]);
+    let mut env = world.env();
+    env.push(("GIT_DIR".into(), world.at("other/.git").into()));
+    std::fs::remove_file(&ran).ok();
+    let repo = Repo::open_with(&world.project, env).unwrap();
+    set(&repo, &private(), &repo.empty_tree(), "x");
+    assert!(!ran.exists());
+}
+
+#[test]
 fn replace_refs_and_grafts_change_no_history() {
     let world = World::new();
     let first = world.open().head().unwrap().unwrap();
