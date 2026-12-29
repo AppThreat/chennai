@@ -1,5 +1,7 @@
 //! The keys: none acts behind what is modal.
 
+#[path = "support/made_review.rs"]
+mod made;
 mod support;
 
 use chennai::graph::{Graph, Node};
@@ -101,6 +103,39 @@ fn taken_by_a_graph(rt: &mut Runtime<State>) -> Vec<String> {
     taken.try_iter().collect()
 }
 
+/// The keys of `candidates` that the page of a review takes, of which the one that closes it is last.
+fn taken_by_a_review(rt: &mut Runtime<State>, candidates: &[Key]) -> Vec<String> {
+    let folder = tempfile::tempdir().unwrap();
+    made::review().save(folder.path()).unwrap();
+    let past = Past {
+        name: "earlier".into(),
+        folder: folder.path().to_path_buf(),
+        record: Record { workflow: "review".into(), result: Some("done".into()), ..Default::default() },
+        running: false,
+    };
+    rt.state.jobs.handle().unwrap().update(move |s, tx| {
+        s.go(Section::Workflows);
+        let item = Item::Past(past.folder.clone());
+        s.workflows.past = std::sync::Arc::new(vec![past]);
+        s.open_result(item, tx);
+    });
+    wait(rt, |rt| rt.state.workflows.review.as_ref().is_some_and(|r| r.page.is_some()));
+    let (tx_taken, taken) = std::sync::mpsc::channel();
+    let candidates: Vec<Key> = candidates.iter().filter(|k| **k != Key::Escape).cloned().chain([Key::Escape]).collect();
+    rt.state.jobs.handle().unwrap().update(move |s, tx| {
+        for key in candidates {
+            s.leave_words(tx);
+            let name = keys::name(&key);
+            if views::key(s, &KeyEvent { key, mods: Mods::default() }, tx) {
+                tx_taken.send(name.expect("a key with a name")).unwrap();
+            }
+        }
+        assert!(s.workflows.review.is_none(), "Esc closes the review");
+    });
+    settle(rt);
+    taken.try_iter().collect()
+}
+
 /// Each key that a section takes is in the list that `?` shows, and each listed one is taken.
 #[test]
 fn the_list_of_keys_and_what_the_sections_take_agree() {
@@ -114,10 +149,10 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
     candidates.extend([Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::Tab, Key::Backspace, Key::Delete]);
     for section in Section::ALL {
         let (tx_taken, taken) = std::sync::mpsc::channel();
-        let candidates = candidates.clone();
+        let offered = candidates.clone();
         rt.state.jobs.handle().unwrap().update(move |s, tx| {
             s.go(section);
-            for key in candidates {
+            for key in offered {
                 // What a key needs in order to do something.
                 match section {
                     Section::Findings => s.tick_finding("some"),
@@ -163,6 +198,9 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
         let mut taken: BTreeSet<String> = taken.try_iter().collect();
         if section == Section::Explore {
             taken.extend(taken_by_a_graph(&mut rt));
+        }
+        if section == Section::Workflows {
+            taken.extend(taken_by_a_review(&mut rt, &candidates));
         }
         let listed: BTreeSet<String> = keys::KEYS
             .iter()

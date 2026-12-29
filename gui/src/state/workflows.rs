@@ -4,7 +4,7 @@
 use super::comparison::{Comparison, Since};
 use chennai::compare::inside;
 use super::diff;
-use super::{Section, State};
+use super::{Section, State, review};
 use chennai::agent::markdown::visible;
 use chennai::findings::read_code;
 use chennai::hub::workflow::{self, Kind};
@@ -100,6 +100,11 @@ pub struct WorkflowsState {
     pub(super) compared: u64,
     /// The new findings of finished runs, by their folders.
     pub(super) since: HashMap<PathBuf, Since>,
+    pub ask_review: Option<review::Ask>,
+    /// The review that is read, which takes the place of the page while it is open.
+    pub review: Option<review::Reading>,
+    /// Counts what was asked for reviews.
+    pub(super) reviews_asked: u64,
 }
 
 fn lines(folder: &Path, path: &Path) -> Vec<String> {
@@ -275,6 +280,8 @@ impl State {
                 if let Some((number, name, status)) = newest {
                     self.workflows.chosen = Some(Item::Now(number));
                     self.workflows.shown = None;
+                    // The list shows it, unless words of a review would be lost for that.
+                    self.workflows.review.take_if(|r| !r.has_unsaved_words());
                     let how = match status {
                         chennai::hub::Status::Queued => "is queued",
                         _ => "started",
@@ -433,6 +440,10 @@ impl State {
 
     /// Open what an ended run made: findings and components in their sections, the rest here.
     pub fn open_result(&mut self, item: Item, tx: &mut Tx) {
+        if self.is_review(&item) {
+            self.open_review(&item);
+            return;
+        }
         if let Item::Now(number) = &item
             && let Some(w) = self.workflow(*number)
             && w.taken

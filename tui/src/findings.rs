@@ -24,6 +24,7 @@ pub use list::Grouping;
 pub use round::{Counts, Did, Round, about_words};
 pub use markdown::markdown_of;
 pub use scan::Whole;
+pub(crate) use text::REACHES;
 pub use text::{explained_lines, notes_lines, plain_title, severity_mark, severity_name, short_title, without_findings};
 
 use crate::agent::finding::{Finding, Origin, Severity};

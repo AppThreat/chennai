@@ -28,6 +28,7 @@ PAGES = {
     "dump-system-prompt": ["docs/agent.md"],
     "audit": ["docs/audit.md"],
     "patch": ["docs/audit.md"],
+    "review": ["docs/review.md"],
     "threat-model": ["docs/audit.md"],
     "scan": ["docs/scan.md"],
     "doctor": ["docs/scan.md"],

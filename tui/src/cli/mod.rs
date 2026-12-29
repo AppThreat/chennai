@@ -7,6 +7,7 @@ pub mod commands;
 pub mod gui;
 pub mod headless;
 pub mod projects;
+mod review;
 mod scan_many;
 pub mod running;
 pub mod sessions;

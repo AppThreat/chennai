@@ -9,6 +9,7 @@ use super::draw::{
 use super::theme::Theme;
 use crate::hub::workflow::{Record, Status};
 use crate::hub::{Hub, Row, State};
+use crate::reviews::github::Open;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -33,6 +34,8 @@ pub enum Over {
     Quit,
     /// The objective of an audit or a question for the agents is being typed.
     Ask { question: bool, typed: String },
+    /// What is to be reviewed is being typed.
+    Review(AskedReview),
     /// The workflows of now and of earlier times, with the chosen line.
     Workflows { chosen: usize },
     /// A file of a run, such as a patch or a log, and the line of the workflows to go back to.
@@ -41,6 +44,41 @@ pub enum Over {
     Themes,
     /// The list of all projects, which the interface draws.
     Projects,
+}
+
+/// The question what to review, with the open pull requests to choose from.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct AskedReview {
+    pub typed: String,
+    /// Nothing while they are asked for, and else why they are not known.
+    pub pulls: Option<Result<Vec<Open>, String>>,
+    /// Why what was typed cannot be reviewed.
+    pub why: Option<String>,
+}
+
+impl AskedReview {
+    /// The place of the pull request whose number is typed.
+    pub fn chosen(&self) -> Option<usize> {
+        let typed = self.typed.trim();
+        self.found().iter().position(|pull| pull.number.to_string() == typed.strip_prefix('#').unwrap_or(typed))
+    }
+
+    fn found(&self) -> &[Open] {
+        self.pulls.as_ref().and_then(|p| p.as_ref().ok()).map_or(&[], Vec::as_slice)
+    }
+
+    /// Put the number of the next pull request into the line, or of the one before.
+    pub fn step(&mut self, down: bool) {
+        let found = self.found();
+        let at = match (self.chosen(), down) {
+            (Some(at), true) => (at + 1).min(found.len() - 1),
+            (Some(at), false) => at.saturating_sub(1),
+            (None, _) => 0,
+        };
+        if let Some(pull) = found.get(at) {
+            self.typed = pull.number.to_string();
+        }
+    }
 }
 
 /// The most of a file that is read.
@@ -451,7 +489,7 @@ fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
 }
 
 /// The keys after Ctrl+T.
-const LEADER: [(&str, &str); 14] = [
+const LEADER: [(&str, &str); 15] = [
     ("n p", "next, previous project"),
     ("1-9", "go to a project"),
     ("Ctrl+T", "back to the one before"),
@@ -461,6 +499,7 @@ const LEADER: [(&str, &str); 14] = [
     ("s", "start a scan"),
     ("a", "start an audit"),
     ("r", "patch for the chosen finding"),
+    ("c", "review of a change"),
     ("q", "question for several agents"),
     ("b", "make the SBOM"),
     ("j k", "workflows, stop those here"),
@@ -492,6 +531,7 @@ pub fn render_over(frame: &mut Frame, hub: &Hub, theme: &Theme, over: &Over) {
             let go = if *question { "ask" } else { "start" };
             dialog(frame, theme, title, lines, &[("Enter", go), ("Esc", "cancel")], 90);
         }
+        Over::Review(asked) => ask_review(frame, theme, asked),
         Over::Workflows { chosen } => workflows(frame, hub, theme, *chosen),
         Over::Read { title, lines, top, .. } => reader(frame, theme, title, lines, *top),
         Over::Quit => {
@@ -536,6 +576,67 @@ fn leader(frame: &mut Frame, theme: &Theme) {
         })
         .collect();
     dialog(frame, theme, "Ctrl+T, then", lines, &[], (cell * columns + 4) as u16);
+}
+
+/// The box that asks what to review, with the open pull requests to choose from.
+fn ask_review(frame: &mut Frame, theme: &Theme, asked: &AskedReview) {
+    let width = text_width(frame, 90);
+    let mut lines = vec![typed_line(theme, &asked.typed, width)];
+    // On a low screen the pull requests need the rows more than the hint.
+    let low = frame.area().height < 16;
+    if !low || asked.why.is_some() {
+        lines.push(Line::default());
+    }
+    match &asked.why {
+        Some(why) => lines.extend(wrapped(&clean(why), width, Style::default().fg(theme.critical))),
+        None if low => {}
+        None => {
+            let hint = "Nothing for your changes, a pull request (26 or its address), pr for that of this branch, a \
+                        commit, a range such as main...feature, or repo for all of the code.";
+            lines.extend(wrapped(hint, width, dim(theme)));
+        }
+    }
+    lines.push(Line::default());
+    let found = match &asked.pulls {
+        None => {
+            lines.push(Line::styled(cut("Asking GitHub for the open pull requests", width), faint(theme)));
+            &[]
+        }
+        Some(Err(why)) => {
+            lines.extend(wrapped(&clean(why), width, faint(theme)));
+            &[]
+        }
+        Some(Ok(found)) if found.is_empty() => {
+            lines.push(Line::styled(cut("There is no open pull request.", width), faint(theme)));
+            &[]
+        }
+        Some(Ok(found)) => {
+            lines.push(Line::styled("Open pull requests", bold(theme)));
+            found.as_slice()
+        }
+    };
+    // The border and the keys below take five rows.
+    let room = (frame.area().height as usize).saturating_sub(lines.len() + 5).clamp(1, 12);
+    let chosen = asked.chosen();
+    let top = chosen.map_or(0, |at| (at + 1).saturating_sub(room));
+    let digits = found.iter().map(|p| p.number.to_string().len()).max().unwrap_or(0);
+    for (at, pull) in found.iter().enumerate().skip(top).take(room) {
+        let draft = if pull.draft { ", draft" } else { "" };
+        let author = cut(&format!("  {}{draft}", pull.author), width / 3);
+        let title = padded(&pull.title, width.saturating_sub(digits + 3 + width_of(&author)));
+        let spans = vec![
+            Span::styled(format!("{:>digits$}  ", pull.number), Style::default().fg(theme.accent)),
+            Span::styled(title, Style::default().fg(theme.text)),
+            Span::styled(author, dim(theme)),
+        ];
+        lines.push(super::draw::row(theme, spans, width, chosen == Some(at), true));
+    }
+    let mut shortcuts = vec![("Enter", "review")];
+    if !found.is_empty() {
+        shortcuts.push(("\u{2191}\u{2193}", "pull requests"));
+    }
+    shortcuts.push(("Esc", "cancel"));
+    dialog(frame, theme, "Review what?", lines, &shortcuts, 90);
 }
 
 /// The box that asks for the path of a project, with the recent ones to choose from.

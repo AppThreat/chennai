@@ -116,7 +116,7 @@ fn start(tool: Tool, root: &Path) {
                 let _ = crate::agent::patch::run_tests(&work, "copy", command, limit, &cancel);
             }
         }
-        Tool::Npm | Tool::Container => {}
+        Tool::Npm | Tool::Container | Tool::GitHub => {}
     }
 }
 

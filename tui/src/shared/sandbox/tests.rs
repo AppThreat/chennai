@@ -9,7 +9,7 @@ use std::process::Command;
 #[test]
 fn every_tool_has_one_profile() {
     use Tool::*;
-    let tools = [Engine, Atom, Cdxgen, CdxAudit, Golem, Rusi, RusiBuild, Kosi, Dosai, Blint, Git, Ripgrep, Cargo, Rustup, Npm, Container, Parser, Tests];
+    let tools = [Engine, Atom, Cdxgen, CdxAudit, Golem, Rusi, RusiBuild, Kosi, Dosai, Blint, Git, Ripgrep, Cargo, Rustup, Npm, Container, GitHub, Parser, Tests];
     for tool in tools {
         assert_eq!(ALL.iter().filter(|p| p.tool == Some(tool)).count(), 1, "{tool:?}");
     }
@@ -17,9 +17,9 @@ fn every_tool_has_one_profile() {
 }
 
 #[test]
-fn only_containers_and_setup_are_never_wrapped() {
+fn only_containers_setup_and_github_are_never_wrapped() {
     let never: Vec<_> = ALL.iter().filter(|p| p.never.is_some()).map(|p| p.name).collect();
-    assert_eq!(never, ["npm", "docker or podman"]);
+    assert_eq!(never, ["npm", "docker or podman", "gh"]);
 }
 
 #[test]

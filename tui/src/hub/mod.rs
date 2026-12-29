@@ -247,6 +247,8 @@ fn work_of(app: &App) -> Option<&'static str> {
         Some("scanning")
     } else if app.pending.is_some() {
         Some("running a query")
+    } else if app.posting.is_some() {
+        Some("posting a review")
     } else if app.analysis.is_running() {
         Some(CHECKING)
     } else if app.whole.is_running() {

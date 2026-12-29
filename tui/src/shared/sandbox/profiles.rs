@@ -347,6 +347,15 @@ pub const ALL: &[Profile] = &[
         never: Some("access to its socket is access to the machine, and `reproduce` isolates its containers itself"),
         ..NONE
     },
+    Profile {
+        name: "gh",
+        tool: Some(Tool::GitHub),
+        never: Some(
+            "it talks to GitHub with your login, for a review of a pull request that you asked for; it runs no code of \
+             the project",
+        ),
+        ..NONE
+    },
 ];
 
 pub fn profile(tool: Tool) -> &'static Profile {

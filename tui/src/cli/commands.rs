@@ -18,6 +18,7 @@ use chennai::shared::programs::RealPath;
 use chennai::startup::{
     default_reports_dir, fetch_atom_tags, find_atom_file, memory_index, non_atom_prompt, project_root,
 };
+use chennai::reviews::Target;
 use chennai::setup::{self, Agent};
 use chennai::{analysis, mcp, scan, session, shared};
 use clap::ValueEnum;
@@ -345,6 +346,38 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
                 finding, &path, report.as_deref(), reports_dir.as_deref(), engine.as_deref(), &config,
                 *token_budget, &options, *json,
             )
+        }
+        CliCommand::Review {
+            target, path, base, saved, post, only, max_comments, no_rules, no_model, format, json, reports_dir,
+            token_budget, provider, model, api_key, base_url, effort, role_model, role_effort, no_thinking,
+        } => {
+            let reports_dir = reports_dir.clone();
+            let format = if *json { ReviewFormat::Json } else { *format };
+            let config = || {
+                let mut config = Config::load_with_base_url(
+                    provider.as_deref(), model.as_deref(), api_key.as_deref(), base_url.as_deref(),
+                    *no_thinking, effort.as_deref(), false, None, None, Some(*token_budget),
+                );
+                config.role_models = role_model.iter().cloned().collect();
+                config.role_efforts = role_effort.iter().cloned().collect();
+                config
+            };
+            super::review::run(super::review::Asked {
+                path,
+                target: match base {
+                    Some(base) => Target::Changes { base: Some(base.clone()) },
+                    None => Target::parse(target.as_deref().unwrap_or_default()).unwrap_or_else(|e| exit_unreadable(&e)),
+                },
+                saved: *saved,
+                post: *post,
+                only,
+                most: *max_comments as usize,
+                rules: !no_rules,
+                config: (!no_model && !saved).then(config),
+                token_budget: *token_budget,
+                format,
+                reports_dir,
+            })
         }
         CliCommand::Mcp { allow_dir, allow_analysis, allow_eval, allow_exploits, exploit_image, engine } => {
             let dirs = if allow_dir.is_empty() { vec![PathBuf::from(".")] } else { allow_dir.clone() };

@@ -47,6 +47,7 @@ mod pool;
 pub mod present;
 pub mod projects;
 pub mod repl;
+pub mod reviews;
 mod rusi;
 pub mod scan;
 pub mod session;

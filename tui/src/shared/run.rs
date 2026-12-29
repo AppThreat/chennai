@@ -471,6 +471,8 @@ pub enum Tool {
     Npm,
     /// Docker or podman.
     Container,
+    /// The program of GitHub, and git where it uses its login.
+    GitHub,
     /// A parser of a language, which reads one file from its input.
     Parser,
     /// A command of the user that runs the code of the project.

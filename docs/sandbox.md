@@ -109,6 +109,7 @@ is printed and does not mark a report.
 | Program | Why |
 | --- | --- |
 | `npm`, for `chennai setup` | it installs from the registry, which needs the network and write access to where programs are installed; it runs no script of a package |
+| `gh`, for `chennai review` | it needs the network and your login on GitHub, which no other program gets |
 | docker or podman | access to its socket is access to the machine, and `reproduce` isolates its containers itself |
 
 chennai itself is not wrapped either: it reads the project and, for the agent, talks to the model provider.

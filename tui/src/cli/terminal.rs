@@ -18,7 +18,10 @@ use chennai::ui::theme_picker::Appearance;
 use chennai::agent_pane::AgentPane;
 use chennai::terminals::{Kind, Launch, OpenProject, Opened, Place, Presence};
 use crossterm::{
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseButton, MouseEventKind},
+    event::{
+        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyEventKind,
+        MouseButton, MouseEventKind,
+    },
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -173,6 +176,15 @@ fn run_list<B: ratatui::backend::Backend<Error = io::Error>>(
     }
 }
 
+/// Have a text that is pasted arrive as one event, so that a line end or a letter in it is not taken
+/// for a key. A terminal that cannot do this sends it as keys.
+fn paste_as_one(on: bool) {
+    let _ = match on {
+        true => execute!(io::stdout(), EnableBracketedPaste),
+        false => execute!(io::stdout(), DisableBracketedPaste),
+    };
+}
+
 /// Give the terminal back, when the interface has it.
 pub fn restore() {
     if !crossterm::terminal::is_raw_mode_enabled().unwrap_or(false) {
@@ -183,6 +195,7 @@ pub fn restore() {
     outside::leave();
     let _ = disable_raw_mode();
     let _ = execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::Show);
+    paste_as_one(false);
 }
 
 /// Ask the terminal for its background, unless nothing is colored or it cannot be asked.
@@ -250,6 +263,7 @@ pub fn run(
     let late = answer.late.then(|| Late::new(answer.begun));
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    paste_as_one(true);
     let backend = outside::screen::Screen::new(stdout);
     let mut terminal = ratatui::Terminal::new(backend)?;
 
@@ -258,6 +272,7 @@ pub fn run(
     outside::leave();
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
+    paste_as_one(false);
     terminal.show_cursor()?;
     // Workflows that run write what they have to their folders before chennai is gone.
     hub.end();
@@ -380,6 +395,7 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
                 }
             }
             Event::Mouse(m) => sessions::mouse(hub, &mut view, m),
+            Event::Paste(text) => sessions::paste(hub, &mut view, &text),
             _ => {}
         }
         let Some(editor) = hub.with_current(|driver| driver.app.editor_request.take()).flatten() else { continue };
@@ -517,9 +533,11 @@ fn edit_here<B: ratatui::backend::Backend<Error = io::Error>>(
     outside::leave_screen();
     disable_raw_mode()?;
     execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture, crossterm::cursor::Show)?;
+    paste_as_one(false);
     let ran = editor.run();
     enable_raw_mode()?;
     execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+    paste_as_one(true);
     // The screen holds nothing of what was drawn before.
     terminal.clear()?;
     Ok(ran.err().or(no_split).unwrap_or_else(|| "back from the editor".into()))
@@ -558,7 +576,7 @@ fn changes_the_screen(event: &Event) -> bool {
             m.kind,
             MouseEventKind::Down(MouseButton::Left) | MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
         ),
-        Event::Resize(..) => true,
+        Event::Resize(..) | Event::Paste(_) => true,
         _ => false,
     }
 }
@@ -573,6 +591,7 @@ mod tests {
         let mouse = |kind| Event::Mouse(MouseEvent { kind, column: 0, row: 0, modifiers: KeyModifiers::NONE });
         assert!(changes_the_screen(&Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE))));
         assert!(changes_the_screen(&Event::Resize(80, 24)));
+        assert!(changes_the_screen(&Event::Paste("a".into())));
         assert!(changes_the_screen(&mouse(MouseEventKind::ScrollDown)));
         assert!(!changes_the_screen(&mouse(MouseEventKind::Moved)));
         assert!(!changes_the_screen(&Event::FocusGained));
