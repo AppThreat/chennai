@@ -1,0 +1,21 @@
+gui/tests/review.rs
+  s_0ee19365910653::t_c4e5919974fba2 215
+  s_0ee19365910653::t_4cdeea13408951 214,216-217
+  s_0ee19365910653::t_50fcabe387ad1a 239-240
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ada85108f61146f0849c7537870b8753d60b6a56",
+  "prompts": {},
+  "sessions": {
+    "s_0ee19365910653": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "46ff764a-a846-4795-b896-768342cc7cb7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
