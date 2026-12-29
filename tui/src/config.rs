@@ -144,6 +144,32 @@ impl Limits {
     }
 }
 
+/// Where the facts about a project are kept.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MemoryStore {
+    /// Files in `.chen` of the project.
+    #[default]
+    Files,
+    /// Notes in the git repository of the project, which can be shared.
+    GitNotes,
+}
+
+impl MemoryStore {
+    pub const ALL: [MemoryStore; 2] = [MemoryStore::Files, MemoryStore::GitNotes];
+
+    /// The word for it in the settings.
+    pub fn word(self) -> &'static str {
+        match self {
+            MemoryStore::Files => "files",
+            MemoryStore::GitNotes => "git-notes",
+        }
+    }
+
+    pub fn read(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|store| store.word() == word.trim())
+    }
+}
+
 /// Resolved agent configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -307,6 +333,31 @@ impl Config {
         }
     }
 
+    /// Where facts are kept: `CHENNAI_MEMORY_STORE`, or `memory_store` of the config file of the user,
+    /// and what is wrong with the one that counts. No file of a project is asked.
+    pub fn memory_store() -> (MemoryStore, Option<String>) {
+        // The settings of whoever runs the tests are not theirs.
+        if cfg!(test) {
+            return Default::default();
+        }
+        let file = std::fs::read_to_string(Self::config_path()).unwrap_or_default();
+        Self::memory_store_in(env_var("CHENNAI_MEMORY_STORE").as_deref(), &file)
+    }
+
+    pub(crate) fn memory_store_in(variable: Option<&str>, text: &str) -> (MemoryStore, Option<String>) {
+        // By itself, so that a wrong value takes no other key away.
+        let table = text.parse::<toml::Table>().unwrap_or_default();
+        let (from, word) = match (variable, table.get("memory_store")) {
+            (Some(word), _) => ("CHENNAI_MEMORY_STORE", Some(word)),
+            (None, Some(value)) => ("memory_store in config.toml", value.as_str()),
+            (None, None) => return Default::default(),
+        };
+        match word.and_then(MemoryStore::read) {
+            Some(store) => (store, None),
+            None => (MemoryStore::Files, Some(format!("{from} is files or git-notes; files counts"))),
+        }
+    }
+
     /// Why chennai would not read `text` as its config file, and so would go by none of it.
     pub fn problem(text: &str) -> Option<String> {
         let why = toml::from_str::<FileConfig>(text).err().or_else(|| toml::from_str::<LimitsFile>(text).err())?;
@@ -386,6 +437,26 @@ mod tests {
     fn default_model_is_opus_5_6() {
         // §1.6: never a deprecated date-suffixed snapshot.
         assert_eq!(default_model(), "claude-opus-5-6");
+    }
+
+    #[test]
+    fn a_wrong_store_for_facts_is_reported_and_takes_no_other_key_away() {
+        let read = |variable, text| Config::memory_store_in(variable, text);
+        let notes = "memory_store = \"git-notes\"\nmodel = \"m\"\n";
+        assert_eq!(read(None, ""), (MemoryStore::Files, None));
+        assert_eq!(read(None, notes), (MemoryStore::GitNotes, None));
+        assert_eq!(read(Some("files"), notes), (MemoryStore::Files, None));
+        assert_eq!(read(Some("git-notes"), ""), (MemoryStore::GitNotes, None));
+        for (variable, text, from) in [
+            (Some("notes"), notes, "CHENNAI_MEMORY_STORE"),
+            (None, "memory_store = \"notes\"\nmodel = \"m\"\n", "config.toml"),
+            (None, "memory_store = 3\nmodel = \"m\"\n", "config.toml"),
+        ] {
+            let (store, problem) = read(variable, text);
+            assert!(store == MemoryStore::Files && problem.unwrap().contains(from), "{text}");
+            assert_eq!(Config::problem(text), None);
+            assert_eq!(toml::from_str::<FileConfig>(text).unwrap().model.as_deref(), Some("m"));
+        }
     }
 
     #[test]

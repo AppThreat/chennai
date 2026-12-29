@@ -54,9 +54,14 @@ fn the_page_changes_the_file_and_keeps_what_is_in_it() {
     assert_eq!(file(config.path()), "# my settings\nsandbox = \"auto\"\nmodel = \"m1\" # for now\n\n[limits]\nworkflows = 2\nconversations_at_once = 6\n");
     wait(&mut rt, |rt| rt.state.hub.limits.conversations == 6 && rt.state.hub.limits.workflows == 2);
     click(&mut rt, "keep-conversations");
+    // The page is longer than the window.
+    change(&mut rt, |_, tx| tx.scroll_into_view("effort-line"));
     click(&mut rt, "effort-2");
     wait(&mut rt, |_| file(config.path()).contains("conversations = false\neffort = \"high\""));
     assert!(file(config.path()).contains("model = \"m1\" # for now"));
+    change(&mut rt, |_, tx| tx.scroll_into_view("memory-line"));
+    click(&mut rt, "memory-1");
+    wait(&mut rt, |_| file(config.path()).contains("memory_store = \"git-notes\""));
     // The theme works and is not put into that file. It is at the end of the page.
     change(&mut rt, |_, tx| tx.scroll_into_view("theme-line"));
     click(&mut rt, "settings-theme");

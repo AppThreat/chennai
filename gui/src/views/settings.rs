@@ -5,6 +5,7 @@ use crate::state::preferences::{AtOnce, CHOICES, EFFORTS, PROVIDERS, Read};
 use crate::state::State;
 use crate::state::settings::Notifications;
 use chennai::agent::markdown::visible;
+use chennai::config::MemoryStore;
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Dialog, Kit, TextInput};
 
@@ -94,6 +95,17 @@ fn terminal_row(k: &Kit, read: &Read) -> El {
     line(k, "terminal", "For terminal editors and the terminal interface", format!("{} {NOW}", visible(&read.detected.about())), tabs)
 }
 
+/// Where the facts about projects are kept.
+fn memory_row(k: &Kit, read: &Read) -> El {
+    let chosen = MemoryStore::ALL.iter().position(|s| *s == read.memory).unwrap_or(0);
+    let tabs = common::tabs(k, "memory", "Facts", &["Files", "Git notes"], chosen, |s, at, _| s.set_memory(at));
+    let about = match read.memory_wins {
+        Some(what) => format!("{what} is set and wins over the file."),
+        None => format!("In .chen of the project, or in its git repository, where they can be shared. {NOW}"),
+    };
+    line(k, "memory", "Facts about a project", about, tabs)
+}
+
 fn settings_of_the_file(k: &Kit, read: &Read, typed: &rune::TextEdit) -> Vec<El> {
     let wins = |at: usize| match read.wins[at] {
         Some(what) => format!("{what} is set and wins over the file."),
@@ -130,6 +142,7 @@ fn settings_of_the_file(k: &Kit, read: &Read, typed: &rune::TextEdit) -> Vec<El>
         at_once(k, read, AtOnce::Analyzers, "Analyzers at once", RESTART),
         heading(k, "Conversations"),
         line(k, "keep", "Conversations are kept", format!("Below .chen in the project, with secrets taken out. {NOW}"), keep),
+        memory_row(k, read),
         heading(k, "Terminal"),
         terminal_row(k, read),
         heading(k, "Model"),
