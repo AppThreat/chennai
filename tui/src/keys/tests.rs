@@ -89,6 +89,14 @@ fn app_in(context: Context) -> App {
             let report = crate::agent::report::Report::of_findings(Vec::new());
             app.compare = Some(Box::new(crate::compare::Page::of(crate::agent::diff::diff(&report, &report))));
         }
+        Context::Review | Context::ReviewWords | Context::ReviewPost => {
+            app.review = Some(Box::new(crate::app::review::tests::page(Path::new("/nonexistent"))));
+            match context {
+                Context::ReviewWords => app.review_key(Action::Words),
+                Context::ReviewPost => app.review_key(Action::Post),
+                _ => {}
+            }
+        }
     }
     app
 }
@@ -114,7 +122,7 @@ fn every_key_of_the_table_does_what_the_table_says() {
 
 #[test]
 fn a_key_that_is_not_in_the_table_does_nothing_outside_of_text() {
-    let texts = [Context::Filter, Context::Reason, Context::Repl, Context::EmptyRepl, Context::Completion, Context::Palette];
+    let texts = [Context::ReviewWords, Context::Filter, Context::Reason, Context::Repl, Context::EmptyRepl, Context::Completion, Context::Palette];
     for context in Context::ALL.into_iter().filter(|c| !texts.contains(c)) {
         let known = |app: &App, c| find(app, &KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)).is_some();
         let mut app = app_in(context);

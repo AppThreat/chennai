@@ -28,8 +28,8 @@ pub enum Start {
 
 const USAGE: &str = "use :run scan, :run audit [--budget N] [objective], :run patch, :run ask <question>, :run review [what] or :run bom";
 
-/// What a line of the REPL asks of the workflows: `:run ...` or `:workflows`. `None` for another
-/// line.
+/// What a line of the REPL asks of the workflows: `:run ...`, `:review ...` or `:workflows`. `None`
+/// for another line.
 pub fn parse_command(line: &str) -> Option<Result<Request, String>> {
     let line = line.trim();
     if line == ":workflows" {
@@ -42,6 +42,9 @@ pub fn parse_command(line: &str) -> Option<Result<Request, String>> {
     if let Some(file) = line.strip_prefix(":compare").filter(|rest| rest.is_empty() || rest.starts_with(' ')) {
         let file = file.trim();
         return Some(Ok(Request::Compare((!file.is_empty()).then(|| file.into()))));
+    }
+    if let Some(what) = line.strip_prefix(":review").filter(|rest| rest.is_empty() || rest.starts_with(' ')) {
+        return Some(Ok(Request::Start(Start::Review(what.trim().into()))));
     }
     if line == ":projects" {
         return Some(Ok(Request::Projects));
@@ -547,7 +550,7 @@ impl Hub {
             ),
             start("start a patch", "Fixes for the chosen finding, as diffs to read (Ctrl+T r)", Start::Patch),
             start("make the SBOM", "Run cdxgen in the background (Ctrl+T b)", Start::Bom),
-            start("review your changes", "A few remarks on what differs from the default branch (Ctrl+T v for a pull request or a commit)", Start::Review(String::new())),
+            start("review your changes", "A few remarks on what differs from the default branch (Ctrl+T c for a pull request or a commit)", Start::Review(String::new())),
             ("workflows".into(), "What runs and what ran, with the results (Ctrl+T j)".into(), Request::Workflows),
         ]
     }

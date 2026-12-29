@@ -146,17 +146,24 @@ pub struct Options<'a> {
     pub most: usize,
 }
 
-/// Give each remark the id of its code. Two on the same code are told apart by their order.
+/// Give each remark the id of its code. Two on the same code are told apart by their order. One that
+/// is posted keeps its id, because that is the one that its comment on GitHub has.
 fn name(remarks: &mut [Remark]) {
+    let kept: Vec<String> = remarks.iter().filter(|r| r.posted).map(|r| r.id.clone()).collect();
     let mut seen: Vec<String> = Vec::new();
-    for remark in remarks {
+    for remark in remarks.iter_mut().filter(|r| !r.posted) {
         let side = if remark.place.side == Side::Old { "old" } else { "new" };
         let code: Vec<&str> = remark.code.lines().map(str::trim).collect();
         let named = format!("{}\0{side}\0{}", remark.place.file, code.join("\n"));
-        let nth = seen.iter().filter(|s| **s == named).count();
-        let digest = Sha256::digest(format!("{named}\0{nth}").as_bytes());
-        remark.id = digest[..6].iter().map(|b| format!("{b:02x}")).collect();
-        seen.push(named);
+        loop {
+            let nth = seen.iter().filter(|s| **s == named).count();
+            let digest = Sha256::digest(format!("{named}\0{nth}").as_bytes());
+            remark.id = digest[..6].iter().map(|b| format!("{b:02x}")).collect();
+            seen.push(named.clone());
+            if !kept.contains(&remark.id) {
+                break;
+            }
+        }
     }
 }
 

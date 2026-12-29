@@ -6,13 +6,15 @@ use chennai::hub::{Hub, Kind, Request, Start, parse_command};
 use chennai::hub::workflow::Status;
 use chennai::keys;
 use chennai::projects::{Page, Places, Said};
+use chennai::reviews::{self, github};
 use chennai::shared::programs::RealPath;
-use chennai::ui::sessions::{self, Job, Named, Over};
+use chennai::ui::sessions::{self, AskedReview, Job, Named, Over};
 use chennai::ui::theme::Theme;
 use chennai::ui::theme_picker::Appearance;
 use chennai::ui;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
 /// What the interface keeps beside the hub.
 #[derive(Default)]
@@ -31,6 +33,8 @@ pub struct View {
     fix_back: Option<usize>,
     /// The list of all projects, while it is shown.
     projects: Option<Page>,
+    /// The open pull requests that the question what to review waits for.
+    pulls: Option<mpsc::Receiver<Result<Vec<github::Open>, String>>>,
 }
 
 /// Show the list of all projects over the session.
@@ -82,8 +86,25 @@ pub fn tick(hub: &mut Hub, view: &mut View) -> bool {
     if view.projects.as_mut().is_some_and(Page::poll) {
         return true;
     }
+    if take_pulls(view) {
+        return true;
+    }
     let Some(said) = view.appearance.as_mut().and_then(Appearance::tick) else { return false };
     say(hub, said);
+    true
+}
+
+/// Give the open pull requests to the question what to review. Returns whether they arrived.
+fn take_pulls(view: &mut View) -> bool {
+    let found = match view.pulls.as_ref().map(mpsc::Receiver::try_recv) {
+        None | Some(Err(mpsc::TryRecvError::Empty)) => return false,
+        Some(Ok(found)) => found,
+        Some(Err(mpsc::TryRecvError::Disconnected)) => Err("The open pull requests are not known.".into()),
+    };
+    view.pulls = None;
+    if let Over::Review(asked) = &mut view.over {
+        asked.pulls = Some(found);
+    }
     true
 }
 
@@ -147,6 +168,33 @@ pub fn mouse(hub: &mut Hub, view: &mut View, event: MouseEvent) {
     requested(hub, view);
 }
 
+/// A text that was pasted. It is one text where the words of a remark or what to review is typed,
+/// and everywhere else it is as if it had been typed.
+pub fn paste(hub: &mut Hub, view: &mut View, text: &str) {
+    if let Over::Review(asked) = &mut view.over {
+        asked.typed.extend(chennai::app::typed(text.trim_end()));
+        asked.why = None;
+        return;
+    }
+    if view.over == Over::Nothing && hub.with_current(|driver| keys::handle_paste(&mut driver.app, text)) == Some(true) {
+        return;
+    }
+    for c in text.replace("\r\n", "\n").chars() {
+        let code = match c {
+            '\r' | '\n' => KeyCode::Enter,
+            '\t' => KeyCode::Tab,
+            c if c.is_control() => continue,
+            c => KeyCode::Char(c),
+        };
+        key(hub, view, KeyEvent::new(code, KeyModifiers::NONE));
+        // The rest of it could post the remarks of a review that it opened.
+        let review = hub.current().and_then(|s| s.driver()).is_some_and(|d| d.app.review.is_some());
+        if view.quit || review {
+            return;
+        }
+    }
+}
+
 pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     match std::mem::take(&mut view.over) {
@@ -157,6 +205,7 @@ pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
         Over::List { search, chosen } => return in_list(hub, view, key, search, chosen),
         Over::Open(typed) => return typing_path(hub, view, key, typed),
         Over::Ask { question, typed } => return typing_ask(hub, view, key, question, typed),
+        Over::Review(asked) => return typing_review(hub, view, key, asked),
         Over::Workflows { chosen } => return in_workflows(hub, view, key, chosen),
         Over::Read { title, lines, top, back } => {
             let last = lines.len().saturating_sub(1);
@@ -232,7 +281,9 @@ pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
     }
     let quit = hub.with_current(|driver| std::mem::take(&mut driver.app.should_quit));
     requested(hub, view);
-    let closed = hub.current().and_then(|s| s.driver()).is_some_and(|d| d.app.fix.is_none() && d.app.compare.is_none());
+    let closed = hub.current().and_then(|s| s.driver()).is_some_and(|d| {
+        d.app.fix.is_none() && d.app.compare.is_none() && d.app.review.is_none()
+    });
     if closed && let Some(chosen) = view.fix_back.take() {
         view.over = Over::Workflows { chosen };
     }
@@ -363,6 +414,7 @@ fn after_leader(hub: &mut Hub, view: &mut View, key: KeyEvent) {
         's' => start(hub, Start::Scan),
         'r' => start(hub, Start::Patch),
         'b' => start(hub, Start::Bom),
+        'c' => ask_review(hub, view),
         'a' => view.over = Over::Ask { question: false, typed: String::new() },
         'q' => view.over = Over::Ask { question: true, typed: String::new() },
         'j' => open_workflows(hub, view),
@@ -440,6 +492,41 @@ fn in_list(hub: &mut Hub, view: &mut View, key: KeyEvent, mut search: String, mu
 
 fn start(hub: &mut Hub, what: Start) {
     hub.act(Request::Start(what));
+}
+
+/// Ask what to review, and have a thread ask GitHub for the open pull requests.
+fn ask_review(hub: &Hub, view: &mut View) {
+    let Some(session) = hub.current() else { return };
+    let Some(driver) = session.driver() else { return };
+    let root = driver.source_root().map_or_else(|| session.path.clone(), PathBuf::from);
+    let (tx, pulls) = mpsc::channel();
+    driver.app.context.spawn(move || {
+        let found = match reviews::source::repo_of(&root) {
+            Some(repo) => github::open_pulls(&repo).map_err(|why| format!("The open pull requests are not known: {why}")),
+            None => Err("The project has no remote on GitHub.".into()),
+        };
+        // The question can have been closed.
+        let _ = tx.send(found);
+    });
+    view.pulls = Some(pulls);
+    view.over = Over::Review(AskedReview::default());
+}
+
+fn typing_review(hub: &mut Hub, view: &mut View, key: KeyEvent, mut asked: AskedReview) {
+    match edit(&mut asked.typed, key) {
+        Typed::Leave => return,
+        Typed::Enter => match reviews::Target::parse(&asked.typed) {
+            Ok(_) => return start(hub, Start::Review(asked.typed)),
+            Err(why) => asked.why = Some(why),
+        },
+        Typed::Changed => asked.why = None,
+        Typed::Other if matches!(key.code, KeyCode::Up | KeyCode::Down) => {
+            asked.step(key.code == KeyCode::Down);
+            asked.why = None;
+        }
+        Typed::Other => {}
+    }
+    view.over = Over::Review(asked);
 }
 
 fn typing_ask(hub: &mut Hub, view: &mut View, key: KeyEvent, question: bool, mut typed: String) {
@@ -529,6 +616,10 @@ fn in_workflows(hub: &mut Hub, view: &mut View, key: KeyEvent, mut chosen: usize
                 open_patches(hub, view, past.folder.clone(), &past.about(), chosen);
                 return;
             }
+            Some(Job::Past(past)) if past.kind() == "review" && !past.running => {
+                open_review(hub, view, &past.folder, chosen);
+                return;
+            }
             Some(Job::Past(past)) => {
                 view.over = read(past.kind(), &first(chennai::hub::workflow::results(&past.folder)), chosen);
                 return;
@@ -549,6 +640,21 @@ fn in_workflows(hub: &mut Hub, view: &mut View, key: KeyEvent, mut chosen: usize
 fn open_patches(hub: &mut Hub, view: &mut View, folder: PathBuf, about: &str, back: usize) {
     let shown = hub.with_current(|driver| driver.app.open_run_fix(folder, about));
     view.fix_back = shown.map(|()| back);
+}
+
+/// Show the review that the run in `folder` left, and come back here afterwards. A run without one
+/// says why and shows its log.
+fn open_review(hub: &mut Hub, view: &mut View, folder: &Path, back: usize) {
+    match hub.with_current(|driver| driver.app.open_review(folder)) {
+        Some(Ok(())) => view.fix_back = Some(back),
+        Some(Err(why)) => {
+            view.over = read("review", &first(chennai::hub::workflow::results(folder)), back);
+            if let Over::Read { lines, .. } = &mut view.over {
+                lines.splice(0..0, [chennai::views::one_line(&why), String::new()]);
+            }
+        }
+        None => view.over = Over::Workflows { chosen: back },
+    }
 }
 
 /// Compare the run in `folder` with the one before it, and come back here afterwards.
@@ -596,6 +702,13 @@ fn open_result(hub: &mut Hub, view: &mut View, number: u32, back: usize) {
         // The paths of the patch are those of the project that the run was for.
         hub.switch_to(at);
         open_patches(hub, view, folder, &finding.title, back);
+        return;
+    }
+    if let (Kind::Review(_), Some(at)) = (&kind, hub.index_of(session)) {
+        let Some(folder) = hub.workflows().iter().find(|w| w.number == number).map(|w| w.folder.clone()) else { return };
+        // Its files are those of the project that the run was for.
+        hub.switch_to(at);
+        open_review(hub, view, &folder, back);
         return;
     }
     view.over = read(kind.name(), &first(files), back);

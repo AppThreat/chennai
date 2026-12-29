@@ -91,6 +91,18 @@ fn a_review_of_all_of_the_code_lists_its_remarks_by_file() {
     review.patch.clear();
     let page = Page::new(Path::new("."), review);
     assert_eq!(page.rows(), [Row::File(0), Row::Remark(0)]);
+    // There is no diff above the remark, so it brings its code.
+    assert_eq!(page.code(0), [("code".to_string(), None)]);
+}
+
+#[test]
+fn a_posted_remark_keeps_its_name_when_another_is_put_before_it() {
+    let mut remarks = [remark("app.py", 4, "same"), remark("app.py", 9, "same")];
+    remarks[1].posted = true;
+    let posted = remarks[1].id.clone();
+    name(&mut remarks);
+    assert_eq!(remarks[1].id, posted);
+    assert_ne!(remarks[0].id, posted);
 }
 
 #[test]

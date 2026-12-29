@@ -16,6 +16,7 @@ mod markdown;
 pub mod palette;
 pub mod projects;
 mod repl;
+mod review;
 pub mod sessions;
 mod status;
 mod summary;
@@ -58,6 +59,7 @@ pub fn render_in(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     // Drawn last, over the panels.
     fix::render(frame, app, theme, area);
     compare::render(frame, app, theme, area);
+    review::render(frame, app, theme, area);
     palette::render(frame, app, theme);
     help::render(frame, app, theme);
 }
@@ -342,9 +344,18 @@ mod tests {
             app.compare = Some(Box::new(page));
             app
         };
+        let reviewed = |typing: bool| {
+            let mut app = bare();
+            app.review = Some(Box::new(crate::app::review::tests::odd(&odd)));
+            app.status = odd.clone();
+            if typing {
+                app.review_key(crate::keys::Action::Words);
+            }
+            app
+        };
         let mut screens = [
             start(), flows(FlowPane::List), flows(FlowPane::Steps), found(), answered(), help(), triage(false),
-            triage(true), fix(false), fix(true), compared(),
+            triage(true), fix(false), fix(true), compared(), reviewed(false), reviewed(true),
         ];
         let widths = [1, 2, 3, 5, 8, 13, 20, 33, 49, 80, 120];
         for theme in [Theme::dark(), Theme::no_color()] {

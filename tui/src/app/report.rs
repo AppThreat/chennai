@@ -53,6 +53,11 @@ impl App {
             }
             return;
         }
+        if let Some(open) = &self.review {
+            let path = open.page.folder.join(crate::reviews::FILE);
+            self.status = crate::views::one_line(&format!("every change is saved at once, in {}", path.display()));
+            return;
+        }
         let content = match self.screen() {
             Screen::Findings => self.listed_findings_markdown(),
             Screen::Agent => transcript_markdown(&self.chat.transcript),

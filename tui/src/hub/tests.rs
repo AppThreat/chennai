@@ -217,6 +217,10 @@ fn a_line_of_the_repl_asks_for_a_workflow() {
         start(":run audit --budget 500 the login"),
         Some(Ok("Audit { objective: Some(\"the login\"), token_budget: Some(500) }".into()))
     );
+    for (line, what) in [(":review", ""), (":review 26", "26"), (":run review main..x", "main..x")] {
+        assert_eq!(start(line), Some(Ok(format!("Review({what:?})"))));
+    }
+    assert_eq!(start(":reviews"), None);
     assert_eq!(start(":workflows"), Some(Ok("Workflows".into())));
     assert!(matches!(start(":run"), Some(Err(_))));
     assert!(matches!(start(":run audit --budget many"), Some(Err(_))));
