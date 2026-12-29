@@ -76,7 +76,11 @@ impl State {
             self.toast("Only a finished scan or audit can be compared", tx);
             return;
         };
+        if !self.words_are_saved(tx) {
+            return;
+        }
         let new = Side::of_run(&run);
+        self.workflows.review = None;
         self.workflows.compare = Some(Comparison {
             new: new.clone(),
             old: None,

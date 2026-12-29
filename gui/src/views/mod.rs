@@ -25,6 +25,7 @@ pub mod tabs;
 pub mod triage;
 pub mod compare;
 pub mod comparison;
+pub mod review;
 pub mod workflows;
 
 use crate::state::settings::Theme;

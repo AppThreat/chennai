@@ -13,6 +13,7 @@ pub mod files;
 pub mod findings;
 pub mod graph;
 pub mod comparison;
+pub mod review;
 pub mod jobs;
 pub mod known;
 pub mod notify;
@@ -46,7 +47,7 @@ use rune::Tx;
 use rune_kit::PaneState;
 use start::Phase;
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -198,6 +199,10 @@ pub struct State {
     pub notices: notify::Notices,
     /// Whether the window is the one in front, as far as Rune has said.
     pub in_front: bool,
+    /// What GitHub is asked through.
+    pub github: review::GitHub,
+    /// The folders of the reviews whose remarks are being posted.
+    pub posting: BTreeSet<PathBuf>,
 }
 
 impl Default for State {
@@ -254,6 +259,8 @@ impl Default for State {
             notifier: Arc::new(notify::Quiet),
             notices: Default::default(),
             in_front: true,
+            github: Default::default(),
+            posting: BTreeSet::new(),
         }
     }
 }
