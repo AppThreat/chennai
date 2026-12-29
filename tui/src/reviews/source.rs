@@ -102,13 +102,17 @@ fn default_base(root: &Path) -> Result<String, String> {
         .ok_or_else(|| "it is not known which branch your changes are for; name it with --base".into())
 }
 
-/// A diff as GitHub shows it, whatever the settings of the user are.
-fn diff(root: &Path, revisions: &[&str]) -> Result<String, String> {
+/// The arguments of a diff as GitHub shows it, whatever the settings of the user are.
+fn diff_args<'a>(revisions: &[&'a str]) -> Vec<&'a str> {
     let mut args = vec!["diff", "--find-renames", "--unified=3", "--inter-hunk-context=0", "--src-prefix=a/", "--dst-prefix=b/"];
     args.push("--submodule=short");
     args.extend(revisions);
     args.push("--");
-    git_text(root, &args)
+    args
+}
+
+fn diff(root: &Path, revisions: &[&str]) -> Result<String, String> {
+    git_text(root, &diff_args(revisions))
 }
 
 /// The files that git does not know yet, as a diff that adds them.
@@ -130,10 +134,20 @@ fn untracked(root: &Path) -> Result<String, String> {
     Ok(out)
 }
 
-/// Run git in the folder that chennai made, without anything that a project could set.
-fn own_git(folder: &Path, tool: Tool, reads: Option<&Path>, options: &[String], args: &[&str]) -> Result<(), String> {
+/// The variables that make git work on another repository than that of its folder.
+pub(super) const ELSEWHERE: [&str; 7] = [
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+];
+
+/// Run git in the folder that chennai made, without anything that a project could set. Returns what
+/// it printed.
+fn own_git(folder: &Path, tool: Tool, reads: Option<&Path>, options: &[String], args: &[&str]) -> Result<String, String> {
     let mut launch = Launch::new(tool, Path::new("git"));
     launch.current_dir(folder).writes(folder);
+    ELSEWHERE.iter().for_each(|name| {
+        launch.env_remove(name);
+    });
     if let Some(reads) = reads {
         launch.reads(reads);
     }
@@ -149,9 +163,9 @@ fn own_git(folder: &Path, tool: Tool, reads: Option<&Path>, options: &[String], 
         launch.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
     }
     launch.args(args).env("GIT_LFS_SKIP_SMUDGE", "1").env("GIT_TERMINAL_PROMPT", "0");
-    let output = launch.stdout(Stdio::null()).stderr(Errors::Piped).output().map_err(|e| format!("git: {e}"))?;
+    let output = launch.stdout(Stdio::piped()).stderr(Errors::Piped).output().map_err(|e| format!("git: {e}"))?;
     if output.status.success() {
-        return Ok(());
+        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
     let errors = String::from_utf8_lossy(&output.stderr);
     let said = errors.lines().find(|l| l.starts_with("fatal:") || l.starts_with("error:")).unwrap_or(errors.trim());
@@ -177,8 +191,9 @@ fn checkout(root: &Path, commit: &str) -> Result<tempfile::TempDir, String> {
     Ok(folder)
 }
 
-/// Two commits of a repository on GitHub, with the files of `head` checked out.
-fn fetched(repo: &Repo, base: &str, head: &str) -> Result<tempfile::TempDir, String> {
+/// Two commits of a repository on GitHub, with the files of `head` checked out, and what differs
+/// between them.
+fn fetched(repo: &Repo, base: &str, head: &str) -> Result<(tempfile::TempDir, String), String> {
     let folder = own_repository()?;
     let credentials = github::credentials(&github::program()?);
     let address = repo.clone_address();
@@ -186,13 +201,39 @@ fn fetched(repo: &Repo, base: &str, head: &str) -> Result<tempfile::TempDir, Str
     args.extend([base, head].into_iter().filter(|sha| *sha != EMPTY_TREE));
     own_git(folder.path(), Tool::GitHub, None, &credentials, &args)?;
     own_git(folder.path(), Tool::Git, None, &[], &["checkout", "--quiet", "--detach", head])?;
-    Ok(folder)
+    let mut args = diff_args(&[base, head]);
+    args.splice(1..1, ["--text", "--no-color", "--no-ext-diff", "--no-textconv"]);
+    let patch = own_git(folder.path(), Tool::Git, None, &["core.quotePath=false".into()], &args)?;
+    Ok((folder, patch))
 }
 
 /// The first line of a message, and the rest.
 fn message(text: &str) -> (String, String) {
     let (title, rest) = text.trim().split_once('\n').unwrap_or((text.trim(), ""));
     (crate::views::one_line(title), rest.trim().to_string())
+}
+
+/// The pull request of the branch that is checked out.
+fn pull_of_checkout(root: &Path, repo: &Repo) -> Result<u64, String> {
+    let branch = git_text(root, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string();
+    let set = |key: &str| {
+        let found = git_text(root, &["config", "--get", &format!("branch.{branch}.{key}")]).ok()?;
+        Some(found.trim().to_string()).filter(|v| !v.is_empty())
+    };
+    let followed = set("merge").unwrap_or_default();
+    // `gh pr checkout` follows this for a fork that it cannot push to.
+    if let Some(number) = followed.strip_prefix("refs/pull/").and_then(|rest| rest.split('/').next()?.parse().ok()) {
+        return Ok(number);
+    }
+    let remote = set("pushRemote").or_else(|| set("remote")).unwrap_or_else(|| "origin".into());
+    let from = if remote.contains([':', '/']) { Repo::of_remote(&remote) } else { remote_repo(root, &remote) };
+    let owner = from.map_or_else(|| repo.owner.clone(), |r| r.owner);
+    // A branch can have another name on GitHub, and one that was made from main often follows main.
+    let found = github::pull_of_branch(repo, &branch, &owner);
+    match followed.strip_prefix("refs/heads/").filter(|name| *name != branch) {
+        Some(name) => found.or_else(|why| github::pull_of_branch(repo, name, &owner).map_err(|_| why)),
+        None => found,
+    }
 }
 
 impl Target {
@@ -244,18 +285,15 @@ impl Target {
             Target::BranchPull => {
                 let root = here()?;
                 let repo = needs_repo(Some(root))?;
-                let branch = git_text(root, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string();
-                let owner = remote_repo(root, "origin").map_or_else(|| repo.owner.clone(), |r| r.owner);
-                let number = github::pull_of_branch(&repo, &branch, &owner)?;
+                let number = pull_of_checkout(root, &repo)?;
                 pull(repo, number)
             }
             Target::RemoteCommit { repo, sha } => {
                 let (head, parent, said, url) = github::commit(repo, sha)?;
                 let base = parent.unwrap_or_else(|| EMPTY_TREE.into());
-                let folder = fetched(repo, &base, &head)?;
+                let (folder, patch) = fetched(repo, &base, &head)?;
                 let (title, description) = message(&said);
                 let words = format!("Commit {} of {}", short(&head), repo.words());
-                let patch = diff(folder.path(), &[&base, &head])?;
                 let subject = Subject { kind: Kind::Commit, words, title, repo: Some(repo.clone()), number: None, base, head, url: Some(url) };
                 Ok(Opened { subject, description, root: folder.path().to_path_buf(), patch, said: Vec::new(), in_place: false, _folder: Some(folder) })
             }
@@ -288,8 +326,7 @@ fn pull(repo: Repo, number: u64) -> Result<Opened, String> {
     let Pull { title, body, url, base, head, .. } = github::pull(&repo, number)?;
     let base = github::merge_base(&repo, &base, &head)?;
     let said = github::said(&repo, number)?;
-    let folder = fetched(&repo, &base, &head)?;
-    let patch = diff(folder.path(), &[&base, &head])?;
+    let (folder, patch) = fetched(&repo, &base, &head)?;
     let subject = Subject {
         kind: Kind::Pull,
         words: format!("Pull request {number} of {}", repo.words()),

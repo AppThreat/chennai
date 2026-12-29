@@ -33,7 +33,8 @@ fn code(remark: &Remark, out: &mut String) {
     }
 }
 
-fn counted(count: usize, what: &str) -> String {
+/// `count` of `what`, in words.
+pub fn counted(count: usize, what: &str) -> String {
     if count == 1 { format!("1 {what}") } else { format!("{count} {what}s") }
 }
 
@@ -111,5 +112,7 @@ pub fn annotations(review: &Review) -> String {
         }
         out.push_str(&format!("::{level} {at},title=chennai::{}\n", escaped(&said, false)));
     }
+    // Without them a review that did not see everything looks like one that found nothing.
+    review.notes.iter().for_each(|note| out.push_str(&format!("::notice title=chennai::{}\n", escaped(note, false))));
     out
 }

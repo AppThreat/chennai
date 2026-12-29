@@ -60,7 +60,7 @@ pub use history::History;
 pub use command_line::looks_like_dsl_or_command;
 pub use chat::{Chat, ChatId, Progress as ChatProgress};
 pub use turns::{CONVERSATIONS_AT_ONCE, Places};
-pub use review::{About, Asking, Posting, ReviewPage, counted, typed};
+pub use review::{About, Asking, Posting, ReviewPage, typed};
 pub use screen::Screen;
 pub use source::SourceText;
 pub use command_line::{help_text, map_atom_to_backend_tool, parse_flow_command};

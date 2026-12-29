@@ -66,10 +66,8 @@ impl Repo {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pull {
-    pub number: u64,
     pub title: String,
     pub body: String,
-    pub author: String,
     pub url: String,
     pub base: String,
     pub head: String,
@@ -148,10 +146,8 @@ fn api(host: &str, args: &[&str], input: Option<&Value>) -> Result<Value, String
 pub fn pull(repo: &Repo, number: u64) -> Result<Pull, String> {
     let found = api(&repo.host, &[&repo.api(&format!("pulls/{number}"))], None)?;
     let pull = Pull {
-        number,
         title: text(&found["title"]),
         body: text(&found["body"]),
-        author: text(&found["user"]["login"]),
         url: text(&found["html_url"]),
         base: text(&found["base"]["sha"]),
         head: text(&found["head"]["sha"]),
@@ -201,18 +197,27 @@ fn login(name: &str) -> &str {
     name.strip_suffix("[bot]").unwrap_or(name)
 }
 
-/// The comments on the lines of a pull request.
-pub fn said(repo: &Repo, number: u64) -> Result<Vec<Said>, String> {
-    let pages = api(&repo.host, &["--paginate", "--slurp", &repo.api(&format!("pulls/{number}/comments?per_page=100"))], None)?;
+/// All comments at `path`, with those of this account told apart: anyone can write the mark that
+/// chennai puts into its comments, so it counts only in its own.
+fn comments(repo: &Repo, path: &str) -> Result<Vec<Said>, String> {
+    let pages = api(&repo.host, &["--paginate", "--slurp", &repo.api(&format!("{path}?per_page=100"))], None)?;
     let comments: Vec<&Value> = pages.as_array().into_iter().flatten().filter_map(Value::as_array).flatten().collect();
     if comments.is_empty() {
         return Ok(Vec::new());
     }
-    // Anyone can write the mark that chennai puts into its comments, so it counts only in those of
-    // this account.
     let viewer = api(&repo.host, &["graphql", "-f", "query={viewer{login}}"], None)?;
     let viewer = text(&viewer["data"]["viewer"]["login"]);
     Ok(comments.into_iter().map(|c| said_of(c, &viewer)).collect())
+}
+
+/// The comments on the lines of a pull request.
+pub fn said(repo: &Repo, number: u64) -> Result<Vec<Said>, String> {
+    comments(repo, &format!("pulls/{number}/comments"))
+}
+
+/// The comments on a commit.
+pub fn said_on_commit(repo: &Repo, sha: &str) -> Result<Vec<Said>, String> {
+    comments(repo, &format!("commits/{sha}/comments"))
 }
 
 fn said_of(comment: &Value, viewer: &str) -> Said {
@@ -246,18 +251,6 @@ pub fn post_review(repo: &Repo, number: u64, head: &str, body: &str, comments: &
 pub fn post_on_commit(repo: &Repo, sha: &str, body: &str) -> Result<String, String> {
     let made = api(&repo.host, &["--method", "POST", &repo.api(&format!("commits/{sha}/comments"))], Some(&json!({ "body": body })))?;
     Ok(text(&made["html_url"]))
-}
-
-/// The comments on a commit that this account wrote.
-pub fn own_on_commit(repo: &Repo, sha: &str) -> Result<Vec<String>, String> {
-    let found = api(&repo.host, &[&repo.api(&format!("commits/{sha}/comments?per_page=100"))], None)?;
-    let comments = found.as_array().cloned().unwrap_or_default();
-    if comments.is_empty() {
-        return Ok(Vec::new());
-    }
-    let viewer = api(&repo.host, &["graphql", "-f", "query={viewer{login}}"], None)?;
-    let viewer = text(&viewer["data"]["viewer"]["login"]);
-    Ok(comments.iter().map(|c| said_of(c, &viewer)).filter(|s| s.own).map(|s| s.body).collect())
 }
 
 /// The option of git that asks `gh` for the login, instead of what else is set up for it.

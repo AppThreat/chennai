@@ -337,14 +337,7 @@ impl State {
             return;
         }
         self.turn(false, tx, |page| {
-            let chosen = page.rows().get(page.at()).map(|row| match *row {
-                Row::File(file) | Row::Hunk { file, .. } | Row::Code { file, .. } => file,
-                Row::Remark(at) => {
-                    let name = &page.review().remarks[at].place.file;
-                    page.files().iter().position(|f| f.name == *name).unwrap_or(0)
-                }
-            });
-            if let Some(file) = file.or(chosen) {
+            if let Some(file) = file.or_else(|| page.file()) {
                 page.toggle_file(file);
             }
         });
@@ -369,7 +362,11 @@ impl State {
             return;
         }
         let Some(page) = self.workflows.review.as_mut().and_then(|r| r.page.as_mut()) else { return };
-        if let Err(why) = page.toggle(at) {
+        let done = match page.review().cannot_post() {
+            Some(why) => Err(format!("Nothing can be posted: {why}")),
+            None => page.toggle(at),
+        };
+        if let Err(why) = done {
             self.toast(why, tx);
         }
     }
@@ -417,7 +414,7 @@ impl State {
         let count = page.review().remarks.len();
         let taken = match (edit.row, edit.place.clone()) {
             (Row::Remark(at), _) => page.reword(at, &edit.text.text),
-            (_, Some(place)) => page.add(place, None, &edit.text.text),
+            (_, Some(place)) => page.add(place, &edit.text.text),
             _ => Ok(()),
         };
         // A remark that came or went did so even when the file could not be written.

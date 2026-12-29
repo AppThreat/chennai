@@ -11,7 +11,7 @@ use crate::state::scrolls::Watched;
 use chennai::agent::markdown::visible;
 use chennai::reviews::github::Open;
 use chennai::reviews::patch::{Kind, Place, Side};
-use chennai::reviews::{By, Kind as Of, Page, Remark, Row};
+use chennai::reviews::{By, Page, Remark, Row, counted};
 use chennai::views::one_line;
 use rune::text::TextHighlight;
 use rune::{Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, icon, row, text};
@@ -30,10 +30,6 @@ const PAGE: usize = 20;
 
 fn small(label: impl Into<String>) -> Button {
     Button::new(label.into()).variant(ButtonVariant::Outline).control_size(ControlSize::Small)
-}
-
-fn count(n: usize, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
 /// Why something was not done, as it stands by itself.
@@ -80,7 +76,7 @@ fn file_row(of: &Rows, page: &Page, at: usize, chosen: bool) -> El {
     }
     let remarks = page.remarks_of(at);
     if remarks > 0 {
-        facts.push(count(remarks, "remark"));
+        facts.push(counted(remarks, "remark"));
     }
     let facts = facts.join("  \u{b7}  ");
     let most = ((of.card - 60.0) / 7.5) as usize;
@@ -247,21 +243,22 @@ fn field(k: &Kit, reading: &Reading) -> Option<El> {
     Some(col().w_full().gap(6.0).child(words).child(actions))
 }
 
-fn remark_card(of: &Rows, reading: &Reading, at: usize, remark: &Remark, chosen: bool, posting: bool) -> El {
+fn remark_card(of: &Rows, reading: &Reading, page: &Page, (at, remark): (usize, &Remark), chosen: bool, posting: bool) -> El {
     let (look, k) = (&of.look, &of.look.kit);
     let place = visible(&remark.place.words());
     let editing = reading.edit.as_ref().is_some_and(|e| e.row == Row::Remark(at));
     let by = if remark.by == By::You { "  \u{b7}  yours" } else { "" };
     let post = match remark.posted {
-        true => text("Posted").key("posted").font(k.ty.small_medium).color(k.c.success.fg),
-        false => Checkbox::new(remark.chosen)
+        true => Some(text("Posted").key("posted").font(k.ty.small_medium).color(k.c.success.fg)),
+        false if page.review().cannot_post().is_some() => None,
+        false => Some(Checkbox::new(remark.chosen)
             .label("Post")
             .on_toggle_tx(move |s: &mut State, tx: &mut Tx| {
                 s.choose_review_row(Row::Remark(at));
                 s.toggle_remark(Some(at), tx);
             })
             .build(k)
-            .key(format!("review-post-{}", remark.id)),
+            .key(format!("review-post-{}", remark.id))),
     };
     let top = row()
         .w_full()
@@ -279,8 +276,19 @@ fn remark_card(of: &Rows, reading: &Reading, at: usize, remark: &Remark, chosen:
                 .build(k)
                 .key("review-reword")
         }))
-        .child(post);
+        .children(post);
     let mut out = col().child(top);
+    // The diff does not have these lines, as in a review of all of the code.
+    let code = page.code(at);
+    if !code.is_empty() {
+        let lines = code.into_iter().enumerate().map(|(i, (line, columns))| {
+            let end = |column: usize| line.char_indices().nth(column).map_or(line.len(), |(at, _)| at);
+            let mark = over(k.c.warning.fg, k.c.bg_base, INSIDE);
+            let marks: Vec<TextHighlight> = columns.into_iter().map(|(from, to)| TextHighlight::new(end(from)..end(to), mark)).collect();
+            text(line).key(format!("review-code-{i}")).font(look.mono).color(k.c.text_base).w_full().wrap().text_highlights(marks)
+        });
+        out = out.child(col().key("review-code").w_full().px(8.0).py(4.0).radius(k.radius.sm).fill(k.c.layer_01).children(lines));
+    }
     out = match field(k, reading).filter(|_| editing) {
         Some(field) => out.child(field),
         None => out.child(text(visible(&remark.words)).font(k.ty.ui).color(k.c.text_base).w_full().wrap().selectable(true)),
@@ -316,7 +324,7 @@ fn one(s: &State, of: &Rows, i: usize) -> El {
             col().w_full().child(code.key("line")).children(field.map(|field| card(of, true, field).key("new")))
         }
         Row::Remark(at) => match page.review().remarks.get(at) {
-            Some(remark) => remark_card(of, reading, at, remark, chosen, s.is_posting()),
+            Some(remark) => remark_card(of, reading, page, (at, remark), chosen, s.is_posting()),
             None => col(),
         },
     }
@@ -367,7 +375,7 @@ fn head(k: &Kit, reading: &Reading, posting: bool) -> El {
     let post = match chosen {
         _ if posting => "Posting...".to_string(),
         0 => "Post  P".to_string(),
-        _ => format!("Post {}  P", count(chosen, "comment")),
+        _ => format!("Post {}  P", counted(chosen, "comment")),
     };
     row()
         .key("review-head")
@@ -419,7 +427,7 @@ fn about(k: &Kit, page: &Page) -> El {
 /// What becomes of the posting.
 fn posted(k: &Kit, reading: &Reading, posting: bool) -> Option<El> {
     let (said, tone, role) = match &reading.said {
-        _ if posting => (format!("Posting {}", count(reading.count(), "comment")), k.c.text_accent, "status"),
+        _ if posting => (format!("Posting {}", counted(reading.count(), "comment")), k.c.text_accent, "status"),
         Some(Ok(said)) => (visible(said), k.c.success.fg, "status"),
         Some(Err(why)) => (format!("Nothing was posted: {}", visible(why)), k.c.danger.fg, "alert"),
         None => return None,
@@ -465,9 +473,8 @@ pub fn confirming(s: &State) -> bool {
 pub fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(reading) = &s.workflows.review else { return };
     let Some(review) = reading.page.as_ref().map(Page::review) else { return };
-    let comments = count(reading.count(), "comment");
-    let how = if review.subject.kind == Of::Commit { "one comment on it" } else { "one review" };
-    let said = format!("{}, as {how}, in the name of your GitHub account.", one_line(&review.subject.words));
+    let comments = counted(reading.count(), "comment");
+    let said = format!("As {}, in the name of your GitHub account.", review.destination());
     let title = one_line(&review.subject.title);
     let close = |s: &mut State| {
         if let Some(reading) = &mut s.workflows.review {

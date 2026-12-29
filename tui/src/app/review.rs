@@ -7,7 +7,7 @@ use crate::highlight::Marks;
 use crate::keys::Action;
 use crate::repl::Repl;
 use crate::reviews::patch::{Place, Side};
-use crate::reviews::{self, By, Page, Posted, Review, Row};
+use crate::reviews::{self, By, Page, Posted, Review, Row, counted};
 use crate::views::one_line;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -70,11 +70,6 @@ pub fn typed(text: &str) -> impl Iterator<Item = char> {
     chars.collect::<Vec<_>>().into_iter()
 }
 
-/// `count` of `what`, in words.
-pub fn counted(count: usize, what: &str) -> String {
-    if count == 1 { format!("1 {what}") } else { format!("{count} {what}s") }
-}
-
 /// Write down in `folder` what was posted, when no page shows the review.
 fn keep(folder: &Path, posted: &Posted) -> Result<(), String> {
     Page::load(folder)?.was_posted(posted);
@@ -118,20 +113,9 @@ impl ReviewPage {
         (self.above, self.below) = (0, 0);
     }
 
-    /// The file of the chosen row.
-    fn file(&self) -> Option<usize> {
-        match *self.page.rows().get(self.page.at())? {
-            Row::File(file) | Row::Hunk { file, .. } | Row::Code { file, .. } => Some(file),
-            Row::Remark(at) => {
-                let name = &self.page.review().remarks.get(at)?.place.file;
-                self.page.files().iter().position(|f| f.name == *name)
-            }
-        }
-    }
-
     /// The file of the chosen row and its line, where the new file has it.
     fn place(&self) -> Option<(String, Option<u32>)> {
-        let name = self.page.files().get(self.file()?)?.name.clone();
+        let name = self.page.files().get(self.page.file()?)?.name.clone();
         let line = match *self.page.rows().get(self.page.at())? {
             Row::File(_) => None,
             Row::Hunk { file, hunk } => self.page.files()[file].hunks[hunk].lines.iter().find_map(|l| l.new),
@@ -147,16 +131,7 @@ impl ReviewPage {
     /// What is asked before the chosen remarks are posted: how many, and where.
     pub fn question(&self) -> String {
         let review = self.page.review();
-        let subject = &review.subject;
-        let remarks = counted(review.chosen().count(), "remark");
-        let repo = subject.repo.as_ref().map(|r| r.words()).unwrap_or_default();
-        match subject.number {
-            Some(number) => format!("Post {remarks} as one review of pull request {number} of {repo}?"),
-            None => {
-                let commit: String = subject.head.chars().take(10).collect();
-                format!("Post {remarks} as one comment on commit {commit} of {repo}?")
-            }
-        }
+        format!("Post {} as {}?", counted(review.chosen().count(), "remark"), review.destination())
     }
 }
 
@@ -245,7 +220,7 @@ impl App {
                 }
             }
             Action::Enter => {
-                if let Some(file) = open.file() {
+                if let Some(file) = open.page.file() {
                     open.page.toggle_file(file);
                     open.moved();
                 }
@@ -328,7 +303,7 @@ impl App {
             }
             About::Line(place) => {
                 let before = open.page.review().remarks.len();
-                match open.page.add(place.clone(), None, words) {
+                match open.page.add(place.clone(), words) {
                     // It is on the page, and only the file could not be written.
                     Err(why) if open.page.review().remarks.len() > before => {
                         self.status = one_line(&why);

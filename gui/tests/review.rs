@@ -265,7 +265,7 @@ fn posting_is_asked_about_done_once_and_noted() {
     letter(&mut rt, "P");
     assert!(has(&rt, "review-where"));
     let said = tree(&rt);
-    assert!(said.contains("Post 2 comments?") && said.contains("Pull request 26 of o/hosts, as one review"), "{said}");
+    assert!(said.contains("Post 2 comments?") && said.contains("As one review of pull request 26 of o/hosts"), "{said}");
     click(&mut rt, "review-confirm-cancel");
     assert!(!rt.state.is_posting());
     click(&mut rt, "review-post");
@@ -362,4 +362,19 @@ fn only_the_rows_on_screen_of_a_large_change_are_built() {
     }
     let built = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("review-"))).count();
     assert!(built < 400, "{built} rows are built");
+}
+
+#[test]
+fn a_review_without_a_diff_shows_the_code_of_its_remarks_and_offers_no_posting() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut review = made::review();
+    review.subject.kind = chennai::reviews::Kind::Project;
+    review.patch.clear();
+    let (mut rt, folder) = reading(dir.path(), &review);
+    let said = tree(&rt);
+    assert!(has(&rt, "review-code") && said.contains(review.remarks[0].code.trim()), "{said}");
+    assert!(!has(&rt, &format!("review-post-{}", review.remarks[0].id)));
+    letter(&mut rt, " ");
+    assert!(toasted(&rt, "Nothing can be posted"));
+    assert_eq!(Review::load(&folder).unwrap().chosen().count(), review.chosen().count());
 }

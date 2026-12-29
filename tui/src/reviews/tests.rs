@@ -20,7 +20,7 @@ pub fn subject() -> Subject {
 pub fn remark(file: &str, line: u32, code: &str) -> Remark {
     let place = Place { file: file.into(), side: Side::New, line, end_line: line, columns: None };
     let mut remarks = [Remark::new(place, code.into(), Severity::Medium, "Words.".into(), By::Model)];
-    name(&mut remarks);
+    name(&mut remarks, &[]);
     let [remark] = remarks;
     remark
 }
@@ -35,7 +35,7 @@ fn a_remark_keeps_its_name_when_its_line_moves() {
     assert_eq!(first.id, remark("app.py", 90, "  os.system(v)").id);
     assert_ne!(first.id, remark("other.py", 4, "    os.system(v)").id);
     let mut twice = [first.clone(), first.clone()];
-    name(&mut twice);
+    name(&mut twice, &[]);
     assert_ne!(twice[0].id, twice[1].id);
 }
 
@@ -70,7 +70,7 @@ fn a_page_shows_a_remark_below_its_line_and_takes_one_of_the_reader() {
     page.step(false, 2);
     let place = page.place().unwrap();
     assert_eq!((place.side, place.line), (Side::Old, 4));
-    page.add(place, Some("check"), "Why is this gone?").unwrap();
+    page.add(place, "Why is `check` gone?").unwrap();
     let own = &page.review().remarks[page.remark().unwrap()];
     assert!(own.own_words && own.by == By::You);
     assert_eq!(own.place.columns, Some((5, 10)));
@@ -100,7 +100,7 @@ fn a_posted_remark_keeps_its_name_when_another_is_put_before_it() {
     let mut remarks = [remark("app.py", 4, "same"), remark("app.py", 9, "same")];
     remarks[1].posted = true;
     let posted = remarks[1].id.clone();
-    name(&mut remarks);
+    name(&mut remarks, &[]);
     assert_eq!(remarks[1].id, posted);
     assert_ne!(remarks[0].id, posted);
 }
@@ -183,6 +183,7 @@ mod changes {
         let dir = repository();
         let run = |target: &str| run(Options { path: dir.path(), target: Target::parse(target).unwrap(), program: None, model: None, most: MOST });
         assert!(run("HEAD").unwrap_err().contains("neither"));
+        assert!(run("repo").unwrap_err().contains("only the rules"));
         assert_eq!(run("HEAD..HEAD").unwrap().notes, ["There is no change to look at."]);
     }
 }
@@ -193,4 +194,31 @@ fn a_review_that_missed_something_does_not_say_that_all_is_well() {
     assert_eq!(review.count(), "Nothing to remark on in 2 changed files");
     review.notes.push("The model did not finish.".into());
     assert_eq!(review.count(), "No remarks in 2 changed files");
+}
+
+#[test]
+fn a_remark_is_named_by_its_line_and_that_of_a_person_also_by_its_words() {
+    let patch = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -0,0 +1,3 @@\n+return\n+x\n+return\n";
+    let files = patch::parse(patch);
+    let (first, second) = (remark("a.py", 1, "return"), remark("a.py", 3, "return"));
+    let id = |remark: &Remark| {
+        let mut one = [remark.clone()];
+        name(&mut one, &files);
+        one[0].id.clone()
+    };
+    let mut both = [first.clone(), second.clone()];
+    name(&mut both, &files);
+    // Alone or together, each has the same name.
+    assert_eq!([id(&first), id(&second)], [both[0].id.clone(), both[1].id.clone()]);
+    assert_ne!(both[0].id, both[1].id);
+    let own = Remark { by: By::You, ..first.clone() };
+    let other = Remark { words: "Another.".into(), ..own.clone() };
+    assert!(id(&own) != id(&first) && id(&own) != id(&other));
+}
+
+#[test]
+fn annotations_say_what_was_not_looked_at() {
+    let mut review = review(Vec::new());
+    review.notes.push("The rules were not applied: no engine.".into());
+    assert_eq!(annotations(&review), "::notice title=chennai::The rules were not applied: no engine.\n");
 }

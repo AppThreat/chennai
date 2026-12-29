@@ -50,22 +50,24 @@ pub fn run(asked: Asked) -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    // What is named here is for this time, and leaves the choice in the saved review as it is.
+    let mut now = review.clone();
     if !asked.only.is_empty() {
         if let Some(wrong) = asked.only.iter().find(|n| **n == 0 || **n > review.remarks.len()) {
             exit_unreadable(&format!("--only: there is no remark {wrong}"));
         }
-        for (number, remark) in (1..).zip(&mut review.remarks) {
+        for (number, remark) in (1..).zip(&mut now.remarks) {
             remark.chosen = !remark.posted && asked.only.contains(&number);
         }
     }
     if let Some(why) = review.cannot_post() {
         exit_unreadable(&format!("--post: {why}"));
     }
-    if review.chosen().next().is_none() {
+    if now.chosen().next().is_none() {
         eprintln!("[review] There is nothing to post.");
         return Ok(());
     }
-    let posted = reviews::post(&review)?;
+    let posted = reviews::post(&now)?;
     review.was_posted(&posted);
     review.save(&folder)?;
     eprintln!("[review] {}", posted.words());

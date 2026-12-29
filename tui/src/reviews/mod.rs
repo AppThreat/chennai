@@ -18,7 +18,7 @@ pub mod target;
 mod words;
 
 pub use page::{Page, Row};
-pub use show::{annotations, printed};
+pub use show::{annotations, counted, printed};
 pub use source::{Kind, Subject};
 pub use target::Target;
 
@@ -146,24 +146,28 @@ pub struct Options<'a> {
     pub most: usize,
 }
 
-/// Give each remark the id of its code. Two on the same code are told apart by their order. One that
-/// is posted keeps its id, because that is the one that its comment on GitHub has.
-fn name(remarks: &mut [Remark]) {
-    let kept: Vec<String> = remarks.iter().filter(|r| r.posted).map(|r| r.id.clone()).collect();
-    let mut seen: Vec<String> = Vec::new();
+/// Give each remark the id of its code: the file, the text and which of the same lines it is. The
+/// words of the model are no part of it, since they differ each time, so chennai says nothing twice
+/// about a line. Those of a person are, because they can add to what is there. One that is posted
+/// keeps its id, because that is the one that its comment on GitHub has.
+fn name(remarks: &mut [Remark], files: &[patch::File]) {
+    let mut taken: Vec<String> = remarks.iter().filter(|r| r.posted).map(|r| r.id.clone()).collect();
     for remark in remarks.iter_mut().filter(|r| !r.posted) {
-        let side = if remark.place.side == Side::Old { "old" } else { "new" };
+        let place = &remark.place;
+        let side = if place.side == Side::Old { "old" } else { "new" };
         let code: Vec<&str> = remark.code.lines().map(str::trim).collect();
-        let named = format!("{}\0{side}\0{}", remark.place.file, code.join("\n"));
-        loop {
-            let nth = seen.iter().filter(|s| **s == named).count();
+        let lines = files.iter().filter(|f| f.name == place.file).flat_map(|f| &f.hunks).flat_map(|h| &h.lines);
+        let before = lines
+            .filter(|l| l.number(place.side).is_some_and(|n| n < place.line) && Some(&l.text.trim()) == code.first())
+            .count();
+        let own = if remark.by == By::You { remark.words.as_str() } else { "" };
+        let named = format!("{}\0{side}\0{}\0{before}\0{own}", place.file, code.join("\n"));
+        let id = (0..).map(|nth: usize| {
             let digest = Sha256::digest(format!("{named}\0{nth}").as_bytes());
-            remark.id = digest[..6].iter().map(|b| format!("{b:02x}")).collect();
-            seen.push(named.clone());
-            if !kept.contains(&remark.id) {
-                break;
-            }
-        }
+            digest[..6].iter().map(|b| format!("{b:02x}")).collect::<String>()
+        });
+        remark.id = id.into_iter().find(|id| !taken.contains(id)).unwrap_or_default();
+        taken.push(remark.id.clone());
     }
 }
 
@@ -186,9 +190,6 @@ pub fn run(options: Options) -> Result<Review, String> {
         review.notes.push("There is no change to look at.".into());
         return Ok(review);
     }
-    if options.program.is_none() && options.model.is_none() {
-        return Err("neither the rules nor a model may look at the change".into());
-    }
     let mut model = options.model;
     if let Some(ctx) = &mut model {
         ctx.source_root = opened.root.to_str().map(String::from);
@@ -197,6 +198,10 @@ pub fn run(options: Options) -> Result<Review, String> {
         }
     }
     let model = model.filter(|_| !whole);
+    if options.program.is_none() && model.is_none() {
+        let why = if whole { "only the rules look at all of the code, and they are turned off" } else { "neither the rules nor a model may look at the change" };
+        return Err(why.into());
+    }
 
     crate::events::progress(|| "looking at the change".into());
     let (scanned, read) = std::thread::scope(|scope| {
@@ -249,7 +254,7 @@ pub fn run(options: Options) -> Result<Review, String> {
     crate::events::covers_everything(lost.is_empty());
     review.notes.extend(lost);
     review.remarks = group::group(remarks, (!whole).then_some(options.most), &mut review.left_out);
-    name(&mut review.remarks);
+    name(&mut review.remarks, &files);
     // What this account posted before is not said again.
     let posted: Vec<&str> = opened.said.iter().filter(|s| s.own).flat_map(|s| words::marks(&s.body)).collect();
     review.settle_posted(&posted);
@@ -303,6 +308,15 @@ impl Review {
         }
     }
 
+    /// What the chosen remarks become on GitHub, and where.
+    pub fn destination(&self) -> String {
+        let repo = self.subject.repo.as_ref().map(|r| r.words()).unwrap_or_default();
+        match self.subject.number {
+            Some(number) => format!("one review of pull request {number} of {repo}"),
+            None => format!("one comment on commit {} of {repo}", self.subject.head.chars().take(10).collect::<String>()),
+        }
+    }
+
     pub fn chosen(&self) -> impl Iterator<Item = &Remark> {
         self.remarks.iter().filter(|r| r.chosen && !r.posted)
     }
@@ -352,16 +366,16 @@ pub fn post(review: &Review) -> Result<Posted, String> {
     if chosen.is_empty() {
         return Err("no remark is chosen".into());
     }
-    let there: Vec<String> = match subject.number {
+    let there = match subject.number {
         Some(number) => {
             if github::pull(repo, number)?.head != subject.head {
                 return Err("the pull request has other commits since it was reviewed; review it again".into());
             }
-            github::said(repo, number)?.into_iter().filter(|s| s.own).map(|s| s.body).collect()
+            github::said(repo, number)?
         }
-        None => github::own_on_commit(repo, &subject.head)?,
+        None => github::said_on_commit(repo, &subject.head)?,
     };
-    let there: Vec<&str> = there.iter().flat_map(|body| words::marks(body)).collect();
+    let there: Vec<&str> = there.iter().filter(|s| s.own).flat_map(|s| words::marks(&s.body)).collect();
     let new: Vec<&Remark> = chosen.iter().filter(|r| !there.contains(&r.id.as_str())).copied().collect();
     let ids = chosen.iter().map(|r| r.id.clone()).collect();
     if new.is_empty() {

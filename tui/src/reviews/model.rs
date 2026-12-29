@@ -12,11 +12,11 @@ use crate::agent::budget::{Limits, weighted_tokens};
 use crate::agent::finding::Severity;
 use crate::agent::orchestrator::{Isolated, SubAgentResult, run_subagent_with};
 use crate::agent::record::StageStatus;
-use crate::agent::redact::redact_secrets;
+use crate::agent::redact::{redact_secrets, redact_value};
 use crate::agent::review::dispatch_read_only;
 use crate::agent::{AgentCtx, ToolExecResult, parse_frontmatter, tools};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
@@ -26,6 +26,8 @@ const EDITOR: &str = include_str!("../../agents/roles/remark-editor.md");
 /// go on at the same time.
 const MAX_PART: usize = 40 * 1024;
 const MAX_PARTS: usize = 16;
+/// What is left in a part for the name of a file.
+const ROOM: usize = 1024;
 const AT_ONCE: usize = 3;
 /// The most remarks of one conversation. More of them would be noise.
 const MOST_OF_PART: usize = 8;
@@ -41,19 +43,60 @@ pub fn is_generated(name: &str) -> bool {
     lock || ending || name.split('/').any(|part| matches!(part, "node_modules" | "vendor" | "dist" | "third_party"))
 }
 
-/// A hunk as the model sees it: the old and the new number of each line, its sign and its text.
-fn shown(hunk: &Hunk) -> String {
-    let mut out = format!("{}\n", hunk.head);
-    for line in &hunk.lines {
+/// The most characters of one line that are shown.
+const MAX_LINE: usize = 4000;
+
+/// The text of the lines of a hunk without secrets. It is taken as a whole, because a private key
+/// has several lines, and before the numbers are added, which would hide `NAME=value`.
+fn without_secrets(hunk: &Hunk) -> Vec<String> {
+    let lines: Vec<&str> = hunk.lines.iter().map(|l| l.text.as_str()).collect();
+    let whole = redact_secrets(&lines.join("\n"));
+    let left: Vec<&str> = whole.split('\n').collect();
+    if left.len() == lines.len() {
+        return left.into_iter().map(String::from).collect();
+    }
+    // Lines went with a key. Those that are still there are shown.
+    let left: HashSet<&str> = left.into_iter().collect();
+    let line = |text: &&str| {
+        let alone = redact_secrets(text);
+        if alone != *text || left.contains(text) { alone } else { "***redacted***".into() }
+    };
+    lines.iter().map(line).collect()
+}
+
+/// What a tool found, without secrets. ripgrep answers with a JSON document on each line.
+fn found_without_secrets(content: &str) -> String {
+    let line = |line: &str| match serde_json::from_str::<Value>(line) {
+        Ok(mut found) if found.is_object() => {
+            redact_value(&mut found);
+            found.to_string()
+        }
+        _ => line.to_string(),
+    };
+    redact_secrets(&content.split('\n').map(line).collect::<Vec<_>>().join("\n"))
+}
+
+/// A hunk as the model sees it, in pieces that fit into a part: the old and the new number of each
+/// line, its sign and its text. The second value says whether a line was too long to be shown whole.
+fn shown(hunk: &Hunk) -> (Vec<String>, bool) {
+    let head = format!("{}\n", redact_secrets(&hunk.head));
+    let (mut pieces, mut clipped) = (vec![head.clone()], false);
+    for (line, text) in hunk.lines.iter().zip(without_secrets(hunk)) {
         let number = |n: Option<u32>| n.map_or_else(|| "     ".into(), |n| format!("{n:>5}"));
         let sign = match line.kind {
             Kind::Kept => ' ',
             Kind::Added => '+',
             Kind::Removed => '-',
         };
-        out.push_str(&format!("{} {} {sign}{}\n", number(line.old), number(line.new), line.text));
+        clipped |= text.chars().nth(MAX_LINE).is_some();
+        let text = crate::agent::markdown::clip(&text, MAX_LINE);
+        let line = format!("{} {} {sign}{text}\n", number(line.old), number(line.new));
+        if pieces.last().is_some_and(|p| p.len() + line.len() > MAX_PART - ROOM) {
+            pieces.push(head.clone());
+        }
+        pieces.last_mut().expect("there is always one piece").push_str(&line);
     }
-    out
+    (pieces, clipped)
 }
 
 /// The diff in parts that fit into a conversation, and the files that are not read.
@@ -73,17 +116,13 @@ fn parts(files: &[File]) -> (Vec<String>, Vec<String>) {
         let renamed = file.old_name.as_ref().map(|old| format!(" (was {old})")).unwrap_or_default();
         let head = format!("\n### {}{renamed}\n", file.name);
         let mut headed = false;
-        for hunk in &file.hunks {
-            let mut text = redact_secrets(&shown(hunk));
-            if text.len() > MAX_PART {
-                let end = crate::agent::shell::floor_char_boundary(&text, MAX_PART);
-                text.truncate(end);
-                text.push_str("\n(cut; read_file shows the rest)\n");
-            }
-            let last = parts.last_mut().expect("there is always one part");
-            if !last.is_empty() && last.len() + text.len() + head.len() > MAX_PART {
+        let shown: Vec<(Vec<String>, bool)> = file.hunks.iter().map(shown).collect();
+        let mut missed = shown.iter().any(|(_, clipped)| *clipped);
+        for text in shown.into_iter().flat_map(|(pieces, _)| pieces) {
+            let last = parts.last().map_or(0, String::len);
+            if last > 0 && last + text.len() + head.len() > MAX_PART {
                 if parts.len() == MAX_PARTS {
-                    skipped.push(file.name.clone());
+                    missed = true;
                     break;
                 }
                 parts.push(String::new());
@@ -95,6 +134,9 @@ fn parts(files: &[File]) -> (Vec<String>, Vec<String>) {
                 headed = true;
             }
             last.push_str(&text);
+        }
+        if missed {
+            skipped.push(file.name.clone());
         }
     }
     parts.retain(|p| !p.is_empty());
@@ -334,6 +376,7 @@ fn read_part(ctx: &AgentCtx, opened: &Opened, files: &[File], part: &str, budget
             };
             lookups = rest;
             let mut found = dispatch_read_only(ctx, &offered, call_id, name, input);
+            found.content = found_without_secrets(&found.content);
             found.content.push_str(left(rest));
             return (found, false);
         }
@@ -493,7 +536,9 @@ pub fn edit(ctx: &AgentCtx, opened: &Opened, remarks: Vec<Remark>, rules: &[Rema
     let mut answer = None;
     let mut dispatch = |call_id: &str, name: &str, input: &Value| {
         if name != "settle" {
-            return (dispatch_read_only(ctx, &offered, call_id, name, input), false);
+            let mut found = dispatch_read_only(ctx, &offered, call_id, name, input);
+            found.content = found_without_secrets(&found.content);
+            return (found, false);
         }
         let (content, is_error) = match decisions(input, list.len()) {
             Ok(found) => {
@@ -561,13 +606,37 @@ mod tests {
     fn a_large_change_is_read_in_parts_and_generated_files_are_not() {
         let hunk = |n: u32| Hunk {
             head: "@@ -1 +1 @@".into(),
-            lines: vec![patch::Line { kind: Kind::Added, old: None, new: Some(n), text: "x".repeat(MAX_PART / 2) }],
+            lines: vec![patch::Line { kind: Kind::Added, old: None, new: Some(n), text: "x".repeat(90) }; MAX_PART / 200],
         };
         let file = |name: &str| File { name: name.into(), hunks: vec![hunk(1), hunk(2)], ..File::default() };
         let (parts, skipped) = parts(&[file("README.md"), file("a.rs"), file("Cargo.lock")]);
         assert_eq!(parts.len(), 4);
         assert!(parts[0].contains("### a.rs") && parts[1].contains("### a.rs") && parts[3].contains("### README.md"));
         assert_eq!(skipped, ["Cargo.lock"]);
+    }
+
+    #[test]
+    fn no_secret_of_a_change_is_shown() {
+        let line = |n, text: &str| patch::Line { kind: Kind::Added, old: None, new: Some(n), text: text.into() };
+        let key = ["PRIVATE", "KEY"].join(" ");
+        let texts = ["DB_PASSWORD=hunter2abc".to_string(), "db_password: hunter2abc".into(), format!("-----BEGIN {key}-----"),
+            "MIIEowIBAAKCAQEA".into(), format!("-----END {key}-----"), "kept = 1".into()];
+        let lines = (1..).zip(&texts).map(|(n, t)| line(n, t)).collect();
+        let (pieces, clipped) = shown(&Hunk { head: "@@ -0,0 +1,6 @@".into(), lines });
+        assert!(!clipped && pieces.len() == 1);
+        assert!(!pieces[0].contains("hunter2abc") && !pieces[0].contains("MIIE"), "{}", pieces[0]);
+        assert!(pieces[0].contains("    6 +kept = 1\n"), "{}", pieces[0]);
+        let found = found_without_secrets("{\"text\":\"DB_PASSWORD=hunter2abc\\n\"}\nDB_PASSWORD=hunter2abc");
+        assert!(!found.contains("hunter2abc"), "{found}");
+    }
+
+    #[test]
+    fn a_large_piece_is_shown_to_its_end() {
+        let lines = (1..=3000).map(|n| patch::Line { kind: Kind::Added, old: None, new: Some(n), text: format!("line {n} {}", "x".repeat(30)) });
+        let hunk = Hunk { head: "@@ -0,0 +1,3000 @@".into(), lines: lines.collect() };
+        let (parts, skipped) = parts(&[File { name: "a.rs".into(), hunks: vec![hunk], ..File::default() }]);
+        assert!(parts.len() > 2 && parts.iter().all(|p| p.contains("### a.rs") && p.len() <= MAX_PART));
+        assert!(parts.last().unwrap().contains("line 3000 ") && skipped.is_empty());
     }
 
     #[test]

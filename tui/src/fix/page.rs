@@ -74,7 +74,7 @@ impl App {
             let _ = tx.send(read());
             waker.wake();
         });
-        self.fix = Some(Box::new(Page::new(about, can_start, rx)));
+        (self.fix, self.review) = (Some(Box::new(Page::new(about, can_start, rx))), None);
         self.status.clear();
     }
 

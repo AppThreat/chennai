@@ -68,17 +68,22 @@ everything goes out as one review, so people get one notification, with each com
 the pull request and never asks for changes. A small and certain fix is added as a suggestion that the author can accept with a click.
 On a commit all remarks are one comment.
 
-GitHub can attach a comment to lines but not to columns. The comment therefore starts with the piece of code it is
-about, which links to those columns in the file. The columns are also in the terminal, in both interfaces, in `--json`
+GitHub can attach a comment to lines but not to columns. The comment therefore names the piece of code it is about, as
+a link to those columns in the file. The columns are also in the terminal, in both interfaces, in `--json`
 and in the annotations below.
 
 Comments are posted from the account that `gh` is logged in with. chennai refuses to post when the pull request got
-new commits after the review, and does not post a remark again that this account has posted before.
+new commits after the review, and does not comment again on a line that it has commented on from this account, unless
+you wrote the new remark yourself. `--only` is for one time: the other remarks stay as they were chosen.
+
+In the [terminal](terminal.md#reviewing-a-change) and [desktop](desktop.md#reviewing-a-change) interfaces you can also
+change the words of a remark and add your own on any line of the change. Code between backticks in your remark that is in the line marks its
+columns.
 
 ## In a GitHub workflow
 
 `--format annotations` prints the remarks as workflow commands. GitHub shows them on the changed files, with their
-columns, and nothing is written as a comment.
+columns, and nothing is written as a comment. What the review did not look at is an annotation too.
 
 ```yaml
 - uses: actions/checkout@v7

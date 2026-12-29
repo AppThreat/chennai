@@ -26,6 +26,9 @@ pub fn scan(program: &Path, opened: &Opened) -> Result<(Vec<Finding>, Option<Str
         let none = reports.path().join("no-threat-model.md");
         std::fs::write(&none, "").map_err(|e| e.to_string())?;
         launch.arg("--threat-model").arg(none);
+        super::source::ELSEWHERE.iter().for_each(|name| {
+            launch.env_remove(name);
+        });
     }
     let output = launch.stdout(Stdio::null()).stderr(Errors::Piped).output().map_err(|e| e.to_string())?;
     let errors = String::from_utf8_lossy(&output.stderr);

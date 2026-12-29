@@ -138,7 +138,7 @@ fn listed(mut items: Vec<String>) -> String {
 
 /// The remark as Markdown, without its mark. `placed` says that GitHub shows it at its line.
 fn body(subject: &Subject, remark: &Remark, placed: bool) -> String {
-    let said = if remark.own_words { remark.words.trim().to_string() } else { escaped(&remark.words) };
+    let mut said = if remark.own_words { remark.words.trim().to_string() } else { escaped(&remark.words) };
     let mut out = String::new();
     if !placed {
         out.push_str(&linked(subject, &remark.place, &code_span(&remark.place.words())));
@@ -146,8 +146,14 @@ fn body(subject: &Subject, remark: &Remark, placed: bool) -> String {
     } else if let Some(columns) = remark.place.columns {
         // GitHub comments on whole lines, so the exact code is named and linked.
         let code = code_span(&redact_secrets(&between(&remark.code, columns)));
-        out.push_str(&linked(subject, &remark.place, &code));
-        out.push_str(": ");
+        let link = linked(subject, &remark.place, &code);
+        if said.contains(&code) {
+            // Named in the words already, so it is not said twice.
+            said = said.replacen(&code, &link, 1);
+        } else {
+            out.push_str(&link);
+            out.push_str(": ");
+        }
     }
     out.push_str(&said);
     if !remark.also.is_empty() {
@@ -229,6 +235,8 @@ mod tests {
             )
         );
         assert_eq!(marks(&text).collect::<Vec<_>>(), [remark.id.as_str()]);
+        let named = Remark { words: "Here `os.system` runs a shell.".into(), also: Vec::new(), suggestion: None, ..remark.clone() };
+        assert!(comment(&subject(), &named).starts_with(&format!("Here [`os.system`]({blob}app.py?plain=1#L4C5-L4C14) runs a shell.\n")));
         let on_commit = on_commit(&subject(), &[&remark, &remark]);
         assert!(on_commit.starts_with("chennai has 2 comments on this commit.\n\n[`app.py:4:5`]("), "{on_commit}");
         assert_eq!(marks(&on_commit).count(), 2);

@@ -155,6 +155,14 @@ impl Page {
         self.save()
     }
 
+    /// The file of the chosen row.
+    pub fn file(&self) -> Option<usize> {
+        match *self.rows.get(self.at)? {
+            Row::File(file) | Row::Hunk { file, .. } | Row::Code { file, .. } => Some(file),
+            Row::Remark(at) => self.files.iter().position(|f| f.name == self.review.remarks[at].place.file),
+        }
+    }
+
     /// The place that a new remark at the chosen row is about.
     pub fn place(&self) -> Option<Place> {
         let Row::Code { file, hunk, line } = *self.rows.get(self.at)? else { return None };
@@ -163,16 +171,17 @@ impl Page {
         Some(Place { file: self.files[file].name.clone(), side, line: number, end_line: number, columns: None })
     }
 
-    /// Add a remark of the reader at `place`, or on the columns of `quote` in its line.
-    pub fn add(&mut self, mut place: Place, quote: Option<&str>, words: &str) -> Result<(), String> {
+    /// Add a remark of the reader at `place`. The first code between backticks in `words` that is in
+    /// the line says which columns are meant.
+    pub fn add(&mut self, mut place: Place, words: &str) -> Result<(), String> {
         let words = words.trim();
         if words.is_empty() {
             return Err("nothing was written".into());
         }
         let file = self.files.iter().find(|f| f.name == place.file).ok_or("the file is not in the change")?;
         let code = file.text(&place).ok_or("the line is not in the change")?;
-        if let Some(quote) = quote.filter(|_| place.line == place.end_line) {
-            place.columns = patch::columns(&code, quote);
+        if place.line == place.end_line {
+            place.columns = words.split('`').skip(1).step_by(2).find_map(|quote| patch::columns(&code, quote));
         }
         self.review.remarks.push(Remark::new(place.clone(), code, Severity::Medium, words.into(), By::You));
         self.renamed(&place, words);
@@ -182,7 +191,7 @@ impl Page {
     /// Keep the remarks in the order of their places, name them and go to the one at `place`.
     fn renamed(&mut self, place: &Place, words: &str) {
         self.review.remarks.sort_by(|a, b| (&a.place.file, a.place.line).cmp(&(&b.place.file, b.place.line)));
-        name(&mut self.review.remarks);
+        name(&mut self.review.remarks, &self.files);
         self.layout();
         let is = |r: &Row| matches!(r, Row::Remark(i) if self.review.remarks[*i].place == *place && self.review.remarks[*i].words == words);
         self.at = self.rows.iter().position(is).unwrap_or(self.at);
