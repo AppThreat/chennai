@@ -136,7 +136,7 @@ pub fn ripgrep(source_root: &Path, args: &serde_json::Value) -> Result<String, S
 /// Largest valid UTF-8 char boundary at or below `max`, so byte-slicing `s[..n]`
 /// never panics by splitting a multi-byte character. (Equivalent to the unstable
 /// `str::floor_char_boundary`.)
-fn floor_char_boundary(s: &str, max: usize) -> usize {
+pub(crate) fn floor_char_boundary(s: &str, max: usize) -> usize {
     if max >= s.len() {
         return s.len();
     }

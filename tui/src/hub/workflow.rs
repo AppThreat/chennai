@@ -53,6 +53,8 @@ pub enum Kind {
     /// A question for several agents.
     Question(String),
     Bom,
+    /// Of what these words name, which are those of [`crate::reviews::Target`].
+    Review(String),
 }
 
 impl Kind {
@@ -63,6 +65,7 @@ impl Kind {
             Kind::Patch(_) => "patch",
             Kind::Question(_) => "question",
             Kind::Bom => "bom",
+            Kind::Review(_) => "review",
         }
     }
 
@@ -72,6 +75,8 @@ impl Kind {
             Kind::Audit { objective: Some(objective), .. } => objective.clone(),
             Kind::Patch(finding) => format!("{} {}", finding.id, finding.title),
             Kind::Question(question) => question.clone(),
+            Kind::Review(target) if target.is_empty() => "your changes".into(),
+            Kind::Review(target) => target.clone(),
             _ => String::new(),
         }
     }

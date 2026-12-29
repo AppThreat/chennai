@@ -557,6 +557,79 @@ pub enum CliCommand {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    /// Review a pull request, a commit, a branch or all of the code, and comment on it.
+    ///
+    /// The rules of `chennai scan` and, with a key, a model look at the change. What they find is
+    /// put into a few remarks, each on its line and columns, and printed. Nothing is posted without
+    /// --post.
+    Review {
+        /// What to review: a pull request (26, or its address), `pr` for the one of this branch, a
+        /// commit, a range such as main...feature, `repo` for all of the code. Without it, your
+        /// changes since the default branch, also those that are not committed.
+        #[arg(value_name = "WHAT", conflicts_with = "saved")]
+        target: Option<String>,
+        /// The project directory (default: cwd).
+        #[arg(long, value_name = "DIR", default_value = ".")]
+        path: PathBuf,
+        /// The branch or commit that your changes are compared with.
+        #[arg(long, value_name = "REV", conflicts_with_all = ["target", "saved"])]
+        base: Option<String>,
+        /// Take the last review instead of making a new one.
+        #[arg(long, default_value_t = false)]
+        saved: bool,
+        /// Post the remarks on GitHub, as one review of the pull request or one comment on the commit.
+        /// It uses the login of the program gh.
+        #[arg(long, default_value_t = false)]
+        post: bool,
+        /// Post only the remarks with these numbers, such as 1,3.
+        #[arg(long, value_name = "NUMBERS", value_delimiter = ',', requires = "post")]
+        only: Vec<usize>,
+        /// The most remarks to make. The least severe are left out first.
+        #[arg(long, value_name = "N", default_value_t = chennai::reviews::MOST as u64, value_parser = clap::value_parser!(u64).range(1..=50))]
+        max_comments: u64,
+        /// Do not apply the rules, which need the analyzers of the project.
+        #[arg(long, default_value_t = false)]
+        no_rules: bool,
+        /// Ask no model, also when there is a key for one.
+        #[arg(long, default_value_t = false)]
+        no_model: bool,
+        /// How to print the review: text, json, or annotations for the log of a GitHub workflow.
+        #[arg(long, value_enum, default_value_t = ReviewFormat::Text)]
+        format: ReviewFormat,
+        /// Same as --format json.
+        #[arg(long, default_value_t = false, conflicts_with = "format")]
+        json: bool,
+        /// Directory for review.json.
+        #[arg(long)]
+        reports_dir: Option<PathBuf>,
+        /// The most weighted tokens the run may use.
+        #[arg(long, default_value_t = 600_000)]
+        token_budget: u64,
+        /// LLM provider to use (anthropic or openai).
+        #[arg(long)]
+        provider: Option<String>,
+        /// LLM model name.
+        #[arg(long)]
+        model: Option<String>,
+        /// API key for the LLM provider.
+        #[arg(long)]
+        api_key: Option<String>,
+        /// Custom API base URL.
+        #[arg(long)]
+        base_url: Option<String>,
+        /// Reasoning effort: low, medium, high, xhigh or max.
+        #[arg(long)]
+        effort: Option<String>,
+        /// Model of one role (change-reader or remark-editor), as role=model. May be repeated.
+        #[arg(long, value_name = "ROLE=MODEL", value_parser = role_model)]
+        role_model: Vec<(String, String)>,
+        /// Effort of one role, as role=effort. May be repeated.
+        #[arg(long, value_name = "ROLE=EFFORT", value_parser = role_effort)]
+        role_effort: Vec<(String, String)>,
+        /// Omit the thinking block from the LLM request body.
+        #[arg(long, default_value_t = false)]
+        no_thinking: bool,
+    },
     /// Serve the analysis tools to another agent over the Model Context Protocol on stdio.
     ///
     /// No model and no API key is used. Without the --allow options the server only reads.
@@ -854,6 +927,14 @@ pub enum ThreatModelCommand {
 pub enum PrintFormat {
     Text,
     Json,
+}
+
+/// How `chennai review` prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ReviewFormat {
+    Text,
+    Json,
+    Annotations,
 }
 
 /// What makes `chennai diff` fail.

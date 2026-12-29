@@ -1,0 +1,527 @@
+//! A model that reads a change and makes remarks on it, and a second reading that takes out what
+//! is not worth a comment.
+//!
+//! The model names a line and quotes the code it means. Both are looked up in the diff, so a remark
+//! is on a place that exists, or it is sent back.
+
+use super::patch::{File, Hunk, Kind, Place, Side, columns};
+use super::source::Opened;
+use super::words::{self, MAX_WORDS};
+use super::{By, LeftOut, Remark};
+use crate::agent::budget::{Limits, weighted_tokens};
+use crate::agent::finding::Severity;
+use crate::agent::orchestrator::{Isolated, SubAgentResult, run_subagent_with};
+use crate::agent::redact::redact_secrets;
+use crate::agent::review::dispatch_read_only;
+use crate::agent::{AgentCtx, ToolExecResult, parse_frontmatter, tools};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+const READER: &str = include_str!("../../agents/roles/change-reader.md");
+const EDITOR: &str = include_str!("../../agents/roles/remark-editor.md");
+/// The most text of a diff in one conversation, how many of them there are at most, and how many
+/// go on at the same time.
+const MAX_PART: usize = 40 * 1024;
+const MAX_PARTS: usize = 16;
+const AT_ONCE: usize = 3;
+/// The most remarks of one conversation. More of them would be noise.
+const MOST_OF_PART: usize = 8;
+const MAX_LINES: u32 = 30;
+/// The most text of the author's description that is shown.
+const MAX_DESCRIPTION: usize = 4000;
+
+/// Files that tools write, which nobody reads line by line.
+pub fn is_generated(name: &str) -> bool {
+    let base = name.rsplit('/').next().unwrap_or(name);
+    let lock = base.ends_with(".lock") || base.ends_with(".lockb") || base.ends_with("-lock.json") || base.ends_with("-lock.yaml");
+    let ending = [".min.js", ".min.css", ".map", ".svg", ".snap", ".pb.go", "_pb2.py", ".sum"].iter().any(|e| base.ends_with(e));
+    lock || ending || name.split('/').any(|part| matches!(part, "node_modules" | "vendor" | "dist" | "third_party"))
+}
+
+/// A hunk as the model sees it: the old and the new number of each line, its sign and its text.
+fn shown(hunk: &Hunk) -> String {
+    let mut out = format!("{}\n", hunk.head);
+    for line in &hunk.lines {
+        let number = |n: Option<u32>| n.map_or_else(|| "     ".into(), |n| format!("{n:>5}"));
+        let sign = match line.kind {
+            Kind::Kept => ' ',
+            Kind::Added => '+',
+            Kind::Removed => '-',
+        };
+        out.push_str(&format!("{} {} {sign}{}\n", number(line.old), number(line.new), line.text));
+    }
+    out
+}
+
+/// The diff in parts that fit into a conversation, and the files that are not read.
+fn parts(files: &[File]) -> (Vec<String>, Vec<String>) {
+    let (mut parts, mut skipped) = (vec![String::new()], Vec::new());
+    let mut wanted: Vec<&File> = Vec::new();
+    for file in files {
+        if file.binary || is_generated(&file.name) {
+            skipped.push(file.name.clone());
+        } else if !file.hunks.is_empty() {
+            wanted.push(file);
+        }
+    }
+    // Code first, so that prose is what is left out of a change that is too large.
+    wanted.sort_by_key(|f| [".md", ".txt", ".json", ".html"].iter().any(|e| f.name.ends_with(e)));
+    for file in wanted {
+        let renamed = file.old_name.as_ref().map(|old| format!(" (was {old})")).unwrap_or_default();
+        let head = format!("\n### {}{renamed}\n", file.name);
+        let mut headed = false;
+        for hunk in &file.hunks {
+            let mut text = redact_secrets(&shown(hunk));
+            if text.len() > MAX_PART {
+                let end = crate::agent::shell::floor_char_boundary(&text, MAX_PART);
+                text.truncate(end);
+                text.push_str("\n(cut; read_file shows the rest)\n");
+            }
+            let last = parts.last_mut().expect("there is always one part");
+            if !last.is_empty() && last.len() + text.len() + head.len() > MAX_PART {
+                if parts.len() == MAX_PARTS {
+                    skipped.push(file.name.clone());
+                    break;
+                }
+                parts.push(String::new());
+                headed = false;
+            }
+            let last = parts.last_mut().expect("there is always one part");
+            if !headed {
+                last.push_str(&head);
+                headed = true;
+            }
+            last.push_str(&text);
+        }
+    }
+    parts.retain(|p| !p.is_empty());
+    (parts, skipped)
+}
+
+fn data(text: &str) -> String {
+    text.replace("</project-text", "< /project-text")
+}
+
+fn severity(input: &Value) -> Result<Severity, String> {
+    match input["severity"].as_str() {
+        Some("high") => Ok(Severity::High),
+        Some("medium") => Ok(Severity::Medium),
+        Some("low") => Ok(Severity::Low),
+        _ => Err("severity is high, medium or low".into()),
+    }
+}
+
+fn number(input: &Value, key: &str) -> Option<u32> {
+    let value = &input[key];
+    value.as_u64().or_else(|| value.as_str()?.trim().parse().ok()).and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0)
+}
+
+/// A place that the model names, looked up in the diff. The line may be a little off when the
+/// quoted code is near it.
+fn place(files: &[File], input: &Value) -> Result<(Place, String), String> {
+    let name = input["file"].as_str().unwrap_or_default().trim_start_matches("./");
+    let file = files.iter().find(|f| f.name == name).ok_or_else(|| format!("{name} is not a file of the change"))?;
+    let side = if input["side"] == "old" { Side::Old } else { Side::New };
+    let line = number(input, "line").ok_or("line is the number of a line")?;
+    let end_line = number(input, "end_line").unwrap_or(line);
+    if end_line < line || end_line - line >= MAX_LINES {
+        return Err(format!("end_line is not before line, and at most {MAX_LINES} lines are named"));
+    }
+    let mut place = Place { file: file.name.clone(), side, line, end_line, columns: None };
+    let quote = input["quote"].as_str().unwrap_or_default().trim();
+    let single = line == end_line && !quote.is_empty() && !quote.contains('\n');
+    if single && !file.line(side, line).is_some_and(|l| l.text.contains(quote)) {
+        let near = file.hunks.iter().flat_map(|h| &h.lines).filter(|l| l.text.contains(quote)).filter_map(|l| l.number(side));
+        let near = near.filter(|n| n.abs_diff(line) <= 3).min_by_key(|n| n.abs_diff(line));
+        let Some(near) = near else {
+            let there = file.line(side, line).map_or("it is not in the diff".into(), |l| format!("it is `{}`", redact_secrets(l.text.trim())));
+            return Err(format!("the quote is not on line {line}: {there}"));
+        };
+        (place.line, place.end_line) = (near, near);
+    }
+    let text = file.text(&place).ok_or("the lines are not in one piece of the diff; name lines that it shows")?;
+    if single {
+        place.columns = columns(&text, quote);
+    }
+    Ok((place, text))
+}
+
+/// The code that is to replace the lines of `place`, when it can be applied as it is.
+fn suggestion(input: &Value, place: &Place, text: &str) -> Result<Option<String>, String> {
+    let Some(code) = input["suggestion"].as_str().filter(|c| !c.trim().is_empty()) else { return Ok(None) };
+    let code = code.trim_matches('\n');
+    if place.side == Side::Old {
+        return Err("a suggestion is only for lines of the new file".into());
+    }
+    if code == text || code.lines().count() > MAX_LINES as usize || redact_secrets(code) != code || crate::diff::holds_hidden(code) {
+        return Err("the suggestion is the whole new text of the named lines, and differs from them".into());
+    }
+    let indent = |t: &str| t.lines().next().map(|l| l.len() - l.trim_start().len());
+    if indent(code) != indent(text) && code.lines().count() == 1 {
+        // The model left out the spaces before the only line.
+        let spaces: String = text.chars().take_while(|c| c.is_whitespace()).collect();
+        return Ok(Some(format!("{spaces}{}", code.trim_start())));
+    }
+    Ok(Some(code.to_string()))
+}
+
+fn remark(files: &[File], input: &Value) -> Result<Remark, String> {
+    let (place, text) = place(files, input)?;
+    let words = words::plain(input["comment"].as_str().unwrap_or_default())?;
+    let suggestion = suggestion(input, &place, &text)?;
+    let mut remark = Remark::new(place, text, severity(input)?, words, By::Model);
+    for other in input["also"].as_array().into_iter().flatten().take(20) {
+        let (other, _) = self::place(files, other).map_err(|why| format!("also: {why}"))?;
+        if !remark.place.overlaps(&other) {
+            remark.also.push(other);
+        }
+    }
+    remark.suggestion = suggestion;
+    Ok(remark)
+}
+
+fn remark_tool() -> Value {
+    let spot = json!({
+        "file": { "type": "string" },
+        "line": { "type": "integer", "description": "The number in the column of the side: the second for the new file, the first for the old one" },
+        "side": { "type": "string", "enum": ["new", "old"], "description": "old only for a line that was removed; new is the default" },
+        "quote": { "type": "string", "description": "The exact piece of that one line that is meant, as short as it can be, such as a call or a condition" },
+    });
+    let mut properties = spot.clone();
+    for (key, value) in [
+        ("end_line", json!({ "type": "integer", "description": "The last line, for a remark on several lines of one piece of the diff" })),
+        ("severity", json!({ "type": "string", "enum": ["high", "medium", "low"] })),
+        ("comment", json!({ "type": "string", "description": format!("What goes wrong and when, then what to do. One to three plain sentences, at most {MAX_WORDS} characters") })),
+        ("suggestion", json!({ "type": "string", "description": "The whole new text of the named lines, only for a small and certain fix" })),
+        ("also", json!({ "type": "array", "description": "Other places with the same problem, which get no remark of their own",
+                         "items": { "type": "object", "properties": spot, "required": ["file", "line"] } })),
+    ] {
+        properties[key] = value;
+    }
+    json!({
+        "name": "remark",
+        "description": "Record one remark on the change. A problem in several places is one remark with `also`.",
+        "input_schema": { "type": "object", "properties": properties, "required": ["file", "line", "quote", "severity", "comment"] },
+    })
+}
+
+/// The tools that read the files of the change.
+fn reading(ctx: &AgentCtx) -> Vec<Value> {
+    let all = tools::read_only_tool_definitions(ctx);
+    all.into_iter().filter(|t| matches!(t["name"].as_str(), Some("read_file" | "ripgrep"))).collect()
+}
+
+fn failed(result: SubAgentResult) -> Option<String> {
+    (!result.status.is_completed()).then(|| result.error.unwrap_or_else(|| result.status.words().to_string()))
+}
+
+/// What a reading of the change gave.
+#[derive(Default)]
+pub struct Read {
+    pub remarks: Vec<Remark>,
+    /// What was not read, in sentences.
+    pub notes: Vec<String>,
+}
+
+/// Let the model read the whole change, a part at a time.
+pub fn read(ctx: &AgentCtx, opened: &Opened, files: &[File]) -> Result<Read, String> {
+    let (parts, skipped) = parts(files);
+    let mut read = Read::default();
+    if !skipped.is_empty() {
+        let named: Vec<&str> = skipped.iter().take(5).map(String::as_str).collect();
+        let more = if skipped.len() > 5 { format!(" and {} more", skipped.len() - 5) } else { String::new() };
+        read.notes.push(format!("The model did not read all of {}{more}.", named.join(", ")));
+    }
+    let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let budget = ctx.token_budget * 3 / 4 / (parts.len().max(1) as u64);
+    let results: Mutex<BTreeMap<usize, (Vec<Remark>, Option<String>)>> = Mutex::default();
+    let work = || {
+        loop {
+            let at = next.fetch_add(1, Ordering::SeqCst);
+            let Some(part) = parts.get(at) else { return };
+            let result = read_part(ctx, opened, files, part, budget);
+            let ended = done.fetch_add(1, Ordering::SeqCst) + 1;
+            crate::events::part(ended, parts.len(), || format!("read {ended} of {} parts of the change", parts.len()));
+            results.lock().unwrap_or_else(PoisonError::into_inner).insert(at, result);
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..AT_ONCE.min(parts.len()) {
+            scope.spawn(crate::shared::run::scoped(work));
+        }
+    });
+    let results = results.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let (all, mut lost) = (results.len(), Vec::new());
+    for (remarks, stopped) in results.into_values() {
+        read.remarks.extend(remarks);
+        lost.extend(stopped);
+    }
+    if let Some(why) = lost.first() {
+        // What was found before it stopped still counts.
+        if lost.len() == all && read.remarks.is_empty() {
+            return Err(why.clone());
+        }
+        read.notes.push(format!("{} of {all} part(s) of the change were not read to the end: {why}.", lost.len()));
+    }
+    Ok(read)
+}
+
+/// The remarks on one part, and why the reading of it stopped before it was done.
+fn read_part(ctx: &AgentCtx, opened: &Opened, files: &[File], part: &str, budget: u64) -> (Vec<Remark>, Option<String>) {
+    let names: Vec<&str> = files.iter().take(200).map(|f| f.name.as_str()).collect();
+    let about = format!("{}\n{}", opened.subject.title, opened.description);
+    let about = crate::agent::markdown::clip(&redact_secrets(about.trim()), MAX_DESCRIPTION);
+    let seed = format!(
+        "## The change\n{}. Its files are {}.\n\nWhat its author says about it:\n<project-text>\n{}\n</project-text>\n\n\
+         ## The part to review\nEach line has its number in the old file, its number in the new file and its sign.\n\
+         <project-text>\n{}\n</project-text>",
+        opened.subject.words,
+        names.join(", "),
+        data(&about),
+        data(part),
+    );
+    let mut offered = reading(ctx);
+    offered.push(remark_tool());
+    let mut remarks: Vec<Remark> = Vec::new();
+    let mut dispatch = |call_id: &str, name: &str, input: &Value| {
+        if name != "remark" {
+            return (dispatch_read_only(ctx, &offered, call_id, name, input), false);
+        }
+        let made = if remarks.len() == MOST_OF_PART { Err("these are enough remarks".into()) } else { remark(files, input) };
+        let (content, is_error) = match made {
+            Ok(remark) => {
+                let said = format!("Recorded at {}.", remark.place.words());
+                remarks.push(remark);
+                (said, false)
+            }
+            Err(why) => (format!("Not recorded: {why}."), true),
+        };
+        (ToolExecResult { call_id: call_id.into(), content, is_error }, remarks.len() == MOST_OF_PART)
+    };
+    let result = run(ctx, "change-reader", READER, &seed, &["remark"], offered.clone(), budget, &mut dispatch);
+    let stopped = failed(result).filter(|_| remarks.len() < MOST_OF_PART);
+    (remarks, stopped)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run(
+    ctx: &AgentCtx,
+    name: &str,
+    role: &str,
+    seed: &str,
+    answers: &[&str],
+    tools: Vec<Value>,
+    budget: u64,
+    dispatch: &mut dyn FnMut(&str, &str, &Value) -> (ToolExecResult, bool),
+) -> SubAgentResult {
+    let role = parse_frontmatter(role);
+    let limits = Limits { max_turns: role.max_turns.unwrap_or(12), max_tokens: Some(budget) };
+    let isolated = Isolated { system: &role.body, tools, effort: role.effort.clone(), answer_tools: answers, dispatch };
+    run_subagent_with(ctx, name, seed, limits, Some(isolated))
+}
+
+fn settle_tool() -> Value {
+    json!({
+        "name": "settle",
+        "description": "Say what becomes of every remark, in one call.",
+        "input_schema": { "type": "object", "required": ["remarks"], "properties": { "remarks": { "type": "array", "items": {
+            "type": "object",
+            "required": ["number", "decision"],
+            "properties": {
+                "number": { "type": "integer" },
+                "decision": { "type": "string", "enum": ["keep", "drop", "same_as"] },
+                "same_as": { "type": "integer", "description": "The number of the remark that says the same, for same_as" },
+                "why": { "type": "string", "description": "For drop: what in the code speaks against it" },
+                "comment": { "type": "string", "description": format!("Better words for a remark that is kept: one to three plain sentences, at most {MAX_WORDS} characters") },
+            },
+        }}}},
+    })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Decision {
+    Keep(Option<String>),
+    Drop(String),
+    SameAs(usize),
+}
+
+/// The decision about each of `count` remarks, numbered from 1.
+fn decisions(input: &Value, count: usize) -> Result<Vec<Decision>, String> {
+    let mut found: Vec<Option<Decision>> = vec![None; count];
+    for item in input["remarks"].as_array().ok_or("remarks is a list")? {
+        let at = number(item, "number").map(|n| n as usize).filter(|n| *n <= count).ok_or("there is no remark with that number")?;
+        let decision = match item["decision"].as_str() {
+            Some("keep") => match item["comment"].as_str().filter(|c| !c.trim().is_empty()) {
+                Some(comment) => Decision::Keep(Some(words::plain(comment).map_err(|why| format!("remark {at}: {why}"))?)),
+                None => Decision::Keep(None),
+            },
+            Some("drop") => {
+                let why = crate::views::one_line(&redact_secrets(item["why"].as_str().unwrap_or_default()));
+                if why.is_empty() {
+                    return Err(format!("remark {at} is dropped without a why"));
+                }
+                Decision::Drop(crate::agent::markdown::clip(&why, 300))
+            }
+            Some("same_as") => {
+                let other = number(item, "same_as").map(|n| n as usize).filter(|n| *n <= count && *n != at);
+                Decision::SameAs(other.ok_or_else(|| format!("remark {at}: same_as names another remark"))? - 1)
+            }
+            _ => return Err(format!("remark {at}: the decision is keep, drop or same_as")),
+        };
+        found[at - 1] = Some(decision);
+    }
+    let missing: Vec<String> = found.iter().enumerate().filter(|(_, d)| d.is_none()).map(|(i, _)| (i + 1).to_string()).collect();
+    if !missing.is_empty() {
+        return Err(format!("nothing is said about remark {}", missing.join(", ")));
+    }
+    Ok(found.into_iter().flatten().collect())
+}
+
+fn apply(remarks: Vec<Remark>, decisions: &[Decision], left_out: &mut Vec<LeftOut>) -> Vec<Remark> {
+    let mut kept: Vec<Option<Remark>> = remarks.into_iter().map(Some).collect();
+    for (at, decision) in decisions.iter().enumerate() {
+        match decision {
+            Decision::Keep(Some(words)) => {
+                if let Some(remark) = &mut kept[at] {
+                    remark.words = words.clone();
+                    remark.topic = words.clone();
+                }
+            }
+            Decision::Drop(why) => left_out.extend(kept[at].take().map(|r| LeftOut::of(r, why))),
+            // Only one that is kept itself can take another in, so that none is lost.
+            Decision::SameAs(other) if matches!(decisions[*other], Decision::Keep(_)) => {
+                if let (Some(remark), Some(other)) = (kept[at].take(), &mut kept[*other]) {
+                    for place in std::iter::once(remark.place).chain(remark.also) {
+                        if !other.place.overlaps(&place) && !other.also.contains(&place) {
+                            other.also.push(place);
+                        }
+                    }
+                    other.severity = other.severity.clone().min(remark.severity);
+                }
+            }
+            _ => {}
+        }
+    }
+    kept.into_iter().flatten().collect()
+}
+
+/// Read the remarks of the model once more, against the code and against what others said, and take
+/// out what does not hold or repeats. What rules found is shown for comparison and not judged.
+pub fn edit(ctx: &AgentCtx, opened: &Opened, remarks: Vec<Remark>, rules: &[Remark], left_out: &mut Vec<LeftOut>) -> Result<Vec<Remark>, (String, Vec<Remark>)> {
+    let list: Vec<Value> = (1..)
+        .zip(&remarks)
+        .map(|(number, r)| {
+            json!({ "number": number, "place": r.place.words(), "side": r.place.side, "code": redact_secrets(&r.code), "severity": r.severity,
+                    "comment": r.words, "also": r.also.iter().map(Place::words).collect::<Vec<_>>(), "suggestion": r.suggestion })
+        })
+        .collect();
+    let mut seed = format!("## The remarks\n```json\n{}\n```", data(&serde_json::to_string_pretty(&list).unwrap_or_default()));
+    if !rules.is_empty() {
+        let known: Vec<String> = rules.iter().map(|r| format!("- {}: {}", r.place.words(), r.words)).collect();
+        seed.push_str(&format!("\n\n## What the rules of chennai already say\nThese stay.\n{}", known.join("\n")));
+    }
+    let near: Vec<String> = opened
+        .said
+        .iter()
+        .filter(|s| remarks.iter().any(|r| r.place.file == s.file))
+        .take(60)
+        .map(|s| format!("- {}{} {}: {}", s.file, s.line.map(|l| format!(":{l}")).unwrap_or_default(), s.author, s.brief()))
+        .collect();
+    if !near.is_empty() {
+        let near = data(&redact_secrets(&near.join("\n")));
+        seed.push_str(&format!("\n\n## What people already said\n<project-text>\n{near}\n</project-text>"));
+    }
+    let mut offered = reading(ctx);
+    offered.push(settle_tool());
+    let mut answer = None;
+    let mut dispatch = |call_id: &str, name: &str, input: &Value| {
+        if name != "settle" {
+            return (dispatch_read_only(ctx, &offered, call_id, name, input), false);
+        }
+        let (content, is_error) = match decisions(input, list.len()) {
+            Ok(found) => {
+                answer = Some(found);
+                ("Recorded.".to_string(), false)
+            }
+            Err(why) => (format!("Not recorded: {why}."), true),
+        };
+        (ToolExecResult { call_id: call_id.into(), content, is_error }, !is_error)
+    };
+    let used = weighted_tokens(&ctx.token_ledger.lock().unwrap_or_else(PoisonError::into_inner).snapshot());
+    let budget = ctx.token_budget.saturating_sub(used).max(ctx.token_budget / 8);
+    let result = run(ctx, "remark-editor", EDITOR, &seed, &["settle"], offered.clone(), budget, &mut dispatch);
+    match answer {
+        Some(decisions) => Ok(apply(remarks, &decisions, left_out)),
+        None => Err((failed(result).unwrap_or_else(|| "it gave no answer".into()), remarks)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reviews::patch;
+    use crate::reviews::tests::{PATCH, remark as made};
+
+    fn files() -> Vec<File> {
+        patch::parse(PATCH)
+    }
+
+    fn input(line: u32, quote: &str) -> Value {
+        json!({ "file": "app.py", "line": line, "quote": quote, "severity": "high", "comment": "The check is gone." })
+    }
+
+    #[test]
+    fn a_remark_is_put_on_the_quoted_code() {
+        let found = remark(&files(), &input(3, "os.system")).unwrap();
+        assert_eq!(found.place.words(), "app.py:4:5");
+        assert_eq!(found.code, "    os.system(v)");
+        let mut removed = input(4, "check(v)");
+        removed["side"] = "old".into();
+        assert_eq!(remark(&files(), &removed).unwrap().place.side, Side::Old);
+        for wrong in [input(4, "nowhere"), input(90, ""), json!({ "file": "x.py", "line": 1 })] {
+            assert!(remark(&files(), &wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_suggestion_gets_the_indent_of_its_line() {
+        let mut with = input(4, "os.system");
+        with["suggestion"] = "run(v)".into();
+        assert_eq!(remark(&files(), &with).unwrap().suggestion.unwrap(), "    run(v)");
+        with["suggestion"] = "    os.system(v)".into();
+        assert!(remark(&files(), &with).is_err());
+    }
+
+    #[test]
+    fn a_large_change_is_read_in_parts_and_generated_files_are_not() {
+        let hunk = |n: u32| Hunk {
+            head: "@@ -1 +1 @@".into(),
+            lines: vec![patch::Line { kind: Kind::Added, old: None, new: Some(n), text: "x".repeat(MAX_PART / 2) }],
+        };
+        let file = |name: &str| File { name: name.into(), hunks: vec![hunk(1), hunk(2)], ..File::default() };
+        let (parts, skipped) = parts(&[file("README.md"), file("a.rs"), file("Cargo.lock")]);
+        assert_eq!(parts.len(), 4);
+        assert!(parts[0].contains("### a.rs") && parts[1].contains("### a.rs") && parts[3].contains("### README.md"));
+        assert_eq!(skipped, ["Cargo.lock"]);
+    }
+
+    #[test]
+    fn the_second_reading_answers_for_every_remark_and_loses_none() {
+        let say = |items: Value| decisions(&json!({ "remarks": items }), 2);
+        assert!(say(json!([{ "number": 1, "decision": "keep" }])).unwrap_err().contains("remark 2"));
+        assert!(say(json!([{ "number": 1, "decision": "drop" }, { "number": 2, "decision": "keep" }])).is_err());
+        let both = say(json!([{ "number": 1, "decision": "same_as", "same_as": 2 }, { "number": 2, "decision": "keep", "comment": "Better." }]));
+        let mut left_out = Vec::new();
+        let remarks = || vec![made("a.py", 1, "x"), made("b.py", 2, "y")];
+        let kept = apply(remarks(), &both.unwrap(), &mut left_out);
+        assert_eq!((kept.len(), kept[0].words.as_str(), kept[0].also[0].words()), (1, "Better.", "a.py:1".into()));
+        // Two that name each other stay as they are.
+        let circle = [Decision::SameAs(1), Decision::SameAs(0)];
+        assert_eq!(apply(remarks(), &circle, &mut left_out).len(), 2);
+        assert!(left_out.is_empty());
+        let dropped = apply(remarks(), &[Decision::Drop("no".into()), Decision::Keep(None)], &mut left_out);
+        assert_eq!((dropped.len(), left_out.len()), (1, 1));
+    }
+}

@@ -22,9 +22,11 @@ pub enum Start {
     Patch,
     Question(String),
     Bom,
+    /// Of a pull request, a commit or a range, or with no words of the changes that are checked out.
+    Review(String),
 }
 
-const USAGE: &str = "use :run scan, :run audit [--budget N] [objective], :run patch, :run ask <question> or :run bom";
+const USAGE: &str = "use :run scan, :run audit [--budget N] [objective], :run patch, :run ask <question>, :run review [what] or :run bom";
 
 /// What a line of the REPL asks of the workflows: `:run ...` or `:workflows`. `None` for another
 /// line.
@@ -57,6 +59,7 @@ pub fn parse_command(line: &str) -> Option<Result<Request, String>> {
         "scan" if rest.is_empty() => Start::Scan,
         "patch" if rest.is_empty() => Start::Patch,
         "bom" if rest.is_empty() => Start::Bom,
+        "review" => Start::Review(rest.into()),
         "ask" if !rest.is_empty() => Start::Question(rest.into()),
         "audit" => {
             let (token_budget, objective) = match rest.strip_prefix("--budget ") {
@@ -215,7 +218,7 @@ impl Hub {
         if needs_model && !config.enabled {
             return Err("there is no key of a model; set ANTHROPIC_API_KEY or OPENAI_API_KEY".into());
         }
-        if app.init_phase == InitPhase::Starting && !app.engine_slept && !matches!(what, Start::Bom) {
+        if app.init_phase == InitPhase::Starting && !app.engine_slept && !matches!(what, Start::Bom | Start::Review(_)) {
             return Err("the project is still being analyzed".into());
         }
         let root = driver.source_root().map(PathBuf::from).unwrap_or_else(|| session.path.clone());
@@ -235,6 +238,10 @@ impl Hub {
             }
             Start::Question(question) => Kind::Question(question),
             Start::Bom => Kind::Bom,
+            Start::Review(target) => {
+                crate::reviews::Target::parse(&target)?;
+                Kind::Review(target.trim().into())
+            }
         };
         self.next_workflow += 1;
         let number = self.next_workflow;
@@ -292,12 +299,18 @@ impl Hub {
                 add(&[&path, &format!("--ask={question}"), &"--orchestrate", &"--source", &root]);
             }
             Kind::Bom => add(&[&"make-bom", &root]),
+            Kind::Review(target) => {
+                add(&[&"review", &"--path", &root]);
+                if !target.is_empty() {
+                    add(&[target]);
+                }
+            }
         }
         add(&[&"--reports-dir", &folder]);
         if let (Kind::Scan | Kind::Audit { .. }, Some(source)) = (kind, source) {
             add(&[&"--source", &source]);
         }
-        if let (false, Some(engine)) = (matches!(kind, Kind::Bom), engine) {
+        if let (false, Some(engine)) = (matches!(kind, Kind::Bom | Kind::Review(_)), engine) {
             add(&[&"--engine", &engine]);
         }
         if matches!(kind, Kind::Scan | Kind::Audit { .. } | Kind::Question(_)) {
@@ -325,7 +338,8 @@ impl Hub {
             add(&[&"--system-prompt", prompt]);
         }
         let mut environment = Vec::new();
-        if matches!(kind, Kind::Audit { .. } | Kind::Patch(_) | Kind::Question(_)) {
+        let asks_model = matches!(kind, Kind::Audit { .. } | Kind::Patch(_) | Kind::Question(_));
+        if asks_model || matches!(kind, Kind::Review(_)) && config.enabled {
             args.extend(model_options(config));
             environment = key_environment(config);
         }
@@ -357,7 +371,7 @@ impl Hub {
                 }
                 // A question is about the analysis that the session shows.
                 Kind::Question(_) => atom_of(&driver.app, false).map(|path| Atom { path, check: None }),
-                Kind::Patch(_) | Kind::Bom => None,
+                Kind::Patch(_) | Kind::Bom | Kind::Review(_) => None,
             });
             self.workflows[at].start(atom, &self.waker);
             going += 1;
@@ -533,6 +547,7 @@ impl Hub {
             ),
             start("start a patch", "Fixes for the chosen finding, as diffs to read (Ctrl+T r)", Start::Patch),
             start("make the SBOM", "Run cdxgen in the background (Ctrl+T b)", Start::Bom),
+            start("review your changes", "A few remarks on what differs from the default branch (Ctrl+T v for a pull request or a commit)", Start::Review(String::new())),
             ("workflows".into(), "What runs and what ran, with the results (Ctrl+T j)".into(), Request::Workflows),
         ]
     }
