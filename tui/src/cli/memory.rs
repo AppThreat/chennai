@@ -403,7 +403,7 @@ fn open_remote(notes: &NoteStore, name: &str, local: bool) -> Result<Remote, Pro
 fn push(notes: &NoteStore, name: &str, replace: bool, yes: bool, local: bool, json: bool) -> Result<Said, Problem> {
     can_ask("push", yes, json)?;
     notes.can_send()?;
-    let shared = notes.own(Audience::Shared)?;
+    let shared = notes.to_send()?;
     if shared.is_empty() {
         return Err(Problem::Plain("nothing is shared yet; `chennai memory share <name>` does that".into()));
     }

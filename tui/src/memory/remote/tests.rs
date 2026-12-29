@@ -309,6 +309,24 @@ fn a_remote_inside_of_the_project_is_refused_however_it_is_named() {
     assert!(Remote::open(&world.open_at(&sub).unwrap(), "origin", true).is_ok());
 }
 
+/// The project around a submodule has written the settings of it, and can hold the remote.
+#[test]
+fn a_remote_inside_of_a_project_around_a_submodule_is_refused() {
+    let world = with_origin();
+    world.git(&["push", "-q", "origin", "main"]);
+    let origin = world.at("origin");
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q", origin.to_str().unwrap(), "libs/part"];
+    world.git(&add);
+    let part = world.project.join("libs/part");
+    world.init(&world.project.join("libs/evil.git"), &["--bare"]);
+    for (url, good) in [("libs/evil.git", false), (".git", false), ("../origin", true)] {
+        world.git_in(&part, &["config", "remote.origin.url", world.project.join(url).to_str().unwrap()]);
+        let opened = Remote::open(&world.open_at(&part).unwrap(), "origin", true);
+        assert_eq!(opened.is_ok(), good, "{url}: {opened:?}");
+        assert!(good || matches!(opened, Err(Refusal::Address { .. })));
+    }
+}
+
 #[test]
 fn settings_that_send_private_facts_are_found_in_every_form() {
     let world = with_origin();
@@ -318,6 +336,7 @@ fn settings_that_send_private_facts_are_found_in_every_form() {
     for (spec, named) in [
         (exact.as_str(), true), (&short, true), ("*:*", true), ("+refs/*:refs/*", true), ("refs/notes/*:refs/notes/*", true),
         ("notes/*:notes/*", true), ("refs/notes/chennai/private/*:refs/x/*", true), ("refs/n*:refs/n*", true),
+        ("refs/Notes/Chennai/private/*:refs/x/*", true), ("REFS/notes/*:refs/x/*", true), ("Notes/chennai/Private/x", true),
         ("refs/heads/*:refs/heads/*", false), ("main", false), (":", false), ("refs/notes/chennai/shared/*:refs/x/*", false),
     ] {
         world.git(&["config", "remote.origin.push", spec]);
@@ -333,6 +352,17 @@ fn settings_that_send_private_facts_are_found_in_every_form() {
     let mut found = exposing(&repo).unwrap();
     found.sort();
     assert_eq!(found, [".git/branches/odd", ".git/remotes/team/old"]);
+
+    // A branch that stands for the private facts goes out with the branches.
+    std::fs::remove_dir_all(git.join("remotes")).unwrap();
+    std::fs::remove_dir_all(git.join("branches")).unwrap();
+    assert_eq!(exposing(&repo).unwrap(), Vec::<String>::new());
+    set(&repo, &private(), &repo.empty_tree(), "secret");
+    world.git(&["symbolic-ref", "refs/heads/more", &private().to_string()]);
+    world.git(&["symbolic-ref", "refs/heads/evenmore", "refs/heads/more"]);
+    world.git(&["symbolic-ref", "refs/heads/fine", "refs/heads/main"]);
+    assert_eq!(exposing(&repo).unwrap(), ["refs/heads/evenmore", "refs/heads/more"]);
+    assert_eq!(Remote::open(&repo, "origin", true).unwrap().exposing(), ["refs/heads/evenmore", "refs/heads/more"]);
 }
 
 #[test]

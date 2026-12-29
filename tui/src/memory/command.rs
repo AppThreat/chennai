@@ -212,7 +212,7 @@ pub fn missing(files: &[String]) -> Option<String> {
 pub fn exposed(settings: &[String]) -> Option<String> {
     (!settings.is_empty()).then(|| {
         format!(
-            "warning: {} is set, so a plain `git push` to that remote sends your private facts too. Take the setting out, or keep facts in files",
+            "warning: because of {}, `git push` can send your private facts too. Take that out, or keep facts in files",
             settings.join(" and ")
         )
     })

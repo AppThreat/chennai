@@ -16,7 +16,7 @@ impl NoteStore {
             let held = current(shared);
             let mut new = Vec::new();
             for fact in facts {
-                let there = |r: &&Record| r.payload().name == fact.payload().name && r.payload().object == fact.payload().object;
+                let there = |r: &&Record| r.payload().id() == fact.payload().id();
                 let clean = |r: &Record| r.payload().refs.iter().all(|f| f.sha256.is_none() || tracked.contains(&f.path));
                 if held.iter().find(there).is_some_and(|r| says_the_same(r.payload(), fact.payload()) && clean(r)) {
                     continue;
@@ -32,6 +32,11 @@ impl NoteStore {
             Ok(new)
         })?;
         Ok(count)
+    }
+
+    /// The own shared records that a push sends.
+    pub fn to_send(&self) -> Result<Vec<Record>, Problem> {
+        Ok(self.of_this_project(&self.own(Audience::Shared)?))
     }
 
     /// Whether all of the own shared ref was read, so that it can be sent.
@@ -51,10 +56,10 @@ impl NoteStore {
         }
     }
 
-    /// Look at the own facts at the remote, to compare them with `shared`, all own shared records.
+    /// Look at the own facts at the remote, to compare them with `shared`, those of [`Self::to_send`].
     pub fn look_there(&self, remote: &Remote, shared: &[Record]) -> Result<There, Problem> {
         let there = remote.look(&self.repo, &self.key)?;
-        let read = match there.notes {
+        let mut read = match there.notes {
             Ok(notes) => read(&notes, &self.key, Audience::Shared),
             Err(why) => return Ok(There { tip: there.tip, unread: Some(why.to_string()), ..There::default() }),
         };
@@ -64,6 +69,7 @@ impl NoteStore {
             _ => None,
         };
         // What others put there in the name of the user is no reason to wait.
+        read.records = self.of_this_project(&read.records);
         let ahead = union(shared, &read.records).into_iter().filter(|r| !shared.contains(r));
         let ahead: BTreeSet<String> = ahead.map(|r| r.payload().name.clone()).collect();
         Ok(There { tip: there.tip, records: read.records, ahead: ahead.into_iter().collect(), unread })
@@ -75,7 +81,7 @@ impl NoteStore {
         self.can_send()?;
         // Nobody has to be told to forget what was never sent.
         let before = self.sent_before(remote.name())?;
-        let known = |r: &Record| there.records.iter().chain(&before).any(|o| place(o) == place(r));
+        let known = |r: &Record| there.records.iter().chain(&before).any(|o| o.payload().id() == r.payload().id());
         let records: Vec<Record> = shared.iter().filter(|r| r.payload().op == Op::Set || known(r)).cloned().collect();
         let notes = notes_of(&records);
         let sent = match remote.push(&self.repo, &self.key, &notes, there.tip.as_ref())? {
@@ -128,11 +134,14 @@ impl NoteStore {
             Err(_) if accept => Vec::new(),
             Err(why) => return Err(why),
         };
-        let new = read(notes, key, Audience::Shared);
+        let known = self.of_this_project(&known);
+        let mut new = read(notes, key, Audience::Shared);
+        new.records = self.of_this_project(&new.records);
         if new.later {
             self.note(format!("a later chennai wrote some of the facts of {key} at {}, which are not read", remote.name()));
         }
-        let is_there = |old: &Record| new.records.iter().any(|r| place(r) == place(old) && r.payload().rev >= old.payload().rev);
+        let same = |r: &Record, old: &Record| r.payload().id() == old.payload().id();
+        let is_there = |old: &Record| new.records.iter().any(|r| same(r, old) && r.payload().rev >= old.payload().rev);
         let gone: BTreeSet<String> = known.iter().filter(|old| !is_there(old)).map(|r| r.payload().name.clone()).collect();
         if !gone.is_empty() && !accept {
             return Ok(Pulled::WentBack(gone.into_iter().collect()));
@@ -152,7 +161,7 @@ impl NoteStore {
     /// Take in what was fetched of the own shared facts, which another machine of the user sent.
     /// Returns whether there was anything new.
     pub fn take_own(&self, remote: &str) -> Result<bool, Problem> {
-        let theirs = self.sent_before(remote)?;
+        let theirs = self.of_this_project(&self.sent_before(remote)?);
         self.change(Audience::Shared, false, |own| {
             let all = union(own, &theirs);
             Ok(all.into_iter().filter(|r| !own.iter().any(|o| o.line() == r.line())).collect())
