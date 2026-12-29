@@ -180,8 +180,11 @@ impl<W: Write> Server<W> {
         if self.projects[at].changed() {
             self.load(at)?;
         }
-        // Decisions that cannot be read say nothing about what is there.
+        // Decisions or a report that cannot be read say nothing about what is there.
         if let Err(why) = Decisions::load(&self.projects[at].root) {
+            return self.say(1, &format!("not undone: {why}"));
+        }
+        if let Some(why) = self.projects[at].problem.clone() {
             return self.say(1, &format!("not undone: {why}"));
         }
         let Some(last) = self.undo.last() else { return Ok(()) };

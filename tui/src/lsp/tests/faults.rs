@@ -101,6 +101,24 @@ fn a_decision_that_could_not_be_taken_back_can_be_taken_back_later() {
 }
 
 #[test]
+fn a_decision_can_be_taken_back_once_the_report_can_be_read_again() {
+    let (dir, found) = project(Severity::High);
+    let (mut client, _) = Client::start(dir.path(), none(), json!({}));
+    client.diagnostics();
+    let actions = client.actions(4);
+    client.run(titled(&actions, "chennai: Accept"));
+    let report = crate::startup::default_reports_dir(dir.path()).join("report.json");
+    let whole = std::fs::read(&report).unwrap();
+    std::fs::write(&report, &whole[..whole.len() / 2]).unwrap();
+    take_back_last(&mut client);
+    client.wait(said("not undone"));
+    assert_eq!(decision(dir.path(), &found), Some(TriageState::Accepted));
+    std::fs::write(&report, &whole).unwrap();
+    take_back_last(&mut client);
+    assert_eq!(decision(dir.path(), &found), None);
+}
+
+#[test]
 fn a_decision_in_one_folder_leaves_what_can_be_taken_back_in_another() {
     let (one, found) = project(Severity::High);
     let (two, other) = project(Severity::High);
