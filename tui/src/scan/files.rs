@@ -44,10 +44,10 @@ fn language(file: &str) -> Option<&'static str> {
 }
 
 /// Each file of a project with its size and time.
-pub(crate) type Files = BTreeMap<String, (u64, u128)>;
+pub(super) type Files = BTreeMap<String, (u64, u128)>;
 
 /// The files below `root` with their size and time, without those of tools. None when there are too many.
-pub(crate) fn files(root: &Path, reports_dir: &Path) -> Option<Files> {
+pub(super) fn files(root: &Path, reports_dir: &Path) -> Option<Files> {
     let mut found = BTreeMap::new();
     let mut pending = vec![root.to_path_buf()];
     let mut seen = 0;

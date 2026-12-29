@@ -143,16 +143,17 @@ its severity and confidence. It is in every report with a note, `--fail-on` coun
 | Ground          | Verified when |
 | --------------- | ------------- |
 | `sanitized`     | Every value that reaches the sink passes a check that limits it to known values, such as a look into a fixed list, or is bound as a parameter of an SQL statement. A length check or a function with a safe name is not enough. The program may also make every value itself. |
-| `authorized`    | Every route that leads to the code refuses callers without a right, such as a role, before the code runs. A check that only asks for a login is not enough. |
-| `dead_code`     | No route, entry point or call leads to the function, others cannot call it, and no other line of the project names it. |
-| `test_code`     | The build tool keeps the file for tests, such as `_test.go`, or it is in a folder of tests or examples and nothing outside of them runs it. |
+| `authorized`    | The claim is that an access check is missing (CWE-862, CWE-306 or CWE-425), and every route that leads to the code refuses callers without a right, such as a role, before the code runs. A check that only asks for a login is not enough. For any other weakness this ground stays unverified: an administrator may open a page, and may still not run commands on the host through it. |
+| `dead_code`     | No route, entry point or call leads to the function, others cannot call it, and no other line of the project names it. Hidden files, installed packages and files that are no text are searched too, but not the history of git or what is inside compressed archives. |
+| `test_code`     | The build tool keeps the file for tests, such as `_test.go`, or it is in a folder of tests or examples and every chain of callers begins there. |
 | `duplicate`     | The citation is the sink of another listed finding with the same weakness. |
 | `trusted_input`, `out_of_scope` | Only a rule of the threat model says so (see below). The word of the refuter is never enough. |
 
 `sanitized`, `authorized` and `dead_code`, and `test_code` in most languages, need an atom. A project
 that chennai reads with golem, rusi, kosi, dosai or blint alone has none, so there these refutations stay
 unverified and the reason says what could not be checked. The same holds when the engine fails, stops at a limit or
-cannot tell where a value comes from. A resumed audit checks earlier refutations again, and a refutation
+cannot tell where a value comes from. A resumed audit checks earlier
+refutations again, those of threat model rules included, and a refutation
 in the report of an earlier chennai, which made no such check, counts as unverified.
 
 Threat model. `chennai threat-model init ./app` writes a draft of `.chennai/threat-model.md` from

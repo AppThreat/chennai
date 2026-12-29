@@ -320,6 +320,13 @@ impl Finding {
         if finding.review.as_ref().is_some_and(|r| r.check.is_none()) {
             finding.restore_confidence();
         }
+        // And so are the rules of the threat model, which can be gone. What they dismissed was asserted.
+        if finding.review.as_ref().is_some_and(Review::is_of_a_rule) {
+            finding.review = None;
+            if finding.confidence == Confidence::Low {
+                finding.confidence = Confidence::Plausible;
+            }
+        }
         if finding.fingerprint.is_empty() {
             finding.settle(source_root);
         } else {

@@ -110,6 +110,11 @@ impl Review {
     pub fn dismisses(&self) -> bool {
         self.verdict == Verdict::Refuted && self.check.as_ref().is_some_and(|c| c.state == CheckState::Verified)
     }
+
+    /// Whether a rule of the threat model dismissed the finding. Nothing else verifies these grounds.
+    pub fn is_of_a_rule(&self) -> bool {
+        self.dismisses() && matches!(self.ground, Some(RefutationGround::OutOfScope | RefutationGround::TrustedInput))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

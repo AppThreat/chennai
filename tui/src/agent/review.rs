@@ -226,16 +226,13 @@ fn checked(ctx: &AgentCtx, finding: &Finding, mut review: Review) -> Review {
 }
 
 /// Check the refutations of earlier runs again. What they rest on, such as the check before a route,
-/// can have changed while the code of the finding did not. Those of a threat model rule were just
-/// decided, and only such a rule verifies their grounds.
+/// can have changed while the code of the finding did not. Those of a threat model rule were
+/// decided in this run, since a finding is loaded without them.
 fn check_again(ctx: &AgentCtx) {
-    let of_a_rule = |r: &Review| {
-        r.dismisses() && matches!(r.ground, Some(RefutationGround::OutOfScope | RefutationGround::TrustedInput))
-    };
     let mut refuted: Vec<Finding> = {
         let findings = ctx.findings.lock().unwrap();
         let earlier = |f: &&Finding| {
-            f.review.as_ref().is_some_and(|r| r.verdict == Verdict::Refuted && !of_a_rule(r))
+            f.review.as_ref().is_some_and(|r| r.verdict == Verdict::Refuted && !r.is_of_a_rule())
         };
         findings.findings.iter().filter(earlier).cloned().collect()
     };
@@ -1182,6 +1179,65 @@ pub(crate) mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].finding_id(), live);
+    }
+
+    #[test]
+    fn a_rule_that_is_gone_dismisses_nothing_in_a_resumed_run() {
+        let dir = project();
+        let rules = dir.path().join(".chennai/threat-model.md");
+        std::fs::create_dir(dir.path().join(".chennai")).unwrap();
+        std::fs::write(&rules, "---\nexclude: ['src/dead.py']\ntrusted_sources: [cli-source]\n---\n").unwrap();
+        let (first, _) = ctx(Some(dir.path()), Box::new(|_| Reply::Fail));
+        let excluded = finding(&first, "src/dead.py", "CWE-78", ProofState::Proven);
+        let trusted = finding_at(&first, "src/live.py", (2, 3), "CWE-78", ProofState::Proven, "cli-source");
+        assert_eq!(apply_scope_rules(&first, &ThreatModel::load(dir.path()).unwrap()), 2);
+        save(&first);
+
+        let resume = || {
+            let script: Script = Box::new(|seen| verdict(seen, "upheld", "", "src/live.py", 3));
+            let (ctx, seen) = ctx(Some(dir.path()), script);
+            *ctx.findings.lock().unwrap() = FindingSet::load(ctx.source_root.as_deref());
+            (ctx, seen)
+        };
+        // While the rules are there, they decide again and no model is asked.
+        let (ctx, seen) = resume();
+        assert_eq!(apply_scope_rules(&ctx, &ThreatModel::load(dir.path()).unwrap()), 2);
+        run(&ctx, None, None, 4, 1);
+        assert!([&excluded, &trusted].iter().all(|id| get(&ctx, id).refuted()));
+        assert!(seen.lock().unwrap().is_empty());
+
+        std::fs::remove_file(&rules).unwrap();
+        let (ctx, seen) = resume();
+        assert!([&excluded, &trusted].iter().all(|id| get(&ctx, id).asserted));
+        run(&ctx, None, None, 4, 1);
+        for id in [&excluded, &trusted] {
+            assert_eq!(get(&ctx, id).review.unwrap().verdict, Verdict::Upheld);
+        }
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    /// A project can come with the files of a run. They have no seal of this user.
+    #[test]
+    fn a_verified_refutation_that_a_project_ships_is_not_read() {
+        let dir = project();
+        let (ctx, _) = ctx(Some(dir.path()), Box::new(|_| Reply::Fail));
+        let id = finding(&ctx, "src/live.py", "CWE-78", ProofState::Proven);
+        let mut shipped = get(&ctx, &id);
+        shipped.apply_review(Review {
+            check: Some(crate::agent::record::GroundCheck::verified("the project says so")),
+            verdict: Verdict::Refuted,
+            ground: Some(RefutationGround::Sanitized),
+            ..not_assessed("r")
+        });
+        assert!(shipped.refuted());
+        let root = dir.path().to_str();
+        let path = crate::shared::places::agent_state(dir.path()).join("findings.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = json!([shipped]).to_string();
+        std::fs::write(&path, &text).unwrap();
+        assert!(FindingSet::load(root).findings.is_empty());
+        crate::agent::seal::write(&path, &text).unwrap();
+        assert!(FindingSet::load(root).findings[0].refuted(), "the same file with a seal is read");
     }
 
     #[test]

@@ -27,6 +27,15 @@ const MAX_PATHS: usize = 1000;
 const MAX_CALLS: usize = 1000;
 /// The most values of one call that the engine lists.
 const MAX_VALUES: usize = 40;
+/// The most functions that are followed from the code to the tests that run it.
+const MAX_FUNCTIONS: usize = 100;
+/// The most bytes that are searched for the name of a function.
+const MAX_SEARCHED: u64 = 1024 * 1024 * 1024;
+/// The most files and folders that are searched for it.
+const MAX_ENTRIES: usize = 200_000;
+/// The claims that a check of the caller is missing: authorization, authentication for a critical
+/// function, and direct requests for a page.
+const MISSING_ACCESS: [&str; 3] = ["862", "306", "425"];
 /// Where input enters, beside what the finding names.
 const SOURCES: [&str; 3] = ["framework-input", "framework-route", "cli-source"];
 
@@ -196,6 +205,17 @@ impl Checker<'_> {
         Ok(found)
     }
 
+    /// The answer of `access`, and all routes in it.
+    fn routes(&self, what: &str) -> Result<(Value, Vec<Route>), String> {
+        let data = self.ask(what, "access", json!({}))?;
+        let all: Vec<Route> = serde_json::from_value(data["routes"].clone())
+            .map_err(|e| format!("{what} could not be checked: the routes of the engine could not be read: {e}"))?;
+        if data["total"].as_u64() != Some(all.len() as u64) {
+            return Err(format!("{what} could not be checked: the engine does not list all routes"));
+        }
+        Ok((data, all))
+    }
+
     // -------------------------------------------------------------- sanitized
 
     fn sanitized(&self) -> Shown {
@@ -280,23 +300,20 @@ impl Checker<'_> {
 
     fn authorized(&self) -> Shown {
         let what = "who can reach the code";
-        let digits = self.finding.cwe.as_deref().unwrap_or_default().trim_start_matches(|c: char| !c.is_ascii_digit());
-        match cwe_family(self.finding.cwe.as_deref().unwrap_or_default()).as_str() {
-            "xss" | "open-redirect" | "CWE-352" | "CWE-1021" => {
-                return Err("this weakness is used against someone who is signed in, so an access check does not stop it".into());
-            }
-            "authorization" if digits != "862" => {
-                return Err("the claim is that the access check is wrong, so that there is one does not settle it".into());
-            }
-            _ => {}
+        let cwe = self.finding.cwe.as_deref().unwrap_or_default().trim();
+        let digits = cwe.trim_start_matches(|c: char| !c.is_ascii_digit());
+        if !MISSING_ACCESS.contains(&digits) {
+            return Err(match cwe_family(cwe).as_str() {
+                "authorization" | "authentication" => {
+                    "the claim is that the access check is wrong, so that there is one does not settle it".into()
+                }
+                _ => "an access check does not stop this weakness: a caller who may use the route may still not do \
+                      what the weakness allows"
+                    .into(),
+            });
         }
-        let data = self.ask(what, "access", json!({}))?;
-        let all: Vec<Route> = serde_json::from_value(data["routes"].clone())
-            .map_err(|e| format!("{what} could not be checked: the routes of the engine could not be read: {e}"))?;
+        let (data, all) = self.routes(what)?;
         let global: Vec<Protection> = serde_json::from_value(data["global"].clone()).unwrap_or_default();
-        if data["total"].as_u64() != Some(all.len() as u64) {
-            return Err(format!("{what} could not be checked: the engine does not list all routes"));
-        }
         let unknown: Vec<&str> = list(&data, "unknown").iter().filter_map(Value::as_str).collect();
         let mut used = BTreeSet::new();
         let mut reaches_claim = false;
@@ -401,15 +418,10 @@ impl Checker<'_> {
         for sink in self.sinks()? {
             let name = self.function_at(what, &sink)?;
             self.has_no_entry(what, &sink)?;
-            if let Some(place) = self.callers(what, &name)?.first() {
+            if let Some((place, _)) = self.callers(what, &name)?.first() {
                 return Err(format!("{} is called at {}", code_span(&name), place.words()));
             }
-            let data = self.ask(what, "access", json!({}))?;
-            let all: Vec<Route> = serde_json::from_value(data["routes"].clone())
-                .map_err(|e| format!("{what} could not be checked: the routes of the engine could not be read: {e}"))?;
-            if data["total"].as_u64() != Some(all.len() as u64) {
-                return Err(format!("{what} could not be checked: the engine does not list all routes"));
-            }
+            let (_, all) = self.routes(what)?;
             if let Some(route) = all.iter().find(|r| handler_names(&r.handler).any(|n| n == name)) {
                 return Err(format!("{} handles the route {}", code_span(&name), routes::title(route)));
             }
@@ -457,19 +469,19 @@ impl Checker<'_> {
         }
     }
 
-    /// Where a function with this name is called.
-    fn callers(&self, what: &str, name: &str) -> Result<Vec<Place>, String> {
+    /// Where a function with this name is called, and the function that each call is in.
+    fn callers(&self, what: &str, name: &str) -> Result<Vec<(Place, String)>, String> {
         let args = json!({"kind": "namedCalls", "pattern": regex::escape(name), "limit": MAX_CALLS});
         let data = self.ask(what, "query", args)?;
         let rows = list(&data, "rows");
         if data["total"].as_u64() != Some(rows.len() as u64) {
             return Err(format!("{what} could not be checked: there are more calls of {} than were read", code_span(name)));
         }
-        let place = |row: &Value| Place {
-            file: row[2]["v"].as_str().unwrap_or_default().to_string(),
-            line: row[3]["v"].as_str().and_then(|l| l.parse().ok()).unwrap_or(0),
+        let cell = |row: &Value, at: usize| row[at]["v"].as_str().unwrap_or_default().to_string();
+        let call = |row: &Value| {
+            (Place { file: cell(row, 2), line: cell(row, 3).parse().unwrap_or(0) }, cell(row, 4))
         };
-        Ok(rows.iter().map(place).collect())
+        Ok(rows.iter().map(call).collect())
     }
 
     /// Whether the only line of the project that names a function is where it is defined, as one that
@@ -477,26 +489,31 @@ impl Checker<'_> {
     /// configuration file or in code that the analyzer does not read.
     fn is_named_once(&self, name: &str, sink: &Place) -> Result<(), String> {
         let root = self.root.map(Path::new).ok_or("there is no source root to search for the name")?;
-        let own = crate::shared::places::reports(root);
-        let all = files::files(root, self.reports.unwrap_or(&own)).ok_or("the project has too many files to search for the name")?;
         let mut definition = None;
-        for file in all.keys() {
-            let text = match files::text(root, file) {
-                Ok(text) => text,
-                Err(_) if !files::is_source(file) => continue,
-                Err(_) => return Err(format!("{} could not be searched for the name", code_span(file))),
-            };
-            // What is no text, such as an atom, only repeats the names of the code.
+        let mut left = MAX_SEARCHED;
+        for file in self.every_file(root)? {
+            let unread = || format!("{} could not be searched for {}", code_span(&file), code_span(name));
+            let path = root.join(&file);
+            let size = path.metadata().map_err(|_| unread())?.len();
+            left = left.checked_sub(size).ok_or("the project is too large to search for the name")?;
+            let bytes = std::fs::read(&path).map_err(|_| unread())?;
+            let text = String::from_utf8_lossy(&bytes);
+            // Compiled code, or text of two bytes for each character. What was compiled from the file of
+            // the function repeats its name.
             if text.contains('\0') {
+                let named = has_word(&text, name) || has_word(&text.replace('\0', ""), name);
+                if named && !is_compiled_from(&file, &sink.file) {
+                    return Err(format!("{} is named in {}", code_span(name), code_span(&file)));
+                }
                 continue;
             }
             for (at, line) in text.lines().enumerate().filter(|(_, l)| has_word(l, name)) {
                 let place = Place { file: file.clone(), line: u32::try_from(at + 1).unwrap_or(u32::MAX) };
-                let defines = same_file(file, &sink.file) && place.line <= sink.line && defines_private(file, line, name);
+                let defines = same_file(&file, &sink.file) && place.line <= sink.line && defines_private(&file, line, name);
                 if !defines || definition.is_some() {
                     return Err(format!("{} is named at {}", code_span(name), place.words()));
                 }
-                definition = Some((text.clone(), at));
+                definition = Some((text.to_string(), at));
             }
         }
         let (text, at) = definition.ok_or_else(|| format!("the definition of {} was not found", code_span(name)))?;
@@ -506,6 +523,45 @@ impl Checker<'_> {
             return Err(format!("something is set on {}, which can register it", code_span(name)));
         }
         Ok(())
+    }
+
+    /// All files below `root`, also hidden ones and those of installed packages, which can say what to
+    /// call. Only the history of git, what chennai wrote and atoms are left out.
+    fn every_file(&self, root: &Path) -> Result<Vec<String>, String> {
+        let shown = |path: &Path| path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/");
+        let unread = |path: &Path| format!("{} could not be searched for the name", code_span(&shown(path)));
+        let reports = crate::shared::places::reports(root);
+        let written = [Some(root.join(".git")), Some(root.join(".chen")), Some(reports), self.reports.map(Path::to_path_buf)];
+        let mut found = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        let mut seen = 0;
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).map_err(|_| unread(&dir))? {
+                let entry = entry.map_err(|_| unread(&dir))?;
+                seen += 1;
+                if seen > MAX_ENTRIES {
+                    return Err("the project has too many files to search for the name".into());
+                }
+                let path = entry.path();
+                let kind = entry.file_type().map_err(|_| unread(&path))?;
+                if written.iter().flatten().any(|w| *w == path) || path.extension().is_some_and(|e| e == "atom") {
+                    continue;
+                }
+                if kind.is_dir() {
+                    pending.push(path);
+                } else if kind.is_file() {
+                    found.push(shown(&path));
+                } else if kind.is_symlink() && !is_installed(&shown(&path)) {
+                    // What a link inside the project leads to is searched by itself, and one that leads
+                    // nowhere names nothing.
+                    let inside = root.canonicalize().map_err(|_| unread(root))?;
+                    if path.canonicalize().is_ok_and(|to| !to.starts_with(inside)) {
+                        return Err(format!("{} leads out of the project, where the name was not searched", code_span(&shown(&path))));
+                    }
+                }
+            }
+        }
+        Ok(found)
     }
 
     // -------------------------------------------------------------- test code
@@ -522,24 +578,46 @@ impl Checker<'_> {
             if !(is_in_tests(&file) || scan::is_example(&file)) {
                 return Err(format!("{} is not in a folder of tests or examples", code_span(&file)));
             }
-            let outside = |f: &str| !scan::is_test(f) && !scan::is_example(f);
-            let data = self.ask(what, "access", json!({}))?;
-            let all: Vec<Route> = serde_json::from_value(data["routes"].clone())
-                .map_err(|e| format!("{what} could not be checked: the routes of the engine could not be read: {e}"))?;
-            if data["total"].as_u64() != Some(all.len() as u64) {
-                return Err(format!("{what} could not be checked: the engine does not list all routes"));
-            }
-            let served = |r: &&Route| outside(&r.file) && r.handler_files.iter().any(|f| same_file(f, &file));
-            if let Some(route) = all.iter().find(served) {
-                return Err(format!("{} registers it as the route {}", routes::place(route), routes::title(route)));
-            }
-            let name = self.function_at(what, &sink)?;
-            if let Some(place) = self.callers(what, &name)?.iter().find(|p| outside(&p.file)) {
-                return Err(format!("{} is called at {}, which is no test", code_span(&name), place.words()));
-            }
-            roots.insert(format!("{} is in a folder of tests or examples, and nothing outside of them calls it", code_span(&file)));
+            self.is_run_by_tests(what, &sink)?;
+            roots.insert(format!("{} is in a folder of tests or examples, and nothing outside of them runs it", code_span(&file)));
         }
         Ok(roots.into_iter().collect::<Vec<_>>().join("; "))
+    }
+
+    /// Whether every way to the code begins in a test or an example. Callers are followed, since a test
+    /// can stand between the program and its helper.
+    fn is_run_by_tests(&self, what: &str, sink: &Place) -> Result<(), String> {
+        let (_, all) = self.routes(what)?;
+        let outside = |f: &str| !scan::is_test(f) && !scan::is_example(f);
+        let mut pending = vec![(self.function_at(what, sink)?, sink.clone())];
+        let mut seen = BTreeSet::new();
+        while let Some((name, place)) = pending.pop() {
+            let served = |r: &&Route| outside(&r.file) && r.handler_files.iter().any(|f| same_file(f, &place.file));
+            if let Some(route) = all.iter().find(served) {
+                return Err(format!("{} registers a function of {} as the route {}", routes::place(route), code_span(&place.file), routes::title(route)));
+            }
+            // A test runner starts a file with the name of a test, and no name leads to its callers. The
+            // same holds for a constructor, which is called by the name of its class.
+            if !is_called_by_its_name(&name) {
+                if scan::is_test(place.file.rsplit(['/', '\\']).next().unwrap_or_default()) {
+                    continue;
+                }
+                return Err(format!("{} is in no function whose callers can be looked up", place.words()));
+            }
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            if seen.len() > MAX_FUNCTIONS {
+                return Err(format!("{what} could not be checked: more than {MAX_FUNCTIONS} functions lead to it"));
+            }
+            for (place, caller) in self.callers(what, &name)? {
+                if outside(&place.file.replace('\\', "/")) {
+                    return Err(format!("{} is called at {}, which is no test", code_span(&name), place.words()));
+                }
+                pending.push((caller, place));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -554,11 +632,30 @@ fn is_name(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '$'
 }
 
+/// Whether the calls of a function have its name.
+fn is_called_by_its_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(is_name) && !name.starts_with("__") && !matches!(name, "constructor" | "anonymous")
+}
+
 fn has_word(line: &str, word: &str) -> bool {
     !word.is_empty()
         && line
             .match_indices(word)
             .any(|(at, _)| !line[..at].ends_with(is_name) && !line[at + word.len()..].starts_with(is_name))
+}
+
+/// Whether a file is in a folder of installed packages, whose links lead to the tools of the machine.
+fn is_installed(file: &str) -> bool {
+    file.split('/').any(|d| matches!(d, "node_modules" | "site-packages" | "venv" | ".venv"))
+}
+
+/// Whether a file is the compiled form of a source file, by its name: `a.cpython-313.pyc` of `a.py` and
+/// `A$1.class` of `A.java`.
+fn is_compiled_from(file: &str, source: &str) -> bool {
+    let name = |f: &str| f.rsplit(['/', '\\']).next().unwrap_or_default().to_string();
+    let stem = |f: &str| name(f).split(['.', '$']).next().unwrap_or_default().to_string();
+    let compiled = file.rsplit_once('.').is_some_and(|(_, e)| matches!(e, "pyc" | "class" | "o" | "obj"));
+    compiled && !stem(file).is_empty() && stem(file) == stem(source)
 }
 
 /// Functions that a language or its libraries call by their name.
@@ -616,439 +713,4 @@ fn built_only_for_tests(root: Option<&str>, file: &str) -> Option<&'static str> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_file_is_only_for_tests_when_its_build_tool_or_its_folder_says_so() {
-        let dir = tempfile::tempdir().unwrap();
-        for file in ["crate/Cargo.toml", "shop/pom.xml"] {
-            std::fs::create_dir_all(dir.path().join(file).parent().unwrap()).unwrap();
-            std::fs::write(dir.path().join(file), "").unwrap();
-        }
-        let root = dir.path().to_str();
-        for file in ["a/run_test.go", "crate/tests/it.rs", "shop/src/test/java/A.java"] {
-            assert!(built_only_for_tests(root, file).is_some(), "{file}");
-        }
-        for file in ["crate/src/tests/it.rs", "tests/it.rs", "src/test/java/A.java", "crate/tests/it.py", "a/latest.go"] {
-            assert!(built_only_for_tests(root, file).is_none(), "{file}");
-        }
-        for file in ["tests/a.py", "src/__tests__/a.js", "app/tests/test_a.py", "app/api/tests/a.spec.ts"] {
-            assert!(is_in_tests(file), "{file}");
-        }
-        // A folder of routes can serve tests, and a file outside of a folder can be about a test.
-        for file in ["app/api/tests/route.ts", "src/test_connection.py", "src/latest/a.py"] {
-            assert!(!is_in_tests(file), "{file}");
-        }
-    }
-
-    #[test]
-    fn only_what_nothing_outside_can_call_is_private() {
-        for (file, line, name) in [
-            ("a.py", "def _old(x):", "_old"),
-            ("a.js", "function old(x) {", "old"),
-            ("a.go", "func old(x int) {", "old"),
-            ("A.java", "    private static void old(String x) {", "old"),
-            ("a.c", "static int old(char *x) {", "old"),
-        ] {
-            assert!(defines_private(file, line, name), "{line}");
-        }
-        for (file, line, name) in [
-            ("a.py", "def old(x):", "old"),
-            ("a.py", "    def _old(self):", "_old"),
-            ("a.py", "def __getattr__(name):", "__getattr__"),
-            ("a.js", "export function old(x) {", "old"),
-            ("a.js", "module.exports = function old(x) {", "old"),
-            ("a.go", "func Old(x int) {", "Old"),
-            ("a.go", "func (s *S) old(x int) {", "old"),
-            ("a.go", "func init() {", "init"),
-            ("A.java", "    public void old(String x) {", "old"),
-            ("A.java", "    private void readObject(ObjectInputStream in) {", "readObject"),
-            ("a.c", "int old(char *x) {", "old"),
-            ("a.c", "static __attribute__((constructor)) void old(void) {", "old"),
-            ("a.rb", "def old(x)", "old"),
-        ] {
-            assert!(!defines_private(file, line, name), "{line}");
-        }
-    }
-
-    #[test]
-    fn a_file_is_the_same_only_by_whole_folders() {
-        assert!(same_file("src/a.py", "a.py") && same_file("a\\b.py", "a/b.py"));
-        assert!(!same_file("data.py", "a.py") && !same_file("a.py", ""));
-        assert!(has_word("x = _old(1)", "_old") && !has_word("x = _older(1)", "_old") && !has_word("my_old", "_old"));
-    }
-}
-
-#[cfg(all(test, unix))]
-mod engine_tests {
-    use super::*;
-    use crate::agent::finding::{Confidence, Severity};
-    use crate::agent::proof::ProofState;
-    use crate::agent::record::{CheckState, Verdict};
-    use crate::agent::review::tests::{Reply, ctx, finding_at, get};
-    use crate::agent::trace::tests::engine_with;
-
-    /// The program that the answers of the engine are about. They have the shape and the facts that
-    /// the engine gives for an atom of this file.
-    const APP: &str = r#"import subprocess
-from flask import request
-
-@app.route("/ping")
-@needs
-def ping():
-    host = request.args.get("host")
-    if host not in ALLOWED:
-        abort(400)
-    subprocess.call("ping " + host, shell=True)
-
-def _old():
-    host = request.args.get("host")
-    subprocess.call("ping " + host, shell=True)
-"#;
-    const SINK: u32 = 10;
-
-    fn trace(file: &str, line: u32, source: u32, method: &str) -> Value {
-        json!({"calls": 1, "total": 1, "shown": 1, "nextOffset": null, "capped": false, "unreached": [], "traces": [{
-            "sink": {"code": "subprocess.call(\"ping \" + host, shell = True)", "file": file, "line": line,
-                "method": method, "name": "call", "tags": ["shell-exec"], "argument": 1, "argumentName": null},
-            "source": {"code": "request.args", "file": file, "line": source, "method": method},
-            "steps": []}]})
-    }
-
-    /// A flow with a list of guards for each value of the call.
-    fn flows(origin: Value) -> Value {
-        json!({"total": 1, "capped": false, "flows": [{"sinkArgument": 1, "sinkTags": ["shell-exec"],
-            "steps": [{"file": "app.py", "line": 7}, {"file": "app.py", "line": SINK, "symbol": "call"}],
-            "facts": {"origin": origin}}]})
-    }
-
-    fn guard(code: &str, line: u32, proves: Value) -> Value {
-        json!({"kind": "condition", "file": "app.py", "line": line, "code": code, "proves": proves, "address": false})
-    }
-
-    fn allowed() -> Value {
-        guard("host not in ALLOWED", 8, json!("a look into a fixed list"))
-    }
-
-    fn route(protections: Value) -> Value {
-        json!({"total": 1, "global": [], "unknown": [], "routes": [{"method": "GET", "path": "/ping", "handler": "ping",
-            "handler_files": ["app.py"], "file": "app.py", "line": 6, "protections": protections, "operations": [],
-            "handler_is_protection": false}]})
-    }
-
-    fn protection(code: &str) -> Value {
-        json!({"name": "needs", "how": "annotation", "code": "@needs", "file": "app.py", "line": 5, "refuses": true,
-            "identity": true, "library": null, "reads": [], "definition": {"name": "needs", "code": code}})
-    }
-
-    fn no_rows() -> Value {
-        json!({"rows": [], "total": 0})
-    }
-
-    fn row(cells: &[&str]) -> Value {
-        json!({"rows": [cells.iter().map(|c| json!({"v": c})).collect::<Vec<_>>()], "total": 1})
-    }
-
-    struct Case {
-        dir: tempfile::TempDir,
-        file: &'static str,
-        lines: (u32, u32),
-        cwe: &'static str,
-        answers: Vec<(&'static str, Value)>,
-    }
-
-    impl Case {
-        fn new(answers: &[(&'static str, Value)]) -> Case {
-            let dir = tempfile::tempdir().unwrap();
-            std::fs::write(dir.path().join("app.py"), APP).unwrap();
-            Case { dir, file: "app.py", lines: (7, SINK), cwe: "CWE-78", answers: answers.to_vec() }
-        }
-
-        fn at(mut self, file: &'static str, lines: (u32, u32)) -> Case {
-            (self.file, self.lines) = (file, lines);
-            self
-        }
-
-        fn write(self, file: &str, text: &str) -> Case {
-            let path = self.dir.path().join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-            self
-        }
-
-        /// The finding as it is after a refuter gave this ground, through the whole stage.
-        fn refuted(&self, ground: &'static str) -> Finding {
-            let engines = tempfile::tempdir().unwrap();
-            let file = self.file;
-            let (mut ctx, _) = ctx(
-                Some(self.dir.path()),
-                Box::new(move |seen| {
-                    Reply::Call(
-                        "review_finding",
-                        json!({"finding_id": seen.finding_id(), "verdict": "refuted", "ground": ground,
-                               "reason": "read the code", "citations": [{"file": file, "line": 1}]}),
-                    )
-                }),
-            );
-            let engine = Engine::spawn(&engine_with(engines.path(), &self.answers), None, &[]).unwrap();
-            ctx.engine = Some(Arc::new(Mutex::new(engine)));
-            let id = finding_at(&ctx, self.file, self.lines, self.cwe, ProofState::Proven, "framework-input");
-            super::super::review::run(&ctx, None, None, 4, 1);
-            get(&ctx, &id)
-        }
-
-        #[track_caller]
-        fn verified(&self, ground: &'static str, why: &str) {
-            let f = self.refuted(ground);
-            let check = f.review.as_ref().unwrap().check.clone().unwrap();
-            assert_eq!(check.state, CheckState::Verified, "{}", check.reason);
-            assert!(check.reason.contains(why), "{}", check.reason);
-            assert!(f.refuted() && !f.disputed() && !f.asserted && f.confidence == Confidence::Low);
-        }
-
-        #[track_caller]
-        fn unverified(&self, ground: &'static str, why: &str) {
-            let f = self.refuted(ground);
-            let review = f.review.as_ref().unwrap();
-            assert_eq!(review.verdict, Verdict::Refuted, "{}", review.reason);
-            let check = review.check.clone().unwrap();
-            assert_eq!(check.state, CheckState::Unverified, "{}", check.reason);
-            assert!(check.reason.contains(why), "{}", check.reason);
-            assert!(f.disputed() && !f.refuted() && f.asserted);
-            assert_eq!((f.confidence, f.severity), (Confidence::Confirmed, Severity::High));
-        }
-    }
-
-    #[test]
-    fn sanitized_needs_a_check_that_limits_every_value() {
-        let case = |origin: Value| Case::new(&[("trace", trace("app.py", SINK, 7, "ping")), ("flows", flows(origin))]);
-        case(json!([[allowed()]])).verified("sanitized", "`host not in ALLOWED` is a look into a fixed list at `app.py:8`");
-        // The program makes every value itself.
-        case(json!([])).verified("sanitized", "the program makes every value");
-
-        case(json!([[guard("len(host) > 200", 8, Value::Null)]])).unverified("sanitized", "`len(host) > 200` does not show");
-        // One checked value says nothing about another beside it.
-        case(json!([[allowed()], [guard("clean(more)", 9, Value::Null)]])).unverified("sanitized", "no check limits");
-        case(Value::Null).unverified("sanitized", "cannot tell every value");
-        // What is known of an address does not make a command safe.
-        let mut address = allowed();
-        address["address"] = json!(true);
-        case(json!([[address]])).unverified("sanitized", "no check limits");
-
-        let mut other = case(json!([[allowed()]]));
-        other.cwe = "CWE-862";
-        other.unverified("sanitized", "this kind of weakness");
-    }
-
-    #[test]
-    fn sanitized_is_not_verified_by_an_answer_with_gaps() {
-        let safe = || flows(json!([[allowed()]]));
-        let paths = |change: &dyn Fn(&mut Value)| {
-            let mut trace = trace("app.py", SINK, 7, "ping");
-            change(&mut trace);
-            Case::new(&[("trace", trace), ("flows", safe())])
-        };
-        paths(&|t| t["capped"] = json!(true)).unverified("sanitized", "more paths");
-        paths(&|t| t["total"] = json!(2)).unverified("sanitized", "more paths");
-        paths(&|t| (t["traces"], t["total"]) = (json!([]), json!(0))).unverified("sanitized", "finds no path");
-        // Another path ends at the call, and not the claimed one.
-        paths(&|t| t["traces"][0]["source"]["line"] = json!(1)).unverified("sanitized", "claimed source");
-        let mut more = safe();
-        more["capped"] = json!(true);
-        Case::new(&[("trace", trace("app.py", SINK, 7, "ping")), ("flows", more)]).unverified("sanitized", "more paths");
-        // The answer of the engine is no JSON.
-        Case::new(&[]).unverified("sanitized", "the engine failed");
-    }
-
-    #[test]
-    fn a_bound_value_is_sanitized_and_the_text_of_a_statement_is_not() {
-        let case = |argument: i64| {
-            let mut data = flows(Value::Null);
-            data["flows"][0]["sinkTags"] = json!(["sql"]);
-            data["flows"][0]["sinkArgument"] = json!(argument);
-            data["flows"][0]["steps"][1]["symbol"] = json!("execute");
-            let mut case = Case::new(&[("trace", trace("app.py", SINK, 7, "ping")), ("flows", data)]);
-            case.cwe = "CWE-89";
-            case
-        };
-        case(2).verified("sanitized", "bound as a parameter");
-        case(1).unverified("sanitized", "cannot tell every value");
-    }
-
-    const ROLE: &str = "def needs(f):\n    def inner():\n        if session.get(\"role\") != \"admin\":\n            abort(403)\n";
-    const LOGIN: &str = "def needs(f):\n    def inner():\n        if \"user\" not in session:\n            abort(401)\n";
-
-    #[test]
-    fn authorized_needs_a_check_of_the_right_on_the_route() {
-        let case = |protections: Value| Case::new(&[("trace", trace("app.py", SINK, 7, "ping")), ("access", route(protections))]);
-        case(json!([protection(ROLE)])).verified("authorized", "`GET /ping` runs `needs` first");
-
-        case(json!([])).unverified("authorized", "finds no access check for `GET /ping`");
-        case(json!([protection(LOGIN)])).unverified("authorized", "nothing shows that it asks what the caller may do");
-        // A comment and a name are no check.
-        let named = LOGIN.replace("if", "# return if role == 'admin'\n        if").replace("needs", "admin_role");
-        let mut named = protection(&named);
-        (named["name"], named["definition"]["name"]) = (json!("admin_role"), json!("admin_role"));
-        case(json!([named])).unverified("authorized", "nothing shows");
-
-        // Above the decorator of the route, it wraps a function that the route does not run.
-        let mut outside = case(json!([protection(ROLE)]));
-        outside.answers[1].1["routes"][0]["protections"][0]["line"] = json!(3);
-        outside.unverified("authorized", "nothing shows");
-        let mut wrong = case(json!([protection(ROLE)]));
-        for (cwe, why) in [("CWE-639", "access check is wrong"), ("CWE-79", "signed in")] {
-            wrong.cwe = cwe;
-            wrong.unverified("authorized", why);
-        }
-    }
-
-    #[test]
-    fn every_route_to_the_code_has_to_be_authorized() {
-        let two = |second: Value| {
-            let mut data = route(json!([protection(ROLE)]));
-            let mut other = data["routes"][0].clone();
-            (other["path"], other["protections"]) = (json!("/open"), second);
-            data["routes"].as_array_mut().unwrap().push(other);
-            data["total"] = json!(2);
-            Case::new(&[("trace", trace("app.py", SINK, 7, "ping")), ("access", data)])
-        };
-        two(json!([protection(ROLE)])).verified("authorized", "`GET /open` runs");
-        two(json!([])).unverified("authorized", "finds no access check for `GET /open`");
-
-        let changed = |change: &dyn Fn(&mut Value)| {
-            let mut data = route(json!([protection(ROLE)]));
-            change(&mut data);
-            Case::new(&[("trace", trace("app.py", SINK, 7, "ping")), ("access", data)])
-        };
-        changed(&|d| d["total"] = json!(1001)).unverified("authorized", "does not list all routes");
-        changed(&|d| d["unknown"] = json!(["app.py:40 a second path of ping"])).unverified("authorized", "could be resolved");
-        changed(&|d| d["routes"][0]["handler"] = json!("other")).unverified("authorized", "no route was found for `ping`");
-    }
-
-    #[test]
-    fn a_check_in_the_handler_counts_only_when_it_decides_about_the_sink() {
-        let mut check = protection("");
-        for (key, value) in [("name", "session.get(\"role\") != \"admin\""), ("code", "session.get(\"role\") != \"admin\""), ("how", "body")] {
-            check[key] = json!(value);
-        }
-        (check["line"], check["definition"]) = (json!(8), Value::Null);
-        let case = |conditions: Value| {
-            let guards = json!({"total": 1, "calls": [{"call": {"file": "app.py", "line": SINK}, "conditions": conditions}]});
-            let answers = [("trace", trace("app.py", SINK, 7, "ping")), ("access", route(json!([check.clone()]))), ("guards", guards)];
-            Case::new(&answers)
-        };
-        case(json!([{"file": "app.py", "line": 8, "holds": false}])).verified("authorized", "runs `session.get(\"role\")");
-        // The check comes after the call.
-        case(json!([])).unverified("authorized", "before the code runs");
-    }
-
-    fn unused() -> Vec<(&'static str, Value)> {
-        vec![
-            ("trace", trace("app.py", 14, 13, "_old")),
-            ("entries", no_rows()),
-            ("namedCalls", no_rows()),
-            ("access", route(json!([]))),
-        ]
-    }
-
-    #[test]
-    fn dead_code_has_no_caller_no_route_and_no_other_mention() {
-        let dead = || Case::new(&unused()).at("app.py", (13, 14));
-        dead().verified("dead_code", "`_old` is private, no call and no route leads to it");
-        // The name in a file that no analyzer reads can be how it is called.
-        dead().write("deploy/jobs.yaml", "run: app._old\n").unverified("dead_code", "named at `deploy/jobs.yaml:1`");
-        dead().write("app.py", &APP.replace("def _old", "@job\ndef _old")).at("app.py", (14, 15)).unverified("dead_code", "");
-
-        let with = |cmd: &str, answer: Value| {
-            let mut case = dead();
-            case.answers.iter_mut().find(|a| a.0 == cmd).unwrap().1 = answer;
-            case
-        };
-        with("entries", row(&["app.py:14", "app.run", "1"])).unverified("dead_code", "reached from the entry point `app.run`");
-        with("namedCalls", row(&["_old", "_old()", "app.py", "40", "run"])).unverified("dead_code", "called at `app.py:40`");
-        let mut routed = route(json!([]));
-        routed["routes"][0]["handler"] = json!("_old");
-        with("access", routed).unverified("dead_code", "handles the route");
-    }
-
-    #[test]
-    fn a_function_that_others_can_call_is_not_dead() {
-        let mut case = Case::new(&unused()).at("app.py", (13, 14)).write("app.py", &APP.replace("_old", "old"));
-        case.answers[0].1 = trace("app.py", 14, 13, "old");
-        case.unverified("dead_code", "`old` is named at `app.py:12`");
-        case.answers[0].1 = trace("app.py", 14, 13, "<module>");
-        case.unverified("dead_code", "not in one function with a name");
-    }
-
-    #[test]
-    fn test_code_is_in_a_test_folder_and_nothing_else_runs_it() {
-        let answers = || vec![("trace", trace("tests/t.py", 3, 2, "helper")), ("access", route(json!([]))), ("namedCalls", no_rows())];
-        let test = || Case::new(&answers()).write("tests/t.py", "a\nb\nc\n").at("tests/t.py", (2, 3));
-        test().verified("test_code", "nothing outside of them calls it");
-
-        let mut called = test();
-        called.answers[2].1 = row(&["helper", "helper()", "app.py", "9", "ping"]);
-        called.unverified("test_code", "called at `app.py:9`, which is no test");
-        let mut served = test();
-        served.answers[1].1["routes"][0]["handler_files"] = json!(["tests/t.py"]);
-        served.unverified("test_code", "registers it as the route `GET /ping`");
-        Case::new(&answers()).unverified("test_code", "not in a folder of tests");
-    }
-
-    #[test]
-    fn grounds_that_no_engine_knows_stay_unverified() {
-        let case = Case::new(&[]);
-        case.unverified("trusted_input", "only a rule of the threat model");
-        case.unverified("out_of_scope", "only a rule of the threat model");
-    }
-
-    /// The answers of a real engine about the grounds of one finding, without a model.
-    fn ask(root: &std::path::Path, atom: &std::path::Path, cases: &[(&'static str, u32, u32, &str, RefutationGround)]) -> Vec<GroundCheck> {
-        let command = std::env::var("CHENNAI_ENGINE").expect("set CHENNAI_ENGINE");
-        let mut engine = Engine::spawn(std::path::Path::new(&command), None, &[]).unwrap();
-        engine.request::<Value>("open", json!({"path": atom, "sourceRoot": root})).unwrap();
-        let (mut ctx, _) = ctx(Some(root), Box::new(|_| Reply::Say("")));
-        ctx.engine = Some(Arc::new(Mutex::new(engine)));
-        cases
-            .iter()
-            .map(|&(file, source, sink, cwe, ground)| {
-                ctx.findings.lock().unwrap().findings.clear();
-                let id = finding_at(&ctx, file, (source, sink), cwe, ProofState::Proven, "framework-input");
-                let review = Review {
-                    verdict: Verdict::Refuted,
-                    ground: Some(ground),
-                    reason: "r".into(),
-                    citations: vec![],
-                    check: None,
-                };
-                let check = check(&ctx, &get(&ctx, &id), &[], &review);
-                println!("{file}:{source}-{sink} {ground:?}: {check:?}");
-                check
-            })
-            .collect()
-    }
-
-    #[test]
-    #[ignore = "needs a built engine in CHENNAI_ENGINE"]
-    fn real_engine_verifies_no_false_ground_of_the_python_smoke_atom() {
-        let smoke = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ci/smoke/python");
-        // An atom that is open is locked, and another test uses this one.
-        let dir = tempfile::tempdir().unwrap();
-        let atom = dir.path().join("app.atom");
-        std::fs::copy(smoke.join("app.atom"), &atom).unwrap();
-        let grounds = [
-            (RefutationGround::Sanitized, "no check limits"),
-            (RefutationGround::Authorized, "finds no access check for"),
-            (RefutationGround::DeadCode, ""),
-            (RefutationGround::TestCode, "not in a folder of tests"),
-        ];
-        for (source, sink, cwe) in [(18, 12, "CWE-89"), (24, 25, "CWE-78")] {
-            let checks = ask(&smoke, &atom, &grounds.map(|(ground, _)| ("app.py", source, sink, cwe, ground)));
-            for (check, (ground, why)) in checks.iter().zip(grounds) {
-                assert_eq!(check.state, CheckState::Unverified, "{ground:?}: {}", check.reason);
-                assert!(check.reason.contains(why), "{ground:?}: {}", check.reason);
-            }
-        }
-    }
-}
+mod tests;
