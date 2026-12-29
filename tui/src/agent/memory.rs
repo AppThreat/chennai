@@ -130,6 +130,8 @@ struct FactMetadata {
 
 /// Persistent, file-based store for project facts under `.chen/facts-memory/`.
 pub struct FactStore {
+    /// The project, in which the source references are looked up. The facts may lie outside of it.
+    project: PathBuf,
     dir: PathBuf,
     commit: Option<String>,
 }
@@ -150,7 +152,7 @@ impl FactStore {
 
         let commit = Self::read_git_head_short(base);
 
-        let store = FactStore { dir, commit };
+        let store = FactStore { project: base.to_path_buf(), dir, commit };
         // Open-time pass: evict to budget only (non-destructive, no staleness
         // demotion — that is reserved for the explicit `:memory prune` command).
         store.evict_to_budget(&PruneBudget::default());
@@ -393,13 +395,7 @@ impl FactStore {
                 let Some(full) = self.load(&fact.name) else { continue };
                 // Only demote when EVERY source_ref file is missing (not just any).
                 let all_missing = !full.source_refs.is_empty()
-                    && full.source_refs.iter().all(|r| {
-                        let file_path = strip_line_suffix(r);
-                        let p = self.dir.parent()
-                            .and_then(|d| d.parent())
-                            .map(|base| base.join(&file_path));
-                        p.is_none_or(|p| !p.exists())
-                    });
+                    && full.source_refs.iter().all(|r| !self.project.join(strip_line_suffix(r)).exists());
                 if all_missing {
                     let new_body = format!(
                         "> STALE: source refs missing as of {}\n\n{}",
@@ -1072,6 +1068,25 @@ mod tests {
 
         let facts = store.list();
         assert_eq!(facts.len(), 1);
+    }
+
+    #[test]
+    fn prune_looks_for_sources_in_the_project_when_the_state_is_elsewhere() {
+        let (project, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(project.path().join("here.py"), "x = 1\n").unwrap();
+        let dir = work.path().join("project-0123").join("facts-memory");
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = FactStore { project: project.path().to_path_buf(), dir, commit: Some("11111111".into()) };
+        for (name, source) in [("kept", "here.py:1"), ("gone", "missing.py:1")] {
+            let content = FactStore::format_fact_file(
+                name, "a fact", FactType::Project, Some("atom_flows"), Some("high"), &[source.to_string()],
+                "2026-01-01", "2026-01-01", Some("00000000"), "Body.",
+            );
+            seal::write(&store.dir.join(format!("{name}.md")), &content).unwrap();
+        }
+        assert_eq!(store.prune(&PruneBudget::default()).demoted, 1);
+        assert_eq!(store.load("kept").unwrap().confidence.as_deref(), Some("high"));
+        assert_eq!(store.load("gone").unwrap().confidence.as_deref(), Some("low"));
     }
 
     #[test]
