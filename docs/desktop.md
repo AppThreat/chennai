@@ -227,6 +227,14 @@ and a finding opens its page, or its place in Files when the project does not ha
 findings are new since the one before it. The Export button saves the comparison as Markdown or JSON. A report of another
 version of the format is not read, and the page says why.
 
+#### Reviewing a change
+
+"Review..." on the workflows page asks what to [review](review.md) and lists the open pull requests of the repository.
+When the review has ended, opening it shows the diff with each remark below its line and the exact columns marked. `n`
+and `p` go from remark to remark, Space chooses whether one is posted, `e` changes its words, `c` adds one of your own
+on the chosen line, and Enter folds a file. "Post" or `P` posts the chosen remarks on GitHub after a question. Until
+then nothing leaves your machine except what the model reads.
+
 ### Notifications
 
 While the window is not in front, the system is told when a workflow ends as done, partial or failed, when the agent has

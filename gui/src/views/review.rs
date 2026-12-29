@@ -402,13 +402,7 @@ fn head(k: &Kit, reading: &Reading, posting: bool) -> El {
 /// How many remarks there are, what was not looked at and why nothing can be posted.
 fn about(k: &Kit, page: &Page) -> El {
     let review = page.review();
-    let mut said = match review.remarks.len() {
-        0 => "Nothing to remark on".to_string(),
-        n => count(n, "remark"),
-    };
-    if review.files > 0 {
-        said.push_str(&format!(" in {}", count(review.files, "changed file")));
-    }
+    let mut said = review.count();
     match review.left_out.len() {
         0 => said.push('.'),
         1 => said.push_str(". 1 more was left out."),
