@@ -225,3 +225,83 @@ fn d_on_the_workflows_page_compares_a_finished_scan_and_nothing_else() {
     assert_eq!(view.over, Over::Workflows { chosen: 0 });
     assert!(hub.current().unwrap().driver().unwrap().app.compare.is_none());
 }
+
+fn pull(number: u64, title: &str) -> github::Open {
+    github::Open { number, title: title.into(), author: "ann".into(), draft: false }
+}
+
+#[test]
+fn what_to_review_is_typed_or_chosen_from_the_open_pull_requests() {
+    let (_dir, mut hub) = hub(&["alpha"]);
+    let mut view = View::default();
+    lead(&mut hub, &mut view, 'c');
+    // The folder of the test has no remote, so the thread asks nobody. Its answer is replaced.
+    let (tx, rx) = mpsc::channel();
+    view.pulls = Some(rx);
+    let text = |hub: &mut Hub, view: &mut View, size: (u16, u16)| screen(hub, view, &Theme::no_color(), size.0, size.1).join("\n");
+    for size in [(80, 24), (200, 60)] {
+        let shown = text(&mut hub, &mut view, size);
+        assert!(shown.contains("Review what?") && shown.contains("Asking GitHub"), "{shown}");
+    }
+    tx.send(Ok(vec![pull(31, "Wide \u{6f22}\u{1b}[2J words"), pull(7, "Fix it")])).unwrap();
+    assert!(tick(&mut hub, &mut view));
+    press(&mut hub, &mut view, KeyCode::Down);
+    press(&mut hub, &mut view, KeyCode::Down);
+    let Over::Review(asked) = &view.over else { panic!() };
+    assert_eq!((asked.typed.as_str(), asked.chosen()), ("7", Some(1)));
+    for size in [(40, 10), (80, 24), (200, 60)] {
+        let shown = text(&mut hub, &mut view, size);
+        assert!(shown.contains("Fix it") && !shown.contains('\u{1b}'), "{shown}");
+    }
+    // What is no name of a change is said, and stays to be corrected.
+    paste(&mut hub, &mut view, " x\n");
+    press(&mut hub, &mut view, KeyCode::Enter);
+    let Over::Review(asked) = &view.over else { panic!() };
+    assert!(asked.typed == "7 x" && asked.why.as_ref().unwrap().contains("is not something to review"));
+    press(&mut hub, &mut view, KeyCode::Backspace);
+    press(&mut hub, &mut view, KeyCode::Enter);
+    assert_eq!(view.over, Over::Nothing);
+}
+
+#[test]
+fn a_review_without_its_file_says_why_and_the_page_leads_back_to_its_line() {
+    use chennai::hub::Past;
+    use chennai::hub::workflow::Record;
+    let (dir, mut hub) = hub(&["alpha"]);
+    let folder = dir.path().join("20260101-100000-review-1");
+    let record = Record { workflow: "review".into(), result: Some("done".into()), ..Default::default() };
+    hub.set_past(0, vec![Past { name: "20260101-100000-review-1".into(), folder: folder.clone(), record, running: false }]);
+    let mut view = View { over: Over::Workflows { chosen: 0 }, ..View::default() };
+    press(&mut hub, &mut view, KeyCode::Enter);
+    let Over::Read { lines, back: 0, .. } = &view.over else { panic!("{:?}", view.over) };
+    assert!(lines[0].contains("there is no saved review"), "{lines:?}");
+    press(&mut hub, &mut view, KeyCode::Esc);
+    assert_eq!(view.over, Over::Workflows { chosen: 0 });
+
+    // A test of the interface cannot seal a review, so the page is put there as the key does it.
+    let review = reviews::Review {
+        schema: reviews::SCHEMA.into(),
+        subject: Default::default(),
+        remarks: Vec::new(),
+        left_out: Vec::new(),
+        notes: Vec::new(),
+        files: 0,
+        patch: String::new(),
+    };
+    let page = chennai::app::ReviewPage::new(reviews::Page::new(&folder, review));
+    hub.with_current(|driver| driver.app.review = Some(Box::new(page)));
+    (view.over, view.fix_back) = (Over::Nothing, Some(0));
+    press(&mut hub, &mut view, KeyCode::Char('j'));
+    assert_eq!(view.over, Over::Nothing);
+    press(&mut hub, &mut view, KeyCode::Esc);
+    assert_eq!(view.over, Over::Workflows { chosen: 0 });
+}
+
+#[test]
+fn a_pasted_text_is_typed_where_a_line_takes_it() {
+    let (_dir, mut hub) = hub(&["alpha"]);
+    let mut view = View::default();
+    hub.with_current(|driver| driver.app.focus = Panel::Repl);
+    paste(&mut hub, &mut view, "why \u{1b}q");
+    assert_eq!(hub.current().unwrap().driver().unwrap().app.repl.text(), "why q");
+}

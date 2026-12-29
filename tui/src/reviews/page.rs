@@ -224,4 +224,18 @@ impl Page {
         let marks = marks.filter_map(|p| super::show::expanded(&found.text, Some(p.columns?)).1).collect();
         (super::show::expanded(&found.text, None).0, marks)
     }
+
+    /// The lines of a remark whose place the diff does not have, with the columns that it marks, as
+    /// they are drawn. Those of any other remark are in the diff above it.
+    pub fn code(&self, remark: usize) -> Vec<(String, Option<(usize, usize)>)> {
+        let Some(remark) = self.review.remarks.get(remark) else { return Vec::new() };
+        let place = &remark.place;
+        let shown = |f: &&File| f.name == place.file && f.line(place.side, place.end_line).is_some();
+        if self.files.iter().any(|f| shown(&f)) {
+            return Vec::new();
+        }
+        let lines: Vec<&str> = remark.code.lines().collect();
+        let columns = place.columns.filter(|_| lines.len() == 1);
+        lines.iter().map(|line| super::show::expanded(line, columns)).collect()
+    }
 }
