@@ -211,6 +211,10 @@ fn remarks_are_chosen_reworded_and_added_and_an_earlier_run_shows_them() {
     letter(&mut rt, " ");
     assert!(!Review::load(&folder).unwrap().remarks[0].chosen);
     assert!(tree(&rt).contains("Post 1 comment"));
+    // Going to the second remark brings it into view, however high the lines of the font are.
+    letter(&mut rt, "n");
+    key(&mut rt, Key::Up);
+    assert!(matches!(row(&rt), Row::Code { .. }));
     click(&mut rt, "review-post-bbbbbbbbbbbb");
     assert_eq!(row(&rt), Row::Remark(1));
     letter(&mut rt, "P");
@@ -232,7 +236,8 @@ fn remarks_are_chosen_reworded_and_added_and_an_earlier_run_shows_them() {
     // A remark of one's own goes below the chosen line, and Esc leaves the field.
     letter(&mut rt, "c");
     assert!(toasted(&rt, "Choose a line of the change first"));
-    click(&mut rt, "review-0-0-4");
+    (0..4).for_each(|_| key(&mut rt, Key::Up));
+    assert_eq!(row(&rt), Row::Code { file: 0, hunk: 0, line: 4 });
     letter(&mut rt, "c");
     wait(&mut rt, |rt| has(rt, "review-words"));
     key(&mut rt, Key::Enter);
