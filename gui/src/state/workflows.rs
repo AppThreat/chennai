@@ -281,7 +281,7 @@ impl State {
                     self.workflows.chosen = Some(Item::Now(number));
                     self.workflows.shown = None;
                     // The list shows it, unless words of a review would be lost for that.
-                    self.workflows.review.take_if(|r| r.edit.is_none());
+                    self.workflows.review.take_if(|r| !r.has_unsaved_words());
                     let how = match status {
                         chennai::hub::Status::Queued => "is queued",
                         _ => "started",

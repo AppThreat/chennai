@@ -122,6 +122,19 @@ fn complaint(answer: &Value, errors: &str) -> String {
     visible(said.trim_start_matches("; "))
 }
 
+/// The document that `gh` printed. An older one prints each page as a document of its own, which are
+/// put into a list here.
+fn answered(printed: &[u8]) -> Value {
+    let mut pages: Vec<Value> = serde_json::Deserializer::from_slice(printed).into_iter().map_while(Result::ok).collect();
+    if pages.len() > 1 { Value::Array(pages) } else { pages.pop().unwrap_or(Value::Null) }
+}
+
+/// The items of a list that can be a list of pages.
+fn items(answer: Value) -> Vec<Value> {
+    let Value::Array(found) = answer else { return Vec::new() };
+    found.into_iter().flat_map(|item| if let Value::Array(page) = item { page } else { vec![item] }).collect()
+}
+
 /// Ask the API at `host`. With `input` it is sent as JSON.
 fn api(host: &str, args: &[&str], input: Option<&Value>) -> Result<Value, String> {
     let mut launch = Launch::new(Tool::GitHub, &program()?);
@@ -136,7 +149,7 @@ fn api(host: &str, args: &[&str], input: Option<&Value>) -> Result<Value, String
         let _ = stdin.write_all(input.to_string().as_bytes());
     }
     let output = running.wait_with_output().map_err(|e| format!("gh: {e}"))?;
-    let answer = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+    let answer = answered(&output.stdout);
     if !output.status.success() {
         return Err(format!("GitHub: {}", complaint(&answer, &String::from_utf8_lossy(&output.stderr))));
     }
@@ -200,14 +213,13 @@ fn login(name: &str) -> &str {
 /// All comments at `path`, with those of this account told apart: anyone can write the mark that
 /// chennai puts into its comments, so it counts only in its own.
 fn comments(repo: &Repo, path: &str) -> Result<Vec<Said>, String> {
-    let pages = api(&repo.host, &["--paginate", "--slurp", &repo.api(&format!("{path}?per_page=100"))], None)?;
-    let comments: Vec<&Value> = pages.as_array().into_iter().flatten().filter_map(Value::as_array).flatten().collect();
+    let comments = items(api(&repo.host, &["--paginate", &repo.api(&format!("{path}?per_page=100"))], None)?);
     if comments.is_empty() {
         return Ok(Vec::new());
     }
     let viewer = api(&repo.host, &["graphql", "-f", "query={viewer{login}}"], None)?;
     let viewer = text(&viewer["data"]["viewer"]["login"]);
-    Ok(comments.into_iter().map(|c| said_of(c, &viewer)).collect())
+    Ok(comments.iter().map(|c| said_of(c, &viewer)).collect())
 }
 
 /// The comments on the lines of a pull request.
@@ -287,6 +299,14 @@ mod tests {
         assert!(said_of(&comment, "chennai").own && said_of(&comment, "chennai[bot]").own);
         assert!(!said_of(&comment, "someone").own && !said_of(&comment, "").own);
         assert_eq!(said_of(&comment, "x").side, Side::Old);
+    }
+
+    #[test]
+    fn every_page_of_an_answer_counts() {
+        for printed in ["[1,2,3]", "[1,2][3]", "[[1,2],[3]]"] {
+            assert_eq!(items(answered(printed.as_bytes())), [json!(1), json!(2), json!(3)], "{printed}");
+        }
+        assert_eq!(answered(b"no json"), Value::Null);
     }
 
     #[test]

@@ -73,7 +73,12 @@ fn found_without_secrets(content: &str) -> String {
         }
         _ => line.to_string(),
     };
-    redact_secrets(&content.split('\n').map(line).collect::<Vec<_>>().join("\n"))
+    let mut found = redact_secrets(&content.split('\n').map(line).collect::<Vec<_>>().join("\n"));
+    if found.len() > MAX_FOUND {
+        found.truncate(crate::agent::shell::floor_char_boundary(&found, MAX_FOUND));
+        found.push_str("\n(cut; ask for fewer lines)");
+    }
+    found
 }
 
 /// A hunk as the model sees it, in pieces that fit into a part: the old and the new number of each
@@ -288,10 +293,14 @@ pub struct Read {
     pub notes: Vec<String>,
 }
 
+/// The most lookups for one part, and the most text of one. All of it is sent again with each turn.
+const MOST_LOOKUPS: usize = 14;
+const MAX_FOUND: usize = 16 * 1024;
+
 /// How often the reader of a part may look something up. Without an end to it, a model goes on
 /// looking for as long as it may, also for a change of a few lines.
 fn lookups(part: &str) -> usize {
-    (8 + part.lines().count() / 40).min(20)
+    (8 + part.lines().count() / 100).min(MOST_LOOKUPS)
 }
 
 /// What is added to the answer of a lookup when few are left.
@@ -339,13 +348,21 @@ pub fn read(ctx: &AgentCtx, opened: &Opened, files: &[File]) -> Result<Read, Str
         read.remarks.extend(remarks);
         lost.extend(stopped);
     }
-    if let Some(first) = lost.first() {
-        // What was found before it stopped still counts. At its limit it had seen the whole part, and
-        // was still looking things up.
-        if lost.len() == all && read.remarks.is_empty() && lost.iter().all(|s| !s.at_limit) {
+    let (short, failed): (Vec<Stopped>, Vec<Stopped>) = lost.into_iter().partition(|s| s.at_limit);
+    if let Some(first) = failed.first() {
+        // What was found before it stopped still counts.
+        if failed.len() == all && read.remarks.is_empty() {
             return Err(first.why.clone());
         }
-        read.notes.push(format!("The model did not finish {} of {all} part(s) of the change: {}.", lost.len(), first.why));
+        read.notes.push(format!("The model did not finish {} of {all} part(s) of the change: {}.", failed.len(), first.why));
+    }
+    if !short.is_empty() {
+        // Each part is shown as a whole at the start, so only the looking around it ended early.
+        read.notes.push(format!(
+            "The model reached its limit before it had checked everything in {} of {all} part(s). \
+             A smaller change or a larger token budget gives it more room.",
+            short.len()
+        ));
     }
     Ok(read)
 }
@@ -574,7 +591,7 @@ mod tests {
 
     #[test]
     fn a_longer_part_may_look_up_more_and_the_end_is_announced() {
-        assert_eq!([1, 400, 9000].map(|lines| lookups(&"x\n".repeat(lines))), [8, 18, 20]);
+        assert_eq!([1, 400, 9000].map(|lines| lookups(&"x\n".repeat(lines))), [8, 12, 14]);
         assert!(left(0).contains("last") && left(3).contains("Few") && left(4).is_empty());
     }
 

@@ -115,6 +115,16 @@ fn diff(root: &Path, revisions: &[&str]) -> Result<String, String> {
     git_text(root, &diff_args(revisions))
 }
 
+#[cfg(unix)]
+fn can_run(file: &std::fs::Metadata) -> bool {
+    std::os::unix::fs::PermissionsExt::mode(&file.permissions()) & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn can_run(_: &std::fs::Metadata) -> bool {
+    false
+}
+
 /// The files that git does not know yet, as a diff that adds them.
 fn untracked(root: &Path) -> Result<String, String> {
     let list = git_text(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
@@ -122,9 +132,10 @@ fn untracked(root: &Path) -> Result<String, String> {
     for name in list.split('\0').filter(|name| !name.is_empty() && !is_output(name) && !name.contains('\n')) {
         let path = root.join(name);
         // A link can lead out of the project.
-        let small = path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_NEW_FILE);
-        let Some(text) = small.then(|| std::fs::read_to_string(&path).ok()).flatten() else { continue };
-        out.push_str(&format!("diff --git a/{name} b/{name}\nnew file mode 100644\n--- /dev/null\n+++ b/{name}\n"));
+        let Some(about) = path.symlink_metadata().ok().filter(|m| m.is_file() && m.len() <= MAX_NEW_FILE) else { continue };
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let mode = if can_run(&about) { "100755" } else { "100644" };
+        out.push_str(&format!("diff --git a/{name} b/{name}\nnew file mode {mode}\n--- /dev/null\n+++ b/{name}\n"));
         let lines: Vec<&str> = text.lines().collect();
         if !lines.is_empty() {
             out.push_str(&format!("@@ -0,0 +1,{} @@\n", lines.len()));

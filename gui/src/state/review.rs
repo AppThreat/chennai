@@ -143,6 +143,11 @@ impl Reading {
         self.colours.get(file).and_then(|f| f.get(hunk)?.get(line)).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether words were typed that are not saved. A field that was only opened has none.
+    pub fn has_unsaved_words(&self) -> bool {
+        self.edit.as_ref().is_some_and(|e| e.text.text != e.before)
+    }
+
     /// How many remarks would be posted.
     pub fn count(&self) -> usize {
         self.page.as_ref().map_or(0, |p| p.review().chosen().count())
@@ -280,7 +285,7 @@ impl State {
     /// Whether no words are being typed that would be lost. A field that was only opened is closed.
     pub(super) fn words_are_saved(&mut self, tx: &mut Tx) -> bool {
         let Some(reading) = &mut self.workflows.review else { return true };
-        if reading.edit.as_ref().is_some_and(|e| e.text.text != e.before) {
+        if reading.has_unsaved_words() {
             self.toast("Save the words that you type, or leave them with Esc", tx);
             return false;
         }
