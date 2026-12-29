@@ -11,6 +11,7 @@ use super::{By, LeftOut, Remark};
 use crate::agent::budget::{Limits, weighted_tokens};
 use crate::agent::finding::Severity;
 use crate::agent::orchestrator::{Isolated, SubAgentResult, run_subagent_with};
+use crate::agent::record::StageStatus;
 use crate::agent::redact::redact_secrets;
 use crate::agent::review::dispatch_read_only;
 use crate::agent::{AgentCtx, ToolExecResult, parse_frontmatter, tools};
@@ -213,8 +214,16 @@ fn reading(ctx: &AgentCtx) -> Vec<Value> {
     all.into_iter().filter(|t| matches!(t["name"].as_str(), Some("read_file" | "ripgrep"))).collect()
 }
 
-fn failed(result: SubAgentResult) -> Option<String> {
-    (!result.status.is_completed()).then(|| result.error.unwrap_or_else(|| result.status.words().to_string()))
+/// Why a conversation ended before it was done.
+struct Stopped {
+    why: String,
+    /// It used the turns or the tokens that it had.
+    at_limit: bool,
+}
+
+fn stopped(result: SubAgentResult) -> Option<Stopped> {
+    let at_limit = result.status == StageStatus::Truncated;
+    (!result.status.is_completed()).then(|| Stopped { why: result.error.unwrap_or_else(|| result.status.words().to_string()), at_limit })
 }
 
 /// What a reading of the change gave.
@@ -236,7 +245,7 @@ pub fn read(ctx: &AgentCtx, opened: &Opened, files: &[File]) -> Result<Read, Str
     }
     let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let budget = ctx.token_budget * 3 / 4 / (parts.len().max(1) as u64);
-    let results: Mutex<BTreeMap<usize, (Vec<Remark>, Option<String>)>> = Mutex::default();
+    let results: Mutex<BTreeMap<usize, (Vec<Remark>, Option<Stopped>)>> = Mutex::default();
     let work = || {
         loop {
             let at = next.fetch_add(1, Ordering::SeqCst);
@@ -258,18 +267,19 @@ pub fn read(ctx: &AgentCtx, opened: &Opened, files: &[File]) -> Result<Read, Str
         read.remarks.extend(remarks);
         lost.extend(stopped);
     }
-    if let Some(why) = lost.first() {
-        // What was found before it stopped still counts.
-        if lost.len() == all && read.remarks.is_empty() {
-            return Err(why.clone());
+    if let Some(first) = lost.first() {
+        // What was found before it stopped still counts. At its limit it had seen the whole part, and
+        // was still looking things up.
+        if lost.len() == all && read.remarks.is_empty() && lost.iter().all(|s| !s.at_limit) {
+            return Err(first.why.clone());
         }
-        read.notes.push(format!("{} of {all} part(s) of the change were not read to the end: {why}.", lost.len()));
+        read.notes.push(format!("The model did not finish {} of {all} part(s) of the change: {}.", lost.len(), first.why));
     }
     Ok(read)
 }
 
 /// The remarks on one part, and why the reading of it stopped before it was done.
-fn read_part(ctx: &AgentCtx, opened: &Opened, files: &[File], part: &str, budget: u64) -> (Vec<Remark>, Option<String>) {
+fn read_part(ctx: &AgentCtx, opened: &Opened, files: &[File], part: &str, budget: u64) -> (Vec<Remark>, Option<Stopped>) {
     let names: Vec<&str> = files.iter().take(200).map(|f| f.name.as_str()).collect();
     let about = format!("{}\n{}", opened.subject.title, opened.description);
     let about = crate::agent::markdown::clip(&redact_secrets(about.trim()), MAX_DESCRIPTION);
@@ -301,7 +311,7 @@ fn read_part(ctx: &AgentCtx, opened: &Opened, files: &[File], part: &str, budget
         (ToolExecResult { call_id: call_id.into(), content, is_error }, remarks.len() == MOST_OF_PART)
     };
     let result = run(ctx, "change-reader", READER, &seed, &["remark"], offered.clone(), budget, &mut dispatch);
-    let stopped = failed(result).filter(|_| remarks.len() < MOST_OF_PART);
+    let stopped = stopped(result).filter(|_| remarks.len() < MOST_OF_PART);
     (remarks, stopped)
 }
 
@@ -454,7 +464,7 @@ pub fn edit(ctx: &AgentCtx, opened: &Opened, remarks: Vec<Remark>, rules: &[Rema
     let result = run(ctx, "remark-editor", EDITOR, &seed, &["settle"], offered.clone(), budget, &mut dispatch);
     match answer {
         Some(decisions) => Ok(apply(remarks, &decisions, left_out)),
-        None => Err((failed(result).unwrap_or_else(|| "it gave no answer".into()), remarks)),
+        None => Err((stopped(result).map_or_else(|| "it gave no answer".into(), |s| s.why), remarks)),
     }
 }
 

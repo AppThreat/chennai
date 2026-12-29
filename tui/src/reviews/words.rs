@@ -7,7 +7,7 @@ use crate::agent::markdown::{code_span, inline, visible};
 use crate::agent::redact::redact_secrets;
 
 /// The most characters and sentences of a remark that a model writes.
-pub const MAX_WORDS: usize = 420;
+pub const MAX_WORDS: usize = 320;
 const MAX_SENTENCES: usize = 3;
 /// The mark in a comment that tells chennai later which remark it was.
 const MARK: &str = "<!-- chennai:";
