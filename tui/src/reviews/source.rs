@@ -143,6 +143,11 @@ fn own_git(folder: &Path, tool: Tool, reads: Option<&Path>, options: &[String], 
     for option in options {
         launch.args(["-c", option]);
     }
+    // The attributes of a change can name a filter that the user has set up. Only what goes to
+    // GitHub needs the settings of the user, such as a proxy, and it writes no files of the change.
+    if tool == Tool::Git {
+        launch.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+    }
     launch.args(args).env("GIT_LFS_SKIP_SMUDGE", "1").env("GIT_TERMINAL_PROMPT", "0");
     let output = launch.stdout(Stdio::null()).stderr(Errors::Piped).output().map_err(|e| format!("git: {e}"))?;
     if output.status.success() {

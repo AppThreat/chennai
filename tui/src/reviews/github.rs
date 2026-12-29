@@ -134,7 +134,8 @@ fn api(host: &str, args: &[&str], input: Option<&Value>) -> Result<Value, String
     }
     let mut running = launch.spawn().map_err(|e| format!("gh could not be started: {e}"))?;
     if let (Some(input), Some(mut stdin)) = (input, running.take_stdin()) {
-        stdin.write_all(input.to_string().as_bytes()).map_err(|e| format!("gh: {e}"))?;
+        // A gh that ended before it read this says why below.
+        let _ = stdin.write_all(input.to_string().as_bytes());
     }
     let output = running.wait_with_output().map_err(|e| format!("gh: {e}"))?;
     let answer = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
