@@ -9,6 +9,7 @@ fn draft() -> Draft {
         v: 0,
         rev: 1,
         op: Op::Set,
+        audience: Audience::Private,
         scope: Scope::Project,
         label: None,
         object: oid('a'),
@@ -47,7 +48,11 @@ fn unchecked(draft: &Draft) -> String {
 }
 
 fn parse(text: &str) -> Parsed {
-    parse_note(text, &me().key(), &oid('a'))
+    read_as(text, &me().key(), &oid('a'))
+}
+
+fn read_as(text: &str, key: &str, object: &str) -> Parsed {
+    parse_note(text, key, Audience::Private, object, &mut Checks::default())
 }
 
 fn refusal(text: &str) -> Refusal {
@@ -68,7 +73,7 @@ fn a_signed_fact_is_read_as_it_was_written() {
     assert!(!line.contains('\n'));
     let parsed = parse(&format!("{line}\n\n{line}\n"));
     assert!(parsed.refused.is_empty());
-    assert_eq!(parsed.records.len(), 2);
+    assert_eq!(parsed.records.len(), 1, "a line that is there twice is read once");
     let read = &parsed.records[0];
     assert_eq!((read.payload(), read.line(), read.key()), (&payload, line.as_str(), me().key().as_str()));
     assert_eq!(**read.payload(), with(|d| d.v = VERSION));
@@ -124,7 +129,7 @@ fn a_change_to_any_part_of_a_line_is_refused() {
 fn a_line_does_not_count_for_another_author_or_object() {
     let line = line(draft());
     let other = Signer::for_test(2).key();
-    let read = |text: &str, key: &str, object: &str| parse_note(text, key, object).refused;
+    let read = |text: &str, key: &str, object: &str| read_as(text, key, object).refused;
     assert_eq!(read(&line, &other, &oid('a')), [Refusal::OtherAuthor]);
     // With the other name put in, the signature is still that of the first author.
     assert_eq!(read(&line.replace(&me().key(), &other), &other, &oid('a')), [Refusal::Signature]);
@@ -405,9 +410,9 @@ fn two_copies_of_the_same_notes_give_the_same_facts_in_any_order() {
 fn facts_of_other_authors_and_objects_stay_apart() {
     let bob = Signer::for_test(2);
     let theirs = bob.sign(&Payload::new(with(|d| d.rev = 9)).unwrap()).unwrap();
-    let theirs = parse_note(&theirs, &bob.key(), &oid('a')).records.remove(0);
+    let theirs = read_as(&theirs, &bob.key(), &oid('a')).records.remove(0);
     let elsewhere = line(with(|d| (d.object, d.rev) = (oid('e'), 8)));
-    let elsewhere = parse_note(&elsewhere, &me().key(), &oid('e')).records.remove(0);
+    let elsewhere = read_as(&elsewhere, &me().key(), &oid('e')).records.remove(0);
     assert_eq!(current(&[record(|_| ()), theirs, elsewhere]).len(), 3);
 }
 
@@ -489,4 +494,67 @@ fn a_link_out_of_the_project_and_a_pipe_are_not_read() {
     }
     assert_eq!(files.hash("inner"), files.hash("in"));
     assert!(files.hash("in").is_some());
+}
+
+#[test]
+fn a_private_line_does_not_count_among_shared_facts() {
+    let private = line(draft());
+    let shared = line(with(|d| d.audience = Audience::Shared));
+    let read = |text: &str, audience| parse_note(text, &me().key(), audience, &oid('a'), &mut Checks::default());
+    assert_eq!(read(&private, Audience::Shared).refused, [Refusal::OtherAudience]);
+    assert_eq!(read(&shared, Audience::Private).refused, [Refusal::OtherAudience]);
+    let relabelled = private.replace("\"private\"", "\"shared\"");
+    assert_ne!(relabelled, private);
+    assert_eq!(read(&relabelled, Audience::Shared).refused, [Refusal::Signature]);
+
+    let shared = read(&shared, Audience::Shared).records.remove(0);
+    assert_eq!(union(&[record(|_| ())], &[shared]).len(), 2);
+}
+
+#[test]
+fn a_flood_of_bad_lines_ends_the_reading_of_a_ref() {
+    let good = line(draft());
+    let bad = |n: usize| me().sign_json(&format!("{{\"n\":{n}}}"));
+    let flood = |n: usize| (0..n).map(bad).collect::<Vec<_>>().join("\n");
+    let read = |text: &str, checks: &mut Checks| parse_note(text, &me().key(), Audience::Private, &oid('a'), checks);
+
+    let below = read(&format!("{}\n{good}", flood(MAX_FAILED_CHECKS - 1)), &mut Checks::default());
+    assert_eq!((below.records.len(), below.refused_lines), (1, MAX_FAILED_CHECKS - 1));
+
+    let mut checks = Checks::default();
+    let parsed = read(&format!("{good}\n{}\n{good}", flood(MAX_FAILED_CHECKS + 5)), &mut checks);
+    assert_eq!((parsed.records.len(), parsed.refused_lines), (1, MAX_FAILED_CHECKS));
+    assert_eq!(parsed.refused.len(), MAX_FAILED_CHECKS + 1);
+    assert_eq!(parsed.refused.last(), Some(&Refusal::Stopped));
+    let next = read(&good, &mut checks);
+    assert_eq!((next.records.len(), next.refused.as_slice()), (0, [Refusal::Stopped].as_slice()), "the notes of a ref share the limit");
+
+    // A line for another object has a good signature, and costs as much as a bad one.
+    let replayed = (0..=MAX_FAILED_CHECKS).map(|n| line(with(|d| (d.object, d.rev) = (oid('e'), n as u64 + 1))));
+    let parsed = read(&replayed.collect::<Vec<_>>().join("\n"), &mut Checks::default());
+    assert_eq!(parsed.refused.last(), Some(&Refusal::Stopped));
+
+    // Lines that cost nothing do not end the reading, and do not fill the memory with reasons.
+    let parsed = read(&format!("{}{good}", "x\n".repeat(50_000)), &mut Checks::default());
+    assert_eq!((parsed.records.len(), parsed.refused.len(), parsed.refused_lines), (1, MAX_REFUSALS, 50_000));
+}
+
+#[test]
+fn a_purge_keeps_forgotten_facts_forgotten() {
+    let old_copy = [record(|_| ()), record(|d| d.name = "other".into())];
+    let forgotten = record(|d| (d.rev, d.op) = (2, Op::Forget));
+    let kept = purged(&union(&old_copy, &[forgotten]));
+    assert_eq!(kept.len(), 2);
+    let gone = kept.iter().find(|r| r.payload().name == "login").unwrap();
+    assert_eq!(gone.payload().op, Op::Forget);
+    assert!(!gone.line().contains("First line") && !gone.line().contains("How a login works"));
+
+    let names = |records: &[Record]| current(records).iter().map(|r| r.payload().name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&union(&kept, &old_copy)), ["other"]);
+    assert_eq!(next_rev(&kept, "login"), 3);
+    let anew = record(|d| (d.rev, d.body) = (3, "new".into()));
+    let facts = current(&union(&[kept, vec![anew]].concat(), &old_copy));
+    assert_eq!(facts[0].payload().body, "new");
+    // Without the record that says to forget it, the fact comes back.
+    assert_eq!(names(&union(&current(&purged(&old_copy))[1..], &old_copy)), ["login", "other"]);
 }

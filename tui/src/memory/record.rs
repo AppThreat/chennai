@@ -13,7 +13,7 @@ use crate::shared::programs::RealPath;
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,10 @@ pub const MAX_FILE: u64 = 16 * 1024 * 1024;
 pub const MAX_REFS: usize = 32;
 /// A history rarely has more than one root. Any one of them is enough to find the project again.
 pub const MAX_ROOTS: usize = 32;
+/// The most lines of a ref that are refused after their signature was checked, which is what costs time.
+pub const MAX_FAILED_CHECKS: usize = 64;
+/// The most reasons that are kept for one note.
+pub const MAX_REFUSALS: usize = 100;
 
 /// The first word of a line.
 const MAGIC: &str = "chennai1";
@@ -56,6 +60,14 @@ pub enum Scope {
     Commit,
     Tag,
     Branch,
+}
+
+/// Whom a fact is for. It is signed, so that a private line that got out does not count as shared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Audience {
+    Private,
+    Shared,
 }
 
 /// Who worded the fact: the user, or the agent of the user.
@@ -88,6 +100,8 @@ pub struct Draft {
     /// One more with every change of this fact, see [`next_rev`].
     pub rev: u64,
     pub op: Op,
+    /// To share a private fact, make a new payload with this changed and sign it again.
+    pub audience: Audience,
     pub scope: Scope,
     /// The name of the tag or the branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -356,8 +370,8 @@ impl Record {
         &self.line
     }
 
-    fn fact(&self) -> (&str, &str, &str) {
-        (&self.payload.object, &self.payload.name, &self.key)
+    fn fact(&self) -> (&str, &str, &str, Audience) {
+        (&self.payload.object, &self.payload.name, &self.key, self.payload.audience)
     }
 
     /// The last part decides between two that differ in nothing else, so that all readers agree.
@@ -380,40 +394,101 @@ pub enum Refusal {
     Signature,
     /// Signed for another object than the one the note is attached to.
     OtherObject,
+    /// Signed as private and found among shared facts, or the other way round.
+    OtherAudience,
+    /// Too many lines of the ref failed, so the rest of the note was not read.
+    Stopped,
     /// Signed, and against the rules for a payload.
     Content,
+}
+
+impl Refusal {
+    /// Whether it can have cost the check of a signature.
+    fn after_check(self) -> bool {
+        !matches!(self, Refusal::TooLarge | Refusal::NotARecord | Refusal::OtherAuthor)
+    }
+}
+
+/// How many more lines of one ref may fail. Use one for all notes of a ref, since a ref can hold
+/// thousands of notes that each stay below the limit.
+#[derive(Debug)]
+pub struct Checks {
+    left: usize,
+}
+
+impl Default for Checks {
+    fn default() -> Self {
+        Checks { left: MAX_FAILED_CHECKS }
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct Parsed {
     pub records: Vec<Record>,
-    /// One for each line that was refused, or a single one for a note that is too large.
+    /// Why lines were refused, for the first [`MAX_REFUSALS`] of them, or [`Refusal::TooLarge`] alone
+    /// for a whole note. [`Refusal::Stopped`] comes last, and then `records` may lack later changes:
+    /// a writer must not put them in the place of the note.
     pub refused: Vec<Refusal>,
+    /// How many lines were refused, also those without a reason in `refused`.
+    pub refused_lines: usize,
 }
 
-/// Read the note attached to `expected_object`, from the ref of the author `expected_key`.
-pub fn parse_note(text: &str, expected_key: &str, expected_object: &str) -> Parsed {
+/// Read the note attached to `expected_object`, from the ref of the author `expected_key` that is for
+/// `expected_audience`. A line that is there twice is read once.
+pub fn parse_note(
+    text: &str,
+    expected_key: &str,
+    expected_audience: Audience,
+    expected_object: &str,
+    checks: &mut Checks,
+) -> Parsed {
     let mut parsed = Parsed::default();
     if text.len() > MAX_NOTE {
-        parsed.refused.push(Refusal::TooLarge);
+        (parsed.refused, parsed.refused_lines) = (vec![Refusal::TooLarge], 1);
         return parsed;
     }
     let author = public_key(expected_key);
+    // Copies of a good line would cost a check each and never fail.
+    let mut read = HashSet::new();
     // `lines` would drop a carriage return, which the signature does not cover.
     for line in text.split('\n').filter(|line| !line.is_empty()) {
-        let read = match &author {
-            Some(author) => parse_line(line, author, expected_key, expected_object),
+        if checks.left == 0 {
+            parsed.refused.push(Refusal::Stopped);
+            break;
+        }
+        if read.contains(line) {
+            continue;
+        }
+        let result = match &author {
+            Some(author) => parse_line(line, author, expected_key, expected_audience, expected_object),
             None => Err(Refusal::OtherAuthor),
         };
-        match read {
-            Ok(record) => parsed.records.push(record),
-            Err(why) => parsed.refused.push(why),
+        match result {
+            Ok(record) => {
+                read.insert(line);
+                parsed.records.push(record);
+            }
+            Err(why) => {
+                if why.after_check() {
+                    checks.left -= 1;
+                }
+                parsed.refused_lines += 1;
+                if parsed.refused.len() < MAX_REFUSALS {
+                    parsed.refused.push(why);
+                }
+            }
         }
     }
     parsed
 }
 
-fn parse_line(line: &str, author: &VerifyingKey, key: &str, object: &str) -> Result<Record, Refusal> {
+fn parse_line(
+    line: &str,
+    author: &VerifyingKey,
+    key: &str,
+    audience: Audience,
+    object: &str,
+) -> Result<Record, Refusal> {
     if line.len() > MAX_LINE {
         return Err(Refusal::TooLarge);
     }
@@ -437,12 +512,16 @@ fn parse_line(line: &str, author: &VerifyingKey, key: &str, object: &str) -> Res
     if draft.object != object {
         return Err(Refusal::OtherObject);
     }
+    if draft.audience != audience {
+        return Err(Refusal::OtherAudience);
+    }
     check(&draft).map_err(|_| Refusal::Content)?;
     Ok(Record { key: key.into(), payload: Payload(draft), line: line.into() })
 }
 
 /// The latest record of every fact, those that say to forget it included. Two copies of the same
-/// notes give the same result in either order. Facts of different authors or objects stay apart.
+/// notes give the same result in either order. Facts of different authors, objects
+/// or audiences stay apart.
 pub fn union(one: &[Record], other: &[Record]) -> Vec<Record> {
     let mut latest: BTreeMap<_, &Record> = BTreeMap::new();
     for record in one.iter().chain(other) {
@@ -459,6 +538,15 @@ pub fn current(records: &[Record]) -> Vec<Record> {
     let mut facts = union(records, &[]);
     facts.retain(|r| r.payload.op == Op::Set);
     facts
+}
+
+/// What a purge keeps: the latest record of each fact, and for a forgotten one the record that says
+/// so, which has its name and none of its text. A purge must not drop these. An older copy of the
+/// notes, on another machine of the user or on a server, still has the fact, and the next [`union`]
+/// would bring it back. The revisions would start again as well, so that a new fact of the same name
+/// would lose to the old one.
+pub fn purged(records: &[Record]) -> Vec<Record> {
+    union(records, &[])
 }
 
 /// The revision for the next change of the fact `name`, also of one that was forgotten.
