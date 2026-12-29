@@ -184,6 +184,9 @@ name them: `kept there, about another history: ...`, and the JSON has them in `k
 many facts it does not use for this reason. Your own ones are not added to the shared facts of that clone, because
 somebody else who can write to the remote could have copied them there from another project of yours.
 
+Trust goes by the history that was checked out when you gave it. On a branch with a history of its own, such as
+`gh-pages`, the facts of a trusted person are not used until you run `chennai memory trust` there too. `list` says so.
+
 ### Remove text for good
 
 `forget` and `unshare` leave the old text in the history of the notes in your repository. These take it out:

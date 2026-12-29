@@ -485,6 +485,12 @@ impl NoteStore {
                 trusted.push((person.key.clone(), person.name.clone()));
             } else if self.repo.is_shallow() {
                 self.note(format!("{} is trusted for some projects, and a shallow clone does not tell which one this is", person.name));
+            } else {
+                self.note(format!(
+                    "facts of {} are not used here, because the trust is for another history than the one that is checked out; \
+                     `chennai memory trust {} --name {:?}` adds this one",
+                    person.name, person.key, person.name
+                ));
             }
         }
         trusted.sort_by_key(|(_, name)| name.to_lowercase());

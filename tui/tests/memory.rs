@@ -729,6 +729,23 @@ fn a_clone_of_one_branch_loses_no_fact_about_another() {
 }
 
 #[test]
+fn trust_for_one_history_says_how_to_have_it_in_another() {
+    let (_world, alice, bob) = two_histories();
+    let key = alice.key();
+    bob.memory(&["distrust", &key]);
+    let trust = ["trust", key.as_str(), "--name", "Alice"];
+    bob.memory(&trust);
+    assert_eq!(bob.names(&[]).len(), 2);
+    bob.git(&["checkout", "-q", "gh-pages"]);
+    assert!(bob.names(&[]).is_empty());
+    let said = bob.memory(&["list"]);
+    assert!(said.contains("another history") && said.contains(&trust.join(" ").replace("Alice", "\"Alice\"")), "{said}");
+    bob.memory(&trust);
+    assert_eq!(bob.names(&[]).len(), 2);
+    assert!(!bob.memory(&["list"]).contains("another history"));
+}
+
+#[test]
 fn a_push_after_a_branch_was_deleted_loses_no_fact_about_it() {
     let (world, alice, bob) = two_histories();
     let key = alice.key();
