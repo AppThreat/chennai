@@ -384,6 +384,9 @@ while IFS= read -r line; do
     *'"cmd":"trace"'*) printf '{"ok":true,"data":%s}\n' "$(cat trace)" ;;
     *'"cmd":"guards"'*) printf '{"ok":true,"data":%s}\n' "$(cat guards)" ;;
     *'"cmd":"access"'*) printf '{"ok":true,"data":%s}\n' "$(cat access)" ;;
+    *'"cmd":"flows"'*) printf '{"ok":true,"data":%s}\n' "$(cat flows)" ;;
+    *'"kind":"entries"'*) printf '{"ok":true,"data":%s}\n' "$(cat entries)" ;;
+    *'"kind":"namedCalls"'*) printf '{"ok":true,"data":%s}\n' "$(cat namedCalls)" ;;
     *) echo '{"ok":false,"error":"unknown"}' ;;
   esac
 done

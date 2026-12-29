@@ -14,7 +14,7 @@ use super::export::{self, RootComponent};
 use super::finding::{regrade_record, Finding, FindingSet, RunProfile, Severity};
 use super::markdown;
 use super::proof::{Analyzer, ProofState};
-use super::record::{ChangeInfo, CheckedPath, Group, Scope, ThreatModelInfo, Verdict};
+use super::record::{ChangeInfo, CheckedPath, Group, Scope, ThreatModelInfo};
 use super::redact::redact_value;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -167,9 +167,7 @@ pub fn hidden_lines(selection: &Selection<'_>, view: &View) -> Vec<String> {
             ("not assessed", Some(ProofState::NotAssessed)),
             ("proven", Some(ProofState::Proven)),
         ];
-        let by_review = |f: &Finding| {
-            f.review.as_ref().is_some_and(|r| r.verdict == Verdict::Refuted)
-        };
+        let by_review = Finding::refuted;
         let counts: Vec<String> = set_aside
             .iter()
             .filter(|(_, count)| *count > 0)
@@ -973,6 +971,7 @@ pub mod tests {
                 ground: Some(RefutationGround::Sanitized),
                 reason: "The value is escaped first.".into(),
                 citations: vec![proven.sink.clone()],
+                check: Some(crate::agent::record::GroundCheck::verified("shown")),
             });
         }
         let mut document = render(SchemaVersion::V2, &ctx, "single", None, None);
@@ -983,6 +982,43 @@ pub mod tests {
         assert_eq!(refuted["asserted"], false);
         refuted["asserted"] = json!(true);
         assert!(!schema().is_valid(&document));
+    }
+
+    #[test]
+    fn a_finding_with_an_unverified_refutation_stays_in_every_report() {
+        use crate::agent::record::{GroundCheck, RefutationGround, Review, Verdict};
+        let ctx = run();
+        let before = render(SchemaVersion::V2, &ctx, "single", None, None);
+        for finding in &mut ctx.findings.lock().unwrap().findings {
+            finding.apply_review(Review {
+                verdict: Verdict::Refuted,
+                ground: Some(RefutationGround::Sanitized),
+                reason: "The value is escaped first.".into(),
+                citations: vec![finding.sink.clone()],
+                check: Some(GroundCheck::unverified("`escape(x)` does not show that the value is safe")),
+            });
+        }
+        let mut document = render(SchemaVersion::V2, &ctx, "single", None, None);
+        assert_valid(&document);
+        // Which is what `--fail-on` counts.
+        assert_eq!(document["totals"], before["totals"]);
+
+        let report = Report::parse(document.clone()).unwrap();
+        let proven = report.findings.iter().find(|f| f.proof.state == ProofState::Proven).unwrap();
+        assert!(proven.asserted && proven.disputed());
+        let text = ctx.findings.lock().unwrap().render_markdown();
+        assert!(text.contains(&proven.title) && text.contains("not verified"), "{text}");
+
+        // A report of an earlier chennai, where any refutation dismissed the finding.
+        for finding in document["findings"].as_array_mut().unwrap() {
+            finding["review"].as_object_mut().unwrap().remove("check");
+            finding["asserted"] = json!(false);
+            finding["confidence"] = json!("Low");
+        }
+        assert_valid(&document);
+        let report = Report::parse(document).unwrap();
+        let proven = report.findings.iter().find(|f| f.proof.state == ProofState::Proven).unwrap();
+        assert!(proven.asserted && proven.disputed(), "{proven:?}");
     }
 
     #[test]

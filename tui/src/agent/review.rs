@@ -3,11 +3,12 @@
 //! It runs from code after the pipeline, in a fresh conversation for every finding. It is given the
 //! claim and the proof, and none of the finder's words: no title, remediation, Process Note or role
 //! summary. Its system prompt and tools are built in, so no file of the analyzed project can
-//! replace them. A refutation counts only when the stage completed and every cited file and line
-//! exists inside the source root. Anything else leaves the finding not assessed.
+//! replace them. A verdict counts only when the stage completed and every cited file and line exists
+//! inside the source root. Anything else leaves the finding not assessed. A refutation dismisses the
+//! finding only when [`super::ground`] confirms its ground too.
 
 use crate::shared::programs::RealPath;
-use super::cwe::cwe_family;
+use super::ground;
 use crate::evidence::Evidence;
 use super::finding::{Finding, FindingSet, Location};
 use super::orchestrator::{run_subagent_with, Isolated};
@@ -107,6 +108,7 @@ pub fn run(
     jobs: usize,
 ) -> StageRun {
     warn_of_role_file(ctx, "refuter");
+    check_again(ctx);
     let pending: Vec<Finding> = {
         let findings = ctx.findings.lock().unwrap();
         findings.findings.iter().filter(|f| f.asserted && !f.reviewed()).cloned().collect()
@@ -160,11 +162,14 @@ pub fn run(
                 pending.iter().map(|f| f.id.as_str()).filter(|id| !settled.iter().any(|s| s == id)).collect();
             review_one(ctx, model, finding, &open, &role, &tools, limits)
         };
+        let review = checked(ctx, finding, review);
         {
             let mut status = status.lock().unwrap();
             *status = worst(*status, stage);
         }
-        eprintln!("[audit]   refuter: {} {}", finding.id, words(review.verdict));
+        let unverified = review.verdict == Verdict::Refuted && !review.dismisses();
+        let note = if unverified { ", not verified, so the finding stays" } else { "" };
+        eprintln!("[audit]   refuter: {} {}{note}", finding.id, words(review.verdict));
         {
             let mut findings = ctx.findings.lock().unwrap();
             if let Some(own) = findings.findings.iter_mut().find(|f| f.id == finding.id) {
@@ -196,15 +201,55 @@ pub fn run(
         };
         pending.iter().filter(|f| answered(&f.id)).count()
     };
+    let disputed = findings.findings.iter().filter(|f| f.disputed() && pending.iter().any(|p| p.id == f.id)).count();
+    let disputed = if disputed > 0 { format!(" ({disputed} of them not verified)") } else { String::new() };
     StageRun {
         status: *status.lock().unwrap(),
         summary: format!(
-            "reviewed {} finding(s): {} upheld, {} refuted, {} not assessed",
+            "reviewed {} finding(s): {} upheld, {} refuted{disputed}, {} not assessed",
             pending.len(),
             count(Verdict::Upheld),
             count(Verdict::Refuted),
             count(Verdict::NotAssessed),
         ),
+    }
+}
+
+/// A review with what code says about the ground, when it is a refutation. The engine can take a while,
+/// so no lock is held.
+fn checked(ctx: &AgentCtx, finding: &Finding, mut review: Review) -> Review {
+    if review.verdict == Verdict::Refuted {
+        let others = other_claims(&ctx.findings.lock().unwrap(), finding);
+        review.check = Some(ground::check(ctx, finding, &others, &review));
+    }
+    review
+}
+
+/// Check the refutations of earlier runs again. What they rest on, such as the check before a route,
+/// can have changed while the code of the finding did not. Those of a threat model rule were just
+/// decided, and only such a rule verifies their grounds.
+fn check_again(ctx: &AgentCtx) {
+    let of_a_rule = |r: &Review| {
+        r.dismisses() && matches!(r.ground, Some(RefutationGround::OutOfScope | RefutationGround::TrustedInput))
+    };
+    let mut refuted: Vec<Finding> = {
+        let findings = ctx.findings.lock().unwrap();
+        let earlier = |f: &&Finding| {
+            f.review.as_ref().is_some_and(|r| r.verdict == Verdict::Refuted && !of_a_rule(r))
+        };
+        findings.findings.iter().filter(earlier).cloned().collect()
+    };
+    // A duplicate stands on another claim, so that one is settled first.
+    refuted.sort_by_key(|f| f.review.as_ref().is_some_and(|r| r.ground == Some(RefutationGround::Duplicate)));
+    for finding in refuted {
+        let Some(review) = finding.review.clone() else { continue };
+        let review = checked(ctx, &finding, review);
+        let mut findings = ctx.findings.lock().unwrap();
+        if let Some(own) = findings.findings.iter_mut().find(|f| f.id == finding.id) {
+            own.apply_review(review);
+            own.restore_confidence();
+        }
+        findings.rank();
     }
 }
 
@@ -222,6 +267,7 @@ fn not_assessed(reason: impl Into<String>) -> Review {
         ground: None,
         reason: reason.into(),
         citations: Vec::new(),
+        check: None,
     }
 }
 
@@ -300,7 +346,7 @@ fn review_one(
 /// disagree settle nothing.
 pub fn record(ctx: &AgentCtx, input: &Value) -> Result<String, String> {
     let evidence = ctx.tool_env().evidence();
-    let mut findings = ctx.findings.lock().unwrap();
+    let findings = ctx.findings.lock().unwrap();
     let id = input.get("finding_id").and_then(Value::as_str).unwrap_or_default();
     let finding = findings.findings.iter().find(|f| f.id == id).cloned();
     let finding = finding.ok_or_else(|| format!("there is no finding {}", one_line(id, 40)))?;
@@ -308,16 +354,21 @@ pub fn record(ctx: &AgentCtx, input: &Value) -> Result<String, String> {
         return Err("the finding is refuted already".into());
     }
     let others = other_claims(&findings, &finding);
+    drop(findings);
     let mut review = parse_review(ctx.source_root.as_deref(), &evidence, &finding, &others, input)?;
     if finding.review.as_ref().is_some_and(|earlier| earlier.verdict != review.verdict) {
         review = not_assessed("two reviews gave different verdicts");
     }
+    let review = checked(ctx, &finding, review);
     let verdict = format!("{:?}", review.verdict);
+    let mut findings = ctx.findings.lock().unwrap();
     for finding in findings.findings.iter_mut().filter(|f| f.id == id) {
         finding.apply_review(review.clone());
     }
     findings.rank();
-    Ok(format!("Verdict recorded: {verdict}."))
+    let stays = review.check.as_ref().filter(|_| !review.dismisses());
+    let stays = stays.map(|c| format!(" It is not verified, so the finding stays: {}.", c.reason)).unwrap_or_default();
+    Ok(format!("Verdict recorded: {verdict}.{stays}"))
 }
 
 /// A read-only tool call of a built-in stage. A tool that was not offered is not run, and input
@@ -595,20 +646,10 @@ fn parse_review(
     if verdict == Verdict::Refuted && citations.is_empty() {
         return Err("a refutation needs a citation of a file and line".into());
     }
-    if ground == Some(RefutationGround::Duplicate) {
-        let family = |f: &Finding| f.cwe.as_deref().map(cwe_family);
-        let cites_other = others.iter().any(|other| {
-            !other.refuted()
-                && family(other) == family(finding)
-                && citations
-                    .iter()
-                    .any(|c| c.file == other.sink.file && c.line == other.sink.line)
-        });
-        if !cites_other {
-            return Err("a duplicate has to cite the sink of another listed claim of the same kind".into());
-        }
+    if ground == Some(RefutationGround::Duplicate) && ground::duplicated(finding, others, &citations).is_none() {
+        return Err("a duplicate has to cite the sink of another listed claim of the same kind".into());
     }
-    Ok(Review { verdict, ground, reason, citations })
+    Ok(Review { verdict, ground, reason, citations, check: None })
 }
 
 /// A line of a regular file inside the source root, reached without a symlink or `..`.
@@ -677,6 +718,7 @@ pub(crate) mod tests {
         AgentEvent, ContentBlock, EventSink, LlmProvider, Message, ProviderError, TurnRequest,
         TurnResult,
     };
+    use crate::agent::record::CheckState;
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
 
@@ -888,7 +930,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn planted_false_positives_are_refuted_and_true_positives_survive() {
+    fn a_rule_dismisses_and_the_word_of_the_refuter_alone_does_not() {
         let dir = project();
         std::fs::create_dir(dir.path().join(".chennai")).unwrap();
         std::fs::write(
@@ -930,17 +972,28 @@ pub(crate) mod tests {
         assert_eq!(apply_scope_rules(&ctx, &model), 1);
         let stage = run(&ctx, Some(&model), None, 6, 1);
         assert_eq!(stage.status, StageStatus::Completed, "{}", stage.summary);
+        assert!(stage.summary.contains("4 refuted (4 of them not verified)"), "{}", stage.summary);
 
         for ((file, ground), id) in cases.iter().zip(&ids) {
             let f = get(&ctx, id);
             let review = f.review.clone().unwrap();
             assert_eq!(review.ground, *ground, "{file}");
-            assert_eq!(f.asserted, ground.is_none(), "{file}");
-            if ground.is_some() {
-                assert_eq!((review.verdict, f.confidence), (Verdict::Refuted, Confidence::Low));
-            } else {
-                assert_eq!((review.verdict, f.confidence), (Verdict::Upheld, Confidence::Confirmed));
-            }
+            let by_rule = *ground == Some(RefutationGround::OutOfScope);
+            assert_eq!((f.asserted, f.refuted()), (!by_rule, by_rule), "{file}");
+            let confidence = if by_rule { Confidence::Low } else { Confidence::Confirmed };
+            let verdict = if ground.is_some() { Verdict::Refuted } else { Verdict::Upheld };
+            assert_eq!((review.verdict, f.confidence), (verdict, confidence), "{file}");
+            // The project has no atom, and the reason says what that leaves open.
+            let open = review.check.filter(|c| c.state == CheckState::Unverified).map(|c| c.reason);
+            let says = match ground {
+                Some(RefutationGround::TrustedInput) => "only a rule of the threat model",
+                Some(RefutationGround::OutOfScope) | None => {
+                    assert_eq!(open, None, "{file}");
+                    continue;
+                }
+                Some(_) => "could not be checked: this project has no atom",
+            };
+            assert!(open.as_ref().is_some_and(|o| o.contains(says)), "{file}: {open:?}");
         }
         // One conversation per finding the rules did not settle, each of one turn.
         assert_eq!(seen.lock().unwrap().len(), 5);
@@ -1102,7 +1155,8 @@ pub(crate) mod tests {
     fn a_resumed_run_keeps_answers_and_asks_again_about_the_rest() {
         let dir = project();
         let script: Script = Box::new(|seen| {
-            if seen.seed().contains("src/dead.py") {
+            // The other claim is listed too, in another form.
+            if seen.seed().contains("\"file\": \"src/dead.py\"") {
                 return verdict(seen, "refuted", "dead_code", "src/dead.py", 1);
             }
             Reply::Fail
@@ -1122,8 +1176,8 @@ pub(crate) mod tests {
         finding(&second, "src/dead.py", "CWE-78", ProofState::Proven);
         run(&second, None, None, 4, 1);
 
-        assert!(get(&second, &dead).refuted());
-        assert!(!get(&second, &dead).asserted);
+        let kept = get(&second, &dead);
+        assert!(kept.disputed() && kept.asserted);
         assert_eq!(get(&second, &live).review.unwrap().verdict, Verdict::Upheld);
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 1);

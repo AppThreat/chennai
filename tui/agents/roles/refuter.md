@@ -17,7 +17,7 @@ The code at the claimed places is given to you, so do not read it again. Fetch o
 
 Answer with `review_finding`, once, for the finding id you were given. Keep the reason to three sentences, and do not repeat the claim.
 
-Use `refuted` only when you have read the code that shows it. Give the ground, a short reason, and in `citations` the file and line of each piece of code the reason rests on. Chennai checks that every cited place exists; a refutation without one does not count. A name that sounds safe, such as `sanitize`, is not evidence: read what it does.
+Use `refuted` only when you have read the code that shows it. Give the ground, a short reason, and in `citations` the file and line of each piece of code the reason rests on. Chennai checks that every cited place exists; a refutation without one does not count. It then checks the ground against its own analysis, and a finding whose refutation it cannot confirm stays in the report for a person to decide. A name that sounds safe, such as `sanitize`, is not evidence: read what it does.
 
 Use `upheld` when you looked and found no reason against the claim. In `citations`, give the place where a check belongs and is missing, if there is one such place.
 

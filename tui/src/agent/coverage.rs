@@ -85,6 +85,7 @@ pub fn assess(run: Run<'_>) -> Coverage {
     let unanswered = count(&|f| {
         f.review.as_ref().is_some_and(|r| r.verdict == Verdict::NotAssessed)
     });
+    let disputed = count(&Finding::disputed);
     let unreviewed = count(&|f| f.asserted && f.review.is_none());
     let unreproduced = count(&|f| {
         f.asserted
@@ -99,6 +100,7 @@ pub fn assess(run: Run<'_>) -> Coverage {
         (failed, "claim(s) could not be checked because the analyzer failed."),
         (unchecked, "claim(s) were not checked by an analyzer."),
         (unanswered, "review(s) did not reach an answer."),
+        (disputed, "refutation(s) could not be verified, so their findings stay."),
         (unreviewed, "asserted finding(s) were not reviewed by a refuter."),
         (unreproduced, "asserted finding(s) were not tested by running a reproducer."),
     ] {

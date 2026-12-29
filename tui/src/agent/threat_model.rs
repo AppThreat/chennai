@@ -8,7 +8,7 @@
 
 use super::cwe::cwe_family;
 use super::finding::{Finding, Severity};
-use super::record::{RefutationGround, Review, ThreatModelInfo, Verdict};
+use super::record::{GroundCheck, RefutationGround, Review, ThreatModelInfo, Verdict};
 use super::shell::confine_path;
 use super::Backend;
 use crate::engine::Engine;
@@ -279,6 +279,7 @@ impl ThreatModel {
                     self.path, finding.sink.file
                 ),
                 citations: vec![finding.sink.clone()],
+                check: Some(GroundCheck::verified("a rule of the project's threat model says so")),
             });
         }
         let tag = finding.source.tag.as_deref()?;
@@ -290,6 +291,7 @@ impl ThreatModel {
                 self.path
             ),
             citations: vec![finding.source.clone()],
+            check: Some(GroundCheck::verified("a rule of the project's threat model says so")),
         })
     }
 

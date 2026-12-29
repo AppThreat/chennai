@@ -130,10 +130,30 @@ The [reports](reports.md), the working note, and the reconciling run profile
 Refuter. After the pipeline, each asserted finding goes to a new conversation that tries to
 disprove it. The refuter gets the claim and the analyzer's proof, but not the title, the notes or
 anything else the finder wrote. It has read-only tools, and the analyzed project cannot replace its
-prompt. A refutation needs a reason from a fixed list, such as `sanitized` or `dead_code`, and it
-counts only when every file and line it cites exists. A refuted finding is no longer asserted, and
-stays in `report.json` and `report.detailed.md` with the reason. The refuter is a model too and can be
-wrong, so read those reasons. When it gives no valid answer, the finding is marked as not assessed.
+prompt. A refutation needs a ground from a fixed list, and every file and line it cites has to exist.
+When the refuter gives no valid answer, the finding is marked as not assessed.
+
+The refuter is a model too and can be wrong, so chennai then checks the ground in code. Only a verified
+refutation dismisses the finding: it is no longer asserted, and stays in `report.json` and
+`report.detailed.md` with the reason. With an unverified refutation the finding stays as it was, with
+its severity and confidence. It is in every report with a note, `--fail-on` counts it, and
+`chennai triage baseline` leaves it out, so that a person decides about it. `review.check` in
+`report.json` has the `state`, `verified` or `unverified`, and the reason.
+
+| Ground          | Verified when |
+| --------------- | ------------- |
+| `sanitized`     | Every value that reaches the sink passes a check that limits it to known values, such as a look into a fixed list, or is bound as a parameter of an SQL statement. A length check or a function with a safe name is not enough. The program may also make every value itself. |
+| `authorized`    | Every route that leads to the code refuses callers without a right, such as a role, before the code runs. A check that only asks for a login is not enough. |
+| `dead_code`     | No route, entry point or call leads to the function, others cannot call it, and no other line of the project names it. |
+| `test_code`     | The build tool keeps the file for tests, such as `_test.go`, or it is in a folder of tests or examples and nothing outside of them runs it. |
+| `duplicate`     | The citation is the sink of another listed finding with the same weakness. |
+| `trusted_input`, `out_of_scope` | Only a rule of the threat model says so (see below). The word of the refuter is never enough. |
+
+`sanitized`, `authorized` and `dead_code`, and `test_code` in most languages, need an atom. A project
+that chennai reads with golem, rusi, kosi, dosai or blint alone has none, so there these refutations stay
+unverified and the reason says what could not be checked. The same holds when the engine fails, stops at a limit or
+cannot tell where a value comes from. A resumed audit checks earlier refutations again, and a refutation
+in the report of an earlier chennai, which made no such check, counts as unverified.
 
 Threat model. `chennai threat-model init ./app` writes a draft of `.chennai/threat-model.md` from
 what the analyzer reports, without a model, and never overwrites a file. Edit it to say what the

@@ -365,7 +365,7 @@ pub(crate) fn explanation_from(finding: &Finding, sources: &mut Sources, how: &s
     }
     if let Some(triage) = &f.triage {
         out.text(2, format!("Decision: {}.", triage.words()));
-    } else if !f.reviewed() {
+    } else if !f.reviewed() || f.disputed() {
         out.text(2, to_check(f));
         out.text(2, format!("Then record it: {how}"));
     }

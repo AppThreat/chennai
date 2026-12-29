@@ -570,6 +570,17 @@ fn run_explain(id: &str, path: &Path, report: Option<&Path>) -> Result<String, S
     Ok(agent::explain::explain(agent::triage::find(&report, id)?, root.to_str()))
 }
 
+/// What a baseline says about the findings that it leaves out.
+fn disputed_words(report: &Report) -> String {
+    match agent::triage::left_out(report) {
+        0 => String::new(),
+        n => format!(
+            " {n} finding(s) are left out, because their refutation is not verified. Decide about them with \
+             `chennai triage accept` or `chennai triage dismiss`."
+        ),
+    }
+}
+
 /// `chennai triage`. Returns the text for stdout.
 fn run_triage(action: Option<&TriageCommand>, path: &Path, report: Option<&Path>) -> Result<String, String> {
     use agent::triage::{self, Decisions, POSTPONE_DAYS, Triage, TriageState};
@@ -598,12 +609,12 @@ fn run_triage(action: Option<&TriageCommand>, path: &Path, report: Option<&Path>
             let mut baseline = Decisions::default();
             let count = baseline.add_baseline(&report)?;
             baseline.write_baseline(file)?;
-            return Ok(format!("{count} finding(s) are in {}.", file.display()));
+            return Ok(format!("{count} finding(s) are in {}.{}", file.display(), disputed_words(&report)));
         }
         TriageCommand::Baseline { output: None } => {
             let count = decisions.add_baseline(&report)?;
             decisions.save(&root)?;
-            return Ok(format!("{count} finding(s) are known now. The next run leaves them out."));
+            return Ok(format!("{count} finding(s) are known now. The next run leaves them out.{}", disputed_words(&report)));
         }
     };
     let finding = triage::find(&report, id)?;

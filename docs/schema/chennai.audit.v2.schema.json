@@ -570,7 +570,7 @@
         },
         "asserted": {
           "type": "boolean",
-          "description": "Proven, or matched or unchecked (error, not_assessed) with a confidence above Low, not refuted by a review, and not dismissed, postponed or in a baseline. Reports and the benchmark judge asserted findings."
+          "description": "Proven, or matched or unchecked (error, not_assessed) with a confidence above Low, not refuted by a review on a verified ground, and not dismissed, postponed or in a baseline. Reports and the benchmark judge asserted findings."
         },
         "source": {
           "$ref": "#/$defs/location"
@@ -810,6 +810,10 @@
                         "verdict": {
                           "const": "refuted"
                         }
+                      },
+                      "not": {
+                        "required": ["check"],
+                        "properties": {"check": {"properties": {"state": {"const": "unverified"}}}}
                       }
                     }
                   }
@@ -860,6 +864,10 @@
                   "verdict": {
                     "const": "refuted"
                   }
+                },
+                "not": {
+                  "required": ["check"],
+                  "properties": {"check": {"properties": {"state": {"const": "unverified"}}}}
                 }
               }
             }
@@ -1069,6 +1077,19 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/location"
+          }
+        },
+        "check": {
+          "type": "object",
+          "description": "What code found out about the ground of a refutation. Only a verified one dismisses the finding. Absent for other verdicts, and in reports of an earlier chennai, where every refutation dismissed the finding.",
+          "additionalProperties": false,
+          "required": ["state", "reason"],
+          "properties": {
+            "state": {"enum": ["verified", "unverified"]},
+            "reason": {
+              "type": "string",
+              "description": "What confirms the ground, or what speaks against it or could not be checked."
+            }
           }
         }
       }

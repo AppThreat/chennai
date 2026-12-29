@@ -268,8 +268,9 @@ pub fn review_words(f: &Finding) -> String {
             "upheld (a refuter looked for a reason against it and found none)".to_string()
         }
         Verdict::Refuted => format!(
-            "refuted by the refuter{}",
-            review.ground.map(|g| format!(" ({})", ground_words(g))).unwrap_or_default()
+            "refuted by the refuter{}{}",
+            review.ground.map(|g| format!(" ({})", ground_words(g))).unwrap_or_default(),
+            if review.dismisses() { "" } else { ", which is not verified, so the finding stays" }
         ),
         Verdict::NotAssessed => "not assessed (the refuter reached no answer)".to_string(),
     }
@@ -469,6 +470,10 @@ fn detailed_finding(out: &mut String, report: &Report, f: &Finding, level: usize
         if !review.citations.is_empty() {
             let cited: Vec<String> = review.citations.iter().map(location).collect();
             out.push_str(&format!("- **Cited:** {}\n", cited.join(", ")));
+        }
+        if let Some(check) = &review.check {
+            let state = if review.dismisses() { "Verified" } else { "Not verified" };
+            out.push_str(&format!("- **{state}:** {}\n", inline(&check.reason)));
         }
         out.push('\n');
     }

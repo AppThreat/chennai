@@ -170,6 +170,17 @@ pub const OWN_ANALYZER: &str = "chennai";
 /// Give a finding of an earlier chennai the state it has now. Those versions called a match of
 /// their own rules proven. The fingerprint stays, so what a person decided about it stays.
 pub(crate) fn regrade_record(record: &mut serde_json::Value) {
+    regrade_match(record);
+    // An earlier chennai dismissed what the refuter refuted without a check of the ground.
+    let unchecked = record["review"]["verdict"] == "refuted" && record["review"].get("check").is_none();
+    if unchecked && let Ok(mut finding) = serde_json::from_value::<Finding>(record.clone()) {
+        finding.restore_confidence();
+        record["confidence"] = serde_json::json!(finding.confidence);
+        record["asserted"] = finding.asserted.into();
+    }
+}
+
+fn regrade_match(record: &mut serde_json::Value) {
     let proof = &record["proof"];
     let ours = proof["kind"] == "evidence" && proof["state"] == "proven" && proof["analyzer"]["name"] == OWN_ANALYZER;
     if !ours {
@@ -200,9 +211,16 @@ impl Finding {
         })
     }
 
-    /// Whether the refuter, or a rule of the threat model, refuted the finding.
+    /// Whether the finding is dismissed: by a rule of the threat model, or by the refuter on a ground
+    /// that code confirmed.
     pub fn refuted(&self) -> bool {
-        self.review.as_ref().is_some_and(|r| r.verdict == Verdict::Refuted)
+        self.review.as_ref().is_some_and(Review::dismisses)
+    }
+
+    /// Whether the refuter refuted the finding on a ground that nothing confirmed. It then stands as if
+    /// it had not been refuted, and a person has to decide.
+    pub fn disputed(&self) -> bool {
+        self.review.as_ref().is_some_and(|r| r.verdict == Verdict::Refuted && !r.dismisses())
     }
 
     /// Whether the review reached an answer.
@@ -210,9 +228,19 @@ impl Finding {
         self.review.as_ref().is_some_and(|r| r.verdict != Verdict::NotAssessed)
     }
 
-    /// Record what the review made of the finding. A refuted finding is not asserted.
+    /// Record what the review made of the finding. One that is refuted on a confirmed ground is not
+    /// asserted.
     pub fn apply_review(&mut self, review: Review) {
         self.review = Some(review);
+        self.cap_confidence();
+    }
+
+    /// Undo what a refutation that no longer counts did to the confidence. Only asserted findings are
+    /// reviewed, and what they were claimed with is not kept, so they become plausible.
+    pub fn restore_confidence(&mut self) {
+        if self.disputed() && self.confidence == Confidence::Low {
+            self.confidence = Confidence::Plausible;
+        }
         self.cap_confidence();
     }
 
@@ -289,6 +317,9 @@ impl Finding {
         }
         // So are the decisions that count.
         finding.triage = None;
+        if finding.review.as_ref().is_some_and(|r| r.check.is_none()) {
+            finding.restore_confidence();
+        }
         if finding.fingerprint.is_empty() {
             finding.settle(source_root);
         } else {
@@ -349,8 +380,9 @@ impl Finding {
             self.origin = Some(Origin::Rules);
         }
         let strength = |f: &Finding| match f.review.as_ref().map(|r| r.verdict) {
-            Some(Verdict::Refuted) => 3,
-            Some(Verdict::Upheld) => 2,
+            Some(Verdict::Refuted) if f.refuted() => 4,
+            Some(Verdict::Upheld) => 3,
+            Some(Verdict::Refuted) => 2,
             Some(Verdict::NotAssessed) => 1,
             None => 0,
         };
@@ -367,6 +399,7 @@ impl Finding {
                 ground: None,
                 reason: "the finding was reported again at a place the review did not see".into(),
                 citations: Vec::new(),
+                check: None,
             });
             confidence = Some(unreviewed.confidence.clone());
         }
@@ -1198,6 +1231,29 @@ mod tests {
             ground: Some(crate::agent::record::RefutationGround::DeadCode),
             reason: "nothing calls it".into(),
             citations: vec![],
+            check: Some(crate::agent::record::GroundCheck::verified("shown")),
+        }
+    }
+
+    #[test]
+    fn an_unverified_refutation_changes_nothing_but_the_note() {
+        use crate::agent::record::GroundCheck;
+        let unverified = || Review { check: Some(GroundCheck::unverified("a caller")), ..refutation() };
+        let mut found = proven("a.rs", 5);
+        let before = (found.asserted, found.confidence.clone(), found.severity.clone());
+        found.apply_review(unverified());
+        assert_eq!((found.asserted, found.confidence.clone(), found.severity.clone()), before);
+        assert!(found.disputed() && !found.refuted());
+
+        // A verified one wins over it, whichever of the two comes first.
+        let mut dismissed = proven("a.rs", 5);
+        dismissed.apply_review(refutation());
+        for (a, b) in [(&found, &dismissed), (&dismissed, &found)] {
+            let mut set = FindingSet::new();
+            set.add(a.clone());
+            set.add(b.clone());
+            assert_eq!(set.findings.len(), 1);
+            assert!(set.findings[0].refuted() && !set.findings[0].asserted);
         }
     }
 

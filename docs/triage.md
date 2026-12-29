@@ -32,6 +32,9 @@ To start with a project that has many findings, record them as known and look on
 chennai triage baseline
 ```
 
+A baseline leaves out findings that the refuter of an audit refuted on a ground that chennai could not
+[verify](audit.md#checking-the-findings), and says how many there are. Accept or dismiss them yourself.
+
 `chennai triage baseline --output baseline.json` writes them to a file for other machines, which `scan` and
 `audit` read with `--baseline baseline.json`. Whoever can edit that file can hide findings, so in CI take it from
 the target branch and not from the pull request.

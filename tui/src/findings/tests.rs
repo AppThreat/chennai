@@ -723,7 +723,7 @@ fn one_flow_under_two_fingerprints_is_listed_once() {
     let mut agents = finding("Input reaches a command", ("app.go", 3), Severity::Low, &[("app.go", 1, "a()")]);
     agents.fingerprint = "v1:other".into();
     agents.origin = Some(Origin::Agent);
-    agents.apply_review(Review { verdict: Verdict::Upheld, ground: None, reason: "r".into(), citations: Vec::new() });
+    agents.apply_review(Review { verdict: Verdict::Upheld, ground: None, reason: "r".into(), citations: Vec::new(), check: None });
 
     let mut all = vec![rules.clone()];
     assert_eq!(merge_into(&mut all, std::slice::from_ref(&agents)), (0, 1));

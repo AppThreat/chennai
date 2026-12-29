@@ -131,7 +131,7 @@ fn counts(shown: &[&Finding]) -> String {
         *counts.entry(&finding.severity).or_default() += 1;
     }
     let each: Vec<String> = counts.iter().map(|(s, n)| format!("{n} {}", severity_name(s))).collect();
-    let open = shown.iter().filter(|f| !f.reviewed()).count();
+    let open = shown.iter().filter(|f| !f.reviewed() || f.disputed()).count();
     let state = match open {
         0 => "All of them were reviewed.".to_string(),
         n if n == shown.len() => "Nobody has reviewed them yet, so read each one before you act on it.".into(),
@@ -268,7 +268,7 @@ fn finding_section(out: &mut String, f: &Finding, code: &mut Code) {
     ));
     if let Some(triage) = &f.triage {
         out.push_str(&format!("<p>Decision: {}.</p>\n", text(&triage.words())));
-    } else if !f.reviewed() {
+    } else if !f.reviewed() || f.disputed() {
         let id = text(&f.id);
         out.push_str(&format!(
             "<p>{}</p>\n<p>Then record it with <code>chennai triage accept {id}</code> or <code>chennai triage dismiss {id} --reason &quot;...&quot;</code>.</p>\n",
