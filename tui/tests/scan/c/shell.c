@@ -43,6 +43,13 @@ static void ping_times(const char *text)
     system(times);
 }
 
+static void ping_sized(const char *text)
+{
+    char sized[64];
+    snprintf(sized, sizeof sized, "ping -s %ld localhost", strtol(text, NULL, 10));
+    system(sized);
+}
+
 static void run_listed(const char *name)
 {
     if (strcmp(name, "ls") != 0 && strcmp(name, "ps") != 0)
@@ -77,6 +84,7 @@ int main(int argc, char **argv)
     trace(argv[1]);
     ping_often(argv[1]);
     ping_times(argv[1]);
+    ping_sized(argv[1]);
     run_listed(argv[1]);
     run_unlisted(argv[1]);
     run_ping(argv[1]);

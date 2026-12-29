@@ -153,6 +153,7 @@ pub const TO_NUMBER: &[&str] = &[
     "Long.parseLong", "Long.valueOf", "UUID.fromString", "strconv.Atoi", "strconv.ParseInt",
     "int.Parse", "Guid.Parse", "Convert.ToInt32", "intval", "uuid.UUID",
     "atoi", "atol", "atoll", "atof", "std::stoi", "std::stol", "std::stoll", "std::stoul", "stoi", "stol", "stoul",
+    "strtol", "strtoul", "strtoll", "strtoull", "strtod", "strtof", "strtold",
 ];
 
 /// Matching against a pattern, which often is a list of allowed values.
