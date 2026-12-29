@@ -1,0 +1,28 @@
+tui/src/reviews/model.rs
+  s_0ee19365910653::t_c0910f16216a94 76-81,296-299,303,351-354,357-365,594
+gui/src/state/workflows.rs
+  s_0ee19365910653::t_c0910f16216a94 284
+tui/src/reviews/github.rs
+  s_0ee19365910653::t_c0910f16216a94 125-137,152,216,222,304-309
+  s_0ee19365910653::t_4cc6951edb58e6 310-311
+gui/src/state/review.rs
+  s_0ee19365910653::t_c0910f16216a94 146-150,288
+tui/src/reviews/source.rs
+  s_0ee19365910653::t_c0910f16216a94 118-127,135-138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "144fcc195c51a8a92023ddcdad08ee469c942a72",
+  "prompts": {},
+  "sessions": {
+    "s_0ee19365910653": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "46ff764a-a846-4795-b896-768342cc7cb7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
