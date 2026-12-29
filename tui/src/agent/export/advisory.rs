@@ -7,7 +7,6 @@ use crate::agent::finding::{Confidence, Finding};
 use crate::agent::markdown::{
     code_span, fence, impact, inline, place, proof_runs, review_words, reproduction_words, steps,
 };
-use crate::agent::record::Verdict;
 use crate::agent::report::{Report, View, select};
 
 const NOTICE: &str = "> **Draft. A person must review and send this.** Chennai, an automated \
@@ -32,7 +31,7 @@ pub fn render(
         .filter(|f| {
             f.confidence == Confidence::Confirmed
                 && f.asserted
-                && !f.review.as_ref().is_some_and(|r| r.verdict == Verdict::Refuted)
+                && !f.refuted()
         })
         // The id was checked to be `F-` and hex digits, so it is safe in a file name.
         .map(|f| (format!("advisory-{}.md", f.id), draft(report, f, root)))

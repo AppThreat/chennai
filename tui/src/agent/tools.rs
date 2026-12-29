@@ -116,7 +116,8 @@ pub fn review_finding_tool() -> Value {
     json!({
         "name": "review_finding",
         "description": "Give your verdict on the finding under review. A refutation needs a ground and at \
-least one citation of a file and line that exist in the source root.",
+least one citation of a file and line that exist in the source root. The ground is then checked in code, \
+and the finding stays when that does not confirm it.",
         "input_schema": {
             "type": "object",
             "properties": {

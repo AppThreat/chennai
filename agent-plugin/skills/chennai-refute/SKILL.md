@@ -12,7 +12,7 @@ An agent that did not make the finding should do this. In Claude Code, start the
 1. `get_findings` lists what was recorded, and with an id it gives the bare claim. Start from the claim, not from the title.
 2. Read the code at the source, the sink and each step between them. Look at who calls it and what the callers check.
 3. Record the answer with `review_finding`:
-   - `refuted`, with a ground and the file and line of the code that shows it. A name such as `sanitize` is not evidence, so read what the function does.
+   - `refuted`, with a ground and the file and line of the code that shows it. A name such as `sanitize` is not evidence, so read what the function does. Chennai checks the ground itself. When its answer says "not verified", the finding stays in the report: tell the person why, and leave the decision to them.
    - `upheld`, when you looked and found nothing against it.
    - `not_assessed`, when the code does not settle it.
 

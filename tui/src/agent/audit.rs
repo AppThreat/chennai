@@ -1333,7 +1333,7 @@ mod tests {
     }
 
     #[test]
-    fn a_custom_pipeline_is_refuted_rated_grouped_and_resumable() {
+    fn a_custom_pipeline_is_reviewed_rated_grouped_and_resumable() {
         let dir = project();
         let (ctx, seen) = scripted(Some(dir.path()), Box::new(auditor) as Script);
         let outcome = audit(&ctx, dir.path(), false, &Verification::default());
@@ -1348,7 +1348,8 @@ mod tests {
             assert_eq!(findings.findings.len(), 2);
             for f in &findings.findings {
                 let dead = f.sink.file == "src/dead.py";
-                assert_eq!(f.asserted, !dead, "{f:?}");
+                // Without an atom nothing confirms that the code is dead.
+                assert!(f.asserted && f.disputed() == dead, "{f:?}");
                 assert!(f.rating.is_some());
             }
         }
@@ -1362,7 +1363,7 @@ mod tests {
         assert!(seen.lock().unwrap().is_empty());
         let findings = again.findings.lock().unwrap();
         assert_eq!(
-            findings.findings.iter().filter(|f| f.refuted()).count(),
+            findings.findings.iter().filter(|f| f.asserted && f.disputed()).count(),
             1,
             "{:?}",
             findings.findings

@@ -29,6 +29,7 @@ pub mod coverage;
 pub mod diff;
 pub mod explain;
 pub mod export;
+pub mod ground;
 pub mod group;
 pub mod redact;
 pub mod markdown;

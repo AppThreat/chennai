@@ -135,6 +135,7 @@ fn full() -> Report {
         ground: None,
         reason: "No escaping on the path.".into(),
         citations: vec![Location { file: "db.py".into(), line: Some(20), tag: None }],
+        check: None,
     });
     proven.reproduction = Some(Reproduction {
         state: ReproductionState::Reproduced,
@@ -160,6 +161,7 @@ fn full() -> Report {
         ground: Some(RefutationGround::Authorized),
         reason: "Only an administrator reaches it.".into(),
         citations: vec![],
+        check: Some(crate::agent::record::GroundCheck::verified("shown")),
     });
     let mut low = finding("Verbose error", "web.py", 7, ProofState::NotAssessed);
     low.severity = Severity::Low;
@@ -316,6 +318,7 @@ pub fn hostile() -> Report {
         ground: None,
         reason: HOSTILE.into(),
         citations: vec![f.sink.clone()],
+        check: None,
     });
     f.reproduction = Some(Reproduction {
         state: ReproductionState::Reproduced,
