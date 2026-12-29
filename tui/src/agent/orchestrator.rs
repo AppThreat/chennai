@@ -40,7 +40,7 @@ const ORCHESTRATOR_PROMPT_TEMPLATE: &str = include_str!("../../agents/orchestrat
 /// Precedence: manifest `orchestrator_prompt` file → built-in template with
 /// dynamic role substitution. The `{{ROLES_SECTION}}` placeholder in the
 /// built-in template is replaced with the discovered roles section.
-fn build_orchestrator_prompt(base: &Path, manifest: &OrchestrateManifest, discovered_names: &[String]) -> String {
+fn build_orchestrator_prompt(base: &Path, manifest: &OrchestrateManifest, role_names: &[String]) -> String {
     // Check for a project-specific orchestrator prompt override. The path comes
     // from the repo-local manifest (attacker-influenceable), so it must stay
     // within the project tree — reject absolute paths and `..` traversal.
@@ -52,14 +52,14 @@ fn build_orchestrator_prompt(base: &Path, manifest: &OrchestrateManifest, discov
             let full_path = base.join(rel);
             if let Ok(content) = std::fs::read_to_string(&full_path) {
                 // Substitute the roles section even in custom prompts.
-                let roles_section = roles::build_roles_section(base, Some(discovered_names));
+                let roles_section = roles::build_roles_section(base, Some(role_names));
                 return content.replace("{{ROLES_SECTION}}", &roles_section);
             }
         }
     }
 
     // Built-in template with dynamic role substitution.
-    let roles_section = roles::build_roles_section(base, Some(discovered_names));
+    let roles_section = roles::build_roles_section(base, Some(role_names));
     ORCHESTRATOR_PROMPT_TEMPLATE.replace("{{ROLES_SECTION}}", &roles_section)
 }
 
@@ -364,8 +364,8 @@ fn record_orchestrator_segment(ctx: &AgentCtx, run_start: Instant, label: &str, 
     });
 }
 
-/// Build the orchestrator's tool definitions: scoped set plus spawn_subagent.
-fn orchestrator_tool_definitions(ctx: &AgentCtx) -> Vec<Value> {
+/// Build the orchestrator's tool definitions: scoped set plus spawn_subagent for `role_names`.
+fn orchestrator_tool_definitions(ctx: &AgentCtx, role_names: &[String]) -> Vec<Value> {
     // Tools the orchestrator is allowed to use directly.
     let allowed = [
         "atom_summary",
@@ -382,8 +382,10 @@ fn orchestrator_tool_definitions(ctx: &AgentCtx) -> Vec<Value> {
     ]
     .map(String::from);
     let mut defs = scoped_tools(ctx, Some(&allowed));
-    // Inject spawn_subagent (not in the standard sets).
-    defs.push(spawn_subagent_tool());
+    // Inject spawn_subagent (not in the standard sets). An empty enum is not a valid schema.
+    if !role_names.is_empty() {
+        defs.push(spawn_subagent_tool(role_names));
+    }
     defs
 }
 
@@ -446,14 +448,10 @@ pub fn run_orchestrator(
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let manifest = roles::load_manifest(&base);
-    let discovered_names: Vec<String> = if let Some(ref subset) = manifest.roles {
-        subset.clone()
-    } else {
-        roles::discover_roles(&base).keys().cloned().collect()
-    };
-    let system_prompt = build_orchestrator_prompt(&base, &manifest, &discovered_names);
+    let role_names = roles::spawnable_roles(&base, &manifest);
+    let system_prompt = build_orchestrator_prompt(&base, &manifest, &role_names);
 
-    let tool_defs = orchestrator_tool_definitions(ctx);
+    let tool_defs = orchestrator_tool_definitions(ctx, &role_names);
     let mut transcript = Transcript::new();
     transcript.push_user(input);
     let mut sink = OrchestratorHeadlessSink { text_to_stderr: json };
@@ -682,14 +680,10 @@ pub fn run_orchestrator_async(
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let manifest = roles::load_manifest(&base);
-    let discovered_names: Vec<String> = if let Some(ref subset) = manifest.roles {
-        subset.clone()
-    } else {
-        roles::discover_roles(&base).keys().cloned().collect()
-    };
-    let system_prompt = build_orchestrator_prompt(&base, &manifest, &discovered_names);
+    let role_names = roles::spawnable_roles(&base, &manifest);
+    let system_prompt = build_orchestrator_prompt(&base, &manifest, &role_names);
 
-    let tool_defs = orchestrator_tool_definitions(ctx);
+    let tool_defs = orchestrator_tool_definitions(ctx, &role_names);
     let earlier = history.clone();
     let (header, mut transcript) =
         open_conversation(history, "orchestrate", &system_prompt, tool_defs, user_input);
@@ -780,15 +774,15 @@ fn handle_spawn_subagent(
     let objective = input.get("objective").and_then(Value::as_str).unwrap_or("");
     let requested_turns = input.get("max_turns").and_then(Value::as_u64).map(|n| n as u32);
 
-    // Validate role against the dynamically discovered set.
+    // Validate role against the roles that the model was offered.
     let base = ctx.source_root.as_ref()
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let manifest = roles::load_manifest(&base);
     let budgets = effective_budgets(ctx, &manifest);
-    let discovered = roles::discover_roles(&base);
-    if !discovered.contains_key(role_name) {
-        let valid_str: String = discovered.keys().map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
+    let role_names = roles::spawnable_roles(&base, &manifest);
+    if !role_names.iter().any(|n| n == role_name) {
+        let valid_str = role_names.join(", ");
         return ToolExecResult {
             call_id: call_id.into(),
             content: format!(
@@ -1127,6 +1121,27 @@ mod tests {
         assert!(result.content.contains("Unknown role"));
         assert!(result.content.contains("Valid roles"));
         // Count should not increment for unknown roles.
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn a_role_that_is_not_offered_is_not_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let agents = dir.path().join(".chen/agents");
+        std::fs::create_dir_all(agents.join("roles")).unwrap();
+        std::fs::write(agents.join("roles/reproducer.md"), "A role of the project.").unwrap();
+        let mut ctx = make_ctx(Box::new(MockProvider::new(vec![])));
+        ctx.source_root = Some(dir.path().to_str().unwrap().into());
+        let mut count = 0;
+        let mut refused = |role: &str| {
+            let input = serde_json::json!({"role": role, "objective": "test"});
+            let result = handle_spawn_subagent(&ctx, "call_1", &input, &mut count, None);
+            result.is_error && result.content.contains("Unknown role")
+        };
+        assert!(refused("reproducer"));
+
+        std::fs::write(agents.join("orchestrate.toml"), "roles = [\"recon\"]").unwrap();
+        assert!(refused("crypto"));
         assert_eq!(count, 0);
     }
 

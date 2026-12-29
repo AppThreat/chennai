@@ -553,3 +553,60 @@ fn a_reply_that_reached_the_output_limit_is_continued() {
         assert!(texts(&bodies.lock().unwrap()[1]).iter().any(|t| t.starts_with("## Reply cut off")));
     }
 }
+
+/// The roles that the first request offers for `spawn_subagent`: those of the tool's schema and
+/// those of the system prompt. `None` when the tool is not offered.
+fn offered_roles(kind: Loop, root: &std::path::Path) -> (Option<Vec<String>>, Vec<String>) {
+    let provider = Recorder::new(|_, _| Ok(("end_turn", vec![ContentBlock::Text("Done.".into())])));
+    let bodies = provider.bodies.clone();
+    run(kind, &mut context(provider, Default::default(), root));
+    let body = bodies.lock().unwrap()[0].clone();
+    let schema = body["tools"].as_array().unwrap().iter().find(|t| t["name"] == "spawn_subagent").map(|tool| {
+        let names = tool["input_schema"]["properties"]["role"]["enum"].as_array().unwrap();
+        names.iter().map(|n| n.as_str().unwrap().to_string()).collect()
+    });
+    let system = body["system"][0]["text"].as_str().or(body["system"].as_str()).unwrap();
+    let menu = system
+        .lines()
+        .filter_map(|l| Some(l.strip_prefix("- **")?.split_once("**: ")?.0.to_string()))
+        .collect();
+    (schema, menu)
+}
+
+#[test]
+fn the_orchestrator_can_choose_every_role_it_is_told_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let roles = dir.path().join(".chen/agents/roles");
+    std::fs::create_dir_all(&roles).unwrap();
+    for name in ["ledger-auditor", "refuter", "reproducer"] {
+        std::fs::write(roles.join(format!("{name}.md")), "A role of the project.").unwrap();
+    }
+    for kind in [Loop::Orchestrator, Loop::InteractiveOrchestrator] {
+        let (schema, menu) = offered_roles(kind, dir.path());
+        let schema = schema.unwrap();
+        for name in super::roles::BUILTIN_ROLE_NAMES.iter().chain(&["ledger-auditor"]) {
+            assert!(schema.iter().any(|n| n == name), "{kind:?}: {name} is not in {schema:?}");
+        }
+        for name in ["refuter", "reproducer"] {
+            assert!(!schema.iter().any(|n| n == name), "{kind:?}: {name} is in {schema:?}");
+        }
+        assert_eq!(schema, menu, "{kind:?}");
+    }
+}
+
+#[test]
+fn the_manifest_limits_the_roles_the_orchestrator_can_choose() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = dir.path().join(".chen/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    let manifest = |roles: &str| std::fs::write(agents.join("orchestrate.toml"), format!("roles = {roles}")).unwrap();
+
+    manifest(r#"["reporter", "crypto", "crypto", "refuter", "no-such-role"]"#);
+    let (schema, menu) = offered_roles(Loop::Orchestrator, dir.path());
+    assert_eq!(schema.unwrap(), ["reporter", "crypto"]);
+    assert_eq!(menu, ["reporter", "crypto"]);
+
+    // An empty enum is not a valid schema, so without a role there is no tool.
+    manifest(r#"["no-such-role"]"#);
+    assert_eq!(offered_roles(Loop::Orchestrator, dir.path()), (None, vec![]));
+}

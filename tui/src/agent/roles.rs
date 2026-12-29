@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 // ---------------------------------------------------------------------------
 
 /// Canonical list of built-in role names compiled into the binary.
-const BUILTIN_ROLE_NAMES: &[&str] = &[
+pub(super) const BUILTIN_ROLE_NAMES: &[&str] = &[
     "recon",
     "change-reviewer",
     "sink-hunter",
@@ -33,6 +33,10 @@ const BUILTIN_ROLE_NAMES: &[&str] = &[
 /// Roles that a file of the analyzed project cannot replace, since they check what the rest of a
 /// run says about that project.
 const LOCKED_ROLES: &[&str] = &["refuter"];
+
+/// The stages that run from code after the pipeline. Neither a pipeline nor the orchestrator can
+/// name them, also when a role file has the same name.
+pub(super) const VERIFICATION_STAGES: [&str; 2] = ["refuter", "reproducer"];
 
 // ---------------------------------------------------------------------------
 // Name validation
@@ -140,6 +144,24 @@ fn discover_roles_impl(base: &Path, user_dir: Option<&Path>) -> BTreeMap<String,
     }
 
     roles
+}
+
+/// The roles that the orchestrator can start: those that `manifest` names, in its order, or else
+/// all that are discovered, without the [`VERIFICATION_STAGES`]. The prompt, the schema of
+/// `spawn_subagent` and the check of its calls all use this list.
+pub fn spawnable_roles(base: &Path, manifest: &OrchestrateManifest) -> Vec<String> {
+    spawnable_roles_impl(base, manifest, user_roles_dir().as_deref())
+}
+
+/// Testable core of [`spawnable_roles`] with an injectable user-global directory.
+fn spawnable_roles_impl(base: &Path, manifest: &OrchestrateManifest, user_dir: Option<&Path>) -> Vec<String> {
+    let mut discovered = discover_roles_impl(base, user_dir);
+    discovered.retain(|name, _| !VERIFICATION_STAGES.contains(&name.as_str()));
+    match &manifest.roles {
+        // Removing each name as it is taken leaves out the ones that are listed twice.
+        Some(subset) => subset.iter().filter_map(|n| discovered.remove_entry(n)).map(|(n, _)| n).collect(),
+        None => discovered.into_keys().collect(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -367,6 +389,23 @@ mod tests {
         assert_eq!(roles.get("auth-boundary"), Some(&RoleSource::Builtin));
         assert_eq!(roles.get("supply-chain"), Some(&RoleSource::Builtin));
         assert_eq!(roles.get("reporter"), Some(&RoleSource::Builtin));
+    }
+
+    #[test]
+    fn spawnable_roles_are_the_built_in_and_custom_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let user_dir = tempfile::tempdir().unwrap();
+        let manifest = OrchestrateManifest::default();
+        let mut expected: Vec<&str> = BUILTIN_ROLE_NAMES.to_vec();
+        expected.sort();
+        assert_eq!(spawnable_roles_impl(tmp.path(), &manifest, None), expected);
+
+        for name in ["ledger-auditor", "refuter", "reproducer"] {
+            fs::write(user_dir.path().join(format!("{name}.md")), "A role of the user.").unwrap();
+        }
+        expected.push("ledger-auditor");
+        expected.sort();
+        assert_eq!(spawnable_roles_impl(tmp.path(), &manifest, Some(user_dir.path())), expected);
     }
 
     #[test]

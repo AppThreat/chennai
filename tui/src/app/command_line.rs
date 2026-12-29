@@ -182,8 +182,8 @@ impl App {
                     let base = self.source_root.as_ref()
                         .map(std::path::PathBuf::from)
                         .unwrap_or_else(|| std::path::PathBuf::from("."));
-                    let role_names: Vec<String> = crate::agent::roles::discover_roles(&base)
-                        .keys().cloned().collect();
+                    let manifest = crate::agent::roles::load_manifest(&base);
+                    let role_names = crate::agent::roles::spawnable_roles(&base, &manifest);
                     let roles_display = role_names.join(", ");
                     self.repl.record(
                         &t,

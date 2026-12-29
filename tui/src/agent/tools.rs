@@ -1029,8 +1029,9 @@ line numbers: a path that only starts or ends somewhere nearby does not count.",
 }
 
 /// Tool definition for `spawn_subagent` — used by the orchestrator only.
-/// Not included in the normal tool definitions; the orchestrator injects it itself.
-pub fn spawn_subagent_tool() -> Value {
+/// Not included in the normal tool definitions; the orchestrator injects it itself, with the roles
+/// of [`super::roles::spawnable_roles`].
+pub fn spawn_subagent_tool(roles: &[String]) -> Value {
     json!({
         "name": "spawn_subagent",
         "description": "Dispatch a focused sub-agent with its own toolset and context, \
@@ -1041,7 +1042,7 @@ returning its plain-text summary. The sub-agent shares the same findings pool an
                 "role": {
                     "type": "string",
                     "description": "Which sub-agent role to spawn",
-                    "enum": ["recon", "sink-hunter", "taint-prover", "auth-boundary", "bypass-hunter", "supply-chain", "reporter"]
+                    "enum": roles
                 },
                 "objective": {
                     "type": "string",
@@ -1067,10 +1068,10 @@ mod tests {
 
     #[test]
     fn spawn_subagent_tool_has_correct_schema() {
-        let def = spawn_subagent_tool();
+        let def = spawn_subagent_tool(&["recon".into(), "ledger-auditor".into()]);
         assert_eq!(def["name"], "spawn_subagent");
         let props = &def["input_schema"]["properties"];
-        assert!(props["role"].is_object());
+        assert_eq!(props["role"]["enum"], serde_json::json!(["recon", "ledger-auditor"]));
         assert!(props["objective"].is_object());
         assert!(props["max_turns"].is_object());
         let required = def["input_schema"]["required"].as_array().unwrap();
