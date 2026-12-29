@@ -1,0 +1,19 @@
+tui/src/shared/run.rs
+  s_552a39e115d5e6::t_3924a3a5ae35f2 28-32,327-332,379-380,389-391,400-412,869,1004-1005,1009,1011-1012,1016-1018,1020-1025,1029-1032,1036,1047,1545-1585,2010-2044
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e1089f27f52b1429b10bacc1a9061be917043c8e",
+  "prompts": {},
+  "sessions": {
+    "s_552a39e115d5e6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fcaba7f2-fd0f-4057-bec2-d11977bb078b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
