@@ -524,7 +524,7 @@ fn a_shallow_clone_does_not_know_its_roots() {
     let clone = world.at("clone");
     world.git(&["clone", "-q", "--template=", "--depth=1", &url, clone.to_str().unwrap()]);
     let repo = world.open_at(&clone).unwrap();
-    assert!(repo.is_shallow().unwrap() && !world.open().is_shallow().unwrap());
+    assert!(repo.is_shallow() && !world.open().is_shallow());
     assert_eq!(repo.root_commits().unwrap(), None);
     assert_eq!(repo.ancestors_of_head(&BTreeSet::from([first, second.clone()])).unwrap(), BTreeSet::from([second]));
     set(&repo, &private(), &repo.empty_tree(), "x");

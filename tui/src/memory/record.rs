@@ -242,7 +242,7 @@ fn clean_text(text: &str) -> String {
 }
 
 /// The name of a fact as the file store writes it, without the dash that shortening can leave.
-fn slug(name: &str) -> String {
+pub(super) fn slug(name: &str) -> String {
     FactStore::slugify(name).trim_end_matches('-').to_string()
 }
 
@@ -569,12 +569,18 @@ pub enum Freshness {
 pub struct Files {
     root: PathBuf,
     hashes: HashMap<PathBuf, Option<String>>,
+    /// How many more bytes are read, since every prompt asks about the files of many facts. What is
+    /// not read counts as changed.
+    left: u64,
 }
 
 impl Files {
+    /// The most that is read of all files together.
+    const MAX_READ: u64 = 256 * 1024 * 1024;
+
     /// `None` when the folder of the project cannot be found.
     pub fn of(project: &Path) -> Option<Self> {
-        Some(Files { root: project.real_path().ok()?, hashes: HashMap::new() })
+        Some(Files { root: project.real_path().ok()?, hashes: HashMap::new(), left: Self::MAX_READ })
     }
 
     /// A reference to `path` as the file is now.
@@ -591,7 +597,14 @@ impl Files {
         }
         // Without links, so that one that leads out of the project is seen.
         let real = self.root.join(path).real_path().ok().filter(|real| real.starts_with(&self.root))?;
-        self.hashes.entry(real).or_insert_with_key(|real| hash_file(real)).clone()
+        if let Some(known) = self.hashes.get(&real) {
+            return known.clone();
+        }
+        let size = real.metadata().map_or(0, |m| m.len());
+        let hash = if size > MAX_FILE || size > self.left { None } else { hash_file(&real) };
+        self.left -= if hash.is_some() { size.min(self.left) } else { 0 };
+        self.hashes.insert(real, hash.clone());
+        hash
     }
 
     pub fn freshness(&mut self, refs: &[FileRef]) -> Freshness {

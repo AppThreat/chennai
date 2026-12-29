@@ -267,12 +267,19 @@ struct Entry {
 }
 
 /// How the new commit continues the ref.
-enum How<'a> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum How {
     Onto,
-    /// On top of the ref and of this commit, whose notes the change takes in.
-    Joining(&'a Oid),
     /// Without any parent.
     Afresh,
+}
+
+/// The refs of some authors, as [`Repo::refs_of`] finds them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Refs {
+    pub found: Vec<(RefName, Oid)>,
+    /// Refs that lead to another one, or are a link, which are not read.
+    pub refused: Vec<RefName>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,9 +290,14 @@ enum Hash {
 
 pub struct Repo {
     root: PathBuf,
+    /// The folder that holds `.git`, without links.
+    top: PathBuf,
     /// The folder of git that all worktrees share, without links.
     common: PathBuf,
     hash: Hash,
+    /// The commit that was checked out when the repository was opened.
+    checked_out: Oid,
+    shallow: bool,
     git: Hardened,
     /// Variables for every command, which only the tests set.
     pub(super) env: Vec<(String, OsString)>,
@@ -356,26 +368,41 @@ impl Repo {
         }
         git.set("i18n.commitEncoding", "UTF-8");
         git.set("core.quotePath", "false");
-        let mut repo = Repo { root: source_root.to_path_buf(), common, hash: Hash::Sha1, git, env };
-        repo.check(&top)?;
+        // The three that `check` finds out.
+        let (hash, checked_out, shallow) = (Hash::Sha1, Oid(String::new()), false);
+        let mut repo = Repo { root: source_root.to_path_buf(), top, common, hash, checked_out, shallow, git, env };
+        repo.check()?;
         Ok(repo)
     }
 
-    /// Whether git finds the same repository, and whether it can be used.
-    fn check(&mut self, top: &Path) -> Result<(), Unusable> {
+    /// Whether git finds the same repository, and whether it can be used. A session opens the
+    /// repository again and again, so as much as possible is asked with one command.
+    fn check(&mut self) -> Result<(), Unusable> {
         let failed = |e: Error| Unusable::Git(e.to_string());
-        let said = self.text(&["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-object-format"]);
-        let said = said.map_err(failed)?;
+        let args = [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+            "--show-object-format",
+            "--is-shallow-repository",
+            "HEAD^{commit}",
+        ];
+        let output = self.run(&mut self.git(&args), None).map_err(failed)?;
+        // Without a commit it fails too, after it has said the rest.
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
         let mut lines = said.lines();
-        let common = places::resolved(Path::new(lines.next().unwrap_or_default()));
+        let common = lines.next().ok_or_else(|| Unusable::Git(complaint(&output)))?;
+        let common = places::resolved(Path::new(common));
         if common != self.common {
             return Err(Unusable::Foreign(common));
         }
         self.hash = match lines.next() {
             Some("sha1") => Hash::Sha1,
             Some("sha256") => Hash::Sha256,
-            other => return Err(Unusable::Git(format!("unknown object format {other:?} in {}", top.display()))),
+            other => return Err(Unusable::Git(format!("unknown object format {other:?} in {}", self.top.display()))),
         };
+        self.shallow = lines.next() == Some("true");
+        let head = lines.next().and_then(|line| self.oid(line));
         let storage = self.run(&mut self.git(&["config", "--get-all", "extensions.refStorage"]), None).map_err(failed)?;
         if String::from_utf8_lossy(&storage.stdout).contains(':') {
             return Err(Unusable::RefsElsewhere);
@@ -389,12 +416,23 @@ impl Repo {
                 return Err(Unusable::NotWritable(folder));
             }
         }
-        self.head().map_err(failed)?.map(drop).ok_or(Unusable::NoCommit)
+        self.checked_out = head.ok_or(Unusable::NoCommit)?;
+        Ok(())
     }
 
     /// The folder of the project that was opened.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The folder that holds `.git`.
+    pub fn top(&self) -> &Path {
+        &self.top
+    }
+
+    /// The commit that was checked out when the repository was opened.
+    pub fn checked_out(&self) -> &Oid {
+        &self.checked_out
     }
 
     /// The folder of git that all worktrees share.
@@ -463,17 +501,17 @@ impl Repo {
         self.resolve("HEAD^{commit}")
     }
 
-    pub fn is_shallow(&self) -> Result<bool, Error> {
-        Ok(self.text(&["rev-parse", "--is-shallow-repository"])?.trim() == "true")
+    pub fn is_shallow(&self) -> bool {
+        self.shallow
     }
 
-    /// The commits without a parent that HEAD goes back to, in order. `None` in a shallow clone,
-    /// where they are not known. All of the history is walked, so ask once.
+    /// The commits without a parent that the commit that is checked out goes back to, in order.
+    /// `None` in a shallow clone, where they are not known. All of the history is walked, so ask once.
     pub fn root_commits(&self) -> Result<Option<Vec<Oid>>, Error> {
-        if self.is_shallow()? {
+        if self.shallow {
             return Ok(None);
         }
-        let said = self.text(&["rev-list", "--max-parents=0", "HEAD"])?;
+        let said = self.text(&["rev-list", "--max-parents=0", self.checked_out.as_str()])?;
         let roots: BTreeSet<Oid> = said.lines().filter_map(|line| self.oid(line)).collect();
         Ok(Some(roots.into_iter().collect()))
     }
@@ -511,10 +549,12 @@ impl Repo {
         Ok(self.resolve(&full)?.map(|object| Anchor { object, commit }))
     }
 
-    /// Those of `objects`, commits or annotated tags, whose commit is HEAD or an ancestor of it.
-    /// Any number is asked for with two commands.
+    /// Those of `objects`, commits or annotated tags, whose commit is the one that is checked out or an
+    /// ancestor of it. Any number is asked for with two commands.
     pub fn ancestors_of_head(&self, objects: &BTreeSet<Oid>) -> Result<BTreeSet<Oid>, Error> {
-        let Some(head) = self.head()?.filter(|_| !objects.is_empty()) else { return Ok(BTreeSet::new()) };
+        if objects.is_empty() {
+            return Ok(BTreeSet::new());
+        }
         let asked: String = objects.iter().map(|o| format!("{o}^{{commit}}\n")).collect();
         let said = self.said(&mut self.git(&["cat-file", "--batch-check=%(objecttype) %(objectname)"]), Some(asked.into()))?;
         // There is one line for each. What is not there, or is no commit, has another text on it.
@@ -524,7 +564,7 @@ impl Repo {
             .filter_map(|(object, line)| Some((object, self.oid(line.strip_prefix("commit ")?)?)))
             .collect();
         // What can be reached from them and not from HEAD: each one that is no ancestor is in it.
-        let asked: String = commits.iter().map(|(_, c)| format!("{c}\n")).chain([format!("^{head}\n")]).collect();
+        let asked: String = commits.iter().map(|(_, c)| format!("{c}\n")).chain([format!("^{}\n", self.checked_out)]).collect();
         let said = self.said(&mut self.git(&["rev-list", "--stdin"]), Some(asked.into()))?;
         let beside: BTreeSet<&str> = said.lines().collect();
         Ok(commits.into_iter().filter(|(_, c)| !beside.contains(c.as_str())).map(|(object, _)| object.clone()).collect())
@@ -547,29 +587,35 @@ impl Repo {
     /// Refuse links where git writes. It follows some of them, so a project could have files outside
     /// written, or one ref of the memory stand for another.
     fn refuse_links(&self, name: Option<&RefName>) -> Result<(), Error> {
-        let is_link = |path: &Path| path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink());
         let mut parts = Vec::new();
         for part in ["objects/pack", "objects/info", "packed-refs", "reftable", "refs", "logs"] {
             parts.push(part.to_string());
         }
         parts.push("objects".into());
         parts.extend((0..=255).map(|n| format!("objects/{n:02x}")));
-        if let Some(name) = name {
-            let full = name.to_string();
-            parts.extend([full.clone(), format!("logs/{full}")]);
-        }
-        for part in &parts {
+        self.refuse_links_at(&parts)?;
+        name.map_or(Ok(()), |name| self.refuse_links_of(name))
+    }
+
+    fn refuse_links_at(&self, parts: &[String]) -> Result<(), Error> {
+        for part in parts {
             let mut path = self.common.clone();
             for name in part.split('/') {
                 path.push(name);
-                if is_link(&path) {
+                if path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
                     return Err(Error::Link(path));
                 }
             }
         }
+        Ok(())
+    }
+
+    /// The part of [`Repo::refuse_links`] that is about one ref.
+    pub(super) fn refuse_links_of(&self, name: &RefName) -> Result<(), Error> {
+        self.refuse_links_at(&[name.to_string(), format!("logs/{name}")])?;
         // The log is appended to, which would also change a file outside that is the same one.
         #[cfg(unix)]
-        if let Some(name) = name {
+        {
             use std::os::unix::fs::MetadataExt;
             let log = name.to_string().split('/').fold(self.common.join("logs"), |path, part| path.join(part));
             if log.symlink_metadata().is_ok_and(|m| m.is_file() && m.nlink() > 1) {
@@ -580,10 +626,10 @@ impl Repo {
     }
 
     /// The refs below `prefix` with the commit of each, without those that only point to another ref.
-    fn refs_below(&self, prefix: &str) -> Result<Vec<(String, Oid, bool)>, Error> {
+    fn refs_below(&self, patterns: &[&str]) -> Result<Vec<(String, Oid, bool)>, Error> {
         let format = "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(symref)";
         let count = format!("--count={MAX_REFS}");
-        let said = self.text(&["for-each-ref", &count, format, prefix])?;
+        let said = self.text(&[&["for-each-ref", &count, format], patterns].concat())?;
         let mut found = Vec::new();
         for line in said.lines() {
             let fields: Vec<&str> = line.split('\0').collect();
@@ -614,8 +660,26 @@ impl Repo {
     }
 
     fn named(&self, below: &str) -> Result<Vec<(RefName, Oid)>, Error> {
-        let found = self.refs_below(below)?.into_iter().filter(|(_, _, symbolic)| !symbolic);
+        let found = self.refs_below(&[below])?.into_iter().filter(|(_, _, symbolic)| !symbolic);
         Ok(found.filter_map(|(name, oid, _)| Some((RefName::parse(&name)?, oid))).collect())
+    }
+
+    /// The own refs of `own`, and what was fetched of `others` from any remote, asked with one command.
+    /// Only the names that are looked for are read, however many a project has planted.
+    pub fn refs_of(&self, own: &str, others: &[&str]) -> Result<Refs, Error> {
+        let own = [RefName::private(own)?.to_string(), RefName::shared(own)?.to_string()];
+        let fetched = others.iter().map(|key| RefName::shared(key).map(|name| format!("{REFS}/remotes/*/{}", name.key)));
+        let patterns: Vec<String> = own.into_iter().map(Ok).chain(fetched).collect::<Result<_, Error>>()?;
+        let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
+        let mut refs = Refs::default();
+        for (name, oid, symbolic) in self.refs_below(&patterns)? {
+            let Some(name) = RefName::parse(&name) else { continue };
+            match symbolic || self.refuse_links_of(&name).is_err() {
+                true => refs.refused.push(name),
+                false => refs.found.push((name, oid)),
+            }
+        }
+        Ok(refs)
     }
 
     /// The commit of a ref. One that a link or a symbolic ref makes stand for another is an error: the
@@ -626,7 +690,7 @@ impl Repo {
         if self.run(&mut self.git(&["symbolic-ref", "--quiet", &full]), None)?.status.success() {
             return Err(Error::Symbolic(full));
         }
-        if let Some((_, oid, _)) = self.refs_below(&full)?.into_iter().find(|(name, _, _)| *name == full) {
+        if let Some((_, oid, _)) = self.refs_below(&[&full])?.into_iter().find(|(name, _, _)| *name == full) {
             return Ok(Some(oid));
         }
         match self.resolve(&full)? {
@@ -775,20 +839,20 @@ impl Repo {
         name: &RefName,
         change: impl FnMut(&Notes) -> Result<NoteMap, String>,
     ) -> Result<Written, Error> {
-        self.write(name, &How::Onto, change)
+        self.write(name, How::Onto, change)
     }
 
-    /// [`Repo::update`] for a ref that went on elsewhere up to the commit `other`: the new commit
-    /// continues both, so that it can be pushed.
-    pub fn join(
-        &self,
-        name: &RefName,
-        other: &Oid,
-        change: impl FnMut(&Notes) -> Result<NoteMap, String>,
-    ) -> Result<Written, Error> {
-        // What is taken in here would be sent with the next push.
-        self.check_history(name, other, None)?;
-        self.write(name, &How::Joining(other), change)
+    /// A commit with these notes that continues `onto`, for [`super::remote::Remote::push`]. No ref
+    /// leads to it. A push sends all commits that the remote does not have, so the commits of the own
+    /// ref are never sent: they hold what was forgotten since the last push.
+    pub fn commit_notes(&self, notes: &NoteMap, onto: Option<&Oid>) -> Result<Oid, Error> {
+        let tree = self.write_tree(&[], &Notes::default(), notes, How::Afresh)?;
+        self.write_commit(&tree, &onto.into_iter().collect::<Vec<_>>())
+    }
+
+    /// Whether the object is here.
+    pub fn has(&self, oid: &Oid) -> Result<bool, Error> {
+        Ok(self.run(&mut self.git(&["cat-file", "-e", oid.as_str()]), None)?.status.success())
     }
 
     /// Put what `change` makes of the notes into a commit without a parent, and empty the log of the
@@ -799,13 +863,13 @@ impl Repo {
         name: &RefName,
         change: impl FnMut(&Notes) -> Result<NoteMap, String>,
     ) -> Result<Written, Error> {
-        self.write(name, &How::Afresh, change)
+        self.write(name, How::Afresh, change)
     }
 
     fn write(
         &self,
         name: &RefName,
-        how: &How,
+        how: How,
         mut change: impl FnMut(&Notes) -> Result<NoteMap, String>,
     ) -> Result<Written, Error> {
         if matches!(name.area, Area::Remote(_)) {
@@ -815,7 +879,7 @@ impl Repo {
         let mut why = String::new();
         for attempt in 1..=TRIES {
             let tip = self.tip(name)?;
-            if tip.is_none() && matches!(how, How::Afresh) {
+            if tip.is_none() && how == How::Afresh {
                 return Ok(Written { tip, changed: false });
             }
             let (entries, malformed) = tip.as_ref().map_or(Ok((Vec::new(), 0)), |tip| self.entries(tip))?;
@@ -824,21 +888,15 @@ impl Repo {
                 None => Notes::default(),
             };
             let new = change(&old).map_err(Error::Stopped)?;
-            let mut parents: Vec<&Oid> = if matches!(how, How::Afresh) { Vec::new() } else { tip.iter().collect() };
-            if let How::Joining(other) = how
-                && !tip.as_ref().map_or(Ok(false), |tip| self.is_ancestor(other, tip))?
-            {
-                parents.push(other);
-            }
-            let continues = parents.len() == usize::from(tip.is_some()) && !matches!(how, How::Afresh);
-            if continues && new == old.notes {
+            if how == How::Onto && new == old.notes {
                 return Ok(Written { tip, changed: false });
             }
-            let tree = self.write_tree(&entries, &old, &new, matches!(how, How::Afresh))?;
+            let parents: Vec<&Oid> = if how == How::Afresh { Vec::new() } else { tip.iter().collect() };
+            let tree = self.write_tree(&entries, &old, &new, how)?;
             let commit = self.write_commit(&tree, &parents)?;
             match self.move_ref(name, &commit, tip.as_ref()) {
                 Ok(()) => {
-                    if matches!(how, How::Afresh) {
+                    if how == How::Afresh {
                         self.empty_log(name)?;
                     }
                     return Ok(Written { tip: Some(commit), changed: true });
@@ -851,7 +909,7 @@ impl Repo {
         Err(Error::Busy(name.to_string(), why))
     }
 
-    fn write_tree(&self, entries: &[Entry], old: &Notes, new: &NoteMap, afresh: bool) -> Result<Oid, Error> {
+    fn write_tree(&self, entries: &[Entry], old: &Notes, new: &NoteMap, how: How) -> Result<Oid, Error> {
         let over = |what: String| Err(Error::Limit(what));
         if let Some((object, note)) = new.iter().find(|(_, note)| note.len() > MAX_NOTE) {
             return over(format!("the note of {object} has {} bytes of at most {MAX_NOTE}", note.len()));
@@ -861,7 +919,7 @@ impl Repo {
         }
         let mut files: BTreeMap<&Oid, Oid> = BTreeMap::new();
         // What was not read is not lost by a change of something else.
-        for entry in entries.iter().filter(|e| !afresh && !old.notes.contains_key(&e.object)) {
+        for entry in entries.iter().filter(|e| how == How::Onto && !old.notes.contains_key(&e.object)) {
             files.insert(&entry.object, entry.blob.clone());
         }
         for (object, note) in new {

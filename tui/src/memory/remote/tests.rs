@@ -119,21 +119,14 @@ fn the_facts_of_one_key_from_two_machines_are_joined() {
     let authors = origin.list_authors(&repo).unwrap();
     assert_eq!(origin.fetch(&repo, &authors, &keys(&[KEY]), &BTreeSet::new())[0].1, Fetched::New(theirs.clone()));
     let other = repo.read_commit(&theirs).unwrap();
-    let shared = RefName::shared(KEY).unwrap();
-    let join = || {
-        repo.join(&shared, &theirs, |own| {
-            let mut new = own.notes.clone();
-            if new.values().all(|note| note == b"here") {
-                new.values_mut().for_each(|note| note.extend(&other.notes[&repo.empty_tree()]));
-            }
-            Ok(new)
-        })
-    };
-    let joined = join().unwrap();
-    assert!(joined.changed && !join().unwrap().changed);
-    let tip = joined.tip.unwrap();
-    assert_eq!(world.git(&["rev-list", "--parents", "-1", tip.as_str()]), format!("{tip} {ours} {theirs}"));
-    assert_eq!(origin.push(&repo, KEY, &tip), Ok(Pushed::Sent { from: Some(theirs), to: tip }));
+    share(&repo, KEY, &format!("here\n{}", String::from_utf8_lossy(&other.notes[&repo.empty_tree()])));
+    // What is sent continues what is there, and has none of the commits that were made here.
+    let own = repo.read_notes(&RefName::shared(KEY).unwrap()).unwrap();
+    let tip = repo.commit_notes(&own.notes, Some(&theirs)).unwrap();
+    assert_eq!(world.git(&["rev-list", "--parents", "-1", tip.as_str()]), format!("{tip} {theirs}"));
+    assert_eq!(origin.push(&repo, KEY, &tip), Ok(Pushed::Sent { from: Some(theirs), to: tip.clone() }));
+    let sent = world.git_in(&world.at("origin"), &["rev-list", tip.as_str()]);
+    assert!(!sent.contains(ours.as_str()), "{sent}");
 }
 
 #[test]
@@ -156,7 +149,6 @@ fn what_chennai_did_not_write_is_not_sent() {
     }
     let forged = Oid::parse(String::from_utf8(command.output().unwrap().stdout).unwrap().trim()).unwrap();
     assert_eq!(origin.push(&repo, KEY, &forged), Err(Error::ForeignHistory(shared.to_string())));
-    assert!(matches!(repo.join(&shared, &forged, |own| Ok(own.notes.clone())), Err(Error::ForeignHistory(_))));
     assert!(there(&world).is_empty());
 }
 

@@ -515,8 +515,7 @@ fn vet(settings: Vec<Setting>, name: &str, allow_local: bool) -> Result<Remote, 
     for url in [Some(&url), push_url.as_ref()].into_iter().flatten() {
         plain_address(url)?;
     }
-    let mut exposing: Vec<String> = settings.iter().filter(|s| exposes(s)).map(|s| visible(&s.key)).collect();
-    exposing.dedup();
+    let exposing = exposing_in(&settings);
     let headers = settings.iter().filter(|s| s.theirs && is_scoped_header(&s.key)).cloned().collect();
     let settings = settings.into_iter().filter(|s| !s.theirs && is_kept(&s.key, &ours)).collect();
     Ok(Remote {
@@ -568,6 +567,18 @@ fn is_kept(key: &str, ours: &str) -> bool {
         return matches!(what, "uploadpack" | "receivepack" | "proxy" | "proxyauthmethod" | "serveroption");
     }
     true
+}
+
+/// The settings of all remotes with which a plain `git push` of the user would send the private
+/// facts. The names in them can come from the project, so they are for the user and not for a model.
+pub fn exposing(repo: &Repo) -> Result<Vec<String>, Error> {
+    Ok(exposing_in(&settings_of(repo)?))
+}
+
+fn exposing_in(settings: &[Setting]) -> Vec<String> {
+    let mut exposing: Vec<String> = settings.iter().filter(|s| exposes(s)).map(|s| visible(&s.key)).collect();
+    exposing.dedup();
+    exposing
 }
 
 /// Whether a plain `git push` would send private facts because of this setting.
