@@ -599,7 +599,7 @@ fn a_question_that_is_answered_with_no_does_nothing_and_says_so_with_its_status(
     chennai.env("CHENNAI_MEMORY_STORE", "git-notes").args(["memory", "push", "origin", "--allow-local-remote"]).stdin(terminal);
     let output = chennai.output().unwrap();
     assert_eq!(output.status.code(), Some(2), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("nothing was sent"), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("nothing was done, because you did not agree to push"), "{output:?}");
     assert!(!world.objects().contains("NOTSENT"));
 }
 

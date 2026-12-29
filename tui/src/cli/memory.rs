@@ -327,9 +327,9 @@ fn purge(notes: &NoteStore, shared: bool) -> Result<String, Problem> {
 
 /// Ask before something is given away. Without somebody to ask, only `yes` allows it. A no is an
 /// error, so that a script sees that nothing was done.
-fn may(what: &str, question: &str, yes: bool) -> Result<bool, Problem> {
+fn may(what: &str, question: &str, yes: bool) -> Result<(), Problem> {
     if yes {
-        return Ok(true);
+        return Ok(());
     }
     if !std::io::stdin().is_terminal() {
         return Err(Problem::Plain(format!("{what} needs --yes when it cannot ask")));
@@ -337,9 +337,9 @@ fn may(what: &str, question: &str, yes: bool) -> Result<bool, Problem> {
     answered(what, agreed(question, false).map_err(|e| Problem::Plain(e.to_string()))?)
 }
 
-fn answered(what: &str, yes: bool) -> Result<bool, Problem> {
+fn answered(what: &str, yes: bool) -> Result<(), Problem> {
     match yes {
-        true => Ok(true),
+        true => Ok(()),
         false => Err(Problem::Plain(format!("nothing was done, because you did not agree to {what}"))),
     }
 }
@@ -447,9 +447,7 @@ fn push(notes: &NoteStore, name: &str, replace: bool, yes: bool, local: bool, js
         (Some(_), false) => format!("Send them to {} and lose {ahead} there?", remote.push_destination()),
         (Some(_), true) => format!("Send them to {} and lose what cannot be read there?", remote.push_destination()),
     };
-    if !may("push", &question, yes)? {
-        return Err(Problem::Plain("nothing was sent".into()));
-    }
+    may("push", &question, yes)?;
     let text = match notes.push(&remote, &shared, &there)? {
         Sent::UpToDate => "the remote has all of it already".to_string(),
         Sent::Sent => format!("{} fact(s) are at {} now", facts.len(), remote.push_destination()),
