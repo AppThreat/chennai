@@ -150,7 +150,7 @@ fn place(files: &[File], input: &Value) -> Result<(Place, String), String> {
 }
 
 /// The code that is to replace the lines of `place`, when it can be applied as it is.
-fn suggestion(input: &Value, place: &Place, text: &str) -> Result<Option<String>, String> {
+fn suggestion(input: &Value, file: &File, place: &Place, text: &str) -> Result<Option<String>, String> {
     let Some(code) = input["suggestion"].as_str().filter(|c| !c.trim().is_empty()) else { return Ok(None) };
     let code = code.trim_matches('\n');
     if place.side == Side::Old {
@@ -158,6 +158,17 @@ fn suggestion(input: &Value, place: &Place, text: &str) -> Result<Option<String>
     }
     if code == text || code.lines().count() > MAX_LINES as usize || redact_secrets(code) != code || crate::diff::holds_hidden(code) {
         return Err("the suggestion is the whole new text of the named lines, and differs from them".into());
+    }
+    // Accepting it replaces only the named lines, so a line from around them would be there twice.
+    let around = |code: &str| {
+        let lines = file.hunks.iter().flat_map(|h| &h.lines).filter(|l| {
+            let near = |n: u32| (place.line.saturating_sub(8)..place.line).contains(&n) || (place.end_line + 1..=place.end_line + 8).contains(&n);
+            l.new.is_some_and(near) && l.text.trim() == code
+        });
+        code.chars().filter(|c| c.is_alphanumeric()).count() > 3 && lines.count() > 0 && !text.lines().any(|l| l.trim() == code)
+    };
+    if let Some(line) = code.lines().map(str::trim).find(|l| around(l)) {
+        return Err(format!("the suggestion repeats `{line}`, which is not one of the named lines; give only their new text, name more lines, or leave it out"));
     }
     let indent = |t: &str| t.lines().next().map(|l| l.len() - l.trim_start().len());
     if indent(code) != indent(text) && code.lines().count() == 1 {
@@ -171,7 +182,8 @@ fn suggestion(input: &Value, place: &Place, text: &str) -> Result<Option<String>
 fn remark(files: &[File], input: &Value) -> Result<Remark, String> {
     let (place, text) = place(files, input)?;
     let words = words::plain(input["comment"].as_str().unwrap_or_default())?;
-    let suggestion = suggestion(input, &place, &text)?;
+    let file = files.iter().find(|f| f.name == place.file).ok_or("it is not a file of the change")?;
+    let suggestion = suggestion(input, file, &place, &text)?;
     let mut remark = Remark::new(place, text, severity(input)?, words, By::Model);
     for other in input["also"].as_array().into_iter().flatten().take(20) {
         let (other, _) = self::place(files, other).map_err(|why| format!("also: {why}"))?;
@@ -371,6 +383,7 @@ fn settle_tool() -> Value {
                 "same_as": { "type": "integer", "description": "The number of the remark that says the same, for same_as" },
                 "why": { "type": "string", "description": "For drop: what in the code speaks against it" },
                 "comment": { "type": "string", "description": format!("Better words for a remark that is kept: one to three plain sentences, at most {MAX_WORDS} characters") },
+                "without_suggestion": { "type": "boolean", "description": "For keep: true when the suggestion is wrong, incomplete or changes more than the remark is about" },
             },
         }}}},
     })
@@ -378,7 +391,10 @@ fn settle_tool() -> Value {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Decision {
-    Keep(Option<String>),
+    Keep {
+        words: Option<String>,
+        without_suggestion: bool,
+    },
     Drop(String),
     SameAs(usize),
 }
@@ -389,10 +405,11 @@ fn decisions(input: &Value, count: usize) -> Result<Vec<Decision>, String> {
     for item in input["remarks"].as_array().ok_or("remarks is a list")? {
         let at = number(item, "number").map(|n| n as usize).filter(|n| *n <= count).ok_or("there is no remark with that number")?;
         let decision = match item["decision"].as_str() {
-            Some("keep") => match item["comment"].as_str().filter(|c| !c.trim().is_empty()) {
-                Some(comment) => Decision::Keep(Some(words::plain(comment).map_err(|why| format!("remark {at}: {why}"))?)),
-                None => Decision::Keep(None),
-            },
+            Some("keep") => {
+                let comment = item["comment"].as_str().filter(|c| !c.trim().is_empty());
+                let words = comment.map(words::plain).transpose().map_err(|why| format!("remark {at}: {why}"))?;
+                Decision::Keep { words, without_suggestion: item["without_suggestion"] == true }
+            }
             Some("drop") => {
                 let why = crate::views::one_line(&redact_secrets(item["why"].as_str().unwrap_or_default()));
                 if why.is_empty() {
@@ -419,15 +436,17 @@ fn apply(remarks: Vec<Remark>, decisions: &[Decision], left_out: &mut Vec<LeftOu
     let mut kept: Vec<Option<Remark>> = remarks.into_iter().map(Some).collect();
     for (at, decision) in decisions.iter().enumerate() {
         match decision {
-            Decision::Keep(Some(words)) => {
+            Decision::Keep { words, without_suggestion } => {
                 if let Some(remark) = &mut kept[at] {
-                    remark.words = words.clone();
-                    remark.topic = words.clone();
+                    if let Some(words) = words {
+                        (remark.words, remark.topic) = (words.clone(), words.clone());
+                    }
+                    remark.suggestion = remark.suggestion.take().filter(|_| !without_suggestion);
                 }
             }
             Decision::Drop(why) => left_out.extend(kept[at].take().map(|r| LeftOut::of(r, why))),
             // Only one that is kept itself can take another in, so that none is lost.
-            Decision::SameAs(other) if matches!(decisions[*other], Decision::Keep(_)) => {
+            Decision::SameAs(other) if matches!(decisions[*other], Decision::Keep { .. }) => {
                 if let (Some(remark), Some(other)) = (kept[at].take(), &mut kept[*other]) {
                     for place in std::iter::once(remark.place).chain(remark.also) {
                         if !other.place.overlaps(&place) && !other.also.contains(&place) {
@@ -532,8 +551,10 @@ mod tests {
         let mut with = input(4, "os.system");
         with["suggestion"] = "run(v)".into();
         assert_eq!(remark(&files(), &with).unwrap().suggestion.unwrap(), "    run(v)");
-        with["suggestion"] = "    os.system(v)".into();
-        assert!(remark(&files(), &with).is_err());
+        for wrong in ["    os.system(v)", "def a(v):\n    run(v)"] {
+            with["suggestion"] = wrong.into();
+            assert!(remark(&files(), &with).unwrap_err().contains("named lines"), "{wrong}");
+        }
     }
 
     #[test]
@@ -563,7 +584,10 @@ mod tests {
         let circle = [Decision::SameAs(1), Decision::SameAs(0)];
         assert_eq!(apply(remarks(), &circle, &mut left_out).len(), 2);
         assert!(left_out.is_empty());
-        let dropped = apply(remarks(), &[Decision::Drop("no".into()), Decision::Keep(None)], &mut left_out);
-        assert_eq!((dropped.len(), left_out.len()), (1, 1));
+        let keep = Decision::Keep { words: None, without_suggestion: true };
+        let mut two = remarks();
+        two[1].suggestion = Some("z".into());
+        let dropped = apply(two, &[Decision::Drop("no".into()), keep], &mut left_out);
+        assert_eq!((dropped.len(), left_out.len(), &dropped[0].suggestion), (1, 1, &None));
     }
 }
