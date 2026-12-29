@@ -119,6 +119,10 @@ pub(crate) fn set(repo: &Repo, name: &RefName, object: &Oid, text: &str) -> Writ
     repo.update(name, change).unwrap()
 }
 
+pub(crate) fn read_notes(repo: &Repo, name: &RefName) -> Result<Notes, Error> {
+    repo.tip(name)?.map_or(Ok(Notes::default()), |tip| repo.read_commit(&tip))
+}
+
 #[test]
 fn only_checked_parts_make_a_ref() {
     assert_eq!(private().to_string(), format!("refs/notes/chennai/private/{KEY}"));
@@ -138,23 +142,21 @@ fn git_reads_what_chennai_writes_and_the_other_way_round() {
     for init in [&[][..], &["--object-format=sha256"]] {
         let world = World::with(init);
         let (repo, name) = (world.open(), private());
-        let head = repo.head().unwrap().unwrap();
+        let head = repo.checked_out().clone();
         assert_eq!(repo.empty_tree().to_string(), world.git(&["hash-object", "-t", "tree", "--stdin"]));
-        assert_eq!(repo.read_notes(&name).unwrap(), Notes::default());
+        assert_eq!(read_notes(&repo, &name).unwrap(), Notes::default());
         set(&repo, &name, &head, "of the commit\n");
         set(&repo, &name, &repo.empty_tree(), "of the project\n");
         let show = |object: &Oid| world.git(&["notes", "--ref", &name.to_string(), "show", object.as_str()]);
         assert_eq!((show(&head), show(&repo.empty_tree())), ("of the commit".into(), "of the project".into()));
 
         world.git(&["notes", "--ref", &name.to_string(), "append", "-m", "by git", head.as_str()]);
-        let read = repo.read_notes(&name).unwrap();
+        let read = read_notes(&repo, &name).unwrap();
         assert_eq!(read.notes[&head], b"of the commit\n\nby git\n");
         assert_eq!((read.notes.len(), read.skipped), (2, Skipped::default()));
         // Nothing is written when nothing changes.
         let same = repo.update(&name, |old| Ok(old.notes.clone())).unwrap();
         assert_eq!((same.changed, same.tip), (false, read.tip));
-        assert_eq!(repo.list_refs(&Area::Private).unwrap().len(), 1);
-        assert!(repo.list_refs(&Area::Shared).unwrap().is_empty());
     }
 }
 
@@ -172,7 +174,7 @@ fn a_commit_of_the_memory_says_nothing_about_the_user() {
 fn notes_that_git_spread_over_folders_are_read_and_kept() {
     let world = World::new();
     let (repo, name) = (world.open(), private());
-    let head = repo.head().unwrap().unwrap();
+    let head = repo.checked_out().clone();
     // Notes on objects that do not exist make git spread them.
     let mut import = format!("commit {name}\ncommitter c <c@c> 1 +0000\ndata 0\n");
     for n in 0..600 {
@@ -183,9 +185,9 @@ fn notes_that_git_spread_over_folders_are_read_and_kept() {
     std::fs::write(&file, import).unwrap();
     let mut command = world.command(&world.project, &["fast-import", "--quiet"]);
     assert!(command.stdin(std::fs::File::open(file).unwrap()).status().unwrap().success());
-    assert_eq!(repo.read_notes(&name).unwrap().notes.len(), 600);
+    assert_eq!(read_notes(&repo, &name).unwrap().notes.len(), 600);
     set(&repo, &name, &head, "one more");
-    let read = repo.read_notes(&name).unwrap();
+    let read = read_notes(&repo, &name).unwrap();
     assert_eq!((read.notes.len(), read.skipped), (601, Skipped::default()));
     assert_eq!(world.git(&["notes", "--ref", &name.to_string(), "show", head.as_str()]), "one more");
 }
@@ -194,7 +196,7 @@ fn notes_that_git_spread_over_folders_are_read_and_kept() {
 fn many_writers_lose_nothing() {
     let world = World::new();
     let name = private();
-    let head = world.open().head().unwrap().unwrap();
+    let head = world.open().checked_out().clone();
     let empty = world.open().empty_tree();
     std::thread::scope(|scope| {
         for n in 0..20 {
@@ -220,7 +222,7 @@ fn many_writers_lose_nothing() {
             assert!(added);
         }
     });
-    let read = world.open().read_notes(&name).unwrap();
+    let read = read_notes(&world.open(), &name).unwrap();
     let text = String::from_utf8(read.notes[&empty].clone()).unwrap();
     for n in 0..20 {
         assert_eq!(text.lines().filter(|l| *l == format!("fact {n}")).count(), 1, "{text}");
@@ -233,7 +235,7 @@ fn many_writers_lose_nothing() {
 fn a_change_between_reading_and_writing_is_seen() {
     let world = World::new();
     let (repo, name) = (world.open(), private());
-    let head = repo.head().unwrap().unwrap();
+    let head = repo.checked_out().clone();
     let mut asked = 0;
     repo.update(&name, |old| {
         asked += 1;
@@ -246,7 +248,7 @@ fn a_change_between_reading_and_writing_is_seen() {
     })
     .unwrap();
     assert_eq!(asked, 2);
-    assert_eq!(repo.read_notes(&name).unwrap().notes.len(), 2);
+    assert_eq!(read_notes(&repo, &name).unwrap().notes.len(), 2);
     assert_eq!(repo.update(&name, |_| Err("no".into())), Err(Error::Stopped("no".into())));
 }
 
@@ -261,9 +263,10 @@ fn no_hook_runs_when_notes_are_read_or_written() {
         let repo = world.open();
         let name = private();
         set(&repo, &name, &repo.empty_tree(), &format!("{:?}", SystemTime::now()));
-        repo.read_notes(&name).unwrap();
+        read_notes(&repo, &name).unwrap();
         repo.purge(&name, |old| Ok(old.notes.clone())).unwrap();
-        repo.delete_ref(&name).unwrap();
+        let fetched = RefName::remote("origin", KEY).unwrap();
+        repo.keep(&fetched, repo.tip(&fetched).unwrap().as_ref(), &NoteMap::new()).unwrap();
         crate::agent::shell::git_text(&world.project, &["status"]).unwrap();
         ran.exists()
     };
@@ -284,7 +287,7 @@ fn no_hook_runs_when_notes_are_read_or_written() {
 #[test]
 fn replace_refs_and_grafts_change_no_history() {
     let world = World::new();
-    let first = world.open().head().unwrap().unwrap();
+    let first = world.open().checked_out().clone();
     let empty = world.open().empty_tree();
     let second = world.commit("second");
     let stranger = Oid::parse(&world.git(&["commit-tree", "-m", "stranger", empty.as_str()])).unwrap();
@@ -296,7 +299,6 @@ fn replace_refs_and_grafts_change_no_history() {
         assert_eq!(repo.root_commits().unwrap(), Some(vec![first.clone()]));
         let asked = BTreeSet::from([first.clone(), second.clone(), stranger.clone()]);
         assert_eq!(repo.ancestors_of_head(&asked).unwrap(), BTreeSet::from([first.clone(), second.clone()]));
-        assert!(!repo.is_ancestor(&stranger, &second).unwrap());
     };
     check();
     world.git(&["replace", "-d", second.as_str()]);
@@ -309,7 +311,7 @@ fn replace_refs_and_grafts_change_no_history() {
 #[test]
 fn commits_branches_and_tags_are_found_by_their_exact_names() {
     let world = World::new();
-    let first = world.open().head().unwrap().unwrap();
+    let first = world.open().checked_out().clone();
     world.git(&["tag", "light"]);
     world.git(&["tag", "-a", "v1", "-m", "one"]);
     world.git(&["tag", "-a", "tree", "-m", "a tree", "HEAD^{tree}"]);
@@ -368,24 +370,24 @@ fn planted_notes_over_a_limit_or_without_sense_are_counted_and_left_out() {
         ("100644", &split, b"text".to_vec()),
         ("100644", &format!("{}/{}", &hash(1)[..2], &hash(1)[2..]), b"again".to_vec()),
     ]);
-    let read = repo.read_notes(&name).unwrap();
+    let read = read_notes(&repo, &name).unwrap();
     assert_eq!(read.skipped, Skipped { malformed: 3, large: 1, beyond: 0 });
-    assert_eq!(read.notes, NoteMap::from([(Oid::parse(&hash(1)).unwrap(), b"again\n\xff\x00 good\n".to_vec())]));
+    assert_eq!(read.notes, NoteMap::from([(Oid::parse(&hash(1)).unwrap(), b"\xff\x00 good\nagain".to_vec())]));
     // The large one is still there after a change of another.
     set(&repo, &name, &repo.empty_tree(), "x");
-    assert_eq!(repo.read_notes(&name).unwrap().skipped, Skipped { large: 1, ..Skipped::default() });
+    assert_eq!(read_notes(&repo, &name).unwrap().skipped, Skipped { large: 1, ..Skipped::default() });
 
     let files: Vec<(&str, String, Vec<u8>)> = (0..MAX_NOTES + 5).map(|n| ("100644", hash(n), b"x".to_vec())).collect();
     let files: Vec<_> = files.iter().map(|(mode, path, text)| (*mode, path.as_str(), text.clone())).collect();
     plant(&world, &name, &files);
-    let read = repo.read_notes(&name).unwrap();
+    let read = read_notes(&repo, &name).unwrap();
     assert_eq!((read.notes.len(), read.skipped.beyond), (MAX_NOTES, 5));
     let more = repo.update(&name, |old| Ok(old.notes.clone().into_iter().chain([(repo.empty_tree(), vec![1])]).collect()));
     assert!(matches!(more, Err(Error::Limit(_))), "{more:?}");
 
     let big: Vec<_> = files.iter().take(20).map(|(mode, path, _)| (*mode, *path, vec![b'x'; MAX_NOTE])).collect();
     plant(&world, &name, &big);
-    let read = repo.read_notes(&name).unwrap();
+    let read = read_notes(&repo, &name).unwrap();
     assert_eq!((read.notes.len(), read.skipped.beyond), (16, 4));
     let large = repo.update(&name, |_| Ok(NoteMap::from([(repo.empty_tree(), vec![0; MAX_NOTE + 1])])));
     assert!(matches!(large, Err(Error::Limit(_))));
@@ -398,17 +400,14 @@ fn a_ref_that_is_no_commit_or_stands_for_another_is_refused() {
     let shared = RefName::shared(KEY).unwrap();
     set(&repo, &name, &repo.empty_tree(), "secret");
     world.git(&["symbolic-ref", &shared.to_string(), &name.to_string()]);
-    assert_eq!(repo.read_notes(&shared), Err(Error::Symbolic(shared.to_string())));
+    assert_eq!(read_notes(&repo, &shared), Err(Error::Symbolic(shared.to_string())));
     assert!(matches!(repo.update(&shared, |old| Ok(old.notes.clone())), Err(Error::Symbolic(_))));
-    assert!(repo.list_refs(&Area::Shared).unwrap().is_empty());
-    repo.delete_ref(&shared).unwrap();
+    world.git(&["symbolic-ref", "--delete", &shared.to_string()]);
     assert_eq!(repo.tip(&shared), Ok(None));
-    assert!(repo.tip(&name).unwrap().is_some(), "only the pointer is deleted");
-    repo.delete_ref(&shared).unwrap();
 
     let blob = world.git(&["hash-object", "-w", "--stdin"]);
     world.git(&["update-ref", &shared.to_string(), &blob]);
-    assert_eq!(repo.read_notes(&shared), Err(Error::NotACommit(shared.to_string())));
+    assert_eq!(read_notes(&repo, &shared), Err(Error::NotACommit(shared.to_string())));
     let remote = RefName::remote("origin", KEY).unwrap();
     assert!(repo.update(&remote, |old| Ok(old.notes.clone())).is_err(), "one writer for each ref");
 }
@@ -425,7 +424,6 @@ fn a_link_in_the_folder_of_git_is_not_written_through() {
     let refused = || {
         let done = repo.update(&private(), |_| Ok(NoteMap::from([(repo.empty_tree(), b"x".to_vec())])));
         assert!(matches!(done, Err(Error::Link(_))), "{done:?}");
-        assert!(matches!(repo.delete_ref(&private()), Err(Error::Link(_))));
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
     };
     let free = (0..=255).map(|n| format!("objects/{n:02x}")).find(|p| !git.join(p).exists()).unwrap();
@@ -462,7 +460,7 @@ fn a_linked_worktree_shares_the_notes() {
     let (here, there) = (world.open(), world.open_at(&other).unwrap());
     assert_eq!(here.git_folder(), there.git_folder());
     set(&there, &private(), &there.empty_tree(), "from there");
-    assert_eq!(here.read_notes(&private()).unwrap().notes[&here.empty_tree()], b"from there");
+    assert_eq!(read_notes(&here, &private()).unwrap().notes[&here.empty_tree()], b"from there");
     std::fs::create_dir(other.join("sub")).unwrap();
     assert!(world.open_at(&other.join("sub")).is_ok());
     // It gives the folder of git to a sandbox for its writes, and only for those.
@@ -518,7 +516,7 @@ fn refs_in_another_folder_are_refused() {
 #[test]
 fn a_shallow_clone_does_not_know_its_roots() {
     let world = World::new();
-    let first = world.open().head().unwrap().unwrap();
+    let first = world.open().checked_out().clone();
     let second = world.commit("second");
     let url = format!("file://{}", world.project.display());
     let clone = world.at("clone");
@@ -541,7 +539,7 @@ fn a_purge_leaves_one_commit_and_no_log() {
     let log = world.project.join(".git/logs").join(&full);
     assert_eq!(world.git(&["rev-list", "--count", &full]), "3");
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 3);
-    let head = repo.head().unwrap().unwrap();
+    let head = repo.checked_out().clone();
     let done = repo.purge(&name, |old| {
         assert_eq!(old.notes.len(), 1);
         Ok(NoteMap::from([(head.clone(), b"kept".to_vec())]))
@@ -550,11 +548,9 @@ fn a_purge_leaves_one_commit_and_no_log() {
     assert_eq!(world.git(&["rev-list", "--count", &full]), "1");
     assert_eq!(world.git(&["reflog", "show", &full]), "");
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
-    assert_eq!(repo.read_notes(&name).unwrap().notes, NoteMap::from([(head, b"kept".to_vec())]));
+    assert_eq!(read_notes(&repo, &name).unwrap().notes, NoteMap::from([(head, b"kept".to_vec())]));
     let missing = RefName::private(OTHER).unwrap();
     assert_eq!(repo.purge(&missing, |_| Ok(NoteMap::new())), Ok(Written { tip: None, changed: false }));
-    repo.delete_ref(&name).unwrap();
-    assert!(!log.exists() && repo.tip(&name).unwrap().is_none());
 }
 
 #[test]
@@ -577,6 +573,74 @@ fn why_notes_cannot_be_used_is_told() {
         }
         std::fs::set_permissions(&refs, PermissionsExt::from_mode(0o755)).unwrap();
     }
+}
+
+/// Two folders, each of which is in the next one 256 times, are few objects and a tree without end.
+fn endless(world: &World, name: &RefName) {
+    let blob = world.git(&["hash-object", "-w", "--stdin"]);
+    let mktree = |text: String| {
+        std::fs::write(world.at("tree"), text).unwrap();
+        let mut command = world.command(&world.project, &["mktree"]);
+        let output = command.stdin(std::fs::File::open(world.at("tree")).unwrap()).output().unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let mut tree = mktree(format!("100644 blob {blob}\t{}\n", "0".repeat(2)));
+    for _ in 0..19 {
+        tree = mktree((0..256).map(|n| format!("040000 tree {tree}\t{n:02x}\n")).collect());
+    }
+    let commit = world.git(&["commit-tree", "-m", "x", &tree]);
+    world.git(&["update-ref", &name.to_string(), &commit]);
+}
+
+#[test]
+fn a_tree_without_end_is_given_up_at_once() {
+    let world = World::new();
+    let (repo, name) = (world.open(), private());
+    endless(&world, &name);
+    let start = Instant::now();
+    assert!(matches!(read_notes(&repo, &name), Err(Error::Limit(_))));
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+
+    // Folders that are no part of an id are not looked into.
+    let outer = world.git(&["rev-parse", &format!("{name}^{{tree}}")]);
+    std::fs::write(world.at("tree"), format!("040000 tree {outer}\tabc\n040000 tree {outer}\tzz\n")).unwrap();
+    let mut command = world.command(&world.project, &["mktree"]);
+    let output = command.stdin(std::fs::File::open(world.at("tree")).unwrap()).output().unwrap();
+    let commit = world.git(&["commit-tree", "-m", "x", String::from_utf8(output.stdout).unwrap().trim()]);
+    let read = repo.read_commit(&Oid::parse(&commit).unwrap()).unwrap();
+    assert_eq!((read.notes.len(), read.skipped.malformed), (0, 2));
+}
+
+/// Git waits for a pipe in the place of a ref. The question is given up, and not asked again.
+#[cfg(unix)]
+#[test]
+fn a_question_that_ran_into_its_limit_is_not_asked_again() {
+    let world = World::new();
+    let repo = world.open();
+    let pipe = world.project.join(".git/refs/stuck");
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let limit = Duration::from_millis(300);
+    let ask = || repo.ask_within(&["rev-parse", "--verify", "refs/stuck"], None, limit);
+    assert!(matches!(ask(), Err(Error::TimedOut(_))));
+    let start = Instant::now();
+    assert!(matches!(ask(), Err(Error::TimedOut(_))));
+    assert!(start.elapsed() < Duration::from_millis(100));
+    assert!(repo.ask(&["rev-parse", "HEAD"], None).unwrap().status.success(), "others still are");
+}
+
+#[test]
+fn what_is_kept_of_others_has_no_history_and_no_log() {
+    let world = World::new();
+    let (repo, name) = (world.open(), RefName::remote("origin", OTHER).unwrap());
+    let notes = |text: &str| NoteMap::from([(repo.empty_tree(), text.into())]);
+    let one = repo.keep(&name, None, &notes("one")).unwrap();
+    assert_eq!(repo.keep(&name, None, &notes("two")), Err(Error::Busy(name.to_string(), "try again".into())));
+    let two = repo.keep(&name, Some(&one), &notes("two")).unwrap();
+    assert_eq!(repo.keep(&name, Some(&two), &notes("two")), Ok(two.clone()), "the same notes are the same commit");
+    let said = world.git(&["cat-file", "commit", two.as_str()]);
+    assert!(!said.contains("parent") && said.contains("chennai <chennai@localhost> 946684800 +0000"), "{said}");
+    assert_eq!(world.git(&["reflog", "show", &name.to_string()]), "");
+    world.git(&["fsck", "--strict"]);
 }
 
 /// A pipe that nobody writes to would hold up a git that reads it.

@@ -9,9 +9,9 @@ use super::record::{
     self, Audience, Checks, Draft, FileRef, Files, Op, Origin, Payload, Record, Refusal, Scope, Signer, current,
     next_rev, now, parse_note, purged, union,
 };
-use super::remote::{Pushed, Remote};
-use super::repo::{Error, NoteMap, Notes, Oid, RefName, Refs, Repo, Unusable};
-use super::trust::{Trust, TrustFile};
+use super::remote::{Authors, Pushed, Remote};
+use super::repo::{Error, NoteMap, Notes, Objects, Oid, RefName, Refs, Repo, Unusable};
+use super::trust::{Trust, TrustFile, is_project};
 use crate::agent::memory::{Fact, FactStore, FactType};
 use crate::shared::places;
 use std::cell::{OnceCell, RefCell};
@@ -226,10 +226,34 @@ pub struct Imported {
 pub enum Sent {
     UpToDate,
     Sent,
-    /// The remote has facts of the user that are not here.
-    Behind,
     Moved,
     Rejected(String),
+}
+
+/// The own shared facts at a remote, as they were before sending.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct There {
+    tip: Option<Oid>,
+    records: Vec<Record>,
+    /// The names of those that are not here, or that were changed later than here.
+    pub ahead: Vec<String>,
+    /// Why a part of it is not known.
+    pub unread: Option<String>,
+}
+
+/// What fetching the facts of one author came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pulled {
+    UpToDate,
+    New,
+    Updated,
+    /// Taken although facts are gone, because the user asked for it.
+    Replaced,
+    /// The remote has nothing of this author, and never had as far as is known here.
+    Missing,
+    /// Refused: these facts, or their last changes, were there before and are not any more.
+    WentBack(Vec<String>),
+    Failed(Error),
 }
 
 /// The object that a fact is attached to.
@@ -268,13 +292,14 @@ struct Read {
     refused: usize,
     /// Whether a later chennai wrote some of them.
     later: bool,
-    /// Whether anything is in the commit that is no note.
-    foreign: bool,
+    /// Whether something was left out because it is too much, so that records can be missing.
+    cut: bool,
 }
 
 fn read(notes: &Notes, key: &str, audience: Audience) -> Read {
     let skipped = &notes.skipped;
-    let mut read = Read { refused: skipped.large + skipped.beyond, foreign: skipped.malformed > 0, ..Read::default() };
+    let over = skipped.large + skipped.beyond;
+    let mut read = Read { refused: over, cut: over > 0, ..Read::default() };
     let mut checks = Checks::default();
     let mut all = Vec::new();
     for (object, note) in &notes.notes {
@@ -284,6 +309,7 @@ fn read(notes: &Notes, key: &str, audience: Audience) -> Read {
         all.extend(parsed.records);
         if parsed.refused.last() == Some(&Refusal::Stopped) {
             read.refused += 1;
+            read.cut = true;
             break;
         }
     }
@@ -427,6 +453,15 @@ impl NoteStore {
         &self.repo
     }
 
+    /// The settings with which `git push` would send private facts. When they cannot be looked at, the
+    /// user is told so with the other problems.
+    pub fn exposing(&self) -> Vec<String> {
+        super::remote::exposing(&self.repo).unwrap_or_else(|why| {
+            self.note(format!("whether a plain `git push` would send private facts is not known: {why}"));
+            Vec::new()
+        })
+    }
+
     pub fn trust_is_damaged(&self) -> bool {
         self.trust_is_damaged
     }
@@ -491,7 +526,7 @@ impl NoteStore {
         let applies = |r: &&Record| match of_project(r) {
             true => {
                 r.payload().object == empty.as_str()
-                    && roots.as_ref().is_some_and(|roots| r.payload().root.iter().any(|own| roots.contains(own)))
+                    && roots.as_ref().is_some_and(|roots| is_project(&r.payload().root, roots))
             }
             false => object(r).is_some_and(|o| reached.get(&o) == Some(&true)),
         };
@@ -603,9 +638,13 @@ impl NoteStore {
         for (key, refs) in authors.into_iter().take(MAX_UNTRUSTED) {
             let mut records = Vec::new();
             for (name, tip) in refs.iter().take(MAX_REMOTES) {
-                if self.repo.refuse_links_of(name).is_ok() {
-                    // Not remembered, since a server decides how much it is.
-                    records = union(&records, &read(&self.repo.read_commit(tip)?, &key, Audience::Shared).records);
+                if self.repo.refuse_links_of(name).is_err() {
+                    continue;
+                }
+                // Not remembered, since others decide how much it is.
+                match self.repo.read_commit(tip) {
+                    Ok(notes) => records = union(&records, &read(&notes, &key, Audience::Shared).records),
+                    Err(why) => self.note(format!("{name} cannot be read: {why}")),
                 }
             }
             all.extend(current(&records).into_iter().map(|r| (r, Author::Untrusted)));
@@ -997,49 +1036,101 @@ impl NoteStore {
         }
     }
 
-    /// Send `shared`, all own shared records as the user was shown them. The commit that is sent is made
-    /// for it and follows what the remote has, so nothing goes out that was forgotten before.
-    pub fn push(&self, remote: &Remote, shared: &[Record], replace: bool) -> Result<Sent, Problem> {
+    /// Look at the own facts at the remote, to compare them with `shared`, all own shared records.
+    pub fn look_there(&self, remote: &Remote, shared: &[Record]) -> Result<There, Problem> {
+        let there = remote.look(&self.repo, &self.key)?;
+        let read = match there.notes {
+            Ok(notes) => read(&notes, &self.key, Audience::Shared),
+            Err(why) => return Ok(There { tip: there.tip, unread: Some(why.to_string()), ..There::default() }),
+        };
+        let unread = match (read.later, read.cut) {
+            (true, _) => Some("a later chennai wrote some of them".to_string()),
+            (_, true) => Some("there is more than is read".to_string()),
+            _ => None,
+        };
+        // What others put there in the name of the user is no reason to wait.
+        let ahead = union(shared, &read.records).into_iter().filter(|r| !shared.contains(r));
+        let ahead: BTreeSet<String> = ahead.map(|r| r.payload().name.clone()).collect();
+        Ok(There { tip: there.tip, records: read.records, ahead: ahead.into_iter().collect(), unread })
+    }
+
+    /// Send `shared` as the user was shown them, in the place of what is `there`. The user has agreed to
+    /// lose what is ahead or unread there. Only these lines can go out, and nothing of the repository.
+    pub fn push(&self, remote: &Remote, shared: &[Record], there: &There) -> Result<Sent, Problem> {
         self.can_send()?;
-        let seen = remote.seen(&self.repo, &self.key)?;
-        let there = match &seen {
-            Some(seen) if self.repo.has(seen)? => Some(read(&self.repo.read_commit(seen)?, &self.key, Audience::Shared)),
-            Some(_) => None,
-            None => Some(Read::default()),
-        };
-        if !replace && there.as_ref().is_some_and(|t| t.later) {
-            return Err(Problem::Plain(
-                "a later chennai wrote some of the facts at the remote; use it to send more, or put yours in their place with --replace".into(),
-            ));
-        }
-        let complete = there.as_ref().is_some_and(|t| t.refused == 0 && !t.foreign && same(&union(shared, &t.records), shared));
-        if !complete && !replace {
-            return Ok(Sent::Behind);
-        }
         // Nobody has to be told to forget what was never sent.
-        let known = |r: &Record| there.as_ref().is_none_or(|t| t.records.iter().any(|o| place(o) == place(r)));
+        let before = self.sent_before(remote.name())?;
+        let known = |r: &Record| there.records.iter().chain(&before).any(|o| place(o) == place(r));
         let records: Vec<Record> = shared.iter().filter(|r| r.payload().op == Op::Set || known(r)).cloned().collect();
-        if !replace && there.is_some_and(|t| same(&t.records, &records)) {
-            return Ok(Sent::UpToDate);
-        }
-        let mut notes = NoteMap::new();
-        for record in &records {
-            let object = Oid::parse(&record.payload().object).ok_or_else(|| Problem::Plain("a fact is about no object".into()))?;
-            notes.entry(object).or_default().extend(format!("{}\n", record.line()).bytes());
-        }
-        let tip = self.repo.commit_notes(&notes, seen.as_ref().filter(|_| !replace))?;
-        let pushed = match replace {
-            true => remote.replace(&self.repo, &self.key, &tip, seen.as_ref())?,
-            false => remote.push(&self.repo, &self.key, &tip)?,
-        };
-        Ok(match pushed {
+        let notes = notes_of(&records);
+        let sent = match remote.push(&self.repo, &self.key, &notes, there.tip.as_ref())? {
             Pushed::UpToDate => Sent::UpToDate,
-            Pushed::Sent { .. } => {
-                self.repo.adopt(&RefName::remote(remote.name(), &self.key)?, &tip, true)?;
-                Sent::Sent
+            Pushed::Sent => Sent::Sent,
+            Pushed::Moved => return Ok(Sent::Moved),
+            Pushed::Rejected(why) => return Ok(Sent::Rejected(why)),
+        };
+        let name = RefName::remote(remote.name(), &self.key)?;
+        self.repo.keep(&name, self.repo.tip(&name)?.as_ref(), &notes)?;
+        Ok(sent)
+    }
+
+    /// Fetch the facts of `keys` that `there` has. What is not signed by its author stays away, and so
+    /// does a state in which something is missing that was there before, unless the key is in `accept`:
+    /// whoever can write to the remote could bring back what was forgotten.
+    pub fn pull(&self, remote: &Remote, there: &Authors, keys: &BTreeSet<String>, accept: &BTreeSet<String>) -> Vec<(String, Pulled)> {
+        let mut results = BTreeMap::new();
+        let mut wanted = Vec::new();
+        for key in keys {
+            let tip = RefName::remote(remote.name(), key).and_then(|name| self.repo.tip(&name));
+            let at = there.found.iter().find(|(found, _)| found == key).map(|(_, tip)| tip);
+            match (tip, at) {
+                (Err(why), _) => drop(results.insert(key.clone(), Pulled::Failed(why))),
+                (Ok(Some(here)), Some(there)) if here == *there => drop(results.insert(key.clone(), Pulled::UpToDate)),
+                (Ok(None), None) => drop(results.insert(key.clone(), Pulled::Missing)),
+                // The own ones are sent again with the next push.
+                (Ok(_), None) if *key == self.key => drop(results.insert(key.clone(), Pulled::Missing)),
+                (Ok(tip), None) => {
+                    let taken = self.take(remote, key, tip.as_ref(), &Notes::default(), accept.contains(key));
+                    results.insert(key.clone(), taken.unwrap_or_else(Pulled::Failed));
+                }
+                (Ok(tip), Some(_)) => wanted.push((key, tip)),
             }
-            Pushed::Rewritten { .. } | Pushed::Moved => Sent::Moved,
-            Pushed::Rejected(why) => Sent::Rejected(why),
+        }
+        let asked: Vec<&str> = wanted.iter().map(|(key, _)| key.as_str()).collect();
+        for ((key, tip), notes) in wanted.iter().zip(remote.fetch(&self.repo, &asked)) {
+            let taken = notes.and_then(|notes| self.take(remote, key, tip.as_ref(), &notes, accept.contains(*key)));
+            results.insert((*key).clone(), taken.unwrap_or_else(Pulled::Failed));
+        }
+        results.into_iter().collect()
+    }
+
+    /// Keep what the remote has of `key` now, when nothing that was known is missing in it.
+    fn take(&self, remote: &Remote, key: &str, tip: Option<&Oid>, notes: &Notes, accept: bool) -> Result<Pulled, Error> {
+        let name = RefName::remote(remote.name(), key)?;
+        let known = match tip.map(|tip| self.repo.read_commit(tip)).transpose() {
+            Ok(notes) => notes.map(|notes| read(&notes, key, Audience::Shared).records).unwrap_or_default(),
+            // What cannot be read cannot be compared, and is only given up on request.
+            Err(_) if accept => Vec::new(),
+            Err(why) => return Err(why),
+        };
+        let new = read(notes, key, Audience::Shared);
+        if new.later {
+            self.note(format!("a later chennai wrote some of the facts of {key} at {}, which are not read", remote.name()));
+        }
+        let is_there = |old: &Record| new.records.iter().any(|r| place(r) == place(old) && r.payload().rev >= old.payload().rev);
+        let gone: BTreeSet<String> = known.iter().filter(|old| !is_there(old)).map(|r| r.payload().name.clone()).collect();
+        if !gone.is_empty() && !accept {
+            return Ok(Pulled::WentBack(gone.into_iter().collect()));
+        }
+        if tip.is_none() && new.records.is_empty() {
+            return Ok(Pulled::Missing);
+        }
+        let kept = self.repo.keep(&name, tip, &notes_of(&new.records))?;
+        Ok(match tip {
+            None => Pulled::New,
+            Some(old) if *old == kept => Pulled::UpToDate,
+            Some(_) if gone.is_empty() => Pulled::Updated,
+            Some(_) => Pulled::Replaced,
         })
     }
 
@@ -1059,17 +1150,23 @@ fn place(record: &Record) -> (&str, &str) {
     (&record.payload().object, &record.payload().name)
 }
 
+/// The notes with the lines of these records and nothing else.
+fn notes_of(records: &[Record]) -> NoteMap {
+    let mut notes = NoteMap::new();
+    for record in records {
+        if let Some(object) = Oid::parse(&record.payload().object) {
+            notes.entry(object).or_default().extend(format!("{}\n", record.line()).bytes());
+        }
+    }
+    notes
+}
+
 /// The description of a fact in a file. `:memory save` cuts the text off for it, perhaps in a secret,
 /// so such a one is made again.
 fn description_of_file(fact: &Fact) -> String {
     let given = record::clean_line(&fact.description);
     let cut = record::clean_line(&fact.body.chars().take(80).collect::<String>());
     if given == cut { super::command::description_of(&fact.body) } else { given }
-}
-
-fn same(one: &[Record], other: &[Record]) -> bool {
-    let lines = |all: &[Record]| all.iter().map(|r| r.line().to_string()).collect::<BTreeSet<String>>();
-    lines(one) == lines(other)
 }
 
 /// Whether two facts tell a reader the same, whatever their numbers and times.

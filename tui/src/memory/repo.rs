@@ -4,6 +4,7 @@
 //! leads elsewhere is not used, and everything that is read has a limit. What a note says is bytes
 //! here; who signed it is for others to judge.
 
+use super::record::clean_line;
 use crate::agent::seal;
 use crate::agent::shell::Hardened;
 use crate::shared::run::Launch;
@@ -13,13 +14,17 @@ use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::time::{Duration, SystemTime};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 /// The folder of all refs of the memory.
 const REFS: &str = "refs/notes/chennai";
 /// Who every commit of the memory is by, so that sharing it gives away no name.
 const IDENTITY: (&str, &str) = ("chennai", "chennai@localhost");
 const MESSAGE: &str = "Update memory";
+/// The time of a commit that others get, in seconds. It is the same for all, so that the same facts
+/// always give the same commit, and nobody learns when the user works.
+const NO_TIME: u64 = 946_684_800;
 
 pub const MAX_NOTE: usize = 1024 * 1024;
 pub const MAX_NOTES: usize = 2000;
@@ -28,9 +33,18 @@ pub const MAX_TOTAL: usize = 16 * 1024 * 1024;
 /// The most that git may print where the content of notes is not asked for.
 const MAX_LISTING: usize = 64 * 1024 * 1024;
 const MAX_REFS: usize = 10_000;
+/// The most folders that the notes of one ref may be spread over, and the most bytes that list them.
+/// Few objects can stand for a tree without end, because one folder can be in it many times.
+const MAX_FOLDERS: usize = 5000;
+const MAX_FOLDER_BYTES: usize = 1024 * 1024;
 
-/// A command that only works on the repository has this long.
-const LOCAL_LIMIT: Duration = Duration::from_secs(60);
+/// A command that looks something up in the repository has this long. A session does so again and
+/// again, and a repository can be made to hold it up.
+const READ_LIMIT: Duration = Duration::from_secs(10);
+/// One that writes, or that walks the history, which can be long.
+const LONG_LIMIT: Duration = Duration::from_secs(60);
+/// For this long a question that ran into its limit is not asked again.
+const STUCK_FOR: Duration = Duration::from_secs(3600);
 /// How often a change is tried again when another program changed the ref in between.
 const TRIES: u32 = 25;
 
@@ -82,6 +96,9 @@ pub enum Unusable {
 pub enum Error {
     #[error("git: {0}")]
     Git(String),
+    /// What git and the remote said, where each line starts with words that a remote cannot leave out.
+    #[error("git reports a failure\n{0}")]
+    Remote(String),
     #[error("git did not end within {0} s")]
     TimedOut(u64),
     #[error("git printed more than is read")]
@@ -98,9 +115,6 @@ pub enum Error {
     Limit(String),
     #[error("{0} was changed by others at the same time, again and again: {1}")]
     Busy(String, String),
-    /// Commits or files that chennai does not write.
-    #[error("the history of {0} holds something that chennai did not write")]
-    ForeignHistory(String),
     /// The function that makes the new notes gave up.
     #[error("{0}")]
     Stopped(String),
@@ -260,7 +274,7 @@ pub struct Written {
 }
 
 /// One file of a tree of notes.
-struct Entry {
+pub(super) struct Entry {
     object: Oid,
     blob: Oid,
     size: usize,
@@ -268,7 +282,7 @@ struct Entry {
 
 /// How the new commit continues the ref.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum How {
+pub(super) enum How {
     Onto,
     /// Without any parent.
     Afresh,
@@ -318,15 +332,220 @@ pub(super) fn failed(error: &std::io::Error, limit: Duration) -> Error {
     }
 }
 
-/// What git complained about, for a person to read.
+/// What git complained about, for a person to read, on one line.
 pub(super) fn complaint(output: &Output) -> String {
-    let said = String::from_utf8_lossy(&output.stderr);
-    let said: String = crate::agent::markdown::visible(said.trim()).chars().take(1000).collect();
+    let said: String = clean_line(&String::from_utf8_lossy(&output.stderr)).chars().take(1000).collect();
     if said.is_empty() { format!("it ended with {}", output.status) } else { said }
 }
 
 fn checked(output: Output) -> Result<Output, Error> {
     if output.status.success() { Ok(output) } else { Err(Error::Git(complaint(&output))) }
+}
+
+/// Questions that ran into their limit: the repository, the words for git, its input, and when.
+type Stuck = Vec<(PathBuf, Vec<String>, Option<Vec<u8>>, Instant)>;
+static STUCK: Mutex<Stuck> = Mutex::new(Vec::new());
+
+fn stuck() -> MutexGuard<'static, Stuck> {
+    STUCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A place for objects of git that notes are read from and written to: the repository of the project,
+/// or the empty one of a command that uses the network. Nothing that was planted there makes reading
+/// take long.
+pub(super) trait Objects {
+    fn is_sha256(&self) -> bool;
+
+    /// Run a command that only reads.
+    fn ask(&self, args: &[&str], input: Option<Vec<u8>>) -> Result<Output, Error>;
+
+    /// Run a command that adds an object, and return it.
+    fn add(&self, args: &[&str], input: Vec<u8>) -> Result<Oid, Error>;
+
+    /// The id, when it is one of this repository.
+    fn oid(&self, text: &str) -> Option<Oid> {
+        Oid::parse(text).filter(|oid| (oid.0.len() == 64) == self.is_sha256())
+    }
+
+    /// The object that a command printed.
+    fn named_by(&self, output: Output) -> Result<Oid, Error> {
+        let output = checked(output)?;
+        self.oid(String::from_utf8_lossy(&output.stdout).trim()).ok_or_else(|| Error::Git("it named no object".into()))
+    }
+
+    /// The id and size of each of `names`, all of which have to be a `kind`.
+    fn sizes(&self, names: &[String], kind: &str) -> Result<Vec<(Oid, usize)>, Error> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let asked = format!("{}\n", names.join("\n"));
+        let format = "--batch-check=%(objecttype) %(objectname) %(objectsize)";
+        let output = checked(self.ask(&["cat-file", format], Some(asked.into()))?)?;
+        let said = String::from_utf8_lossy(&output.stdout);
+        let found = said.lines().map(|line| {
+            let (oid, size) = line.strip_prefix(kind)?.strip_prefix(' ')?.split_once(' ')?;
+            Some((self.oid(oid)?, size.parse().ok()?))
+        });
+        let found: Option<Vec<(Oid, usize)>> = found.collect();
+        found.filter(|all| all.len() == names.len()).ok_or_else(|| Error::Git(format!("a {kind} of the notes is not there")))
+    }
+
+    /// The content of objects whose sizes were looked at.
+    fn load(&self, wanted: &[(Oid, usize)], kind: &str) -> Result<Vec<Vec<u8>>, Error> {
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let asked: String = wanted.iter().map(|(oid, _)| format!("{oid}\n")).collect();
+        let output = checked(self.ask(&["cat-file", "--batch"], Some(asked.into()))?)?;
+        let mut rest = output.stdout.as_slice();
+        let mut all = Vec::with_capacity(wanted.len());
+        for (oid, size) in wanted {
+            let content = rest
+                .strip_prefix(format!("{oid} {kind} {size}\n").as_bytes())
+                .and_then(|rest| Some((rest.get(..*size)?, rest.get(size + 1..)?)));
+            let Some((content, after)) = content else { return Err(Error::Git(format!("{oid} cannot be read"))) };
+            all.push(content.to_vec());
+            rest = after;
+        }
+        Ok(all)
+    }
+
+    /// The files of a tree of notes with their sizes, and how many entries are none. Git spreads the
+    /// notes over folders when there are many: `ab/cdef...`. No other folder is looked into.
+    fn entries(&self, tip: &Oid) -> Result<(Vec<Entry>, usize), Error> {
+        let over = || Err(Error::Limit("the notes are spread over too many folders".into()));
+        let (mut files, mut malformed, mut folders, mut bytes) = (Vec::new(), 0, 0, 0);
+        let mut level = vec![(String::new(), format!("{tip}^{{tree}}"))];
+        while !level.is_empty() {
+            folders += level.len();
+            if folders > MAX_FOLDERS {
+                return over();
+            }
+            let (above, names): (Vec<String>, Vec<String>) = level.drain(..).unzip();
+            let trees = self.sizes(&names, "tree")?;
+            bytes += trees.iter().map(|(_, size)| size).sum::<usize>();
+            if bytes > MAX_FOLDER_BYTES {
+                return over();
+            }
+            for (above, tree) in above.iter().zip(self.load(&trees, "tree")?) {
+                for (mode, name, id) in tree_entries(&tree, if self.is_sha256() { 32 } else { 20 })? {
+                    let path = std::str::from_utf8(name).ok().filter(|name| is_hex(name)).map(|name| format!("{above}{name}"));
+                    match (mode, path) {
+                        // The id of an object has to go on below a folder.
+                        (b"40000", Some(path)) if name.len() == 2 && path.len() < tip.0.len() => level.push((path, id)),
+                        (b"100644" | b"100755", Some(path)) => match self.oid(&path) {
+                            Some(object) => files.push((object, id)),
+                            None => malformed += 1,
+                        },
+                        _ => malformed += 1,
+                    }
+                }
+            }
+        }
+        files.sort();
+        let (objects, blobs): (Vec<Oid>, Vec<String>) = files.into_iter().unzip();
+        let blobs = self.sizes(&blobs, "blob")?;
+        let entries = objects.into_iter().zip(blobs).map(|(object, (blob, size))| Entry { object, blob, size });
+        Ok((entries.collect(), malformed))
+    }
+
+    fn contents(&self, tip: &Oid, entries: &[Entry], malformed: usize) -> Result<Notes, Error> {
+        let mut read = Notes { tip: Some(tip.clone()), skipped: Skipped { malformed, ..Skipped::default() }, ..Notes::default() };
+        let (mut objects, mut wanted, mut total) = (Vec::new(), Vec::new(), 0);
+        for entry in entries {
+            if entry.size > MAX_NOTE {
+                read.skipped.large += 1;
+            } else if wanted.len() == MAX_NOTES || total + entry.size > MAX_TOTAL {
+                read.skipped.beyond += 1;
+            } else {
+                total += entry.size;
+                objects.push(&entry.object);
+                wanted.push((entry.blob.clone(), entry.size));
+            }
+        }
+        for (object, content) in objects.into_iter().zip(self.load(&wanted, "blob")?) {
+            // Both `abcdef` and `ab/cdef` can be there. Git reads the two as one note as well.
+            let note = read.notes.entry(object.clone()).or_default();
+            if !note.is_empty() && !note.ends_with(b"\n") {
+                note.push(b'\n');
+            }
+            note.extend(content);
+        }
+        Ok(read)
+    }
+
+    /// All notes in a commit of the memory, whatever its ref says by now.
+    fn read_commit(&self, tip: &Oid) -> Result<Notes, Error> {
+        let (entries, malformed) = self.entries(tip)?;
+        self.contents(tip, &entries, malformed)
+    }
+
+    fn write_tree(&self, entries: &[Entry], old: &Notes, new: &NoteMap, how: How) -> Result<Oid, Error> {
+        let over = |what: String| Err(Error::Limit(what));
+        if let Some((object, note)) = new.iter().find(|(_, note)| note.len() > MAX_NOTE) {
+            return over(format!("the note of {object} has {} bytes of at most {MAX_NOTE}", note.len()));
+        }
+        if new.values().map(Vec::len).sum::<usize>() > MAX_TOTAL {
+            return over(format!("the notes have more than {MAX_TOTAL} bytes"));
+        }
+        let mut files: BTreeMap<&Oid, Oid> = BTreeMap::new();
+        // What was not read is not lost by a change of something else.
+        for entry in entries.iter().filter(|e| how == How::Onto && !old.notes.contains_key(&e.object)) {
+            files.insert(&entry.object, entry.blob.clone());
+        }
+        for (object, note) in new {
+            if self.oid(object.as_str()).is_none() {
+                return Err(Error::Name(object.to_string()));
+            }
+            let same: Vec<&Entry> = match old.notes.get(object) == Some(note) {
+                true => entries.iter().filter(|e| e.object == *object).collect(),
+                false => Vec::new(),
+            };
+            let blob = match same.as_slice() {
+                [entry] => entry.blob.clone(),
+                _ => self.add(&["hash-object", "-w", "-t", "blob", "--stdin"], note.clone())?,
+            };
+            files.insert(object, blob);
+        }
+        if files.len() > MAX_NOTES {
+            return over(format!("{} notes of at most {MAX_NOTES}", files.len()));
+        }
+        let tree: String = files.iter().map(|(object, blob)| format!("100644 blob {blob}\t{object}\0")).collect();
+        self.add(&["mktree", "-z"], tree.into())
+    }
+
+    /// The text is written here, because git would put in who the user is.
+    fn write_commit(&self, tree: &Oid, parents: &[&Oid], seconds: u64) -> Result<Oid, Error> {
+        let parents: String = parents.iter().map(|parent| format!("parent {parent}\n")).collect();
+        // The time is said without the zone, which would tell where the user is.
+        let who = format!("{} <{}> {seconds} +0000", IDENTITY.0, IDENTITY.1);
+        let text = format!("tree {tree}\n{parents}author {who}\ncommitter {who}\n\n{MESSAGE}\n");
+        self.add(&["hash-object", "-w", "-t", "commit", "--stdin"], text.into())
+    }
+
+    /// A commit with these notes and nothing else: it has no parent, and says neither who made it nor
+    /// when.
+    fn write_afresh(&self, notes: &NoteMap) -> Result<Oid, Error> {
+        let tree = self.write_tree(&[], &Notes::default(), notes, How::Afresh)?;
+        self.write_commit(&tree, &[], NO_TIME)
+    }
+}
+
+/// The mode, name and id of each entry of a tree, as git stores it.
+type TreeEntry<'a> = (&'a [u8], &'a [u8], String);
+
+fn tree_entries(mut tree: &[u8], id: usize) -> Result<Vec<TreeEntry<'_>>, Error> {
+    let mut entries = Vec::new();
+    while !tree.is_empty() {
+        let entry = tree.iter().position(|b| *b == 0).and_then(|end| {
+            let (mode, name) = tree[..end].split_at(tree[..end].iter().position(|b| *b == b' ')?);
+            Some((mode, &name[1..], tree.get(end + 1..end + 1 + id)?, &tree[end + 1 + id..]))
+        });
+        let Some((mode, name, oid, rest)) = entry else { return Err(Error::Git("a folder of the notes is damaged".into())) };
+        entries.push((mode, name, oid.iter().map(|b| format!("{b:02x}")).collect()));
+        tree = rest;
+    }
+    Ok(entries)
 }
 
 /// The settings that the environment of chennai gives to git, as `GIT_CONFIG_COUNT` does.
@@ -387,7 +606,7 @@ impl Repo {
             "--is-shallow-repository",
             "HEAD^{commit}",
         ];
-        let output = self.run(&mut self.git(&args), None).map_err(failed)?;
+        let output = self.ask(&args, None).map_err(failed)?;
         // Without a commit it fails too, after it has said the rest.
         let said = String::from_utf8_lossy(&output.stdout).into_owned();
         let mut lines = said.lines();
@@ -403,7 +622,7 @@ impl Repo {
         };
         self.shallow = lines.next() == Some("true");
         let head = lines.next().and_then(|line| self.oid(line));
-        let storage = self.run(&mut self.git(&["config", "--get-all", "extensions.refStorage"]), None).map_err(failed)?;
+        let storage = self.ask(&["config", "--get-all", "extensions.refStorage"], None).map_err(failed)?;
         if String::from_utf8_lossy(&storage.stdout).contains(':') {
             return Err(Unusable::RefsElsewhere);
         }
@@ -440,8 +659,20 @@ impl Repo {
         &self.common
     }
 
-    pub(super) fn is_sha256(&self) -> bool {
-        self.hash == Hash::Sha256
+    /// The folders that belong to the project: the one that was opened, the folder of git, and every
+    /// working tree of the repository.
+    pub(super) fn folders(&self) -> Vec<PathBuf> {
+        let mut folders = vec![places::resolved(&self.root), self.top.clone(), self.common.clone()];
+        if self.common.file_name().is_some_and(|name| name == ".git") {
+            folders.extend(self.common.parent().map(Path::to_path_buf));
+        }
+        for linked in std::fs::read_dir(self.common.join("worktrees")).into_iter().flatten().flatten() {
+            let Ok(text) = seal::read_plain(&linked.path().join("gitdir")) else { continue };
+            // The path can start at the folder that says it.
+            let file = places::resolved(&linked.path().join(text.trim_end_matches(['\r', '\n'])));
+            folders.extend(file.parent().map(Path::to_path_buf));
+        }
+        folders
     }
 
     fn git(&self, args: &[&str]) -> Launch {
@@ -461,28 +692,35 @@ impl Repo {
         command
     }
 
-    fn run(&self, command: &mut Launch, input: Option<Vec<u8>>) -> Result<Output, Error> {
-        command.output_within(input, LOCAL_LIMIT, MAX_LISTING).map_err(|e| failed(&e, LOCAL_LIMIT))
+    /// Ask git something within `limit`. What ran into it once is not asked again for a while.
+    fn ask_within(&self, args: &[&str], input: Option<Vec<u8>>, limit: Duration) -> Result<Output, Error> {
+        let same = |(place, words, given, _): &(PathBuf, Vec<String>, Option<Vec<u8>>, Instant)| {
+            *place == self.common && words == args && *given == input
+        };
+        {
+            let mut stuck = stuck();
+            stuck.retain(|(.., at)| at.elapsed() < STUCK_FOR);
+            if stuck.iter().any(same) {
+                return Err(Error::TimedOut(limit.as_secs()));
+            }
+        }
+        let done = self.git(args).output_within(input.clone(), limit, MAX_LISTING).map_err(|e| failed(&e, limit));
+        if matches!(done, Err(Error::TimedOut(_))) {
+            let words = args.iter().map(|word| word.to_string()).collect();
+            stuck().push((self.common.clone(), words, input, Instant::now()));
+        }
+        done
     }
 
-    fn text(&self, args: &[&str]) -> Result<String, Error> {
-        self.said(&mut self.git(args), None)
+    /// Run a command that writes.
+    fn write_with(&self, args: &[&str], input: Option<Vec<u8>>) -> Result<Output, Error> {
+        self.writing(args).output_within(input, LONG_LIMIT, MAX_LISTING).map_err(|e| failed(&e, LONG_LIMIT))
     }
 
-    fn said(&self, command: &mut Launch, input: Option<Vec<u8>>) -> Result<String, Error> {
-        let output = checked(self.run(command, input)?)?;
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    }
-
-    /// The object that `command` prints.
-    fn object(&self, command: &mut Launch, input: Option<Vec<u8>>) -> Result<Oid, Error> {
-        let said = self.said(command, input)?;
-        self.oid(said.trim()).ok_or_else(|| Error::Git("it named no object".into()))
-    }
-
-    /// The id, when it is one of this repository.
-    fn oid(&self, text: &str) -> Option<Oid> {
-        Oid::parse(text).filter(|oid| (oid.0.len() == 64) == self.is_sha256())
+    /// The commits that a walk of the history prints.
+    fn walk(&self, args: &[&str], input: Option<Vec<u8>>) -> Result<BTreeSet<Oid>, Error> {
+        let output = checked(self.ask_within(args, input, LONG_LIMIT)?)?;
+        Ok(String::from_utf8_lossy(&output.stdout).lines().filter_map(|line| self.oid(line)).collect())
     }
 
     // -----------------------------------------------------------------------
@@ -492,13 +730,8 @@ impl Repo {
     /// What `revision` names, and `None` when that is nothing or more than one object.
     fn resolve(&self, revision: &str) -> Result<Option<Oid>, Error> {
         let args = ["rev-parse", "--verify", "--quiet", "--end-of-options", revision];
-        let output = self.run(&mut self.git(&args), None)?;
+        let output = self.ask(&args, None)?;
         Ok(output.status.success().then(|| self.oid(String::from_utf8_lossy(&output.stdout).trim())).flatten())
-    }
-
-    /// The commit that is checked out.
-    pub fn head(&self) -> Result<Option<Oid>, Error> {
-        self.resolve("HEAD^{commit}")
     }
 
     pub fn is_shallow(&self) -> bool {
@@ -511,8 +744,7 @@ impl Repo {
         if self.shallow {
             return Ok(None);
         }
-        let said = self.text(&["rev-list", "--max-parents=0", self.checked_out.as_str()])?;
-        let roots: BTreeSet<Oid> = said.lines().filter_map(|line| self.oid(line)).collect();
+        let roots = self.walk(&["rev-list", "--max-parents=0", self.checked_out.as_str()], None)?;
         Ok(Some(roots.into_iter().collect()))
     }
 
@@ -556,7 +788,8 @@ impl Repo {
             return Ok(BTreeSet::new());
         }
         let asked: String = objects.iter().map(|o| format!("{o}^{{commit}}\n")).collect();
-        let said = self.said(&mut self.git(&["cat-file", "--batch-check=%(objecttype) %(objectname)"]), Some(asked.into()))?;
+        let output = checked(self.ask(&["cat-file", "--batch-check=%(objecttype) %(objectname)"], Some(asked.into()))?)?;
+        let said = String::from_utf8_lossy(&output.stdout);
         // There is one line for each. What is not there, or is no commit, has another text on it.
         let commits: Vec<(&Oid, Oid)> = objects
             .iter()
@@ -565,19 +798,8 @@ impl Repo {
             .collect();
         // What can be reached from them and not from HEAD: each one that is no ancestor is in it.
         let asked: String = commits.iter().map(|(_, c)| format!("{c}\n")).chain([format!("^{}\n", self.checked_out)]).collect();
-        let said = self.said(&mut self.git(&["rev-list", "--stdin"]), Some(asked.into()))?;
-        let beside: BTreeSet<&str> = said.lines().collect();
-        Ok(commits.into_iter().filter(|(_, c)| !beside.contains(c.as_str())).map(|(object, _)| object.clone()).collect())
-    }
-
-    /// Whether `old` is `new` or an ancestor of it.
-    pub fn is_ancestor(&self, old: &Oid, new: &Oid) -> Result<bool, Error> {
-        let output = self.run(&mut self.git(&["merge-base", "--is-ancestor", old.as_str(), new.as_str()]), None)?;
-        match output.status.code() {
-            Some(0) => Ok(true),
-            Some(1) => Ok(false),
-            _ => Err(Error::Git(complaint(&output))),
-        }
+        let beside = self.walk(&["rev-list", "--stdin"], Some(asked.into()))?;
+        Ok(commits.into_iter().filter(|(_, c)| !beside.contains(c)).map(|(object, _)| object.clone()).collect())
     }
 
     // -----------------------------------------------------------------------
@@ -625,11 +847,12 @@ impl Repo {
         Ok(())
     }
 
-    /// The refs below `prefix` with the commit of each, without those that only point to another ref.
+    /// The refs that fit `patterns` with the commit of each, without those that only point to another ref.
     fn refs_below(&self, patterns: &[&str]) -> Result<Vec<(String, Oid, bool)>, Error> {
         let format = "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(symref)";
         let count = format!("--count={MAX_REFS}");
-        let said = self.text(&[&["for-each-ref", &count, format], patterns].concat())?;
+        let output = checked(self.ask(&[&["for-each-ref", &count, format], patterns].concat(), None)?)?;
+        let said = String::from_utf8_lossy(&output.stdout);
         let mut found = Vec::new();
         for line in said.lines() {
             let fields: Vec<&str> = line.split('\0').collect();
@@ -643,24 +866,9 @@ impl Repo {
         Ok(found)
     }
 
-    /// The refs of an area that exist. Of [`Area::Remote`], those of that remote.
-    pub fn list_refs(&self, area: &Area) -> Result<Vec<(RefName, Oid)>, Error> {
-        let below = match area {
-            Area::Private => format!("{REFS}/private/"),
-            Area::Shared => format!("{REFS}/shared/"),
-            Area::Remote(remote) if is_remote_name(remote) => format!("{REFS}/remotes/{remote}/"),
-            Area::Remote(remote) => return Err(Error::Name(remote.clone())),
-        };
-        self.named(&below)
-    }
-
     /// Everything that was fetched, from any remote.
     pub fn list_fetched(&self) -> Result<Vec<(RefName, Oid)>, Error> {
-        self.named(&format!("{REFS}/remotes/"))
-    }
-
-    fn named(&self, below: &str) -> Result<Vec<(RefName, Oid)>, Error> {
-        let found = self.refs_below(&[below])?.into_iter().filter(|(_, _, symbolic)| !symbolic);
+        let found = self.refs_below(&[&format!("{REFS}/remotes/")])?.into_iter().filter(|(_, _, symbolic)| !symbolic);
         Ok(found.filter_map(|(name, oid, _)| Some((RefName::parse(&name)?, oid))).collect())
     }
 
@@ -687,7 +895,7 @@ impl Repo {
     pub fn tip(&self, name: &RefName) -> Result<Option<Oid>, Error> {
         self.refuse_links(Some(name))?;
         let full = name.to_string();
-        if self.run(&mut self.git(&["symbolic-ref", "--quiet", &full]), None)?.status.success() {
+        if self.ask(&["symbolic-ref", "--quiet", &full], None)?.status.success() {
             return Err(Error::Symbolic(full));
         }
         if let Some((_, oid, _)) = self.refs_below(&[&full])?.into_iter().find(|(name, _, _)| *name == full) {
@@ -704,39 +912,23 @@ impl Repo {
         let none = "0".repeat(new.as_str().len());
         let old = old.map_or(none.as_str(), Oid::as_str);
         let args = ["update-ref", "--no-deref", "-m", MESSAGE, &name.to_string(), new.as_str(), old];
-        self.said(&mut self.writing(&args), None).map(drop)
+        checked(self.write_with(&args, None)?).map(drop)
     }
 
-    /// Take what was fetched for `name`. It has to continue what is there, unless `rewritten` is
-    /// allowed. Returns what was there, and whether the ref was moved.
-    pub(super) fn adopt(&self, name: &RefName, new: &Oid, rewritten: bool) -> Result<(Option<Oid>, bool), Error> {
-        if self.text(&["cat-file", "-t", new.as_str()])?.trim() != "commit" {
-            return Err(Error::NotACommit(name.to_string()));
-        }
+    /// Put notes that were sent or fetched, and checked, in the place of what `name` has, when that is
+    /// still `old`. They get a commit of their own without a parent, so nothing that a server made is
+    /// taken in, and nothing that was taken back stays.
+    pub(super) fn keep(&self, name: &RefName, old: Option<&Oid>, notes: &NoteMap) -> Result<Oid, Error> {
+        let commit = self.write_afresh(notes)?;
         let _one_writer = self.lock();
-        let old = self.tip(name)?;
-        if let Some(old) = &old
-            && (old == new || !(rewritten || self.is_ancestor(old, new)?))
-        {
-            return Ok((Some(old.clone()), false));
+        if self.tip(name)?.as_ref() != old {
+            return Err(Error::Busy(name.to_string(), "try again".into()));
         }
-        self.move_ref(name, new, old.as_ref())?;
-        // A history is written anew to take something out of it, which the log would keep.
-        if let Some(old) = old.as_ref().filter(|_| rewritten)
-            && !self.is_ancestor(old, new)?
-        {
-            self.empty_log(name)?;
+        if old != Some(&commit) {
+            self.move_ref(name, &commit, old)?;
         }
-        Ok((old, true))
-    }
-
-    /// Delete a ref with its log, also one that only points to another ref. The objects stay until git
-    /// removes them.
-    pub fn delete_ref(&self, name: &RefName) -> Result<(), Error> {
-        let _one_writer = self.lock();
-        self.refuse_links(Some(name))?;
-        let args = ["update-ref", "--no-deref", "-d", &name.to_string()];
-        self.patiently(name, || self.said(&mut self.writing(&args), None).map(drop))
+        self.empty_log(name)?;
+        Ok(commit)
     }
 
     /// Do `work` again while other programs hold the locks of git.
@@ -760,81 +952,6 @@ impl Repo {
     // Notes
     // -----------------------------------------------------------------------
 
-    /// All notes of a ref.
-    pub fn read_notes(&self, name: &RefName) -> Result<Notes, Error> {
-        match self.tip(name)? {
-            Some(tip) => self.read_commit(&tip),
-            None => Ok(Notes::default()),
-        }
-    }
-
-    /// All notes in a commit of the memory, whatever its ref says by now.
-    pub fn read_commit(&self, tip: &Oid) -> Result<Notes, Error> {
-        let (entries, malformed) = self.entries(tip)?;
-        self.contents(tip, &entries, malformed)
-    }
-
-    /// The files of a tree of notes with their sizes, and how many are none. Git spreads the notes
-    /// over folders when there are many: `ab/cdef...`.
-    fn entries(&self, tip: &Oid) -> Result<(Vec<Entry>, usize), Error> {
-        let output = checked(self.run(&mut self.git(&["ls-tree", "-r", "-l", "-z", "--full-tree", tip.as_str()]), None)?)?;
-        let (mut entries, mut malformed) = (Vec::new(), 0);
-        for line in output.stdout.split(|b| *b == 0).filter(|l| !l.is_empty()) {
-            let entry = std::str::from_utf8(line).ok().and_then(|line| {
-                let (about, path) = line.split_once('\t')?;
-                let about: Vec<&str> = about.split_ascii_whitespace().collect();
-                let ["100644" | "100755", "blob", blob, size] = about.as_slice() else { return None };
-                let mut folders = path.split('/').rev().skip(1);
-                let object = folders.all(|f| f.len() == 2).then(|| path.replace('/', ""))?;
-                Some(Entry { object: self.oid(&object)?, blob: self.oid(blob)?, size: size.parse().ok()? })
-            });
-            match entry {
-                Some(entry) => entries.push(entry),
-                None => malformed += 1,
-            }
-        }
-        Ok((entries, malformed))
-    }
-
-    fn contents(&self, tip: &Oid, entries: &[Entry], malformed: usize) -> Result<Notes, Error> {
-        let mut read = Notes { tip: Some(tip.clone()), skipped: Skipped { malformed, ..Skipped::default() }, ..Notes::default() };
-        let (mut wanted, mut total) = (Vec::new(), 0);
-        for entry in entries {
-            if entry.size > MAX_NOTE {
-                read.skipped.large += 1;
-            } else if wanted.len() == MAX_NOTES || total + entry.size > MAX_TOTAL {
-                read.skipped.beyond += 1;
-            } else {
-                total += entry.size;
-                wanted.push(entry);
-            }
-        }
-        if wanted.is_empty() {
-            return Ok(read);
-        }
-        let asked: String = wanted.iter().map(|e| format!("{}\n", e.blob)).collect();
-        let output = checked(self.run(&mut self.git(&["cat-file", "--batch"]), Some(asked.into()))?)?;
-        let mut rest = output.stdout.as_slice();
-        for entry in wanted {
-            let end = rest.iter().position(|b| *b == b'\n').ok_or_else(|| Error::Git("a note is cut short".into()))?;
-            let head = format!("{} blob {}", entry.blob, entry.size);
-            let found = &rest[..end] == head.as_bytes();
-            rest = &rest[end + 1..];
-            if !found {
-                return Err(Error::Git(format!("the note {} cannot be read", entry.blob)));
-            }
-            let content = rest.get(..entry.size).ok_or_else(|| Error::Git("a note is cut short".into()))?;
-            rest = rest.get(entry.size + 1..).unwrap_or_default();
-            // Both `abcdef` and `ab/cdef` can be there. Git reads the two as one note as well.
-            let note = read.notes.entry(entry.object.clone()).or_default();
-            if !note.is_empty() && !note.ends_with(b"\n") {
-                note.push(b'\n');
-            }
-            note.extend_from_slice(content);
-        }
-        Ok(read)
-    }
-
     /// Replace the notes of a private or shared ref by what `change` makes of them. It is asked again
     /// when another program has changed the ref in between, so it does nothing else. A note that was
     /// too large to be read stays as it is, unless `change` gives another one for its object.
@@ -846,19 +963,6 @@ impl Repo {
         change: impl FnMut(&Notes) -> Result<NoteMap, String>,
     ) -> Result<Written, Error> {
         self.write(name, How::Onto, change)
-    }
-
-    /// A commit with these notes that continues `onto`, for [`super::remote::Remote::push`]. No ref
-    /// leads to it. A push sends all commits that the remote does not have, so the commits of the own
-    /// ref are never sent: they hold what was forgotten since the last push.
-    pub fn commit_notes(&self, notes: &NoteMap, onto: Option<&Oid>) -> Result<Oid, Error> {
-        let tree = self.write_tree(&[], &Notes::default(), notes, How::Afresh)?;
-        self.write_commit(&tree, &onto.into_iter().collect::<Vec<_>>())
-    }
-
-    /// Whether the object is here.
-    pub fn has(&self, oid: &Oid) -> Result<bool, Error> {
-        Ok(self.run(&mut self.git(&["cat-file", "-e", oid.as_str()]), None)?.status.success())
     }
 
     /// Put what `change` makes of the notes into a commit without a parent, and empty the log of the
@@ -899,7 +1003,8 @@ impl Repo {
             }
             let parents: Vec<&Oid> = if how == How::Afresh { Vec::new() } else { tip.iter().collect() };
             let tree = self.write_tree(&entries, &old, &new, how)?;
-            let commit = self.write_commit(&tree, &parents)?;
+            let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+            let commit = self.write_commit(&tree, &parents, now.as_secs())?;
             match self.move_ref(name, &commit, tip.as_ref()) {
                 Ok(()) => {
                     if how == How::Afresh {
@@ -915,90 +1020,29 @@ impl Repo {
         Err(Error::Busy(name.to_string(), why))
     }
 
-    fn write_tree(&self, entries: &[Entry], old: &Notes, new: &NoteMap, how: How) -> Result<Oid, Error> {
-        let over = |what: String| Err(Error::Limit(what));
-        if let Some((object, note)) = new.iter().find(|(_, note)| note.len() > MAX_NOTE) {
-            return over(format!("the note of {object} has {} bytes of at most {MAX_NOTE}", note.len()));
-        }
-        if new.values().map(Vec::len).sum::<usize>() > MAX_TOTAL {
-            return over(format!("the notes have more than {MAX_TOTAL} bytes"));
-        }
-        let mut files: BTreeMap<&Oid, Oid> = BTreeMap::new();
-        // What was not read is not lost by a change of something else.
-        for entry in entries.iter().filter(|e| how == How::Onto && !old.notes.contains_key(&e.object)) {
-            files.insert(&entry.object, entry.blob.clone());
-        }
-        for (object, note) in new {
-            if self.oid(object.as_str()).is_none() {
-                return Err(Error::Name(object.to_string()));
-            }
-            let same: Vec<&Entry> = match old.notes.get(object) == Some(note) {
-                true => entries.iter().filter(|e| e.object == *object).collect(),
-                false => Vec::new(),
-            };
-            let blob = match same.as_slice() {
-                [entry] => entry.blob.clone(),
-                _ => self.object(&mut self.writing(&["hash-object", "-w", "-t", "blob", "--stdin"]), Some(note.clone()))?,
-            };
-            files.insert(object, blob);
-        }
-        if files.len() > MAX_NOTES {
-            return over(format!("{} notes of at most {MAX_NOTES}", files.len()));
-        }
-        let tree: String = files.iter().map(|(object, blob)| format!("100644 blob {blob}\t{object}\0")).collect();
-        self.object(&mut self.writing(&["mktree", "-z"]), Some(tree.into()))
-    }
-
-    fn write_commit(&self, tree: &Oid, parents: &[&Oid]) -> Result<Oid, Error> {
-        let mut command = self.writing(&["commit-tree", "--no-gpg-sign", "-m", MESSAGE]);
-        for parent in parents {
-            command.args(["-p", parent.as_str()]);
-        }
-        command.arg(tree.as_str());
-        // The time is said without the zone, which would tell where the user is.
-        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
-        let date = format!("@{} +0000", now.as_secs());
-        for who in ["AUTHOR", "COMMITTER"] {
-            command.env(format!("GIT_{who}_NAME"), IDENTITY.0).env(format!("GIT_{who}_EMAIL"), IDENTITY.1);
-            command.env(format!("GIT_{who}_DATE"), &date);
-        }
-        self.object(&mut command, None)
-    }
-
     /// Remove all entries from the log of a ref.
     fn empty_log(&self, name: &RefName) -> Result<(), Error> {
         let full = name.to_string();
-        if !self.run(&mut self.git(&["reflog", "exists", &full]), None)?.status.success() {
+        if !self.ask(&["reflog", "exists", &full], None)?.status.success() {
             return Ok(());
         }
         let args = ["reflog", "expire", "--expire=now", "--expire-unreachable=now", &full];
-        self.patiently(name, || self.said(&mut self.writing(&args), None).map(drop))
+        self.patiently(name, || checked(self.write_with(&args, None)?).map(drop))
     }
 
-    /// Make sure that the commits up to `tip`, without those up to `known`, hold nothing but what
-    /// chennai writes for its memory. A project could have a ref of the memory lead to other
-    /// commits, for example of a private repository whose objects it borrows, to have them sent.
-    pub(super) fn check_history(&self, name: &RefName, tip: &Oid, known: Option<&Oid>) -> Result<(), Error> {
-        let foreign = || Error::ForeignHistory(name.to_string());
-        let without = known.map(|oid| format!("^{oid}"));
-        let range = |args: &[&str]| {
-            let mut command = self.git(args);
-            command.arg(tip.as_str()).args(&without).arg("--");
-            self.said(&mut command, None)
-        };
-        let expected = format!("{0}%{1}%{0}%{1}%{MESSAGE}", IDENTITY.0, IDENTITY.1);
-        let commits = range(&["rev-list", "--format=%an%%%ae%%%cn%%%ce%%%B"])?;
-        let texts = commits.lines().filter(|line| !line.is_empty() && !line.starts_with("commit "));
-        if texts.into_iter().any(|line| line != expected) {
-            return Err(foreign());
-        }
-        // Each object is named with its path: a part of the id of an annotated object.
-        let objects = range(&["rev-list", "--objects"])?;
-        let is_part = |path: &str| {
-            path.split('/').rev().skip(1).all(|folder| folder.len() == 2) && path.len() <= 64 + 32 && is_hex(&path.replace('/', ""))
-        };
-        let mut paths = objects.lines().filter_map(|line| line.split_once(' ')).map(|(_, path)| path);
-        if paths.any(|path| !path.is_empty() && !is_part(path)) { Err(foreign()) } else { Ok(()) }
+}
+
+impl Objects for Repo {
+    fn is_sha256(&self) -> bool {
+        self.hash == Hash::Sha256
+    }
+
+    fn ask(&self, args: &[&str], input: Option<Vec<u8>>) -> Result<Output, Error> {
+        self.ask_within(args, input, READ_LIMIT)
+    }
+
+    fn add(&self, args: &[&str], input: Vec<u8>) -> Result<Oid, Error> {
+        self.named_by(self.write_with(args, Some(input))?)
     }
 }
 

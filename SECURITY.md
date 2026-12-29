@@ -60,9 +60,11 @@ printed when you ask for them. What a trusted person wrote is given to the agent
 can still be wrong or mislead a model, like any text.
 
 Private facts are not sent by chennai, and are not encrypted in the repository. A plain `git push --mirror` sends
-them. Whoever has your `state.key` can sign as you. A fork, or any repository that contains the first commit of a
+them. Whoever has your `state.key` can sign as you. A fork, or any repository that contains the first commits of a
 project, passes for the same project. What was sent cannot be recalled. chennai does not fetch from or push to a
-remote whose settings start a program. [What is protected and what is not](docs/memory.md#what-is-protected) has
+remote whose settings start a program. It talks to a remote from an empty repository that holds only the shared facts,
+so a server cannot ask for other objects of yours. A state of the facts that lacks some that were there before is
+refused until you accept it. [What is protected and what is not](docs/memory.md#what-is-protected) has
 the full list.
 
 ## Removing files

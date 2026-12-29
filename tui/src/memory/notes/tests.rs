@@ -158,6 +158,33 @@ fn a_person_can_be_trusted_in_one_project_only() {
     }
 }
 
+/// The history of one project can be taken into another, which then has the first commits of both.
+#[test]
+fn what_holds_in_a_project_that_took_in_another_does_not_hold_in_that_one() {
+    let world = World::new();
+    let first = world.git(&["rev-parse", "HEAD"]);
+    world.git(&["checkout", "-q", "--orphan", "other"]);
+    let second = world.commit("another beginning").to_string();
+    world.git(&["checkout", "-q", "main"]);
+    world.git(&["merge", "-q", "--allow-unrelated-histories", "-m", "both", "other"]);
+    shared_by(&world, 2, vec![fact("of-both", "x")]);
+    store(&world, 1, &[]).save(fact("mine", "x")).unwrap();
+    let file = TrustFile::at(world.at("both.json"));
+    file.trust(&signer(2).key(), "Bea", Some(&store(&world, 1, &[]).roots().unwrap())).unwrap();
+    let open = || NoteStore::with(world.open(), signer(1), file.load()).unwrap();
+    assert_eq!(addresses(&open()).len(), 2);
+    for (commit, name) in [(&first, "a"), (&second, "b")] {
+        world.git(&["checkout", "-q", commit]);
+        let alone = open();
+        assert_eq!(addresses(&alone), Vec::<String>::new(), "a fact of the other project");
+        assert!(alone.trusted_here(&file.load().unwrap()).is_empty());
+        store(&world, 1, &[]).save(NewFact { place: Place::Project, ..fact(name, "x") }).unwrap();
+    }
+    // What was said about a part holds in the whole.
+    world.git(&["checkout", "-q", "main"]);
+    assert_eq!(addresses(&open())[..3], ["a", "b", "mine"]);
+}
+
 #[test]
 fn the_facts_of_one_person_do_not_fill_the_prompt() {
     let world = World::new();

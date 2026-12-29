@@ -1,4 +1,3 @@
-use super::super::repo::{Area, NoteMap};
 use super::super::repo::tests::{KEY, OTHER, World, private, set, write_program};
 use super::*;
 
@@ -22,12 +21,20 @@ fn there(world: &World) -> Vec<String> {
     world.git_in(&world.at("origin"), &["for-each-ref", "--format=%(refname)"]).lines().map(str::to_string).collect()
 }
 
-fn keys(keys: &[&str]) -> BTreeSet<String> {
-    keys.iter().map(|k| k.to_string()).collect()
+/// A note about the project.
+fn note(repo: &Repo, text: &str) -> NoteMap {
+    NoteMap::from([(repo.empty_tree(), text.into())])
 }
 
-fn share(repo: &Repo, key: &str, text: &str) -> Oid {
-    set(repo, &RefName::shared(key).unwrap(), &repo.empty_tree(), text).tip.unwrap()
+/// Send `text` as the facts of `key`, whatever is there.
+fn push(repo: &Repo, key: &str, text: &str) -> Result<Pushed, Error> {
+    let origin = remote(repo);
+    let there = origin.look(repo, key)?;
+    origin.push(repo, key, &note(repo, text), there.tip.as_ref())
+}
+
+fn fetch(repo: &Repo, key: &str) -> Result<NoteMap, Error> {
+    remote(repo).fetch(repo, &[key]).remove(0).map(|notes| notes.notes)
 }
 
 /// A second project with the same remote, of someone else.
@@ -48,108 +55,53 @@ fn only_the_one_shared_ref_is_sent() {
     let user = world.at("home/user.config");
     std::fs::write(&user, std::fs::read_to_string(&user).unwrap() + settings).unwrap();
     set(&repo, &private(), &repo.empty_tree(), "secret");
-    share(&repo, OTHER, "of another key");
-    let tip = share(&repo, KEY, "shared");
+    set(&repo, &RefName::shared(OTHER).unwrap(), &repo.empty_tree(), "of another key");
     let origin = remote(&repo);
     assert_eq!(origin.exposing(), ["remote.origin.mirror", "remote.origin.push"]);
-    assert_eq!(origin.seen(&repo, KEY), Ok(None));
-    assert_eq!(origin.push(&repo, KEY, &tip), Ok(Pushed::Sent { from: None, to: tip.clone() }));
-    assert_eq!(there(&world), [format!("{SHARED}{KEY}")]);
-    assert_eq!(origin.push(&repo, KEY, &tip), Ok(Pushed::UpToDate));
-    let next = share(&repo, KEY, "more");
-    assert_eq!(origin.push(&repo, KEY, &next), Ok(Pushed::Sent { from: Some(tip), to: next.clone() }));
-    assert_eq!(there(&world), [format!("{SHARED}{KEY}")]);
-    assert_eq!(origin.seen(&repo, KEY), Ok(Some(next)));
-}
+    assert_eq!(origin.look(&repo, KEY), Ok(There { tip: None, notes: Ok(Notes::default()) }));
+    let one = note(&repo, "one");
+    assert_eq!(origin.push(&repo, KEY, &one, None), Ok(Pushed::Sent));
+    let name = format!("{SHARED}{KEY}");
+    assert_eq!(there(&world), [name.as_str()]);
+    let first = origin.look(&repo, KEY).unwrap();
+    assert_eq!(first.notes.unwrap().notes, one);
+    assert_eq!(origin.push(&repo, KEY, &one, first.tip.as_ref()), Ok(Pushed::UpToDate));
 
-#[test]
-fn facts_of_others_are_fetched_and_a_rewritten_history_only_on_request() {
-    let world = with_origin();
-    let (repo, theirs) = (world.open(), colleague(&world));
-    let one = share(&theirs, OTHER, "one");
-    let sender = remote(&theirs);
-    sender.push(&theirs, OTHER, &one).unwrap();
-    world.git_in(&world.at("colleague"), &["push", "-q", "origin", &format!("HEAD:{SHARED}nonsense")]);
-
-    let origin = remote(&repo);
-    let authors = origin.list_authors(&repo, &BTreeSet::new()).unwrap();
-    assert_eq!((authors.found.as_slice(), authors.malformed), (&[(OTHER.to_string(), one.clone())][..], 1));
-    let none = BTreeSet::new();
-    let fetch = |accept: &BTreeSet<String>| {
-        let authors = origin.list_authors(&repo, &BTreeSet::new()).unwrap();
-        origin.fetch(&repo, &authors, &keys(&[OTHER, KEY]), accept)
-    };
-    let missing = (KEY.to_string(), Fetched::Missing);
-    assert_eq!(fetch(&none), [missing.clone(), (OTHER.to_string(), Fetched::New(one.clone()))]);
-    let name = RefName::remote("origin", OTHER).unwrap();
-    assert_eq!(repo.read_notes(&name).unwrap().notes[&repo.empty_tree()], b"one");
-    assert_eq!(repo.list_refs(&Area::Remote("origin".into())).unwrap(), [(name.clone(), one.clone())]);
+    // It is changed only from what was seen, and what was there is out of reach then.
+    let two = note(&repo, "two");
+    assert_eq!(origin.push(&repo, KEY, &two, None), Ok(Pushed::Moved));
+    assert_eq!(origin.push(&repo, KEY, &two, Some(repo.checked_out())), Ok(Pushed::Moved));
+    assert_eq!(origin.push(&repo, KEY, &two, first.tip.as_ref()), Ok(Pushed::Sent));
+    assert_eq!(fetch(&repo, KEY), Ok(two));
+    assert_eq!(there(&world), [name.as_str()]);
+    let origin = world.at("origin");
+    assert_eq!(world.git_in(&origin, &["rev-list", "--count", "--all"]), "1");
+    world.git_in(&origin, &["gc", "-q", "--prune=now"]);
+    let objects = world.git_in(&origin, &["cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"]);
+    assert_eq!(objects.lines().collect::<Vec<_>>().len(), 3, "a commit, a tree and a note: {objects}");
     assert!(!world.project.join(".git/FETCH_HEAD").exists());
-    assert_eq!(fetch(&none)[1].1, Fetched::UpToDate(one.clone()));
-
-    let two = share(&theirs, OTHER, "two");
-    sender.push(&theirs, OTHER, &two).unwrap();
-    assert_eq!(fetch(&none)[1].1, Fetched::Updated { from: one.clone(), to: two.clone() });
-
-    // A purge, and then a roll back to an old state.
-    let shared = RefName::shared(OTHER).unwrap();
-    let fresh = theirs.purge(&shared, |_| Ok(NoteMap::from([(repo.empty_tree(), b"new".to_vec())]))).unwrap().tip.unwrap();
-    assert_eq!(sender.push(&theirs, OTHER, &fresh), Ok(Pushed::Rewritten { seen: two.clone() }));
-    assert_eq!(sender.replace(&theirs, OTHER, &fresh, Some(&one)), Ok(Pushed::Moved), "it is not what was seen");
-    let sent = sender.replace(&theirs, OTHER, &fresh, Some(&two));
-    assert_eq!(sent, Ok(Pushed::Sent { from: Some(two.clone()), to: fresh.clone() }));
-    assert_eq!(fetch(&none)[1].1, Fetched::Rewritten { from: two.clone(), to: fresh.clone() });
-    assert_eq!(repo.tip(&name), Ok(Some(two.clone())));
-    assert_eq!(fetch(&keys(&[OTHER]))[1].1, Fetched::Replaced { from: two.clone(), to: fresh.clone() });
-    world.git_in(&world.at("colleague"), &["push", "-qf", "origin", &format!("{two}:{shared}")]);
-    fetch(&keys(&[OTHER]));
-    world.git_in(&world.at("colleague"), &["push", "-qf", "origin", &format!("{one}:{shared}")]);
-    assert_eq!(fetch(&none)[1].1, Fetched::Rewritten { from: two, to: one }, "a roll back");
 }
 
 #[test]
-fn the_facts_of_one_key_from_two_machines_are_joined() {
-    let world = with_origin();
-    let (repo, second) = (world.open(), colleague(&world));
-    let theirs = share(&second, KEY, "there");
-    remote(&second).push(&second, KEY, &theirs).unwrap();
-    let ours = share(&repo, KEY, "here");
-    let origin = remote(&repo);
-    assert_eq!(origin.push(&repo, KEY, &ours), Ok(Pushed::Rewritten { seen: theirs.clone() }));
-    let authors = origin.list_authors(&repo, &BTreeSet::new()).unwrap();
-    assert_eq!(origin.fetch(&repo, &authors, &keys(&[KEY]), &BTreeSet::new())[0].1, Fetched::New(theirs.clone()));
-    let other = repo.read_commit(&theirs).unwrap();
-    share(&repo, KEY, &format!("here\n{}", String::from_utf8_lossy(&other.notes[&repo.empty_tree()])));
-    // What is sent continues what is there, and has none of the commits that were made here.
-    let own = repo.read_notes(&RefName::shared(KEY).unwrap()).unwrap();
-    let tip = repo.commit_notes(&own.notes, Some(&theirs)).unwrap();
-    assert_eq!(world.git(&["rev-list", "--parents", "-1", tip.as_str()]), format!("{tip} {theirs}"));
-    assert_eq!(origin.push(&repo, KEY, &tip), Ok(Pushed::Sent { from: Some(theirs), to: tip.clone() }));
-    let sent = world.git_in(&world.at("origin"), &["rev-list", tip.as_str()]);
-    assert!(!sent.contains(ours.as_str()), "{sent}");
-}
-
-#[test]
-fn what_chennai_did_not_write_is_not_sent() {
+fn a_command_that_uses_the_network_has_no_object_of_the_project() {
     let world = with_origin();
     let repo = world.open();
-    let head = repo.head().unwrap().unwrap();
     let origin = remote(&repo);
-    let shared = RefName::shared(KEY).unwrap();
-    // A ref that leads to the code of the project.
-    world.git(&["update-ref", &shared.to_string(), head.as_str()]);
-    assert_eq!(origin.push(&repo, KEY, &head), Err(Error::ForeignHistory(shared.to_string())));
-    // The same commit with the identity of chennai, whose files are no notes.
-    std::fs::write(world.project.join("code.c"), "int x;").unwrap();
-    world.git(&["add", "code.c"]);
-    let tree = world.git(&["write-tree"]);
-    let mut command = world.command(&world.project, &["commit-tree", "-m", "Update memory", &tree]);
-    for who in ["AUTHOR", "COMMITTER"] {
-        command.env(format!("GIT_{who}_NAME"), "chennai").env(format!("GIT_{who}_EMAIL"), "chennai@localhost");
+    let head = repo.checked_out().as_str();
+    for way in [Way::Fetch, Way::Push] {
+        let clean = origin.clean(&repo, way).unwrap();
+        assert!(!clean.ask(&["cat-file", "-e", head], None).unwrap().status.success());
+        assert!(!clean.git_dir().join("objects/info").exists());
     }
-    let forged = Oid::parse(String::from_utf8(command.output().unwrap().stdout).unwrap().trim()).unwrap();
-    assert_eq!(origin.push(&repo, KEY, &forged), Err(Error::ForeignHistory(shared.to_string())));
-    assert!(there(&world).is_empty());
+}
+
+#[test]
+fn a_remote_that_refuses_is_told_apart_from_one_that_changed() {
+    let world = with_origin();
+    let repo = world.open();
+    world.git_in(&world.at("origin"), &["config", "receive.hideRefs", "refs/notes"]);
+    let refused = push(&repo, KEY, "two");
+    assert!(matches!(&refused, Ok(Pushed::Rejected(why)) if why.contains("hidden") && why.lines().all(|l| l.starts_with("remote said: "))), "{refused:?}");
 }
 
 #[test]
@@ -170,11 +122,8 @@ fn no_hook_runs_when_facts_are_sent_or_fetched() {
     std::fs::write(&file, std::fs::read_to_string(&file).unwrap() + &user).unwrap();
     std::fs::remove_file(&ran).ok();
     let repo = world.open();
-    let tip = share(&repo, KEY, "x");
-    let origin = remote(&repo);
-    assert!(matches!(origin.push(&repo, KEY, &tip), Ok(Pushed::Sent { .. })));
-    let authors = origin.list_authors(&repo, &BTreeSet::new()).unwrap();
-    assert_eq!(origin.fetch(&repo, &authors, &keys(&[KEY]), &BTreeSet::new())[0].1, Fetched::New(tip));
+    assert_eq!(push(&repo, KEY, "x"), Ok(Pushed::Sent));
+    assert_eq!(fetch(&repo, KEY), Ok(note(&repo, "x")));
     assert!(!ran.exists());
 }
 
@@ -249,11 +198,10 @@ fn no_setting_of_the_repository_starts_a_program() {
     let work = || -> Result<(), Refusal> {
         let repo = world.open();
         let origin = Remote::open(&repo, "origin", true)?;
-        let tip = share(&repo, KEY, &format!("{:?}", std::time::SystemTime::now()));
-        assert!(matches!(origin.push(&repo, KEY, &tip)?, Pushed::Sent { .. }));
-        let authors = origin.list_authors(&repo, &BTreeSet::new())?;
-        let got = origin.fetch(&repo, &authors, &keys(&[KEY]), &BTreeSet::new());
-        assert!(matches!(got[0].1, Fetched::New(_) | Fetched::Updated { .. }), "{got:?}");
+        let text = format!("{:?}", std::time::SystemTime::now());
+        let there = origin.look(&repo, KEY)?;
+        assert_eq!(origin.push(&repo, KEY, &note(&repo, &text), there.tip.as_ref())?, Pushed::Sent);
+        assert_eq!(origin.fetch(&repo, &[KEY]).remove(0)?.notes, note(&repo, &text));
         Ok(())
     };
     work().unwrap();
@@ -302,6 +250,10 @@ fn an_address_that_is_not_what_it_seems_is_refused() {
         "ext::sh -c 'touch ran'", "ext::x", "fd::17", "-oProxyCommand=x", "--upload-pack=x", "http://example.org/x", "git://example.org/x",
         "ftp://example.org/x", "ssh://-oProxyCommand=x/y", "ssh://u@-x/y", "-x@host:y", "u@-x:y", "relative/path", "../up",
         "https://ex\u{430}mple.org/x", "https://example.org/\u{202e}x", "https://a b/x", "https:///x", "HTTPS://example.org/x", "https://%2dx/y",
+        "https://github.com?@evil.example/x", "https://github.com#@evil.example/x", "ssh://github.com?@evil.example/x",
+        "ssh://github.com#@evil.example/x", "github.com?@evil.example:x", "github.com#@evil.example:x", "https://github.com\\@evil.example/x",
+        "ssh://github.com%2f@evil.example/x", "https://github.com@a@evil.example/x", "ssh://github.com:x/y", "[github.com:evil]:x",
+        "https://example.org/a?t=x", "ssh://-oProxyCommand=x@example.org/y",
         inside.to_str().unwrap(), "file://relative",
     ] {
         let opened = open(url, true);
@@ -311,7 +263,8 @@ fn an_address_that_is_not_what_it_seems_is_refused() {
     assert!(matches!(open(folder.to_str().unwrap(), false), Err(Refusal::Address { .. })));
     for (url, shown) in [
         ("https://user:geheim@example.org:8443/a/b.git", "https://example.org:8443/a/b.git"),
-        ("https://geheim@example.org/a?t=geheim", "https://example.org/a"),
+        ("https://user%40work:x@example.org/a%20b", "https://example.org/a%20b"),
+        ("ssh://git@[::1]:22/a", "ssh://[::1]:22/a"),
         ("git@github.com:a/b.git", "github.com:a/b.git"),
         ("github.com@evil.org:a/b", "evil.org:a/b"),
         ("ssh://git@example.org/a", "ssh://example.org/a"),
@@ -326,6 +279,62 @@ fn an_address_that_is_not_what_it_seems_is_refused() {
     }
 }
 
+/// Git starts the hooks of a remote that is a folder, so no part of the project can be one.
+#[test]
+fn a_remote_inside_of_the_project_is_refused_however_it_is_named() {
+    let world = with_origin();
+    let linked = world.at("linked");
+    world.git(&["worktree", "add", "-q", "-b", "other", linked.to_str().unwrap()]);
+    let sub = world.project.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    world.init(&world.project.join("hidden.git"), &["--bare"]);
+    world.init(&linked.join("evil.git"), &["--bare"]);
+    let inside = world.project.join("hidden.git").display().to_string();
+    let refused = |folder: &Path, url: &str| {
+        world.git(&["config", "remote.origin.url", url]);
+        let opened = Remote::open(&world.open_at(folder).unwrap(), "origin", true);
+        assert!(matches!(opened, Err(Refusal::Address { .. })), "{url} from {}: {opened:?}", folder.display());
+    };
+    let own = world.project.join(".git");
+    for folder in [&world.project, &sub, &linked] {
+        refused(folder, &inside);
+        refused(folder, &format!("file://{inside}"));
+        refused(folder, &format!("file://{}", inside.replace("hidden", "%68idden")));
+        refused(folder, inside.strip_suffix(".git").unwrap());
+        refused(folder, linked.join("evil.git").to_str().unwrap());
+        refused(folder, own.to_str().unwrap());
+        refused(folder, &format!("{}/../project/hidden.git", world.at("origin").display()));
+    }
+    world.git(&["config", "remote.origin.url", world.at("origin").to_str().unwrap()]);
+    assert!(Remote::open(&world.open_at(&sub).unwrap(), "origin", true).is_ok());
+}
+
+#[test]
+fn settings_that_send_private_facts_are_found_in_every_form() {
+    let world = with_origin();
+    let repo = world.open();
+    let exact = format!("refs/notes/chennai/private/{KEY}:refs/heads/x");
+    let short = format!("+notes/chennai/private/{KEY}");
+    for (spec, named) in [
+        (exact.as_str(), true), (&short, true), ("*:*", true), ("+refs/*:refs/*", true), ("refs/notes/*:refs/notes/*", true),
+        ("notes/*:notes/*", true), ("refs/notes/chennai/private/*:refs/x/*", true), ("refs/n*:refs/n*", true),
+        ("refs/heads/*:refs/heads/*", false), ("main", false), (":", false), ("refs/notes/chennai/shared/*:refs/x/*", false),
+    ] {
+        world.git(&["config", "remote.origin.push", spec]);
+        assert_eq!(exposing(&repo).unwrap() == ["remote.origin.push"], named, "{spec}");
+    }
+    world.git(&["config", "--unset", "remote.origin.push"]);
+    let git = world.project.join(".git");
+    std::fs::create_dir_all(git.join("remotes/team")).unwrap();
+    std::fs::create_dir_all(git.join("branches")).unwrap();
+    std::fs::write(git.join("remotes/team/old"), b"URL: /x\xff\nPush: refs/*:refs/*\n").unwrap();
+    std::fs::write(git.join("remotes/fine"), "URL: /x\nPush: refs/heads/main\n").unwrap();
+    std::fs::write(git.join("branches/odd"), format!("/x#{exact}\n")).unwrap();
+    let mut found = exposing(&repo).unwrap();
+    found.sort();
+    assert_eq!(found, [".git/branches/odd", ".git/remotes/team/old"]);
+}
+
 #[test]
 fn an_address_for_sending_alone_is_shown_and_used() {
     let world = with_origin();
@@ -334,9 +343,8 @@ fn an_address_for_sending_alone_is_shown_and_used() {
     let repo = world.open();
     let origin = remote(&repo);
     assert!(origin.destination().ends_with("origin") && origin.push_destination().ends_with("second"));
-    let tip = share(&repo, KEY, "x");
-    assert!(matches!(origin.push(&repo, KEY, &tip), Ok(Pushed::Sent { .. })));
-    assert_eq!(origin.push(&repo, KEY, &tip), Ok(Pushed::UpToDate));
+    assert_eq!(push(&repo, KEY, "x"), Ok(Pushed::Sent));
+    assert_eq!(push(&repo, KEY, "x"), Ok(Pushed::UpToDate));
     assert!(there(&world).is_empty());
 }
 
@@ -348,8 +356,7 @@ fn what_checkout_and_clone_write_works_and_the_settings_of_the_user_hold() {
     let url = format!("file://{}", world.at("origin").display());
     world.git(&["clone", "-q", "--template=", "--filter=blob:none", "-b", "main", &url, clone.to_str().unwrap()]);
     let repo = world.open_at(&clone).unwrap();
-    let tip = share(&repo, KEY, "x");
-    assert!(matches!(remote(&repo).push(&repo, KEY, &tip), Ok(Pushed::Sent { .. })));
+    assert_eq!(push(&repo, KEY, "x"), Ok(Pushed::Sent));
 
     // Both ways of actions/checkout to keep its token: in the file, and in one that is included.
     let header = "AUTHORIZATION: basic Z2VoZWlt";
@@ -361,8 +368,8 @@ fn what_checkout_and_clone_write_works_and_the_settings_of_the_user_hold() {
         let repo = world.open();
         let origin = Remote::open(&repo, "origin", false).unwrap();
         let clean = origin.clean(&repo, Way::Push).unwrap();
-        let said = origin.run(&repo, &clean, &["config", "--get-all", key], SETTINGS_LIMIT).unwrap();
-        assert!(!origin.hide(&format!("sent {header}")).contains("Z2Vo"));
+        let said = clean.ask(&["config", "--get-all", key], None).unwrap();
+        assert!(!origin.said(&format!("sent {header}")).contains("Z2Vo"));
         String::from_utf8(said.stdout).unwrap()
     };
     assert_eq!(headers().trim(), header);
@@ -387,7 +394,7 @@ fn what_checkout_and_clone_write_works_and_the_settings_of_the_user_hold() {
     assert_eq!((origin.destination(), origin.push_destination()), ("https://github.com/a/b", "example.org:a/b"));
     let clean = origin.clean(&repo, Way::Fetch).unwrap();
     let get = |args: &[&str]| {
-        let output = origin.run(&repo, &clean, args, SETTINGS_LIMIT).unwrap();
+        let output = clean.ask(args, None).unwrap();
         String::from_utf8(output.stdout).unwrap()
     };
     assert_eq!(get(&["config", "core.sshCommand"]), "my-ssh -i a key\n");
@@ -407,7 +414,7 @@ fn the_ssh_command_of_the_user_is_the_one_that_runs() {
     std::fs::write(world.at("home/user.config"), format!("[core]\n\tsshCommand = {}\n", ssh.display())).unwrap();
     let repo = world.open();
     let failed = Remote::open(&repo, "origin", false).unwrap().list_authors(&repo, &BTreeSet::new()).unwrap_err().to_string();
-    assert!(ran.exists() && failed.contains("https://b/c") && !failed.contains("geheim"), "{failed}");
+    assert!(ran.exists() && failed.contains("remote said: no: https://b/c") && !failed.contains("geheim"), "{failed}");
 }
 
 #[test]
@@ -423,7 +430,7 @@ fn settings_are_written_so_that_git_reads_the_same() {
 #[test]
 fn an_answer_with_too_many_authors_is_cut() {
     let world = with_origin();
-    let head = world.open().head().unwrap().unwrap();
+    let head = world.open().checked_out().clone();
     world.git(&["push", "-q", "origin", "main"]);
     let refs: String = (0..MAX_AUTHORS + 3).map(|n| format!("create {SHARED}{n:064x} {head}\n")).collect();
     std::fs::write(world.at("refs"), refs).unwrap();
@@ -441,8 +448,7 @@ fn an_answer_with_too_many_authors_is_cut() {
 fn what_is_wrong_with_one_author_keeps_nobody_else_away() {
     let world = with_origin();
     let (repo, theirs, origin) = (world.open(), colleague(&world), world.at("origin"));
-    let good = share(&theirs, OTHER, "good");
-    remote(&theirs).push(&theirs, OTHER, &good).unwrap();
+    assert_eq!(push(&theirs, OTHER, "good"), Ok(Pushed::Sent));
     // A file instead of a commit, and a commit that git finds malformed.
     let object = |kind: &str, text: &str| {
         std::fs::write(world.at("text"), text).unwrap();
@@ -450,16 +456,19 @@ fn what_is_wrong_with_one_author_keeps_nobody_else_away() {
     };
     let (file, broken) = (format!("{:064x}", 1), format!("{:064x}", 2));
     world.git_in(&origin, &["update-ref", &format!("{SHARED}{file}"), &object("blob", "x")]);
-    let tree = world.git_in(&origin, &["rev-parse", &format!("{good}^{{tree}}")]);
+    let tree = world.git_in(&origin, &["rev-parse", &format!("{SHARED}{OTHER}^{{tree}}")]);
     let commit = object("commit", &format!("tree {tree}\nauthor <x 1 +0000\ncommitter c <c> 1 +0000\n\nx\n"));
     std::fs::write(origin.join("refs/notes/chennai/shared").join(&broken), format!("{commit}\n")).unwrap();
     let from = remote(&repo);
-    let authors = from.list_authors(&repo, &BTreeSet::new()).unwrap();
-    let got = from.fetch(&repo, &authors, &keys(&[&file, &broken, OTHER]), &BTreeSet::new());
-    assert!(matches!(&got[0], (key, Fetched::Failed(_)) if *key == file), "{got:?}");
-    assert!(matches!(&got[1], (key, Fetched::Failed(Error::Git(_))) if *key == broken), "{got:?}");
-    assert_eq!(got[2], (OTHER.to_string(), Fetched::New(good)));
-    assert_eq!(repo.list_fetched().unwrap().len(), 1);
+    let got = from.fetch(&repo, &[&file, &broken, OTHER]);
+    assert!(got[0].is_err() && matches!(&got[1], Err(Error::Remote(_))), "{got:?}");
+    assert_eq!(got[2].as_ref().unwrap().notes, note(&repo, "good"));
+    // The same for the own ones, which can still be replaced.
+    world.git_in(&origin, &["update-ref", &format!("{SHARED}{KEY}"), &format!("{SHARED}{file}")]);
+    let there = from.look(&repo, KEY).unwrap();
+    assert!(there.tip.is_some() && there.notes.is_err());
+    assert_eq!(push(&repo, KEY, "x"), Ok(Pushed::Sent));
+    assert_eq!(fetch(&repo, KEY), Ok(note(&repo, "x")));
 }
 
 #[test]
@@ -468,11 +477,8 @@ fn facts_of_a_repository_with_sha256_are_sent_and_fetched() {
     world.init(&world.at("origin"), &["--bare", "--object-format=sha256"]);
     add_origin(&world, &world.project);
     let repo = world.open();
-    let tip = share(&repo, KEY, "x");
-    let origin = remote(&repo);
-    assert!(matches!(origin.push(&repo, KEY, &tip), Ok(Pushed::Sent { .. })));
-    let authors = origin.list_authors(&repo, &BTreeSet::new()).unwrap();
-    assert_eq!(origin.fetch(&repo, &authors, &keys(&[KEY]), &BTreeSet::new())[0].1, Fetched::New(tip));
+    assert_eq!(push(&repo, KEY, "x"), Ok(Pushed::Sent));
+    assert_eq!(fetch(&repo, KEY), Ok(note(&repo, "x")));
 }
 
 #[test]
