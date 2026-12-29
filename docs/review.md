@@ -4,7 +4,7 @@
 where it can, on the exact columns. You read them first. Nothing reaches GitHub until you ask for it.
 
 ```bash
-chennai review 26
+chennai review HEAD
 ```
 
 ```
