@@ -377,7 +377,7 @@ impl NoteStore {
     fn take_files(&self, files: &FactStore, write: bool) -> Result<Imported, Problem> {
         let spot = self.spot(&if self.repo.is_shallow() { Place::Commit(None) } else { Place::Project })?;
         let spot = spot.ok_or_else(|| Problem::Plain("there is nothing to attach the facts to".into()))?;
-        let own = self.own(Audience::Private)?;
+        let own = self.of_this_project(&self.own(Audience::Private)?);
         let had = |own: &[Record], name: &str| own.iter().any(|r| r.payload().name == name);
         let mut facts = files.list();
         if !write {
@@ -390,7 +390,9 @@ impl NoteStore {
         let mut came = Imported::default();
         let mut choose = |own: &[Record]| {
             came = Imported::default();
-            let held = current(&self.of_this_project(own));
+            // A name that is only known from another project says nothing about this one.
+            let here = self.of_this_project(own);
+            let held = current(&here);
             let mut new: Vec<Record> = Vec::new();
             for (fact, commit) in facts.iter().zip(&commits) {
                 let name = record::name_of(&fact.name);
@@ -398,7 +400,7 @@ impl NoteStore {
                     came.left.push((name, "the name looks like a secret; save it again under another one".into()));
                     continue;
                 }
-                if had(own, &name) && !held.iter().any(|r| r.payload().name == name) {
+                if had(&here, &name) && !held.iter().any(|r| r.payload().name == name) {
                     came.forgotten.push(name);
                     continue;
                 }
