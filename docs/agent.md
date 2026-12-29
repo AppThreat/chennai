@@ -41,6 +41,8 @@ Agent only (a target without structured analysis): project_memory, bom_query, ev
 
 The agent uses the streaming API of the configured provider and renders thinking blocks, text deltas, and tool calls in real time. Tool results are truncated to 48 KiB to stay within model token limits. When the agent produces flow results they are automatically installed into the flow view for interactive exploration.
 
+`project_memory` reads and writes [facts about the project](memory.md). When they are kept in git notes, the agent also sees those of people whom you trust, in a block of their own and marked as hints. It writes private facts only.
+
 Agent reports can be saved to markdown with Ctrl+S. Reports include the full transcript, token usage, and any generated data-flow paths or analysis results.
 
 ## Running tools directly (`:tool`)

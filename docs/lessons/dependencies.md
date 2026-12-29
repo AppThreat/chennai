@@ -74,7 +74,7 @@ file and line of each. `include_builtins=true` adds the standard library to the 
 :memory show yaml-loader
 ```
 
-The fact is a Markdown file in `.chen/facts-memory`, sealed with a key in your home directory, so that a file that
+Unless you [chose git notes](../memory.md), the fact is a Markdown file in `.chen/facts-memory`, sealed with a key in your home directory, so that a file that
 came with a project is not believed. The agent reads these facts in later sessions. `:memory forget yaml-loader`
 removes it.
 

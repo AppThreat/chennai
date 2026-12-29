@@ -23,6 +23,7 @@ PAGES = {
     "setup agents": ["docs/agents.md"],
     "setup terminal": ["docs/terminals.md"],
     "projects": ["docs/terminal.md"],
+    "memory": ["docs/memory.md"],
     "sessions": ["docs/terminals.md"],
     "workspace": ["docs/terminals.md"],
     "dump-system-prompt": ["docs/agent.md"],
@@ -60,6 +61,8 @@ EXCEPTIONS = {
     "CHENNAI_DONE": "set inside the container that runs a test",
     "CHENNAI_INPUT": "set inside the container that runs a test",
     "CHENNAI_MARKER": "set inside the container that runs a test",
+    "GIT_CONFIG_COUNT": "set by chennai for the git that it starts",
+    "SSH_ASKPASS_REQUIRE": "set by chennai for the git that it starts",
     "FTP_PROXY": "only set to nothing in the containers that run tests",
     "APPDATA": "set by Windows, where npm keeps its global packages",
     "SystemRoot": "set by Windows",
@@ -203,6 +206,9 @@ def options():
         scan(command, body(args, r"^pub enum SessionCommand\b"))
         scan(command, body(args, r"^pub struct RemovalOptions\b"))
     scan("triage", body(args, r"^pub enum TriageCommand\b"))
+    # Each command of `chennai memory` with many options has a type of its own.
+    for item in re.findall(r"^pub (?:enum|struct) Memory\w+", args, re.M):
+        scan("memory", body(args, rf"^{item}\b"))
     scan("threat-model", body(args, r"^pub enum ThreatModelCommand\b"))
     return found
 

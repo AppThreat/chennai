@@ -15,7 +15,8 @@ For most settings a command-line option comes before an environment variable, wh
 | `~/.config/chennai/agents/` | Your prompts for slash commands, and roles in `agents/roles/` |
 | `~/.config/chennai/themes/` | Themes of your own, for [both](terminal.md#themes) [interfaces](desktop.md#themes) |
 | `~/.config/chennai/running/` | A record of each terminal interface that runs in tmux or Rex, for [`chennai sessions`](terminals.md#interfaces-that-run) |
-| `~/.config/chennai/state.key` | The key that seals what chennai keeps about projects |
+| `~/.config/chennai/state.key` | The key that seals what chennai keeps about projects and signs [facts that you share](memory.md#share-facts) |
+| `~/.config/chennai/memory-trust.json` | The people whose [shared facts](memory.md#share-facts) are used |
 | `.chennai/` and `.chen/` in a project | [Files of a project](#files-of-a-project) |
 
 The folder is `.config/chennai` in your home folder on every system. `XDG_CONFIG_HOME` does not move it. The home folder is `HOME`, or `USERPROFILE` where `HOME` is not set.
@@ -49,6 +50,7 @@ workflows = 1
 | `sandbox` | `off`, `auto` or `require` | `off` | `--sandbox` | `CHENNAI_SANDBOX` |
 | `terminal` | `auto`, `ghostty`, `rex`, `tmux` or `off` | `auto` | `--terminal` | `CHENNAI_TERMINAL` |
 | `theme` | `auto`, `dark`, `light`, `no-color`, `16-color`, `ghostty` or the name of a [theme](terminal.md#themes) | `auto` | `--theme` | `NO_COLOR` |
+| `memory_store` | `files` or `git-notes`: where [facts about a project](memory.md) are kept. With another value it is `files`, and chennai says so | `files` | none | `CHENNAI_MEMORY_STORE` |
 | `rescan` | `ask` or `on-save`: whether the terminal interface analyzes the code again after a file was saved | `ask` | none | none |
 | `links` | `auto` or `off` | `auto` | none | none |
 | `progress` | `auto` or `off` | `auto` | none | none |
@@ -141,6 +143,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | `chennai audit`, `patch`, `threat-model` | [Audits](audit.md) |
 | `chennai report`, `diff` | [Reports and exports](reports.md) |
 | `chennai session` | [Project files](project-files.md#cleaning-up-chennai-session) |
+| `chennai memory` | [What chennai remembers](memory.md) |
 | `chennai projects` | [All projects](terminal.md#all-projects). `--json` prints the list, `forget <folder>` takes one off |
 | `chennai sessions`, `workspace` | [Ghostty, Rex and tmux](terminals.md#interfaces-that-run) |
 | `chennai gui` | [The desktop interface](desktop.md). Its own options are `--source`, `--engine` and `--reports-dir` |
@@ -180,6 +183,7 @@ a security question; chennai then says so instead of reporting an empty result.
 | --- | --- |
 | `CHENNAI_WORK_DIR` | Same as `--work-dir` |
 | `CHENNAI_STATE_KEY_FILE` | The file that holds the key for sealing state, see [audit options](audit.md#audit-options) |
+| `CHENNAI_MEMORY_STORE` | `files` or `git-notes`, before `memory_store` of the config file ([facts about a project](memory.md)) |
 | `CHENNAI_CACHE_DIR` | The cache folder, for what can be made again: the jars of the engine, the caches of atom for each project, the Go build cache of the sandbox and the state of read-only projects. The default is that of the system, such as `~/.cache/chennai` |
 | `XDG_CACHE_HOME`, `XDG_DATA_HOME` | On Linux, move the cache folder and the data folder (archives of `chennai session`, the plugin of `chennai setup agents`) |
 | `LOCALAPPDATA` | On Windows, holds the cache and data folders |

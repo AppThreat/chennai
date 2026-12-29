@@ -51,7 +51,7 @@ entrypoints, auth boundaries, confirmed/refuted findings, user corrections) unde
 `<source_root>/.chen/facts-memory/`.
 
 - Each fact is a markdown file with YAML frontmatter, stored only on this machine and
-  ignored by git. Facts are never committed or uploaded.
+  ignored by git. These files are never committed or uploaded.
 - The AI agent saves facts that rest on tool results (preferring callgraph/dataflow
   results over text matches), loads the index into its system prompt every session,
   and reads full facts on demand via the `project_memory` tool.
@@ -65,7 +65,11 @@ entrypoints, auth boundaries, confirmed/refuted findings, user corrections) unde
 - Facts are auto-pruned at session start and after each save (de-duplication,
   staleness demotion, eviction of low-priority facts when over budget).
 
-`:memory save <name> -- <text>` stores a fact by hand, under a name of your choice.
+`:memory save <name> -- <text>` stores a fact by hand, under a name of your choice. `chennai memory` does the same in
+a shell.
+
+With `memory_store = "git-notes"` facts are kept in git notes instead, and those that you choose can be shared with
+others through a remote. [What chennai remembers](memory.md) describes that.
 
 ## Saved conversations
 
@@ -97,6 +101,9 @@ Decisions are what `chennai triage` recorded in `.chen/triage.json`, and notes a
 `.chen/facts-memory/`. Every action takes `--dry-run` and `--json`. `delete` shows the list and asks first,
 and needs `--yes` without a terminal or with `--json`. The exit status is 1 when a file that was to go is
 still there.
+
+Facts in [git notes](memory.md) are not in `.chen`, and `chennai session` does not touch them.
+`chennai memory forget` and `purge` remove those.
 
 No action removes the files of the project, `.chennai/`, `.chen/agents/`, `~/.config/chennai`, a file that
 chennai does not know, a file that git tracks, a hard-linked or read-only file, or a file of another user.
