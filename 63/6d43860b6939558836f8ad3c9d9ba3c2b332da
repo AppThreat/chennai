@@ -1,0 +1,18 @@
+tui/src/agent/memory.rs
+  h_6a4cc5cdf68def 170-171,976-990
+tui/src/cli/audit.rs
+  h_6a4cc5cdf68def 15
+tui/tests/memory.rs
+  h_6a4cc5cdf68def 319-327
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "636d43860b6939558836f8ad3c9d9ba3c2b332da",
+  "prompts": {},
+  "humans": {
+    "h_6a4cc5cdf68def": {
+      "author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
