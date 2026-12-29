@@ -1,0 +1,23 @@
+tui/agents/roles/change-reader.md
+  s_0ee19365910653::t_fda4a4721936e3 15
+tui/agents/roles/remark-editor.md
+  s_0ee19365910653::t_656138892bdc53 12
+tui/src/reviews/patch.rs
+  s_0ee19365910653::t_30dec3ad20e254 111,114-115,290-291
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b1ca3c404ed448f8492cdabf92e413bc88818c85",
+  "prompts": {},
+  "sessions": {
+    "s_0ee19365910653": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "46ff764a-a846-4795-b896-768342cc7cb7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
