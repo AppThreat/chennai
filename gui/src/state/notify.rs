@@ -104,6 +104,7 @@ fn ended(w: &Workflow) -> Option<String> {
         Kind::Patch(_) => "Patch",
         Kind::Question(_) => "Question",
         Kind::Bom => "SBOM",
+        Kind::Review(_) => "Review",
     };
     let how = match w.status {
         Status::Done => "done",

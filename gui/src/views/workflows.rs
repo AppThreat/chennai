@@ -147,6 +147,7 @@ fn starts(s: &State, k: &Kit) -> El {
         )
         .child(small("Question...  q").on_press(|s: &mut State, tx: &mut Tx| s.ask_workflow(false, tx)).build(k).key("start-question"))
         .child(small("SBOM  b").on_press(|s: &mut State, tx: &mut Tx| { s.start_workflow(Start::Bom, tx); }).build(k).key("start-bom"))
+        .child(small("Review...  e").on_press(|s: &mut State, tx: &mut Tx| s.ask_review(tx)).build(k).key("start-review"))
 }
 
 fn list(s: &State, k: &Kit, width: f32) -> El {
@@ -377,6 +378,9 @@ fn detail(s: &State, k: &Kit, item: &Item) -> El {
 }
 
 pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
+    if let Some(reading) = &s.workflows.review {
+        return super::review::view(s, k, cx, reading);
+    }
     if let Some(comparison) = &s.workflows.compare {
         return super::comparison::view(s, k, comparison);
     }
@@ -388,7 +392,7 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
             k,
             "workflows",
             "Nothing has run yet",
-            "A workflow is a run of chennai beside this window: a scan, an audit, a patch, a question or an SBOM. It goes on while you look at other things.",
+            "A workflow is a run of chennai beside this window: a scan, an audit, a patch, a question, an SBOM or a review. It goes on while you look at other things.",
         ),
         Some(item) => {
             let right = match &s.workflows.shown {
@@ -491,6 +495,9 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
         return false;
     }
+    if s.workflows.review.is_some() {
+        return super::review::key(s, ev, tx);
+    }
     let chosen = s.chosen_workflow();
     let workflow = match &chosen {
         Some(Item::Now(n)) => s.workflow(*n).map(|w| (w.number, w.status)),
@@ -543,6 +550,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "p" => s.patch_findings(tx),
             "q" => s.ask_workflow(false, tx),
             "b" => { s.start_workflow(Start::Bom, tx); }
+            "e" => s.ask_review(tx),
             "l" => chosen.into_iter().for_each(|item| s.open_log(item)),
             "v" => {
                 let partial = |item: &Item| run_of(s, item).is_some_and(|(run, _)| run.status == Status::Partial.words());

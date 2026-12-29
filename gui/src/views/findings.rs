@@ -20,7 +20,7 @@ const HEADING: f32 = 30.0;
 /// The width of the finding below which its path goes above its code.
 const SIDE_BY_SIDE: f32 = 760.0;
 /// What frames the page beside the sidebar.
-const FRAME: f32 = 9.0;
+pub const FRAME: f32 = 9.0;
 
 /// A severity as a word on its colour, so that the colour is never the only sign.
 pub fn severity_badge(k: &Kit, severity: &Severity) -> El {
