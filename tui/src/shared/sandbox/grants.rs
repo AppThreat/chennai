@@ -248,11 +248,59 @@ fn repository(host: &Host, folder: &Path) -> Vec<PathBuf> {
         if dir.starts_with(top) {
             found.extend(common.filter(|c| c.starts_with(top)));
         } else if belongs_to(&dir, top) {
-            found.extend(common);
+            found.extend(common.filter(|c| is_worktree_of(&dir, c)));
             found.push(dir);
         }
     }
     found
+}
+
+/// Whether `dir` lies where git puts the folder of a linked worktree of the repository at `common`.
+fn is_worktree_of(dir: &Path, common: &Path) -> bool {
+    dir.parent() == Some(&common.join("worktrees"))
+}
+
+/// A repository whose folder of git may be written for the project in it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OwnRepository {
+    /// The top folder of the worktree.
+    pub top: PathBuf,
+    /// The folder of git that all worktrees share.
+    pub common: PathBuf,
+}
+
+/// The repository that holds `folder`, and `None` where there is none. The error is a `.git` that
+/// leads to a folder that does not name this worktree: a project could have any repository of the
+/// user written that way.
+pub fn own_repository(folder: &Path) -> Result<Option<OwnRepository>, PathBuf> {
+    let folder = resolved(folder);
+    let Some(top) = folder.ancestors().find(|a| a.join(".git").symlink_metadata().is_ok()) else { return Ok(None) };
+    let dot = top.join(".git");
+    let own = |common: PathBuf| Ok(Some(OwnRepository { top: top.to_path_buf(), common }));
+    let kind = dot.symlink_metadata().map_err(|_| dot.clone())?;
+    if kind.is_dir() {
+        // Only the folder of a linked worktree has this file.
+        return if dot.join("commondir").symlink_metadata().is_ok() { Err(dot) } else { own(dot) };
+    }
+    if !kind.is_file() {
+        return Err(dot);
+    }
+    let text = crate::agent::seal::read_plain(&dot).map_err(|_| dot.clone())?;
+    let dir = text.trim().strip_prefix("gitdir:").map(|to| resolved(&top.join(to.trim()))).ok_or_else(|| dot.clone())?;
+    let inside = dir.starts_with(top);
+    if !inside && !belongs_to(&dir, top) {
+        return Err(dir);
+    }
+    let named = dir.join("commondir");
+    if named.symlink_metadata().is_err() {
+        return own(dir);
+    }
+    let common = crate::agent::seal::read_plain(&named).map_err(|_| named)?;
+    let common = resolved(&dir.join(common.trim()));
+    match is_worktree_of(&dir, &common) && (!inside || common.starts_with(top)) {
+        true => own(common),
+        false => Err(common),
+    }
 }
 
 /// Whether the folder of git at `dir` names `top` as its worktree or submodule. A project could name

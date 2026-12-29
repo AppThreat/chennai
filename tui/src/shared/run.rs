@@ -705,6 +705,72 @@ impl Launch {
         self.spawn()?.wait_with_output()
     }
 
+    /// [`Launch::output`] of a program that has at most `limit` to end and may print at most `most`
+    /// bytes, since what it reads can come from a hostile project or server. `input` is given to it.
+    /// The error is of the kind `TimedOut` or `FileTooLarge` then. Of the errors only the start is kept.
+    pub(crate) fn output_within(&mut self, input: Option<Vec<u8>>, limit: Duration, most: usize) -> io::Result<Output> {
+        const ERRORS: u64 = 64 * 1024;
+        /// How long to wait for the end of a stream that something left behind may hold open.
+        const LATE: Duration = Duration::from_secs(2);
+        self.stdout = Some(Stdio::piped());
+        self.stderr = Some(Errors::Piped);
+        if input.is_some() {
+            self.stdin = Some(Stdio::piped());
+        }
+        let start = Instant::now();
+        let mut running = self.spawn()?;
+        if let Some((input, mut stdin)) = input.zip(running.take_stdin()) {
+            // The program can end before it has read all, which its status tells.
+            std::thread::spawn(move || io::Write::write_all(&mut stdin, &input));
+        }
+        let read = |from: Option<Box<dyn Read + Send>>, most: u64| {
+            let (send, receive) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut kept = Vec::new();
+                let Some(mut from) = from else { return drop(send.send(Ok(kept))) };
+                let read = from.by_ref().take(most).read_to_end(&mut kept).map(|_| kept);
+                let _ = send.send(read);
+                let _ = io::copy(&mut from, &mut io::sink());
+            });
+            receive
+        };
+        let errors = running.take_stderr();
+        let errors = read(errors, ERRORS);
+        let stdout = running.take_stdout().map(|out| Box::new(out) as Box<dyn Read + Send>);
+        let printed = read(stdout, most as u64 + 1);
+        let mut out: Option<Vec<u8>> = None;
+        let status = loop {
+            match &out {
+                None => match printed.recv_timeout(Duration::from_millis(5)) {
+                    Ok(read) => out = Some(read?),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(_) => return Err(io::Error::other("cannot read the output")),
+                },
+                Some(_) => std::thread::sleep(Duration::from_millis(1)),
+            }
+            if out.as_ref().is_some_and(|out| out.len() > most) {
+                running.kill();
+                return Err(io::Error::new(io::ErrorKind::FileTooLarge, "it printed too much"));
+            }
+            if let Some(status) = running.try_wait()? {
+                break status;
+            }
+            if start.elapsed() > limit {
+                running.kill();
+                return Err(io::Error::new(io::ErrorKind::TimedOut, format!("it did not end within {} s", limit.as_secs())));
+            }
+        };
+        let stdout = match out {
+            Some(out) => out,
+            None => printed.recv_timeout(LATE).map_err(|_| io::Error::other("cannot read the output"))??,
+        };
+        if stdout.len() > most {
+            return Err(io::Error::new(io::ErrorKind::FileTooLarge, "it printed too much"));
+        }
+        let stderr = errors.recv_timeout(LATE).ok().and_then(Result::ok).unwrap_or_default();
+        Ok(Output { status, stdout, stderr })
+    }
+
     /// atom and cdxgen leave temp files behind when they are ended, so theirs lie in the folder of
     /// the run.
     fn keep_temp_files(&mut self) {
