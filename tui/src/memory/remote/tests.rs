@@ -104,6 +104,11 @@ fn a_remote_that_refuses_is_told_apart_from_one_that_changed() {
     assert!(matches!(&refused, Ok(Pushed::Rejected(why)) if why.contains("hidden") && why.lines().all(|l| l.starts_with("remote said: "))), "{refused:?}");
 }
 
+/// A path as git reads it in its settings, where a backslash of Windows has another meaning.
+fn for_git(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
 #[test]
 fn no_hook_runs_when_facts_are_sent_or_fetched() {
     let world = with_origin();
@@ -117,7 +122,7 @@ fn no_hook_runs_when_facts_are_sent_or_fetched() {
         world.git(&["config", "--add", "hook.evil.event", event]);
     }
     world.git(&["config", "hook.evil.command", &format!("{line} #")]);
-    let user = format!("[core]\n\thooksPath = {0}\n[hook \"mine\"]\n\tevent = pre-push\n\tcommand = \"{line}\"\n", hooks.display());
+    let user = format!("[core]\n\thooksPath = {0}\n[hook \"mine\"]\n\tevent = pre-push\n\tcommand = \"{line}\"\n", for_git(&hooks));
     let file = world.at("home/user.config");
     std::fs::write(&file, std::fs::read_to_string(&file).unwrap() + &user).unwrap();
     std::fs::remove_file(&ran).ok();
@@ -225,7 +230,7 @@ fn no_setting_of_the_repository_starts_a_program() {
     // The same from a file that is included, with and without a condition, and for one worktree.
     std::fs::write(world.at("more.config"), format!("[core]\n\tsshCommand = {evil}\n")).unwrap();
     let more = world.at("more.config");
-    let condition = format!("includeIf.gitdir:{}.path", world.project.join(".git").display());
+    let condition = format!("includeIf.gitdir:{}.path", for_git(&world.project.join(".git")));
     for key in ["include.path", &condition] {
         world.git(&["config", key, more.to_str().unwrap()]);
         assert_eq!(work(), Err(Refusal::Setting("core.sshcommand".into())), "{key}");
@@ -406,7 +411,7 @@ fn what_checkout_and_clone_write_works_and_the_settings_of_the_user_hold() {
     world.git(&["config", "--unset", key]);
     let included = world.at("credentials.config");
     world.git(&["config", "--file", included.to_str().unwrap(), key, header]);
-    let condition = format!("includeIf.gitdir:{}.path", world.project.join(".git").display());
+    let condition = format!("includeIf.gitdir:{}.path", for_git(&world.project.join(".git")));
     world.git(&["config", &condition, included.to_str().unwrap()]);
     assert_eq!(headers().trim(), header);
 

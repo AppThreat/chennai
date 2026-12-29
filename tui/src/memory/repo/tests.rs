@@ -192,28 +192,43 @@ fn notes_that_git_spread_over_folders_are_read_and_kept() {
     assert_eq!(world.git(&["notes", "--ref", &name.to_string(), "show", head.as_str()]), "one more");
 }
 
+/// Twenty writers of chennai add a line each to the note of `object`.
+fn write_from_everywhere<'a>(scope: &'a std::thread::Scope<'a, '_>, world: &'a World, name: &'a RefName, object: &'a Oid) {
+    for n in 0..20 {
+        scope.spawn(move || {
+            ProjectContext::user().run(|| {
+                let done = world.open().update(name, |old| {
+                    let mut new = old.notes.clone();
+                    new.entry(object.clone()).or_default().extend(format!("fact {n}\n").bytes());
+                    Ok(new)
+                });
+                assert!(done.unwrap().changed);
+            });
+        });
+    }
+}
+
 #[test]
 fn many_writers_lose_nothing() {
     let world = World::new();
-    let name = private();
-    let head = world.open().checked_out().clone();
-    let empty = world.open().empty_tree();
+    let (name, empty) = (private(), world.open().empty_tree());
+    std::thread::scope(|scope| write_from_everywhere(scope, &world, &name, &empty));
+    let read = read_notes(&world.open(), &name).unwrap();
+    let text = String::from_utf8(read.notes[&empty].clone()).unwrap();
+    for n in 0..20 {
+        assert_eq!(text.lines().filter(|l| *l == format!("fact {n}")).count(), 1, "{text}");
+    }
+    assert_eq!(read.notes.len(), 1);
+}
+
+/// `git notes` knows nothing of the lock of chennai, and writes over what was changed since it read the notes.
+/// So a fact can be lost to it, but chennai loses none of its notes and leaves notes that can be read.
+#[test]
+fn what_git_adds_meanwhile_is_kept() {
+    let world = World::new();
+    let (name, empty) = (private(), world.open().empty_tree());
     std::thread::scope(|scope| {
-        for n in 0..20 {
-            let (world, name, empty) = (&world, &name, &empty);
-            scope.spawn(move || {
-                ProjectContext::user().run(|| {
-                    let repo = world.open();
-                    let done = repo.update(name, |old| {
-                        let mut new = old.notes.clone();
-                        new.entry(empty.clone()).or_default().extend(format!("fact {n}\n").bytes());
-                        Ok(new)
-                    });
-                    assert!(done.unwrap().changed);
-                });
-            });
-        }
-        // Git knows nothing of the lock of chennai.
+        write_from_everywhere(scope, &world, &name, &empty);
         for n in 0..5 {
             let commit = world.git(&["commit-tree", "-m", &format!("c{n}"), empty.as_str()]);
             let full = name.to_string();
@@ -223,12 +238,11 @@ fn many_writers_lose_nothing() {
         }
     });
     let read = read_notes(&world.open(), &name).unwrap();
-    let text = String::from_utf8(read.notes[&empty].clone()).unwrap();
+    assert_eq!(read.notes.values().filter(|note| *note == b"by git\n").count(), 5);
+    let text = String::from_utf8(read.notes.get(&empty).cloned().unwrap_or_default()).unwrap();
     for n in 0..20 {
-        assert_eq!(text.lines().filter(|l| *l == format!("fact {n}")).count(), 1, "{text}");
+        assert!(text.lines().filter(|l| *l == format!("fact {n}")).count() <= 1, "{text}");
     }
-    assert!(!read.notes.contains_key(&head));
-    assert_eq!(read.notes.len(), 6);
 }
 
 #[test]
