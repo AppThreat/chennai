@@ -3,7 +3,7 @@ ThisBuild / organization := "io.appthreat"
 ThisBuild / version      := "2.0.0"
 ThisBuild / scalaVersion := "3.10.1"
 
-val chenVersion   = "4.0.20"
+val chenVersion   = "4.0.21"
 val circeVersion  = "0.14.17"
 
 ThisBuild / resolvers ++= Seq(

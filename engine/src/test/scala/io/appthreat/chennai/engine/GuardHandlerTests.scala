@@ -219,9 +219,9 @@ class GuardHandlerTests extends AnyWordSpec with Matchers:
           Some("https://a.example/")
 
   private def textAround(sink: Code, value: String): Json =
-    val text = Text("\"https://a.example/ says \"", 2)
+    val text  = Text("\"https://a.example/ says \"", 2)
     val whole = call("<operator>.addition", "\"https://a.example/ says \" + get(x)", 2, text, sink)
-    val cpg = graph(read, call("log", "log(...)", 2, whole))
+    val cpg   = graph(read, call("log", "log(...)", 2, whole))
     new Guards(cpg).facts(Path(List(
       cpg.identifier.name(value).lineNumber(2).head,
       cpg.call.name("get").head
@@ -260,4 +260,63 @@ class GuardHandlerTests extends AnyWordSpec with Matchers:
 
     "not be complete when a call makes one" in:
       argumentOf(graph(read, sink(3)))._2 shouldBe false
+
+  /** The facts about `use(b)`, where `write` puts something into the memory of `b` first. */
+  private def buffer(write: Code): Json =
+    val made = call(
+      "<operator>.assignment",
+      "b = \"\"",
+      2,
+      Name("b", 2),
+      Text("\"\"", 2)
+    )
+    val cpg = graph(read, made, write, call("use", "use(b)", 4, Name("b", 4)))
+    new Guards(cpg).facts(Path(List(
+      cpg.identifier.name("x").lineNumber(1).head,
+      cpg.identifier.name("b").lineNumber(4).head,
+      cpg.call.name("use").head
+    )))
+
+  private def origin(json: Json): Json = json.hcursor.downField("origin").focus.get
+
+  "The memory that a C function writes to" should:
+    "not count as made by the program when input is written to it" in:
+      val copy   = call("strcat", "strcat(b, x)", 3, Name("b", 3), Name("x", 3))
+      val format = Text("\"ping %s\"", 3)
+      val print = call(
+        "snprintf",
+        "snprintf(b, 9, \"ping %s\", x)",
+        3,
+        Name("b", 3),
+        Text("9", 3),
+        format,
+        Name("x", 3)
+      )
+      List(copy, print).foreach(write =>
+          origin(buffer(write)).asArray.exists(_.nonEmpty) shouldBe true
+      )
+
+    "not be known when another function gets it" in:
+      origin(buffer(call("fill", "fill(b)", 3, Name("b", 3)))) shouldBe Json.Null
+
+    "count as made by the program when only fixed text and numbers are written to it" in:
+      val copy   = call("strcpy", "strcpy(b, \"ls\")", 3, Name("b", 3), Text("\"ls\"", 3))
+      val length = call("strlen", "strlen(b)", 3, Name("b", 3))
+      List(copy, length).foreach(write => origin(buffer(write)) shouldBe Json.arr())
+
+  "A comparison of C" should:
+    val compare = call("strcmp", "strcmp(x, \"ls\")", 2, Name("x", 2), Text("\"ls\"", 2))
+    def proves(condition: Code): Option[String] =
+        guards(facts(graph(read, If(2, condition, List(sink(3)))))).headOption
+            .flatMap(_.hcursor.get[String]("proves").toOption)
+    def zero(operator: String, sign: String) =
+        call(operator, s"strcmp(x, \"ls\") $sign 0", 2, compare, Text("0", 2))
+
+    "prove the value where it gives 0" in:
+      proves(zero("<operator>.equals", "==")) shouldBe defined
+      proves(call("<operator>.logicalNot", "!strcmp(x, \"ls\")", 2, compare)) shouldBe defined
+
+    "prove nothing where it gives something else" in:
+      proves(zero("<operator>.notEquals", "!=")) shouldBe None
+      proves(compare) shouldBe None
 end GuardHandlerTests

@@ -152,6 +152,7 @@ pub const TO_NUMBER: &[&str] = &[
     "int", "float", "parseInt", "parseFloat", "Number", "Integer.parseInt", "Integer.valueOf",
     "Long.parseLong", "Long.valueOf", "UUID.fromString", "strconv.Atoi", "strconv.ParseInt",
     "int.Parse", "Guid.Parse", "Convert.ToInt32", "intval", "uuid.UUID",
+    "atoi", "atol", "atoll", "atof", "std::stoi", "std::stol", "std::stoll", "std::stoul", "stoi", "stol", "stoul",
 ];
 
 /// Matching against a pattern, which often is a list of allowed values.
@@ -168,6 +169,7 @@ const JAVA: &[&str] = &["java", "class"];
 const PYTHON: &[&str] = &["py"];
 const NOT_PYTHON: &[&str] = &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "php", "rb", "java", "scala", "class"];
 const PHP: &[&str] = &["php"];
+const C: &[&str] = &["c", "cc", "cpp", "cxx", "c++", "h", "hh", "hpp", "hxx"];
 
 const SQL_NAMES: &[&str] = &["sql", "query", "statement", "operation"];
 const PATH_NAMES: &[&str] = &["path", "file", "filename", "name", "path_or_file", "src", "dst"];
@@ -186,6 +188,8 @@ pub const RULES: &[Rule] = &[
         sinks: &[
             sink("atom", "shell-exec").arguments(&[1], &["args", "cmd", "command", "code"]),
             sink("atom", "code-execution").calls(PROCESS_CALLS).need(Need::Shell),
+            named(&["system", "popen", "_popen", "_wsystem", "_wpopen"]).files(C).arguments(&[1], &[]),
+            named(C_PROCESS_CALLS).files(C).need(Need::Shell),
             sink("rusi", "process-exec").need(Need::Shell),
             sink("golem", "command-execution").need(Need::Shell),
             sink("kosi", "process-exec").except(&["exit"]).need(Need::Shell),
@@ -594,6 +598,11 @@ const PROCESS_CALLS: &[&str] = &[
     "run", "start", "Runtime.exec", "call", "check_call", "check_output", "Popen", "execl", "execle",
     "execlp", "execlpe", "execv", "execve", "execvp", "execvpe", "spawnl", "spawnle", "spawnlp", "spawnlpe",
     "spawnv", "spawnve", "spawnvp", "spawnvpe", "create_subprocess_exec",
+];
+
+/// The calls that start a program in C and C++, which atom has no tag for.
+const C_PROCESS_CALLS: &[&str] = &[
+    "execl", "execle", "execlp", "execv", "execve", "execvp", "execvpe", "posix_spawn", "posix_spawnp",
 ];
 
 /// The tags to ask an atom for, in the order of the rules, and the names of the calls that the rules

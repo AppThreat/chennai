@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Rust 1.101.0 (`rustup` installs it from `rust-toolchain.toml`)
-- Scala 3.10.1 and sbt 2.1.4 (for atom mode engine development; chen 4.0.20 is fetched from GitHub Packages, so set GITHUB_TOKEN)
+- Scala 3.10.1 and sbt 2.1.4 (for atom mode engine development; chen 4.0.21 is fetched from GitHub Packages, so set GITHUB_TOKEN)
 - GraalVM Community Edition 25 for native-image builds (optional for development)
 - Rusi binary (for Rust mode development, optional)
 

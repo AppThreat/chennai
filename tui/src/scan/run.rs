@@ -381,7 +381,7 @@ fn gather(
                                 "atom could read only a part of {n} file(s), so a weakness in the rest is not found (for {file} it says: {why})."
                             ));
                         }
-                        all.reasons.extend(bom::atom_gen::left_out(&atom).into_iter().map(|(file, l)| (file, l.why)));
+                        all.reasons.extend(bom::atom_gen::left_out(&atom));
                     }
                 }
                 // It is not known which files this part has.

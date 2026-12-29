@@ -114,8 +114,22 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
   private val SetUpMethods = Set("<module>", "<global>", "<clinit>", "<init>", "__init__")
 
   private val RequestNames =
-      Set("fetch", "$fetch", "get", "post", "put", "patch", "delete", "head", "request", "stream",
-          "got", "needle", "ky", "axios")
+      Set(
+        "fetch",
+        "$fetch",
+        "get",
+        "post",
+        "put",
+        "patch",
+        "delete",
+        "head",
+        "request",
+        "stream",
+        "got",
+        "needle",
+        "ky",
+        "axios"
+      )
   private val ScriptFile = "(?i).*\\.([cm]?[jt]sx?|vue|svelte|astro)".r
 
   /** The most functions that a value is followed through. */
@@ -154,6 +168,73 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
   private val LeaveCalls =
       Set("<operator>.throw", "<operator>.raise", "exit", "_exit", "abort", "die", "panic")
   private val Assignment = "<operator>\\.assignment.*"
+
+  private val CFile = "(?i)(?s).*\\.(c|cc|cpp|cxx|c\\+\\+|h|hh|hpp|hxx)".r
+
+  /** The types of C whose values are numbers, which cannot carry text. A `char` can. */
+  private val NumberType =
+      ("(const |volatile |static |unsigned |signed |long |short )*" +
+          "(int|long|short|unsigned|signed|float|double|bool|_Bool|s?size_t|off_t|time_t|pid_t|" +
+          "u?int(8|16|32|64|max|ptr)_t)( const)?").r
+
+  /** The functions of C that write text to the memory of their first argument, with the position of
+    * the first argument that they write there.
+    */
+  private val CopyCalls = Map(
+    "strcpy"  -> 2,
+    "strncpy" -> 2,
+    "strcat"  -> 2,
+    "strncat" -> 2,
+    "strlcpy" -> 2,
+    "strlcat" -> 2,
+    "stpcpy"  -> 2,
+    "memcpy"  -> 2,
+    "memmove" -> 2,
+    "wcscpy"  -> 2,
+    "wcsncpy" -> 2,
+    "wcscat"  -> 2,
+    "wcsncat" -> 2
+  )
+  private val FormatCalls =
+      Map("sprintf" -> 2, "vsprintf" -> 2, "snprintf" -> 3, "vsnprintf" -> 3, "swprintf" -> 3)
+
+  /** Functions of C that only read the memory they are given, or empty it. */
+  private val ReadingCalls = Set(
+    "strlen",
+    "wcslen",
+    "strcmp",
+    "strncmp",
+    "strcasecmp",
+    "strncasecmp",
+    "memcmp",
+    "printf",
+    "fprintf",
+    "puts",
+    "fputs",
+    "perror",
+    "syslog",
+    "free",
+    "memset",
+    "bzero",
+    "system",
+    "popen",
+    "pclose",
+    "fopen",
+    "open",
+    "access",
+    "stat",
+    "unlink",
+    "remove",
+    "execl",
+    "execlp",
+    "execle",
+    "execv",
+    "execve",
+    "execvp"
+  )
+
+  /** Comparisons of C, which give 0 for two equal texts. */
+  private val CompareCalls = Set("strcmp", "strcasecmp", "stricmp", "_stricmp", "wcscmp")
 
   private val dominators = mutable.Map.empty[CfgNode, Set[CfgNode]]
   private val definitions =
@@ -569,6 +650,12 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
     case c: Call if Hosts(c.name)                                            => argument(c, 0)
     case _                                                                   => None
 
+  private def comparesText(e: Expression): Boolean = e match
+    case c: Call => CompareCalls(c.name)
+    case _       => false
+
+  private def isZero(e: Expression): Boolean = e.isInstanceOf[Literal] && e.code == "0"
+
   /** Why a condition that has the value `value` leaves only known values of the tracked one. */
   private def proves(node: Expression, value: Boolean, on: Tracked, depth: Int = 0): Option[Proof] =
       node match
@@ -584,6 +671,14 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
                   if any then all.flatten.headOption
                   else if all.forall(_.isDefined) then all.headOption.flatten
                   else None
+              case "<operator>.equals" | "<operator>.notEquals"
+                  if args.exists(comparesText) && args.exists(isZero) =>
+                  args.find(comparesText)
+                      .flatMap(of(_, value != (c.name == "<operator>.equals")))
+              case name if CompareCalls(name) =>
+                  Option.when(!value && args.exists(on.is) && args.exists(_.isInstanceOf[Literal]))(
+                    fixed
+                  )
               case "<operator>.equals" | "<operator>.notEquals" =>
                   val meant  = value == (c.name == "<operator>.equals")
                   val valued = args.exists(on.is)
@@ -1054,6 +1149,42 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
       case _ => found
   end origin
 
+  /** Whether an argument of C hands on the memory that `name` stands for. */
+  private def handsOn(e: AstNode, name: String): Boolean = e match
+    case i: Identifier => i.name == name
+    case c: Call =>
+        c.name match
+          case "<operator>.addressOf" =>
+              argument(c, 1).exists {
+                  case a: Call if isAccess(a) => argument(a, 1).exists(handsOn(_, name))
+                  case other                  => handsOn(other, name)
+              }
+          case "<operator>.addition" | "<operator>.subtraction" | "<operator>.cast" =>
+              c.argument.l.exists(handsOn(_, name))
+          case _ => false
+    case _ => false
+
+  /** Where the text comes from that functions of C write to the memory of `i`. The graph has no
+    * assignment for it. `None` in the list stands for a function that may write anything.
+    */
+  private def writtenByCalls(i: Identifier, of: AstNode => Origin): List[Origin] =
+      methodOf(i).filter(m => CFile.matches(fileOf(m))).toList.flatMap { method =>
+          method.ast.isCall.l.filterNot(c => isOperator(c) || inside(i, c)).flatMap { c =>
+            val taking = c.argument.l.filter(handsOn(_, i.name)).map(_.argumentIndex)
+            if taking.isEmpty || ReadingCalls(c.name) then None
+            else
+              val copied =
+                  CopyCalls.get(c.name).map(at => c.argument.l.filter(_.argumentIndex == at))
+              val formatted =
+                  FormatCalls.get(c.name).map(at => c.argument.l.filter(_.argumentIndex >= at))
+              copied.orElse(formatted) match
+                case Some(_) if !taking.contains(1)    => None
+                case Some(_) if c.name.startsWith("v") => Some(None)
+                case Some(from)                        => Some(both(from.map(of)))
+                case None                              => Some(None)
+          }
+      }
+
   private def originOfName(
     i: Identifier,
     depth: Int,
@@ -1083,8 +1214,10 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
         })
     })
     val parameter = method.exists(_.parameter.name.l.contains(i.name))
-    if changed then None
+    if CFile.matches(fileOf(i)) && NumberType.matches(i.typeFullName) then Made
+    else if changed then None
     else
+      val written = writtenByCalls(i, origin(_, depth + 1, seen, budget))
       val values: List[Origin] = assigned.map { c =>
           if c.name == "<operator>.assignment" then
             argument(c, 2).flatMap(origin(_, depth + 1, seen, budget))
@@ -1112,7 +1245,8 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
             parameterArguments(i).fold(List[Origin](None))(
               _.map(origin(_, depth + 1, seen, budget))
             )
-      if values.isEmpty && passed.isEmpty then None else both(values ++ passed)
+      val all = values ++ passed ++ written
+      if all.isEmpty then None else both(all)
     end if
   end originOfName
 
@@ -1318,7 +1452,7 @@ final class Guards(cpg: Cpg, settingWords: Seq[String] = Nil):
         // A call that makes a request takes its own address, whatever is made of its answer.
         case c: Call if !isOperator(c) =>
             concatenation(c).filter(t => !RequestNames(c.name) && isScriptAddress(t))
-        case e                         => concatenation(e)
+        case e => concatenation(e)
     }
     val argumentStarts = joined.fold(carrying)(List(_))
         .flatMap(starts(_, 0, mutable.Set.empty[AstNode])).distinct

@@ -43,6 +43,12 @@ callers. For the memory errors of C, the check for NULL, the bound or the limit 
 control flow and be about the same variable, with no new value in between. The report names the check with its
 file and line.
 
+In C and C++ a command is often put together in a buffer. The rule for commands follows a value through `snprintf`,
+`strcpy`, `strcat` and the like to `system` and `popen`, and to `execl` and its relatives where they start a shell. A
+number, or a value that `strcmp` compares with a fixed text first, does not count as weak there. The input that it
+knows in these languages is the arguments of the program; what a program reads from a socket, from standard input or
+from the environment is not followed.
+
 Some guards cannot be judged: a condition whose branch cannot be told, or a function that only its name calls a
 check. The path then stays a finding with low confidence, and the reason names the guard. A path also stays a
 finding when anything on the way is not understood.
@@ -137,10 +143,7 @@ counts with `--threat-model FILE`; an empty file stands for none.
 
 A scan covers every language and every package of a repository that chennai has an analyzer for, and writes one
 report. The report names source files that no analysis has, and says that it is incomplete when code is missing.
-atom is a native program. When it stops with an error, drops a file, or cannot read one because it was built without
-data that the file needs (atom 4.0.14 does so for C++ files that include `<iostream>`), chennai runs the Java version
-of atom that npm installs with it, which needs Java 23 or later. The report gives the reason for what is still missing, and says how many files atom
-could read only in part.
+It gives the reason for each file that atom left out, and says how many files atom could read only in part.
 
 The exit status is decided in this order:
 

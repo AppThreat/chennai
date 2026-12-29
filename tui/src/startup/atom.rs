@@ -161,7 +161,7 @@ pub(super) fn make_atom(project: Project, host: &dyn Host) -> Result<Driver, Sta
             d = path.display()
         );
         if !host.confirm(&msg) {
-            host.notice(Notice::Tip("install manually: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.14 @appthreat/atom-parsetools@^2.0.12".into()));
+            host.notice(Notice::Tip("install manually: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.15 @appthreat/atom-parsetools@^2.0.12".into()));
             return Err("atom generation cancelled by user".into());
         }
         host.notice(Notice::Installing);
