@@ -17,8 +17,8 @@ pub(crate) use reading::{take_report, Read, ReadJob};
 pub(crate) use project::{agent_only_prompt, locked_or, section_of};
 pub use project::{
     default_reports_dir, existing_bom, fetch_atom_tags, find_atom_file, gather_evidence, load_or_generate_bom,
-    memory_index, memory_section, non_atom_prompt, open_atom_engine, project_of_own_atom, project_root, top_components,
-    OpenAtom,
+    memory_index, memory_section, non_atom_prompt, open_atom_engine, project_of_own_atom, project_root,
+    say_about_memory, top_components, OpenAtom,
 };
 
 use crate::agent::report::{ExportFormat, MinSeverity, ReportSettings};

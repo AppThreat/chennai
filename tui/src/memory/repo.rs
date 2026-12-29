@@ -721,6 +721,12 @@ impl Repo {
             return Ok((Some(old.clone()), false));
         }
         self.move_ref(name, new, old.as_ref())?;
+        // A history is written anew to take something out of it, which the log would keep.
+        if let Some(old) = old.as_ref().filter(|_| rewritten)
+            && !self.is_ancestor(old, new)?
+        {
+            self.empty_log(name)?;
+        }
         Ok((old, true))
     }
 

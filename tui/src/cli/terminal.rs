@@ -306,6 +306,9 @@ fn run_app<B: ratatui::backend::Backend<Error = io::Error>>(
             Rescan::Ask
         }
     };
+    if let (_, Some(problem)) = Config::memory_store() {
+        hub.with_current(|driver| driver.app.status = problem);
+    }
     let links = settings.links && outside::Terminal::here().links;
     let links = links.then(outside::Links::here);
     let (mut teller, mut watch) = (outside::Teller::new(settings.progress), outside::Watch::default());

@@ -186,8 +186,9 @@ impl Remote {
         &self.exposing
     }
 
-    /// Ask the remote who shared facts there.
-    pub fn list_authors(&self, repo: &Repo) -> Result<Authors, Error> {
+    /// Ask the remote who shared facts there. Those of `wanted` are found among however many others,
+    /// since everybody who can write to the remote can add authors.
+    pub fn list_authors(&self, repo: &Repo, wanted: &BTreeSet<String>) -> Result<Authors, Error> {
         let clean = self.clean(repo, Way::Fetch)?;
         let said = self.refs_there(repo, &clean, &format!("{SHARED}*"))?;
         let mut authors = Authors::default();
@@ -201,7 +202,8 @@ impl Remote {
             }
         }
         authors.beyond = found.len().saturating_sub(MAX_AUTHORS);
-        authors.found = found.into_iter().take(MAX_AUTHORS).collect();
+        let (first, others): (Vec<_>, Vec<_>) = found.into_iter().partition(|(key, _)| wanted.contains(key));
+        authors.found = first.into_iter().chain(others).take(MAX_AUTHORS).collect();
         Ok(authors)
     }
 

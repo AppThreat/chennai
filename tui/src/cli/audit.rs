@@ -244,6 +244,7 @@ pub fn run_audit_subcommand(
                 }
             }
         };
+    chennai::startup::say_about_memory(source_root.as_deref());
     // An atom in a subdirectory makes that the source root, and files are named relative to it.
     let change = match (change, since, &source_root) {
         (Some(_), Some(rev), Some(root)) if Path::new(root) != project_root(&source_dir) => {

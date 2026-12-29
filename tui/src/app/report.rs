@@ -1,9 +1,58 @@
 //! What is shown, written to a file.
 
 use super::*;
-use crate::agent::markdown::{code_span, fence, inline};
+use crate::agent::markdown::{code_span, fence, inline, visible};
+use crate::config::{Config, MemoryStore};
+use crate::memory::command::{self, About, Filter};
+use crate::memory::notes::Place;
+use crate::memory::store::{self, Opened, Store};
 
 impl App {
+    /// Run `:memory <sub>` on facts in git notes. `None` when they are kept in files.
+    pub(crate) fn memory_in_notes(&self, sub: &str) -> Option<(String, bool)> {
+        if Config::memory_store().0 == MemoryStore::Files {
+            return None;
+        }
+        let Opened { store: Store::Notes(notes), .. } = store::open(self.source_root.as_deref())? else { return None };
+        let (action, rest) = sub.split_once(char::is_whitespace).map_or((sub, ""), |(action, rest)| (action, rest.trim()));
+        let needs_name = matches!(action, "show" | "forget" | "search") && rest.is_empty();
+        let done = match action {
+            _ if needs_name => return Some((format!(":memory {action} needs a name or a word"), false)),
+            "" | "list" => command::select(&notes, &Filter::default()).map(|found| command::list(&notes, &found)),
+            "search" => {
+                let filter = Filter { query: Some(rest.into()), ..Filter::default() };
+                command::select(&notes, &filter).map(|found| command::list(&notes, &found))
+            }
+            "show" => command::show(&notes, rest),
+            "forget" => command::forget(&notes, rest),
+            "prune" => command::prune(&notes),
+            "import" => command::import(&notes),
+            "save" => {
+                let (name, body) = match rest.split_once("-- ") {
+                    Some((name, body)) => (name.trim(), body.trim().to_string()),
+                    None => (rest, self.build_memory_body()),
+                };
+                let name = match name {
+                    "" => chrono::Utc::now().format("memory-%Y-%m-%d-%H%M%S").to_string(),
+                    name => name.to_string(),
+                };
+                command::save(&notes, &name, body, About::default(), Place::Same)
+            }
+            "authors" | "trust" | "distrust" | "share" | "unshare" | "push" | "pull" | "purge" | "update" => {
+                return Some((format!("run `chennai memory {action}` in a shell of this project for that"), false));
+            }
+            _ => {
+                let known = "list, search <word>, show <name>, save [<name>], forget <name>, prune, import";
+                return Some((format!("unknown :memory subcommand '{action}'; try {known}"), false));
+            }
+        };
+        let (mut text, ok) = done.map_or_else(|why| (why.to_string(), false), |text| (text, true));
+        for notice in store::of_notes(&notes) {
+            text.push_str(&format!("\nnote: {notice}"));
+        }
+        Some((visible(&text), ok))
+    }
+
     /// Build a body for `:memory save` from the last command and its output.
     pub(crate) fn build_memory_body(&self) -> String {
         let mut body = String::new();

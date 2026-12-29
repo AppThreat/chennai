@@ -338,7 +338,7 @@ impl Signer {
         Ok(line)
     }
 
-    fn sign_json(&self, json: &str) -> String {
+    pub(super) fn sign_json(&self, json: &str) -> String {
         let signature = self.0.sign(&signed_bytes(json));
         format!("{MAGIC} {} {} {json}", self.key(), hex(&signature.to_bytes()))
     }
@@ -505,10 +505,16 @@ fn parse_line(
     // Nothing of the payload is looked at before its signature is known to be good.
     let signature = Signature::from_bytes(&unhex(signature).ok_or(Refusal::Signature)?);
     author.verify_strict(&signed_bytes(json), &signature).map_err(|_| Refusal::Signature)?;
-    let draft: Draft = serde_json::from_str(json).map_err(|_| Refusal::Content)?;
-    if draft.v != VERSION {
+    // First the version alone, because a later one can have other fields.
+    #[derive(Deserialize)]
+    struct Versioned {
+        v: u32,
+    }
+    let versioned: Versioned = serde_json::from_str(json).map_err(|_| Refusal::Content)?;
+    if versioned.v != VERSION {
         return Err(Refusal::Version);
     }
+    let draft: Draft = serde_json::from_str(json).map_err(|_| Refusal::Content)?;
     if draft.object != object {
         return Err(Refusal::OtherObject);
     }

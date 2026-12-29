@@ -293,6 +293,11 @@ impl App {
         // Memory command: inspect and manage the per-project fact store.
         if lower.starts_with(":memory") {
             let sub = t.split_once(' ').map(|(_, rest)| rest.trim()).unwrap_or("");
+            if let Some((status, ok)) = self.memory_in_notes(sub) {
+                self.repl.record(&t, status.clone(), ok);
+                self.status = status;
+                return;
+            }
             let store = crate::agent::memory::FactStore::open(self.source_root.as_deref());
             let (status, ok) = match (sub, store) {
                 ("", _) | ("list", _) => {
@@ -650,6 +655,9 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
     s.push_str("\nOther:\n");
     s.push_str("  bom [filter]                 Show the CycloneDX SBOM components\n");
     s.push_str("  :memory list                 List per-project facts (also: show <n>, forget <n>, save [<n>], prune)\n");
+    if crate::config::Config::memory_store().0 == crate::config::MemoryStore::GitNotes {
+        s.push_str("                               With facts in git notes also: search <word>, import\n");
+    }
     s.push_str("  :session                     What chennai keeps here (also: clear, archive, delete, then confirm)\n");
     s.push_str("  :theme [name]                Choose the colors, from a list or by name\n");
     s.push_str("  :conversations               What was asked here before (:conversations N takes one up)\n");

@@ -8,6 +8,8 @@
 //! count as facts (see [`super::seal`]), since the project can put its own files there.
 
 use super::seal;
+use crate::memory::store::{self, Store};
+use crate::memory::tool;
 use serde::{Deserialize, Serialize};
 use crate::shared::backend::backend_command;
 use crate::shared::run::{Launch, Tool};
@@ -199,7 +201,7 @@ impl FactStore {
     }
 
     /// Validate that `name` (raw or slug) contains no path separators or `..`.
-    fn validate_name(name: &str) -> Result<(), String> {
+    pub(crate) fn validate_name(name: &str) -> Result<(), String> {
         if name.is_empty() {
             return Err("fact name cannot be empty".into());
         }
@@ -531,7 +533,7 @@ impl FactStore {
 
     /// Format a fact file with YAML frontmatter (serde-serialized, safe) + body.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn format_fact_file(
+    pub fn format_fact_file(
         slug: &str, description: &str, fact_type: FactType,
         grounded_by: Option<&str>, confidence: Option<&str>,
         source_refs: &[String], created: &str, updated: &str,
@@ -580,8 +582,15 @@ pub fn memory_dispatch(
     call_id: &str,
     input: &Value,
 ) -> super::ToolExecResult {
-    let store = match FactStore::open(source_root) {
-        Some(s) => s,
+    let action = input.get("action").and_then(Value::as_str).unwrap_or("");
+    let store = match store::open(source_root).map(|opened| opened.store) {
+        Some(Store::Files(files)) => files,
+        Some(Store::Notes(notes)) => {
+            let name = input.get("name").and_then(Value::as_str).unwrap_or("");
+            let refused = (action == "save" && !name.is_empty()).then(|| refuse_ungrounded(name, input)).flatten();
+            let (content, is_error) = refused.map_or_else(|| tool::run(&notes, action, input), |why| (why, true));
+            return super::ToolExecResult { call_id: call_id.into(), content, is_error };
+        }
         None => {
             return super::ToolExecResult {
                 call_id: call_id.into(),
@@ -591,7 +600,6 @@ pub fn memory_dispatch(
         }
     };
 
-    let action = input.get("action").and_then(Value::as_str).unwrap_or("");
     let result = match action {
         "recall" => action_recall(&store, input),
         "search" => action_search(&store, input),
@@ -643,6 +651,18 @@ fn action_search(store: &FactStore, input: &Value) -> (String, bool) {
     (lines.join("\n"), false)
 }
 
+/// Reject facts not grounded in a custom analysis tool. The only tools that
+/// produce structural evidence worth remembering are atom_*, blint_*, rusi_*,
+/// golem_*, kosi_*, dosai_*, and bom_*. Generic tools (ripgrep, read_file, git, text)
+/// or missing grounded_by are rejected outright.
+fn refuse_ungrounded(name: &str, input: &Value) -> Option<String> {
+    match input.get("grounded_by").and_then(Value::as_str) {
+        Some(g) if g.starts_with("atom_") || backend_command(g).is_some() || g == "bom_query" => None,
+        Some(g) => Some(format!("Fact '{name}' rejected: facts grounded in '{g}' are not stored. Use a custom analysis tool (atom_*, blint_*, rusi_*, golem_*, kosi_*, dosai_*, bom_*) instead.")),
+        None => Some(format!("Fact '{name}' rejected: 'grounded_by' is required. Specify which custom analysis tool produced the evidence (atom_*, blint_*, rusi_*, golem_*, kosi_*, dosai_*, bom_*).")),
+    }
+}
+
 fn action_save(store: &FactStore, input: &Value) -> (String, bool) {
     let name = input.get("name").and_then(Value::as_str).unwrap_or("");
     if name.is_empty() {
@@ -660,18 +680,8 @@ fn action_save(store: &FactStore, input: &Value) -> (String, bool) {
 
     let fact_type = FactType::parse(type_str).unwrap_or(FactType::Project);
 
-    // Reject facts not grounded in a custom analysis tool. The only tools that
-    // produce structural evidence worth remembering are atom_*, blint_*, rusi_*,
-    // golem_*, kosi_*, dosai_*, and bom_*. Generic tools (ripgrep, read_file, git, text)
-    // or missing grounded_by are rejected outright.
-    match grounded_by {
-        Some(g) if !(g.starts_with("atom_") || backend_command(g).is_some() || g == "bom_query") => {
-            return (format!("Fact '{}' rejected: facts grounded in '{g}' are not stored. Use a custom analysis tool (atom_*, blint_*, rusi_*, golem_*, kosi_*, dosai_*, bom_*) instead.", name), true);
-        }
-        None => {
-            return (format!("Fact '{}' rejected: 'grounded_by' is required. Specify which custom analysis tool produced the evidence (atom_*, blint_*, rusi_*, golem_*, kosi_*, dosai_*, bom_*).", name), true);
-        }
-        _ => {}
+    if let Some(why) = refuse_ungrounded(name, input) {
+        return (why, true);
     }
     let final_confidence = confidence.map(|c| c.to_string());
     let final_grounded_by = grounded_by.map(|g| g.to_string());

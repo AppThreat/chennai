@@ -84,7 +84,15 @@ pub fn load_or_generate_bom(source: &Path, reports_dir: &Path, language: &str) -
 
 /// The list of remembered facts about a project.
 pub fn memory_index(source_root: Option<&str>) -> Option<String> {
-    crate::agent::memory::FactStore::open(source_root).map(|s| s.index_markdown())
+    crate::memory::store::index(source_root)
+}
+
+/// Say on the error output what the user has to know about the store of facts, before an agent
+/// works with it.
+pub fn say_about_memory(source_root: Option<&str>) {
+    for notice in crate::memory::store::notices(source_root) {
+        eprintln!("chennai: {notice}");
+    }
 }
 
 /// The facts remembered about a project, as a section of the system prompt.

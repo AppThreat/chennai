@@ -3,6 +3,7 @@
 //! The LLM sees these schemas and can request tool calls. [`dispatch_tool`] routes each call to
 //! either the engine (NDJSON) or a local shell command, enforcing access controls and timeouts.
 
+use crate::config::{Config, MemoryStore};
 use serde_json::{json, Value};
 
 /// The tools a session offers: atom's when an atom is open, the loaded backend's, and the shared
@@ -835,6 +836,22 @@ fn evidence_query() -> Value {
 /// The index of known facts is injected into the system prompt; this tool is
 /// used to read full bodies, search, save new facts, or update existing ones.
 fn project_memory() -> Value {
+    let mut tool = facts_tool();
+    if Config::memory_store().0 == MemoryStore::GitNotes {
+        tool["input_schema"]["properties"]["scope"] = json!({
+            "type": "string",
+            "description": "What a saved fact is about: project (all versions, the default) or commit (only the code \
+that is checked out now and what is built on it)",
+            "enum": ["project", "commit"]
+        });
+        tool["input_schema"]["properties"]["name"]["description"] = json!(
+            "Fact slug (required for recall, save, delete). name@key is a fact of another person, which can only be read"
+        );
+    }
+    tool
+}
+
+fn facts_tool() -> Value {
     json!({
         "name": "project_memory",
         "description": "Persistent per-project memory of durable facts (architecture, entrypoints, \

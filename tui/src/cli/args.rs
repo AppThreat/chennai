@@ -481,6 +481,11 @@ pub enum CliCommand {
         #[arg(long, global = true, value_name = "FILE")]
         report: Option<PathBuf>,
     },
+    /// Read, write and share the facts that chennai remembers about a project.
+    ///
+    /// Without a command it lists them. They are kept in files in .chen, or with
+    /// `memory_store = "git-notes"` in ~/.config/chennai/config.toml in git notes, which can be shared.
+    Memory(MemoryOptions),
     /// Check rules of your own against samples.
     ///
     /// Scans a copy of a directory and compares the findings with its marks. A comment
@@ -903,6 +908,210 @@ pub enum TriageCommand {
         #[arg(long, value_name = "FILE")]
         output: Option<PathBuf>,
     },
+}
+
+/// The types of a fact.
+const FACT_TYPES: [&str; 4] = ["project", "finding", "reference", "feedback"];
+
+/// `chennai memory`. The options have types of their own, because the parser for all of them in one
+/// function needs more stack than a thread has.
+#[derive(clap::Args, Debug)]
+pub struct MemoryOptions {
+    #[command(subcommand)]
+    pub action: Option<MemoryCommand>,
+    /// The project.
+    #[arg(long, global = true, default_value = ".")]
+    pub path: PathBuf,
+    /// Print the result as JSON.
+    #[arg(long, global = true)]
+    pub json: bool,
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum MemoryCommand {
+    /// List the facts about the commit that is checked out.
+    List {
+        #[command(flatten)]
+        filter: MemoryFilter,
+    },
+    /// Print one fact with everything about it.
+    Show {
+        /// The name of the fact. One of somebody else is name@key, with the start of the key.
+        name: String,
+        /// Look among the facts of people who are not trusted. It needs --author.
+        #[arg(long, requires = "author")]
+        untrusted: bool,
+        /// The person who wrote it: the full key, or the name you gave.
+        #[arg(long, value_name = "KEY|NAME")]
+        author: Option<String>,
+    },
+    /// Find facts by a word in their name, description or text.
+    Search {
+        query: String,
+        #[command(flatten)]
+        filter: MemoryFilter,
+    },
+    /// Save a private fact.
+    Save(MemorySave),
+    /// Change a private fact. What is not given stays.
+    Update(MemoryUpdate),
+    /// Forget a private fact.
+    Forget { name: String },
+    /// Take over the facts that are kept in files.
+    Import,
+    /// Lower the confidence of facts whose files are all gone, and with files remove what is too much.
+    Prune,
+    /// Write the notes again without the text of forgotten facts and without their history.
+    Purge {
+        /// The shared facts instead of the private ones.
+        #[arg(long)]
+        shared: bool,
+    },
+    /// Print your key and list whose facts are here and who is trusted.
+    Authors,
+    /// Use the facts of a person in this project. With files: use a fact file that chennai did not write.
+    Trust(MemoryTrust),
+    /// No longer use the facts of a person, in any project.
+    Distrust {
+        /// The full key, or the name you gave.
+        #[arg(value_name = "KEY|NAME")]
+        key: String,
+    },
+    /// Copy private facts to the shared ones, after showing them. Only `push` sends them.
+    Share(MemoryShare),
+    /// Take a fact out of the shared ones.
+    Unshare { name: String },
+    /// Send your shared facts to a remote of the repository, after showing them.
+    Push(MemoryPush),
+    /// Fetch the facts of trusted people from a remote, and name the others who have some there.
+    Pull(MemoryPull),
+}
+
+/// What `chennai memory save` takes.
+#[derive(clap::Args, Debug)]
+pub struct MemorySave {
+    pub name: String,
+    /// The text, or - to read it from standard input.
+    #[arg(long)]
+    pub text: String,
+    #[command(flatten)]
+    pub about: MemoryAbout,
+    /// What the fact is about: the project, a commit, a tag or a branch.
+    #[arg(long, value_parser = ["project", "commit", "tag", "branch"])]
+    pub scope: Option<String>,
+    /// The commit, tag or branch of --scope. Without it a commit is the one that is checked out.
+    #[arg(long, value_name = "REV|NAME", requires = "scope")]
+    pub at: Option<String>,
+}
+
+/// What `chennai memory update` takes.
+#[derive(clap::Args, Debug)]
+pub struct MemoryUpdate {
+    pub name: String,
+    /// The text, or - to read it from standard input.
+    #[arg(long)]
+    pub text: Option<String>,
+    #[command(flatten)]
+    pub about: MemoryAbout,
+}
+
+/// What `chennai memory trust` takes.
+#[derive(clap::Args, Debug)]
+pub struct MemoryTrust {
+    /// The full key of the person, or with files the name of the fact.
+    #[arg(value_name = "KEY")]
+    pub key: String,
+    /// What you call this person.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Use the facts of this person in every project.
+    #[arg(long, requires = "name")]
+    pub everywhere: bool,
+}
+
+/// What `chennai memory share` takes.
+#[derive(clap::Args, Debug)]
+pub struct MemoryShare {
+    #[arg(required = true)]
+    pub names: Vec<String>,
+    /// Allow facts about findings, which can tell others of a weakness that is not fixed.
+    #[arg(long)]
+    pub findings: bool,
+    /// Do not ask.
+    #[arg(long)]
+    pub yes: bool,
+}
+
+/// What `chennai memory push` takes.
+#[derive(clap::Args, Debug)]
+pub struct MemoryPush {
+    /// The name of the remote.
+    pub remote: String,
+    /// Put them in the place of what the remote has, with all of its history.
+    #[arg(long)]
+    pub replace: bool,
+    /// Do not ask.
+    #[arg(long)]
+    pub yes: bool,
+    /// Allow a remote that is a folder of this machine.
+    #[arg(long)]
+    pub allow_local_remote: bool,
+}
+
+/// What `chennai memory pull` takes.
+#[derive(clap::Args, Debug)]
+pub struct MemoryPull {
+    /// The name of the remote.
+    pub remote: String,
+    /// Fetch the facts of this key too, without trusting it.
+    #[arg(long, value_name = "KEY")]
+    pub from: Vec<String>,
+    /// Take the facts of this key although their history was written anew.
+    #[arg(long, value_name = "KEY")]
+    pub accept_rewrite: Vec<String>,
+    /// Allow a remote that is a folder of this machine.
+    #[arg(long)]
+    pub allow_local_remote: bool,
+}
+
+/// Which facts are listed.
+#[derive(clap::Args, Debug, Default)]
+pub struct MemoryFilter {
+    /// Facts about this commit.
+    #[arg(long, value_name = "REV")]
+    pub commit: Option<String>,
+    /// Facts about this tag.
+    #[arg(long, value_name = "NAME")]
+    pub tag: Option<String>,
+    /// Facts about this branch.
+    #[arg(long, value_name = "NAME")]
+    pub branch: Option<String>,
+    /// Facts of this type.
+    #[arg(long = "type", value_name = "TYPE", value_parser = FACT_TYPES)]
+    pub fact_type: Option<String>,
+    /// Facts of this person: the full key, or the name you gave.
+    #[arg(long, value_name = "KEY|NAME")]
+    pub author: Option<String>,
+    /// Facts of people who are not trusted, and only those.
+    #[arg(long)]
+    pub untrusted: bool,
+    /// Also facts about commits that are not checked out.
+    #[arg(long)]
+    pub all: bool,
+}
+
+/// What is said about a fact beside its text.
+#[derive(clap::Args, Debug, Default)]
+pub struct MemoryAbout {
+    /// One line that says what the fact is (default: the start of the text).
+    #[arg(long, value_name = "LINE")]
+    pub description: Option<String>,
+    /// The type of the fact: project (the default), finding, reference or feedback.
+    #[arg(long = "type", value_name = "TYPE", value_parser = FACT_TYPES)]
+    pub fact_type: Option<String>,
+    /// A file that the fact is about. May be repeated.
+    #[arg(long = "ref", value_name = "PATH:LINE")]
+    pub refs: Vec<String>,
 }
 
 #[derive(clap::Subcommand, Debug)]

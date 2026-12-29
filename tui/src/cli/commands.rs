@@ -95,6 +95,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
         CliCommand::DumpSystemPrompt { path, source, engine, output } => {
             let prompt = if let Some(p) = path {
                 begin(source.as_deref().map_or(p, Path::new));
+                chennai::startup::say_about_memory(source.as_deref().or(p.to_str()));
                 build_dump_prompt(p, source.as_deref(), engine.as_deref())?
             } else {
                 build_template_prompt()
@@ -295,6 +296,10 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
         CliCommand::Triage { action, path, report } => {
             let text = run_triage(action.as_ref(), path, report.as_deref()).unwrap_or_else(|e| exit_unreadable(&e));
             println!("{text}");
+            Ok(())
+        }
+        CliCommand::Memory(MemoryOptions { action, path, json }) => {
+            super::memory::run(action.as_ref(), path, *json).unwrap_or_else(|e| exit_unreadable(&e));
             Ok(())
         }
         CliCommand::TestRules { samples, rules, engine } => {

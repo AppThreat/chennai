@@ -72,11 +72,11 @@ fn facts_of_others_are_fetched_and_a_rewritten_history_only_on_request() {
     world.git_in(&world.at("colleague"), &["push", "-q", "origin", &format!("HEAD:{SHARED}nonsense")]);
 
     let origin = remote(&repo);
-    let authors = origin.list_authors(&repo).unwrap();
+    let authors = origin.list_authors(&repo, &BTreeSet::new()).unwrap();
     assert_eq!((authors.found.as_slice(), authors.malformed), (&[(OTHER.to_string(), one.clone())][..], 1));
     let none = BTreeSet::new();
     let fetch = |accept: &BTreeSet<String>| {
-        let authors = origin.list_authors(&repo).unwrap();
+        let authors = origin.list_authors(&repo, &BTreeSet::new()).unwrap();
         origin.fetch(&repo, &authors, &keys(&[OTHER, KEY]), accept)
     };
     let missing = (KEY.to_string(), Fetched::Missing);
@@ -116,7 +116,7 @@ fn the_facts_of_one_key_from_two_machines_are_joined() {
     let ours = share(&repo, KEY, "here");
     let origin = remote(&repo);
     assert_eq!(origin.push(&repo, KEY, &ours), Ok(Pushed::Rewritten { seen: theirs.clone() }));
-    let authors = origin.list_authors(&repo).unwrap();
+    let authors = origin.list_authors(&repo, &BTreeSet::new()).unwrap();
     assert_eq!(origin.fetch(&repo, &authors, &keys(&[KEY]), &BTreeSet::new())[0].1, Fetched::New(theirs.clone()));
     let other = repo.read_commit(&theirs).unwrap();
     share(&repo, KEY, &format!("here\n{}", String::from_utf8_lossy(&other.notes[&repo.empty_tree()])));
@@ -173,7 +173,7 @@ fn no_hook_runs_when_facts_are_sent_or_fetched() {
     let tip = share(&repo, KEY, "x");
     let origin = remote(&repo);
     assert!(matches!(origin.push(&repo, KEY, &tip), Ok(Pushed::Sent { .. })));
-    let authors = origin.list_authors(&repo).unwrap();
+    let authors = origin.list_authors(&repo, &BTreeSet::new()).unwrap();
     assert_eq!(origin.fetch(&repo, &authors, &keys(&[KEY]), &BTreeSet::new())[0].1, Fetched::New(tip));
     assert!(!ran.exists());
 }
@@ -251,7 +251,7 @@ fn no_setting_of_the_repository_starts_a_program() {
         let origin = Remote::open(&repo, "origin", true)?;
         let tip = share(&repo, KEY, &format!("{:?}", std::time::SystemTime::now()));
         assert!(matches!(origin.push(&repo, KEY, &tip)?, Pushed::Sent { .. }));
-        let authors = origin.list_authors(&repo)?;
+        let authors = origin.list_authors(&repo, &BTreeSet::new())?;
         let got = origin.fetch(&repo, &authors, &keys(&[KEY]), &BTreeSet::new());
         assert!(matches!(got[0].1, Fetched::New(_) | Fetched::Updated { .. }), "{got:?}");
         Ok(())
@@ -406,7 +406,7 @@ fn the_ssh_command_of_the_user_is_the_one_that_runs() {
     world.git(&["config", "remote.origin.url", "git@example.org:a/b"]);
     std::fs::write(world.at("home/user.config"), format!("[core]\n\tsshCommand = {}\n", ssh.display())).unwrap();
     let repo = world.open();
-    let failed = Remote::open(&repo, "origin", false).unwrap().list_authors(&repo).unwrap_err().to_string();
+    let failed = Remote::open(&repo, "origin", false).unwrap().list_authors(&repo, &BTreeSet::new()).unwrap_err().to_string();
     assert!(ran.exists() && failed.contains("https://b/c") && !failed.contains("geheim"), "{failed}");
 }
 
@@ -430,8 +430,11 @@ fn an_answer_with_too_many_authors_is_cut() {
     let mut command = world.command(&world.at("origin"), &["update-ref", "--stdin"]);
     assert!(command.stdin(std::fs::File::open(world.at("refs")).unwrap()).status().unwrap().success());
     let repo = world.open();
-    let authors = remote(&repo).list_authors(&repo).unwrap();
+    let authors = remote(&repo).list_authors(&repo, &BTreeSet::new()).unwrap();
     assert_eq!((authors.found.len(), authors.beyond), (MAX_AUTHORS, 3));
+    let last = BTreeSet::from([format!("{:064x}", MAX_AUTHORS + 2)]);
+    let authors = remote(&repo).list_authors(&repo, &last).unwrap();
+    assert!(authors.found.len() == MAX_AUTHORS && authors.found.iter().any(|(key, _)| last.contains(key)));
 }
 
 #[test]
@@ -451,7 +454,7 @@ fn what_is_wrong_with_one_author_keeps_nobody_else_away() {
     let commit = object("commit", &format!("tree {tree}\nauthor <x 1 +0000\ncommitter c <c> 1 +0000\n\nx\n"));
     std::fs::write(origin.join("refs/notes/chennai/shared").join(&broken), format!("{commit}\n")).unwrap();
     let from = remote(&repo);
-    let authors = from.list_authors(&repo).unwrap();
+    let authors = from.list_authors(&repo, &BTreeSet::new()).unwrap();
     let got = from.fetch(&repo, &authors, &keys(&[&file, &broken, OTHER]), &BTreeSet::new());
     assert!(matches!(&got[0], (key, Fetched::Failed(_)) if *key == file), "{got:?}");
     assert!(matches!(&got[1], (key, Fetched::Failed(Error::Git(_))) if *key == broken), "{got:?}");
@@ -468,7 +471,7 @@ fn facts_of_a_repository_with_sha256_are_sent_and_fetched() {
     let tip = share(&repo, KEY, "x");
     let origin = remote(&repo);
     assert!(matches!(origin.push(&repo, KEY, &tip), Ok(Pushed::Sent { .. })));
-    let authors = origin.list_authors(&repo).unwrap();
+    let authors = origin.list_authors(&repo, &BTreeSet::new()).unwrap();
     assert_eq!(origin.fetch(&repo, &authors, &keys(&[KEY]), &BTreeSet::new())[0].1, Fetched::New(tip));
 }
 
