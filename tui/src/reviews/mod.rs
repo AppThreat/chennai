@@ -224,6 +224,7 @@ pub fn run(options: Options) -> Result<Review, String> {
         Some(Ok(read)) => {
             review.notes.extend(read.notes);
             let mut found = read.remarks;
+            rules::mark_columns(&mut remarks, &found);
             if let Some(ctx) = &model
                 && !found.is_empty()
                 && !ctx.cancel.load(Ordering::SeqCst)

@@ -4,9 +4,9 @@ use super::patch::{self, Kind, Place, Side};
 use super::source::Opened;
 use super::{By, LeftOut, Remark};
 use crate::agent::explain;
-use crate::agent::finding::Finding;
+use crate::agent::finding::{Finding, Location};
 use crate::agent::report::Report;
-use crate::findings::plain_title;
+use crate::findings::{REACHES, plain_title};
 use crate::shared::run::{self, Errors, Launch};
 use std::path::Path;
 use std::process::Stdio;
@@ -49,29 +49,38 @@ fn places(finding: &Finding) -> Vec<(&str, u32)> {
         .collect()
 }
 
-/// What is wrong and why it matters, in two or three sentences.
+/// What is wrong and why it matters, in two sentences.
 fn words(finding: &Finding, at: &Place) -> String {
-    let title = plain_title(&finding.title);
-    let mut out = title.trim_end_matches('.').to_string();
-    let source = finding.source.line.map(|line| (finding.source.file.trim_start_matches("./"), line));
-    let sink = finding.sink.line.map(|line| (finding.sink.file.trim_start_matches("./"), line));
-    match (source, sink) {
-        (Some((file, line)), Some(sink)) if (file, line) != sink => {
-            let here = |place: (&str, u32)| place == (at.file.as_str(), at.line);
-            let named = |(file, line): (&str, u32)| if file == at.file { format!("line {line}") } else { format!("`{file}:{line}`") };
-            if here(sink) {
-                out.push_str(&format!(". The value comes from {}", named((file, line))));
-            } else if here((file, line)) {
-                out.push_str(&format!(". The value arrives at {}", named(sink)));
-            } else {
-                out.push_str(&format!(". The value comes from {} and arrives at {}", named((file, line)), named(sink)));
-            }
+    let title = finding.title.trim_end_matches('.');
+    let place = |location: &Location| Some((location.file.trim_start_matches("./").to_string(), location.line?));
+    let here = (at.file.clone(), at.line);
+    let named = |(file, line): &(String, u32)| match *file == at.file {
+        true => format!("line {line}"),
+        false => format!("`{file}:{line}`"),
+    };
+    let said = match (title.strip_prefix(REACHES), place(&finding.source), place(&finding.sink)) {
+        (Some(what), Some(source), Some(sink)) if source != sink => {
+            let from = if source == here { String::new() } else { format!(" from {}", named(&source)) };
+            let to = if sink == here { String::new() } else { format!(" at {}", named(&sink)) };
+            format!("Untrusted input{from} reaches {what}{to}")
         }
-        _ => {}
+        _ => title.to_string(),
+    };
+    let danger = explain::danger(finding);
+    let danger = danger.split_once(". ").map_or(danger, |(first, _)| first);
+    format!("{said}. {}.", danger.trim_end_matches('.'))
+}
+
+/// Mark in the remarks of the rules that know only their line the piece that the model means in a
+/// remark on the same one.
+pub fn mark_columns(remarks: &mut [Remark], read: &[Remark]) {
+    for remark in remarks.iter_mut().filter(|r| r.place.columns.is_none()) {
+        let same = |p: &Place| {
+            (&p.file, p.side, p.line, p.end_line) == (&remark.place.file, remark.place.side, remark.place.line, remark.place.end_line)
+        };
+        let columns = read.iter().find(|r| same(&r.place)).and_then(|r| r.place.columns);
+        remark.place.columns = columns;
     }
-    out.push_str(". ");
-    out.push_str(explain::danger(finding));
-    out
 }
 
 /// The findings that the change brings in: those with a place on a line that it adds. Without a
@@ -91,7 +100,7 @@ pub fn remarks(findings: Vec<Finding>, files: &[patch::File], root: Option<&Path
                 (found.kind == Kind::Added).then(|| (at(file, line), found.text.clone()))
             }),
         };
-        let Some((place, code)) = found else {
+        let Some((mut place, code)) = found else {
             // Only what is near the change is worth a word about why it is not in the review.
             if let Some(&(file, line)) = places(finding).first()
                 && files.iter().any(|f| f.name == file)
@@ -101,6 +110,9 @@ pub fn remarks(findings: Vec<Finding>, files: &[patch::File], root: Option<&Path
             }
             continue;
         };
+        place.columns = finding.proof.witness.iter().flat_map(|w| &w.steps)
+            .filter(|s| s.file.trim_start_matches("./") == place.file && s.line == Some(place.line))
+            .find_map(|s| patch::columns(&code, &s.code));
         let words = words(finding, &place);
         let mut remark = Remark::new(place, code, finding.severity.clone(), words, By::Rules);
         remark.finding = Some(finding.id.clone());
@@ -108,4 +120,35 @@ pub fn remarks(findings: Vec<Finding>, files: &[patch::File], root: Option<&Path
         out.push(remark);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::finding::Severity;
+    use crate::findings::tests::finding;
+    use crate::reviews::tests::{PATCH, remark};
+
+    #[test]
+    fn a_finding_on_an_added_line_is_two_sentences_on_its_code() {
+        let files = patch::parse(PATCH);
+        let steps = [("in.py", 3, "request.args"), ("./app.py", 4, "os.system(v)"), ("app.py", 4, "os.system")];
+        let new = finding("Untrusted input reaches a shell command", ("app.py", 4), Severity::High, &steps);
+        let old = finding("Untrusted input reaches a shell command", ("app.py", 5), Severity::High, &[("app.py", 2, "v")]);
+        let mut left_out = Vec::new();
+        let made = remarks(vec![new, old], &files, None, &mut left_out);
+        assert_eq!((made.len(), left_out.len()), (1, 1));
+        assert_eq!(made[0].place.words(), "app.py:4:5");
+        assert!(made[0].words.starts_with("Untrusted input from `in.py:3` reaches a shell command. A shell reads"), "{}", made[0].words);
+        assert!(made[0].words.ends_with("starts another program."), "{}", made[0].words);
+    }
+
+    #[test]
+    fn a_rule_that_knows_only_the_line_takes_the_columns_of_the_model() {
+        let mut rules = [remark("app.py", 4, "    os.system(v)"), remark("app.py", 5, "    return")];
+        let mut read = remark("app.py", 4, "    os.system(v)");
+        read.place.columns = Some((5, 14));
+        mark_columns(&mut rules, &[read]);
+        assert_eq!(rules.map(|r| r.place.columns), [Some((5, 14)), None]);
+    }
 }

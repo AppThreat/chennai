@@ -5,7 +5,7 @@ use crate::agent::finding::Severity;
 use crate::views::wrap;
 
 /// The lead of the title of every finding about a data flow.
-const REACHES: &str = "Untrusted input reaches ";
+pub(crate) const REACHES: &str = "Untrusted input reaches ";
 
 /// The title without the words that the findings about data flows share, for a list in which the
 /// rest is what tells them apart.
