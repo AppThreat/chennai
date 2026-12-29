@@ -241,12 +241,10 @@ fn files_of(notes: &NoteStore) -> Option<FactStore> {
     crate::shared::places::facts(root).is_dir().then(|| FactStore::open(root.to_str())).flatten()
 }
 
-/// The names of the facts in files that git notes never had.
+/// The names of the facts in files that an import would take.
 pub fn not_imported(notes: &NoteStore) -> Result<Vec<String>, Problem> {
     let Some(files) = files_of(notes) else { return Ok(Vec::new()) };
-    let own = notes.own(Audience::Private)?;
-    let known = |name: &str| own.iter().any(|r| r.payload().name == record::name_of(name));
-    Ok(files.list().into_iter().map(|fact| fact.name).filter(|name| !known(name)).collect())
+    notes.to_import(&files)
 }
 
 /// The line about them below a list.
@@ -268,12 +266,16 @@ pub fn import(notes: &NoteStore) -> Result<Imported, Problem> {
 
 /// What an import came to, in words.
 pub fn imported(came: &Imported) -> String {
-    let mut lines = vec![match came.taken.len() + came.known.len() + came.left.len() {
+    let mut lines = vec![match came.taken.len() + came.known.len() + came.forgotten.len() + came.left.len() {
         0 => "there are no facts in files".into(),
         _ => format!("{} fact(s) taken over. The files stay as they are", came.taken.len()),
     }];
     if !came.known.is_empty() {
         lines.push(format!("{} were here already", came.known.len()));
+    }
+    if !came.forgotten.is_empty() {
+        let names = came.forgotten.join(", ");
+        lines.push(format!("{} stay forgotten, as you forgot them here: {names}. `chennai memory save` adds one again", came.forgotten.len()));
     }
     lines.extend(came.left.iter().map(|(name, why)| format!("not taken: {name}: {why}")));
     lines.join("\n")

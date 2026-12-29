@@ -222,6 +222,8 @@ pub struct Imported {
     pub taken: Vec<String>,
     /// Those that are here already with the same words.
     pub known: Vec<String>,
+    /// Those that the user has forgotten here, which stay so.
+    pub forgotten: Vec<String>,
     /// Those that were not taken, with the reason.
     pub left: Vec<(String, String)>,
 }

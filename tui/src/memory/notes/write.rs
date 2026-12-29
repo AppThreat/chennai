@@ -161,7 +161,8 @@ impl NoteStore {
         })
     }
 
-    /// Those of `paths` that git tracks. The others can be known to nobody else.
+    /// Those of `paths` that git tracks. The others can be known to nobody else. A link is not one of
+    /// them, since git tracks where it leads and not what is there.
     pub(super) fn tracked(&self, paths: &BTreeSet<&str>) -> BTreeSet<String> {
         if paths.is_empty() {
             return BTreeSet::new();
@@ -169,7 +170,8 @@ impl NoteStore {
         let args: Vec<&str> = ["ls-files", "-z", "--"].into_iter().chain(paths.iter().copied()).collect();
         // When git does not tell, none is.
         let listed = git_text(self.repo.top(), &args).unwrap_or_default();
-        listed.split('\0').filter(|path| !path.is_empty()).map(str::to_string).collect()
+        let plain = |path: &&str| !path.is_empty() && !record::leads_through_link(self.repo.top(), path);
+        listed.split('\0').filter(plain).map(str::to_string).collect()
     }
 
     /// Why the agent may not change the fact `name`, when the user worded it.
@@ -349,13 +351,29 @@ impl NoteStore {
 
     /// Take over the facts of the store of files that are not here yet.
     pub fn import(&self, files: &FactStore) -> Result<Imported, Problem> {
+        self.take_files(files, true)
+    }
+
+    /// The names of the facts that [`Self::import`] would take now.
+    pub fn to_import(&self, files: &FactStore) -> Result<Vec<String>, Problem> {
+        Ok(self.take_files(files, false)?.taken)
+    }
+
+    fn take_files(&self, files: &FactStore, write: bool) -> Result<Imported, Problem> {
         let spot = self.spot(&if self.repo.is_shallow() { Place::Commit(None) } else { Place::Project })?;
         let spot = spot.ok_or_else(|| Problem::Plain("there is nothing to attach the facts to".into()))?;
-        let facts: Vec<Fact> = files.list().iter().filter_map(|meta| files.load(&meta.name)).collect();
+        let own = self.own(Audience::Private)?;
+        let had = |own: &[Record], name: &str| own.iter().any(|r| r.payload().name == name);
+        let mut facts = files.list();
+        if !write {
+            // Most are here already, and a list should not take long.
+            facts.retain(|meta| !had(&own, &record::name_of(&meta.name)));
+        }
+        let facts: Vec<Fact> = facts.iter().filter_map(|meta| files.load(&meta.name)).collect();
         let roots = self.roots().unwrap_or_default();
         let commits: Vec<String> = facts.iter().map(|f| self.commit_of(f.commit.as_deref())).collect();
         let mut came = Imported::default();
-        self.change(Audience::Private, false, |own| {
+        let mut choose = |own: &[Record]| {
             came = Imported::default();
             let held = current(own);
             let mut new: Vec<Record> = Vec::new();
@@ -363,6 +381,10 @@ impl NoteStore {
                 let name = record::name_of(&fact.name);
                 if record::was_secret(&fact.name) {
                     came.left.push((name, "the name looks like a secret; save it again under another one".into()));
+                    continue;
+                }
+                if had(own, &name) && !held.iter().any(|r| r.payload().name == name) {
+                    came.forgotten.push(name);
                     continue;
                 }
                 let day = |day: &str| Some(format!("{day}T00:00:00Z")).filter(|t| record::is_time(t)).unwrap_or_else(now);
@@ -415,7 +437,12 @@ impl NoteStore {
                 }
             }
             Ok(new)
-        })?;
+        };
+        if write {
+            self.change(Audience::Private, false, choose)?;
+        } else {
+            choose(&own).map_err(Problem::Plain)?;
+        }
         Ok(came)
     }
 

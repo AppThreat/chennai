@@ -505,3 +505,89 @@ fn a_fact_behind_much_text_is_left_out_before_the_text_is_cut() {
     let shown = git_show(&world.project, &serde_json::json!({ "rev": "HEAD" })).unwrap();
     assert!(!shown.contains("SECRET") && !shown.contains(&"b".repeat(20)) && shown.contains("TRUNCATED"));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_tracked_link_does_not_give_away_the_hash_of_what_it_leads_to() {
+    let world = World::new();
+    std::fs::create_dir(world.project.join("private")).unwrap();
+    std::fs::write(world.project.join(".env"), "PASSWORD=1").unwrap();
+    std::fs::write(world.project.join("private/key"), "k").unwrap();
+    std::fs::write(world.project.join("late"), "x").unwrap();
+    std::fs::write(world.project.join(".gitignore"), ".env\nprivate").unwrap();
+    let link = |to: &str, name: &str| std::os::unix::fs::symlink(to, world.project.join(name)).unwrap();
+    link(".env", "conf");
+    link("private", "folder");
+    world.git(&["add", "conf", "folder", "late"]);
+    let refs = ["conf", "folder/key", "late"].map(str::to_string).to_vec();
+    store(&world, 1, &[]).save(NewFact { refs, ..fact("a", "x") }).unwrap();
+    // One that became a link after the fact was saved.
+    std::fs::remove_file(world.project.join("late")).unwrap();
+    link(".env", "late");
+    let me = store(&world, 1, &[]);
+    me.share(&me.own(Audience::Private).unwrap()).unwrap();
+    let shared = store(&world, 1, &[]).own(Audience::Shared).unwrap();
+    assert_eq!(shared[0].payload().refs.len(), 3);
+    assert!(shared[0].payload().refs.iter().all(|r| r.sha256.is_none()), "{:?}", shared[0].payload().refs);
+}
+
+#[test]
+fn a_file_without_a_hash_is_named_as_not_compared() {
+    let world = World::new();
+    for name in ["known.rs", "new.rs"] {
+        std::fs::write(world.project.join(name), name).unwrap();
+    }
+    world.git(&["add", "known.rs"]);
+    let refs = ["known.rs", "new.rs"].map(str::to_string).to_vec();
+    store(&world, 1, &[]).save(NewFact { refs, ..fact("a", "x") }).unwrap();
+    let me = store(&world, 1, &[]);
+    me.share(&me.own(Audience::Private).unwrap()).unwrap();
+    me.forget("a", Audience::Private).unwrap();
+    let full = || {
+        let me = store(&world, 1, &[]);
+        show::full(&me, me.view().unwrap().find("a").unwrap())
+    };
+    let text = full();
+    let code = text.lines().find(|line| line.starts_with("code: ")).unwrap();
+    assert!(code.starts_with("code: unchanged since; not compared") && code.contains("new.rs") && !code.contains("known.rs"), "{code}");
+    std::fs::write(world.project.join("known.rs"), "other").unwrap();
+    assert!(full().contains("changed since, or gone: \"known.rs\"; not compared"), "{}", full());
+}
+
+#[test]
+fn an_import_leaves_forgotten_facts_and_the_list_names_only_what_it_would_take() {
+    let world = World::new();
+    let files = FactStore::open(world.project.to_str()).unwrap();
+    let save = |name: &str, refs: &[&str]| {
+        let fact = Fact {
+            name: name.into(),
+            description: "d".into(),
+            fact_type: FactType::Project,
+            grounded_by: None,
+            confidence: None,
+            source_refs: refs.iter().map(|r| r.to_string()).collect(),
+            created: "2026-01-01".into(),
+            updated: "2026-01-01".into(),
+            commit: None,
+            body: "x".into(),
+        };
+        files.save(&fact).unwrap();
+    };
+    save("gone", &[]);
+    save("new", &[]);
+    assert_eq!(store(&world, 1, &[]).import(&files).unwrap().taken.len(), 2);
+    for name in ["gone", "new"] {
+        store(&world, 1, &[]).forget(name, Audience::Private).unwrap();
+    }
+    store(&world, 1, &[]).save(fact("new", "again")).unwrap();
+    store(&world, 1, &[]).purge(Audience::Private).unwrap();
+    save("outside", &["../../secret"]);
+    save("ghp_0123456789abcdefghijABCDEFGHIJ0123456789", &[]);
+    assert_eq!(store(&world, 1, &[]).to_import(&files).unwrap(), Vec::<String>::new());
+    save("fresh", &[]);
+    assert_eq!(store(&world, 1, &[]).to_import(&files).unwrap(), ["fresh"]);
+    let came = store(&world, 1, &[]).import(&files).unwrap();
+    assert_eq!((came.taken.as_slice(), came.forgotten.as_slice()), (["fresh".to_string()].as_slice(), ["gone".to_string()].as_slice()));
+    assert!(command::imported(&came).contains("stay forgotten"));
+    assert!(store(&world, 1, &[]).view().unwrap().find("gone").is_err());
+}

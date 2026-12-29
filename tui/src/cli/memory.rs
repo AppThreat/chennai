@@ -253,7 +253,7 @@ fn of_notes(notes: &NoteStore, action: &MemoryCommand, json: bool) -> Result<Sai
         MemoryCommand::Import => {
             let came = command::import(notes)?;
             let left: Vec<Value> = came.left.iter().map(|(name, why)| json!({ "name": name, "why": why })).collect();
-            let json = json!({ "taken": came.taken, "known": came.known, "left": left });
+            let json = json!({ "taken": came.taken, "known": came.known, "forgotten": came.forgotten, "left": left });
             Ok(Said { text: command::imported(&came), json, failed: !left.is_empty() })
         }
         MemoryCommand::Prune => command::prune(notes).map(Said::done),

@@ -579,7 +579,7 @@ pub enum Freshness {
     Unchanged,
     /// These differ, are gone, or could not be read when the fact was saved.
     Changed(Vec<String>),
-    /// The fact names no file that could be read when it was saved.
+    /// The fact has the hash of no file.
     NoReference,
 }
 
@@ -608,12 +608,13 @@ impl Files {
     }
 
     /// The SHA-256 of a file with its line ends as LF, so that a checkout on Windows has the same.
-    /// `None` for what is not a plain file inside the project, or is too large.
+    /// `None` for what is not a plain file inside the project, or is too large. No link is followed: a
+    /// tracked one can lead to a file such as `.env`, whose hash is not for others.
     pub fn hash(&mut self, path: &str) -> Option<String> {
-        if !is_inner_path(path) {
+        if !is_inner_path(path) || leads_through_link(&self.root, path) {
             return None;
         }
-        // Without links, so that one that leads out of the project is seen.
+        // Looked at again, since the project can put a link there in between.
         let real = self.root.join(path).real_path().ok().filter(|real| real.starts_with(&self.root))?;
         if let Some(known) = self.hashes.get(&real) {
             return known.clone();
@@ -630,14 +631,24 @@ impl Files {
             return Freshness::NoReference;
         }
         let mut changed: Vec<String> = Vec::new();
-        for file in refs {
-            let same = file.sha256.is_some() && self.hash(&file.path) == file.sha256;
+        // What has no hash cannot be compared, and says nothing about the others.
+        for file in refs.iter().filter(|r| r.sha256.is_some()) {
+            let same = self.hash(&file.path) == file.sha256;
             if !same && !changed.contains(&file.path) {
                 changed.push(file.path.clone());
             }
         }
         if changed.is_empty() { Freshness::Unchanged } else { Freshness::Changed(changed) }
     }
+}
+
+/// Whether `path` below `root`, or a folder on the way to it, is a link.
+pub(super) fn leads_through_link(root: &Path, path: &str) -> bool {
+    let mut at = root.to_path_buf();
+    path.split('/').any(|part| {
+        at.push(part);
+        at.is_symlink()
+    })
 }
 
 fn hash_file(path: &Path) -> Option<String> {

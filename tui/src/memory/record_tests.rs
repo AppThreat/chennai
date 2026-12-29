@@ -441,7 +441,7 @@ fn a_fact_says_when_its_files_changed() {
     assert_eq!(files().freshness(std::slice::from_ref(&unread)), Freshness::NoReference);
     assert_eq!(files().freshness(&[]), Freshness::NoReference);
     let known = files().reference("src/a.rs", None);
-    assert_eq!(files().freshness(&[known, unread]), Freshness::Changed(vec!["gone.rs".into()]));
+    assert_eq!(files().freshness(&[known, unread]), Freshness::Unchanged, "what has no hash is not compared");
 }
 
 #[test]
@@ -471,7 +471,7 @@ fn only_plain_files_inside_of_the_project_are_hashed() {
 
 #[cfg(unix)]
 #[test]
-fn a_link_out_of_the_project_and_a_pipe_are_not_read() {
+fn a_link_and_a_pipe_are_not_read() {
     use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("project");
@@ -489,10 +489,9 @@ fn a_link_out_of_the_project_and_a_pipe_are_not_read() {
     // SAFETY: the path is a string that ends with a zero and outlives the call.
     assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
     let mut files = Files::of(&project).unwrap();
-    for path in ["file", "folder/secret", "endless", "pipe"] {
+    for path in ["file", "folder/secret", "endless", "inner", "pipe"] {
         assert_eq!(files.hash(path), None, "{path}");
     }
-    assert_eq!(files.hash("inner"), files.hash("in"));
     assert!(files.hash("in").is_some());
 }
 

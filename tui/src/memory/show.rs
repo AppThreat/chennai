@@ -151,6 +151,11 @@ pub fn full(notes: &NoteStore, fact: &Found) -> String {
         }
         Freshness::NoReference => "no code reference".to_string(),
     };
+    let without: Vec<String> = draft.refs.iter().filter(|r| r.sha256.is_none()).map(|r| notes.place_of(r)).collect();
+    let state = match without.is_empty() {
+        true => state,
+        false => format!("{state}; not compared, because the fact has no hash of them: {}", list(&without)),
+    };
     let mut out = String::new();
     let mine = fact.author == Author::Me;
     if !mine {

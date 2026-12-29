@@ -27,9 +27,14 @@ chennai memory list
 
 The import names what it could not take, with the reason, and then ends with the status 1. A file that chennai did not
 write for you, or that was changed by hand, is one of these. The files stay as they are and are used again when you set
-`files`. `list` names the facts that are only in files. chennai also uses the files, and says so once,
-when the folder is in no git repository, the repository has no commit yet or cannot be written, there is no key, or a
-[work folder](project-files.md#read-only-projects-and-work-folders) keeps the state of the project elsewhere.
+`files`.
+
+A fact that you forgot in git notes stays forgotten, and the import says so. Below the facts, `list` names those in
+files that an import would take, and is silent about those that it would leave.
+
+chennai also uses the files, and says so once, when the folder is in no git repository, the repository has no commit yet
+or cannot be written, there is no key, or a [work folder](project-files.md#read-only-projects-and-work-folders) keeps
+the state of the project elsewhere.
 
 git notes are objects of git that no branch leads to. They do not change your commits, your files or `git status`.
 
@@ -54,7 +59,8 @@ found, so do not write passwords into facts.
 `--ref` names a file from the folder of the project, with its full path, or with `:/` from the top of the repository,
 such as `:/lib/util.py:12`. A file outside of the repository is refused. With `--ref`, which can be repeated, the fact
 remembers what the file looks like. Later the list says `code unchanged`, `code changed since` or `no code reference`. A
-changed file does not make a fact wrong, but it needs another look. `--description` gives the line that the list and the
+changed file does not make a fact wrong, but it needs another look. A link is not followed, and a file without a hash is
+not compared, which `show` says. `--description` gives the line that the list and the
 agent show, which is otherwise the start of the text, and `--type` one of the types below. `chennai memory prune` lowers
 the confidence of facts whose files are all gone.
 
@@ -117,8 +123,8 @@ they have decided to trust that key. The steps:
 
    With each fact go the times when it was saved and changed, the commit that was checked out, the first commits of the
    history, and the SHA-256 of the files it names. Somebody who guesses what is in a file can check the guess against
-   that number, so it is left out for files that git does not track, such as `.env`. The names of the files are always
-   sent.
+   that number, so it is left out for files that git does not track, such as `.env`, and for links, which can lead to
+   such a file. The names of the files are always sent.
 
 3. You send them to a remote of the repository. This shows what is new and where it goes, and asks. Everybody who can
    read the remote can read the facts.
