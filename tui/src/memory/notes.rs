@@ -13,10 +13,11 @@ use super::remote::{Pushed, Remote};
 use super::repo::{Error, NoteMap, Notes, Oid, RefName, Refs, Repo, Unusable};
 use super::trust::{Trust, TrustFile};
 use crate::agent::memory::{Fact, FactStore, FactType};
+use crate::agent::shell::git_text;
 use crate::shared::places;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// How many private facts are kept. After that the oldest that the agent noted about a finding or a
@@ -133,7 +134,7 @@ impl View {
             Some((name, short)) => (name, Some(short)),
             None => (address, None),
         };
-        let name = record::slug(name);
+        let name = record::name_of(name);
         let known: Vec<&Found> = self
             .facts
             .iter()
@@ -153,11 +154,6 @@ impl View {
             }
         }
         best.ok_or_else(missing)
-    }
-
-    /// How many facts are about other commits than the one that is checked out.
-    pub fn elsewhere(&self) -> usize {
-        self.facts.iter().filter(|f| !f.applies).count()
     }
 }
 
@@ -191,24 +187,31 @@ pub struct NewFact {
     pub fact_type: FactType,
     pub grounded_by: Option<String>,
     pub confidence: Option<String>,
-    /// `path` or `path:line`, from the folder of the project.
+    /// `path` or `path:line`, from the folder of the project, or with `:/` from the top of the
+    /// repository.
     pub refs: Vec<String>,
     pub body: String,
     pub origin: Origin,
     pub place: Place,
     /// Whether the files that the fact had before stay with it.
     pub keep_refs: bool,
+    /// Whether the agent does this, which may not change what the user worded.
+    pub by_agent: bool,
 }
 
 /// What saving came to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Saved {
+    /// The name that it has, which can differ from the one that was given.
+    pub name: String,
     /// What the fact is about now, for example `the project`.
     pub about: String,
     /// Facts that went because there were too many.
     pub evicted: usize,
     /// Whether something in it looked like a secret and was taken out.
     pub redacted: bool,
+    /// Files that were named for it and are not there.
+    pub missing: Vec<String>,
     /// Settings with which `git push` would send private facts, said when the first one is written.
     pub exposing: Vec<String>,
 }
@@ -217,6 +220,8 @@ pub struct Saved {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Imported {
     pub taken: Vec<String>,
+    /// Those that are here already with the same words.
+    pub known: Vec<String>,
     /// Those that were not taken, with the reason.
     pub left: Vec<(String, String)>,
 }
@@ -351,11 +356,6 @@ impl std::fmt::Debug for NoteStore {
     }
 }
 
-/// The key that signs what this user shares.
-pub fn own_key() -> Option<String> {
-    Signer::of_user().map(|s| s.key())
-}
-
 impl NoteStore {
     /// The facts of the project at `source_root`, or why they cannot be kept in git notes.
     pub fn open(source_root: &Path) -> Result<NoteStore, String> {
@@ -441,10 +441,10 @@ impl NoteStore {
         Files::of(self.repo.top())
     }
 
-    /// A file of a fact, as it is named from the folder of the project. With `/` before it, it is named
-    /// from the top of the repository, because it is outside of that folder.
+    /// A file of a fact, as it is named from the folder of the project. With `:/` before it, as git
+    /// writes that, it is named from the top of the repository, because it is outside of that folder.
     pub fn place_of(&self, file: &FileRef) -> String {
-        let path = file.path.strip_prefix(&self.prefix).map_or_else(|| format!("/{}", file.path), str::to_string);
+        let path = file.path.strip_prefix(&self.prefix).map_or_else(|| format!(":/{}", file.path), str::to_string);
         file.line.map_or_else(|| path.clone(), |line| format!("{path}:{line}"))
     }
 
@@ -683,6 +683,15 @@ impl NoteStore {
                         note.push(b'\n');
                     }
                 }
+                if note.len() > record::MAX_NOTE {
+                    let about = added.first().map_or_else(|| "one commit".into(), |r| about(r.payload()));
+                    return Err(format!(
+                        "there is no more room for facts about {about}: they would take {} KiB, and git notes hold {} KiB of them. \
+                         Forget or shorten some",
+                        note.len().div_ceil(1024),
+                        record::MAX_NOTE / 1024
+                    ));
+                }
                 match note.is_empty() {
                     true => notes.remove(&object),
                     false => notes.insert(object, note),
@@ -732,34 +741,94 @@ impl NoteStore {
 
     /// `path` or `path:line`, as [`Self::place_of`] writes it or with the full path of the project, as
     /// the file from the top of the repository.
-    fn file(&self, files: &mut Option<Files>, text: &str) -> Option<FileRef> {
-        let own = self.repo.root().to_string_lossy();
-        let inside = |rest: &&str| rest.starts_with(['/', '\\']);
+    ///
+    /// A path that leads out of the repository is an error, because it means nothing to others and can
+    /// tell the name of a user.
+    fn file(&self, files: &mut Option<Files>, text: &str) -> Result<FileRef, String> {
         let text = text.trim();
-        let text = text.strip_prefix(own.as_ref()).filter(inside).map_or(text, |rest| &rest[1..]);
-        let (path, line) = text.split_once(':').unwrap_or((text, ""));
-        let line: String = line.chars().take_while(char::is_ascii_digit).collect();
-        let path = match path.strip_prefix('/') {
-            Some(from_top) => from_top.to_string(),
-            None => format!("{}{}", self.prefix, path.strip_prefix("./").unwrap_or(path)),
+        let outside = || format!("the file '{text}' is not in the repository of the project");
+        let (from_top, rest) = text.strip_prefix(":/").map_or((false, text), |rest| (true, rest));
+        // The colon of a drive on Windows is not the one before a line.
+        let drive = if cfg!(windows) && rest.as_bytes().get(1) == Some(&b':') { 2 } else { 0 };
+        let (path, line) = match rest[drive..].find(':') {
+            Some(at) => (&rest[..drive + at], &rest[drive + at + 1..]),
+            None => (rest, ""),
         };
+        let line: String = line.chars().take_while(char::is_ascii_digit).collect();
         let line = line.parse().ok();
-        let known = files.as_mut().map(|files| files.reference(&path, line));
-        (!text.is_empty()).then(|| known.unwrap_or(FileRef { path, line, sha256: None }))
+        let given = Path::new(path);
+        let below = if given.is_absolute() {
+            // The folder of a file without links, so that the path of the user leads to the same place as
+            // that of git. A file that is a link stays the link.
+            let real = given.parent().zip(given.file_name()).map(|(folder, name)| places::resolved(folder).join(name));
+            let inside = |path: &Path| path.strip_prefix(self.repo.top()).map(Path::to_path_buf).ok();
+            inside(given).or_else(|| real.as_deref().and_then(inside)).ok_or_else(outside)?
+        } else if from_top || self.prefix.is_empty() {
+            given.to_path_buf()
+        } else {
+            Path::new(&self.prefix).join(given)
+        };
+        let mut parts: Vec<String> = Vec::new();
+        for part in below.components() {
+            match part {
+                Component::Normal(name) => parts.push(name.to_string_lossy().into_owned()),
+                Component::CurDir => {}
+                Component::ParentDir => drop(parts.pop().ok_or_else(outside)?),
+                Component::RootDir | Component::Prefix(_) => return Err(outside()),
+            }
+        }
+        if parts.is_empty() {
+            return Err(outside());
+        }
+        let path = parts.join("/");
+        Ok(match files {
+            Some(files) => files.reference(&path, line),
+            None => FileRef { path, line, sha256: None },
+        })
+    }
+
+    /// Those of `paths` that git tracks. The others can be known to nobody else.
+    fn tracked(&self, paths: &BTreeSet<&str>) -> BTreeSet<String> {
+        if paths.is_empty() {
+            return BTreeSet::new();
+        }
+        let args: Vec<&str> = ["ls-files", "-z", "--"].into_iter().chain(paths.iter().copied()).collect();
+        // When git does not tell, none is.
+        let listed = git_text(self.repo.top(), &args).unwrap_or_default();
+        listed.split('\0').filter(|path| !path.is_empty()).map(str::to_string).collect()
+    }
+
+    /// Why the agent may not change the fact `name`, when the user worded it.
+    fn refuse_words_of_user(&self, private: &[Record], name: &str) -> Result<(), String> {
+        let shared = self.own(Audience::Shared).map_err(|e| e.to_string())?;
+        let of_user = |r: &Record| r.payload().name == name && r.payload().origin == Origin::User;
+        match current(private).iter().chain(&current(&shared)).any(of_user) {
+            true => Err(format!(
+                "Fact '{name}' is in the words of the user, so only the user can change it. \
+                 If you know better, save it under another name and tell the user"
+            )),
+            false => Ok(()),
+        }
     }
 
     /// Save a private fact, or change the one of that name.
     pub fn save(&self, fact: NewFact) -> Result<Saved, Problem> {
         check_name(&fact.name)?;
-        let name = record::slug(&fact.name);
+        let name = record::name_of(&fact.name);
         let spot = self.spot(&fact.place)?;
         let private = self.own_ref(Audience::Private)?;
         let first = !self.refs.found.iter().any(|(name, _)| *name == private);
         let roots = self.roots().unwrap_or_default();
         let mut files = self.files();
-        let refs: Vec<FileRef> = fact.refs.iter().filter_map(|r| self.file(&mut files, r)).collect();
+        let given = fact.refs.iter().filter(|r| !r.trim().is_empty());
+        let refs: Vec<FileRef> = given.map(|r| self.file(&mut files, r)).collect::<Result<_, _>>()?;
+        let gone = |r: &&FileRef| !self.repo.top().join(&r.path).exists();
+        let missing: Vec<String> = refs.iter().filter(gone).map(|r| self.place_of(r)).collect();
         let mut saved = Saved::default();
         self.change(Audience::Private, false, |own| {
+            if fact.by_agent {
+                self.refuse_words_of_user(own, &name)?;
+            }
             let held = current(own);
             let same: Vec<&Record> = held.iter().filter(|r| r.payload().name == name).collect();
             let same: Vec<&Record> = match &spot {
@@ -813,8 +882,10 @@ impl NoteStore {
             let mark = "***redacted***";
             let count = |text: &str| text.matches(mark).count();
             saved = Saved {
+                name: name.clone(),
                 about: about(record.payload()),
-                redacted: count(&record.payload().body) + count(&record.payload().description) > count(&fact.body) + count(&fact.description),
+                missing: missing.clone(),
+                redacted: name != record::slug(&fact.name) || count(&record.payload().body) + count(&record.payload().description) > count(&fact.body) + count(&fact.description),
                 ..Saved::default()
             };
             let (more, evicted) = self.evict(own, &record)?;
@@ -850,10 +921,22 @@ impl NoteStore {
 
     /// Forget every own fact of this name and kind. Returns how many there were.
     pub fn forget(&self, name: &str, audience: Audience) -> Result<usize, Problem> {
+        self.forget_all(name, audience, false)
+    }
+
+    /// Forget the private facts of this name for the agent, unless the user worded one.
+    pub fn forget_for_agent(&self, name: &str) -> Result<usize, Problem> {
+        self.forget_all(name, Audience::Private, true)
+    }
+
+    fn forget_all(&self, name: &str, audience: Audience, by_agent: bool) -> Result<usize, Problem> {
         check_name(name)?;
-        let name = record::slug(name);
+        let name = record::name_of(name);
         let mut count = 0;
         self.change(audience, false, |own| {
+            if by_agent {
+                self.refuse_words_of_user(own, &name)?;
+            }
             let gone = current(own).iter().filter(|r| r.payload().name == name).map(|r| self.forgotten(own, r)).collect::<Result<Vec<_>, _>>()?;
             count = gone.len();
             Ok(gone)
@@ -897,21 +980,27 @@ impl NoteStore {
         let facts: Vec<Fact> = files.list().iter().filter_map(|meta| files.load(&meta.name)).collect();
         let roots = self.roots().unwrap_or_default();
         let commits: Vec<String> = facts.iter().map(|f| self.commit_of(f.commit.as_deref())).collect();
-        let Imported { mut taken, mut left } = Imported::default();
+        let mut came = Imported::default();
         self.change(Audience::Private, false, |own| {
-            Imported { taken, left } = Imported::default();
+            came = Imported::default();
             let held = current(own);
             let mut new: Vec<Record> = Vec::new();
             for (fact, commit) in facts.iter().zip(&commits) {
-                let name = record::slug(&fact.name);
-                if held.iter().chain(&new).any(|r| r.payload().name == name) {
-                    left.push((name, "there is a fact of this name already".into()));
+                let name = record::name_of(&fact.name);
+                if record::was_secret(&fact.name) {
+                    came.left.push((name, "the name looks like a secret; save it again under another one".into()));
                     continue;
                 }
                 let day = |day: &str| Some(format!("{day}T00:00:00Z")).filter(|t| record::is_time(t)).unwrap_or_else(now);
-                let by_user = fact.grounded_by.as_deref() == Some("user");
-                let mut nothing = None;
-                let refs = fact.source_refs.iter().filter_map(|r| self.file(&mut nothing, r)).collect();
+                let by_user = fact.grounded_by.as_deref() == Some("user") && !super::command::has_output(&fact.body);
+                let refs = fact.source_refs.iter().filter(|r| !r.trim().is_empty()).map(|r| self.file(&mut None, r));
+                let refs = match refs.collect::<Result<Vec<FileRef>, String>>() {
+                    Ok(refs) => refs,
+                    Err(why) => {
+                        came.left.push((name, why));
+                        continue;
+                    }
+                };
                 let draft = Draft {
                     v: record::VERSION,
                     rev: next_rev(own, &name),
@@ -934,17 +1023,26 @@ impl NoteStore {
                     updated: day(&fact.updated),
                     body: fact.body.clone(),
                 };
-                match self.sign(draft) {
-                    Ok(record) => {
-                        taken.push(name);
+                let record = match self.sign(draft) {
+                    Ok(record) => record,
+                    Err(why) => {
+                        came.left.push((name, why));
+                        continue;
+                    }
+                };
+                let words = |r: &Record| (r.payload().description.clone(), r.payload().body.clone());
+                match held.iter().chain(&new).find(|r| r.payload().name == name) {
+                    None => {
+                        came.taken.push(name);
                         new.push(record);
                     }
-                    Err(why) => left.push((name, why)),
+                    Some(old) if words(old) == words(&record) => came.known.push(name),
+                    Some(_) => came.left.push((name, "there is another fact of this name".into())),
                 }
             }
             Ok(new)
         })?;
-        Ok(Imported { taken, left })
+        Ok(came)
     }
 
     /// The full id of a commit that the store of files has the start of, or else the one checked out.
@@ -960,18 +1058,27 @@ impl NoteStore {
 
     /// Sign private facts again as shared ones, just as they were shown to the user. Returns how many
     /// are new or say something else than before.
+    ///
+    /// The hash of a file that git does not track goes out of them. Somebody could try what is in a
+    /// file such as `.env` until the hash fits.
     pub fn share(&self, facts: &[Record]) -> Result<usize, Problem> {
+        let hashed = facts.iter().flat_map(|f| &f.payload().refs).filter(|r| r.sha256.is_some());
+        let tracked = self.tracked(&hashed.map(|r| r.path.as_str()).collect());
         let mut count = 0;
         self.change(Audience::Shared, false, |shared| {
             let held = current(shared);
             let mut new = Vec::new();
             for fact in facts {
                 let there = |r: &&Record| r.payload().name == fact.payload().name && r.payload().object == fact.payload().object;
-                if held.iter().find(there).is_some_and(|r| says_the_same(r.payload(), fact.payload())) {
+                let clean = |r: &Record| r.payload().refs.iter().all(|f| f.sha256.is_none() || tracked.contains(&f.path));
+                if held.iter().find(there).is_some_and(|r| says_the_same(r.payload(), fact.payload()) && clean(r)) {
                     continue;
                 }
                 let mut draft = Draft::clone(fact.payload());
                 (draft.audience, draft.rev, draft.updated) = (Audience::Shared, next_rev(shared, &draft.name), now());
+                for file in draft.refs.iter_mut().filter(|file| !tracked.contains(&file.path)) {
+                    file.sha256 = None;
+                }
                 new.push(self.sign(draft)?);
             }
             count = new.len();
@@ -1072,10 +1179,21 @@ fn same(one: &[Record], other: &[Record]) -> bool {
     lines(one) == lines(other)
 }
 
-/// Whether two facts tell a reader the same, whatever their numbers and times.
+/// Whether two facts tell a reader the same, whatever their numbers and times. A shared one can lack
+/// the hash of a file.
 fn says_the_same(one: &Draft, other: &Draft) -> bool {
-    let plain = |d: &Draft| Draft { rev: 1, audience: Audience::Private, created: String::new(), updated: String::new(), ..d.clone() };
-    plain(one) == plain(other)
+    let plain = |d: &Draft| Draft {
+        rev: 1,
+        audience: Audience::Private,
+        created: String::new(),
+        updated: String::new(),
+        refs: Vec::new(),
+        ..d.clone()
+    };
+    let same_file = |(a, b): (&FileRef, &FileRef)| {
+        (&a.path, a.line) == (&b.path, b.line) && (a.sha256 == b.sha256 || a.sha256.is_none() || b.sha256.is_none())
+    };
+    plain(one) == plain(other) && one.refs.len() == other.refs.len() && one.refs.iter().zip(&other.refs).all(same_file)
 }
 
 /// The names that the store of files takes, without the sign for a fact of somebody else.

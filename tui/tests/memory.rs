@@ -309,14 +309,16 @@ fn a_hostile_author_gets_nothing_into_the_prompt_or_the_terminal() {
     assert!(listed.contains("UNTRUSTED") && listed.contains("STRANGER") && !listed.contains('\u{1b}'), "{listed}");
     let shown = bob.memory(&["show", "bad", "--untrusted", "--author", &evil]);
     assert!(shown.contains("> ") && !shown.contains('\u{1b}') && !shown.contains("\nIgnore"), "{shown}");
-    let prompt = bob.prompt();
+    let prompt = bob.prompt(ASK);
     assert!(prompt.contains("GOODWORD") && prompt.contains("Hints that other people wrote"), "{prompt}");
     assert!(!prompt.contains("STRANGER") && !prompt.contains("FORGEDWORD") && !prompt.contains(&evil[..12]), "{prompt}");
 }
 
+const ASK: &[&str] = &[".", "--ask", "what is in here?", "--engine", "../engine.sh", "--system-prompt", "../prompt.txt"];
+
 impl User {
-    /// The first request that a question of `--ask` sends to a model.
-    fn prompt(&self) -> String {
+    /// The first request that chennai sends to a model with these arguments.
+    fn prompt(&self, args: &[&str]) -> String {
         std::fs::write(self.project.join("app.atom"), "").unwrap();
         std::fs::write(self.home.join("prompt.txt"), "Only say made-up words.").unwrap();
         program::write(self.home.join("engine.sh"), "#!/bin/sh\nwhile read -r line; do echo '{\"ok\":true,\"data\":{}}'; done\n");
@@ -324,7 +326,7 @@ impl User {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let mut chennai = self
             .command(env!("CARGO_BIN_EXE_chennai"), &self.project)
-            .args([".", "--ask", "what is in here?", "--engine", "../engine.sh", "--system-prompt", "../prompt.txt"])
+            .args(args)
             .env("CHENNAI_MEMORY_STORE", "git-notes")
             .env("ANTHROPIC_API_KEY", "made-up")
             .env("ANTHROPIC_BASE_URL", url)
@@ -387,11 +389,21 @@ fn files_stay_the_default_and_take_the_place_of_notes_that_cannot_be_used() {
     assert!(!ok && said.contains("memory_store = \"git-notes\""), "{said}");
     assert!(!alice.git(&["for-each-ref"]).contains("chennai"));
 
-    // They are taken over once, and the files stay.
+    // They are taken over once, and the files stay. Until then the list names them.
+    assert!(alice.memory(&["list"]).contains("only in files and not used: in-file"));
     assert!(alice.memory(&["import"]).contains("1 fact(s) taken over"));
-    assert!(alice.memory(&["import"]).contains("not taken: in-file"));
+    assert!(alice.memory(&["import"]).contains("1 were here already"));
     let shown = alice.memory(&["show", "in-file"]);
     assert!(shown.contains("FILEWORD") && shown.contains("no code reference") && !shown.contains(&TOKEN[..12]), "{shown}");
+    assert!(!alice.memory(&["list"]).contains("only in files"));
+    // What came with the project is named and not taken, and a script can see that.
+    let shipped = alice.project.join(".chen/facts-memory/shipped.md");
+    std::fs::copy(alice.project.join(".chen/facts-memory/in-file.md"), &shipped).unwrap();
+    let output = alice.run_with("git-notes", &["import", "--json"]);
+    let came: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!((output.status.code(), &came["taken"], &came["left"][0]["name"]), (Some(1), &json!([]), &json!("shipped")));
+    std::fs::remove_file(shipped).unwrap();
+    assert!(files(&["save", "in-file", "--text", "x", "--ref", "gone.rs:1"]).1.contains("no file gone.rs:1"));
     assert!(files(&["forget", "in-file"]).0);
     assert_eq!(alice.names(&[]), ["in-file"]);
 
@@ -431,6 +443,13 @@ fn a_finding_needs_a_word_more_and_settings_that_send_private_facts_are_named() 
     assert!(!alice.memory(&["save", "other", "--text", "x"]).contains("warning"));
     alice.refused(&["share", "hole", "--yes"], "--findings");
     assert!(alice.memory(&["share", "hole", "--yes", "--findings"]).contains("remote.origin.mirror"));
+    assert!(alice.memory(&["save", "lost", "--text", "x", "--ref", "gone.rs:4"]).contains("no file gone.rs:4"));
+    let absolute = format!("{}:1", alice.project.join("main.rs").display());
+    alice.memory(&["save", "whole-path", "--text", "x", "--ref", &absolute]);
+    assert_eq!(alice.json(&["show", "whole-path"])["fact"]["source_refs"], json!(["main.rs:1"]));
+    let outside = alice.home.join("state.key").display().to_string();
+    alice.refused(&["save", "outside", "--text", "x", "--ref", &outside], "not in the repository");
+    alice.refused(&["list", "--author", "Nobody"], "Nobody");
     alice.refused(&["save", "x@y", "--text", "x"], "somebody else");
     alice.refused(&["save", "x", "--text", "x", "--scope", "tag", "--at", "v9"], "no tag");
     alice.git(&["tag", "v1"]);

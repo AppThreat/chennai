@@ -254,6 +254,11 @@ impl FactStore {
         seal::accept(&self.dir.join(format!("{name}.md")))
     }
 
+    /// Whether the file that `path` or `path:line` names is there.
+    pub fn has_file(&self, source_ref: &str) -> bool {
+        self.project.join(strip_line_suffix(source_ref)).exists()
+    }
+
     /// Load a full fact (frontmatter + body) by name.
     pub fn load(&self, name: &str) -> Option<Fact> {
         let slug = Self::slugify(name);

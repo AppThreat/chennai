@@ -155,7 +155,7 @@ impl Payload {
     pub fn new(mut draft: Draft) -> Result<Self, String> {
         draft.v = VERSION;
         // Hidden characters go first, since one inside of a secret would keep it from being found.
-        draft.name = slug(&redact_secrets(&clean_line(&draft.name)));
+        draft.name = name_of(&draft.name);
         draft.root.sort();
         draft.root.dedup();
         draft.root.truncate(MAX_ROOTS);
@@ -244,6 +244,18 @@ fn clean_text(text: &str) -> String {
 /// The name of a fact as the file store writes it, without the dash that shortening can leave.
 pub(super) fn slug(name: &str) -> String {
     FactStore::slugify(name).trim_end_matches('-').to_string()
+}
+
+/// The name of a fact from the one that was given. A secret goes first, while it can still be told.
+pub(super) fn name_of(given: &str) -> String {
+    slug(&redact_secrets(&clean_line(given)))
+}
+
+/// Whether the name of a file was made of something like a secret. Such a name has small letters, and
+/// a dash for each `_`.
+pub(super) fn was_secret(name: &str) -> bool {
+    let changed = |name: &str| redact_secrets(name) != name;
+    changed(name) || changed(&name.replace('-', "_")) || changed(&name.to_uppercase())
 }
 
 /// `path` without `./` at its start, and with `/` where Windows has `\`.

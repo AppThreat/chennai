@@ -25,7 +25,9 @@ chennai memory import
 chennai memory list
 ```
 
-The files stay as they are and are used again when you set `files`. chennai also uses the files, and says so once,
+The import names what it could not take, with the reason, and then ends with the status 1. A file that chennai did not
+write for you, or that was changed by hand, is one of these. The files stay as they are and are used again when you set
+`files`. `list` names the facts that are only in files. chennai also uses the files, and says so once,
 when the folder is in no git repository, the repository has no commit yet or cannot be written, there is no key, or a
 [work folder](project-files.md#read-only-projects-and-work-folders) keeps the state of the project elsewhere.
 
@@ -43,16 +45,33 @@ chennai memory forget auth-boundary
 
 `--text -` reads the text from standard input. `--path` names another project, and `--json` prints a document for a
 program. The exit status is 0 when all went well, 1 when a part failed, such as one author of several, and 2 when
-nothing was done. In the terminal interface `:memory` has `list`, `search`, `show`, `save`, `forget`, `prune` and
-`import`.
+nothing was done, also when you answer a question with no. In the terminal interface `:memory` has `list`, `search`,
+`show`, `save`, `forget`, `prune` and `import`.
 
 A new fact is private. Text that looks like a token is taken out before anything is written. Only known forms are
 found, so do not write passwords into facts.
 
-With `--ref`, which can be repeated, the fact remembers what the file looks like. Later the list says
-`code unchanged`, `code changed since` or `no code reference`. A changed file does not make a fact wrong, but it needs
-another look. `--description` gives the line that the list and the agent show, which is otherwise the start of the
-text, and `--type` one of the types below. `chennai memory prune` lowers the confidence of facts whose files are all gone.
+`--ref` names a file from the folder of the project, with its full path, or with `:/` from the top of the repository,
+such as `:/lib/util.py:12`. A file outside of the repository is refused. With `--ref`, which can be repeated, the fact
+remembers what the file looks like. Later the list says `code unchanged`, `code changed since` or `no code reference`. A
+changed file does not make a fact wrong, but it needs another look. `--description` gives the line that the list and the
+agent show, which is otherwise the start of the text, and `--type` one of the types below. `chennai memory prune` lowers
+the confidence of facts whose files are all gone.
+
+### Who worded a fact
+
+A fact that you typed is marked as worded by a person, and the agent can neither change nor delete it. Everything else
+counts as worded by an agent: what the agent saved, `:memory save NAME` without a text, which takes what is on the
+screen, and a fact of the agent of which you changed only a part. To make one of those yours, give `update` a new
+`--text`, `--description` and, if it names files, `--ref`. An import cannot tell who worded a file, so one with code, a
+heading or a table in it counts as worded by an agent.
+
+### Limits
+
+A text has at most 8 KiB, a description 200 characters, and a fact names at most 32 files. chennai keeps 200 private
+facts and then forgets the oldest findings and references of the agent. All private facts about one thing, such as the
+project or one commit, take at most 1 MiB together, and so do the shared ones. That is room for many
+short facts, but only for about 120 with the longest text. When it is full, forget or shorten some.
 
 ### What a fact is about
 
@@ -95,6 +114,11 @@ they have decided to trust that key. The steps:
 
    A fact of the type `finding` needs `--findings`, because it can tell others of a weakness that is not fixed. When
    your agent worded the fact, chennai says so. Read those closely: a hostile project can have misled the agent.
+
+   With each fact go the times when it was saved and changed, the commit that was checked out, the first commits of the
+   history, and the SHA-256 of the files it names. Somebody who guesses what is in a file can check the guess against
+   that number, so it is left out for files that git does not track, such as `.env`. The names of the files are always
+   sent.
 
 3. You send them to a remote of the repository. This shows what is new and where it goes, and asks. Everybody who can
    read the remote can read the facts.
@@ -150,9 +174,10 @@ git gc --prune=now
 ```
 
 If the text was sent, `chennai memory push origin --replace` puts the new history in the place of the old one at the
-remote. Run `git gc --prune=now` after that, because until then your repository remembers what was sent. The others then see that the history was written anew and have to accept it with
-`chennai memory pull origin --accept-rewrite KEY`. The server decides when it deletes the old objects, and a copy that
-somebody fetched cannot be recalled. If it was a password, change the password.
+remote. Run `git gc --prune=now` after that, because until then your repository remembers what was sent. The others then
+see that the history was written anew and have to accept it with `chennai memory pull origin --accept-rewrite KEY`. The
+server decides when it deletes the old objects, and a copy that somebody fetched cannot be recalled. If it was a
+password, change the password.
 
 ## In CI
 
@@ -178,7 +203,9 @@ token that `actions/checkout` uses by default.
   private facts nor text that was forgotten before the first push are in it.
 - A fact that somebody forged, changed, or copied from another author, commit or audience is not used, because its
   signature does not fit. Limits on size and number keep one author from filling the prompt.
-- What somebody wrote whom you do not trust gets to no agent, not in a list, a count or an error.
+- What somebody wrote whom you do not trust does not get to the agent of chennai, not in a list, a count or an error.
+  Its git tools do not read `refs/notes/chennai`, and leave out facts that git would print in another way. Another
+  agent, or anybody else who runs git in the repository, can read all notes there.
 - git runs without the hooks, filters and helper programs of the project. A remote with settings that start a program
   is refused, and so is a remote that is a folder, unless you add `--allow-local-remote`. In the
   [sandbox](sandbox.md) modes `auto` and `require`, `push` and `pull` are refused; add `--sandbox off` for them.

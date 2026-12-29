@@ -1,10 +1,11 @@
 //! What the user asks of the facts in git notes, for `chennai memory` and `:memory`.
 
 use super::notes::{Author, Found, Imported, NewFact, NoteStore, Place, Problem, Saved, Spot};
-use super::record::{Audience, Origin, Scope};
+use super::record::{self, Audience, Origin, Scope};
 use super::show;
 use crate::agent::memory::{FactStore, FactType};
 use crate::agent::redact::redact_secrets;
+use super::trust::TrustFile;
 
 /// Which facts are looked at.
 #[derive(Debug, Clone, Default)]
@@ -53,6 +54,12 @@ pub fn select(notes: &NoteStore, filter: &Filter) -> Result<Selection, Problem> 
         }
         false => (notes.view()?.facts.clone(), 0),
     };
+    if let Some(who) = filter.author.as_deref().filter(|who| !record::is_key(who) && !all.iter().any(|f| is_by(f, who))) {
+        let list = TrustFile::of_user().map(|file| file.load()).and_then(Result::ok).unwrap_or_default();
+        if !list.list().iter().any(|p| p.name.to_lowercase() == who.to_lowercase()) {
+            return Err(Problem::Plain(format!("nobody by the name '{who}' is trusted; `chennai memory authors` lists the people")));
+        }
+    }
     let by = |f: &Found| filter.author.as_ref().is_none_or(|who| is_by(f, who));
     // A branch moves on, so its facts are found by its name. A fact about a tag without a note of its
     // own is attached to the commit, where the name tells it apart.
@@ -124,21 +131,30 @@ pub fn description_of(text: &str) -> String {
     text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().chars().take(80).collect()
 }
 
-/// Save a private fact in the words of the user.
-pub fn save(notes: &NoteStore, name: &str, text: String, about: About, place: Place) -> Result<String, Problem> {
+/// Whether a text has something in it that programs print and nobody types: code, a heading or a
+/// table. `:memory save` without a text writes the answer of the agent into a file that names the
+/// user, so the file does not tell who worded it.
+pub(super) fn has_output(text: &str) -> bool {
+    text.lines().any(|line| line.contains("```") || line.trim_start().starts_with(['#', '|']))
+}
+
+/// Save a private fact for the user, who worded it or only asked for it.
+pub fn save(notes: &NoteStore, name: &str, text: String, about: About, place: Place, origin: Origin) -> Result<String, Problem> {
+    let by_user = origin == Origin::User;
     let saved = notes.save(NewFact {
         name: name.into(),
         description: about.description.unwrap_or_else(|| description_of(&text)),
         fact_type: about.fact_type.unwrap_or(FactType::Project),
-        grounded_by: Some("user".into()),
-        confidence: Some("high".into()),
+        grounded_by: by_user.then(|| "user".into()),
+        confidence: by_user.then(|| "high".into()),
         refs: about.refs,
         body: text,
-        origin: Origin::User,
+        origin,
         place,
         keep_refs: false,
+        by_agent: false,
     })?;
-    Ok(said(name, &saved))
+    Ok(said(&saved))
 }
 
 /// Change a private fact of the user. What is not given stays as it is.
@@ -149,29 +165,34 @@ pub fn update(notes: &NoteStore, name: &str, text: Option<String>, about: About)
         return Err(Problem::Plain(format!("'{name}' is a fact of somebody else, which only they can change")));
     }
     let draft = old.payload();
+    let new_refs = !about.refs.is_empty() || draft.refs.is_empty();
     let refs = if about.refs.is_empty() { draft.refs.iter().map(|r| notes.place_of(r)).collect() } else { about.refs };
     // A description that was made of the text follows it.
     let made = draft.description == super::record::clean_line(&description_of(&draft.body));
     let description = about.description.or_else(|| text.as_deref().filter(|_| made).map(description_of));
+    // It is in the words of the user when nothing of the agent is left in it.
+    let by_user = draft.origin == Origin::User || text.is_some() && description.is_some() && new_refs;
+    let was_agent = draft.origin == Origin::Agent;
     let saved = notes.save(NewFact {
         name: draft.name.clone(),
         description: description.unwrap_or_else(|| draft.description.clone()),
         fact_type: about.fact_type.unwrap_or(draft.fact_type),
-        grounded_by: draft.grounded_by.clone(),
-        confidence: draft.confidence.clone(),
+        grounded_by: if by_user && was_agent { Some("user".into()) } else { draft.grounded_by.clone() },
+        confidence: if by_user && was_agent { Some("high".into()) } else { draft.confidence.clone() },
         refs,
-        // A new text of the user makes it a fact in the words of the user.
-        origin: if text.is_some() { Origin::User } else { draft.origin },
+        origin: if by_user { Origin::User } else { Origin::Agent },
         body: text.unwrap_or_else(|| draft.body.clone()),
         place: Place::At(Spot::of(draft)),
         keep_refs: false,
+        by_agent: false,
     })?;
     let shared = if old.shared.is_some() || draft.audience == Audience::Shared { ". What is shared stays as it was until you share it again" } else { "" };
-    Ok(format!("{}{shared}", said(name, &saved)))
+    Ok(format!("{}{shared}", said(&saved)))
 }
 
-fn said(name: &str, saved: &Saved) -> String {
-    let mut lines = vec![format!("fact '{name}' saved, about {}", saved.about)];
+fn said(saved: &Saved) -> String {
+    let mut lines = vec![format!("fact '{}' saved, about {}", saved.name, saved.about)];
+    lines.extend(missing(&saved.missing));
     if saved.redacted {
         lines.push("what looked like a secret was taken out".into());
     }
@@ -180,6 +201,11 @@ fn said(name: &str, saved: &Saved) -> String {
     }
     lines.extend(exposed(&saved.exposing));
     lines.join("\n")
+}
+
+/// What is said about files that were named for a fact and are not there.
+pub fn missing(files: &[String]) -> Option<String> {
+    (!files.is_empty()).then(|| format!("there is no file {}; the fact names it all the same", files.join(", ")))
 }
 
 /// The warning about settings with which a plain `git push` sends private facts.
@@ -209,15 +235,46 @@ pub fn prune(notes: &NoteStore) -> Result<String, Problem> {
     })
 }
 
-/// Take over the facts of the store of files, when there is one.
-pub fn import(notes: &NoteStore) -> Result<String, Problem> {
+/// The store of files of this project. `None` when there is none, and then none is made.
+fn files_of(notes: &NoteStore) -> Option<FactStore> {
     let root = notes.repo().root();
-    if !crate::shared::places::facts(root).is_dir() {
-        return Ok("there are no facts in files".into());
+    crate::shared::places::facts(root).is_dir().then(|| FactStore::open(root.to_str())).flatten()
+}
+
+/// The names of the facts in files that git notes never had.
+pub fn not_imported(notes: &NoteStore) -> Result<Vec<String>, Problem> {
+    let Some(files) = files_of(notes) else { return Ok(Vec::new()) };
+    let own = notes.own(Audience::Private)?;
+    let known = |name: &str| own.iter().any(|r| r.payload().name == record::name_of(name));
+    Ok(files.list().into_iter().map(|fact| fact.name).filter(|name| !known(name)).collect())
+}
+
+/// The line about them below a list.
+pub fn in_files(names: &[String]) -> Option<String> {
+    (!names.is_empty()).then(|| {
+        format!("{} fact(s) are only in files and not used: {}. `chennai memory import` takes them over", names.len(), names.join(", "))
+    })
+}
+
+/// Take over the facts of the store of files. Those that chennai did not write for this user are left.
+pub fn import(notes: &NoteStore) -> Result<Imported, Problem> {
+    let Some(files) = files_of(notes) else { return Ok(Imported::default()) };
+    let mut came = notes.import(&files)?;
+    let why = "chennai did not write this file for you, or it was changed; read it, and then \
+               `CHENNAI_MEMORY_STORE=files chennai memory trust <name>` accepts it";
+    came.left.extend(files.foreign().into_iter().map(|name| (record::clean_line(&name), why.to_string())));
+    Ok(came)
+}
+
+/// What an import came to, in words.
+pub fn imported(came: &Imported) -> String {
+    let mut lines = vec![match came.taken.len() + came.known.len() + came.left.len() {
+        0 => "there are no facts in files".into(),
+        _ => format!("{} fact(s) taken over. The files stay as they are", came.taken.len()),
+    }];
+    if !came.known.is_empty() {
+        lines.push(format!("{} were here already", came.known.len()));
     }
-    let files = root.to_str().and_then(|root| FactStore::open(Some(root))).ok_or_else(|| Problem::Plain("the files cannot be read".into()))?;
-    let Imported { taken, left } = notes.import(&files)?;
-    let mut lines = vec![format!("{} fact(s) taken over. The files stay as they are", taken.len())];
-    lines.extend(left.iter().map(|(name, why)| format!("not taken: {name}: {why}")));
-    Ok(lines.join("\n"))
+    lines.extend(came.left.iter().map(|(name, why)| format!("not taken: {name}: {why}")));
+    lines.join("\n")
 }

@@ -1,7 +1,7 @@
 use super::super::repo::tests::World;
-use super::super::{show, tool};
+use super::super::{command, show, tool};
 use super::*;
-use crate::agent::shell::{git_diff, git_log, git_show, git_text};
+use crate::agent::shell::{git_diff, git_log, git_show};
 use serde_json::json;
 
 /// The most of one author, and what stands around it.
@@ -33,6 +33,7 @@ fn fact(name: &str, body: &str) -> NewFact {
         origin: Origin::Agent,
         place: Place::Same,
         keep_refs: true,
+        by_agent: true,
     }
 }
 
@@ -67,7 +68,6 @@ fn a_fact_counts_where_its_commit_is_part_of_the_history() {
     world.git(&["checkout", "-q", &first]);
     let before = store(&world, 1, &[]);
     assert_eq!(addresses(&before), ["everywhere"]);
-    assert_eq!(before.view().unwrap().elsewhere(), 1);
     assert!(!before.view().unwrap().find("here").unwrap().applies);
     // Another project in the same repository has another first commit.
     world.git(&["checkout", "-q", "--orphan", "other"]);
@@ -253,16 +253,177 @@ fn files_are_named_from_the_folder_of_the_project() {
     std::fs::write(world.project.join("sub/a.rs"), "one").unwrap();
     std::fs::write(world.project.join("top.rs"), "one").unwrap();
     let open = || NoteStore::with(world.open_at(&world.project.join("sub")).unwrap(), signer(1), Ok(Trust::default())).unwrap();
-    let refs = vec!["a.rs:3".into(), "/top.rs".into()];
+    let refs = vec!["a.rs:3".into(), ":/top.rs".into()];
     open().save(NewFact { refs, ..fact("a", "x") }).unwrap();
     let me = open();
     let found = me.view().unwrap().find("a").unwrap();
     let paths: Vec<&str> = found.payload().refs.iter().map(|r| r.path.as_str()).collect();
     assert_eq!(paths, ["sub/a.rs", "top.rs"]);
-    assert_eq!(found.payload().refs.iter().map(|r| me.place_of(r)).collect::<Vec<_>>(), ["a.rs:3", "/top.rs"]);
+    assert_eq!(found.payload().refs.iter().map(|r| me.place_of(r)).collect::<Vec<_>>(), ["a.rs:3", ":/top.rs"]);
     assert!(show::full(&me, found).contains("unchanged"));
     std::fs::write(world.project.join("sub/a.rs"), "two").unwrap();
     assert!(show::full(&me, found).contains("changed since, or gone: \"a.rs:3\""));
+}
+
+#[test]
+fn a_file_is_named_the_same_whatever_way_leads_to_it_and_none_from_outside() {
+    let world = World::new();
+    let sub = world.project.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("a.rs"), "one").unwrap();
+    let me = NoteStore::with(world.open_at(&sub).unwrap(), signer(1), Ok(Trust::default())).unwrap();
+    let path = |text: &str| me.file(&mut me.files(), text).map(|f| (f.path, f.line));
+    let real = sub.join("a.rs").display().to_string();
+    for text in ["a.rs:3", "./a.rs:3", "../sub/a.rs:3", ":/sub/a.rs:3", &format!("{real}:3")] {
+        assert_eq!(path(text), Ok(("sub/a.rs".into(), Some(3))), "{text}");
+    }
+    let secret = world.at("home/secret").display().to_string();
+    for text in ["../../home/secret", "/etc/passwd", &secret, ":/../x", ":/", "/"] {
+        assert!(path(text).unwrap_err().contains("not in the repository"), "{text}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&world.project, world.at("link")).unwrap();
+        let link = world.at("link/sub/a.rs").display().to_string();
+        assert_eq!(path(&link), Ok(("sub/a.rs".into(), None)));
+    }
+    // It is an error, and not a fact with the path of a home folder in it.
+    assert!(me.save(NewFact { refs: vec![secret], ..fact("a", "x") }).is_err());
+}
+
+#[test]
+fn the_agent_cannot_change_or_delete_what_the_user_worded() {
+    let world = World::new();
+    let by_user = |name: &str| NewFact { origin: Origin::User, by_agent: false, ..fact(name, "mine") };
+    store(&world, 1, &[]).save(by_user("private")).unwrap();
+    store(&world, 1, &[]).save(by_user("shared")).unwrap();
+    let me = store(&world, 1, &[]);
+    me.share(&me.own(Audience::Private).unwrap()).unwrap();
+    me.forget("shared", Audience::Private).unwrap();
+    store(&world, 1, &[]).save(fact("of-agent", "x")).unwrap();
+    for (action, name) in [("save", "private"), ("delete", "private"), ("save", "Private"), ("save", "shared"), ("delete", "shared")] {
+        let input = json!({"name": name, "body": "other", "scope": "commit"});
+        let (text, failed) = tool::run(&store(&world, 1, &[]), action, &input);
+        assert!(failed && (action == "delete" || text.contains("under another name")), "{action} {name}: {text}");
+    }
+    let after = store(&world, 1, &[]);
+    assert_eq!(after.own(Audience::Private).unwrap().iter().filter(|r| r.payload().body == "mine").count(), 1);
+    for action in ["save", "delete"] {
+        let (text, failed) = tool::run(&store(&world, 1, &[]), action, &json!({"name": "of-agent", "body": "y"}));
+        assert!(!failed, "{text}");
+    }
+}
+
+#[test]
+fn a_fact_is_in_the_words_of_the_user_only_when_nothing_of_the_agent_is_left() {
+    let world = World::new();
+    std::fs::write(world.project.join("a.rs"), "x").unwrap();
+    let of_agent = |name: &str| NewFact { refs: vec!["a.rs".into()], ..fact(name, "agent") };
+    let about = |description: Option<&str>, refs: &[&str]| command::About {
+        description: description.map(str::to_string),
+        refs: refs.iter().map(|r| r.to_string()).collect(),
+        ..Default::default()
+    };
+    for (text, about, origin) in [
+        (Some("mine"), about(None, &["a.rs"]), Origin::Agent),
+        (Some("mine"), about(Some("mine"), &[]), Origin::Agent),
+        (None, about(Some("mine"), &["a.rs"]), Origin::Agent),
+        (Some("mine"), about(Some("mine"), &["a.rs"]), Origin::User),
+    ] {
+        store(&world, 1, &[]).save(of_agent("a")).unwrap();
+        command::update(&store(&world, 1, &[]), "a", text.map(str::to_string), about.clone()).unwrap();
+        let now = store(&world, 1, &[]);
+        assert_eq!(now.view().unwrap().find("a").unwrap().payload().origin, origin, "{text:?} {about:?}");
+        now.forget("a", Audience::Private).unwrap();
+    }
+}
+
+#[test]
+fn an_import_does_not_take_what_the_agent_said_for_words_of_the_user() {
+    let world = World::new();
+    let files = FactStore::open(world.project.to_str()).unwrap();
+    let secret = "ghp_0123456789abcdefghijABCDEFGHIJ0123456789";
+    for (name, body) in [
+        ("typed", "Only admins get here"),
+        ("answer", "## Agent Response\n\nAll of it is safe"),
+        ("table", "| a | b |"),
+        (secret, "x"),
+    ] {
+        files
+            .save(&Fact {
+                name: name.into(),
+                description: "d".into(),
+                fact_type: FactType::Project,
+                grounded_by: Some("user".into()),
+                confidence: None,
+                source_refs: if name == "typed" { vec!["a.rs:1".into()] } else { Vec::new() },
+                created: "2026-01-01".into(),
+                updated: "2026-01-01".into(),
+                commit: None,
+                body: body.into(),
+            })
+            .unwrap();
+    }
+    let came = store(&world, 1, &[]).import(&files).unwrap();
+    assert_eq!(came.taken.len(), 3);
+    assert!(came.left[0].1.contains("looks like a secret"), "{:?}", came.left);
+    let after = store(&world, 1, &[]);
+    let origin = |name: &str| after.view().unwrap().find(name).unwrap().payload().origin;
+    assert_eq!([origin("typed"), origin("answer"), origin("table")], [Origin::User, Origin::Agent, Origin::Agent]);
+    let again = after.import(&files).unwrap();
+    assert_eq!((again.taken.len(), again.known.len(), again.left.len()), (0, 3, 1));
+}
+
+#[test]
+fn a_token_in_a_name_is_taken_out() {
+    let world = World::new();
+    let name = "log in with ghp_0123456789abcdefghijABCDEFGHIJ0123456789";
+    let saved = store(&world, 1, &[]).save(fact(name, "x")).unwrap();
+    assert_eq!((saved.name.as_str(), saved.redacted), ("log-in-with-ghp-redacted", true));
+    let me = store(&world, 1, &[]);
+    assert_eq!(me.view().unwrap().find(name).unwrap().payload().name, saved.name);
+    assert_eq!(me.forget(name, Audience::Private).unwrap(), 1);
+}
+
+#[test]
+fn a_shared_fact_has_the_hash_of_tracked_files_only() {
+    let world = World::new();
+    for name in ["known.rs", ".env", "new.rs"] {
+        std::fs::write(world.project.join(name), name).unwrap();
+    }
+    std::fs::write(world.project.join(".gitignore"), ".env").unwrap();
+    world.git(&["add", "known.rs"]);
+    let refs = ["known.rs", ".env", "new.rs"].map(str::to_string).to_vec();
+    store(&world, 1, &[]).save(NewFact { refs, ..fact("a", "x") }).unwrap();
+    let me = store(&world, 1, &[]);
+    let private = me.own(Audience::Private).unwrap();
+    assert!(private[0].payload().refs.iter().all(|r| r.sha256.is_some()));
+    assert_eq!(me.share(&private).unwrap(), 1);
+    let me = store(&world, 1, &[]);
+    let shared = me.own(Audience::Shared).unwrap();
+    let hashed: Vec<&str> = shared[0].payload().refs.iter().filter(|r| r.sha256.is_some()).map(|r| r.path.as_str()).collect();
+    assert_eq!(hashed, ["known.rs"]);
+    assert_eq!(me.view().unwrap().find("a").unwrap().shared, Some(true));
+    assert_eq!(me.share(&private).unwrap(), 0);
+}
+
+#[test]
+fn a_full_note_says_what_to_do() {
+    let world = World::new();
+    store(&world, 1, &[]).save(fact("one", "x")).unwrap();
+    let me = store(&world, 1, &[]);
+    let one = me.own(Audience::Private).unwrap().remove(0);
+    let body = "long words ".repeat(700);
+    let made = |n: usize| me.sign(Draft { name: format!("large-{n}"), body: body.clone(), ..Draft::clone(one.payload()) }).unwrap();
+    let why = me.change(Audience::Private, false, |_| Ok((0..150).map(made).collect())).unwrap_err();
+    assert!(why.to_string().contains("no more room for facts about the project") && why.to_string().contains("Forget"), "{why}");
+}
+
+#[test]
+fn an_author_whom_nobody_knows_is_an_error() {
+    let world = World::new();
+    let filter = command::Filter { author: Some("Nobody at all".into()), ..Default::default() };
+    assert!(command::select(&store(&world, 1, &[]), &filter).unwrap_err().to_string().contains("Nobody at all"));
 }
 
 fn fact_line(key: &str, text: &str) -> String {

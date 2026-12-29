@@ -293,11 +293,14 @@ impl App {
         // Memory command: inspect and manage the per-project fact store.
         if lower.starts_with(":memory") {
             let sub = t.split_once(' ').map(|(_, rest)| rest.trim()).unwrap_or("");
-            if let Some((status, ok)) = self.memory_in_notes(sub) {
-                self.repl.record(&t, status.clone(), ok);
-                self.status = status;
-                return;
-            }
+            let notice = match self.memory_in_notes(sub) {
+                Ok((status, ok)) => {
+                    self.repl.record(&t, status.clone(), ok);
+                    self.status = status;
+                    return;
+                }
+                Err(notice) => notice,
+            };
             let store = crate::agent::memory::FactStore::open(self.source_root.as_deref());
             let (status, ok) = match (sub, store) {
                 ("", _) | ("list", _) => {
@@ -406,6 +409,7 @@ impl App {
                 }
                 (sub, _) => (format!("unknown :memory subcommand '{sub}' — try list, show <name>, forget <name>, trust <name>, prune, save [<name>]"), false),
             };
+            let status = notice.map_or_else(|| status.clone(), |notice| format!("{status}\nnote: {notice}"));
             self.repl.record(&t, status.clone(), ok);
             self.status = status;
             return;

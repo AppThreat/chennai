@@ -78,10 +78,14 @@ fn save(notes: &NoteStore, input: &Value) -> Result<String, Problem> {
         origin: Origin::Agent,
         place,
         keep_refs: true,
+        by_agent: true,
     })?;
-    let mut said = format!("Fact '{name}' saved. It is about {}.", saved.about);
+    let mut said = format!("Fact '{}' saved. It is about {}.", saved.name, saved.about);
     if saved.redacted {
         said.push_str(" What looked like a secret was taken out.");
+    }
+    if !saved.missing.is_empty() {
+        said.push_str(&format!(" There is no file {}.", saved.missing.join(", ")));
     }
     if !saved.exposing.is_empty() {
         said.push_str(
@@ -95,7 +99,7 @@ fn save(notes: &NoteStore, input: &Value) -> Result<String, Problem> {
 fn delete(notes: &NoteStore, input: &Value) -> Result<String, Problem> {
     let name = required(input, "name", "delete")?;
     let shared = notes.view()?.find(name).is_ok_and(|f| f.author == Author::Me && (f.shared.is_some() || f.payload().audience == Audience::Shared));
-    let said = match (notes.forget(name, Audience::Private)?, shared) {
+    let said = match (notes.forget_for_agent(name)?, shared) {
         (0, false) => return Err(Problem::Plain(format!("Fact '{name}' not found."))),
         (0, true) => return Err(Problem::Plain(format!("Fact '{name}' is shared, and only the user can take that back."))),
         (_, false) => format!("Fact '{name}' deleted."),

@@ -122,6 +122,11 @@ fn of_files(files: &FactStore, action: &MemoryCommand, notices: &[String]) -> Re
         let rows = facts.iter().map(|f| json!({"name": f.name, "description": f.description, "type": f.fact_type.as_str(), "updated": f.updated}));
         Ok(Said::new(lines.join("\n"), json!({ "facts": rows.collect::<Vec<_>>(), "foreign": foreign })))
     };
+    let saved = |name: &str, refs: &[String]| {
+        let gone = |r: &&String| !files.has_file(r);
+        let missing = command::missing(&refs.iter().filter(gone).cloned().collect::<Vec<_>>());
+        [Some(format!("fact '{name}' saved")), missing].into_iter().flatten().collect::<Vec<_>>().join("\n")
+    };
     let load = |name: &str| files.load(name).ok_or_else(|| format!("Fact '{name}' not found."));
     match action {
         MemoryCommand::List { filter } => listed(files.list(), filter),
@@ -160,7 +165,7 @@ fn of_files(files: &FactStore, action: &MemoryCommand, notices: &[String]) -> Re
                 commit: None,
                 body,
             })?;
-            Ok(Said::done(format!("fact '{name}' saved")))
+            Ok(Said::done(saved(name, &about.refs)))
         }
         MemoryCommand::Update(MemoryUpdate { name, text, about }) => {
             let old = load(name)?;
@@ -172,7 +177,7 @@ fn of_files(files: &FactStore, action: &MemoryCommand, notices: &[String]) -> Re
                 body: body.unwrap_or(old.body),
                 ..old
             })?;
-            Ok(Said::done(format!("fact '{name}' saved")))
+            Ok(Said::done(saved(name, &about.refs)))
         }
         MemoryCommand::Forget { name } => {
             load(name)?;
@@ -227,20 +232,30 @@ fn of_notes(notes: &NoteStore, action: &MemoryCommand, json: bool) -> Result<Sai
                 said.text = format!("{}\n{warning}", said.text);
             }
             said.json["exposing"] = json!(exposing);
+            let in_files = command::not_imported(notes)?;
+            if let Some(line) = command::in_files(&in_files) {
+                said.text = format!("{}\n{line}", said.text);
+            }
+            said.json["only_in_files"] = json!(in_files);
             Ok(said)
         }
         MemoryCommand::Search { query, filter: given } => list(notes, &filter(given, Some(query))),
         MemoryCommand::Show { name, untrusted, author } => show_one(notes, name, *untrusted, author.as_deref()),
         MemoryCommand::Save(MemorySave { name, text, about: given, scope, at }) => {
             let place = place(scope.as_deref(), at.clone())?;
-            command::save(notes, name, text_of(text)?, about(given), place).map(Said::done)
+            command::save(notes, name, text_of(text)?, about(given), place, Origin::User).map(Said::done)
         }
         MemoryCommand::Update(MemoryUpdate { name, text, about: given }) => {
             let text = text.as_deref().map(text_of).transpose()?;
             command::update(notes, name, text, about(given)).map(Said::done)
         }
         MemoryCommand::Forget { name } => command::forget(notes, name).map(Said::done),
-        MemoryCommand::Import => command::import(notes).map(Said::done),
+        MemoryCommand::Import => {
+            let came = command::import(notes)?;
+            let left: Vec<Value> = came.left.iter().map(|(name, why)| json!({ "name": name, "why": why })).collect();
+            let json = json!({ "taken": came.taken, "known": came.known, "left": left });
+            Ok(Said { text: command::imported(&came), json, failed: !left.is_empty() })
+        }
         MemoryCommand::Prune => command::prune(notes).map(Said::done),
         MemoryCommand::Purge { shared } => purge(notes, *shared).map(Said::done),
         MemoryCommand::Authors => authors(notes),
@@ -310,7 +325,8 @@ fn purge(notes: &NoteStore, shared: bool) -> Result<String, Problem> {
     Ok(text)
 }
 
-/// Ask before something is given away. Without somebody to ask, only `yes` allows it.
+/// Ask before something is given away. Without somebody to ask, only `yes` allows it. A no is an
+/// error, so that a script sees that nothing was done.
 fn may(what: &str, question: &str, yes: bool) -> Result<bool, Problem> {
     if yes {
         return Ok(true);
@@ -318,7 +334,14 @@ fn may(what: &str, question: &str, yes: bool) -> Result<bool, Problem> {
     if !std::io::stdin().is_terminal() {
         return Err(Problem::Plain(format!("{what} needs --yes when it cannot ask")));
     }
-    agreed(question, false).map_err(|e| Problem::Plain(e.to_string()))
+    answered(what, agreed(question, false).map_err(|e| Problem::Plain(e.to_string()))?)
+}
+
+fn answered(what: &str, yes: bool) -> Result<bool, Problem> {
+    match yes {
+        true => Ok(true),
+        false => Err(Problem::Plain(format!("nothing was done, because you did not agree to {what}"))),
+    }
 }
 
 /// Refuse before anything is shown when there will be nobody to answer.
@@ -360,12 +383,12 @@ fn share(notes: &NoteStore, names: &[String], findings: bool, yes: bool, json: b
     if !json {
         facts.iter().for_each(|fact| println!("{}", visible(&shown(notes, fact))));
         println!("----\nThis goes to refs/notes/chennai/shared/{} of this repository.", notes.key());
+        println!("With each fact go the time of the change, the commit that was checked out, the first commits of the history,");
+        println!("and the SHA-256 of the files it names, if git tracks them.");
         println!("`chennai memory push <remote>` sends it to everybody who can read that remote.");
         command::exposed(&exposing).into_iter().for_each(|warning| println!("{warning}"));
     }
-    if !may("share", &format!("Share {} fact(s)?", facts.len()), yes)? {
-        return Ok(Said::done("Nothing was shared.".into()));
-    }
+    may("share", &format!("Share {} fact(s)?", facts.len()), yes)?;
     let records: Vec<Record> = facts.iter().map(|f| f.record.clone()).collect();
     let count = notes.share(&records)?;
     let names: Vec<&str> = records.iter().map(|r| r.payload().name.as_str()).collect();
@@ -551,5 +574,14 @@ fn distrust(who: &str) -> Result<String, Problem> {
     match file.distrust(key)? {
         true => Ok(format!("{} is no longer trusted, in any project", person.map_or(who, |p| p.name.as_str()))),
         false => Err(Problem::Plain("this key is not on the list of trusted people".into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_no_is_an_error() {
+        assert!(super::answered("push", true).is_ok());
+        assert!(super::answered("push", false).unwrap_err().to_string().contains("did not agree"));
     }
 }

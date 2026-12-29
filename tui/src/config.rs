@@ -144,6 +144,12 @@ impl Limits {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Where facts are kept for the test that runs in this thread.
+    pub(crate) static STORE_OF_TEST: std::cell::Cell<MemoryStore> = const { std::cell::Cell::new(MemoryStore::Files) };
+}
+
 /// Where the facts about a project are kept.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MemoryStore {
@@ -337,11 +343,13 @@ impl Config {
     /// and what is wrong with the one that counts. No file of a project is asked.
     pub fn memory_store() -> (MemoryStore, Option<String>) {
         // The settings of whoever runs the tests are not theirs.
-        if cfg!(test) {
-            return Default::default();
+        #[cfg(test)]
+        return (STORE_OF_TEST.get(), None);
+        #[cfg(not(test))]
+        {
+            let file = std::fs::read_to_string(Self::config_path()).unwrap_or_default();
+            Self::memory_store_in(env_var("CHENNAI_MEMORY_STORE").as_deref(), &file)
         }
-        let file = std::fs::read_to_string(Self::config_path()).unwrap_or_default();
-        Self::memory_store_in(env_var("CHENNAI_MEMORY_STORE").as_deref(), &file)
     }
 
     pub(crate) fn memory_store_in(variable: Option<&str>, text: &str) -> (MemoryStore, Option<String>) {
