@@ -89,6 +89,8 @@ pub struct Found {
     pub applies: bool,
     /// For a private fact: whether it was shared too, and whether that says the same.
     pub shared: Option<bool>,
+    /// How many facts of this name and author count here, when it is one of several.
+    pub one_of: Option<usize>,
 }
 
 impl Found {
@@ -114,22 +116,16 @@ pub struct View {
 
 impl View {
     /// The facts that count for the commit that is checked out: of several with one name and author
-    /// the last one, and no shared one that the user has a private one of.
+    /// those of [`strongest`], and no shared one that the user has a private one of.
     pub fn in_force(&self) -> Vec<&Found> {
-        let mut last: BTreeMap<(&str, &str), &Found> = BTreeMap::new();
-        for fact in self.facts.iter().filter(|f| f.applies) {
-            let kept = last.entry((fact.record.key(), &fact.payload().name)).or_insert(fact);
-            if newer(&fact.record, &kept.record) {
-                *kept = fact;
-            }
-        }
-        self.facts.iter().filter(|f| last.get(&(f.record.key(), f.payload().name.as_str())).is_some_and(|l| std::ptr::eq(*l, *f))).collect()
+        let groups = groups(&self.facts).map(|group| group.iter().filter(|f| f.applies).collect::<Vec<_>>());
+        groups.flat_map(|group| in_force_of(&group)).collect()
     }
 
-    /// The fact that `address` names: a name for one of the user, or a name and the start of a key.
-    /// One that is not about this commit is found when there is no other.
-    pub fn find(&self, address: &str) -> Result<&Found, String> {
-        let missing = || format!("Fact '{address}' not found.");
+    /// The facts that `address` names: a name for one of the user, or a name and the start of a key.
+    /// One that is not about this commit is found when there is no other. There is more than one only
+    /// where histories came together and nothing tells which of their facts counts.
+    pub fn find_all(&self, address: &str) -> Result<Vec<&Found>, String> {
         let (name, short) = match address.split_once('@') {
             Some((name, short)) => (name, Some(short)),
             None => (address, None),
@@ -147,13 +143,59 @@ impl View {
         if known.iter().any(|f| f.record.key() != known[0].record.key()) {
             return Err(format!("'{address}' is a fact of more than one person; give more digits of the key"));
         }
-        let mut best: Option<&Found> = None;
-        for fact in known {
-            if best.is_none_or(|b| fact.applies && !b.applies || fact.applies == b.applies && newer(&fact.record, &b.record)) {
-                best = Some(fact);
-            }
+        match in_force_of(&known) {
+            found if found.is_empty() => Err(format!("Fact '{address}' not found.")),
+            found => Ok(found),
         }
-        best.ok_or_else(missing)
+    }
+
+    /// The one fact that `address` names.
+    pub fn find(&self, address: &str) -> Result<&Found, String> {
+        match self.find_all(address)?.as_slice() {
+            [fact] => Ok(fact),
+            several => Err(format!(
+                "there are {} facts '{address}', from histories that came together here, and none counts before the others. \
+                 `chennai memory show {address}` shows them, and `chennai memory save {address}` puts one in their place",
+                several.len()
+            )),
+        }
+    }
+}
+
+/// `facts`, which are sorted, by author and name.
+fn groups(facts: &[Found]) -> impl Iterator<Item = &[Found]> {
+    facts.chunk_by(|a, b| (a.record.key(), &a.payload().name) == (b.record.key(), &b.payload().name))
+}
+
+/// Those that count of the facts of one name and author, before all others those about this commit.
+pub fn in_force_of<'a>(facts: &[&'a Found]) -> Vec<&'a Found> {
+    let here = facts.iter().any(|f| f.applies);
+    let facts: Vec<&Found> = facts.iter().copied().filter(|f| f.applies == here).collect();
+    strongest(&facts.iter().map(|f| &f.record).collect::<Vec<_>>()).into_iter().map(|at| facts[at]).collect()
+}
+
+/// Which of `records`, all of one name and author, count.
+///
+/// Each history has its own fact about the project. Where histories came together, the one that was
+/// saved for more of them counts, and only then the last one. When neither history is a part of the
+/// other, nothing tells which is right, so all of them are given.
+fn strongest(records: &[&Record]) -> Vec<usize> {
+    let mut last: BTreeMap<&[String], usize> = BTreeMap::new();
+    let mut other: Option<usize> = None;
+    for (at, record) in records.iter().enumerate() {
+        let is_last = |kept: usize| newer(record, records[kept]);
+        if record.payload().scope != Scope::Project {
+            other = other.filter(|kept| !is_last(*kept)).or(Some(at));
+        } else if last.get(record.payload().root.as_slice()).is_none_or(|kept| is_last(*kept)) {
+            last.insert(&record.payload().root, at);
+        }
+    }
+    let inside = |one: &[String], all: &[String]| one.len() < all.len() && one.iter().all(|root| all.contains(root));
+    let mut wide: Vec<usize> = last.iter().filter(|(root, _)| !last.keys().any(|all| inside(root, all))).map(|(_, at)| *at).collect();
+    wide.sort_unstable();
+    match other {
+        Some(other) if wide.iter().all(|at| newer(records[other], records[*at])) => vec![other],
+        _ => wide,
     }
 }
 
@@ -242,6 +284,9 @@ pub enum Sent {
 pub struct There {
     tip: Option<Oid>,
     records: Vec<Record>,
+    /// Own ones about a history that no branch or tag here has, from the remote and from here. They go
+    /// along as they are, because nobody could tell here that they were lost.
+    pub kept: Vec<Record>,
     /// The names of those that are not here, or that were changed later than here.
     pub ahead: Vec<String>,
     /// Why a part of it is not known.
@@ -521,6 +566,14 @@ impl NoteStore {
         records.iter().filter(fits).cloned().collect()
     }
 
+    /// Whether each of `records` is about something in this repository as far as is known, so not when it
+    /// is about the project and its history is on no branch or tag here.
+    fn is_known_here(&self, records: &[Record]) -> Vec<bool> {
+        let of_project = |r: &Record| r.payload().scope == Scope::Project;
+        let roots = if records.iter().any(of_project) { self.all_roots() } else { None };
+        records.iter().map(|r| !of_project(r) || roots.is_some_and(|roots| is_project(&r.payload().root, roots))).collect()
+    }
+
     /// The root commits of all branches and tags, since a repository can have several histories, and
     /// `None` where they are not known.
     fn all_roots(&self) -> Option<&Vec<String>> {
@@ -640,7 +693,21 @@ impl NoteStore {
             (person, record.key().to_string(), record.payload().name.clone())
         });
         let applies = self.applying(&all.iter().map(|(r, _)| r).collect::<Vec<_>>());
-        all.into_iter().zip(applies).map(|((record, author), applies)| Found { record, author, applies, shared: None }).collect()
+        let found = |((record, author), applies)| Found { record, author, applies, shared: None, one_of: None };
+        let mut facts: Vec<Found> = all.into_iter().zip(applies).map(found).collect();
+        let mut several: Vec<(usize, usize)> = Vec::new();
+        let mut start = 0;
+        for group in groups(&facts) {
+            let here = group.iter().any(|f| f.applies);
+            let at: Vec<usize> = (0..group.len()).filter(|at| group[*at].applies == here).collect();
+            let count = strongest(&at.iter().map(|at| &group[*at].record).collect::<Vec<_>>());
+            if count.len() > 1 {
+                several.extend(count.iter().map(|place| (start + at[*place], count.len())));
+            }
+            start += group.len();
+        }
+        several.into_iter().for_each(|(at, count)| facts[at].one_of = Some(count));
+        facts
     }
 
     /// The records of somebody else, from every remote that they were fetched from.

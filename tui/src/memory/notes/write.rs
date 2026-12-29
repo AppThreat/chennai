@@ -201,6 +201,7 @@ impl NoteStore {
         let gone = |r: &&FileRef| !self.repo.top().join(&r.path).exists();
         let missing: Vec<String> = refs.iter().filter(gone).map(|r| self.place_of(r)).collect();
         let mut saved = Saved::default();
+        let shared = current(&self.own(Audience::Shared)?);
         self.change(Audience::Private, false, |own| {
             if fact.by_agent {
                 self.refuse_words_of_user(own, &name)?;
@@ -218,12 +219,15 @@ impl NoteStore {
                 }
                 None => same.iter().zip(self.applying(&same)).filter(|(_, applies)| *applies).map(|(r, _)| *r).collect(),
             };
-            let mut old: Option<&Record> = None;
-            for record in same {
-                if old.is_none_or(|old| newer(record, old)) {
-                    old = Some(record);
-                }
-            }
+            let count = strongest(&same);
+            // Where nothing tells which fact counts, the new one is about all of the history that is
+            // here, and so takes the place of all of them. A shared one can be the other one.
+            let several = matches!(spot, None | Some(Spot { scope: Scope::Project, root: None, .. })) && {
+                let shared: Vec<&Record> = shared.iter().filter(|r| r.payload().name == name).collect();
+                let here = shared.iter().zip(self.applying(&shared)).filter(|(_, applies)| *applies).map(|(r, _)| *r);
+                strongest(&same.iter().copied().chain(here).collect::<Vec<_>>()).len() > 1
+            };
+            let old = count.first().filter(|_| !several).map(|at| same[*at]);
             let spot = match (&spot, old) {
                 (Some(spot), Some(old)) if spot.scope == Scope::Project => Spot::of(old.payload()),
                 (Some(spot), _) => spot.clone(),
@@ -296,7 +300,9 @@ impl NoteStore {
         let count = old.len();
         // An older one of the same name that is about a part of the project would count again.
         let hidden = |r: &&Record| {
-            let below = |g: &&Record| g.payload().name == r.payload().name && g.payload().scope == Scope::Project && newer(g, r);
+            let below = |g: &&Record| {
+                g.payload().name == r.payload().name && g.payload().scope == Scope::Project && strongest(&[*g, *r]) == [0]
+            };
             r.payload().scope == Scope::Project && !old.contains(r) && old.iter().any(below)
         };
         let hidden: Vec<&Record> = held.iter().filter(hidden).collect();

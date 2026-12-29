@@ -7,14 +7,14 @@
 use crate::memory::repo::REPOSITORY_VARS;
 use crate::shared::programs::RealPath;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use crate::shared::run::{Errors, Launch, Running, Tool};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_OUTPUT_BYTES: usize = 32 * 1024; // 32 KiB per tool call
 const TOOL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -365,65 +365,129 @@ const MAX_FACTS: usize = 16 * 1024 * 1024;
 const EMPTY_TREES: [&str; 2] =
     ["4b825dc642cb6eb9a060e54bf8d69288fbee4904", "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"];
 
-/// The objects of the memory for the folder, refs and commit that they were asked for last.
+/// How many commits of the memory are looked at together. A ref with more has only its commits up to
+/// this number and its present state listed: chennai seldom writes so many, and a ref that somebody
+/// planted can lead to the whole history of the project.
+const MAX_FACT_COMMITS: usize = 5_000;
+/// The most that git may print about what the commit that is checked out goes back to.
+const MAX_HISTORY: usize = 128 * 1024 * 1024;
+
+/// The objects of the memory for the folder and refs that they were asked for last.
 type FactObjects = (PathBuf, String, Arc<HashSet<String>>);
 static FACT_OBJECTS: Mutex<Option<FactObjects>> = Mutex::new(None);
+
+/// Questions to git about the memory, all together within a time.
+struct FactGit<'a> {
+    git: &'a Hardened,
+    source_root: &'a Path,
+    until: Instant,
+}
+
+impl FactGit<'_> {
+    /// What git printed, or in the inner error why it failed. The outer one is that of a program that
+    /// did not end or printed more than `most`.
+    fn ask(&self, args: &[&str], input: Option<String>, most: usize) -> std::io::Result<Result<String, String>> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        let output = self.git.command(self.source_root).args(args).output_within(input.map(String::into_bytes), left, most)?;
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
+        Ok(if output.status.success() { Ok(text(&output.stdout)) } else { Err(text(&output.stderr)) })
+    }
+
+    /// The full id of `rev`, when there is such an object.
+    fn id_of(&self, rev: &str) -> Result<Option<String>, String> {
+        Ok(self.ask(&["rev-parse", "--verify", "--quiet", rev], None, MAX_FACTS).map_err(|e| e.to_string())?.ok())
+    }
+
+    /// Add the ids of what `tips` lead to. What belongs to the project as well is not left out here,
+    /// since notes have an old time, for which git would walk the whole history.
+    fn list(&self, tips: &[&str], ids: &mut HashSet<String>) -> Result<(), String> {
+        let input = || Some(format!("{}\n", tips.join("\n")));
+        // `None` when there is too much.
+        let mut add = |args: &[&str]| -> Result<Option<usize>, String> {
+            match self.ask(&[&["rev-list", "--ignore-missing", "--stdin"], args].concat(), input(), MAX_FACTS) {
+                Ok(listed) => {
+                    let listed = listed?;
+                    ids.extend(listed.lines().filter_map(|line| line.split(' ').next()).map(str::to_string));
+                    Ok(Some(listed.lines().count()))
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => Ok(None),
+                Err(e) => Err(e.to_string()),
+            }
+        };
+        let count = add(&[&format!("--max-count={}", MAX_FACT_COMMITS + 1)])?;
+        if count.is_some_and(|count| count <= MAX_FACT_COMMITS) && add(&["--objects"])?.is_some() {
+            return Ok(());
+        }
+        // One planted ref must not keep the others from being listed.
+        if tips.len() > 1 {
+            let (one, other) = tips.split_at(tips.len() / 2);
+            self.list(one, ids)?;
+            return self.list(other, ids);
+        }
+        add(&["--objects", "--max-count=1"]).map(drop)
+    }
+
+    /// Whether the commit that is checked out leads to the object `id`.
+    fn is_of_project(&self, id: &str) -> Result<bool, String> {
+        let Some(head) = self.id_of("HEAD^{commit}")? else { return Ok(false) };
+        if let Some(commit) = self.id_of(&format!("{id}^{{commit}}"))? {
+            let asked = self.ask(&["merge-base", "--is-ancestor", &commit, &head], None, MAX_FACTS);
+            return Ok(asked.map_err(|e| e.to_string())?.is_ok());
+        }
+        // Only the bare id of a file or folder gets here, and only when the memory has it too.
+        let listed = self.ask(&["rev-list", "--objects", &head], None, MAX_HISTORY).map_err(|e| e.to_string())??;
+        Ok(listed.lines().any(|line| line.split(' ').next() == Some(id)))
+    }
+}
 
 /// Refuse a revision when an object that it stands for belongs to the project memory. What git prints is
 /// never looked through: a file of the project can hold the same words, and has to be read.
 ///
 /// What the commit that is checked out goes back to is not of the memory, whatever a ref says, so that
-/// a project cannot hide its own code behind one.
+/// a project cannot hide its own code behind one. That is asked only about an object that is in both,
+/// because it can take a walk through the whole history.
 fn refuse_facts(git: &Hardened, source_root: &Path, rev: &str) -> Result<(), String> {
-    let unknown = |why: &str| {
+    let unknown = |why: String| {
         format!("Whether '{rev}' belongs to the project memory in {FACT_REFS} is not known, so it is not shown: {why}")
     };
-    // What git printed, or in the inner error why it failed.
-    let ask = |args: &[&str], input: Option<String>| -> Result<Result<String, String>, String> {
-        let output = git.command(source_root).args(args).output_within(input.map(String::into_bytes), FACTS_TIMEOUT, MAX_FACTS);
-        let output = output.map_err(|e| unknown(&e.to_string()))?;
-        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        match output.status.success() {
-            true => Ok(Ok(text)),
-            false => Ok(Err(String::from_utf8_lossy(&output.stderr).trim().to_string())),
-        }
-    };
+    let git = FactGit { git, source_root, until: Instant::now() + FACTS_TIMEOUT };
+    let ask = |args: &[&str]| git.ask(args, None, MAX_FACTS).map_err(|e| unknown(e.to_string()));
     // Where git cannot tell the refs, the command itself fails as well.
-    let refs = ask(&["for-each-ref", "--format=%(objectname)", FACT_REFS], None)?.unwrap_or_default();
+    let refs = ask(&["for-each-ref", "--format=%(objectname)", FACT_REFS])?.unwrap_or_default();
     if refs.is_empty() {
         return Ok(());
     }
-    let head = ask(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], None)?.ok();
     // `^` stands before what a range leaves out, which a diff shows too.
-    let named = ask(&["rev-parse", "--revs-only", rev], None)?.map_err(|why| format!("git: {why}"))?;
-    let named: Vec<&str> = named.lines().map(|id| id.trim_start_matches('^')).collect();
+    let named = ask(&["rev-parse", "--revs-only", rev])?.map_err(|why| format!("git: {why}"))?;
+    let mut named: Vec<String> = named.lines().map(|id| id.trim_start_matches('^').to_string()).collect();
     if named.is_empty() {
         return Err(format!("'{rev}' is not a revision of this repository"));
     }
-    let asked = format!("{refs}\n{}", head.map(|head| format!("^{head}\n")).unwrap_or_default());
     let known = FACT_OBJECTS.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    let facts = match known.filter(|(root, about, _)| root == source_root && *about == asked) {
+    let facts = match known.filter(|(root, about, _)| root == source_root && *about == refs) {
         Some((.., facts)) => facts,
         None => {
-            let listed = ask(&["rev-list", "--objects", "--ignore-missing", "--stdin"], Some(asked.clone()))?;
-            let listed = listed.map_err(|why| unknown(&why))?;
-            let ids = listed.lines().filter_map(|line| line.split(' ').next()).filter(|id| !EMPTY_TREES.contains(id));
-            let facts = Arc::new(ids.map(str::to_string).collect::<HashSet<String>>());
-            *FACT_OBJECTS.lock().unwrap_or_else(PoisonError::into_inner) = Some((source_root.to_path_buf(), asked, facts.clone()));
+            let tips: BTreeSet<&str> = refs.lines().collect();
+            let mut ids = HashSet::new();
+            git.list(&tips.into_iter().collect::<Vec<_>>(), &mut ids).map_err(unknown)?;
+            ids.retain(|id| !EMPTY_TREES.contains(&id.as_str()));
+            let facts = Arc::new(ids);
+            *FACT_OBJECTS.lock().unwrap_or_else(PoisonError::into_inner) = Some((source_root.to_path_buf(), refs, facts.clone()));
             facts
         }
     };
-    if !named.iter().any(|id| facts.contains(*id)) {
-        return Ok(());
-    }
     // A file is of the project when its commit is. A ref could be made to lead to an old one alone.
     if let ([_], Some((commit, _))) = (named.as_slice(), rev.split_once(':').filter(|(commit, _)| !commit.is_empty()))
-        && let Ok(commit) = ask(&["rev-parse", "--verify", "--quiet", commit], None)?
-        && !facts.contains(&commit)
+        && let Some(commit) = git.id_of(commit).map_err(unknown)?
     {
-        return Ok(());
+        named = vec![commit];
     }
-    Err(format!("'{rev}' is a part of the project memory in {FACT_REFS}. Use the tool project_memory to read it."))
+    for id in named.iter().filter(|id| facts.contains(*id)) {
+        if !git.is_of_project(id).map_err(unknown)? {
+            return Err(format!("'{rev}' is a part of the project memory in {FACT_REFS}. Use the tool project_memory to read it."));
+        }
+    }
+    Ok(())
 }
 
 pub fn git_diff(source_root: &Path, args: &serde_json::Value) -> Result<String, String> {

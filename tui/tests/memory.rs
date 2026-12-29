@@ -664,3 +664,97 @@ fn a_setting_that_is_not_unicode_takes_nothing_away_but_the_warning() {
     assert_eq!(alice.names(&[]), ["mine"]);
     assert!(alice.memory(&["list"]).contains("remote.origin.push"));
 }
+
+/// The first machine of Alice has a branch with a history of its own, and shared a fact about each.
+/// Bob has them both.
+fn two_histories() -> (World, User, User) {
+    let (world, alice) = World::new();
+    alice.save_and_share("main-fact", "MAINWORD");
+    alice.git(&["checkout", "-q", "--orphan", "gh-pages"]);
+    alice.git(&["commit", "-q", "--allow-empty", "-m", "pages"]);
+    alice.save_and_share("pages-fact", "PAGESWORD");
+    // The same name in both histories.
+    alice.save_and_share("both", "OF PAGES");
+    alice.git(&["push", "-q", "origin", "gh-pages"]);
+    alice.git(&["checkout", "-q", "main"]);
+    alice.save_and_share("both", "OF MAIN");
+    alice.push();
+    let bob = world.user("bob");
+    // Trust holds for a history, and he looks at both.
+    bob.memory(&["trust", &alice.key(), "--name", "Alice", "--everywhere"]);
+    bob.pull();
+    (world, alice, bob)
+}
+
+/// What the remote has of `key`, line by line.
+fn lines_at_remote(world: &World, key: &str) -> Vec<String> {
+    let (nobody, name) = (world.nobody(), format!("refs/notes/chennai/shared/{key}"));
+    let tree = nobody.git(&["-C", "remote.git", "ls-tree", "-r", &name]);
+    let blobs = tree.lines().map(|line| line.split('\t').next().unwrap().rsplit(' ').next().unwrap().to_string());
+    let mut lines: Vec<String> =
+        blobs.flat_map(|blob| nobody.git(&["-C", "remote.git", "cat-file", "blob", &blob]).lines().map(str::to_string).collect::<Vec<_>>()).collect();
+    lines.sort();
+    lines
+}
+
+#[test]
+fn a_clone_of_one_branch_loses_no_fact_about_another() {
+    let (world, alice, bob) = two_histories();
+    let key = alice.key();
+    let before = lines_at_remote(&world, &key);
+    let second = world.machine_of("second", "alice");
+    second.git(&["branch", "-r", "-d", "origin/gh-pages"]);
+    second.git(&["config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main"]);
+    let said = second.pull();
+    assert!(said.contains("2 fact(s) are about a history that no branch or tag here has"), "{said}");
+    let own = second.names(&["--all"]);
+    assert!(own.contains(&"main-fact".into()) && !own.contains(&"pages-fact".into()), "{own:?}");
+    second.save_and_share("from-second", "x");
+    let said = second.push();
+    assert!(said.contains("kept there, about another history: both, pages-fact"), "{said}");
+    assert!(!said.contains("PAGESWORD"), "{said}");
+    let after = lines_at_remote(&world, &key);
+    assert!(before.iter().all(|line| after.contains(line)) && after.len() == before.len() + 1);
+
+    // Everybody else goes on, and has the facts of the branch where that is checked out.
+    bob.pull();
+    alice.pull();
+    assert!(alice.push().contains("already"));
+    assert_eq!(bob.names(&[]).len(), 3);
+    for user in [&alice, &bob] {
+        user.git(&["checkout", "-q", "gh-pages"]);
+        assert_eq!(user.names(&[]).len(), 2);
+    }
+    assert!(bob.memory(&["show", &address("both", &key)]).contains("OF PAGES"));
+}
+
+#[test]
+fn a_push_after_a_branch_was_deleted_loses_no_fact_about_it() {
+    let (world, alice, bob) = two_histories();
+    let key = alice.key();
+    alice.git(&["branch", "-q", "-D", "gh-pages"]);
+    alice.git(&["branch", "-q", "-r", "-d", "origin/gh-pages"]);
+    alice.save_and_share("later", "x");
+    let sent = alice.json(&["push", "origin", "--yes", "--allow-local-remote"]);
+    assert_eq!(sent["kept"], json!(["both", "pages-fact"]));
+    assert_eq!(lines_at_remote(&world, &key).len(), 5);
+    bob.pull();
+    assert_eq!(bob.names(&[]).len(), 3);
+    // One that was never sent goes too, and is shown before.
+    alice.git(&["checkout", "-q", "--orphan", "gone"]);
+    alice.git(&["commit", "-q", "--allow-empty", "-m", "gone"]);
+    alice.save_and_share("of-gone", "GONEWORD");
+    alice.git(&["checkout", "-q", "main"]);
+    alice.git(&["branch", "-q", "-D", "gone"]);
+    assert!(alice.push().contains("GONEWORD"));
+    let said = bob.pull();
+    assert!(said.contains("Alice: 1 fact(s) are about a history"), "{said}");
+    assert!(alice.push().contains("already"));
+
+    // What is taken back there is taken back for all.
+    alice.memory(&["unshare", "pages-fact"]);
+    alice.push();
+    bob.pull();
+    bob.git(&["checkout", "-q", "gh-pages"]);
+    assert_eq!(bob.names(&[]), [address("both", &key)]);
+}

@@ -101,6 +101,12 @@ types are `project`, `finding`, `reference` and `feedback`.
 A shallow clone does not have the first commit, so facts about the whole project are not used there, and chennai says
 so. `git fetch --unshallow` gets the rest of the history.
 
+When a project takes in the history of another one, both can have a fact of the same name. The one that was saved for
+more of the first commits counts, and among those for the same ones the last change. When neither history includes the
+other, chennai does not choose: lists, searches and the prompt show both, marked `ONE OF 2 OF THIS NAME` with the first
+commit of each, and `update` refuses. `chennai memory save` with this name writes one fact for the joined history, which
+takes the place of both there. The JSON has the number in `one_of`.
+
 ## Share facts
 
 Every fact is signed with your key, which chennai makes in `~/.config/chennai/state.key`. Others see your facts when
@@ -172,6 +178,12 @@ machine sent to your shared facts. A push first looks at what the remote has of 
 were changed there later, it names them and stops: pull first. `chennai memory push origin --replace` puts yours in
 their place, and names in its question what is lost by that. Private facts do not travel.
 
+A clone can lack the history that a fact is about, for example one of a single branch, or one where you deleted
+`gh-pages`. Such facts of yours stay at the remote as they are when you push from there. The question and the result
+name them: `kept there, about another history: ...`, and the JSON has them in `kept`. `pull` says for each author how
+many facts it does not use for this reason. Your own ones are not added to the shared facts of that clone, because
+somebody else who can write to the remote could have copied them there from another project of yours.
+
 ### Remove text for good
 
 `forget` and `unshare` leave the old text in the history of the notes in your repository. These take it out:
@@ -229,10 +241,12 @@ token that `actions/checkout` uses by default.
 - What somebody wrote whom you do not trust does not get to the agent of chennai, not in a list, a count or an error.
   Its git tools print no notes beside a commit, not even your own ones, and refuse a revision that leads to an object
   below `refs/notes/chennai`, by whatever name. They do not look through what git prints, so code and commit messages
-  that look like a fact are shown and reviewed like any other. When git cannot list the objects of the notes, the tools
-  refuse revisions and say so. Another agent, or anybody else who runs git in the repository, can read all notes there.
+  that look like a fact are shown and reviewed like any other. What the checked out commit goes back to is always shown,
+  also when somebody planted a ref below `refs/notes/chennai` that leads to it. When git cannot list the objects of the
+  notes, the tools refuse revisions and say so. Another agent, or anybody else who runs git in the repository, can read all notes there.
 - A fact about the project belongs to the project with these first commits. A signed line that somebody copies from
-  another project of the same author neither replaces a fact here nor makes it forgotten.
+  another project of the same author neither replaces a fact here nor makes it forgotten. It is counted by `pull`, and
+  if it is your own, named by `push`, but it is not used.
 - git runs without the hooks, filters and helper programs of the project. A remote with settings that start a program
   is refused, and so is a remote that is a folder, unless you add `--allow-local-remote`. A folder inside of the
   project, of another working tree of it, or of a project that has it as a submodule, is refused even then. In the
@@ -259,7 +273,8 @@ token that `actions/checkout` uses by default.
 - A fetch has a time limit and no limit on its size. A hostile server can fill the disk.
 - A `.git` folder that somebody else prepared can hold a made-up history, and so make facts apply that should not.
 - The git tools of the agent know the notes that a ref still leads to. The text of a fact that was forgotten and purged
-  can be read by the full id of its old object until `git gc --prune=now` removes it.
+  can be read by the full id of its old object until `git gc --prune=now` removes it. So can an old text in notes that
+  were changed more than 5,000 times.
 - Private facts are not encrypted. Whoever can read your `.git` folder can read them.
 
 ## Speed

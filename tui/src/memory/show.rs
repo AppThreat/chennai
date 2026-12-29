@@ -43,15 +43,22 @@ fn quoted(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_default()
 }
 
+/// What is said about a fact that is one of several of its name that all count.
+fn one_of(fact: &Found) -> String {
+    let begins = |f: &Found| f.payload().root.iter().map(|root| short(root)).collect::<Vec<_>>().join(" and ");
+    fact.one_of.map_or_else(String::new, |count| format!(", ONE OF {count} OF THIS NAME, from the history that begins with {}", begins(fact)))
+}
+
 fn own_line(fact: &Found, files: &mut Option<Files>) -> String {
     let draft = fact.payload();
-    format!("- {} ({}, {}): {}", draft.name, draft.fact_type.as_str(), code(files, draft), draft.description)
+    format!("- {} ({}, {}{}): {}", draft.name, draft.fact_type.as_str(), code(files, draft), one_of(fact), draft.description)
 }
 
 fn line_of_other(fact: &Found, files: &mut Option<Files>) -> String {
     let draft = fact.payload();
     let kind = draft.fact_type.as_str();
-    format!("- {} ({kind}, commit {}, {}): {}", fact.address(), short(&draft.commit), code(files, draft), quoted(&draft.description))
+    let state = code(files, draft);
+    format!("- {} ({kind}, commit {}, {state}{}): {}", fact.address(), short(&draft.commit), one_of(fact), quoted(&draft.description))
 }
 
 /// As many of `facts` as fit into `limit` bytes, those that were changed last first, and then in the order of their
@@ -139,6 +146,19 @@ fn author(fact: &Found) -> String {
     }
 }
 
+/// The facts that one name stands for, nearly always one.
+pub fn all(notes: &NoteStore, facts: &[&Found]) -> String {
+    let each: Vec<String> = facts.iter().map(|fact| full(notes, fact)).collect();
+    match each.len() {
+        0 | 1 => each.concat(),
+        count => format!(
+            "There are {count} facts of this name, from histories that came together here. None counts before the others, so \
+             check which one holds.\n\n{}",
+            each.join("\n")
+        ),
+    }
+}
+
 /// One fact with everything about it. The text of others is marked at the start of every line.
 pub fn full(notes: &NoteStore, fact: &Found) -> String {
     let draft = fact.payload();
@@ -166,6 +186,9 @@ pub fn full(notes: &NoteStore, fact: &Found) -> String {
     row("author", author(fact));
     row("type", format!("{}, {}", draft.fact_type.as_str(), origin(draft)));
     row("about", format!("{}{}", about(draft), if fact.applies { "" } else { ", which is not what is checked out" }));
+    if fact.one_of.is_some() {
+        row("history", format!("begins with {}", draft.root.join(" and ")));
+    }
     row("commit", format!("{} (checked out when it was saved)", draft.commit));
     row("code", state);
     if !draft.refs.is_empty() {
@@ -223,7 +246,8 @@ pub fn line(fact: &Found, files: &mut Option<Files>) -> String {
         (Author::Untrusted, ..) => ", UNTRUSTED".into(),
     };
     let about = if fact.applies { about(draft) } else { format!("{}, not checked out", about(draft)) };
-    format!("{} ({}, {about}, {}{whose}): {}", fact.address(), draft.fact_type.as_str(), code(files, draft), draft.description)
+    let state = code(files, draft);
+    format!("{} ({}, {about}, {state}{whose}{}): {}", fact.address(), draft.fact_type.as_str(), one_of(fact), draft.description)
 }
 
 /// Whether `query` is in the name, the description or the text.
@@ -259,6 +283,8 @@ pub fn json(notes: &NoteStore, fact: &Found, files: &mut Option<Files>) -> Value
         "object": draft.object,
         "commit": draft.commit,
         "applies": fact.applies,
+        "one_of": fact.one_of.unwrap_or(1),
+        "root": draft.root,
         "code": code,
         "changed_files": changed,
         "source_refs": draft.refs.iter().map(|r| notes.place_of(r)).collect::<Vec<_>>(),

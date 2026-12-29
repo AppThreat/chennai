@@ -516,6 +516,52 @@ fn the_git_tools_do_not_show_the_memory() {
     assert!(show("nothing").is_err() && show("HEAD:nothing").is_err());
 }
 
+/// The first commit of the project cannot be read, so that a walk through all of its history fails.
+#[test]
+fn the_git_tools_do_not_walk_the_history_for_the_memory() {
+    let world = World::new();
+    let first = world.git(&["rev-parse", "HEAD"]);
+    world.commit("second");
+    world.commit("third");
+    world.git(&["notes", "--ref", "refs/notes/chennai/shared/x", "add", "-m", "NOTE", "HEAD"]);
+    let object = world.project.join(".git/objects").join(&first[..2]).join(&first[2..]);
+    // git makes it read-only.
+    std::fs::rename(&object, world.at("first")).unwrap();
+    std::fs::write(&object, "no commit").unwrap();
+    let show = |rev: &str| git_show(&world.project, &json!({ "rev": rev }));
+    assert!(show("HEAD").unwrap().contains("third"));
+    assert!(show("refs/notes/chennai/shared/x").is_err());
+}
+
+#[test]
+fn a_planted_ref_to_a_long_history_hides_neither_the_project_nor_the_memory() {
+    let world = World::new();
+    let mut import = String::from("blob\nmark :1\ndata 4\ncode\n");
+    for n in 0..6_000 {
+        let time = 1_700_000_000 + n;
+        import += &format!("commit refs/heads/long\ncommitter a <a@example.org> {time} +0000\ndata 1\nx\n");
+        import += if n == 0 { "M 100644 :1 code.c\n" } else { "" };
+    }
+    std::fs::write(world.at("import"), import).unwrap();
+    let mut command = world.command(&world.project, &["fast-import", "--quiet"]);
+    assert!(command.stdin(std::fs::File::open(world.at("import")).unwrap()).status().unwrap().success());
+    world.git(&["checkout", "-q", "long"]);
+    for n in 0..3 {
+        world.git(&["notes", "--ref", &format!("refs/notes/chennai/shared/{n}"), "add", "-m", &format!("NOTE {n}"), "HEAD"]);
+    }
+    world.git(&["update-ref", "refs/notes/chennai/shared/planted", "HEAD"]);
+    let show = |rev: &str| git_show(&world.project, &json!({ "rev": rev }));
+    let blob = world.git(&["rev-parse", "HEAD:code.c"]);
+    for rev in ["HEAD", "HEAD~5500", "HEAD~3:code.c", "refs/notes/chennai/shared/planted", &blob] {
+        assert!(show(rev).is_ok(), "{rev}: {:?}", show(rev));
+    }
+    for n in 0..3 {
+        let name = format!("refs/notes/chennai/shared/{n}");
+        let note = world.git(&["notes", "--ref", &name, "list", "HEAD"]);
+        assert!(show(&name).unwrap_err().contains("project_memory") && show(&note).unwrap_err().contains("project_memory"));
+    }
+}
+
 #[test]
 fn a_memory_that_cannot_be_listed_is_said_and_one_that_is_not_there_does_not_matter() {
     let world = World::new();
@@ -577,12 +623,28 @@ fn a_signed_line_of_another_project_changes_nothing_here() {
     assert_eq!(auth(), right);
     // Beside the right ones they change nothing, and in their place they are no newer state.
     send(&[ours.clone(), foreign.clone()].concat());
-    assert_eq!(pull(1, &[2]), Pulled::UpToDate);
+    assert_eq!(pull(1, &[2]), Pulled::Updated);
     assert_eq!(auth(), right);
+    // They are counted, and kept in case they are about a branch that comes later.
+    assert_eq!(store(&world, 1, &[2]).unused("origin", &key).unwrap(), 2);
     let me = store(&world, 2, &[]);
     let shared = me.to_send().unwrap();
     assert_eq!(shared, ours);
-    assert_eq!(me.look_there(&remote, &shared).unwrap().ahead, Vec::<String>::new());
+    let there = me.look_there(&remote, &shared).unwrap();
+    assert_eq!(there.ahead, Vec::<String>::new());
+    // They stay there as they are, and are none of those that the user is asked to share.
+    assert_eq!(there.kept.len(), foreign.len());
+    assert!(foreign.iter().all(|r| there.kept.contains(r)));
+    me.push(&remote, &shared, &there).unwrap();
+    let there = me.look_there(&remote, &shared).unwrap();
+    assert!(ours.iter().chain(&foreign).all(|r| there.has(r)) && there.kept.len() == foreign.len());
+    assert_eq!(me.push(&remote, &shared, &there).unwrap(), Sent::UpToDate);
+    // Where the first commits are not known, they do not get in either.
+    let shallow = world.at("shallow");
+    world.git(&["clone", "-q", "--depth", "1", &format!("file://{}", world.project.display()), shallow.to_str().unwrap()]);
+    let clone = NoteStore::with(Repo::open(&shallow).unwrap(), signer(2), Ok(Trust::default())).unwrap();
+    let there = clone.look_there(&remote, &[]).unwrap();
+    assert_eq!((there.ahead.len(), there.kept.len()), (0, ours.len() + foreign.len()));
     pull(2, &[]);
     me.take_own("origin").unwrap();
     assert_eq!(store(&world, 2, &[]).own(Audience::Shared).unwrap(), ours);
@@ -609,24 +671,41 @@ fn a_fact_stays_the_same_one_when_the_project_takes_in_another() {
     world.git(&["checkout", "-q", "main"]);
     world.git(&["merge", "-q", "--allow-unrelated-histories", "-m", "both", "other"]);
     let force = || store(&world, 1, &[]).view().unwrap().in_force().iter().map(|f| f.payload().body.clone()).collect::<Vec<_>>();
-    assert_eq!(force(), ["of the other"], "the one with the highest number");
-    for place in [Place::Same, Place::Project] {
+    // Neither counts before the other, and everybody is told so.
+    let both = store(&world, 1, &[]);
+    let mut bodies = force();
+    bodies.sort();
+    assert_eq!(bodies, ["of the other", "old"]);
+    let index = show::index(&both).unwrap();
+    assert_eq!(index.matches("ONE OF 2 OF THIS NAME").count(), 2, "{index}");
+    let (recalled, failed) = tool::run(&both, "recall", &json!({ "name": "name" }));
+    assert!(!failed && recalled.contains("There are 2 facts") && recalled.contains("of the other") && recalled.contains("old"), "{recalled}");
+    let why = command::update(&both, "name", Some("x".into()), command::About::default()).unwrap_err().to_string();
+    assert!(why.contains("there are 2 facts 'name'") && why.contains("memory save name"), "{why}");
+    let listed = command::list(&both, &command::select(&both, &command::Filter::default()).unwrap());
+    assert_eq!(listed.matches("ONE OF 2").count(), 2, "{listed}");
+
+    // One of that name is about both histories, and later changes stay with it.
+    for place in [Place::Same, Place::Project, Place::Same] {
         store(&world, 1, &[]).save(NewFact { place, ..fact("name", "new") }).unwrap();
         assert_eq!(force(), ["new"]);
     }
+    command::update(&store(&world, 1, &[]), "name", Some("newer".into()), command::About::default()).unwrap();
+    assert_eq!(force(), ["newer"]);
     store(&world, 1, &[]).save(fact("fresh", "x")).unwrap();
     world.git(&["checkout", "-q", "other"]);
-    assert_eq!(force(), ["new"], "it is still a fact of that part");
+    assert_eq!(force(), ["of the other"], "each history has its own");
     world.git(&["checkout", "-q", &first]);
     assert_eq!(force(), ["old"]);
     store(&world, 1, &[]).save(fact("name", "changed")).unwrap();
     world.git(&["checkout", "-q", "main"]);
-    assert_eq!(force().iter().filter(|text| *text != "x").collect::<Vec<_>>(), ["changed"], "the last change counts");
+    let names = || force().into_iter().filter(|text| text != "x").collect::<Vec<_>>();
+    assert_eq!(names(), ["newer"], "the one for more of the history counts before a later one");
 
     // Going, by itself or because there are too many, takes along what is older.
     let me = store(&world, 1, &[]);
     let own = me.own(Audience::Private).unwrap();
-    let newest = current(&own).into_iter().find(|r| r.payload().body == "changed").unwrap();
+    let newest = current(&own).into_iter().find(|r| r.payload().body == "newer").unwrap();
     let agent = |r: &Record, rev: u64| me.sign(Draft { fact_type: FactType::Finding, rev, updated: "2026-01-01T00:00:00Z".into(), ..Draft::clone(r.payload()) }).unwrap();
     let mut many = vec![agent(&newest, 90)];
     many.extend((0..MAX_OWN).map(|n| me.sign(Draft { name: format!("kept-{n}"), ..Draft::clone(newest.payload()) }).unwrap()));
@@ -634,7 +713,7 @@ fn a_fact_stays_the_same_one_when_the_project_takes_in_another() {
     let (gone, count) = me.evict(&union(&own, &many), &last).unwrap();
     let after = current(&union(&union(&own, &many), &gone));
     assert!(count >= 1 && !after.iter().any(|r| r.payload().name == "name"), "{count}");
-    assert_eq!(me.forget("name", Audience::Private).unwrap(), 2);
+    assert_eq!(me.forget("name", Audience::Private).unwrap(), 3);
     for commit in ["main", "other", &first] {
         world.git(&["checkout", "-q", commit]);
         assert!(force().iter().all(|text| text == "x"));

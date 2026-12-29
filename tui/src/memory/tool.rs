@@ -46,7 +46,7 @@ fn left_out(notes: &NoteStore) -> &'static str {
 
 fn recall(notes: &NoteStore, input: &Value) -> Result<String, Problem> {
     let name = required(input, "name", "recall")?;
-    Ok(show::full(notes, notes.view()?.find(name)?))
+    Ok(show::all(notes, &notes.view()?.find_all(name)?))
 }
 
 fn search(notes: &NoteStore, input: &Value) -> Result<String, Problem> {
@@ -98,7 +98,8 @@ fn save(notes: &NoteStore, input: &Value) -> Result<String, Problem> {
 
 fn delete(notes: &NoteStore, input: &Value) -> Result<String, Problem> {
     let name = required(input, "name", "delete")?;
-    let shared = notes.view()?.find(name).is_ok_and(|f| f.author == Author::Me && (f.shared.is_some() || f.payload().audience == Audience::Shared));
+    let is_shared = |f: &&Found| f.author == Author::Me && (f.shared.is_some() || f.payload().audience == Audience::Shared);
+    let shared = notes.view()?.find_all(name).is_ok_and(|facts| facts.iter().any(is_shared));
     let said = match (notes.forget_for_agent(name)?, shared) {
         (0, false) => return Err(Problem::Plain(format!("Fact '{name}' not found."))),
         (0, true) => return Err(Problem::Plain(format!("Fact '{name}' is shared, and only the user can take that back."))),

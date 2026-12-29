@@ -2,6 +2,13 @@
 
 use super::*;
 
+impl There {
+    /// Whether this very line is at the remote.
+    pub fn has(&self, record: &Record) -> bool {
+        self.records.iter().any(|r| r.line() == record.line())
+    }
+}
+
 impl NoteStore {
     /// Sign private facts again as shared ones, just as they were shown to the user. Returns how many
     /// are new or say something else than before.
@@ -34,7 +41,8 @@ impl NoteStore {
         Ok(count)
     }
 
-    /// The own shared records that a push sends.
+    /// The own shared records that the user is asked to send. Those about a history that is not here go
+    /// along in [`There::kept`].
     pub fn to_send(&self) -> Result<Vec<Record>, Problem> {
         Ok(self.of_this_project(&self.own(Audience::Shared)?))
     }
@@ -59,31 +67,48 @@ impl NoteStore {
     /// Look at the own facts at the remote, to compare them with `shared`, those of [`Self::to_send`].
     pub fn look_there(&self, remote: &Remote, shared: &[Record]) -> Result<There, Problem> {
         let there = remote.look(&self.repo, &self.key)?;
-        let mut read = match there.notes {
+        let read = match there.notes {
             Ok(notes) => read(&notes, &self.key, Audience::Shared),
-            Err(why) => return Ok(There { tip: there.tip, unread: Some(why.to_string()), ..There::default() }),
+            Err(why) => {
+                let kept = self.own(Audience::Shared)?.into_iter().filter(|r| !shared.contains(r)).collect();
+                return Ok(There { tip: there.tip, kept, unread: Some(why.to_string()), ..There::default() });
+            }
         };
         let unread = match (read.later, read.cut) {
             (true, _) => Some("a later chennai wrote some of them".to_string()),
             (_, true) => Some("there is more than is read".to_string()),
             _ => None,
         };
-        // What others put there in the name of the user is no reason to wait.
-        read.records = self.of_this_project(&read.records);
-        let ahead = union(shared, &read.records).into_iter().filter(|r| !shared.contains(r));
+        // Others can put lines there that the user signed for another project. They are no reason to wait,
+        // and cannot be told from facts about a branch that is not here, which must not get lost.
+        let (mut here, mut elsewhere) = (Vec::new(), Vec::new());
+        for (record, known) in read.records.iter().zip(self.is_known_here(&read.records)) {
+            let known = known || shared.iter().any(|r| r.payload().id() == record.payload().id());
+            if known { here.push(record.clone()) } else { elsewhere.push(record.clone()) }
+        }
+        let own: Vec<Record> = self.own(Audience::Shared)?.into_iter().filter(|r| !shared.contains(r)).collect();
+        let mut kept = union(&own, &elsewhere);
+        let mut unread = unread;
+        if notes_of(&[shared, &kept].concat()).values().any(|note| note.len() > record::MAX_NOTE) {
+            unread = unread.or(Some("facts about another history leave no room for yours".into()));
+            kept = own;
+        }
+        let ahead = union(shared, &here).into_iter().filter(|r| !shared.contains(r));
         let ahead: BTreeSet<String> = ahead.map(|r| r.payload().name.clone()).collect();
-        Ok(There { tip: there.tip, records: read.records, ahead: ahead.into_iter().collect(), unread })
+        Ok(There { tip: there.tip, records: read.records, kept, ahead: ahead.into_iter().collect(), unread })
     }
 
     /// Send `shared` as the user was shown them, in the place of what is `there`. The user has agreed to
-    /// lose what is ahead or unread there. Only these lines can go out, and nothing of the repository.
+    /// lose what is ahead or unread there. Only these lines and those that are kept there can go out, and
+    /// nothing of the repository.
     pub fn push(&self, remote: &Remote, shared: &[Record], there: &There) -> Result<Sent, Problem> {
         self.can_send()?;
         // Nobody has to be told to forget what was never sent.
         let before = self.sent_before(remote.name())?;
         let known = |r: &Record| there.records.iter().chain(&before).any(|o| o.payload().id() == r.payload().id());
-        let records: Vec<Record> = shared.iter().filter(|r| r.payload().op == Op::Set || known(r)).cloned().collect();
-        let notes = notes_of(&records);
+        let records: Vec<Record> = shared.iter().chain(&there.kept).filter(|r| r.payload().op == Op::Set || known(r)).cloned().collect();
+        // In one order on every machine, so that the same facts make the same commit.
+        let notes = notes_of(&union(&records, &[]));
         let sent = match remote.push(&self.repo, &self.key, &notes, there.tip.as_ref())? {
             Pushed::UpToDate => Sent::UpToDate,
             Pushed::Sent => Sent::Sent,
@@ -134,9 +159,9 @@ impl NoteStore {
             Err(_) if accept => Vec::new(),
             Err(why) => return Err(why),
         };
+        // A line that somebody copied from another project may go again without a word.
         let known = self.of_this_project(&known);
-        let mut new = read(notes, key, Audience::Shared);
-        new.records = self.of_this_project(&new.records);
+        let new = read(notes, key, Audience::Shared);
         if new.later {
             self.note(format!("a later chennai wrote some of the facts of {key} at {}, which are not read", remote.name()));
         }
@@ -158,11 +183,25 @@ impl NoteStore {
         })
     }
 
+    /// How many facts of `key`, as fetched from `remote`, are about a history that no branch or tag here
+    /// has. They are kept as they were fetched and are not used.
+    pub fn unused(&self, remote: &str, key: &str) -> Result<usize, Problem> {
+        let name = RefName::remote(remote, key)?;
+        let Some(tip) = self.repo.tip(&name)? else { return Ok(0) };
+        let read = self.read_ref(&name, &tip, Audience::Shared)?;
+        let known = self.is_known_here(&read.records);
+        Ok(read.records.iter().zip(known).filter(|(r, known)| r.payload().op == Op::Set && !known).count())
+    }
+
     /// Take in what was fetched of the own shared facts, which another machine of the user sent.
-    /// Returns whether there was anything new.
+    /// Returns whether there was anything new. One about a history that is not here stays at the remote:
+    /// somebody can have copied it there from another project, and it must not go on from here.
     pub fn take_own(&self, remote: &str) -> Result<bool, Problem> {
-        let theirs = self.of_this_project(&self.sent_before(remote)?);
+        let theirs = self.sent_before(remote)?;
+        let known = self.is_known_here(&theirs);
         self.change(Audience::Shared, false, |own| {
+            let mine = |r: &Record| own.iter().any(|o| o.payload().id() == r.payload().id());
+            let theirs: Vec<Record> = theirs.iter().zip(&known).filter(|(r, known)| **known || mine(r)).map(|(r, _)| r.clone()).collect();
             let all = union(own, &theirs);
             Ok(all.into_iter().filter(|r| !own.iter().any(|o| o.line() == r.line())).collect())
         })

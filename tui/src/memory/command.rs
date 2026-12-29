@@ -75,14 +75,15 @@ pub fn select(notes: &NoteStore, filter: &Filter) -> Result<Selection, Problem> 
     let said = |f: &Found| filter.query.as_ref().is_none_or(|query| show::matches(f.payload(), query));
     let mut facts: Vec<Found> = all.into_iter().filter(|f| by(f) && there(f) && typed(f) && said(f)).collect();
     // A shared fact of the user is seen beside the private one that it was made of.
-    let private: Vec<(String, String)> = facts
+    let id = |f: &Found| (f.payload().name.clone(), f.payload().object.clone(), f.payload().id().2.map(<[String]>::to_vec));
+    let private: Vec<_> = facts
         .iter()
         .filter(|f| f.author == Author::Me && f.payload().audience == Audience::Private)
-        .map(|f| (f.payload().name.clone(), f.payload().object.clone()))
+        .map(id)
         .collect();
     facts.retain(|f| {
         let shared = f.author == Author::Me && f.payload().audience == Audience::Shared;
-        !shared || !private.iter().any(|(name, object)| (name, object) == (&f.payload().name, &f.payload().object))
+        !shared || !private.contains(&id(f))
     });
     let every = filter.all || filter.untrusted || filter.commit.is_some() || filter.tag.is_some() || filter.branch.is_some();
     let before = facts.len();
@@ -111,9 +112,9 @@ pub fn list(notes: &NoteStore, selection: &Selection) -> String {
     lines.join("\n")
 }
 
-/// One fact of the user or of a trusted person.
+/// One fact of the user or of a trusted person, or all of them where nothing tells which one counts.
 pub fn show(notes: &NoteStore, name: &str) -> Result<String, Problem> {
-    Ok(show::full(notes, notes.view()?.find(name)?))
+    Ok(show::all(notes, &notes.view()?.find_all(name)?))
 }
 
 /// What a person says about a fact beside its text.
@@ -160,10 +161,10 @@ pub fn save(notes: &NoteStore, name: &str, text: String, about: About, place: Pl
 /// Change a private fact of the user. What is not given stays as it is.
 pub fn update(notes: &NoteStore, name: &str, text: Option<String>, about: About) -> Result<String, Problem> {
     let view = notes.view()?;
-    let old = view.find(name)?;
-    if old.author != Author::Me {
+    if view.find_all(name)?.iter().any(|f| f.author != Author::Me) {
         return Err(Problem::Plain(format!("'{name}' is a fact of somebody else, which only they can change")));
     }
+    let old = view.find(name)?;
     let draft = old.payload();
     let new_refs = !about.refs.is_empty() || draft.refs.is_empty();
     let refs = if about.refs.is_empty() { draft.refs.iter().map(|r| notes.place_of(r)).collect() } else { about.refs };
@@ -219,7 +220,8 @@ pub fn exposed(settings: &[String]) -> Option<String> {
 }
 
 pub fn forget(notes: &NoteStore, name: &str) -> Result<String, Problem> {
-    let shared = notes.view()?.find(name).is_ok_and(|f| f.shared.is_some() || f.payload().audience == Audience::Shared);
+    let is_shared = |f: &&Found| f.shared.is_some() || f.payload().audience == Audience::Shared;
+    let shared = notes.view()?.find_all(name).is_ok_and(|facts| facts.iter().any(is_shared));
     match (notes.forget(name, Audience::Private)?, shared) {
         (0, false) => Err(Problem::Plain(format!("Fact '{name}' not found."))),
         (0, true) => Err(Problem::Plain(format!("'{name}' is only a shared fact; `chennai memory unshare {name}` takes it back"))),

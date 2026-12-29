@@ -5,7 +5,7 @@ use super::commands::agreed;
 use chennai::agent::markdown::visible;
 use chennai::agent::memory::{Fact, FactMeta, FactStore, FactType};
 use chennai::memory::command::{self, About, Filter};
-use chennai::memory::notes::{Author, Found, NoteStore, Place, Problem, Pulled, Sent};
+use chennai::memory::notes::{Author, Found, NoteStore, Place, Problem, Pulled, Sent, in_force_of};
 use chennai::memory::record::{self, Audience, Op, Origin, Record};
 use chennai::memory::remote::Remote;
 use chennai::memory::store::{self, Opened, Store};
@@ -301,16 +301,20 @@ fn list(notes: &NoteStore, filter: &Filter) -> Result<Said, Problem> {
 }
 
 fn show_one(notes: &NoteStore, name: &str, untrusted: bool, author: Option<&str>) -> Result<Said, Problem> {
-    let said = |fact: &Found| {
-        Said::new(show::full(notes, fact), json!({ "fact": show::json(notes, fact, &mut notes.files()) }))
+    // Nearly always one. The others are there when nothing tells which of them counts.
+    let said = |facts: &[&Found]| {
+        let mut rows: Vec<Value> = facts.iter().map(|fact| show::json(notes, fact, &mut notes.files())).collect();
+        let others = rows.split_off(1.min(rows.len()));
+        Said::new(show::all(notes, facts), json!({ "fact": rows.pop(), "others_of_this_name": others }))
     };
-    let Some(author) = author else { return Ok(said(notes.view()?.find(name)?)) };
+    let Some(author) = author else { return Ok(said(&notes.view()?.find_all(name)?)) };
     let filter = Filter { author: Some(author.into()), untrusted, all: true, ..Filter::default() };
     let facts = command::select(notes, &filter)?.facts;
     let wanted = name.split('@').next().unwrap_or_default();
-    let mut named: Vec<&Found> = facts.iter().filter(|f| f.payload().name == wanted).collect();
-    named.sort_by_key(|f| (f.applies, f.payload().rev));
-    named.last().map(|fact| said(fact)).ok_or_else(|| Problem::Plain(format!("Fact '{name}' of this author not found.")))
+    match in_force_of(&facts.iter().filter(|f| f.payload().name == wanted).collect::<Vec<_>>()) {
+        found if found.is_empty() => Err(Problem::Plain(format!("Fact '{name}' of this author not found."))),
+        found => Ok(said(&found)),
+    }
 }
 
 fn purge(notes: &NoteStore, shared: bool) -> Result<String, Problem> {
@@ -366,17 +370,18 @@ fn share(notes: &NoteStore, names: &[String], findings: bool, yes: bool, json: b
     let view = notes.view()?;
     let mut facts: Vec<&Found> = Vec::new();
     for name in names {
-        let fact = view.find(name)?;
-        if fact.author != Author::Me || fact.payload().audience != Audience::Private {
-            return Err(Problem::Plain(format!("'{name}' is not a private fact of yours")));
-        }
-        if fact.payload().fact_type == FactType::Finding && !findings {
-            return Err(Problem::Plain(format!(
-                "'{name}' is about a finding, and can tell others of a weakness that is not fixed; add --findings to share it"
-            )));
-        }
-        if !facts.iter().any(|f| f.record == fact.record) {
-            facts.push(fact);
+        for fact in view.find_all(name)? {
+            if fact.author != Author::Me || fact.payload().audience != Audience::Private {
+                return Err(Problem::Plain(format!("'{name}' is not a private fact of yours")));
+            }
+            if fact.payload().fact_type == FactType::Finding && !findings {
+                return Err(Problem::Plain(format!(
+                    "'{name}' is about a finding, and can tell others of a weakness that is not fixed; add --findings to share it"
+                )));
+            }
+            if !facts.iter().any(|f| f.record == fact.record) {
+                facts.push(fact);
+            }
         }
     }
     let exposing = remote::exposing(notes.repo())?;
@@ -404,7 +409,7 @@ fn push(notes: &NoteStore, name: &str, replace: bool, yes: bool, local: bool, js
     can_ask("push", yes, json)?;
     notes.can_send()?;
     let shared = notes.to_send()?;
-    if shared.is_empty() {
+    if notes.own(Audience::Shared)?.is_empty() {
         return Err(Problem::Plain("nothing is shared yet; `chennai memory share <name>` does that".into()));
     }
     let remote = open_remote(notes, name, local)?;
@@ -424,8 +429,10 @@ fn push(notes: &NoteStore, name: &str, replace: bool, yes: bool, local: bool, js
     let is_new = |r: &Record| !before.iter().any(|b| b.line() == r.line());
     let facts: Vec<&Record> = shared.iter().filter(|r| r.payload().op == Op::Set).collect();
     if !json {
-        for record in facts.iter().filter(|r| is_new(r)) {
-            let fact = Found { record: (*record).clone(), author: Author::Me, applies: true, shared: None };
+        // Of what is kept, only that which goes there for the first time has to be read.
+        let first = there.kept.iter().filter(|r| r.payload().op == Op::Set && is_new(r) && !there.has(r));
+        for (record, applies) in facts.iter().filter(|r| is_new(r)).map(|r| (*r, true)).chain(first.map(|r| (r, false))) {
+            let fact = Found { record: record.clone(), author: Author::Me, applies, shared: None, one_of: None };
             println!("{}", visible(&shown(notes, &fact)));
         }
         println!("----");
@@ -436,26 +443,32 @@ fn push(notes: &NoteStore, name: &str, replace: bool, yes: bool, local: bool, js
         };
         named("Sent before, and still the same", facts.iter().filter(|r| !is_new(r)).map(|r| r.payload().name.as_str()).collect());
         let was_sent = |r: &&Record| before.iter().any(|b| b.payload().op == Op::Set && b.payload().name == r.payload().name);
-        let forgotten = shared.iter().filter(|r| r.payload().op == Op::Forget && is_new(r));
+        let forgotten = shared.iter().chain(&there.kept).filter(|r| r.payload().op == Op::Forget && is_new(r));
         named("Others are told to forget", forgotten.filter(was_sent).map(|r| r.payload().name.as_str()).collect());
         println!("Everybody who can read {} gets these facts, signed with your key {}.", remote.push_destination(), notes.key());
         lost.iter().for_each(|lost| println!("{}\nThey are given up there.", visible(lost)));
         command::exposed(remote.exposing()).into_iter().for_each(|warning| println!("{warning}"));
     }
+    let kept: BTreeSet<&str> = there.kept.iter().filter(|r| r.payload().op == Op::Set).map(|r| r.payload().name.as_str()).collect();
+    let kept: Vec<&str> = kept.into_iter().collect();
+    let keeping = match kept.is_empty() {
+        true => String::new(),
+        false => format!(" (kept there, about another history: {})", kept.join(", ")),
+    };
     let question = match (&lost, ahead.is_empty()) {
-        (None, _) => format!("Send them to {}?", remote.push_destination()),
-        (Some(_), false) => format!("Send them to {} and lose {ahead} there?", remote.push_destination()),
-        (Some(_), true) => format!("Send them to {} and lose what cannot be read there?", remote.push_destination()),
+        (None, _) => format!("Send them to {}{keeping}?", remote.push_destination()),
+        (Some(_), false) => format!("Send them to {} and lose {ahead} there{keeping}?", remote.push_destination()),
+        (Some(_), true) => format!("Send them to {} and lose what cannot be read there{keeping}?", remote.push_destination()),
     };
     may("push", &question, yes)?;
     let text = match notes.push(&remote, &shared, &there)? {
-        Sent::UpToDate => "the remote has all of it already".to_string(),
-        Sent::Sent => format!("{} fact(s) are at {} now", facts.len(), remote.push_destination()),
+        Sent::UpToDate => format!("the remote has all of it already{keeping}"),
+        Sent::Sent => format!("{} fact(s) are at {} now{keeping}", facts.len(), remote.push_destination()),
         Sent::Moved => return Err(Problem::Plain("the remote changed meanwhile; try again".into())),
         Sent::Rejected(why) => return Err(Problem::Plain(format!("the remote did not take it\n{why}"))),
     };
     let sent: Vec<&str> = facts.iter().map(|r| r.payload().name.as_str()).collect();
-    Ok(Said::new(text, json!({ "destination": remote.push_destination(), "facts": sent, "replaced": there.ahead, "exposing": remote.exposing() })))
+    Ok(Said::new(text, json!({ "destination": remote.push_destination(), "facts": sent, "kept": kept, "replaced": there.ahead, "exposing": remote.exposing() })))
 }
 
 fn load_trust() -> Result<Trust, String> {
@@ -510,9 +523,14 @@ fn pull(notes: &NoteStore, name: &str, from: &[String], accept: &[String], local
         if key == notes.key() && !bad && word != "missing" && notes.take_own(remote.name())? {
             lines.push("your facts from another machine were added to the shared ones here".into());
         }
+        let unused = if bad || word == "missing" { 0 } else { notes.unused(remote.name(), &key)? };
+        if unused > 0 {
+            let stay = if key == notes.key() { "they stay at the remote, also when you push" } else { "they are kept and not used" };
+            lines.push(format!("{who}: {unused} fact(s) are about a history that no branch or tag here has; {stay}"));
+        }
         let name = trusted.iter().find(|(k, _)| *k == key).map(|(_, name)| name);
         let gone = if let Pulled::WentBack(gone) = &pulled { gone.as_slice() } else { &[] };
-        rows.push(json!({ "key": key, "name": name, "own": key == notes.key(), "trusted": known(&key), "result": word, "gone": gone }));
+        rows.push(json!({ "key": key, "name": name, "own": key == notes.key(), "trusted": known(&key), "result": word, "gone": gone, "unused": unused }));
     }
     let unknown: Vec<&str> = there.found.iter().map(|(key, _)| key.as_str()).filter(|key| record::is_key(key) && !known(key)).collect();
     if !unknown.is_empty() {
