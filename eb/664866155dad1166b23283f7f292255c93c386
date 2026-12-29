@@ -1,0 +1,31 @@
+tui/src/reviews/model.rs
+  s_0ee19365910653::t_caa22b8401c717 237-251,306,311,316,319-326
+  s_0ee19365910653::t_b04b37ea00de1c 512-516
+  s_0ee19365910653::t_1db8b846c7ceef 511
+docs/review.md
+  s_0ee19365910653::t_b04b37ea00de1c 21
+tui/src/reviews/tests.rs
+  s_0ee19365910653::t_b04b37ea00de1c 189-196
+tui/src/ui/review.rs
+  s_0ee19365910653::t_b04b37ea00de1c 83
+tui/agents/roles/change-reader.md
+  s_0ee19365910653::t_caa22b8401c717 3
+tui/src/reviews/show.rs
+  s_0ee19365910653::t_b04b37ea00de1c 36-52,80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "eb664866155dad1166b23283f7f292255c93c386",
+  "prompts": {},
+  "sessions": {
+    "s_0ee19365910653": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "46ff764a-a846-4795-b896-768342cc7cb7",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
