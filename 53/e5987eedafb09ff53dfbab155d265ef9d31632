@@ -1,0 +1,59 @@
+tui/src/app.rs
+  s_0683cc2ca4b79a::t_56c92529acd9e1 42,63,422-425,556-557
+tui/src/app/report.rs
+  s_0683cc2ca4b79a::t_af1e7dba59890a 56-60
+tui/src/app/review.rs
+  s_0683cc2ca4b79a::t_f2f380f2e74145 1-402
+tui/src/app/review/tests.rs
+  s_0683cc2ca4b79a::t_83e88b9cda6b92 1-280
+tui/src/cli/sessions.rs
+  s_0683cc2ca4b79a::t_affb435ca1a6b6 9,11,16-17,36-37,89-91,97-110,171-197,208,284-286,417,497-531,619-622,645-659,705-711
+tui/src/cli/sessions/tests.rs
+  s_0683cc2ca4b79a::t_80b598a7a3a289 228-307
+tui/src/cli/terminal.rs
+  s_0683cc2ca4b79a::t_3be9406afba19e 21-24,179-187,198,266,275,398,536,540,579,594
+tui/src/driver.rs
+  s_0683cc2ca4b79a::t_04ddf350afa03f 157
+tui/src/hub/jobs.rs
+  s_0683cc2ca4b79a::t_60939c94430c98 31-32,46-48,553
+tui/src/hub/mod.rs
+  s_0683cc2ca4b79a::t_ce4fe78e47bb20 250-251
+tui/src/hub/tests.rs
+  s_0683cc2ca4b79a::t_b1775571297dd0 220-223
+tui/src/keys.rs
+  s_0683cc2ca4b79a::t_3c4c07d36b0e52 4,36-41,57,67-69,99-101,168-169,374-400,510-517,610-612,672-677,695,729-735,755,799,914,1020-1026
+tui/src/keys/tests.rs
+  s_0683cc2ca4b79a::t_06af310437d829 92-99,125
+tui/src/reviews/mod.rs
+  s_0683cc2ca4b79a::t_c4803378f1bfc3 149-150,152,154,158-166
+tui/src/reviews/page.rs
+  s_0683cc2ca4b79a::t_2749e02e8bea4b 227-240
+tui/src/reviews/tests.rs
+  s_0683cc2ca4b79a::t_768cdfd05a17f3 94-105
+tui/src/ui/help.rs
+  s_0683cc2ca4b79a::t_dc36238d4b67bf 69
+tui/src/ui/mod.rs
+  s_0683cc2ca4b79a::t_a22bfdad1eb646 19,62,347-355,358
+tui/src/ui/review.rs
+  s_0683cc2ca4b79a::t_dbc4cf849ab51d 1-505
+tui/src/ui/review/tests.rs
+  s_0683cc2ca4b79a::t_230fccc84124f4 1-148
+tui/src/ui/sessions.rs
+  s_0683cc2ca4b79a::t_83eabd0d769ad8 12,37-38,49-83,492,502,534,581-641
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "53e5987eedafb09ff53dfbab155d265ef9d31632",
+  "prompts": {},
+  "sessions": {
+    "s_0683cc2ca4b79a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a61d5635-5f7b-46af-a08f-0eeeeead3b9e",
+        "model": "unknown"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
