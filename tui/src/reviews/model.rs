@@ -234,6 +234,9 @@ pub struct Read {
     pub notes: Vec<String>,
 }
 
+/// The remarks on one part, and why the reading of it stopped before it was done.
+type PartRead = (Vec<Remark>, Option<Stopped>);
+
 /// Let the model read the whole change, a part at a time.
 pub fn read(ctx: &AgentCtx, opened: &Opened, files: &[File]) -> Result<Read, String> {
     let (parts, skipped) = parts(files);
@@ -245,7 +248,7 @@ pub fn read(ctx: &AgentCtx, opened: &Opened, files: &[File]) -> Result<Read, Str
     }
     let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let budget = ctx.token_budget * 3 / 4 / (parts.len().max(1) as u64);
-    let results: Mutex<BTreeMap<usize, (Vec<Remark>, Option<Stopped>)>> = Mutex::default();
+    let results: Mutex<BTreeMap<usize, PartRead>> = Mutex::default();
     let work = || {
         loop {
             let at = next.fetch_add(1, Ordering::SeqCst);
@@ -278,8 +281,7 @@ pub fn read(ctx: &AgentCtx, opened: &Opened, files: &[File]) -> Result<Read, Str
     Ok(read)
 }
 
-/// The remarks on one part, and why the reading of it stopped before it was done.
-fn read_part(ctx: &AgentCtx, opened: &Opened, files: &[File], part: &str, budget: u64) -> (Vec<Remark>, Option<Stopped>) {
+fn read_part(ctx: &AgentCtx, opened: &Opened, files: &[File], part: &str, budget: u64) -> PartRead {
     let names: Vec<&str> = files.iter().take(200).map(|f| f.name.as_str()).collect();
     let about = format!("{}\n{}", opened.subject.title, opened.description);
     let about = crate::agent::markdown::clip(&redact_secrets(about.trim()), MAX_DESCRIPTION);

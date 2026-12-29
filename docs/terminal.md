@@ -65,6 +65,23 @@ line says "code changed since the analysis", and `S` (also "Scan again" in the p
 
 A session opens the analysis that is there and compares it with the code beside the screen. When files have changed, or the folder was moved, chennai says so, analyzes the code again and then replaces the findings. `:analyze` does this on request. An atom or a report that you made yourself is used as it is.
 
+### Reviewing a change
+
+Ctrl+T `c` asks what to [review](review.md) and lists the open pull requests of the repository. Enter without an answer reviews your changes since the default branch. `:review 26` does the same from the REPL. The review runs beside the interface, and Enter on the workflows page opens it.
+
+The page shows the diff with each remark below its line and the exact columns marked. Nothing is posted until you press `P` and then `y`.
+
+| Key | Action |
+| --- | --- |
+| `n` / `p` | Next or previous remark |
+| Space | Choose whether the remark is posted |
+| `e` | Change its words |
+| `c` | Write a remark of your own on this line |
+| Enter | Fold or unfold the file |
+| `o` | Open the line in your editor |
+| `P` | Post the chosen remarks on GitHub, after a question |
+| Esc | Close the page |
+
 ## The palette
 
 Ctrl+P searches everything by what it does or says: views, keys, REPL commands, BOM components, project memory, session files, starter questions, slash commands, tools and findings. Enter runs the chosen entry.
@@ -160,6 +177,7 @@ The keys after Ctrl+T:
 | `r` | Write a patch for the chosen finding |
 | `q` | Ask several agents a question |
 | `b` | Make an SBOM |
+| `c` | [Review](#reviewing-a-change) a pull request, a commit or your changes |
 | `j` | Open the workflows page |
 | `k` | Stop the workflows of this project |
 | `v` | Open the agent in [a pane of its own](terminals.md#a-pane-for-the-agent), also `:agent-pane` |
