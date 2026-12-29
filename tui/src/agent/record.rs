@@ -233,6 +233,8 @@ pub struct RunRecord {
     pub evidence: Option<std::sync::Arc<crate::evidence::Evidence>>,
     /// What the rules of the scan did not report and could not look at, in sentences.
     pub scan_notes: Vec<String>,
+    /// The roles that the project keeps from the orchestrator, in a sentence.
+    pub roles_left_out: Option<String>,
     /// The files that an analyzer read only in part.
     pub read_in_part: std::collections::BTreeSet<String>,
     /// The paths of the rules that have a check or a change by the project's own code.

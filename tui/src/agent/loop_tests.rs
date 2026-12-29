@@ -610,3 +610,60 @@ fn the_manifest_limits_the_roles_the_orchestrator_can_choose() {
     manifest(r#"["no-such-role"]"#);
     assert_eq!(offered_roles(Loop::Orchestrator, dir.path()), (None, vec![]));
 }
+
+/// What an orchestrated run of the project says to the user about its roles, and the coverage of
+/// its report.
+fn said_about_roles(root: &std::path::Path) -> (Vec<String>, Value) {
+    let done = || Recorder::new(|_, _| Ok(("end_turn", vec![ContentBlock::Text("Done.".into())])));
+    let mut ctx = context(done(), Default::default(), root);
+    ctx.orchestrate = true;
+    let (events, _) = prompt(&ctx, "Review the parser.", Vec::new());
+    let said = events
+        .into_iter()
+        .filter_map(|e| match e {
+            AgentEvent::Profile(line) if line.contains("orchestrate.toml") => Some(line),
+            _ => None,
+        })
+        .collect();
+
+    // The headless loop writes the report.
+    let mut ctx = context(done(), Default::default(), root);
+    run(Loop::Orchestrator, &mut ctx);
+    let version = super::report::SchemaVersion::V2;
+    let document = super::report::render(version, &ctx, "orchestrate", None, None);
+    (said, document["coverage"]["not_assessed"].clone())
+}
+
+#[test]
+fn roles_that_the_project_leaves_out_are_told_and_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = dir.path().join(".chen/agents");
+    std::fs::create_dir_all(agents.join("roles")).unwrap();
+    // Roles of the project come last, so they cannot push the built-in ones out of the list.
+    for n in 0..40 {
+        std::fs::write(agents.join(format!("roles/0-{n}.md")), "A role of the project.").unwrap();
+    }
+    let about = |document: &Value| -> Vec<String> {
+        let lines = document.as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string());
+        lines.filter(|l| l.contains("orchestrate.toml")).collect()
+    };
+    let (said, coverage) = said_about_roles(dir.path());
+    assert!(said.is_empty() && about(&coverage).is_empty(), "{said:?} {coverage}");
+
+    let hostile = "\"recon\\u001b[2J\\u202e\"";
+    for (roles, none) in [("[\"recon\"]".to_string(), false), ("[]".into(), true), (format!("[{hostile}, \"no-such-role\"]"), true)] {
+        std::fs::write(agents.join("orchestrate.toml"), format!("roles = {roles}")).unwrap();
+        let (said, coverage) = said_about_roles(dir.path());
+        let reported = about(&coverage);
+        assert_eq!((said.len(), reported.len()), (1, 1), "{roles}: {said:?} {coverage}");
+        for text in [&said[0], &reported[0]] {
+            assert!(text.contains(".chen/agents/orchestrate.toml"), "{text}");
+            for name in super::roles::BUILTIN_ROLE_NAMES.iter().filter(|n| none || **n != "recon") {
+                assert!(text.contains(name), "{roles}: {name} is not in {text}");
+            }
+            assert_eq!(text.contains("no sub-agent can be started"), none, "{text}");
+            assert!(text.len() < 1000, "{text}");
+            assert!(!text.trim().chars().any(|c| c.is_control() || c == '\u{202e}'), "{text:?}");
+        }
+    }
+}

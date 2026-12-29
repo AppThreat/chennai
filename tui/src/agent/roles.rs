@@ -164,6 +164,38 @@ fn spawnable_roles_impl(base: &Path, manifest: &OrchestrateManifest, user_dir: O
     }
 }
 
+/// How many roles that were left out are named. A project can have any number of its own.
+const NAMED: usize = 30;
+
+/// What the `roles` of `manifest` keep from the orchestrator, in a sentence for the user and the
+/// report. The file belongs to the analyzed project, which can want less to be looked at. Names of
+/// roles have a fixed form ([`is_valid_role_name`]), so the text is safe for a terminal.
+pub fn roles_left_out(base: &Path, manifest: &OrchestrateManifest) -> Option<String> {
+    manifest.roles.as_ref()?;
+    let kept = spawnable_roles(base, manifest);
+    let mut left_out: Vec<(String, RoleSource)> = discover_roles(base)
+        .into_iter()
+        .filter(|(name, _)| !kept.contains(name) && !VERIFICATION_STAGES.contains(&name.as_str()))
+        .collect();
+    if left_out.is_empty() {
+        return None;
+    }
+    // Those of the project come last, so that they cannot hide the others behind the limit.
+    left_out.sort_by_key(|(name, source)| {
+        (!BUILTIN_ROLE_NAMES.contains(&name.as_str()), *source == RoleSource::ProjectLocal)
+    });
+    let names: Vec<&str> = left_out.iter().take(NAMED).map(|(name, _)| name.as_str()).collect();
+    let more = match left_out.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    let none = if kept.is_empty() { " It names no role that exists, so no sub-agent can be started." } else { "" };
+    Some(format!(
+        "The project's file {MANIFEST} leaves out these roles, so what they look for is not assessed: {}{more}.{none}",
+        names.join(", ")
+    ))
+}
+
 // ---------------------------------------------------------------------------
 // Role resolution — precedence: project → user → built-in
 // ---------------------------------------------------------------------------
@@ -287,11 +319,14 @@ pub struct OrchestrateManifest {
     pub orchestrator_prompt: Option<String>,
 }
 
+/// Where a project keeps its [`OrchestrateManifest`].
+const MANIFEST: &str = ".chen/agents/orchestrate.toml";
+
 /// Load the orchestration manifest from `<base>/.chen/agents/orchestrate.toml`
 /// if it exists. Returns `Default` (all `None`) when no manifest is present
 /// or the file cannot be parsed — manifest errors are never fatal.
 pub fn load_manifest(base: &Path) -> OrchestrateManifest {
-    let path = base.join(".chen").join("agents").join("orchestrate.toml");
+    let path = base.join(MANIFEST);
     let content = match std::fs::read_to_string(&path) {
         Ok(c) => c,
         Err(_) => return OrchestrateManifest::default(),

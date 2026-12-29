@@ -449,6 +449,11 @@ pub fn run_orchestrator(
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let manifest = roles::load_manifest(&base);
     let role_names = roles::spawnable_roles(&base, &manifest);
+    let left_out = roles::roles_left_out(&base, &manifest);
+    if let Some(text) = &left_out {
+        eprintln!("[orchestrate] WARNING: {text}");
+    }
+    ctx.run.lock().unwrap().roles_left_out = left_out;
     let system_prompt = build_orchestrator_prompt(&base, &manifest, &role_names);
 
     let tool_defs = orchestrator_tool_definitions(ctx, &role_names);
@@ -681,6 +686,11 @@ pub fn run_orchestrator_async(
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let manifest = roles::load_manifest(&base);
     let role_names = roles::spawnable_roles(&base, &manifest);
+    let left_out = roles::roles_left_out(&base, &manifest);
+    if let Some(text) = &left_out {
+        tx.send(AgentEvent::Profile(format!("Warning: {text}"))).ok();
+    }
+    ctx.run.lock().unwrap().roles_left_out = left_out;
     let system_prompt = build_orchestrator_prompt(&base, &manifest, &role_names);
 
     let tool_defs = orchestrator_tool_definitions(ctx, &role_names);
