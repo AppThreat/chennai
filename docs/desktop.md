@@ -235,6 +235,8 @@ and `p` go from remark to remark, Space chooses whether one is posted, `e` chang
 on the chosen line, and Enter folds a file. "Post" or `P` posts the chosen remarks on GitHub after a question. Until
 then nothing leaves your machine except what the model reads.
 
+![A review of a pull request with its remarks in the change](images/desktop-review.png)
+
 ### Notifications
 
 While the window is not in front, the system is told when a workflow ends as done, partial or failed, when the agent has

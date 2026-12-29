@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="654" viewBox="0 0 830 654" role="img">
+<title>chennai review on a commit: its remarks, each with its line, its columns and a suggestion</title>
+<rect width="830" height="654" rx="8" fill="#1b1f24"/>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="13.95">
+<text x="12.0" y="25.5" fill="#d7dde3" textLength="268.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">$ chennai review HEAD --no-rules</text>
+<text x="12.0" y="43.5" fill="#d7dde3" textLength="378.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">[review] The model used 5627 weighted tokens.</text>
+<text x="12.0" y="61.5" fill="#d7dde3" textLength="520.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Commit 48ac05e545: Let a request say how often a host is asked</text>
+<text x="28.8" y="97.5" fill="#d7dde3" textLength="168.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1. web/ping.py:11:12</text>
+<text x="213.6" y="97.5" fill="#d7dde3" textLength="33.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">high</text>
+<text x="54.0" y="115.5" fill="#d7dde3" textLength="352.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">return subprocess.run(command, shell=True)</text>
+<text x="112.8" y="133.5" fill="#d7dde3" textLength="294.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^</text>
+<text x="54.0" y="151.5" fill="#d7dde3" textLength="714.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">`ping` builds the command as a string and runs it with `shell=True`, and the imported</text>
+<text x="54.0" y="169.5" fill="#d7dde3" textLength="764.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">`check_host` is never called, so a `host` like `x; rm -rf /` (or a `count` like `1; id`) is</text>
+<text x="54.0" y="187.5" fill="#d7dde3" textLength="722.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">executed as a shell command. Validate the host again and pass the arguments as a list:</text>
+<text x="54.0" y="205.5" fill="#d7dde3" textLength="428.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">`subprocess.run([&quot;ping&quot;, &quot;-c&quot;, str(count), host])`.</text>
+<text x="54.0" y="223.5" fill="#d7dde3" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Also at web/ping.py:8.</text>
+<text x="54.0" y="241.5" fill="#d7dde3" textLength="151.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Suggested instead:</text>
+<text x="54.0" y="259.5" fill="#d7dde3" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">+</text>
+<text x="104.4" y="259.5" fill="#d7dde3" textLength="134.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">check_host(host)</text>
+<text x="54.0" y="277.5" fill="#d7dde3" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">+</text>
+<text x="104.4" y="277.5" fill="#d7dde3" textLength="462.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">return subprocess.run([&quot;ping&quot;, &quot;-c&quot;, str(count), host])</text>
+<text x="28.8" y="313.5" fill="#d7dde3" textLength="168.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2. web/store.py:6:16</text>
+<text x="213.6" y="313.5" fill="#d7dde3" textLength="33.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">high</text>
+<text x="54.0" y="331.5" fill="#d7dde3" textLength="571.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">return self.db.execute(f&quot;SELECT * FROM hosts WHERE name = &#x27;{name}&#x27;&quot;)</text>
+<text x="112.8" y="349.5" fill="#d7dde3" textLength="512.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^</text>
+<text x="54.0" y="367.5" fill="#d7dde3" textLength="756.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">`find` interpolates `name` straight into the SQL, so a name containing a quote changes the</text>
+<text x="54.0" y="385.5" fill="#d7dde3" textLength="730.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">query (e.g. `x&#x27; OR &#x27;1&#x27;=&#x27;1`). Use the placeholder form again: `self.db.execute(&quot;SELECT *</text>
+<text x="54.0" y="403.5" fill="#d7dde3" textLength="319.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">FROM hosts WHERE name = ?&quot;, (name,))`.</text>
+<text x="54.0" y="421.5" fill="#d7dde3" textLength="151.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Suggested instead:</text>
+<text x="54.0" y="439.5" fill="#d7dde3" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">+</text>
+<text x="138.0" y="439.5" fill="#d7dde3" textLength="579.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">return self.db.execute(&quot;SELECT * FROM hosts WHERE name = ?&quot;, (name,))</text>
+<text x="28.8" y="475.5" fill="#d7dde3" textLength="151.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">3. web/store.py:10</text>
+<text x="196.8" y="475.5" fill="#d7dde3" textLength="50.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">medium</text>
+<text x="54.0" y="493.5" fill="#d7dde3" textLength="176.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">start = number * size</text>
+<text x="54.0" y="511.5" fill="#d7dde3" textLength="756.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">The docstring says the first page is 1, but `start = number * size` skips the first `size`</text>
+<text x="54.0" y="529.5" fill="#d7dde3" textLength="747.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">rows, so page 1 returns rows 21-40 and page 0 is needed for the first rows. Keep `start =</text>
+<text x="54.0" y="547.5" fill="#d7dde3" textLength="176.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">(number - 1) * size`.</text>
+<text x="54.0" y="565.5" fill="#d7dde3" textLength="151.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Suggested instead:</text>
+<text x="54.0" y="583.5" fill="#d7dde3" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">+</text>
+<text x="138.0" y="583.5" fill="#d7dde3" textLength="226.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">start = (number - 1) * size</text>
+<text x="12.0" y="619.5" fill="#d7dde3" textLength="243.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">3 remarks in 3 changed files.</text>
+<text x="12.0" y="637.5" fill="#d7dde3" textLength="604.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">`chennai review --saved --post` posts them, and --only 1,2 some of them.</text>
+</g>
+</svg>

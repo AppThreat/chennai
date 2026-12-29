@@ -22,6 +22,8 @@ Commit 2cbc740736: Simplify path handling and add report pages
 `chennai review --saved --post` posts them, and --only 1,2 some of them.
 ```
 
+![A review of a commit that brings in three faults](images/review-command.svg)
+
 ## What you can review
 
 | Command | What is reviewed |

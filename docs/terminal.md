@@ -71,6 +71,8 @@ Ctrl+T `c` asks what to [review](review.md) and lists the open pull requests of 
 
 The page shows the diff with each remark below its line and the exact columns marked. Nothing is posted until you press `P` and then `y`.
 
+![A review of a commit with a remark below each marked line](images/terminal-review.svg)
+
 | Key | Action |
 | --- | --- |
 | `n` / `p` | Next or previous remark |
