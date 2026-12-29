@@ -1,0 +1,40 @@
+docs/configuration.md
+  s_d9484b000d276e::t_2b0ff17ea563f0 18-19,53,146,186
+docs/lessons/dependencies.md
+  s_d9484b000d276e::t_2b0ff17ea563f0 77
+docs/desktop.md
+  s_d9484b000d276e::t_2b0ff17ea563f0 115-117
+docs/README.md
+  s_d9484b000d276e::t_2b0ff17ea563f0 32
+docs/agent.md
+  s_d9484b000d276e::t_2b0ff17ea563f0 44-45
+docs/memory.md
+  s_d9484b000d276e::t_13b8b9878bce50 153
+  s_d9484b000d276e::t_e0b8c935b1f687 1-53,56-152,154-179,181-206
+  s_d9484b000d276e::t_2b0ff17ea563f0 180
+  s_d9484b000d276e::t_6b014c401433b8 54-55
+SECURITY.md
+  s_d9484b000d276e::t_2b0ff17ea563f0 54-67
+docs/project-files.md
+  s_d9484b000d276e::t_2b0ff17ea563f0 54,68-72,105-106
+  s_d9484b000d276e::t_c031859453d5e6 107
+ci/check_settings.py
+  s_d9484b000d276e::t_2b0ff17ea563f0 26,209-211
+  s_d9484b000d276e::t_6b014c401433b8 64-65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "08ba0db6fce55f26904644814ad934962e45a00b",
+  "prompts": {},
+  "sessions": {
+    "s_d9484b000d276e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b0f0680a-0f29-43a1-9d7d-1ef4caf423c6",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
