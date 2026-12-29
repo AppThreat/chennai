@@ -27,7 +27,7 @@ use super::reproduce;
 use super::review::{self, StageRun};
 use super::threat_model::ThreatModel;
 use super::{group, rate};
-use super::roles::{discover_roles, is_valid_role_name, resolve_role};
+use super::roles::{discover_roles, is_valid_role_name, resolve_role, VERIFICATION_STAGES};
 use super::AgentCtx;
 use serde::Deserialize;
 use std::path::Path;
@@ -51,9 +51,6 @@ pub const CHANGE_PIPELINE: &[&str] = &["change-reviewer", "reporter"];
 /// Why a `bypass-hunter` stage does not run.
 const NO_CHECKED_PATHS: &str =
     "No path with a check by the project's own code was found, so there was nothing to check.";
-
-/// The stages that run from code after the pipeline. A pipeline cannot name them.
-const VERIFICATION_STAGES: [&str; 2] = ["refuter", "reproducer"];
 
 /// What happens to the findings after the pipeline.
 #[derive(Debug, Clone)]

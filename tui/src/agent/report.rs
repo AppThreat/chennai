@@ -381,6 +381,7 @@ pub fn render(
                 languages,
                 findings: &findings.findings,
                 threat_model: run.threat_model.as_ref(),
+                roles_left_out: run.roles_left_out.as_deref(),
             });
             coverage.not_assessed.extend(run.scan_notes.iter().cloned());
             coverage.read_in_part = run.read_in_part.iter().cloned().collect();

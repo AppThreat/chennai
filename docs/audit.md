@@ -204,7 +204,11 @@ single job and a minimal toolset:
 - taint-prover: proves end-to-end source to sink data-flow paths.
 - auth-boundary: compares the routes and their protections, and looks for missing and wrong access checks.
 - bypass-hunter: works backwards from sinks whose paths have a check, and says whether input gets past it.
+- change-reviewer: reviews a change instead of the whole project.
 - supply-chain: reviews dependencies for known-vulnerable or suspicious usage.
+- crypto: reviews the use of cryptography.
+- services-ai: reviews the services and AI models that the project uses.
+- host: reviews the host and container setup.
 - reporter: records the findings that no other role has recorded yet and writes the summary.
 
 Each sub-agent runs in its own isolated conversation and returns only a short summary to the
@@ -212,8 +216,10 @@ coordinator, so the coordinator's context stays small even across a large audit.
 share one findings pool and one working note, so results and ruled-out leads accumulate without
 duplicated effort. The role prompts live in `tui/agents/roles/`; drop a file with the same name
 under `~/.config/chennai/agents/roles/` to override a role for your own workflow. A role file can
-name a `model:` and an `effort:` in its front matter. A role file inside the analyzed project
-(`.chen/agents/roles/`) can neither choose a model nor raise the effort.
+name a `model:` and an `effort:` in its front matter. A file with a new name adds a role that the
+coordinator can choose, except for `refuter` and `reproducer`, which check the findings after the
+pipeline of `chennai audit`. A role file inside the analyzed project (`.chen/agents/roles/`) can
+neither choose a model nor raise the effort.
 
 ```bash
 chennai app.atom --source ./app --orchestrate \

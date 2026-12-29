@@ -290,3 +290,5 @@ A project can set a little for its own analysis. It cannot choose the model, the
 | `.chennai/rules.toml` | [Rules](scan.md#rules-of-your-own), used only when `--rules` names the file |
 | `.chen/agents/orchestrate.toml` | `max_subagents`, `turn_budget` and `token_budget`, which can only lower yours, `roles` (which roles may be used) and `orchestrator_prompt` (a file inside the project) |
 | `.chen/agents/roles/*.md` | Roles of the project. They cannot choose a model or raise the effort, and they cannot replace the refuter |
+
+When `roles` in `orchestrate.toml` leaves out roles, an orchestrated audit says which ones when it starts, and its report lists them under what was not assessed and does not count as complete.
