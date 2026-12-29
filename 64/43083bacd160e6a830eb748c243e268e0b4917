@@ -1,0 +1,27 @@
+docs/desktop.md
+  s_0ee19365910653::t_54d25b9993a571 238-239
+docs/images/review-command.svg
+  s_0ee19365910653::t_e2e04f08f9c94b 1-44
+docs/images/terminal-review.svg
+  s_0ee19365910653::t_34e139f65553c4 1-258
+docs/review.md
+  s_0ee19365910653::t_be8c1fbf6d13b6 25-26
+docs/terminal.md
+  s_0ee19365910653::t_168d2162a9fc07 74-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6443083bacd160e6a830eb748c243e268e0b4917",
+  "prompts": {},
+  "sessions": {
+    "s_0ee19365910653": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "46ff764a-a846-4795-b896-768342cc7cb7",
+        "model": "unknown"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
