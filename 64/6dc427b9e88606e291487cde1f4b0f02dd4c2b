@@ -1,0 +1,29 @@
+tui/src/memory/repo.rs
+  s_d9484b000d276e::t_9cba551a6e49ba 270-271,277-284,293-294,298-300,371-374,378-380,382-392,394-395,402,404-405,419-420,428-437,504-505,508-509,511,514,552-553,555-557,567,596-601,605,610-613,615,618,629,632,663,667-684,693,842,845-855,866,872,882,891,894-895,899,912,922
+  s_d9484b000d276e::t_739572c6caa0d6 614
+tui/src/memory/remote.rs
+  s_d9484b000d276e::t_8a719a7f1b4b8a 518,572-582
+  s_d9484b000d276e::t_efa88d6dfc68cb 583
+tui/src/memory/record.rs
+  s_d9484b000d276e::t_8a719a7f1b4b8a 245,572-574,578-580,583,600-607
+tui/src/memory/repo/tests.rs
+  s_d9484b000d276e::t_9cba551a6e49ba 527
+tui/src/memory/remote/tests.rs
+  s_d9484b000d276e::t_8a719a7f1b4b8a 122-129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "646dc427b9e88606e291487cde1f4b0f02dd4c2b",
+  "prompts": {},
+  "sessions": {
+    "s_d9484b000d276e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b0f0680a-0f29-43a1-9d7d-1ef4caf423c6",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
