@@ -99,10 +99,10 @@ impl NoteStore {
             Place::At(spot) => return Ok(Some(spot.clone())),
             Place::Project if self.repo.is_shallow() => return Err(Problem::Plain(shallow.into())),
             Place::Project => {
-                return Ok(Some(Spot { scope: Scope::Project, object: self.repo.empty_tree().to_string(), label: None }));
+                return Ok(Some(Spot { scope: Scope::Project, object: self.repo.empty_tree().to_string(), label: None, root: None }));
             }
             Place::Commit(None) => {
-                return Ok(Some(Spot { scope: Scope::Commit, object: self.repo.checked_out().to_string(), label: None }));
+                return Ok(Some(Spot { scope: Scope::Commit, object: self.repo.checked_out().to_string(), label: None, root: None }));
             }
             Place::Commit(Some(rev)) => (Scope::Commit, self.repo.resolve_commit(rev)?.ok_or_else(|| missing("commit", rev))?, None),
             Place::Branch(name) => {
@@ -110,7 +110,7 @@ impl NoteStore {
             }
             Place::Tag(name) => (Scope::Tag, self.repo.resolve_tag(name)?.ok_or_else(|| missing("tag", name))?, Some(name.clone())),
         };
-        Ok(Some(Spot { scope, object: anchor.object.to_string(), label }))
+        Ok(Some(Spot { scope, object: anchor.object.to_string(), label, root: None }))
     }
 
     /// `path` or `path:line`, as [`Self::place_of`] writes it or with the full path of the project, as
@@ -208,7 +208,14 @@ impl NoteStore {
             let held = current(own);
             let same: Vec<&Record> = held.iter().filter(|r| r.payload().name == name).collect();
             let same: Vec<&Record> = match &spot {
-                Some(spot) => same.into_iter().filter(|r| r.payload().object == spot.object).collect(),
+                Some(Spot { root: Some(root), object, .. }) => {
+                    same.into_iter().filter(|r| r.payload().object == *object && r.payload().root == *root).collect()
+                }
+                Some(spot) if spot.scope != Scope::Project => same.into_iter().filter(|r| r.payload().object == spot.object).collect(),
+                Some(_) => {
+                    let same: Vec<&Record> = same.into_iter().filter(|r| r.payload().scope == Scope::Project).collect();
+                    same.iter().zip(self.applying(&same)).filter(|(_, applies)| *applies).map(|(r, _)| *r).collect()
+                }
                 None => same.iter().zip(self.applying(&same)).filter(|(_, applies)| *applies).map(|(r, _)| *r).collect(),
             };
             let mut old: Option<&Record> = None;
@@ -218,6 +225,7 @@ impl NoteStore {
                 }
             }
             let spot = match (&spot, old) {
+                (Some(spot), Some(old)) if spot.scope == Scope::Project => Spot::of(old.payload()),
                 (Some(spot), _) => spot.clone(),
                 (None, Some(old)) => Spot::of(old.payload()),
                 (None, None) => {
@@ -241,7 +249,7 @@ impl NoteStore {
                 scope: spot.scope,
                 label: spot.label,
                 object: spot.object,
-                root: roots.clone(),
+                root: spot.root.unwrap_or_else(|| roots.clone()),
                 commit: self.repo.checked_out().to_string(),
                 name: name.clone(),
                 description: fact.description.clone(),
@@ -284,8 +292,15 @@ impl NoteStore {
         };
         let mut old: Vec<&Record> = held.iter().filter(goes).collect();
         old.sort_by(|a, b| a.payload().updated.cmp(&b.payload().updated));
-        let gone: Vec<Record> = old.into_iter().take(over).map(|r| self.forgotten(own, r)).collect::<Result<_, _>>()?;
-        let count = gone.len();
+        old.truncate(over);
+        let count = old.len();
+        // An older one of the same name that is about a part of the project would count again.
+        let hidden = |r: &&Record| {
+            let below = |g: &&Record| g.payload().name == r.payload().name && g.payload().scope == Scope::Project && newer(g, r);
+            r.payload().scope == Scope::Project && !old.contains(r) && old.iter().any(below)
+        };
+        let hidden: Vec<&Record> = held.iter().filter(hidden).collect();
+        let gone = old.into_iter().chain(hidden).map(|r| self.forgotten(own, r)).collect::<Result<_, _>>()?;
         Ok((gone, count))
     }
 
@@ -375,7 +390,7 @@ impl NoteStore {
         let mut came = Imported::default();
         let mut choose = |own: &[Record]| {
             came = Imported::default();
-            let held = current(own);
+            let held = current(&self.of_this_project(own));
             let mut new: Vec<Record> = Vec::new();
             for (fact, commit) in facts.iter().zip(&commits) {
                 let name = record::name_of(&fact.name);

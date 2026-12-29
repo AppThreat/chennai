@@ -223,6 +223,7 @@ impl Remote {
         let text = String::from_utf8(settings_of(repo)?).map_err(|_| Error::Git("the configuration is not UTF-8".into()))?;
         let mut remote = vet(parsed(&text), name, allow_local)?;
         remote.exposing.extend(exposing_files(repo));
+        remote.exposing.extend(repo.leading_to_private()?);
         let clean = remote.clean(repo, Way::Fetch)?;
         let address = |args: &[&str]| -> Result<String, Refusal> {
             let output = clean.network(args, LOCAL_LIMIT)?;
@@ -552,6 +553,7 @@ fn is_kept(key: &str, ours: &str) -> bool {
 pub fn exposing(repo: &Repo) -> Result<Vec<String>, Error> {
     let mut exposing = exposing_in(&parsed(&String::from_utf8_lossy(&settings_of(repo)?)));
     exposing.extend(exposing_files(repo));
+    exposing.extend(repo.leading_to_private()?);
     Ok(exposing)
 }
 
@@ -567,6 +569,8 @@ fn exposing_in(settings: &[Setting]) -> Vec<String> {
 
 /// Whether a refspec for pushing can take in a private ref. Rather one too many is named.
 fn sends_private(refspec: &str) -> bool {
+    // Where the file system does not tell letter cases apart, git finds a ref in either.
+    let refspec = refspec.to_ascii_lowercase();
     let from = refspec.trim().trim_start_matches('+').split(':').next().unwrap_or_default();
     // Git finds `notes/x` as `refs/notes/x` too.
     let full = |from: &str| if from.is_empty() || from.starts_with('r') { from.to_string() } else { format!("refs/{from}") };
@@ -598,7 +602,7 @@ fn exposing_files(repo: &Repo) -> Vec<String> {
             let text = if plain { std::fs::read(file.path()).unwrap_or_default() } else { Vec::new() };
             let text = String::from_utf8_lossy(&text);
             let mut specs = text.lines().filter_map(|line| line.trim_start().strip_prefix("Push:"));
-            if specs.any(sends_private) || text.contains("chennai/private") {
+            if specs.any(sends_private) || text.to_ascii_lowercase().contains("chennai/private") {
                 exposing.push(clean_line(&format!(".git/{name}")));
             }
         }

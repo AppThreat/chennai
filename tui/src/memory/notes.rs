@@ -269,11 +269,15 @@ pub struct Spot {
     scope: Scope,
     object: String,
     label: Option<String>,
+    /// The root commits that a fact about the project has already. It keeps them, so that it stays the
+    /// same fact when the project takes in the history of another one.
+    root: Option<Vec<String>>,
 }
 
 impl Spot {
     pub fn of(draft: &Draft) -> Spot {
-        Spot { scope: draft.scope, object: draft.object.clone(), label: draft.label.clone() }
+        let root = (draft.scope == Scope::Project).then(|| draft.root.clone());
+        Spot { scope: draft.scope, object: draft.object.clone(), label: draft.label.clone(), root }
     }
 }
 
@@ -376,6 +380,7 @@ pub struct NoteStore {
     problems: RefCell<Vec<String>>,
     trust_is_damaged: bool,
     view: OnceCell<View>,
+    all_roots: OnceCell<Option<Vec<String>>>,
 }
 
 impl std::fmt::Debug for NoteStore {
@@ -413,6 +418,7 @@ impl NoteStore {
             problems: RefCell::new(problems),
             trust_is_damaged,
             view: OnceCell::new(),
+            all_roots: OnceCell::new(),
         };
         let others: Vec<&str> = trust.list().iter().map(|t| t.key.as_str()).filter(|k| *k != store.key).collect();
         store.refs = store.repo.refs_of(&store.key, &others)?;
@@ -506,6 +512,28 @@ impl NoteStore {
         }
     }
 
+    /// The records that can be about something in this repository. Everybody who can write to a remote
+    /// can put the signed lines there that an author wrote for another project.
+    fn of_this_project(&self, records: &[Record]) -> Vec<Record> {
+        let of_project = |r: &Record| r.payload().scope == Scope::Project;
+        let roots = if records.iter().any(of_project) { self.all_roots() } else { None };
+        let fits = |r: &&Record| !of_project(r) || roots.as_ref().is_none_or(|roots| is_project(&r.payload().root, roots));
+        records.iter().filter(fits).cloned().collect()
+    }
+
+    /// The root commits of all branches and tags, since a repository can have several histories, and
+    /// `None` where they are not known.
+    fn all_roots(&self) -> Option<&Vec<String>> {
+        let roots = self.all_roots.get_or_init(|| match self.repo.all_root_commits() {
+            Ok(roots) => roots.map(|all| all.iter().map(Oid::to_string).collect()),
+            Err(why) => {
+                self.note(format!("the first commits of the repository were not found: {why}"));
+                None
+            }
+        });
+        roots.as_ref()
+    }
+
     /// Whether each of `records` is about the commit that is checked out.
     fn applying(&self, records: &[&Record]) -> Vec<bool> {
         let empty = self.repo.empty_tree();
@@ -587,7 +615,9 @@ impl NoteStore {
         }
         let mut facts = self.found(all);
         for fact in facts.iter_mut().filter(|f| f.author == Author::Me && f.payload().audience == Audience::Private) {
-            let mut others = shared.iter().filter(|r| r.payload().name == fact.payload().name).peekable();
+            // One of the same name about another project has nothing to do with it.
+            let other_project = |r: &Record| matches!((r.payload().id().2, fact.payload().id().2), (Some(a), Some(b)) if a != b);
+            let mut others = shared.iter().filter(|r| r.payload().name == fact.payload().name && !other_project(r)).peekable();
             fact.shared = others.peek().is_some().then(|| others.any(|r| says_the_same(r.payload(), fact.payload())));
         }
         if self.repo.is_shallow() {
@@ -665,11 +695,6 @@ impl NoteStore {
         let named = trust.list().iter().filter(|p| p.key != self.key);
         named.filter(|p| trust.is_trusted(&p.key, &roots).is_some()).map(|p| (p.key.clone(), p.name.clone())).collect()
     }
-}
-
-/// What a record is about: one can only follow another of the same.
-fn place(record: &Record) -> (&str, &str) {
-    (&record.payload().object, &record.payload().name)
 }
 
 /// The notes with the lines of these records and nothing else.

@@ -6,13 +6,13 @@
 
 use crate::memory::repo::REPOSITORY_VARS;
 use crate::shared::programs::RealPath;
-use regex::Regex;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::LazyLock;
+use std::sync::{Arc, Mutex, PoisonError};
 use crate::shared::run::{Errors, Launch, Running, Tool};
 use std::time::Duration;
 
@@ -74,12 +74,12 @@ pub(crate) fn confine_path(root: &Path, path_str: &str) -> Result<PathBuf, Strin
 
 /// The output of a child process, truncated to [`MAX_OUTPUT_BYTES`]. It is read while the child
 /// runs, since one that has much to say waits until it is read. `None` when the child did not end
-/// within [`TOOL_TIMEOUT`]. `seen` gets the text before it is cut, and whether the end is missing.
-fn read_output(child: &mut Running, most: usize, seen: impl FnOnce(String, bool) -> String) -> Result<Option<String>, String> {
+/// within [`TOOL_TIMEOUT`].
+fn read_output(child: &mut Running) -> Result<Option<String>, String> {
     let mut stdout = child.take_stdout().ok_or("no stdout")?;
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
-        let kept = stdout.by_ref().take(most as u64 + 1).read_to_end(&mut buf);
+        let kept = stdout.by_ref().take(MAX_OUTPUT_BYTES as u64 + 1).read_to_end(&mut buf);
         kept.and_then(|_| std::io::copy(&mut stdout, &mut std::io::sink())).map(|_| buf)
     });
     let start = std::time::Instant::now();
@@ -92,76 +92,13 @@ fn read_output(child: &mut Running, most: usize, seen: impl FnOnce(String, bool)
     }
     let buf = reader.join().map_err(|_| "read error".to_string())?;
     let mut buf = buf.map_err(|e| format!("read error: {e}"))?;
-    let cut = buf.len() > most;
-    buf.truncate(most);
-    let mut text = seen(String::from_utf8_lossy(&buf).into_owned(), cut);
-    if cut || text.len() > MAX_OUTPUT_BYTES {
-        text.truncate(floor_char_boundary(&text, MAX_OUTPUT_BYTES));
+    let cut = buf.len() > MAX_OUTPUT_BYTES;
+    buf.truncate(MAX_OUTPUT_BYTES);
+    let mut text = String::from_utf8_lossy(&buf).into_owned();
+    if cut {
         text.push_str(&format!("\n--- OUTPUT TRUNCATED at {} KiB ---", MAX_OUTPUT_BYTES / 1024));
     }
     Ok(Some(text))
-}
-
-/// How much of what git says is looked through for facts, before it is cut to what a model gets.
-const MAX_GIT_OUTPUT: usize = 8 * 1024 * 1024;
-
-const FACT_LEFT_OUT: &str = "[A fact of the project memory was left out here. The tool project_memory has those that may be read.]";
-
-/// What git prints, without the facts that chennai keeps in git notes. The notes also hold those of
-/// people who are not trusted and those that were forgotten, and git shows them for the name of a
-/// ref, for the id of an object, and beside a commit when the settings ask for it. `cut` says that
-/// the end of the text is missing.
-fn without_facts(text: String, cut: bool) -> String {
-    /// A signed line, also one whose words a format of git has put on several lines.
-    static FACT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"chennai[0-9]+\s+[0-9a-f]{64}\s+[0-9a-f]{128}(?:\s|\z)").expect("a valid pattern"));
-    /// The start of one, at the end of the text.
-    static START: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"chennai[0-9]+(?:\s+[0-9a-f]*){0,2}\z").expect("a valid pattern"));
-    if !text.contains("chennai") {
-        return text;
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
-    while at < text.len() {
-        let rest = &text[at..];
-        let found = FACT.find(rest).or_else(|| START.find(rest).filter(|_| cut));
-        // Notes that chennai did not write can stand below its refs too. git names the ref and indents them.
-        let block = notes_of_chennai(rest).filter(|(start, _)| found.is_none_or(|found| *start < found.start()));
-        let (start, end) = match (block, found) {
-            (Some(block), _) => block,
-            (None, None) => break,
-            (None, Some(found)) => {
-                let start = rest[..found.start()].rfind('\n').map_or(0, |end| end + 1);
-                // The text of a fact that is on several lines has no end that can be told.
-                let whole = found.as_str().trim_end().contains('\n');
-                let end = if whole { None } else { rest[found.start()..].find('\n').map(|end| found.start() + end) };
-                (start, end.unwrap_or(rest.len()))
-            }
-        };
-        out.push_str(&rest[..start]);
-        out.push_str(FACT_LEFT_OUT);
-        at += end;
-    }
-    out.push_str(&text[at..]);
-    out
-}
-
-/// Where the first notes from a ref of chennai are, as git prints them beside a commit.
-fn notes_of_chennai(text: &str) -> Option<(usize, usize)> {
-    let start = match text.starts_with("Notes (chennai/") {
-        true => 0,
-        false => text.find("\nNotes (chennai/")? + 1,
-    };
-    let mut end = start;
-    for (index, line) in text[start..].split_inclusive('\n').enumerate() {
-        if index > 0 && !line.starts_with("    ") && !line.trim().is_empty() {
-            break;
-        }
-        end += line.len();
-    }
-    // The line end stays, as after every other line.
-    Some((start, if text[..end].ends_with('\n') { end - 1 } else { end }))
 }
 
 // ---------------------------------------------------------------------------
@@ -195,7 +132,7 @@ pub fn ripgrep(source_root: &Path, args: &serde_json::Value) -> Result<String, S
     cmd.stdout(Stdio::piped()).stderr(Errors::Null);
     let mut child = cmd.spawn().map_err(|e| format!("failed to spawn rg: {e}"))?;
 
-    read_output(&mut child, MAX_OUTPUT_BYTES, |text, _| text)?.ok_or_else(|| "ripgrep timed out after 30s".into())
+    read_output(&mut child)?.ok_or_else(|| "ripgrep timed out after 30s".into())
 }
 
 // ---------------------------------------------------------------------------
@@ -294,7 +231,7 @@ impl Hardened {
         let mut settings: Vec<(String, String)> = [
             ("core.fsmonitor", "false"),
             ("log.showSignature", "false"),
-            // In another encoding, what is looked for in the output would not be found.
+            // The output is read as this, whatever the project says.
             ("i18n.logOutputEncoding", "UTF-8"),
             ("core.hooksPath", NULL_DEVICE),
             // The empty file of grafts would be complained about.
@@ -365,29 +302,32 @@ fn git(source_root: &Path) -> Result<Launch, String> {
 }
 
 /// Execute a git subcommand with argv arguments (no shell string). Only read-only subcommands
-/// are permitted.
-fn run_git(source_root: &Path, args: &[&str]) -> Result<String, String> {
+/// are permitted. `rev` is the revision that a model gave, which must not lead to the project memory.
+fn run_git(source_root: &Path, args: &[&str], rev: Option<&str>) -> Result<String, String> {
     let allowlist = ["diff", "log", "show", "status", "branch", "rev-parse", "rev-list", "ls-files"];
     if let Some(cmd) = args.first()
         && !allowlist.contains(cmd) {
             return Err(format!("git subcommand '{cmd}' is not in the read-only allowlist"));
         }
 
-    let mut cmd = git(source_root)?;
+    let git = Hardened::of(source_root, Vec::new())?;
+    if let Some(rev) = rev {
+        refuse_facts(&git, source_root, rev)?;
+    }
+    let mut cmd = git.command(source_root);
     cmd
         .args(args.first())
         .args(args.first().filter(|c| ["diff", "log", "show"].contains(*c)).map(|_| "--no-ext-diff"))
         .args(args.first().filter(|c| ["diff", "log", "show"].contains(*c)).map(|_| "--no-textconv"))
-        // A format of the settings can print a part of a note, which nothing shows to be one. With a
-        // format git has to be asked for the notes of the user.
-        .args(args.first().filter(|c| **c == "show").into_iter().flat_map(|_| ["--pretty=medium", "--notes"]))
+        // The settings can have git print notes beside a commit, those of chennai too.
+        .args(args.first().filter(|c| ["log", "show"].contains(*c)).map(|_| "--no-notes"))
         .args(args.iter().skip(1))
         .stdout(Stdio::piped())
         .stderr(Errors::Piped);
 
     let mut child = cmd.spawn().map_err(|e| format!("failed to spawn git: {e}"))?;
 
-    read_output(&mut child, MAX_GIT_OUTPUT, without_facts)?.ok_or_else(|| "git command timed out after 30s".into())
+    read_output(&mut child)?.ok_or_else(|| "git command timed out after 30s".into())
 }
 
 /// The whole output of a git command that chennai itself runs. File names are taken as they are.
@@ -406,52 +346,113 @@ pub fn git_text(source_root: &Path, args: &[&str]) -> Result<String, String> {
     if !output.status.success() {
         return Err(format!("git: {}", String::from_utf8_lossy(&output.stderr).trim()));
     }
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    // A list of names is taken as it is: it has no lines when they end with a zero byte.
-    Ok(if args.first().is_some_and(|c| ["diff", "log", "show"].contains(c)) { without_facts(text, false) } else { text })
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// A revision from the model. One that starts with `-` would be read as an option, and git has
-/// options that write files. The refs of the project memory are not for a model.
+/// options that write files.
 fn revision(rev: &str) -> Result<&str, String> {
-    if rev.starts_with('-') {
-        return Err(format!("'{rev}' is not a revision"));
+    if rev.starts_with('-') { Err(format!("'{rev}' is not a revision")) } else { Ok(rev) }
+}
+
+/// Where the project memory is. It also holds facts of people who are not trusted, and facts that were
+/// forgotten.
+const FACT_REFS: &str = "refs/notes/chennai/";
+/// How long each question about the memory may take, and the most that git may answer.
+const FACTS_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_FACTS: usize = 16 * 1024 * 1024;
+/// The tree without files. The memory can have it, and it says nothing.
+const EMPTY_TREES: [&str; 2] =
+    ["4b825dc642cb6eb9a060e54bf8d69288fbee4904", "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"];
+
+/// The objects of the memory for the folder, refs and commit that they were asked for last.
+type FactObjects = (PathBuf, String, Arc<HashSet<String>>);
+static FACT_OBJECTS: Mutex<Option<FactObjects>> = Mutex::new(None);
+
+/// Refuse a revision when an object that it stands for belongs to the project memory. What git prints is
+/// never looked through: a file of the project can hold the same words, and has to be read.
+///
+/// What the commit that is checked out goes back to is not of the memory, whatever a ref says, so that
+/// a project cannot hide its own code behind one.
+fn refuse_facts(git: &Hardened, source_root: &Path, rev: &str) -> Result<(), String> {
+    let unknown = |why: &str| {
+        format!("Whether '{rev}' belongs to the project memory in {FACT_REFS} is not known, so it is not shown: {why}")
+    };
+    // What git printed, or in the inner error why it failed.
+    let ask = |args: &[&str], input: Option<String>| -> Result<Result<String, String>, String> {
+        let output = git.command(source_root).args(args).output_within(input.map(String::into_bytes), FACTS_TIMEOUT, MAX_FACTS);
+        let output = output.map_err(|e| unknown(&e.to_string()))?;
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        match output.status.success() {
+            true => Ok(Ok(text)),
+            false => Ok(Err(String::from_utf8_lossy(&output.stderr).trim().to_string())),
+        }
+    };
+    // Where git cannot tell the refs, the command itself fails as well.
+    let refs = ask(&["for-each-ref", "--format=%(objectname)", FACT_REFS], None)?.unwrap_or_default();
+    if refs.is_empty() {
+        return Ok(());
     }
-    // What stands after a colon is a file. Some file systems find a ref in other letters too.
-    let lower = rev.to_lowercase();
-    let named = lower.split("..").map(|part| part.split(':').next().unwrap_or_default());
-    if named.into_iter().any(|name| name.trim_start_matches(['^', '.']).split('/').collect::<Vec<_>>().windows(2).any(|w| w == ["notes", "chennai"])) {
-        return Err("The refs below refs/notes/chennai hold the project memory. Use the tool project_memory to read it.".into());
+    let head = ask(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], None)?.ok();
+    // `^` stands before what a range leaves out, which a diff shows too.
+    let named = ask(&["rev-parse", "--revs-only", rev], None)?.map_err(|why| format!("git: {why}"))?;
+    let named: Vec<&str> = named.lines().map(|id| id.trim_start_matches('^')).collect();
+    if named.is_empty() {
+        return Err(format!("'{rev}' is not a revision of this repository"));
     }
-    Ok(rev)
+    let asked = format!("{refs}\n{}", head.map(|head| format!("^{head}\n")).unwrap_or_default());
+    let known = FACT_OBJECTS.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let facts = match known.filter(|(root, about, _)| root == source_root && *about == asked) {
+        Some((.., facts)) => facts,
+        None => {
+            let listed = ask(&["rev-list", "--objects", "--ignore-missing", "--stdin"], Some(asked.clone()))?;
+            let listed = listed.map_err(|why| unknown(&why))?;
+            let ids = listed.lines().filter_map(|line| line.split(' ').next()).filter(|id| !EMPTY_TREES.contains(id));
+            let facts = Arc::new(ids.map(str::to_string).collect::<HashSet<String>>());
+            *FACT_OBJECTS.lock().unwrap_or_else(PoisonError::into_inner) = Some((source_root.to_path_buf(), asked, facts.clone()));
+            facts
+        }
+    };
+    if !named.iter().any(|id| facts.contains(*id)) {
+        return Ok(());
+    }
+    // A file is of the project when its commit is. A ref could be made to lead to an old one alone.
+    if let ([_], Some((commit, _))) = (named.as_slice(), rev.split_once(':').filter(|(commit, _)| !commit.is_empty()))
+        && let Ok(commit) = ask(&["rev-parse", "--verify", "--quiet", commit], None)?
+        && !facts.contains(&commit)
+    {
+        return Ok(());
+    }
+    Err(format!("'{rev}' is a part of the project memory in {FACT_REFS}. Use the tool project_memory to read it."))
 }
 
 pub fn git_diff(source_root: &Path, args: &serde_json::Value) -> Result<String, String> {
     let mut git_args = vec!["diff"];
-    if let Some(range) = args.get("rev_range").and_then(Value::as_str).filter(|r| !r.is_empty()) {
+    let range = args.get("rev_range").and_then(Value::as_str).filter(|r| !r.is_empty());
+    if let Some(range) = range {
         git_args.push(revision(range)?);
     }
     if let Some(path) = args.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) {
         git_args.push("--");
         git_args.push(path);
     }
-    run_git(source_root, &git_args)
+    run_git(source_root, &git_args, range)
 }
 
 pub fn git_log(source_root: &Path, args: &serde_json::Value) -> Result<String, String> {
     let max_count_str = args.get("max_count").and_then(Value::as_u64).unwrap_or(20).min(200).to_string();
-    let rev = args.get("rev").and_then(Value::as_str).filter(|r| !r.is_empty()).unwrap_or("HEAD");
-    let mut git_args = vec!["log", "--oneline", "-n", &max_count_str, revision(rev)?];
+    let rev = args.get("rev").and_then(Value::as_str).filter(|r| !r.is_empty());
+    let mut git_args = vec!["log", "--oneline", "-n", &max_count_str, revision(rev.unwrap_or("HEAD"))?];
     if let Some(path) = args.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) {
         git_args.push("--");
         git_args.push(path);
     }
-    run_git(source_root, &git_args)
+    run_git(source_root, &git_args, rev)
 }
 
 pub fn git_show(source_root: &Path, args: &serde_json::Value) -> Result<String, String> {
     let rev = args.get("rev").and_then(Value::as_str).ok_or("git_show requires 'rev'")?;
-    run_git(source_root, &["show", revision(rev)?])
+    run_git(source_root, &["show", revision(rev)?], Some(rev))
 }
 
 #[cfg(test)]
@@ -592,29 +593,10 @@ mod tests {
         }
     }
 
-    fn fact_line(key: &str, text: &str) -> String {
-        format!("chennai1 {} {} {{\"body\":\"{text}\"}}", key.repeat(64), "b".repeat(128))
-    }
-
-    #[test]
-    fn a_fact_is_found_when_it_is_cut_or_on_several_lines() {
-        let line = fact_line("a", "SECRETFACT");
-        assert_eq!(without_facts(format!("+one\n+{line}\n+two\n"), false), format!("+one\n{FACT_LEFT_OUT}\n+two\n"));
-        for end in [9, 20, 73, 74, 100, 202, 203, 210] {
-            let cut = without_facts(format!("one\n{}", &line[..end]), true);
-            assert_eq!(cut, format!("one\n{FACT_LEFT_OUT}"), "{end}");
-        }
-        let wrapped = line.replace(' ', "\n    ");
-        assert_eq!(without_facts(format!("one\n    {wrapped}\nmore"), false), format!("one\n{FACT_LEFT_OUT}"));
-        for same in ["chennai1 is a word", "Notes:\n    chennai keeps notes\n", "a\nb"] {
-            assert_eq!(without_facts(same.into(), false), same);
-        }
-    }
-
     #[test]
     fn git_allowlist_rejects_unknown() {
         let (_dir, root) = test_root();
-        let result = run_git(&root, &["push", "origin", "main"]);
+        let result = run_git(&root, &["push", "origin", "main"], None);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("allowlist"));
     }
@@ -623,7 +605,7 @@ mod tests {
     fn run_git_allows_read_only_commands() {
         let (_dir, root) = test_root();
         // This may fail if git is not available or not a git repo, but the command itself should be allowed.
-        let result = run_git(&root, &["status"]);
+        let result = run_git(&root, &["status"], None);
         // May error because not a git repo, but should not be an "allowlist" error.
         assert!(!result.as_ref().is_err_and(|e| e.contains("allowlist")));
     }

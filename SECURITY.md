@@ -55,9 +55,10 @@ starts. The [limits](docs/sandbox.md#limits) are listed in full.
 
 With `memory_store = "git-notes"`, facts about a project are kept in its git repository and can be fetched from a
 remote. Anybody who can write to the remote can put facts there. chennai uses those that are signed with a key that
-you trust, which is never decided by a project or by fetching. Facts of anybody else reach no agent and are only
-printed when you ask for them. What a trusted person wrote is given to the agent as a hint in a block of its own; it
-can still be wrong or mislead a model, like any text.
+you trust, which is never decided by a project or by fetching. Facts of anybody else do not reach the agent of
+chennai, whose git tools refuse objects of these notes, and are only printed when you ask for them. What a trusted
+person wrote is given to the agent as a hint in a block of its own; it can still be wrong or mislead a model, like
+any text.
 
 Private facts are not sent by chennai, and are not encrypted in the repository. A plain `git push --mirror` sends
 them. Whoever has your `state.key` can sign as you. A fork, or any repository that contains the first commits of a

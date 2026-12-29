@@ -457,53 +457,188 @@ fn fact_line(key: &str, text: &str) -> String {
     format!("chennai1 {} {} {{\"body\":\"{text}\"}}", key.repeat(64), "b".repeat(128))
 }
 
+/// No way to name the notes gives them to a model, and no note keeps the project from being read.
 #[test]
-fn no_way_to_a_note_shows_a_fact() {
+fn the_git_tools_do_not_show_the_memory() {
     let world = World::new();
-    std::fs::write(world.at("note"), format!("{}\n{}\n", fact_line("a", "SECRETFACT"), "PLANTED text")).unwrap();
+    let show = |rev: &str| git_show(&world.project, &json!({ "rev": rev }));
+    std::fs::write(world.project.join("code.c"), "int old;").unwrap();
+    world.git(&["add", "."]);
+    world.commit("code");
+    std::fs::write(world.project.join("code.c"), "int new;").unwrap();
+    world.git(&["add", "."]);
+    let head = world.commit("more code").to_string();
+    std::fs::write(world.at("note"), format!("{}\nPLANTED text\n", fact_line("a", "SECRETFACT"))).unwrap();
     let file = world.at("note").display().to_string();
-    world.git(&["notes", "--ref=chennai/shared/x", "add", "-F", &file, "HEAD"]);
-    world.git(&["notes", "add", "-m", "NOTE OF THE USER", "HEAD"]);
-    let show = |rev: &str| git_show(&world.project, &serde_json::json!({ "rev": rev }));
-    for rev in ["refs/notes/chennai/shared/x", "notes/chennai/shared/x", "Refs/Notes/Chennai/shared/x", "HEAD..notes/chennai/shared/x"] {
-        assert!(show(rev).unwrap_err().contains("project_memory"), "{rev}");
+    let name = "refs/notes/chennai/shared/x";
+    world.git(&["notes", "--ref", name, "add", "-F", &file, "HEAD"]);
+    world.git(&["notes", "--ref", name, "append", "-m", "SECOND", "HEAD"]);
+    let id = |rev: &str| world.git(&["rev-parse", rev]);
+    let (commit, tree, blob) = (id(name), id(&format!("{name}^{{tree}}")), id(&format!("{name}:{head}")));
+    let file = format!("{name}:{head}");
+    let refused = |said: Result<String, String>, rev: &str| {
+        let why = said.expect_err(rev);
+        assert!(why.contains("project_memory") && !why.contains("SECRETFACT"), "{rev}: {why}");
+    };
+    let before = format!("{name}~1");
+    let left_out = format!("{name}..HEAD");
+    let parents = format!("{commit}^@");
+    for rev in [name, "notes/chennai/shared/x", &commit, &commit[..12], &tree, &blob, &file, &before, &parents, ":/Notes added", "HEAD..notes/chennai/shared/x", &left_out] {
+        refused(show(rev), rev);
+        refused(git_log(&world.project, &json!({ "rev": rev })), rev);
+        refused(git_diff(&world.project, &json!({ "rev_range": rev })), rev);
     }
-    assert!(git_log(&world.project, &serde_json::json!({ "rev": "notes/chennai/shared/x" })).is_err());
-    assert!(git_diff(&world.project, &serde_json::json!({ "rev_range": "HEAD...notes/chennai/shared/x" })).is_err());
-    // A file of such a name is a file.
-    assert!(show("HEAD:docs/notes/chennai/a").is_ok());
+    // Another name for it.
+    world.git(&["update-ref", "refs/heads/innocent", &commit]);
+    refused(show("innocent"), "innocent");
 
-    let head = world.git(&["rev-parse", "HEAD"]);
-    let commit = world.git(&["rev-parse", "refs/notes/chennai/shared/x"]);
-    let blob = world.git(&["rev-parse", &format!("{commit}:{head}")]);
-    for id in [&commit, &blob] {
-        let shown = show(id).unwrap();
-        assert!(!shown.contains("SECRETFACT") && shown.contains("was left out here"), "{shown}");
-    }
-    assert!(!git_text(&world.project, &["show", &blob]).unwrap().contains("SECRETFACT"));
-    assert!(!git_diff(&world.project, &serde_json::json!({ "rev_range": commit })).unwrap().contains("SECRETFACT"));
-    assert!(show("HEAD").unwrap().contains("NOTE OF THE USER"));
-
-    // The settings can put the notes beside every commit, in other words and letters.
+    // The settings can put the notes beside every commit.
     world.git(&["config", "notes.displayRef", "refs/notes/*"]);
-    world.git(&["config", "i18n.logOutputEncoding", "UTF-16"]);
-    for pretty in ["medium", "format:%w(40)%N", "format:%<(60,ltrunc)%N"] {
+    for pretty in ["medium", "format:%s%N", "format:%s%w(40)%N", "format:%s%<(60,ltrunc)%N"] {
         world.git(&["config", "format.pretty", pretty]);
         let shown = show("HEAD").unwrap();
-        assert!(!shown.contains("SECRETFACT") && !shown.contains("PLANTED"), "{pretty}: {shown}");
-        assert!(shown.contains("NOTE OF THE USER") && shown.contains("first"), "{pretty}: {shown}");
+        let log = git_log(&world.project, &json!({})).unwrap();
+        assert!(shown.contains("more code") && log.contains("more code"), "{pretty}: {shown} {log}");
+        assert!(!format!("{shown}{log}").contains("PLANTED") && !shown.contains("SECRETFACT"), "{pretty}: {shown}");
     }
+    world.git(&["config", "--unset", "format.pretty"]);
+
+    // Notes that lead to the project hide none of it.
+    world.git(&["update-ref", "refs/notes/chennai/shared/y", "HEAD"]);
+    let old = world.git(&["commit-tree", "-m", "x", "HEAD~1^{tree}"]);
+    world.git(&["update-ref", "refs/notes/chennai/shared/z", &old]);
+    assert!(show("HEAD").unwrap().contains("int new;"));
+    assert!(show("HEAD~1:code.c").unwrap().contains("int old;"));
+    assert!(git_diff(&world.project, &json!({ "rev_range": "HEAD~1..HEAD" })).unwrap().contains("-int old;"));
+    let empty = world.open().empty_tree().to_string();
+    world.git(&["update-ref", "refs/notes/chennai/shared/w", &world.git(&["commit-tree", "-m", "x", &empty])]);
+    assert!(git_diff(&world.project, &json!({ "rev_range": format!("{empty}..HEAD") })).unwrap().contains("int new;"));
+    assert!(show("nothing").is_err() && show("HEAD:nothing").is_err());
 }
 
 #[test]
-fn a_fact_behind_much_text_is_left_out_before_the_text_is_cut() {
+fn a_memory_that_cannot_be_listed_is_said_and_one_that_is_not_there_does_not_matter() {
     let world = World::new();
-    let facts: String = (0..400).map(|_| fact_line("a", "SECRETFACT") + "\n").collect();
-    std::fs::write(world.project.join("facts"), format!("{}\n{facts}", "x".repeat(32 * 1024 - 5000))).unwrap();
-    world.git(&["add", "."]);
-    world.git(&["commit", "-q", "-m", "x"]);
-    let shown = git_show(&world.project, &serde_json::json!({ "rev": "HEAD" })).unwrap();
-    assert!(!shown.contains("SECRET") && !shown.contains(&"b".repeat(20)) && shown.contains("TRUNCATED"));
+    let show = || git_show(&world.project, &json!({ "rev": "HEAD" }));
+    assert!(show().is_ok());
+    // A commit whose tree is gone.
+    let blob = world.git(&["hash-object", "-w", "--stdin"]);
+    let import = format!("100644 blob {blob}\tx\n");
+    std::fs::write(world.at("tree"), import).unwrap();
+    let mut command = world.command(&world.project, &["mktree"]);
+    let output = command.stdin(std::fs::File::open(world.at("tree")).unwrap()).output().unwrap();
+    let tree = String::from_utf8(output.stdout).unwrap().trim().to_string();
+    let commit = world.git(&["commit-tree", "-m", "x", &tree]);
+    world.git(&["update-ref", "refs/notes/chennai/shared/x", &commit]);
+    let object = world.project.join(".git/objects").join(&tree[..2]).join(&tree[2..]);
+    std::fs::remove_file(object).unwrap();
+    assert!(show().unwrap_err().contains("is not known"));
+}
+
+/// Two projects of one author, and a remote of the first, where somebody puts lines of the second.
+#[test]
+fn a_signed_line_of_another_project_changes_nothing_here() {
+    let (world, other) = (World::new(), World::new());
+    other.git(&["commit", "-q", "--amend", "--allow-empty", "-m", "another project"]);
+    shared_by(&world, 2, vec![fact("auth", "RIGHT"), fact("stays", "x")]);
+    shared_by(&other, 2, vec![fact("auth", "WRONG"), fact("stays", "x"), fact("only-there", "x")]);
+    let author = store(&other, 2, &[]);
+    for text in ["WRONG", "WRONG again"] {
+        store(&other, 2, &[]).save(fact("auth", text)).unwrap();
+    }
+    let changed = author.own(Audience::Private).unwrap();
+    store(&other, 2, &[]).share(&store(&other, 2, &[]).own(Audience::Private).unwrap()).unwrap();
+    assert!(!changed.is_empty());
+    store(&other, 2, &[]).forget("stays", Audience::Shared).unwrap();
+    let foreign = store(&other, 2, &[]).own(Audience::Shared).unwrap();
+    let ours = store(&world, 2, &[]).own(Audience::Shared).unwrap();
+    assert!(foreign.iter().any(|r| r.payload().op == Op::Forget) && foreign.iter().any(|r| r.payload().rev > 1));
+
+    world.init(&world.at("origin"), &["--bare"]);
+    world.git(&["remote", "add", "origin", world.at("origin").to_str().unwrap()]);
+    let remote = Remote::open(&world.open(), "origin", true).unwrap();
+    let key = signer(2).key();
+    let send = |records: &[Record]| {
+        let there = remote.look(&world.open(), &key).unwrap();
+        remote.push(&world.open(), &key, &notes_of(records), there.tip.as_ref()).unwrap()
+    };
+    let pull = |n: u8, people: &[u8]| {
+        let me = store(&world, n, people);
+        let keys = BTreeSet::from([key.clone()]);
+        let there = remote.list_authors(&world.open(), &keys).unwrap();
+        me.pull(&remote, &there, &keys, &BTreeSet::new()).remove(0).1
+    };
+    let name = format!("refs/notes/chennai/remotes/origin/{key}");
+    world.git(&["update-ref", "-d", &name]);
+    send(&ours);
+    assert_eq!(pull(1, &[2]), Pulled::New);
+    let auth = || store(&world, 1, &[2]).view().unwrap().in_force().iter().map(|f| (f.payload().name.clone(), f.payload().body.clone())).collect::<Vec<_>>();
+    let right = [("auth".to_string(), "RIGHT".to_string()), ("stays".to_string(), "x".to_string())];
+    assert_eq!(auth(), right);
+    // Beside the right ones they change nothing, and in their place they are no newer state.
+    send(&[ours.clone(), foreign.clone()].concat());
+    assert_eq!(pull(1, &[2]), Pulled::UpToDate);
+    assert_eq!(auth(), right);
+    let me = store(&world, 2, &[]);
+    let shared = me.to_send().unwrap();
+    assert_eq!(shared, ours);
+    assert_eq!(me.look_there(&remote, &shared).unwrap().ahead, Vec::<String>::new());
+    pull(2, &[]);
+    me.take_own("origin").unwrap();
+    assert_eq!(store(&world, 2, &[]).own(Audience::Shared).unwrap(), ours);
+    send(&foreign);
+    assert_eq!(pull(1, &[2]), Pulled::WentBack(vec!["auth".into(), "stays".into()]));
+    assert_eq!(auth(), right);
+
+    // Without any filter too, as where the first commits are not known.
+    let mut all = [ours.clone(), foreign.clone()].concat();
+    all.reverse();
+    let both = union(&all, &[]);
+    assert!(ours.iter().chain(&foreign).all(|r| both.contains(r)));
+}
+
+/// A merge of another history gives a project one more first commit.
+#[test]
+fn a_fact_stays_the_same_one_when_the_project_takes_in_another() {
+    let world = World::new();
+    let first = world.git(&["rev-parse", "HEAD"]);
+    store(&world, 1, &[]).save(fact("name", "old")).unwrap();
+    world.git(&["checkout", "-q", "--orphan", "other"]);
+    world.commit("another beginning");
+    store(&world, 1, &[]).save(fact("name", "of the other")).unwrap();
+    world.git(&["checkout", "-q", "main"]);
+    world.git(&["merge", "-q", "--allow-unrelated-histories", "-m", "both", "other"]);
+    let force = || store(&world, 1, &[]).view().unwrap().in_force().iter().map(|f| f.payload().body.clone()).collect::<Vec<_>>();
+    assert_eq!(force(), ["of the other"], "the one with the highest number");
+    for place in [Place::Same, Place::Project] {
+        store(&world, 1, &[]).save(NewFact { place, ..fact("name", "new") }).unwrap();
+        assert_eq!(force(), ["new"]);
+    }
+    store(&world, 1, &[]).save(fact("fresh", "x")).unwrap();
+    world.git(&["checkout", "-q", "other"]);
+    assert_eq!(force(), ["new"], "it is still a fact of that part");
+    world.git(&["checkout", "-q", &first]);
+    assert_eq!(force(), ["old"]);
+    store(&world, 1, &[]).save(fact("name", "changed")).unwrap();
+    world.git(&["checkout", "-q", "main"]);
+    assert_eq!(force().iter().filter(|text| *text != "x").collect::<Vec<_>>(), ["changed"], "the last change counts");
+
+    // Going, by itself or because there are too many, takes along what is older.
+    let me = store(&world, 1, &[]);
+    let own = me.own(Audience::Private).unwrap();
+    let newest = current(&own).into_iter().find(|r| r.payload().body == "changed").unwrap();
+    let agent = |r: &Record, rev: u64| me.sign(Draft { fact_type: FactType::Finding, rev, updated: "2026-01-01T00:00:00Z".into(), ..Draft::clone(r.payload()) }).unwrap();
+    let mut many = vec![agent(&newest, 90)];
+    many.extend((0..MAX_OWN).map(|n| me.sign(Draft { name: format!("kept-{n}"), ..Draft::clone(newest.payload()) }).unwrap()));
+    let last = many.last().unwrap().clone();
+    let (gone, count) = me.evict(&union(&own, &many), &last).unwrap();
+    let after = current(&union(&union(&own, &many), &gone));
+    assert!(count >= 1 && !after.iter().any(|r| r.payload().name == "name"), "{count}");
+    assert_eq!(me.forget("name", Audience::Private).unwrap(), 2);
+    for commit in ["main", "other", &first] {
+        world.git(&["checkout", "-q", commit]);
+        assert!(force().iter().all(|text| text == "x"));
+    }
 }
 
 #[cfg(unix)]

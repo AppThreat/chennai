@@ -666,6 +666,15 @@ impl Repo {
         if self.common.file_name().is_some_and(|name| name == ".git") {
             folders.extend(self.common.parent().map(Path::to_path_buf));
         }
+        // The folder of git of a submodule is in the one of the project that it is a part of, which can have
+        // written it.
+        let parts: Vec<_> = self.common.ancestors().collect();
+        let mut around = parts.windows(2).filter(|pair| pair[1].file_name().is_some_and(|name| name == ".git"));
+        if let Some(outer) = around.next_back().and_then(|pair| pair[1].parent()) {
+            folders.push(outer.to_path_buf());
+            let above = self.top.ancestors().skip(1).filter(|folder| folder.join(".git").symlink_metadata().is_ok());
+            folders.extend(above.map(Path::to_path_buf));
+        }
         for linked in std::fs::read_dir(self.common.join("worktrees")).into_iter().flatten().flatten() {
             let Ok(text) = seal::read_plain(&linked.path().join("gitdir")) else { continue };
             // The path can start at the folder that says it.
@@ -745,6 +754,16 @@ impl Repo {
             return Ok(None);
         }
         let roots = self.walk(&["rev-list", "--max-parents=0", self.checked_out.as_str()], None)?;
+        Ok(Some(roots.into_iter().collect()))
+    }
+
+    /// The commits without a parent of all branches and tags, and of the commit that is checked out.
+    pub(super) fn all_root_commits(&self) -> Result<Option<Vec<Oid>>, Error> {
+        if self.shallow {
+            return Ok(None);
+        }
+        let from = ["--branches", "--remotes", "--tags", self.checked_out.as_str()];
+        let roots = self.walk(&[&["rev-list", "--max-parents=0"][..], &from].concat(), None)?;
         Ok(Some(roots.into_iter().collect()))
     }
 
@@ -870,6 +889,16 @@ impl Repo {
     pub fn list_fetched(&self) -> Result<Vec<(RefName, Oid)>, Error> {
         let found = self.refs_below(&[&format!("{REFS}/remotes/")])?.into_iter().filter(|(_, _, symbolic)| !symbolic);
         Ok(found.filter_map(|(name, oid, _)| Some((RefName::parse(&name)?, oid))).collect())
+    }
+
+    /// The refs outside of the private facts that lead to them. Whoever pushes one sends the facts.
+    pub(super) fn leading_to_private(&self) -> Result<Vec<String>, Error> {
+        let output = checked(self.ask(&["for-each-ref", "--format=%(refname)%00%(symref)"], None)?)?;
+        let private = format!("{REFS}/private/");
+        let is_private = |name: &str| name.to_ascii_lowercase().starts_with(&private);
+        let said = String::from_utf8_lossy(&output.stdout);
+        let pairs = said.lines().filter_map(|line| line.split_once('\0'));
+        Ok(pairs.filter(|(name, target)| is_private(target) && !is_private(name)).map(|(name, _)| clean_line(name)).collect())
     }
 
     /// The own refs of `own`, and what was fetched of `others` from any remote, asked with one command.

@@ -227,11 +227,15 @@ token that `actions/checkout` uses by default.
 - A fact that somebody forged, changed, or copied from another author, commit or audience is not used, because its
   signature does not fit. Limits on size and number keep one author from filling the prompt.
 - What somebody wrote whom you do not trust does not get to the agent of chennai, not in a list, a count or an error.
-  Its git tools do not read `refs/notes/chennai`, and leave out facts that git would print in another way. Another
-  agent, or anybody else who runs git in the repository, can read all notes there.
+  Its git tools print no notes beside a commit, not even your own ones, and refuse a revision that leads to an object
+  below `refs/notes/chennai`, by whatever name. They do not look through what git prints, so code and commit messages
+  that look like a fact are shown and reviewed like any other. When git cannot list the objects of the notes, the tools
+  refuse revisions and say so. Another agent, or anybody else who runs git in the repository, can read all notes there.
+- A fact about the project belongs to the project with these first commits. A signed line that somebody copies from
+  another project of the same author neither replaces a fact here nor makes it forgotten.
 - git runs without the hooks, filters and helper programs of the project. A remote with settings that start a program
   is refused, and so is a remote that is a folder, unless you add `--allow-local-remote`. A folder inside of the
-  project, or of another working tree of it, is refused even then. In the
+  project, of another working tree of it, or of a project that has it as a submodule, is refused even then. In the
   [sandbox](sandbox.md) modes `auto` and `require`, `push` and `pull` are refused; add `--sandbox off` for them.
 - An address that can be read in two ways, such as `ssh://github.com?@example.org/x`, is refused, and the host that is
   shown is the one that was checked. Your own `~/.ssh/config` can still give a host another address.
@@ -247,12 +251,15 @@ token that `actions/checkout` uses by default.
   contains them, passes for the same project.
 - `git push --mirror`, and settings such as `remote.origin.mirror`, send all refs, your private facts included.
   chennai warns about such settings when you save the first private fact, in `list`, and when you share or push. It
-  cannot warn about the option, or about a refspec that you type.
+  cannot warn about the option, or about a refspec that you type. It also names a branch or another ref that only
+  points to the private facts.
 - When you fetch from a remote for the first time, you cannot notice that it serves an old state. Later, a state that
   went back is refused. A remote that keeps the latest changes back looks like one where nothing is
   new.
 - A fetch has a time limit and no limit on its size. A hostile server can fill the disk.
 - A `.git` folder that somebody else prepared can hold a made-up history, and so make facts apply that should not.
+- The git tools of the agent know the notes that a ref still leads to. The text of a fact that was forgotten and purged
+  can be read by the full id of its old object until `git gc --prune=now` removes it.
 - Private facts are not encrypted. Whoever can read your `.git` folder can read them.
 
 ## Speed

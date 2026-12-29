@@ -128,6 +128,18 @@ pub struct Draft {
     pub body: String,
 }
 
+/// What makes two payloads of an author the same fact: the object, the name, and the root commits of
+/// the project when it is about that.
+pub type FactId<'a> = (&'a str, &'a str, Option<&'a [String]>);
+
+impl Draft {
+    /// Facts about the whole project hang on the same empty tree in every repository. Without the root
+    /// commits, one of another project would take the place of the one here.
+    pub fn id(&self) -> FactId<'_> {
+        (&self.object, &self.name, (self.scope == Scope::Project).then_some(self.root.as_slice()))
+    }
+}
+
 fn write_type<S: Serializer>(fact_type: &FactType, to: S) -> Result<S::Ok, S::Error> {
     to.serialize_str(fact_type.as_str())
 }
@@ -382,8 +394,8 @@ impl Record {
         &self.line
     }
 
-    fn fact(&self) -> (&str, &str, &str, Audience) {
-        (&self.payload.object, &self.payload.name, &self.key, self.payload.audience)
+    fn fact(&self) -> (FactId<'_>, &str, Audience) {
+        (self.payload.id(), &self.key, self.payload.audience)
     }
 
     /// The last part decides between two that differ in nothing else, so that all readers agree.
@@ -538,8 +550,8 @@ fn parse_line(
 }
 
 /// The latest record of every fact, those that say to forget it included. Two copies of the same
-/// notes give the same result in either order. Facts of different authors, objects
-/// or audiences stay apart.
+/// notes give the same result in either order. Facts of different authors, objects, projects or
+/// audiences stay apart.
 pub fn union(one: &[Record], other: &[Record]) -> Vec<Record> {
     let mut latest: BTreeMap<_, &Record> = BTreeMap::new();
     for record in one.iter().chain(other) {
