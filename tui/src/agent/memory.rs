@@ -176,7 +176,7 @@ impl FactStore {
     }
 
     /// Return the filesystem-safe slug for a fact name.
-    fn slugify(name: &str) -> String {
+    pub(crate) fn slugify(name: &str) -> String {
         let slug: String = name
             .to_ascii_lowercase()
             .chars()
