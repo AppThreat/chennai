@@ -12,7 +12,7 @@ use chennai::model::{OpenInfo, Summary};
 use chennai::shared::programs::RealPath;
 use chennai::startup::{
     configure_reports, default_reports_dir, fetch_atom_tags, find_atom_file, gather_evidence, load_or_generate_bom,
-    memory_index, memory_section, non_atom_prompt, project_of_own_atom, project_root,
+    memory_index, non_atom_prompt, project_of_own_atom, project_root,
 };
 use chennai::{evidence, session, shared::{self, places}};
 use serde_json::json;
@@ -141,7 +141,6 @@ fn open_atom(
         &summary.language, &summary.version, &summary.rows,
         None, None, None, memory_index.as_deref(), atom_tags.as_deref(),
     );
-    let system_prompt = format!("{system_prompt}{}", memory_section(source_root.as_deref()));
     let reports_dir = reports_dir.map_or_else(
         || places::reports_of(&atom_path, Path::new(source_root.as_deref().unwrap_or("."))),
         Path::to_path_buf,

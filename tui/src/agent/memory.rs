@@ -167,7 +167,8 @@ impl FactStore {
             .reads(base)
             .args(["rev-parse", "--short=8", "HEAD"])
             .current_dir(base)
-            .output()
+            // A pipe in the folder of git would hold up everything that opens the store.
+            .output_within(None, std::time::Duration::from_secs(2), 1024)
             .ok()?;
         if output.status.success() {
             let hash = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -970,6 +971,21 @@ mod tests {
         // Search that should NOT match source_refs.
         let results = store.search("search.rs");
         assert_eq!(results.len(), 0, "source_refs should not match");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_the_folder_of_git_does_not_hold_up_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |program: &str, args: &[&str]| {
+            assert!(std::process::Command::new(program).args(args).current_dir(dir.path()).status().unwrap().success());
+        };
+        run("git", &["init", "-q"]);
+        std::fs::remove_file(dir.path().join(".git/HEAD")).unwrap();
+        run("mkfifo", &[".git/HEAD"]);
+        let start = std::time::Instant::now();
+        assert!(FactStore::open(dir.path().to_str()).is_some());
+        assert!(start.elapsed() < std::time::Duration::from_secs(20));
     }
 
     #[test]

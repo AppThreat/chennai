@@ -316,6 +316,15 @@ fn a_hostile_author_gets_nothing_into_the_prompt_or_the_terminal() {
 
 const ASK: &[&str] = &[".", "--ask", "what is in here?", "--engine", "../engine.sh", "--system-prompt", "../prompt.txt"];
 
+#[test]
+fn an_audit_of_an_atom_has_the_facts_in_its_prompt_once() {
+    let (_world, alice) = World::new();
+    alice.memory(&["save", "auth", "--text", "ONLYONCE"]);
+    let prompt = alice.prompt(&["audit", ".", "--engine", "../engine.sh"]);
+    assert_eq!(prompt.matches("ONLYONCE").count(), 1, "{prompt}");
+    assert_eq!(prompt.matches("## Project memory").count(), 1, "{prompt}");
+}
+
 impl User {
     /// The first request that chennai sends to a model with these arguments.
     fn prompt(&self, args: &[&str]) -> String {
