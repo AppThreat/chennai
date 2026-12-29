@@ -37,6 +37,8 @@ or cannot be written, there is no key, or a [work folder](project-files.md#read-
 the state of the project elsewhere.
 
 git notes are objects of git that no branch leads to. They do not change your commits, your files or `git status`.
+Several runs of chennai can write facts at the same time and lose none. Do not change them with `git notes` while chennai
+runs: git writes over what was saved in between.
 
 ## Read and write facts
 

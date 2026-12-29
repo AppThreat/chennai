@@ -180,7 +180,8 @@ impl NoteStore {
         let of_user = |r: &Record| r.payload().name == name && r.payload().origin == Origin::User;
         match current(private).iter().chain(&current(&shared)).any(of_user) {
             true => Err(format!(
-                "Fact '{name}' is in the words of the user, so only the user can change it. \
+                "Fact '{name}' is in the words of the user, so only the user can change it, \
+                 with `chennai memory update` or `chennai memory forget` in a terminal. \
                  If you know better, save it under another name and tell the user"
             )),
             false => Ok(()),
