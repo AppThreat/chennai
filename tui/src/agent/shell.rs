@@ -6,6 +6,7 @@
 
 use crate::shared::programs::RealPath;
 use serde_json::Value;
+use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -14,6 +15,8 @@ use std::time::Duration;
 
 const MAX_OUTPUT_BYTES: usize = 32 * 1024; // 32 KiB per tool call
 const TOOL_TIMEOUT: Duration = Duration::from_secs(30);
+/// The most that the names of the settings of git may take.
+const MAX_SETTINGS: usize = 4 * 1024 * 1024;
 
 /// The one file below `root` whose path ends with `path`, as a path relative to `root`.
 ///
@@ -190,43 +193,96 @@ pub fn read_file(source_root: &Path, args: &serde_json::Value) -> Result<String,
 // Git tools
 // ---------------------------------------------------------------------------
 
-/// A git command that runs nothing the repository's own configuration names. The filters of the user
-/// stay, because without those of git-lfs its files would all look changed.
-fn git(source_root: &Path) -> Result<Launch, String> {
-    let listed = Launch::new(Tool::Git, Path::new("git"))
-        .reads(source_root)
-        .current_dir(source_root)
-        .args(["config", "--show-scope", "--name-only", "-z", "--get-regexp", "^filter[.]"])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("failed to run git: {e}"))?;
-    // The status is 1 when there are none.
-    if !matches!(listed.status.code(), Some(0 | 1)) {
-        return Err(format!("git: {}", String::from_utf8_lossy(&listed.stderr).trim()));
-    }
-    let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
-    let fields: Vec<&str> = listed.split('\0').collect();
-    let mut off = vec![
-        ("core.fsmonitor".to_string(), "false"),
-        ("log.showSignature".to_string(), "false"),
-    ];
-    for pair in fields.as_chunks::<2>().0.iter().filter(|p| matches!(p[0], "local" | "worktree")) {
-        if let Some((filter, _)) = pair[1].rsplit_once('.') {
-            for (key, value) in [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")] {
-                off.push((format!("{filter}.{key}"), value));
+/// The device that is always empty, by the name that git takes for a file.
+pub(crate) const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+/// How a git command is kept from running what the repository names, and from being told another
+/// history than the one of the commits: hooks, replace refs and grafts are off. The filters of the
+/// user stay, because without those of git-lfs its files would all look changed.
+pub(crate) struct Hardened {
+    /// Settings that come after those of every file.
+    settings: Vec<(String, String)>,
+    /// Variables of the caller, which every command gets.
+    env: Vec<(String, OsString)>,
+}
+
+impl Hardened {
+    /// Ask the configuration around `source_root` which filters and hooks it has.
+    pub(crate) fn of(source_root: &Path, env: Vec<(String, OsString)>) -> Result<Hardened, String> {
+        let mut listing = Launch::new(Tool::Git, Path::new("git"));
+        listing.reads(source_root).current_dir(source_root);
+        for (name, value) in &env {
+            listing.env(name, value);
+        }
+        let listed = listing
+            .args(["config", "--show-scope", "--name-only", "-z", "--get-regexp", "^(filter|hook)[.]"])
+            .output_within(None, TOOL_TIMEOUT, MAX_SETTINGS)
+            .map_err(|e| format!("failed to run git: {e}"))?;
+        // The status is 1 when there are none.
+        if !matches!(listed.status.code(), Some(0 | 1)) {
+            return Err(format!("git: {}", String::from_utf8_lossy(&listed.stderr).trim()));
+        }
+        let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+        let fields: Vec<&str> = listed.split('\0').collect();
+        let mut settings: Vec<(String, String)> = [
+            ("core.fsmonitor", "false"),
+            ("log.showSignature", "false"),
+            ("core.hooksPath", NULL_DEVICE),
+            // The empty file of grafts would be complained about.
+            ("advice.graftFileDeprecated", "false"),
+        ]
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .into();
+        for pair in fields.as_chunks::<2>().0 {
+            let Some((name, _)) = pair[1].rsplit_once('.') else { continue };
+            // A hook that the configuration names is started whatever `core.hooksPath` says.
+            if name.starts_with("hook.") {
+                settings.push((format!("{name}.enabled"), "false".into()));
+            } else if matches!(pair[0], "local" | "worktree") {
+                for (key, value) in [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")] {
+                    settings.push((format!("{name}.{key}"), value.into()));
+                }
             }
         }
+        settings.sort();
+        settings.dedup();
+        Ok(Hardened { settings, env })
     }
-    let mut command = Launch::new(Tool::Git, Path::new("git"));
-    command.reads(source_root).current_dir(source_root).env("GIT_NO_LAZY_FETCH", "1");
-    // Without this `status` writes the index, and leaves its lock when it is ended.
-    command.env("GIT_OPTIONAL_LOCKS", "0");
-    // Through the environment, a name may hold any character.
-    command.env("GIT_CONFIG_COUNT", off.len().to_string());
-    for (index, (key, value)) in off.iter().enumerate() {
+
+    /// Set `key` for every command.
+    pub(crate) fn set(&mut self, key: &str, value: &str) {
+        self.settings.push((key.into(), value.into()));
+    }
+
+    pub(crate) fn command(&self, source_root: &Path) -> Launch {
+        let mut command = Launch::new(Tool::Git, Path::new("git"));
+        command.reads(source_root).current_dir(source_root);
+        for (name, value) in &self.env {
+            command.env(name, value);
+        }
+        without_other_history(&mut command);
+        // Without this `status` writes the index, and leaves its lock when it is ended.
+        command.env("GIT_OPTIONAL_LOCKS", "0");
+        set_through_env(&mut command, &self.settings);
+        command
+    }
+}
+
+/// Keep git from fetching what is missing, and from replacing one object by another.
+pub(crate) fn without_other_history(command: &mut Launch) {
+    command.env("GIT_NO_LAZY_FETCH", "1").env("GIT_NO_REPLACE_OBJECTS", "1").env("GIT_GRAFT_FILE", NULL_DEVICE);
+}
+
+/// Give git these settings. Through the environment, a name may hold any character.
+pub(crate) fn set_through_env(command: &mut Launch, settings: &[(String, String)]) {
+    command.env("GIT_CONFIG_COUNT", settings.len().to_string());
+    for (index, (key, value)) in settings.iter().enumerate() {
         command.env(format!("GIT_CONFIG_KEY_{index}"), key).env(format!("GIT_CONFIG_VALUE_{index}"), value);
     }
-    Ok(command)
+}
+
+fn git(source_root: &Path) -> Result<Launch, String> {
+    Ok(Hardened::of(source_root, Vec::new())?.command(source_root))
 }
 
 /// Execute a git subcommand with argv arguments (no shell string). Only read-only subcommands

@@ -323,6 +323,30 @@ fn git_reads_the_repository_around_a_folder_and_where_a_worktree_points() {
 }
 
 #[test]
+fn git_may_write_the_folder_that_a_worktree_belongs_to_only_when_asked() {
+    let machine = Machine::new();
+    let program = machine.program("tools/bin/git", "x");
+    machine.program("main/.git/HEAD", "ref: x");
+    machine.program("main/.git/worktrees/w/HEAD", "ref: x");
+    machine.program("main/.git/worktrees/w/commondir", "../..\n");
+    machine.program("main/.git/worktrees/w/gitdir", &format!("{}\n", machine.at("project/.git").display()));
+    machine.program("project/.git", &format!("gitdir: {}\n", machine.at("main/.git/worktrees/w").display()));
+    let found = own_repository(&machine.at("project")).unwrap().unwrap();
+    assert_eq!((&found.top, &found.common), (&machine.at("project"), &machine.at("main/.git")));
+    let (reads, work) = ([machine.at("project")], machine.at("work"));
+    let granted = |writes: &[PathBuf]| {
+        let request = Request { profile: profile(Tool::Git), program: &program, reads: &reads, writes, env: &[], work: &work };
+        grants::grants(&machine.host, &request).unwrap().writes
+    };
+    assert_eq!(granted(&[]), BTreeSet::from([work.clone()]));
+    assert_eq!(granted(std::slice::from_ref(&found.common)), BTreeSet::from([work.clone(), found.common.clone()]));
+    // The folder of the worktree names another repository than the one it lies in.
+    machine.program("other/.git/HEAD", "ref: x");
+    machine.program("main/.git/worktrees/w/commondir", "../../../../other/.git\n");
+    assert_eq!(own_repository(&machine.at("project")), Err(machine.at("other/.git")));
+}
+
+#[test]
 fn a_project_cannot_make_git_read_another_repository() {
     let machine = Machine::new();
     let program = machine.program("tools/bin/git", "x");
