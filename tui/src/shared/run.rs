@@ -483,6 +483,10 @@ pub enum Tool {
     Atom,
     Cdxgen,
     CdxAudit,
+    /// dep-scan over the SBOM and the code, which it does without the network.
+    Depscan,
+    /// dep-scan as it fetches its vulnerability database. It is not shown the project.
+    DepscanDatabase,
     Golem,
     Rusi,
     /// rusi with the compiler, which runs the build scripts and macros of the project.
@@ -797,10 +801,10 @@ impl Launch {
         Ok(Output { status, stdout, stderr })
     }
 
-    /// atom and cdxgen leave temp files behind when they are ended, so theirs lie in the folder of
+    /// atom, cdxgen and dep-scan leave temp files behind when they are ended, so theirs lie in the folder of
     /// the run.
     fn keep_temp_files(&mut self) {
-        if !matches!(self.tool, Tool::Atom | Tool::Cdxgen) {
+        if !matches!(self.tool, Tool::Atom | Tool::Cdxgen | Tool::Depscan) {
             return;
         }
         let Ok(dir) = folder().map(|run| run.join("tools")) else { return };
@@ -819,7 +823,7 @@ impl Launch {
         }
         let Some(root) = context::current().and_then(|c| c.root().map(Path::to_path_buf)) else { return };
         let tools = places::tools(&root);
-        let java = matches!(self.tool, Tool::Engine | Tool::Atom | Tool::Kosi | Tool::Cdxgen | Tool::Tests);
+        let java = matches!(self.tool, Tool::Engine | Tool::Atom | Tool::Kosi | Tool::Cdxgen | Tool::Depscan | Tool::Tests);
         let mut java_options = Vec::new();
         if let Some(temp) = &tools.temp
             && std::fs::create_dir_all(temp).is_ok()
@@ -841,7 +845,7 @@ impl Launch {
                 self.writes.push(folder.clone());
             }
         }
-        if tools.fresh_astgen && matches!(self.tool, Tool::Atom | Tool::Cdxgen) {
+        if tools.fresh_astgen && matches!(self.tool, Tool::Atom | Tool::Cdxgen | Tool::Depscan) {
             // atom parses nothing when this folder holds a parse, whatever the code is by then, so
             // each run gets an empty one.
             if let Ok(astgen) = temp_dir("astgen") {
@@ -849,8 +853,8 @@ impl Launch {
                 self.writes.push(astgen.path().to_path_buf());
                 self.scratch = Some(astgen);
             }
-            // The atom that cdxgen starts would keep its caches in the project.
-            if self.tool == Tool::Cdxgen {
+            // The atom that cdxgen and dep-scan start would keep its caches in the project.
+            if matches!(self.tool, Tool::Cdxgen | Tool::Depscan) {
                 java_options.push("-Dchen.cache.disabled=true".into());
             }
         }

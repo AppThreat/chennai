@@ -36,6 +36,8 @@ mod failure;
 mod explain;
 mod flows;
 mod conversation;
+mod depscan;
+pub use depscan::{Depscan, TASK as DEPSCAN};
 pub(crate) use conversation::FOLDER as CONVERSATIONS;
 pub use conversation::{Opened, Saved, read_conversation, saved_conversations};
 mod history;
@@ -457,6 +459,8 @@ pub struct App {
     pub context: Arc<ProjectContext>,
     /// Whether the analysis that is shown is still about the code.
     pub analysis: Checking,
+    /// The run of dep-scan and what it found.
+    pub depscan: Depscan,
     /// The scan of the whole project that follows the one of the open analysis.
     pub(crate) whole: crate::findings::Whole,
     /// The findings that workflows of this session reported, which stay when the rules are applied
@@ -583,6 +587,7 @@ impl App {
             waker: Waker::default(),
             context: crate::shared::context::current_or_user(),
             analysis: Checking::default(),
+            depscan: Depscan::default(),
             whole: Default::default(),
             from_workflows: Vec::new(),
             requested: None,

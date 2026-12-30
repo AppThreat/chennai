@@ -2,6 +2,8 @@
 
 chennai writes into the `.chen` folder of a project: atoms, caches, reports, audit state, decisions, remembered facts and saved conversations. A project that cannot be written, or one for which you name a work folder, keeps all of that [outside of the project](#read-only-projects-and-work-folders). Where this page and the others say `.chen`, the folder that takes its place is meant then.
 
+The results of [dep-scan](sbom.md#vulnerabilities-memory-safety-and-post-quantum-cryptography) are in `depscan/` of the reports folder: its findings, its manifest, the plan for the post-quantum transition and `run.json`, a sealed note of when and with what they were made. Results that were changed since are refused.
+
 ## Read-only projects and work folders
 
 Every command, the MCP server, the terminal interface and the desktop interface work when the source of a project is on a read-only mount. Without options chennai then keeps what it makes in a folder of your caches, below `~/Library/Caches/chennai/projects` on macOS, `$XDG_CACHE_HOME/chennai/projects` or `~/.cache/chennai/projects` on Linux and `%LOCALAPPDATA%\chennai\cache\projects` on Windows, and says once where that is. When the cache folder cannot be written either, it uses the temp folder, which the system may empty.

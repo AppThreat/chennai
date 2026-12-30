@@ -6,6 +6,7 @@
 
 pub mod agent;
 pub mod components;
+pub mod depscan;
 pub mod dependencies;
 pub mod diff;
 pub mod explore;

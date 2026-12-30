@@ -58,6 +58,8 @@ fn kind_of(category: &str) -> Kind {
     let has = |words: &[&str]| words.iter().any(|w| category.contains(w));
     if has(&["cbom", "crypto"]) {
         Kind::Crypto
+    } else if has(&["memory-safety"]) {
+        Kind::Memory
     } else if has(&["ai-", "mcp", "agent"]) {
         Kind::Ai
     } else if has(&["obom", "hbom", "host", "container", "rootfs"]) {

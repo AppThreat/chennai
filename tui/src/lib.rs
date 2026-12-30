@@ -15,6 +15,7 @@ pub mod bom;
 pub mod commands;
 pub mod compare;
 pub mod config;
+pub mod depscan;
 pub mod diff;
 mod dosai;
 pub mod driver;

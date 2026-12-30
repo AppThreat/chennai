@@ -232,6 +232,29 @@ pub const ALL: &[Profile] = &[
         ..NONE
     },
     Profile {
+        name: "dep-scan",
+        tool: Some(Tool::Depscan),
+        // cdx-audit looks at the cryptography, and atom at the memory safety.
+        helpers: &["python3", "node", "java", "cdxgen", "cdx-audit", "atom", "edga", "astgen"],
+        needs: &[Needs::Jdk, Needs::PythonPackages],
+        starts: Starts::Readable,
+        env: &["JAVA_HOME", "ATOM_JAVA_HOME", "ATOM_CMD", "CDXGEN_CMD", "CDX_AUDIT_CMD", "CDXGEN_PLUGINS_DIR"],
+        starts_atom: true,
+        graal: true,
+        check: true,
+        harmless: &[TERMINAL, TEXT_ENCODING, JAVA_COUNTERS, XCRUN_CACHE, NAME_SERVERS, PNPM_READ, PNPM_START],
+        ..NONE
+    },
+    Profile {
+        name: "dep-scan database",
+        tool: Some(Tool::DepscanDatabase),
+        never: Some(
+            "it fetches the vulnerability database when you start a scan with the network; it is not given the project, \
+             and starts in an empty folder",
+        ),
+        ..NONE
+    },
+    Profile {
         name: "golem",
         tool: Some(Tool::Golem),
         helpers: &["go"],

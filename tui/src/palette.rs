@@ -236,6 +236,18 @@ fn entries(app: &App) -> Vec<Entry> {
         let what = "Which component depends on which, and what brings one in";
         entries.push(Entry::new("Dependency tree", what, Does::Run("bom tree".into())));
     }
+    for (name, what, line) in [
+        ("dep-scan: results", "Vulnerabilities, memory safety and post-quantum transition", ":depscan"),
+        ("dep-scan: scan the project", crate::depscan::NETWORK_SHORT, ":depscan scan"),
+        ("dep-scan: scan without the network", "With the vulnerability database that is there", ":depscan offline"),
+        ("dep-scan: stop", "End the scan and keep the results from before", ":depscan stop"),
+    ] {
+        // Starting and stopping are offered in turn.
+        let fits = line == ":depscan" || (line == ":depscan stop") == app.depscan.is_running();
+        if fits {
+            entries.push(Entry::new(name, what, Does::Run(line.into())));
+        }
+    }
     entries.push(Entry::new("Project memory", "Facts that were noted about the project", Does::Run(":memory list".into())));
     entries.push(Entry::new("Settings", "The theme, the provider, the model and the file that they are in", Does::Run(":settings".into())));
     entries.push(Entry::new("Session files", "What chennai keeps in the project, and what can be removed", Does::Run(":session".into())));

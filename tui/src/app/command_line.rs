@@ -94,6 +94,10 @@ impl App {
             self.status = status;
             return;
         }
+        if t == ":depscan" || t.starts_with(":depscan ") {
+            self.depscan_command(&t);
+            return;
+        }
         if t == ":conversations" || t.starts_with(":conversations ") {
             self.conversations_command(&t);
             return;
@@ -673,6 +677,8 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
     if crate::config::Config::memory_store().0 == crate::config::MemoryStore::GitNotes {
         s.push_str("                               With facts in git notes also: search <word>, import\n");
     }
+    s.push_str("  :depscan                     Vulnerabilities, memory safety and post-quantum transition, from dep-scan\n");
+    s.push_str("                               (also: scan, offline, stop, vulnerabilities, memory, pqc)\n");
     s.push_str("  :session                     What chennai keeps here (also: clear, archive, delete, then confirm)\n");
     s.push_str("  :settings                    The theme, the provider, the model and the file that they are in\n");
     s.push_str("  :theme [name]                Choose the colors, from a list or by name\n");
@@ -816,7 +822,10 @@ pub fn looks_like_dsl_or_command(t: &str) -> bool {
     if lower == ":memory" || lower.starts_with(":memory ") {
         return true;
     }
-    if t == ":analyze" || t == ":settings" || t == ":triage" || t == ":session" || t.starts_with(":session ") || t.starts_with(":conversations") || crate::hub::parse_command(t).is_some() {
+    if matches!(t, ":analyze" | ":settings" | ":triage" | ":depscan" | ":session")
+        || [":depscan ", ":session ", ":conversations"].iter().any(|c| t.starts_with(c))
+        || crate::hub::parse_command(t).is_some()
+    {
         return true;
     }
     // DSL prefix.

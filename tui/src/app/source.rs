@@ -17,14 +17,15 @@ pub struct SourceText {
 
 impl SourceText {
     /// The code of `detail`. The engine says where it begins in the line of its properties: the
-    /// lines of a method as they are, and those around a call from four lines above it.
+    /// lines of a method as they are, and those around a call or a result of dep-scan from four lines
+    /// above it.
     fn of(detail: &NodeDetail, kind: Option<&str>) -> Option<SourceText> {
         let code = detail.code.as_deref()?;
         let prop = |name: &str| detail.props.iter().find(|p| p.label == name).map(|p| p.value.as_str());
         let line: Option<usize> = prop("Line")
             .map(|v| v.chars().take_while(char::is_ascii_digit).collect::<String>())
             .and_then(|v| v.parse().ok());
-        let call = kind == Some("calls");
+        let call = matches!(kind, Some("calls" | crate::depscan::table::KIND));
         let first_line = match line {
             Some(line) if call => line.saturating_sub(4).max(1),
             Some(line) => line,

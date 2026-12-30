@@ -40,8 +40,12 @@ pub struct TreePage {
 }
 
 impl TreePage {
-    fn new(store: &BomStore) -> TreePage {
-        let packages = Arc::new(rows::packages(store));
+    fn new(store: &BomStore, looked: Option<&crate::depscan::Assessment>) -> TreePage {
+        let mut packages = rows::packages(store);
+        if let Some(found) = looked {
+            found.add_to(&mut packages);
+        }
+        let packages = Arc::new(packages);
         let tree = Arc::new(DependencyTree::new(store, packages.clone()));
         let mut page = TreePage {
             view: TreeView::new(tree),
@@ -114,7 +118,7 @@ impl App {
             self.requested = Some(crate::hub::Request::DependencyTree(query.to_string()));
             return;
         }
-        let mut page = TreePage::new(store);
+        let mut page = TreePage::new(store, self.depscan.found.as_deref());
         page.query = query.to_string();
         page.search();
         page.follow();
@@ -131,15 +135,55 @@ impl App {
         self.components.is_some() && self.output.is_some()
     }
 
+    /// Count in the list what dep-scan knows of each component, once it has looked at them.
+    pub(super) fn count_vulnerabilities(&mut self) {
+        const COLUMN: &str = "Vulnerabilities";
+        let Some(found) = self.depscan.found.clone().filter(|f| f.knows_packages()) else { return };
+        let (Some(components), Some(store), Some(table)) = (&self.components, &self.bom_store, &mut self.output) else { return };
+        let table = Arc::make_mut(table);
+        let again = table.columns.last().is_some_and(|c| c == COLUMN);
+        if !again {
+            table.columns.push(COLUMN.into());
+        }
+        for (row, &id) in table.rows.iter_mut().zip(components.listed.iter()) {
+            let known = store.components.get(id).map_or(0, |c| found.known_of(c.purl_display()));
+            if again {
+                row.pop();
+            }
+            row.push(crate::model::Cell { v: known.to_string(), k: "num".into() });
+        }
+    }
+
+    /// Show what dep-scan has found in the components on the screen, at the same place.
+    pub(super) fn renew_components(&mut self) {
+        if !self.lists_components() {
+            return;
+        }
+        self.count_vulnerabilities();
+        self.recompute_table_view();
+        let looked = self.depscan.found.clone();
+        let (Some(components), Some(store)) = (&mut self.components, &self.bom_store) else { return };
+        let Some(old) = components.tree.take().filter(|_| components.as_tree) else { return };
+        let mut page = TreePage::new(store, looked.as_deref());
+        page.query = old.query.clone();
+        page.search();
+        match old.view.chosen() {
+            Some(id) if page.view.tree.is_recorded() => page.go_to(id),
+            _ => page.follow(),
+        }
+        components.tree = Some(Box::new(page));
+    }
+
     /// Show the tree in place of the list of components, or the list again, at the same component.
     pub fn switch_components(&mut self) {
         let Some(store) = self.bom_store.as_ref() else { return };
         let row = self.table_visible.get(self.output_state.selected).copied();
         let filter = self.table_filter.clone();
+        let looked = self.depscan.found.clone();
         let Some(components) = &mut self.components else { return };
         components.as_tree = !components.as_tree;
         if components.as_tree {
-            let page = components.tree.get_or_insert_with(|| Box::new(TreePage::new(store)));
+            let page = components.tree.get_or_insert_with(|| Box::new(TreePage::new(store, looked.as_deref())));
             page.query = filter;
             page.search();
             match row.and_then(|row| components.listed.get(row)) {

@@ -221,7 +221,7 @@ const LOOKING: &str = "looking at the rest of the project";
 fn failure_of(app: &App) -> Option<String> {
     let findings = &app.findings;
     let analyzer = app.bg_progress.lock().ok().and_then(|tasks| {
-        let failed = |t: &&crate::app::BgTaskInfo| t.name != "cdxgen" && matches!(t.status, crate::app::BgStatus::Failed(_));
+        let failed = |t: &&crate::app::BgTaskInfo| !["cdxgen", crate::app::DEPSCAN].contains(&t.name.as_str()) && matches!(t.status, crate::app::BgStatus::Failed(_));
         tasks.iter().rev().find(failed).map(|t| t.name.clone())
     });
     let why = if matches!(findings.progress, crate::findings::Progress::Failed(_)) {
@@ -256,6 +256,8 @@ fn work_of(app: &App) -> Option<&'static str> {
         Some(CHECKING)
     } else if app.whole.is_running() {
         Some(LOOKING)
+    } else if app.depscan.is_running() {
+        Some("dep-scan")
     } else {
         None
     }

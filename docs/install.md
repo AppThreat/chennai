@@ -126,6 +126,7 @@ chennai looks for each tool in this order:
 | kosi   | `KOSI_CMD`   | KOSI_CMD, PATH, the plugins of cdxgen             |
 | dosai  | `DOSAI_CMD`  | DOSAI_CMD, PATH, the plugins of cdxgen            |
 | blint  | `BLINT_CMD`  | BLINT_CMD, PATH (uv venv path is preferred)       |
+| dep-scan | `DEPSCAN_CMD` | DEPSCAN_CMD, PATH (`depscan`, then `dep-scan`)   |
 | npm    |              | PATH                                              |
 | safer-exec-rt | `SAFER_EXEC_RT_CMD` | SAFER_EXEC_RT_CMD, what `chennai setup` installed, PATH, a global `@cdxgen/safer-exec` |
 

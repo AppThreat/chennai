@@ -206,6 +206,8 @@ a security question; chennai then says so instead of reporting an empty result.
 | --- | --- |
 | `CDXGEN_CMD` | Path to cdxgen |
 | `CDX_AUDIT_CMD` | Path to cdx-audit, which comes with cdxgen |
+| `DEPSCAN_CMD` | Path to [dep-scan](sbom.md#vulnerabilities-memory-safety-and-post-quantum-cryptography) |
+| `VDB_HOME` | The folder of dep-scan's vulnerability database, when it is not the one that dep-scan chooses itself |
 | `ATOM_CMD` | Path to atom, such as `/path/to/atom/atom.sh` |
 | `ATOM_JAVA_HOME` | Java for the Java version of atom, before `JAVA_HOME`. atom uses that version on a system that it has no native program for |
 | `ATOM_JVM_ARGS` | Passed on to atom, also inside the sandbox |

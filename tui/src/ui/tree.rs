@@ -108,7 +108,7 @@ fn details(page: &TreePage, theme: &Theme, width: usize) -> Vec<Line<'static>> {
         }
     }
     if !package.vulnerabilities.is_empty() {
-        title(&mut out, "Vulnerabilities that the SBOM names");
+        title(&mut out, "Known vulnerabilities");
         for v in &package.vulnerabilities {
             say(&mut out, format!("{} {}", v.id, v.severity).trim_end(), text);
         }

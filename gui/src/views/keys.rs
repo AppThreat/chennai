@@ -103,6 +103,8 @@ pub const KEYS: &[Line] = &[
     line(COMPONENTS, "Up  Down  j  k", "Choose a component", &["Up", "Down", "j", "k"]),
     line(COMPONENTS, "s  d", "Sort by the next column, turn the order around", &["s", "d"]),
     line(COMPONENTS, "c  /", "Copy the purl, search", &["c", "/"]),
+    line(COMPONENTS, "a", "Show what dep-scan found, or the components", &["a"]),
+    line(COMPONENTS, "Left  Right  Enter  o", "In what dep-scan found: another part, the code", &["Left", "Right", "Enter", "o"]),
     line(COMPONENTS, "t", "What depends on what as a tree, or the list", &["t"]),
     line(COMPONENTS, "Left  Right  Enter", "In the tree: fold, unfold, go to where it is unfolded", &["Left", "Right", "Enter"]),
     line(COMPONENTS, "+  -", "In the tree: unfold all, fold all", &["+", "-"]),

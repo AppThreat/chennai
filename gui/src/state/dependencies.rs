@@ -120,6 +120,7 @@ impl State {
     /// Show the tree with what matches `query`.
     pub fn find_in_tree(&mut self, query: &str, tx: &mut Tx) {
         self.go(super::Section::Components);
+        self.components.security.open = false;
         self.components.tree.shown = true;
         self.components.query = TextEdit::new(query);
         self.search_components(tx);

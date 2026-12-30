@@ -17,13 +17,6 @@ const FEW_WAYS: usize = 3;
 /// The most neighbours of a component that are listed.
 const MOST: usize = 12;
 
-/// The switch between the list and the tree.
-pub fn switch(s: &State, k: &Kit) -> El {
-    common::tabs(k, "components-as", "Show the components as", &["List", "Tree"], s.components.tree.shown.into(), |s, i, tx| {
-        s.show_as_tree(i == 1, tx);
-    })
-}
-
 /// The mark of a row, which unfolds or folds it.
 fn sign(k: &Kit, at: usize, mark: Mark) -> El {
     let shown = col().key(format!("sign-{at}")).w(20.0).h(ROW).items_center().justify_center();
