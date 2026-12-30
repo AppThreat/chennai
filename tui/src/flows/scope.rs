@@ -61,6 +61,19 @@ impl Listed {
         format!("{}: {} \u{2192} {}", self.place(), one_line(&flow.source), one_line(&flow.sink))
     }
 
+    /// Which flow is chosen in a view of several: the one that is explained and that the commands are
+    /// about. `through` is how many of the listed flows pass the chosen node.
+    pub fn chosen(&self, flow: &Flow, through: usize) -> String {
+        let mut out = format!("Chosen: {}", self.one(flow));
+        out.extend(Self::through(through).map(|words| format!(", {words}")));
+        out
+    }
+
+    /// That the chosen node leaves a choice of flows.
+    pub fn through(count: usize) -> Option<String> {
+        (count > 1).then(|| format!("one of {count} through this node"))
+    }
+
     /// What a view of the listed flows shows.
     pub fn all(&self) -> String {
         match self.listed {
@@ -125,6 +138,8 @@ mod tests {
         let all = Listed::new(&set, 2, 41);
         assert_eq!(all.one(&set.flows[2]), format!("Flow 3 of 41: {} \u{2192} exec", one_line("host\nname")));
         assert_eq!((all.all().as_str(), all.count().as_str(), all.left_out()), ("All 41 listed flows", "41", None));
+        let chosen = format!("Chosen: {}", all.one(&set.flows[2]));
+        assert_eq!((all.chosen(&set.flows[2], 1), all.chosen(&set.flows[2], 2)), (chosen.clone(), format!("{chosen}, one of 2 through this node")));
         let some = Listed::new(&set, 0, 22);
         assert_eq!((some.count().as_str(), some.left_out().as_deref()), ("22 of 41", Some("19 hidden")));
         (set.total, set.capped) = (200, true);

@@ -67,7 +67,7 @@ fn flows() -> FlowSet {
         step("sink", "handler.go", 20, "log(err)"),
     ];
     // The flow of a finding of the scan.
-    let four = vec![step("source", "app.go", 4, "call_4(x)"), step("sink", "app.go", 20, "call_20(x)")];
+    let four = vec![step("source", "app.go", 4, "r.URL.Query().Get(\"host\")"), step("sink", "app.go", 20, "exec.Command(\"sh\", \"-c\", cmd)")];
     let flows = vec![flow(1, one, "exec.Command"), flow(2, two, "db.Query"), flow(3, three, "log"), flow(4, four, "exec.Command")];
     FlowSet { title: "Data flows".into(), total: 4, shown: 4, offset: 0, limit: 0, capped: false, next_offset: None, flows }
 }
@@ -167,6 +167,17 @@ fn write_the_screenshots_of_flows() {
         act!(|s, tx| s.show_as_graph(true, tx));
         until!(|rt: &mut Runtime<State>| rt.state.graph().is_some_and(|g| g.view.is_some()));
         shot!("graph");
+        act!(|s, tx| {
+            let line = |line| move |i: &chennai_gui::state::graph::Item| i.line == line;
+            let items = &s.graph().unwrap().view.as_ref().unwrap().items;
+            let (sink, shared) = (items.iter().position(line(20)), items.iter().position(line(16)));
+            s.choose_node(sink, tx);
+            s.choose_node(shared, tx);
+        });
+        shot!("graph-node");
+        act!(|s, tx| s.ask_flow_reason(tx));
+        shot!("graph-dismiss");
+        act!(|s, _| s.explore.flow_reason = None);
         act!(|s, tx| s.toggle_flow_scope(tx));
         until!(|rt: &mut Runtime<State>| rt.state.graph().is_some_and(|g| g.view.is_some()));
         shot!("graph-one");

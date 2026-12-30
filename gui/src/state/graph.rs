@@ -8,7 +8,7 @@ use super::export::Job;
 use chennai::layout::{self, Input};
 use chennai::agent::markdown::visible;
 use chennai::graph::{Graph, Node};
-use chennai::model::FlowSet;
+use chennai::model::{Flow, FlowSet};
 use chennai::present::Spot;
 use rune::{TextEdit, Tx};
 use rune_kit::ZoomPan;
@@ -62,6 +62,11 @@ fn node_at(graph: &Graph, (file, line, code): &(String, u32, String)) -> Option<
     let first = here.next()?;
     let same = std::iter::once(first).chain(here).find(|n| n.label == *code);
     Some(same.unwrap_or(first).id.clone())
+}
+
+/// The first step of a flow that is drawn as this node.
+fn step_at(flow: &Flow, node: &Node) -> Option<usize> {
+    flow.steps.iter().position(|s| s.file == node.file && s.line == i64::from(node.line) && s.code == node.label)
 }
 
 /// A node as it is drawn: one of the graph, or several as one.
@@ -664,11 +669,39 @@ impl State {
         self.explore.doc.center(tx);
     }
 
-    /// Choose the item at `at`, or none.
+    /// Where the chosen node is on each listed flow that passes it: the place of the flow in the list
+    /// and that of the step in the flow. Empty when the graph is not one of flows.
+    pub fn flows_through_node(&self) -> Vec<(usize, usize)> {
+        let (Some(flows), Some(graph)) = (self.explore.flows(), self.graph()) else { return Vec::new() };
+        let node = graph.chosen.as_ref().zip(graph.graph()).and_then(|(id, g)| g.nodes.iter().find(|n| n.id == *id));
+        let Some(node) = node.filter(|_| matches!(graph.source, Source::Flows(..))) else { return Vec::new() };
+        let step = |i: usize| step_at(flows.set.flows.get(i)?, node);
+        flows.listed.iter().enumerate().filter_map(|(row, &i)| Some((row, step(i)?))).collect()
+    }
+
+    /// Choose a flow through the chosen node, so that what is explained and what the commands are about
+    /// is on it. The chosen flow stays when it passes the node.
+    fn flow_follows_node(&mut self) {
+        let through = self.flows_through_node();
+        let Some(shown) = self.explore.flows_mut() else { return };
+        let own = through.iter().find(|(row, _)| *row == shown.flow);
+        let Some(&(row, step)) = own.or(through.first()) else { return };
+        if row != shown.flow {
+            shown.open.clear();
+        }
+        (shown.flow, shown.step) = (row, step);
+        let at = step_of(shown);
+        if let Some(graph) = self.graph_shown_mut() {
+            graph.at_step = at;
+        }
+    }
+
+    /// Choose the item at `at`, or none. In a graph of flows this chooses a flow through it too.
     pub fn choose_node(&mut self, at: Option<usize>, tx: &mut Tx) {
         let Some(shown) = self.graph_shown_mut() else { return };
         let id = at.and_then(|at| shown.view.as_ref()?.items.get(at)).map(|i| i.id.clone());
         shown.chosen = id;
+        self.flow_follows_node();
         self.follow_node(tx);
         self.reveal_chosen(tx);
     }

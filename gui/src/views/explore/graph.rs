@@ -9,7 +9,7 @@ use crate::views::code::{self, Mark, MarkKind};
 use crate::views::common::{self, tail};
 use crate::views::marks;
 use chennai::agent::markdown::visible;
-use chennai::flows::scope::{self, Scope};
+use chennai::flows::scope::{self, Listed, Scope};
 use rune::{
     Cursor, Cx, Drag, El, MagnifyEvent, Phase, PointerEvent, Shape, Tx, WheelEvent, canvas, col, el, row, text,
 };
@@ -474,9 +474,22 @@ fn scope_bar(s: &State, k: &Kit, graph: &GraphShown, narrow: bool) -> Option<El>
     };
     let names = if narrow { ["This flow", "All  a"] } else { ["This flow", "All flows  a"] };
     let pick = |s: &mut State, i: usize, tx: &mut Tx| s.set_flow_scope(if i == 0 { Scope::One } else { Scope::All }, tx);
-    Some(
+    let through = s.flows_through_node().len();
+    // In a graph of several flows only words can tell which of them the commands are about.
+    let chosen = shown.chosen().filter(|_| !one && shown.listed.len() > 1).map(|flow| {
         row()
-            .key("scope-bar")
+            .key("chosen-flow")
+            .role("status")
+            .label(counts.chosen(flow, through))
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(text(format!("Chosen: {}:", counts.place())).font(k.ty.small_medium).color(k.c.text_base))
+            .child(marks::ends(k, &visible(&flow.source), &visible(&flow.sink), true).shrink().min_w(0.0).truncate())
+            .children(Listed::through(through).map(|words| text(words).font(k.ty.small).color(k.c.text_muted)))
+    });
+    let bar =
+        row()
             .w_full()
             .gap(8.0)
             .items_center()
@@ -485,8 +498,8 @@ fn scope_bar(s: &State, k: &Kit, graph: &GraphShown, narrow: bool) -> Option<El>
             .children(left_out)
             .child(col().grow(1.0))
             .child(step("flow-before", "Previous flow  N", -1, shown.flow == 0))
-            .child(step("flow-after", "Next flow  n", 1, shown.flow + 1 >= shown.listed.len())),
-    )
+            .child(step("flow-after", "Next flow  n", 1, shown.flow + 1 >= shown.listed.len()));
+    Some(col().key("graph-covers").w_full().gap(4.0).child(bar).children(chosen))
 }
 
 fn bar(s: &State, k: &Kit, shown: &GraphShown, narrow: bool) -> El {
