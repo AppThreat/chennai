@@ -2,12 +2,10 @@
 //! at. They are only made when asked for, and nothing is written outside of temporary folders:
 //!
 //! ```text
-//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots_compare -- --ignored
+//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots compare:: -- --ignored
 //! ```
 
 #![cfg(unix)]
-
-mod support;
 
 use chennai::agent::coverage::Coverage;
 use chennai::agent::finding::{Finding, Severity};
@@ -16,7 +14,7 @@ use chennai_gui::state::settings::Theme;
 use chennai_gui::state::{Section, State};
 use rune::{Key, KeyEvent, Mods};
 use std::path::PathBuf;
-use support::*;
+use crate::support::*;
 
 /// Writes `$0.report` as the report of the run.
 const SCRIPT: &str = r#"#!/bin/sh
@@ -111,7 +109,7 @@ fn write_the_screenshots_of_the_comparison_and_the_notifications_row() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("run.sh");
-        support::program::write(&program, SCRIPT);
+        crate::support::program::write(&program, SCRIPT);
         let root = dir.path().join("shop");
         std::fs::create_dir(&root).unwrap();
         let mut state = State::default();

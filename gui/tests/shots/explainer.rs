@@ -1,12 +1,8 @@
 //! Pictures of the panel that explains a flow, for looking at. They are only made when asked for:
 //!
 //! ```text
-//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots_explainer -- --ignored
+//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots explainer:: -- --ignored
 //! ```
-
-mod support;
-#[path = "support/model.rs"]
-mod model;
 
 use chennai::agent::explain_flow::Answer;
 use chennai::app::App;
@@ -18,7 +14,7 @@ use chennai_gui::state::settings::Theme;
 use chennai_gui::state::{Section, State};
 use rune::Runtime;
 use std::path::PathBuf;
-use support::*;
+use crate::support::*;
 
 fn flows() -> FlowSet {
     let step = |kind: &str, line: i64, code: &str| FlowStep {
@@ -113,7 +109,7 @@ fn write_the_screenshots_of_the_explanation() {
         let mut project = scanned(dir.path());
         if with_model {
             let (openai, name) = (Some("openai"), Some("made-up"));
-            let address = model::server();
+            let address = crate::model::server();
             let config = Config::load_with_base_url(openai, name, name, Some(&address), true, None, false, None, None, None);
             let mut core = App::new(None, "demo".into(), Default::default(), None);
             std::mem::swap(&mut core, &mut project.driver.app);

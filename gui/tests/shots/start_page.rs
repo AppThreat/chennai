@@ -2,10 +2,8 @@
 //! asked for, and nothing is written outside of temporary folders:
 //!
 //! ```text
-//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots_projects -- --ignored
+//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots start_page:: -- --ignored
 //! ```
-
-mod support;
 
 use chennai::projects::{Counts, Project, Running, Scan};
 use chennai_gui::app::{MIN, SIZE, app_sized};

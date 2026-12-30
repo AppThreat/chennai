@@ -3,13 +3,11 @@
 //!
 //! ```text
 //! CHENNAI_GUI_PROJECT=/path/of/a/copy CHENNAI_GUI_SHOTS=/path/for/the/pictures \
-//!     cargo test --test shots_explore -- --ignored --nocapture
+//!     cargo test --test shots explore:: -- --ignored --nocapture
 //! ```
 //!
 //! The project is opened as the program opens it, which writes its analysis into it. No model is
 //! asked: the conversation of the Agent pictures is made up.
-
-mod support;
 
 use chennai::app::AgentEntry;
 use chennai_gui::app::{MIN, SIZE, app_sized};

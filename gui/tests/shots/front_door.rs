@@ -2,18 +2,16 @@
 //! the sidebar beside the traffic lights and the agent without a model.
 //!
 //! ```text
-//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots_front -- --ignored
+//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots front_door:: -- --ignored
 //! ```
 
 #![cfg(unix)]
-
-mod support;
 
 use chennai_gui::app::{CHROME, MIN, SIZE, app_sized};
 use chennai_gui::state::settings::Theme;
 use chennai_gui::state::{Section, State};
 use std::path::PathBuf;
-use support::*;
+use crate::support::*;
 
 /// Paint the buttons of macOS where the window has them, which a window without a screen does not do.
 fn paint_lights(bytes: &mut [u8], wide: u32) {

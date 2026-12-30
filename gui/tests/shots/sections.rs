@@ -1,14 +1,12 @@
 //! Pictures of the Overview, Files and Components sections over real projects, for looking at.
-//! They are made when asked for, as those of `shots.rs` are:
+//! They are made when asked for, as those of `projects.rs` are:
 //!
 //! ```text
 //! CHENNAI_GUI_PROJECT=/path/of/a/copy CHENNAI_GUI_SHOTS=/path/for/the/pictures \
-//!     cargo test --test section_shots -- --ignored --nocapture
+//!     cargo test --test shots sections:: -- --ignored --nocapture
 //! ```
 //!
 //! The project is opened as the program opens it, which writes its analysis into it.
-
-mod support;
 
 use chennai_gui::app::{MIN, SIZE, app_sized};
 use chennai_gui::args::Args;

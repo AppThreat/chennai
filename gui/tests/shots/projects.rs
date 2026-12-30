@@ -3,12 +3,10 @@
 //!
 //! ```text
 //! CHENNAI_GUI_PROJECT=/path/of/a/copy CHENNAI_GUI_SHOTS=/path/for/the/pictures \
-//!     cargo test --test shots -- --ignored --nocapture
+//!     cargo test --test shots projects:: -- --ignored --nocapture
 //! ```
 //!
 //! The project is opened as the program opens it, which writes its analysis into it.
-
-mod support;
 
 use chennai_gui::app::{MIN, SIZE, app_sized};
 use chennai_gui::args::Args;
