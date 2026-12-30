@@ -121,6 +121,7 @@ impl App {
             Screen::Findings => self.listed_findings_markdown(),
             Screen::Agent => transcript_markdown(&self.chat.transcript),
             Screen::Table => self.output.as_deref().map(table_markdown).unwrap_or_default(),
+            Screen::Tree => self.tree_page().map(|p| p.view.markdown()).unwrap_or_default(),
             Screen::Flows => self.flows.as_ref().map(flows_markdown).unwrap_or_default(),
             Screen::Start | Screen::Failure => String::new(),
         };
