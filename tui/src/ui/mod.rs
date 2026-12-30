@@ -368,9 +368,30 @@ mod tests {
             }
             app
         };
+        let tree = |recorded: bool| {
+            let part = |id: &str| serde_json::json!({"type": "library", "name": odd, "version": odd, "bom-ref": id});
+            let needs = serde_json::json!([{"ref": "app", "dependsOn": ["a", "b"]}, {"ref": "a", "dependsOn": ["b"]}]);
+            let bom = serde_json::json!({
+                "bomFormat": "CycloneDX",
+                "metadata": {"component": part("app")},
+                "components": [part("a"), part("b"), part("c")],
+                "dependencies": if recorded { needs } else { serde_json::Value::Null },
+            });
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("bom.json"), bom.to_string()).unwrap();
+            let mut store = crate::bom::BomStore::new();
+            store.load_path(dir.path()).unwrap();
+            let mut app = bare();
+            app.bom_store = Some(store);
+            app.execute("bom tree");
+            app.tree_key(crate::keys::Action::UnfoldAll);
+            app.tree_key(crate::keys::Action::Down);
+            assert!(app.tree_page().is_some_and(|p| p.view.tree.is_recorded() == recorded));
+            app
+        };
         let mut screens = [
             start(), flows(FlowPane::List), flows(FlowPane::Steps), explained(), found(), answered(), help(), triage(false),
-            triage(true), fix(false), fix(true), compared(), reviewed(false), reviewed(true),
+            triage(true), fix(false), fix(true), compared(), reviewed(false), reviewed(true), tree(true), tree(false),
         ];
         let widths = [1, 2, 3, 5, 8, 13, 20, 33, 49, 80, 120];
         for theme in [Theme::dark(), Theme::no_color()] {
