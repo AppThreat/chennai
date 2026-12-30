@@ -1,0 +1,53 @@
+docs/agent.md
+  s_0f33bf7bd9852c::t_7ac41451e63ec3 48-55
+docs/terminal.md
+  s_0f33bf7bd9852c::t_eeae4fdbd5960c 143-144,310,314-318
+tui/src/agent/explain.rs
+  s_0f33bf7bd9852c::t_8b2156194f3201 181-185,187
+tui/src/agent/explain_flow.rs
+  s_0f33bf7bd9852c::t_7a6acb1fe4d351 1-704
+tui/src/agent/explain_flow/tests.rs
+  s_0f33bf7bd9852c::t_6a33467d6cbfa2 1-108
+tui/src/agent/mod.rs
+  s_0f33bf7bd9852c::t_a84efc39e0857a 31
+tui/src/app.rs
+  s_0f33bf7bd9852c::t_1012e7cd2ae5c0 35,59,298-301,313-314,497-498,505
+tui/src/app/explain.rs
+  s_0f33bf7bd9852c::t_a5b2de9c4ed958 1-161
+tui/src/app/flows.rs
+  s_0f33bf7bd9852c::t_36e27244016bbe 147
+tui/src/app/input.rs
+  s_0f33bf7bd9852c::t_6c78a695b4324c 112-116,280-283
+tui/src/driver.rs
+  s_0f33bf7bd9852c::t_5b9624bff88e87 69,159,228-242,565-566
+tui/src/driver/explain_tests.rs
+  s_0f33bf7bd9852c::t_50142e76d228c2 1-188
+tui/src/keys.rs
+  s_0f33bf7bd9852c::t_07ac073e336875 26-27,59,75,96,153-154,432-446,572,638,641,799-811,1000-1001
+tui/src/keys/tests.rs
+  s_0f33bf7bd9852c::t_f51adce45fd7d3 70-73,188-213
+tui/src/ui/agent/mod.rs
+  s_0f33bf7bd9852c::t_d4ae195421b22d 108-114
+tui/src/ui/flow_words.rs
+  s_0f33bf7bd9852c::t_8978d23be9fe71 1-188
+tui/src/ui/flows.rs
+  s_0f33bf7bd9852c::t_e5cd43a5eae7df 4,17,19,22,26-27,83,118-124,146,155,174
+tui/src/ui/mod.rs
+  s_0f33bf7bd9852c::t_9ad85f8e1206d1 14-16,281-289,369
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "934bb3f34223b550f00c56d2ff592eea9d0fa95d",
+  "prompts": {},
+  "sessions": {
+    "s_0f33bf7bd9852c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24138b17-40ef-4d85-88ba-847259d59d5a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
