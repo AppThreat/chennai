@@ -172,7 +172,8 @@ impl App {
                 *detail = self.detail.clone().map(|d| Box::new((d, self.detail_source.clone())));
             }
             Content::Flows { subflows, hide_mitigated, selected, pane, row, expanded, work, .. } => {
-                (work.0.clone_from(&self.flow_work.work.ticked), work.1 = self.flow_work.work.show_aside);
+                work.0.clone_from(&self.flow_work.work.ticked);
+                work.1 = self.flow_work.work.show_aside;
                 (*subflows, *hide_mitigated) = (self.show_subflows, self.hide_mitigated);
                 *selected = (self.flow_state.selected, self.flow_state.scroll);
                 (*pane, *row) = (self.flow_pane, self.flow_row);

@@ -160,6 +160,7 @@ fn write_the_screenshots_of_flows() {
             s.toggle_explainer(tx);
             s.toggle_aside(tx);
             s.app_mut().unwrap().undo_flows();
+            s.command(tx, |_| {});
             s.choose_flow(0, tx);
         });
         frames!(30);

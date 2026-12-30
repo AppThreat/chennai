@@ -693,7 +693,7 @@ fn several_flows_are_ticked_and_dismissed_and_come_back() {
 
     press(&mut app, KeyCode::Char('H'));
     let text = screen(&mut app, 120, 30);
-    assert!(text.contains("2 set aside, listed") && text.matches("] ").count() >= 3, "{text}");
+    assert!(text.contains("2 set aside, listed") && text.matches("[ ] -   \u{25cf} query").count() == 2, "{text}");
     press(&mut app, KeyCode::Home);
     let text = screen(&mut app, 120, 30);
     assert!(text.contains("dismissed: tests u"), "{text}");

@@ -286,7 +286,6 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, in
             let (source, sink) = (one_line(&f.source), one_line(&f.sink));
             // A short name leaves its room to the other one.
             let aside = work.aside(at[i]).is_some();
-            let budget = if aside { budget.saturating_sub(10) } else { budget };
             let half = budget / 2;
             let source_room = budget.saturating_sub(width_of(&sink).min(half)).max(half);
             let source = shorten(&source, source_room);
@@ -309,12 +308,12 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, in
             };
             let left = vec![
                 tick,
-                mark(f.sub_flow_of.is_some(), "\u{21b3}", dim),
+                // That it is set aside is said rather than that it is a part of another flow.
+                mark(aside || f.sub_flow_of.is_some(), if aside { "-" } else { "\u{21b3}" }, dim),
                 mark(f.has_check(), "?", Style::default().fg(theme.ok).add_modifier(Modifier::BOLD)),
                 // A flow that can be laid to a package is reachable.
                 mark(f.has_purl, "p", Style::default().fg(theme.accent)),
                 Span::raw(" "),
-                Span::styled(if aside { "set aside " } else { "" }, dim),
                 end(Role::Source),
                 Span::styled(source, first),
                 Span::styled(" \u{2192} ", Style::default().fg(theme.faint)),
