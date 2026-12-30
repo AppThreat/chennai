@@ -42,6 +42,12 @@ pub enum Context {
     /// While it is asked whether the remarks are to be posted.
     ReviewPost,
     Panels,
+    /// The list of the components of the SBOM, over what every table has.
+    Components,
+    /// The tree of what depends on what.
+    Tree,
+    /// The details beside the tree.
+    TreeDetail,
     Table,
     Filter,
     Detail,
@@ -56,7 +62,7 @@ pub enum Context {
 
 impl Context {
     /// In the order of the key overview.
-    pub const ALL: [Context; 26] = [
+    pub const ALL: [Context; 29] = [
         Context::Anywhere,
         Context::Panels,
         Context::Findings,
@@ -74,6 +80,9 @@ impl Context {
         Context::FlowSteps,
         Context::FlowWords,
         Context::Table,
+        Context::Components,
+        Context::Tree,
+        Context::TreeDetail,
         Context::Filter,
         Context::Detail,
         Context::InsideDetail,
@@ -104,6 +113,9 @@ impl Context {
             Context::ReviewWords => "While the words of a remark are typed",
             Context::ReviewPost => "Before remarks are posted",
             Context::Table => "Tables",
+            Context::Components => "The components of the SBOM",
+            Context::Tree => "The tree of dependencies",
+            Context::TreeDetail => "In the details beside the tree",
             Context::Filter => "While a filter is typed",
             Context::Detail => "Next to an open detail pane",
             Context::InsideDetail => "In the detail pane",
@@ -174,6 +186,10 @@ pub enum Action {
     Add,
     Post,
     Sort,
+    /// The list of components as a tree, or as a list again.
+    AsTree,
+    UnfoldAll,
+    FoldAll,
     Erase,
     Thinking,
     ClearAnswer,
@@ -452,6 +468,23 @@ pub const BINDINGS: &[Binding] = &[
         Action::Sort,
         "Sort by that column, and once more to turn the order round",
     ),
+    // Dependencies
+    bind(Context::Components, &[on('t')], Action::AsTree, "Show what depends on what, as a tree"),
+    bind(Context::Tree, &[on('t')], Action::AsTree, "Show the list of components again"),
+    bind(Context::Tree, &[ENTER], Action::Enter, "Unfold or fold the component, or go to where it is unfolded"),
+    bind(Context::Tree, &[RIGHT, on('l')], Action::Into, "Unfold it, then go into it, and into the details at the end"),
+    bind(Context::Tree, &[LEFT, on('h')], Action::Back, "Fold it, then go to the component above it"),
+    bind(Context::Tree, &[on('+')], Action::UnfoldAll, "Unfold everything, up to 5000 rows"),
+    bind(Context::Tree, &[on('-')], Action::FoldAll, "Fold everything"),
+    bind(Context::Tree, &[on('/')], Action::Filter, "Search, which leaves what is found and the ways to it"),
+    bind(Context::Tree, &[on('i')], Action::Words, "Go into the details, which say what brings the component in"),
+    bind(Context::TreeDetail, &[UP, on('k')], Action::Up, "Scroll up"),
+    bind(Context::TreeDetail, &[DOWN, on('j')], Action::Down, "Scroll down"),
+    bind(Context::TreeDetail, &[PAGE_UP, on('b')], Action::PageUp, "Scroll up by a page"),
+    bind(Context::TreeDetail, &[PAGE_DOWN, on(' ')], Action::PageDown, "Scroll down by a page"),
+    bind(Context::TreeDetail, &[HOME, on('g')], Action::Top, "Go to the beginning"),
+    bind(Context::TreeDetail, &[END, on('G')], Action::Bottom, "Go to the end"),
+    bind(Context::TreeDetail, &[LEFT, on('h'), ESC, on('i')], Action::Back, "Go back to the tree"),
     bind(Context::Filter, &[ENTER], Action::Enter, "Keep the filter and go back to the rows"),
     bind(Context::Filter, &[ESC], Action::Leave, "Remove the filter"),
     bind(Context::Filter, &[BACKSPACE], Action::Erase, "Delete the last character"),
@@ -579,6 +612,9 @@ pub fn contexts(app: &App) -> Vec<Context> {
                     now.push(Context::Filter);
                     return now;
                 }
+                if app.lists_components() {
+                    now.push(Context::Components);
+                }
                 now.push(Context::Table);
                 if app.detail.is_some() {
                     if app.detail_focused {
@@ -587,6 +623,14 @@ pub fn contexts(app: &App) -> Vec<Context> {
                     }
                     now.push(Context::Detail);
                 }
+            }
+            Screen::Tree => {
+                if app.searches_tree() {
+                    now.push(Context::Filter);
+                    return now;
+                }
+                let inside = app.tree_page().is_some_and(|p| p.in_detail);
+                now.push(if inside { Context::TreeDetail } else { Context::Tree });
             }
             Screen::Start => {}
         }
@@ -640,6 +684,9 @@ pub fn hints(app: &App) -> (&'static str, Vec<(String, &'static str)>) {
         Context::FlowSteps => ("Steps", [(context, Down, "next"), (context, Enter, "open line"), (context, Back, "flows")]),
         Context::FlowWords => ("Explanation", [(context, AskModel, "ask the model"), (context, NextStep, "related"), (context, Back, "flows")]),
         Context::Table => ("Table", [(Context::Panels, Enter, "details"), (context, Filter, "filter"), (context, Sort, "sort")]),
+        Context::Components => ("Components", [(context, AsTree, "tree"), (Context::Table, Filter, "filter"), (Context::Table, Sort, "sort")]),
+        Context::Tree => ("Tree", [(context, Enter, "unfold"), (context, Filter, "search"), (context, AsTree, "list")]),
+        Context::TreeDetail => ("Component", [(context, Down, "scroll"), (context, Back, "tree"), (Context::Panels, NextPanel, "next panel")]),
         Context::Filter => ("Filter", [(context, Enter, "keep"), (context, Leave, "remove"), (context, Erase, "delete")]),
         Context::Detail => ("Table", [(context, Into, "details"), (context, Leave, "close"), (Context::Table, Filter, "filter")]),
         Context::InsideDetail => ("Details", [(context, Down, "scroll"), (context, Back, "table"), (context, Leave, "close")]),
@@ -713,6 +760,7 @@ fn type_text(app: &mut App, key: &KeyEvent) {
             }
         }
         Some(Context::Filter) if app.showing_findings() => app.type_finding_filter(c),
+        Some(Context::Filter) if app.searches_tree() => app.type_tree_search(c),
         Some(Context::Filter) => app.table_filter_input(c),
         Some(Context::Reason) => app.type_reason(c),
         Some(Context::ReviewWords) => drop(app.type_in_review(c.encode_utf8(&mut [0; 4]))),
@@ -769,6 +817,11 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         (Context::Triage, Action::Down) => app.scroll_triage(1),
         (Context::Triage, Action::PageUp) => app.scroll_triage(-(PAGE as isize)),
         (Context::Triage, Action::PageDown) => app.scroll_triage(PAGE as isize),
+        (_, Action::AsTree) => app.switch_components(),
+        (Context::Tree | Context::TreeDetail, _) => app.tree_key(action),
+        (Context::Filter, _) if app.searches_tree() => app.tree_key(action),
+        // Bound only where the arms above take them.
+        (_, Action::UnfoldAll | Action::FoldAll) => {}
         (_, Action::ScanAgain) => app.scan_again(),
         (_, Action::Triage) => app.start_triage(),
         (_, Action::Fix) => app.open_fix(reports_dir),
@@ -976,7 +1029,9 @@ fn go_back(app: &mut App) {
         }
     } else if app.showing_findings() && !app.findings.filter.is_empty() {
         app.clear_finding_filter();
-    } else if app.output.is_some() && !app.table_filter.is_empty() {
+    } else if app.tree_is_searched() {
+        app.tree_key(Action::Leave);
+    } else if app.tree_page().is_none() && app.output.is_some() && !app.table_filter.is_empty() {
         app.clear_table_filter();
     } else if !app.showing_findings() && other_view && app.findings.open {
         app.show_findings();
@@ -1006,6 +1061,10 @@ fn stop(app: &mut App) -> bool {
 }
 
 fn navigate(app: &mut App, action: Action) {
+    if app.focus == Panel::Output && app.screen() == Screen::Tree {
+        app.tree_key(action);
+        return;
+    }
     if app.focus == Panel::Output && app.showing_findings() && app.findings.scrolls_text() {
         match action {
             Action::Up => app.scroll_code(-1),

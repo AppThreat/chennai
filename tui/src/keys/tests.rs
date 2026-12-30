@@ -63,6 +63,17 @@ fn app_in(context: Context) -> App {
                 app.detail_focused = context == Context::InsideDetail;
             }
         }
+        Context::Components => {
+            app = crate::app::components::tests::with_bom(true);
+            app.execute("bom");
+        }
+        Context::Tree | Context::TreeDetail => {
+            app = crate::app::components::tests::with_bom(true);
+            app.execute("bom tree");
+            if context == Context::TreeDetail {
+                app.tree_key(Action::Words);
+            }
+        }
         Context::Flows | Context::FlowSteps => {
             app.flows = Some(FlowSet::default());
             app.flow_pane = if context == Context::Flows { FlowPane::List } else { FlowPane::Steps };

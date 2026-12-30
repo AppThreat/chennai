@@ -18,7 +18,7 @@ pub struct Suggestions {
 /// The words that the command line takes by themselves, those of an atom only for an atom.
 fn words(app: &App) -> Vec<String> {
     let mut words: Vec<String> = View::ALL.iter().skip(1).map(|v| v.command().to_string()).collect();
-    words.extend(["findings", "reachables", "bom", "help", ":memory", ":session", "/clear"].map(String::from));
+    words.extend(["findings", "reachables", "bom", "bom tree", "help", ":memory", ":session", "/clear"].map(String::from));
     if app.engine.is_some() {
         words.extend(COMMANDS.iter().map(|c| c.repl.to_string()));
     }

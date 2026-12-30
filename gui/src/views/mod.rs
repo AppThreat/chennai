@@ -4,6 +4,7 @@ pub mod agent;
 pub mod common;
 pub mod code;
 pub mod components;
+mod dependencies;
 mod detail;
 mod history;
 pub mod dialogs;

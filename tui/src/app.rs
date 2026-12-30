@@ -27,6 +27,7 @@ use std::time::Instant;
 
 mod agent;
 mod chat;
+pub(crate) mod components;
 mod analysis;
 pub use analysis::Checking;
 mod command_line;
@@ -64,6 +65,7 @@ pub use chat::{Chat, ChatId, Progress as ChatProgress};
 pub use turns::{CONVERSATIONS_AT_ONCE, Places};
 pub use review::{About, Asking, Posting, ReviewPage, typed};
 pub use screen::Screen;
+pub use components::{Components, TreePage};
 pub use source::SourceText;
 pub use command_line::{help_text, map_atom_to_backend_tool, parse_flow_command};
 pub(crate) use command_line::parse_tool_args;
@@ -179,7 +181,7 @@ impl Panel {
 }
 
 /// Per-panel selection + scroll bookkeeping (used by the Summary and Output tables).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ListState {
     pub selected: usize,
     pub scroll: usize,
@@ -370,6 +372,8 @@ pub struct App {
     // BOM (CycloneDX SBOM) state.
     pub bom_store: Option<BomStore>,
     pub bom_generated: bool,
+    /// The components that `output` lists, when it lists those of the SBOM.
+    pub components: Option<Components>,
 
     // Loaded analysis backend (rusi/golem/kosi/dosai/blint).
     pub backend: Option<Box<dyn Backend>>,
@@ -547,6 +551,7 @@ impl App {
             away: false,
             chat_apart: false,
             bom_store: None,
+            components: None,
             bom_generated: false,
             backend: None,
             bg_progress: Arc::new(Mutex::new(Vec::new())),

@@ -26,6 +26,7 @@ mod summary;
 mod table;
 pub mod theme;
 pub mod theme_picker;
+mod tree;
 mod triage;
 
 use crate::app::{App, Panel, Screen};
@@ -44,6 +45,7 @@ use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
 use ratatui::Frame;
 
 pub use draw::paint;
+pub(crate) use tree::indent;
 /// The transcript of the agent alone, in a pane that follows an interface.
 pub fn render_agent_pane(frame: &mut Frame, app: &mut App, theme: &Theme) {
     let area = frame.area();
@@ -158,6 +160,7 @@ fn render_output(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
         Screen::Findings => findings::render(frame, app, theme, area),
         Screen::Agent => render_agent_transcript(frame, app, theme, area, focused),
         // A flow result takes over the Output panel as a view of its own.
+        Screen::Tree => tree::render(frame, app, theme, area),
         Screen::Flows => render_flows(frame, app, theme, area, focused),
         // With the details of a row open, the table takes two fifths and they take the rest.
         Screen::Table if app.detail.is_some() => {

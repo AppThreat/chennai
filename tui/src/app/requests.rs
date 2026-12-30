@@ -234,6 +234,7 @@ impl App {
     pub(crate) fn install_table(&mut self, table: ResultTable, kind: Option<String>) {
         self.choose(Screen::Table);
         self.output = Some(Arc::new(table));
+        self.components = None;
         self.failure = None;
         self.flows = None;
         self.detail = None;

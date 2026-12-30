@@ -82,6 +82,8 @@ pub enum Request {
     AgentPane,
     /// Show the list of all projects.
     Projects,
+    /// Show what depends on what among the components, as far as it matches the words.
+    DependencyTree(String),
 }
 
 enum FromOpening {

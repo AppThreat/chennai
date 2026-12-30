@@ -16,7 +16,8 @@ impl App {
                     return None;
                 }
                 match self.screen() {
-                    Screen::Failure => None,
+                    // The tree moves by its own keys.
+                    Screen::Failure | Screen::Tree => None,
                     Screen::Findings => self.findings_list(),
                     Screen::Agent => {
                         let len = self.chat.transcript.len().max(1);
@@ -75,7 +76,7 @@ impl App {
             self.focus = panel;
         }
 
-        if self.click_findings(col, row) {
+        if self.click_findings(col, row) || self.click_tree(col, row) {
             return;
         }
 
@@ -241,7 +242,7 @@ impl App {
     /// Position-aware scroll: route a wheel event to whichever pane the pointer is over.
     /// Falls back to the keyboard-focused list when the pointer is not over a specific sub-pane.
     pub fn scroll_at(&mut self, col: u16, row: u16, down: bool) {
-        if self.scroll_findings(col, row, down) {
+        if self.scroll_findings(col, row, down) || self.scroll_tree(col, row, down) {
             return;
         }
         // Agent transcript area (takes priority when showing).

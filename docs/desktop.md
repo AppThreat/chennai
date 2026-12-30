@@ -221,6 +221,16 @@ Components lists the software bill of materials with licences, package URLs, the
 places in the code that use a component. The places are matched by package name, so an empty list does not
 show that a component is unused.
 
+The switch beside the search, or `t`, shows the components as a tree of what depends on what, when the BOM records it.
+A component is unfolded in one place only. Elsewhere it says "shown elsewhere", or "depends on itself, shown above" when
+it is part of a circle, and Enter goes to the place where it is unfolded. Right and Left unfold and fold, `+`
+unfolds everything up to 5000 rows and `-` folds it. A search leaves the components that match with the ways that lead
+to them. Components for which the BOM records no relation are listed apart at the end.
+
+In both views "What brings it in" says whether the project depends on the component directly or through others, and
+lists the shortest ways from the project to it. When the BOM records no dependencies, the tree says so and names the
+command that makes a BOM with them.
+
 ### Workflows
 
 Workflows runs longer work beside the window: a scan, an audit with an objective and a token budget, patches for
