@@ -4,7 +4,7 @@
 use super::button;
 use crate::state::State;
 use crate::state::explore::Explained;
-use crate::views::rich;
+use crate::views::{marks, rich};
 use chennai::agent::explain_flow::{Answer, Subject};
 use chennai::agent::markdown::visible;
 use chennai::flow_related::place_name;
@@ -32,14 +32,14 @@ pub fn width(window: f32) -> f32 {
 
 fn head(s: &State, k: &Kit, of: &Explained) -> El {
     let title = match &of.subject {
-        Subject::Flow(flow) => format!("{} \u{2192} {}", flow.source, flow.sink),
-        Subject::Method(method) => method.name.clone(),
+        Subject::Flow(flow) => marks::ends(k, &visible(&flow.source), &visible(&flow.sink), true),
+        Subject::Method(method) => text(visible(&method.name)).font(k.ty.body_medium).color(k.c.text_base),
     };
     let mut out = row()
         .w_full()
         .gap(6.0)
         .items_center()
-        .child(text(visible(&title)).key("explain-title").font(k.ty.body_medium).color(k.c.text_base).grow(1.0).min_w(0.0).truncate());
+        .child(title.key("explain-title").grow(1.0).min_w(0.0).truncate());
     if s.has_explained_before() {
         out = out.child(button("Back  b", State::explained_before).help("To what you came from").build(k).key("explain-back"));
     }
@@ -109,8 +109,15 @@ fn diagram(k: &Kit, of: &Explained) -> El {
         .children(lines)
 }
 
-/// A line that leads to a flow or a node.
-fn link(k: &Kit, key: String, first: String, second: String, go: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+/// A line that leads to a flow or a node. `label` says what `second` shows.
+fn link(
+    k: &Kit,
+    key: String,
+    first: String,
+    second: El,
+    label: &str,
+    go: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
     col()
         .key(key)
         .w_full()
@@ -119,13 +126,13 @@ fn link(k: &Kit, key: String, first: String, second: String, go: impl Fn(&mut St
         .gap(1.0)
         .radius(k.radius.md)
         .role("link")
-        .label(format!("{first}, {second}"))
+        .label(format!("{first}, {label}"))
         .focusable(true)
         .press_on_return()
         .on_press(move |s: &mut State, tx: &mut Tx| go(s, tx))
         .hover_fill(k.c.hover)
         .child(text(first).font(k.ty.ui).color(k.c.text_accent).w_full().truncate())
-        .child(text(second).font(k.ty.small).color(k.c.text_muted).w_full().truncate())
+        .child(second.w_full().truncate())
 }
 
 /// The related flows, or the neighbours of a node, with a title that says how many there are.
@@ -141,8 +148,12 @@ fn links(s: &State, k: &Kit, of: &Explained) -> (String, Vec<El>) {
                 .filter_map(|(i, related)| {
                     let (to, flow) = (related.flow, flows.get(related.flow)?);
                     let ends = [flow.steps.first(), flow.steps.last()].map(|s| s.map_or_else(String::new, place_name));
-                    let about = visible(&format!("{} \u{2192} {}, {} to {}", flow.source, flow.sink, ends[0], ends[1]));
-                    Some(link(k, format!("related-{i}"), related.reason.clone(), about, move |s, tx| s.go_to_flow(to, tx)))
+                    let (source, sink) = (visible(&flow.source), visible(&flow.sink));
+                    let aside = s.explore.flows().is_some_and(|f| f.work.aside(to).is_some());
+                    let ends = format!("{} to {}{}", ends[0], ends[1], if aside { ", set aside" } else { "" });
+                    let label = visible(&format!("from source {source} to sink {sink}, {ends}"));
+                    let line = marks::ends(k, &source, &sink, false).font(k.ty.small).help(label.clone());
+                    Some(link(k, format!("related-{i}"), related.reason.clone(), line, &label, move |s, tx| s.go_to_flow(to, tx)))
                 })
                 .collect();
             let title = match (rows.len(), of.related.left_out) {
@@ -161,7 +172,8 @@ fn links(s: &State, k: &Kit, of: &Explained) -> (String, Vec<El>) {
                     let id = near.id.clone();
                     let place = near.place();
                     let about = if place.is_empty() { words.to_string() } else { format!("{words}, {place}") };
-                    link(k, format!("related-{i}"), visible(&near.name), about, move |s, tx| s.go_to_node(&id, tx))
+                    let line = text(about.clone()).font(k.ty.small).color(k.c.text_muted);
+                    link(k, format!("related-{i}"), visible(&near.name), line, &about, move |s, tx| s.go_to_node(&id, tx))
                 })
                 .collect();
             let all = method.counts.0 + method.counts.1;

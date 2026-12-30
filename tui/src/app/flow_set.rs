@@ -124,6 +124,11 @@ impl App {
         true
     }
 
+    /// Whether a decision about flows of this session can be taken back.
+    pub fn can_undo_flows(&self) -> bool {
+        !self.flow_work.undo.is_empty()
+    }
+
     fn keep_undo(&mut self, undo: Undo) {
         let kept = &mut self.flow_work.undo;
         kept.push(undo);

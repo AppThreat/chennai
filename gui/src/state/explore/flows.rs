@@ -2,6 +2,7 @@
 
 use super::super::State;
 use chennai::app::{StepRow, step_rows_of};
+use chennai::flows::decide::Work;
 use chennai::flows::scope::{Listed, Scope};
 use chennai::model::{Flow, FlowSet, FlowStep};
 use chennai::present::{Spot, csv_field};
@@ -21,6 +22,8 @@ pub struct FlowsShown {
     pub hide_mitigated: bool,
     /// The lines whose steps are all listed.
     pub open: HashSet<(String, i64)>,
+    /// The ticked flows, and which are set aside.
+    pub work: Work,
 }
 
 impl FlowsShown {
@@ -33,6 +36,7 @@ impl FlowsShown {
             show_subflows: false,
             hide_mitigated: false,
             open: HashSet::new(),
+            work: Work::default(),
         };
         shown.relist();
         shown
@@ -44,15 +48,28 @@ impl FlowsShown {
             .flows
             .iter()
             .enumerate()
+            .filter(|(i, _)| !self.work.hides(*i))
             .filter(|(_, f)| (self.show_subflows || f.sub_flow_of.is_none()) && !(self.hide_mitigated && f.has_check()))
             .map(|(i, _)| i)
             .collect();
         self.choose(0);
     }
 
+    /// List the flows again. The chosen flow and its step stay while the flow is listed, and else the
+    /// flow that takes its place is chosen.
+    pub(super) fn relist_around(&mut self) {
+        let (flow, step, open) = (self.chosen_index(), self.step, self.open.clone());
+        let at = self.flow;
+        self.relist();
+        match self.listed.iter().position(|i| Some(*i) == flow) {
+            Some(at) => (self.flow, self.step, self.open) = (at, step, open),
+            None => self.choose(at),
+        }
+    }
+
     /// Which flows are listed and which of them is chosen, for the words that say it.
     pub fn counts(&self) -> Listed {
-        Listed::new(&self.set, self.flow, self.listed.len())
+        Listed::of_work(&self.set, self.flow, self.listed.len(), &self.work)
     }
 
     /// The flows that a graph of this scope shows, as indexes into the set.
@@ -105,7 +122,7 @@ impl FlowsShown {
 
 impl State {
     /// Read and centre the code of the chosen step.
-    fn follow_step(&mut self, tx: &mut Tx) {
+    pub(super) fn follow_step(&mut self, tx: &mut Tx) {
         let Some(project) = self.hub.project(self.shown) else { return };
         let spot = self.explore.flows().and_then(FlowsShown::spot);
         self.explore.show(spot, &project, &self.jobs);
@@ -117,7 +134,7 @@ impl State {
         let Some(shown) = self.explore.flows_mut() else { return };
         shown.choose(flow);
         let at = shown.flow;
-        tx.scroll_into_view_in("explore-flows", format!("flow-{at}"));
+        tx.scroll_into_view_in("explore-flows", format!("flow-row-{at}"));
         self.follow_step(tx);
         self.follow_choice(tx);
     }

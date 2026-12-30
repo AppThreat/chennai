@@ -35,6 +35,10 @@ pub enum Own {
     Earlier,
     Graph,
     FlowScope,
+    FlowDismiss,
+    FlowInvestigate,
+    FlowRestore,
+    FlowAside,
     Fit,
     Find,
     Tree,
@@ -110,6 +114,10 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
         (Own::FileInTab, "Open file in a new tab (t)".to_string(), "Keep it beside the next one"),
         (Own::Graph, "Graph or list of the result (g)".to_string(), "Show the nodes and edges of a result"),
         (Own::FlowScope, "Graph of this flow or of all flows (a)".to_string(), "Which of the data flows the graph shows"),
+        (Own::FlowDismiss, "Dismiss data flows (x)".to_string(), "The ticked flows or the chosen one, for a reason"),
+        (Own::FlowInvestigate, "Investigate data flows (i)".to_string(), "Give the ticked flows or the chosen one to the agent as one task"),
+        (Own::FlowRestore, "Open data flows again (u)".to_string(), "Those that are set aside, or undo the last decision about flows"),
+        (Own::FlowAside, "Data flows that are set aside (H)".to_string(), "List them too, or hide them"),
         (Own::Fit, "Fit the graph (0)".to_string(), "Show the whole graph"),
         (Own::Find, "Find a node in the graph (f)".to_string(), "Go to a node by its label or file"),
         (Own::Tree, "Call tree as a graph (t)".to_string(), "The calls below the chosen method"),
@@ -122,6 +130,10 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
 /// The name of an entry of the core as the window lists it, or nothing for one that the window
 /// does not have. A key that is shown is one of the window.
 fn name_in_window(entry: &Entry) -> Option<String> {
+    // The flows of the window are not those that the core shows.
+    if entry.of_flows() {
+        return None;
+    }
     let key = match entry.action() {
         // The window has its own keys, menu and way to leave.
         Some(Action::Help | Action::Quit | Action::NextView | Action::PreviousView) => return None,

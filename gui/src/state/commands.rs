@@ -82,6 +82,7 @@ impl State {
         }
         self.tick(tx);
         self.refresh();
+        self.renew_flows(tx);
         // The word of the core for it says nothing here.
         let says = says.filter(|_| asked.is_none());
         if let Some(says) = says {

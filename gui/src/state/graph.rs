@@ -545,7 +545,10 @@ impl State {
             (graph.graph, graph.view, graph.chosen, graph.at_step) = (None, None, None, step_of(f));
             if outcome.as_graph {
                 self.lay_out_graph();
-                tx.focus(crate::views::explore::GRAPH, false);
+                // A decision that was made on another page leaves the focus there.
+                if self.section == super::Section::Explore {
+                    tx.focus(crate::views::explore::GRAPH, false);
+                }
             }
         }
     }

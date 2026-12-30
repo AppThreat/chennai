@@ -5,7 +5,7 @@ mod support;
 
 use chennai::flows::scope::Scope;
 use chennai::model::{Flow, FlowSet, FlowStep};
-use chennai_gui::state::State;
+use chennai_gui::state::{Section, State};
 use rune::{Key, Mods, Runtime};
 use support::*;
 
@@ -114,4 +114,109 @@ fn a_graph_says_which_flows_it_shows_and_goes_from_one_to_the_next() {
     text(&mut rt, "n");
     let shown = rt.state.graph().unwrap();
     assert_eq!(shown.view.as_ref().unwrap().items[shown.chosen_item().unwrap()].line, 9);
+}
+
+/// Which flows the list has, by their ids, and how many findings are open.
+fn listed(rt: &Runtime<State>) -> (Vec<i64>, usize) {
+    let shown = rt.state.explore.flows().unwrap();
+    let ids = shown.listed.iter().map(|&i| shown.set.flows[i].id).collect();
+    (ids, rt.state.app().unwrap().findings.open_count())
+}
+
+#[test]
+fn ticked_flows_are_dismissed_with_their_finding_and_opened_again() {
+    let (_dir, mut rt) = explore();
+    let (_, findings) = listed(&rt);
+    assert!(tree(&rt).contains("None ticked, so the chosen flow is meant"));
+    text(&mut rt, " ");
+    click(&mut rt, "tick-flow-2");
+    assert!(tree(&rt).contains("2 ticked"), "{}", tree(&rt));
+    // A hidden flow stays ticked, and the question counts it.
+    text(&mut rt, "m");
+    assert!(tree(&rt).contains("2 ticked, 1 of them hidden"), "{}", tree(&rt));
+    text(&mut rt, "x");
+    assert!(rt.state.modal());
+    let told = tree(&rt);
+    assert!(told.contains("Dismiss 2 flows, 1 not in the list") && told.contains("This dismisses 1 finding too"), "{told}");
+    // Without a reason nothing is dismissed.
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.state.modal());
+    text(&mut rt, "only used by tests");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(!rt.state.modal());
+    assert_eq!(listed(&rt), (vec![2], findings - 1));
+    text(&mut rt, "m");
+    assert_eq!(listed(&rt).0, [2]);
+    assert!(tree(&rt).contains("Show 2 set aside"), "{}", tree(&rt));
+    text(&mut rt, "H");
+    let told = tree(&rt);
+    assert_eq!(listed(&rt).0, [1, 2, 3]);
+    assert!(told.contains("dismissed: only used by tests"), "{told}");
+    // Nothing is ticked any more, so one flow is opened again, and then the last step undone.
+    act(&mut rt, |s, tx| s.choose_flow(0, tx));
+    text(&mut rt, "u");
+    assert_eq!(listed(&rt).1, findings);
+    text(&mut rt, "u");
+    assert_eq!(listed(&rt).1, findings - 1);
+    text(&mut rt, "H");
+    text(&mut rt, "u");
+    assert_eq!(listed(&rt), (vec![1, 2, 3], findings));
+}
+
+#[test]
+fn a_decision_about_a_finding_reaches_the_flows_and_their_graph() {
+    let (_dir, mut rt) = explore();
+    text(&mut rt, "g");
+    laid(&mut rt);
+    let id = rt.state.app().unwrap().findings.all.iter().find(|f| f.sink.line == Some(20)).unwrap().id.clone();
+    section(&mut rt, '2');
+    act(&mut rt, move |s, tx| s.command(tx, |app| app.decide_findings(&[id], chennai::findings::Choice::Dismiss("no".into()))));
+    section(&mut rt, '4');
+    laid(&mut rt);
+    assert_eq!(listed(&rt).0, [2, 3]);
+    assert_eq!(drawn(&rt), [7, 8, 9, 10, 11, 12]);
+    assert!(tree(&rt).contains("1 set aside"), "{}", tree(&rt));
+}
+
+#[test]
+fn going_to_a_flow_that_is_set_aside_lists_it_and_keeps_the_scope_of_the_graph() {
+    let (_dir, mut rt) = explore();
+    act(&mut rt, |s, tx| {
+        let mut set = flows();
+        // The third flow ends where the second one does.
+        set.flows[2].steps[2].line = 9;
+        s.explore.add_flows("dataflows", set);
+        s.choose_flow(2, tx);
+    });
+    text(&mut rt, "x");
+    text(&mut rt, "no");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(listed(&rt).0, [1, 2]);
+    text(&mut rt, "g");
+    act(&mut rt, |s, tx| {
+        s.set_flow_scope(Scope::One, tx);
+        s.choose_flow(1, tx);
+    });
+    laid(&mut rt);
+    assert_eq!(drawn(&rt), [7, 8, 9]);
+    act(&mut rt, |s, tx| s.go_to_flow(2, tx));
+    laid(&mut rt);
+    assert_eq!((rt.state.explore.flow_scope, drawn(&rt)), (Scope::One, vec![9, 10, 11]));
+    assert!(tree(&rt).contains("Flows that are set aside are listed now"), "{}", tree(&rt));
+    act(&mut rt, |s, tx| s.explained_before(tx));
+    laid(&mut rt);
+    assert_eq!((rt.state.explore.flow_scope, drawn(&rt)), (Scope::One, vec![7, 8, 9]));
+}
+
+#[test]
+fn ticked_flows_are_given_to_the_agent_as_one_task() {
+    let (_dir, mut rt) = explore();
+    text(&mut rt, "A");
+    text(&mut rt, "i");
+    let told = tree(&rt);
+    assert!(told.contains("The agent has no model") && rt.state.section == Section::Explore, "{told}");
+    act(&mut rt, |s, _| s.app_mut().unwrap().enable_agent());
+    text(&mut rt, "i");
+    assert_eq!(rt.state.section, Section::Agent);
+    assert!(tree(&rt).contains("Investigate 3 data flows together: app.go:4 to app.go:20"), "{}", tree(&rt));
 }

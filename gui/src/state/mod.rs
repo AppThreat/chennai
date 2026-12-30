@@ -475,6 +475,7 @@ impl State {
         if changed {
             self.refresh();
         }
+        self.renew_flows(tx);
         self.tick_times(tx);
         self.look_since();
         self.editor(tx);
