@@ -7,11 +7,12 @@ use super::*;
 use crate::agent::finding::Finding;
 use crate::agent::triage::{Triage, TriageState};
 use crate::findings::Choice;
-use crate::flows::ask::Question;
+use crate::flows::ask::{self, Question};
 use crate::flows::decide::{self, Asked, Kept, Plan, Work};
 use crate::model::FlowSet;
 use crate::reviews::counted;
 use crate::views::one_line;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 /// The most steps that can be taken back.
@@ -218,5 +219,147 @@ impl App {
         }
         self.question_as(&question.shown, &question.full);
         true
+    }
+}
+
+/// What the keys of the terminal interface do with the flows that are shown.
+impl App {
+    /// Begin with another set of flows, or come back to one with the flows that were ticked.
+    pub(super) fn new_flow_work(&mut self, ticked: BTreeSet<usize>, show_aside: bool) {
+        self.flow_work.asking = None;
+        self.flow_work.work = Work { ticked, show_aside, ..Default::default() };
+        self.with_flows(|app, set, work| app.refresh_flows(set, work));
+    }
+
+    fn with_flows<T>(&mut self, act: impl FnOnce(&mut App, &FlowSet, &mut Work) -> T) -> Option<T> {
+        let set = self.flows.take()?;
+        let mut work = std::mem::take(&mut self.flow_work.work);
+        let out = act(self, &set, &mut work);
+        self.flows = Some(set);
+        self.flow_work.work = work;
+        Some(out)
+    }
+
+    /// List the flows again when findings or decisions have changed. The chosen flow stays chosen
+    /// while it is listed. Returns whether something changed.
+    pub(crate) fn follow_flow_decisions(&mut self) -> bool {
+        let changed = self.with_flows(|app, set, work| app.refresh_flows(set, work)).unwrap_or(false);
+        if changed {
+            self.list_flows_again();
+        }
+        changed
+    }
+
+    fn list_flows_again(&mut self) {
+        let chosen = self.flow_at();
+        self.recompute_flow_visible();
+        if let Some(row) = self.flow_visible.iter().position(|i| Some(*i) == chosen) {
+            self.flow_state.select(row, self.flow_visible.len());
+        }
+        self.follow_flow();
+    }
+
+    /// Tick the chosen flow, or take its tick away, and go to the next one.
+    pub fn tick_flow(&mut self) {
+        if let Some(at) = self.flow_at() {
+            self.flow_work.work.tick(at);
+            self.flow_state.down(self.flow_visible.len());
+        }
+    }
+
+    pub fn tick_all_flows(&mut self) {
+        self.flow_work.work.tick_all(&self.flow_visible);
+        self.status = match self.flow_work.work.ticked_words(&self.flow_visible) {
+            Some(words) => words,
+            None => "no flow is ticked".into(),
+        };
+    }
+
+    /// List the flows that are set aside too, or leave them out again.
+    pub fn toggle_aside_flows(&mut self) {
+        let work = &mut self.flow_work.work;
+        let count = work.count_aside();
+        if count == 0 && !work.show_aside {
+            self.status = "no flow is set aside".into();
+            return;
+        }
+        work.show_aside = !work.show_aside;
+        let how = if work.show_aside { "listed" } else { "hidden" };
+        self.status = format!("{} set aside, {how}", counted(count, "flow"));
+        self.list_flows_again();
+    }
+
+    /// Ask why the ticked flows, or the chosen one, are dismissed.
+    pub fn ask_flow_reason(&mut self) {
+        let chosen = self.flow_work.work.subjects(self.flow_at());
+        let listed = self.flow_visible.clone();
+        match self.with_flows(|app, set, work| app.ask_about_flows(set, work, &listed, chosen)) {
+            Some(Ok(asked)) => self.flow_work.asking = Some(asked),
+            Some(Err(why)) => self.status = why,
+            None => {}
+        }
+    }
+
+    pub fn type_flow_reason(&mut self, c: char) {
+        if let Some(asked) = &mut self.flow_work.asking {
+            asked.reason = format!("{}{c}", asked.reason);
+            if asked.reason.chars().count() > crate::findings::MAX_REASON {
+                asked.reason.pop();
+            }
+        }
+    }
+
+    /// Dismiss the flows for the reason that was typed.
+    pub fn dismiss_asked_flows(&mut self) {
+        let Some(asked) = self.flow_work.asking.take() else { return };
+        if asked.reason.trim().is_empty() {
+            self.status = "a reason is needed, so that others can follow the decision".into();
+            self.flow_work.asking = Some(asked);
+            return;
+        }
+        let listed = self.flow_visible.clone();
+        let done = self.with_flows(|app, set, work| {
+            // An analysis can have ended while the reason was typed.
+            app.refresh_flows(set, work);
+            match app.ask_about_flows(set, work, &listed, asked.chosen.clone()) {
+                Ok(now) if now.plan == asked.plan => {
+                    let done = app.dismiss_flows(set, &asked.plan, &asked.reason);
+                    if done {
+                        work.ticked.retain(|i| !asked.plan.flows.contains(i));
+                    }
+                    done
+                }
+                _ => {
+                    app.status = "nothing was dismissed: what it is about has changed since you were asked".into();
+                    false
+                }
+            }
+        });
+        if done == Some(true) {
+            self.follow_flow_decisions();
+        }
+    }
+
+    /// Open the ticked flows, or the chosen one, again, or take back the last decision.
+    pub fn restore_chosen_flows(&mut self) {
+        let chosen = self.flow_work.work.subjects(self.flow_at());
+        self.with_flows(|app, set, work| {
+            if app.restore_flows(set, work, &chosen) {
+                work.ticked.clear();
+            }
+        });
+        self.follow_flow_decisions();
+    }
+
+    /// Give the ticked flows, or the chosen one, to the agent as one task.
+    pub fn investigate_chosen_flows(&mut self) {
+        let chosen = self.flow_work.work.subjects(self.flow_at());
+        if chosen.is_empty() {
+            self.status = "choose a flow first".into();
+        } else if !self.agent_enabled {
+            self.status = self.no_model();
+        } else if let Some(question) = self.with_flows(|_, set, work| ask::question(set, &work.marks, &chosen)) {
+            self.investigate_flows(&question);
+        }
     }
 }

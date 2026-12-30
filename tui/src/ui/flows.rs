@@ -1,6 +1,7 @@
 //! Data flows: the list of them, the steps of the chosen one and the code around the chosen step.
 
 use super::draw::{self, Framed, cut, cut_start, width_of};
+use super::findings::typed;
 use super::{code, flow_words, render_scrollbar, shorten, theme::Theme};
 use crate::app::{App, FlowPane, StepRow};
 use crate::flows::scope::Listed;
@@ -68,12 +69,22 @@ fn parts(area: Rect, pane: FlowPane, flows: usize) -> Vec<(Part, Rect)> {
 
 /// Render the view of the data flows inside `area`.
 pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, focused: bool) {
+    let area = render_reason(frame, app, theme, area, focused);
     let Some(fs) = app.flows.as_ref() else { return };
+    let work = &app.flow_work.work;
     let shown = app.flow_visible.len();
     let total = usize::try_from(fs.total).unwrap_or(0);
-    let listed = Listed::new(fs, app.flow_state.selected, shown);
-    let count = listed.count();
-    let mut notes = vec![one_line(&fs.title)];
+    let listed = Listed::of_work(fs, app.flow_state.selected, shown, work);
+    let mut count = listed.count();
+    if let Some(words) = work.ticked_words(&app.flow_visible) {
+        count.push_str(&format!(" \u{b7} {words}"));
+    }
+    let mut notes = match (work.count_aside(), work.show_aside) {
+        (0, _) => Vec::new(),
+        (aside, false) => vec![format!("{aside} set aside")],
+        (aside, true) => vec![format!("{aside} set aside, listed")],
+    };
+    notes.push(one_line(&fs.title));
     notes.extend(fs.capped.then(|| "the search stopped at a limit".to_string()));
     if !app.show_subflows {
         notes.push("sub-flows hidden".to_string());
@@ -104,6 +115,12 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
                 "No flows: none reported",
                 "Check that the SBOMs of cdxgen were included when the atom was made.",
                 &[("^P", "search")],
+            )
+        } else if listed.aside > 0 {
+            (
+                "No flow is listed: some are set aside, others may be hidden",
+                "Press H to list the flows that are set aside, s to show sub-flows or m to show flows with a check.",
+                &[("H", "set aside"), ("s", "sub-flows"), ("m", "checks")],
             )
         } else {
             (
@@ -137,7 +154,10 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
                     true => format!(" {} \u{b7} step {} of {} ", listed.place(), chosen + 1, rows.len()),
                     false => format!(" {} \u{b7} {} ", listed.place(), counted(rows.len(), "step")),
                 };
-                Framed::new(at, title, inside)
+                let decided = app.flow_at().and_then(|i| work.aside(i)).map(|t| one_line(&t.words()));
+                let room = (at.width as usize).saturating_sub(width_of(&title) + 6);
+                let note = decided.filter(|_| room > 8).map_or_else(String::new, |d| format!(" {} ", cut(&d, room)));
+                Framed::new(at, title, inside).note(note)
             }
             Part::Code => {
                 let room = (at.width as usize).saturating_sub(4);
@@ -205,6 +225,29 @@ fn link(frame: &mut Frame, app: &App, parts: &[(Part, Rect)]) {
     }
 }
 
+/// The question why flows are dismissed, at the bottom of `area`, with what else it dismisses.
+/// Returns what is left of the area.
+fn render_reason(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, focused: bool) -> Rect {
+    let Some(asked) = &app.flow_work.asking else { return area };
+    let width = (area.width as usize).saturating_sub(4).max(1);
+    let mut lines: Vec<Line> = Vec::new();
+    for words in asked.plan.words(&app.findings.all) {
+        let words = crate::views::wrap(&words, width);
+        lines.extend(words.into_iter().map(|l| Line::styled(format!(" {l}"), Style::default().fg(theme.high))));
+    }
+    // The line that is typed in is always there.
+    lines.truncate((area.height as usize).saturating_sub(8));
+    lines.push(typed(theme, &asked.reason, area.width.saturating_sub(2)));
+    let height = u16::try_from(lines.len()).unwrap_or(u16::MAX).saturating_add(2);
+    let [rest, bottom] = Layout::vertical([Constraint::Min(3), Constraint::Length(height)]).areas(area);
+    let title = format!(" {}. Why? Enter records, Esc cancels ", asked.title());
+    let panel = Framed::new(bottom, cut(&title, width), focused);
+    let inner = panel.inner();
+    draw::frame_panels(frame, theme, &[panel]);
+    frame.render_widget(Paragraph::new(lines), inner);
+    rest
+}
+
 /// The list: what each flow goes from and to, with its length and where it ends at the right.
 fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, inner: Rect, focused: bool) {
     let viewport = inner.height as usize;
@@ -218,7 +261,9 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, in
     app.flow_state.scroll = scroll;
     let end = (scroll + viewport).min(len);
     let width = inner.width as usize;
-    let shown: Vec<&Flow> = app.flow_visible[scroll..end].iter().map(|&i| &fs.flows[i]).collect();
+    let at = &app.flow_visible[scroll..end];
+    let shown: Vec<&Flow> = at.iter().map(|&i| &fs.flows[i]).collect();
+    let work = &app.flow_work.work;
 
     let ends = |f: &Flow| f.steps.last().filter(|s| !s.file.is_empty()).map(place).unwrap_or_default();
     // The columns at the right: where a flow ends tells flows apart that have the same names.
@@ -229,8 +274,8 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, in
         false => 0,
     };
     let right = lengths + if places > 0 { places + 2 } else { 0 } + 1;
-    // The bar, three marks, the marks of the ends, the arrow and the space before the columns at the right.
-    let budget = width.saturating_sub(right + 4 + 7 + 4);
+    // The bar, the box of the tick, three marks, the marks of the ends, the arrow and the space before the columns at the right.
+    let budget = width.saturating_sub(right + 4 + 4 + 7 + 4);
 
     let lines: Vec<Line> = shown
         .iter()
@@ -240,6 +285,8 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, in
             let dim = Style::default().fg(theme.dim);
             let (source, sink) = (one_line(&f.source), one_line(&f.sink));
             // A short name leaves its room to the other one.
+            let aside = work.aside(at[i]).is_some();
+            let budget = if aside { budget.saturating_sub(10) } else { budget };
             let half = budget / 2;
             let source_room = budget.saturating_sub(width_of(&sink).min(half)).max(half);
             let source = shorten(&source, source_room);
@@ -250,20 +297,29 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, in
             };
             // Both ends of the chosen flow stand out.
             let first = match scroll + i == selected {
+                _ if aside => dim,
                 true => Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
                 false => Style::default().fg(theme.text),
             };
+            let last = if aside { dim } else { Style::default().fg(theme.text).add_modifier(Modifier::BOLD) };
+            let ticked = work.ticked.contains(&at[i]);
+            let tick = match ticked {
+                true => Span::styled("[x] ", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+                false => Span::styled("[ ] ", Style::default().fg(theme.faint)),
+            };
             let left = vec![
+                tick,
                 mark(f.sub_flow_of.is_some(), "\u{21b3}", dim),
                 mark(f.has_check(), "?", Style::default().fg(theme.ok).add_modifier(Modifier::BOLD)),
                 // A flow that can be laid to a package is reachable.
                 mark(f.has_purl, "p", Style::default().fg(theme.accent)),
                 Span::raw(" "),
+                Span::styled(if aside { "set aside " } else { "" }, dim),
                 end(Role::Source),
                 Span::styled(source, first),
                 Span::styled(" \u{2192} ", Style::default().fg(theme.faint)),
                 end(Role::Sink),
-                Span::styled(sink, Style::default().fg(theme.text).add_modifier(Modifier::BOLD)),
+                Span::styled(sink, last),
             ];
             let mut end = vec![Span::styled(format!("{:>lengths$}", f.length), dim)];
             if places > 0 {

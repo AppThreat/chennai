@@ -6,6 +6,7 @@ use super::flows::{Part, THREE, TWO};
 use super::{agent, render_scrollbar, theme::Theme};
 use crate::agent::explain_flow::Answer;
 use crate::app::{App, Words};
+use crate::marks::Role;
 use crate::views::{one_line, wrap};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -112,9 +113,22 @@ fn related_lines(app: &App, theme: &Theme, words: &Words, width: usize, rows: us
     for (i, related) in found.list.iter().enumerate().skip(from).take(rows) {
         let Some(flow) = flows.get(related.flow) else { continue };
         let reason = cut(&related.reason, (width * 3 / 5).max(8));
-        let left = width.saturating_sub(width_of(&reason) + 4);
-        let name = cut(&format!("{} \u{2192} {}", one_line(&flow.source), one_line(&flow.sink)), left);
-        let spans = vec![Span::styled(format!("{reason}  "), Style::default().fg(theme.text)), Span::styled(name, dim)];
+        // The two marks and the arrow stay in sight.
+        let left = width.saturating_sub(width_of(&reason) + 11);
+        let sink = one_line(&flow.sink);
+        let source = cut(&one_line(&flow.source), left.saturating_sub(width_of(&sink)).max(left / 2));
+        let sink = cut(&sink, left.saturating_sub(width_of(&source)));
+        let end = |role, name| {
+            let mark = draw::role_mark(theme, role, theme.high);
+            [Span::styled(format!("{} ", mark.content), mark.style), Span::styled(name, dim)]
+        };
+        let mut spans = vec![Span::styled(format!("{reason}  "), Style::default().fg(theme.text))];
+        spans.extend(end(Role::Source, source));
+        spans.push(Span::styled(" \u{2192} ", dim));
+        spans.extend(end(Role::Sink, sink));
+        if app.flow_work.work.hides(related.flow) {
+            spans.push(Span::styled("  set aside", dim));
+        }
         lines.push(draw::row(theme, spans, width, focused && i == app.flow_words.chosen, focused));
     }
     lines
@@ -162,7 +176,7 @@ mod tests {
         for (width, height) in [(180, 40), (120, 40), (80, 40)] {
             let mut app = open();
             let text = screen(&mut app, width, height);
-            for part in ["Explanation", "needs a model", "[source] views.py:10", "Related flows, 1", "A part of this flow"] {
+            for part in ["Explanation", "needs a model", "[\u{25cf} source] views.py:10", "Related flows, 1", "A part of this flow"] {
                 assert!(text.contains(part), "{part} at {width}\n{text}");
             }
             assert!(!text.contains("Press r to have"), "{text}");

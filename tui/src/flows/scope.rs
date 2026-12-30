@@ -1,5 +1,6 @@
 //! Which of the flows of a result a view shows, in words.
 
+use super::decide::Work;
 use crate::model::{CallTreeNode, Flow, FlowSet};
 use crate::reviews::counted;
 use crate::views::one_line;
@@ -32,6 +33,8 @@ pub struct Listed {
     pub read: usize,
     /// How many the analyzer says that there are.
     pub total: usize,
+    /// How many are not listed because a decision sets them aside.
+    pub aside: usize,
     /// Whether the search stopped at a limit, so that there may be more than `total`.
     pub capped: bool,
 }
@@ -39,7 +42,13 @@ pub struct Listed {
 impl Listed {
     pub fn new(set: &FlowSet, at: usize, listed: usize) -> Self {
         let read = set.flows.len();
-        Listed { at, listed, read, total: usize::try_from(set.total).unwrap_or(0).max(read), capped: set.capped }
+        Listed { at, listed, read, total: usize::try_from(set.total).unwrap_or(0).max(read), aside: 0, capped: set.capped }
+    }
+
+    /// The same, with the flows that `work` leaves out counted by themselves.
+    pub fn of_work(set: &FlowSet, at: usize, listed: usize, work: &Work) -> Self {
+        let aside = if work.show_aside { 0 } else { work.count_aside() };
+        Listed { aside, ..Self::new(set, at, listed) }
     }
 
     /// The place of the chosen flow, as in `Flow 3 of 41`.
@@ -73,8 +82,11 @@ impl Listed {
     /// What is not listed, and why.
     pub fn left_out(&self) -> Option<String> {
         let mut parts = Vec::new();
-        if self.read > self.listed {
-            parts.push(format!("{} hidden", self.read - self.listed));
+        if self.aside > 0 {
+            parts.push(format!("{} set aside", self.aside));
+        }
+        if self.read > self.listed + self.aside {
+            parts.push(format!("{} hidden", self.read - self.listed - self.aside));
         }
         if self.capped {
             parts.push(format!("the search stopped at a limit after {}", counted(self.total, "flow")));

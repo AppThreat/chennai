@@ -197,13 +197,17 @@ pub(super) fn render_reason(frame: &mut Frame, findings: &Findings, theme: &Them
     let panel = Framed::new(line, title, focused);
     let inner = panel.inner();
     draw::frame_panels(frame, theme, &[panel]);
-    let typed = cut_start(&one_line(reason), (inner.width as usize).saturating_sub(4));
-    let text = Line::from(vec![
+    frame.render_widget(Paragraph::new(typed(theme, reason, inner.width)), inner);
+    rest
+}
+
+/// The end of what is typed as a reason.
+pub(super) fn typed(theme: &Theme, reason: &str, width: u16) -> Line<'static> {
+    let typed = cut_start(&one_line(reason), (width as usize).saturating_sub(4));
+    Line::from(vec![
         Span::styled(" \u{203a} ", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
         Span::styled(format!("{typed}_"), Style::default().fg(theme.text)),
-    ]);
-    frame.render_widget(Paragraph::new(text), inner);
-    rest
+    ])
 }
 
 /// Whether the list has the keys.

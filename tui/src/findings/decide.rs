@@ -11,7 +11,7 @@ use crate::views::one_line;
 use std::path::{MAIN_SEPARATOR, Path};
 
 /// The most characters of a reason.
-const MAX_REASON: usize = 500;
+pub(crate) const MAX_REASON: usize = 500;
 /// The most decisions that can be taken back.
 const MAX_UNDO: usize = 100;
 

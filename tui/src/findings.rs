@@ -17,7 +17,7 @@ mod text;
 
 pub use code::{has_path, read_code};
 pub use decide::{Choice, Undo, name_of};
-pub(crate) use decide::{cut_reason, record_one};
+pub(crate) use decide::{MAX_REASON, cut_reason, record_one};
 pub use kept::found_by_audit;
 pub(crate) use kept::{Looked, as_recorded, still_counts};
 pub use list::Grouping;
