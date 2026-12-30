@@ -123,6 +123,8 @@ fn another_sbom_with_as_many_components_is_another_list() {
     std::fs::create_dir(&run).unwrap();
     std::fs::write(run.join("bom.json"), BOM.replace("flask", "other")).unwrap();
     rt.state.app_mut().unwrap().set_bom(chennai::bom::find_existing_boms(&run));
+    // As the end of a workflow does.
+    rt.state.refresh();
     wait(&mut rt, |rt| rt.state.components.packages[0].name == "other");
 }
 
