@@ -131,8 +131,8 @@ projects and workflows that are started afterwards. Where a command-line option 
 the file, the line says which. A key of a model is never shown or written: the page names the variable that it comes
 from and says whether it is set, and what to do when it is not.
 
-When the agent has no model, its page and the message about it say why and have a button that opens the settings at the
-model. A project that is open keeps the model that it was opened with, so close it and open it again after a change. A key
+When the agent has no model, its page, the panel that explains a flow and the messages about it have a button that opens
+the settings at the model. A project that is open keeps the model that it was opened with, so close it and open it again after a change. A key
 that was missing is read when chennai is started again.
 
 The file is read each time the page is opened. A change keeps its comments, its order and the keys that the page does

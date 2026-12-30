@@ -216,8 +216,9 @@ fn a_code_that_could_not_be_analyzed_is_said_so_and_shows_no_findings() {
     let mut rt = start(State::default());
     let folder = dir.path().to_path_buf();
     rt.state.jobs.handle().unwrap().update(move |s, tx| {
-        s.hub.open_with(&folder, move |_, host| match host.confirm("Make it?") {
-            _ => Err("atom failed: java was not found".to_string()),
+        s.hub.open_with(&folder, move |_, host| {
+            host.confirm("Make it?");
+            Err("atom failed: java was not found".to_string())
         });
         s.switch_project(0, tx);
         s.start.begin(folder);
