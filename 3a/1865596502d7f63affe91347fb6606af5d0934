@@ -1,0 +1,22 @@
+tui/src/bom/schema.rs
+  s_0f33bf7bd9852c::t_6e1664f2e3f95d 33-34
+tui/src/bom/store.rs
+  s_0f33bf7bd9852c::t_6e1664f2e3f95d 352-354,661-676
+  s_0f33bf7bd9852c::t_4d787424a619a9 677
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3a1865596502d7f63affe91347fb6606af5d0934",
+  "prompts": {},
+  "sessions": {
+    "s_0f33bf7bd9852c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24138b17-40ef-4d85-88ba-847259d59d5a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
