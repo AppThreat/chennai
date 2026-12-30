@@ -518,6 +518,8 @@ pub(crate) mod tests {
         assert_eq!(chosen(&app), before);
     }
 
+    // The results it reads are those of the tests of dep-scan, which start scripts.
+    #[cfg(unix)]
     #[test]
     fn a_component_without_known_vulnerabilities_has_no_number() {
         let mut app = with_bom(true);

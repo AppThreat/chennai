@@ -204,9 +204,11 @@ fn a_declined_atom_is_not_a_failure_and_is_offered_again() {
         assert!(said.contains(words), "{words}: {said}");
     }
     assert!(!said.contains("cancelled") && !said.contains("No findings") && !has(&rt, "nav-findings"), "{said}");
-    // The atom is agreed to with the button, so the start is begun again.
+    // The atom is agreed to with the button, so the start is begun again. It can be over already, as
+    // the folder has no code.
     click(&mut rt, "retry");
-    assert_eq!(rt.state.start.phase, Phase::Starting);
+    let declined = matches!(&rt.state.start.phase, Phase::Failed(why) if chennai::startup::asking::is_declined(why));
+    assert!(!declined && rt.state.start.phase != Phase::Welcome, "{:?}", rt.state.start.phase);
 }
 
 #[test]

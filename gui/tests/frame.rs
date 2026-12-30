@@ -2,6 +2,7 @@
 
 mod support;
 
+#[cfg(target_os = "macos")]
 use chennai_gui::app::CHROME;
 use chennai_gui::state::{Section, State};
 use support::*;
@@ -19,6 +20,8 @@ fn every_section_of_the_sidebar_has_a_page() {
 }
 
 /// The button that hides the sidebar stands beside the traffic lights of macOS, as high as they are.
+/// Other systems have none.
+#[cfg(target_os = "macos")]
 #[test]
 fn the_sidebar_button_is_in_line_with_the_traffic_lights() {
     let dir = tempfile::tempdir().unwrap();
