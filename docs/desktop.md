@@ -217,11 +217,11 @@ panel links to its callers and the methods that it calls.
 
 ### Components
 
-Components lists the software bill of materials with licences, package URLs, the vulnerabilities that the BOM names and the
+Components lists the software bill of materials with licences, package URLs, the vulnerabilities that the BOM or dep-scan names and the
 places in the code that use a component. The places are matched by package name, so an empty list does not
 show that a component is unused.
 
-The switch beside the search, or `t`, shows the components as a tree of what depends on what, when the BOM records it.
+The switch at the top has List, Tree and Security. Tree, or `t`, shows the components as a tree of what depends on what, when the BOM records it.
 A component is unfolded in one place only. Elsewhere it says "shown elsewhere", or "depends on itself, shown above" when
 it is part of a circle, and Enter goes to the place where it is unfolded. Right and Left unfold and fold, `+`
 unfolds everything up to 5000 rows and `-` folds it. A search leaves the components that match with the ways that lead
@@ -230,6 +230,13 @@ to them. Components for which the BOM records no relation are listed apart at th
 In both views "What brings it in" says whether the project depends on the component directly or through others, and
 lists the shortest ways from the project to it. When the BOM records no dependencies, the tree says so and names the
 command that makes a BOM with them.
+
+Security, or `a`, shows what [dep-scan](sbom.md#vulnerabilities-memory-safety-and-post-quantum-cryptography) found, in
+three parts: Vulnerabilities, Memory safety and Post-quantum transition. Each row has its severity, or the year by which
+cryptography has to change, with the advice and whether the code reaches it. Left and Right change the part, `j` and `k`
+the row, and Enter or `o` opens the code of a row that has a place. "Scan with dep-scan" and "Scan offline" start a scan
+in the background, and "Stop" ends it. A part that was not looked at says "not assessed" with the reason. Overview has
+a card with the three counts.
 
 ### Workflows
 

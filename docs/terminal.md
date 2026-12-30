@@ -125,6 +125,7 @@ A command-line input at the bottom of the screen. Enter queries here to run them
 - Custom flow DSL: expressions containing `reachableByFlows` or `.df(` (atom mode only)
 - DSL prefix with `=`: forces raw eval mode (atom mode only)
 - BOM commands: `bom` or `bom <query>` for dependency display, `bom tree` or `bom tree <query>` for [what depends on what](sbom.md#the-dependency-tree)
+- dep-scan: `:depscan` for its results, `:depscan vulnerabilities`, `:depscan memory` or `:depscan pqc` for one part, `:depscan scan`, `:depscan offline` and `:depscan stop`
 - Tool commands: `:<tool_name> key=value …` runs any agent tool directly (see [running tools directly](agent.md#running-tools-directly-tool))
 - Natural language: any free text is routed to the AI agent when the agent is enabled
 
@@ -143,6 +144,8 @@ Flow view: Data-flow paths are displayed as master-detail groups. Each group rep
 `e` in the flow view opens an explanation of the chosen flow in the place of the code: a diagram, whose input the value is, why the last call matters where the analysis tells, and the related flows. Those are the longer flow or its parts, flows that start or end at the same line, and flows that share a step or a method. `n` and `p` choose one, Enter goes to it, also when the list hides it, and Backspace goes back. With a model, `r` asks for an explanation in prose, which is never asked for by itself ([what is sent and kept](agent.md#explaining-a-data-flow)). A terminal does not draw the mermaid chart of an answer and shows its text diagram. Esc goes back to the flows and leaves the explanation open beside them, and `e` closes it. Call graphs are explained in [the desktop interface](desktop.md#explore).
 
 Dependency tree: `t` on the list of components, or `bom tree`, shows [what depends on what](sbom.md#the-dependency-tree). The details of the chosen component stand beside the tree, or below it on a narrow terminal, and say what brings it in.
+
+dep-scan: `:depscan scan` looks for [vulnerabilities, unsafe use of memory and cryptography that has to change](sbom.md#vulnerabilities-memory-safety-and-post-quantum-cryptography) in the background, and the bar shows its step. `:depscan` lists the results, with the severity, the package or place, whether the code reaches it and the advice. Enter opens the code of a row that has a place. The list and tree of components then count the vulnerabilities that it knows of.
 
 Agent view: The answer of the AI agent appears as it is written, in a transcript with thinking blocks, tool calls, and results. Tool results that return flow data can be installed into the flow view for further exploration.
 
