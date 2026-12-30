@@ -45,6 +45,14 @@ The agent uses the streaming API of the configured provider and renders thinking
 
 Agent reports can be saved to markdown with Ctrl+S. Reports include the full transcript, token usage, and any generated data-flow paths or analysis results.
 
+## Explaining a data flow
+
+[The desktop interface](desktop.md#explore) (`E`) and [the terminal interface](terminal.md#output-panel) (`e`) explain the chosen data flow, and the desktop interface also a method of a call graph. The diagram, the notes and the related flows need no model.
+
+An explanation in prose is one request to the configured model, without tools. It is only sent when you press `r` or the button for it, never by opening the explanation or by moving through the list, so it uses no tokens unasked. The request has the steps of the flow, or the method with up to 20 callers and 20 calls, and at most 12 KiB of code from the lines around them. Secrets that chennai recognises are removed first, and the text of the project is marked as untrusted. The request counts as the others do in the usage of the model.
+
+The answer is kept for the flow and the model until chennai ends, and is not written to disk. Choosing another flow, closing the explanation or stopping it gives up a request that is on its way. The model is told not to rate or dismiss anything, and to keep apart what the analysis shows and what it infers. The answer can still be wrong.
+
 ## Running tools directly (`:tool`)
 
 Every agent tool can also be run by hand from the REPL, with no API key and no call to a model needed, by typing a colon, the tool name, and `key=value` arguments. This works in every mode and uses the same tools the agent calls:

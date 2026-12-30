@@ -23,6 +23,8 @@ pub enum Context {
     Flows,
     /// The steps of the chosen flow.
     FlowSteps,
+    /// The pane that explains a flow.
+    FlowWords,
     /// While the reason for dismissing a finding is typed.
     Reason,
     /// The findings one at a time.
@@ -54,7 +56,7 @@ pub enum Context {
 
 impl Context {
     /// In the order of the key overview.
-    pub const ALL: [Context; 25] = [
+    pub const ALL: [Context; 26] = [
         Context::Anywhere,
         Context::Panels,
         Context::Findings,
@@ -70,6 +72,7 @@ impl Context {
         Context::Failure,
         Context::Flows,
         Context::FlowSteps,
+        Context::FlowWords,
         Context::Table,
         Context::Filter,
         Context::Detail,
@@ -90,6 +93,7 @@ impl Context {
             Context::InsideFinding => "Findings, below the list",
             Context::Flows => "Data flows",
             Context::FlowSteps => "Data flows, in the steps of a flow",
+            Context::FlowWords => "Data flows, in the explanation",
             Context::Failure => "Over the message of something that failed",
             Context::Reason => "While the reason for dismissing a finding is typed",
             Context::Triage => "Triage, one finding at a time",
@@ -146,6 +150,8 @@ pub enum Action {
     NextStep,
     PreviousStep,
     Explain,
+    AskModel,
+    CameFrom,
     Accept,
     Dismiss,
     Postpone,
@@ -423,6 +429,21 @@ pub const BINDINGS: &[Binding] = &[
     bind(Context::FlowSteps, &[END, on('G')], Action::Bottom, "Go to the last step"),
     bind(Context::FlowSteps, &[ENTER], Action::Enter, "Open or close the steps of one line"),
     bind(Context::FlowSteps, &[LEFT, on('h'), ESC], Action::Back, "Go back to the list of flows"),
+    bind(Context::Flows, &[on('e')], Action::Explain, "Explain the flow and list related ones, or close the explanation"),
+    bind(Context::FlowSteps, &[on('e')], Action::Explain, "Explain the flow and list related ones, or close the explanation"),
+    bind(Context::FlowWords, &[UP, on('k')], Action::Up, "Scroll up"),
+    bind(Context::FlowWords, &[DOWN, on('j')], Action::Down, "Scroll down"),
+    bind(Context::FlowWords, &[PAGE_UP, on('b')], Action::PageUp, "Scroll up by a page"),
+    bind(Context::FlowWords, &[PAGE_DOWN, on(' ')], Action::PageDown, "Scroll down by a page"),
+    bind(Context::FlowWords, &[HOME, on('g')], Action::Top, "Go to the beginning"),
+    bind(Context::FlowWords, &[END, on('G')], Action::Bottom, "Go to the end"),
+    bind(Context::FlowWords, &[on('r')], Action::AskModel, "Ask the model to explain the flow, or to do it again"),
+    bind(Context::FlowWords, &[on('n')], Action::NextStep, "Choose the next related flow"),
+    bind(Context::FlowWords, &[on('p')], Action::PreviousStep, "Choose the related flow before"),
+    bind(Context::FlowWords, &[ENTER], Action::Enter, "Go to the chosen related flow"),
+    bind(Context::FlowWords, &[BACKSPACE], Action::CameFrom, "Go back to the flow that you came from"),
+    bind(Context::FlowWords, &[LEFT, on('h'), ESC], Action::Back, "Go back to the flows. The explanation stays open"),
+    bind(Context::FlowWords, &[on('e')], Action::Explain, "Close the explanation"),
     // Tables
     bind(Context::Table, &[on('/')], Action::Filter, "Filter the rows by a text"),
     bind(
@@ -548,6 +569,7 @@ pub fn contexts(app: &App) -> Vec<Context> {
                 now.push(Context::Findings);
             }
             Screen::Agent => now.push(Context::Agent),
+            Screen::Flows if app.in_flow_words() => now.push(Context::FlowWords),
             Screen::Flows => now.push(match app.flow_pane {
                 FlowPane::List => Context::Flows,
                 FlowPane::Steps => Context::FlowSteps,
@@ -613,9 +635,10 @@ pub fn hints(app: &App) -> (&'static str, Vec<(String, &'static str)>) {
         Context::Failure => ("Message", [(context, Down, "scroll"), (context, Leave, "close"), (Context::Panels, NextPanel, "next panel")]),
         Context::Flows => (
             "Flows",
-            [(context, Into, "steps"), (Context::Panels, SubFlows, "sub-flows"), (Context::Panels, HistoryBack, "back")],
+            [(context, Into, "steps"), (context, Explain, "explain"), (Context::Panels, SubFlows, "sub-flows")],
         ),
         Context::FlowSteps => ("Steps", [(context, Down, "next"), (context, Enter, "open line"), (context, Back, "flows")]),
+        Context::FlowWords => ("Explanation", [(context, AskModel, "ask the model"), (context, NextStep, "related"), (context, Back, "flows")]),
         Context::Table => ("Table", [(Context::Panels, Enter, "details"), (context, Filter, "filter"), (context, Sort, "sort")]),
         Context::Filter => ("Filter", [(context, Enter, "keep"), (context, Leave, "remove"), (context, Erase, "delete")]),
         Context::Detail => ("Table", [(context, Into, "details"), (context, Leave, "close"), (Context::Table, Filter, "filter")]),
@@ -773,6 +796,19 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
 
         (Context::Flows, Action::Into) => app.focus_flow_pane(FlowPane::Steps),
         (Context::FlowSteps, Action::Back) => app.focus_flow_pane(FlowPane::List),
+        (Context::Flows | Context::FlowSteps | Context::FlowWords, Action::Explain) => app.toggle_flow_words(),
+        (Context::FlowWords, Action::Back) => app.flow_words.focused = false,
+        (_, Action::AskModel) => app.ask_flow_words(),
+        (_, Action::CameFrom) => app.leave_related(),
+        (Context::FlowWords, Action::Enter) => app.go_to_related(),
+        (Context::FlowWords, Action::NextStep) => app.choose_related(true),
+        (Context::FlowWords, Action::PreviousStep) => app.choose_related(false),
+        (Context::FlowWords, Action::Up) => app.scroll_flow_words(-1),
+        (Context::FlowWords, Action::Down) => app.scroll_flow_words(1),
+        (Context::FlowWords, Action::PageUp) => app.scroll_flow_words(-(PAGE as isize)),
+        (Context::FlowWords, Action::PageDown) => app.scroll_flow_words(PAGE as isize),
+        (Context::FlowWords, Action::Top) => app.scroll_flow_words(isize::MIN),
+        (Context::FlowWords, Action::Bottom) => app.scroll_flow_words(isize::MAX),
         (Context::FlowSteps, Action::Enter) => app.toggle_step_group(),
         (Context::FlowSteps, Action::Up) => app.move_flow_row(-1),
         (Context::FlowSteps, Action::Down) => app.move_flow_row(1),
@@ -961,6 +997,8 @@ fn stop(app: &mut App) -> bool {
     } else if app.chat.active {
         app.cancel_agent();
         app.status = "agent cancelled".into();
+    } else if app.explanations.stop() {
+        app.status = "the explanation is cancelled".into();
     } else {
         return false;
     }
