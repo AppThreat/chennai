@@ -64,6 +64,16 @@ impl State {
         self.explore.flows().is_some() && self.graph().is_none()
     }
 
+    /// The flows that a command is about. A graph shows no ticks, so there it is the chosen one, which
+    /// is also the one that is explained.
+    fn flow_subjects(&self) -> Vec<usize> {
+        let Some(shown) = self.explore.flows() else { return Vec::new() };
+        match self.lists_flows() {
+            true => shown.subjects(),
+            false => shown.chosen_index().into_iter().collect(),
+        }
+    }
+
     /// Tick a flow, by its place in the set, or take its tick away.
     pub fn tick_flow(&mut self, flow: usize) {
         if let Some(shown) = self.explore.flows_mut() {
@@ -105,7 +115,7 @@ impl State {
         let (Some(app), Some(result), Some(shown)) = (self.app(), self.explore.shown_result(), self.explore.flows()) else {
             return;
         };
-        match app.ask_about_flows(&shown.set, &shown.work, &shown.listed, shown.subjects()) {
+        match app.ask_about_flows(&shown.set, &shown.work, &shown.listed, self.flow_subjects()) {
             Ok(asked) => {
                 let mut text = TextEdit::default();
                 text.focused = true;
@@ -141,9 +151,10 @@ impl State {
     /// Open the ticked flows, or the chosen one, again, or take back the last decision about flows.
     pub fn restore_flows(&mut self, tx: &mut Tx) {
         self.renew_flows(tx);
-        let chosen = self.explore.flows().map(FlowsShown::subjects).unwrap_or_default();
-        if self.with_flows(tx, |app, set, work| app.restore_flows(set, work, &chosen)) {
-            self.untick_flows();
+        let chosen = self.flow_subjects();
+        let done = self.with_flows(tx, |app, set, work| app.restore_flows(set, work, &chosen));
+        if let (true, Some(shown)) = (done, self.explore.flows_mut()) {
+            shown.work.ticked.retain(|i| !chosen.contains(i));
         }
     }
 
@@ -159,7 +170,7 @@ impl State {
     pub fn investigate_flows(&mut self, tx: &mut Tx) {
         self.renew_flows(tx);
         let (Some(app), Some(shown)) = (self.app(), self.explore.flows()) else { return };
-        let chosen = shown.subjects();
+        let chosen = self.flow_subjects();
         if chosen.is_empty() {
             return self.toast("Choose a flow first", tx);
         }

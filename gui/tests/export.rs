@@ -115,6 +115,31 @@ fn flows_are_a_graph_and_say_that_they_were_cut() {
 }
 
 #[test]
+fn files_of_flows_say_which_are_set_aside() {
+    let (_dir, mut rt) = window('4');
+    let mut set = flows();
+    let mut other = set.flows[0].clone();
+    (other.id, other.steps[1].line) = (2, 21);
+    set.flows.push(other);
+    add(&mut rt, |s| s.explore.add_flows(":flows", set));
+    let handle = rt.state.jobs.handle().unwrap();
+    handle.update(|s, tx| {
+        s.ask_flow_reason(tx);
+        s.explore.flow_reason.as_mut().unwrap().text.text = "no".into();
+        s.dismiss_flows_with_reason(tx);
+    });
+    settle(&mut rt);
+    let out = tempfile::tempdir().unwrap();
+    command(&mut rt, 'e');
+    assert!(tree(&rt).contains("All 2 flows, 1 of them set aside"), "{}", tree(&rt));
+    press(&mut rt, Key::Escape, Mods::default());
+    let all = save(&mut rt, "export-0-graphml", out.path().join("f.graphml"));
+    assert!(all.contains("1 flow here is set aside by a decision."), "{all}");
+    let listed = save(&mut rt, "export-1-md", out.path().join("f.md"));
+    assert!(listed.contains("1 flow that is set aside by a decision was left out."), "{listed}");
+}
+
+#[test]
 fn findings_are_saved_all_listed_or_one() {
     let (_dir, mut rt) = window('2');
     assert_eq!(rt.state.section, Section::Findings);

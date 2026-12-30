@@ -61,23 +61,17 @@ impl State {
         self.follow_explained();
     }
 
-    /// The flow or the node that is chosen. In a graph of flows it is a flow through the node, the
-    /// one of the list if that is one of them.
+    /// The flow or the node that is chosen. In a graph of flows it is the chosen flow, which
+    /// [`State::choose_node`] keeps on the chosen node.
     fn explained_place(&self) -> Option<Place> {
         let flows = self.explore.flows();
         let listed = flows.and_then(|f| f.listed.get(f.flow)).copied();
         let Some(graph) = self.graph() else { return listed.map(Place::Flow) };
-        let (Some(flows), Source::Flows(..)) = (flows, &graph.source) else {
-            let id = graph.chosen.as_ref()?;
-            return graph.graph()?.nodes.iter().any(|n| &n.id == id).then(|| Place::Node(id.clone()));
-        };
-        let node = graph.chosen.as_ref().zip(graph.graph()).and_then(|(id, g)| g.nodes.iter().find(|n| &n.id == id));
-        let Some(node) = node else { return listed.map(Place::Flow) };
-        let passes = |i: &usize| {
-            let steps = flows.set.flows.get(*i).map(|f| f.steps.as_slice()).unwrap_or_default();
-            steps.iter().any(|s| s.line == i64::from(node.line) && s.file == node.file)
-        };
-        listed.into_iter().chain(flows.listed.iter().copied()).find(passes).or(listed).map(Place::Flow)
+        if let (Some(_), Source::Flows(..)) = (flows, &graph.source) {
+            return listed.map(Place::Flow);
+        }
+        let id = graph.chosen.as_ref()?;
+        graph.graph()?.nodes.iter().any(|n| &n.id == id).then(|| Place::Node(id.clone()))
     }
 
     /// What there is to say about what is chosen.

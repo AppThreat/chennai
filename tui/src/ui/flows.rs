@@ -231,6 +231,7 @@ fn render_reason(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, focuse
     let Some(asked) = &app.flow_work.asking else { return area };
     let width = (area.width as usize).saturating_sub(4).max(1);
     let mut lines: Vec<Line> = Vec::new();
+    lines.extend(asked.ends.iter().map(|ends| Line::raw(format!(" {}", cut(ends, width)))));
     for words in asked.plan.words(&app.findings.all) {
         let words = crate::views::wrap(&words, width);
         lines.extend(words.into_iter().map(|l| Line::styled(format!(" {l}"), Style::default().fg(theme.high))));
@@ -240,7 +241,7 @@ fn render_reason(frame: &mut Frame, app: &App, theme: &Theme, area: Rect, focuse
     lines.push(typed(theme, &asked.reason, area.width.saturating_sub(2)));
     let height = u16::try_from(lines.len()).unwrap_or(u16::MAX).saturating_add(2);
     let [rest, bottom] = Layout::vertical([Constraint::Min(3), Constraint::Length(height)]).areas(area);
-    let title = format!(" {}. Why? Enter records, Esc cancels ", asked.title());
+    let title = format!(" {}. Why? Enter records, Esc cancels ", asked.short_title());
     let panel = Framed::new(bottom, cut(&title, width), focused);
     let inner = panel.inner();
     draw::frame_panels(frame, theme, &[panel]);

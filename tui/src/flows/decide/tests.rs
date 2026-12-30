@@ -154,3 +154,169 @@ fn ticks_count_what_is_hidden_and_all_of_them_go_on_and_off() {
     assert!(work.ticked.is_empty() && work.ticked_words(&[0]).is_none());
     assert_eq!(work.subjects(Some(9)), [9]);
 }
+
+fn dismissed(finding: &mut Finding) {
+    finding.set_triage(Some(Triage { state: crate::agent::triage::TriageState::Dismissed, reason: Some("no".into()), until: None }));
+}
+
+#[test]
+fn a_dismissed_finding_leaves_other_calls_of_its_line_and_other_files_in_the_list() {
+    let mut found = finding("One", ("a.py", 3), Severity::High, &[("a.py", 1, "input()"), ("a.py", 3, "run(b)")]);
+    dismissed(&mut found);
+    let own = flow(1, &[(1, "input()"), (3, "run(b)")]);
+    let outer = flow(2, &[(1, "input()"), (3, "run(b)"), (3, "log.info(run(b))")]);
+    let other_input = flow(3, &[(1, "arg()"), (3, "run(b)")]);
+    let mut elsewhere = own.clone();
+    elsewhere.steps.iter_mut().for_each(|s| s.file = "examples/a.py".into());
+    let set = FlowSet { flows: vec![own, outer, other_input, elsewhere], ..Default::default() };
+    let hidden = |found: &Finding, root: Option<&Path>| -> Vec<bool> {
+        marks_of(&set, std::slice::from_ref(found), root).iter().map(|m| m.aside.is_some()).collect()
+    };
+    assert_eq!(hidden(&found, None), [true, false, false, false]);
+
+    // Without a proof the tags tell the calls apart, and without tags nothing does.
+    found.proof.witness = None;
+    assert_eq!(hidden(&found, None), [false; 4]);
+    (found.source.tag, found.sink.tag) = (Some("cli framework-input".into()), Some("exec".into()));
+    let mut set = set.clone();
+    for (flow, sink) in set.flows.iter_mut().zip(["exec", "log", "exec", "exec"]) {
+        (flow.source_tags, flow.sink_tags) = (vec!["framework-input".into()], vec![sink.into()]);
+    }
+    let marks = marks_of(&set, &[found], None);
+    assert_eq!(marks.iter().map(|m| m.aside.is_some()).collect::<Vec<_>>(), [true, false, true, false]);
+}
+
+#[test]
+fn a_file_is_the_same_by_its_whole_and_its_relative_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().real_path().unwrap();
+    std::fs::write(root.join("a.py"), CODE).unwrap();
+    let mut found = finding("One", ("a.py", 3), Severity::High, &[("a.py", 1, "input()"), ("a.py", 3, "run(b)")]);
+    dismissed(&mut found);
+    let mut whole = flow(1, &[(1, "input()"), (3, "run(b)")]);
+    whole.steps.iter_mut().for_each(|s| s.file = root.join("a.py").to_string_lossy().into_owned());
+    let set = FlowSet { flows: vec![whole], ..Default::default() };
+    assert!(marks_of(&set, &[found], Some(&root))[0].aside.is_some());
+}
+
+/// Two methods of the same name in two classes, where the second one runs the same call twice.
+const CLASSES: &str = "\
+class A:
+    def handler(x):
+        a = run(x)
+
+class B:
+    def handler(x):
+        a = run(x)
+        b = run(x)
+        a = run(x)
+";
+
+#[test]
+fn flows_with_the_same_code_in_other_statements_and_classes_have_decisions_of_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path());
+    std::fs::write(dir.path().join("a.py"), CLASSES).unwrap();
+    let to = |line| flow(line, &[(if line == 3 { 2 } else { 6 }, "handler(x)"), (line, "run(x)")]);
+    let set = FlowSet { flows: [3, 7, 8, 9].map(to).to_vec(), ..Default::default() };
+    for (chosen, all) in [(1, vec![1]), (2, vec![1, 2]), (0, vec![0, 1, 2])] {
+        let asked = dismiss(&mut app, &set, vec![chosen]);
+        assert_eq!(asked.plan.also, 0);
+        assert_eq!(aside(&work(&app, &set)), all);
+    }
+    // Another class before them changes no decision.
+    std::fs::write(dir.path().join("a.py"), format!("class C:\n    pass\n\n{CLASSES}")).unwrap();
+    let mut moved = set.clone();
+    moved.flows.iter_mut().flat_map(|f| &mut f.steps).for_each(|s| s.line += 3);
+    let app = App::new(None, "x".into(), Summary::default(), Some(dir.path().to_string_lossy().into_owned()));
+    assert_eq!(aside(&work(&app, &moved)), [0, 1, 2]);
+    // The class of the first one is another one now.
+    std::fs::write(dir.path().join("a.py"), CLASSES.replace("class A", "class Z")).unwrap();
+    assert_eq!(aside(&work(&app, &set)), [1, 2]);
+}
+
+/// The text of the decisions of the project.
+fn kept(root: &Path) -> String {
+    std::fs::read_to_string(Decisions::path(&root.real_path().unwrap())).unwrap()
+}
+
+#[test]
+fn a_baseline_that_was_opened_again_comes_back_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut decisions = Decisions::default();
+    let found = opened(dir.path()).findings.all[0].clone();
+    let baseline = Triage { state: crate::agent::triage::TriageState::Baseline, reason: None, until: None };
+    decisions.decide(&found, baseline).unwrap();
+    let root = dir.path().real_path().unwrap();
+    decisions.save(&root).unwrap();
+    let before = kept(&root);
+
+    let (mut app, set) = (opened(&root), set());
+    let now = work(&app, &set);
+    assert_eq!(aside(&now), [0, 1]);
+    assert!(app.restore_flows(&set, &now, &[0]), "{}", app.status);
+    assert!(!kept(&root).contains("baseline\""), "{}", kept(&root));
+    assert_eq!(aside(&work(&app, &set)), [] as [usize; 0]);
+    assert!(app.undo_flows(), "{}", app.status);
+    assert_eq!(kept(&root), before);
+    assert_eq!(aside(&work(&app, &set)), [0, 1]);
+    assert_eq!(aside(&work(&opened(&root), &set)), [0, 1], "the next analysis has it too");
+}
+
+#[test]
+fn what_cannot_be_opened_again_is_said_and_the_rest_is_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, set) = (opened(dir.path()), set());
+    dismiss(&mut app, &set, vec![2]);
+    let reason = Some(crate::agent::triage::FROM_FILE.to_string());
+    let listed = Triage { state: crate::agent::triage::TriageState::Baseline, reason, until: None };
+    app.findings.all[0].set_triage(Some(listed));
+    app.findings.touch();
+    let now = work(&app, &set);
+    assert_eq!(aside(&now), [0, 1, 2]);
+    assert!(app.restore_flows(&set, &now, &[0, 2]));
+    assert!(app.status.contains("not all is open again: 1 finding is in the file of --baseline"), "{}", app.status);
+    assert_eq!(aside(&work(&app, &set)), [0, 1]);
+}
+
+#[test]
+fn undo_leaves_what_another_process_decided_since_and_takes_back_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, set) = (opened(dir.path()), set());
+    dismiss(&mut app, &set, vec![0, 2, 3]);
+    // Another window opens one flow again and dismisses it for another reason.
+    let mut other = opened(dir.path());
+    let now = work(&other, &set);
+    assert!(other.restore_flows(&set, &now, &[0, 2]));
+    let asked = other.ask_about_flows(&set, &work(&other, &set), &[], vec![0, 2]).unwrap();
+    assert!(other.dismiss_flows(&set, &asked.plan, "not reachable"));
+
+    assert!(app.undo_flows());
+    assert_eq!(app.status, "undone, but 1 flow was and 1 finding was decided about since then");
+    let now = work(&opened(dir.path()), &set);
+    assert_eq!(aside(&now), [0, 1, 2]);
+    assert_eq!(now.aside(2).unwrap().words(), "dismissed: not reachable");
+    assert_eq!(now.aside(0).unwrap().words(), "dismissed: not reachable");
+    assert!(!app.undo_flows(), "it was one step");
+}
+
+#[test]
+fn the_report_of_the_terminal_has_the_flows_that_are_set_aside_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, set) = (opened(dir.path()), set());
+    dismiss(&mut app, &set, vec![2]);
+    app.settle(crate::app::Outcome::Flows(set));
+    app.save_report(dir.path());
+    let told = std::fs::read_to_string(app.chat.report_path.as_ref().unwrap()).unwrap();
+    assert!(told.contains("1 flow here is set aside by a decision.") && told.contains("Set aside, dismissed: only for tests"), "{told}");
+}
+
+#[test]
+fn the_question_about_one_flow_names_its_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, set) = (opened(dir.path()), set());
+    let ask = |chosen: Vec<usize>, listed: &[usize]| app.ask_about_flows(&set, &work(&app, &set), listed, chosen).unwrap();
+    assert_eq!(ask(vec![2], &[2]).title(), "Dismiss the flow in \u{2192} out");
+    assert_eq!(ask(vec![2], &[]).title(), "Dismiss the flow in \u{2192} out, 1 not in the list");
+    assert_eq!(ask(vec![2], &[2]).short_title(), "Dismiss the flow");
+}

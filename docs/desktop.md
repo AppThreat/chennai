@@ -206,8 +206,10 @@ Sources, sinks and checks are named and differ in their mark, colour and shape.
 
 Above a graph of data flows it says which of them are drawn, as in "Flow 3 of 41" with its source and sink or "All 41
 listed flows", and how many are hidden or were not read. "This flow" and "All flows" switch between the two, also with
-`a`, and the choice stays when the list is shown in between. `n` and `N` go to the next and the previous flow. Other
-graphs say whether they show the whole result, and a call tree how deep it was followed.
+`a`, and the choice stays when the list is shown in between. `n` and `N` go to the next and the previous flow. A
+click on a node in a graph of several flows chooses a flow that passes it. The line above the graph names that flow and
+says how many pass the node. It is the flow that Explain is about and that `x`, `u` and `i` act on, whatever is ticked
+in the list. Other graphs say whether they show the whole result, and a call tree how deep it was followed.
 
 ![Data flows as a graph, with the code of the chosen step](images/desktop-graph.png)
 
@@ -230,7 +232,7 @@ otherwise takes back the last decision about flows. `i` or Investigate gives the
 [as one task](agent.md#investigating-several-data-flows).
 
 `E` or Explain opens a panel that explains the chosen flow, or in a graph the chosen node. In a graph of data flows it is
-about a flow through the node, and in a call graph about the method and its calls. The panel stays open or closed until
+about the chosen flow, and in a call graph about the method and its calls. The panel stays open or closed until
 you change it, and is open at first in a window at least 1400 points wide. There it is beside the code of a flow. In a
 narrower window it takes the place of the code, and in a small one with a graph it is below the graph. `v` brings the
 code back.
@@ -344,6 +346,9 @@ A conversation is saved as its questions and answers only: tool calls, what they
 reasoning are left out, and what looks like a secret is replaced. Findings have secrets replaced too.
 Tables, data flows and graphs are saved with the code as it is in the project, so a password in the code is also in the
 file.
+
+A file of data flows says how many of them, or of those left out, are [set aside](triage.md). Markdown and JSON also
+have the decision with each flow, as `setAside` in JSON, and GraphML has `set_aside` on the graph.
 
 All rows of a result are saved. While a filter is set, the menu also offers the rows that are listed. Every format says
 when a limit left rows out: JSON has `"cut": true`, Markdown and CSV end with a line that says so (remove that last line

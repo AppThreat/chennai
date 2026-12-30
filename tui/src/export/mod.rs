@@ -16,6 +16,7 @@ use crate::agent::finding::Finding;
 use crate::agent::markdown::visible;
 use crate::agent::redact::{redact_secrets, redact_value};
 use crate::app::{AgentEntry, findings_markdown, flows_markdown, table_markdown, transcript_markdown};
+use crate::flows::decide::Aside;
 use crate::graph::Graph;
 use crate::model::{Cell, FlowSet, ResultTable};
 use crate::present::csv;
@@ -70,6 +71,8 @@ pub struct Meta {
     pub time: DateTime<Local>,
     /// How many of how many are written, when a filter left some out.
     pub filtered: Option<(usize, usize)>,
+    /// Which of the data flows a decision sets aside.
+    pub aside: Aside,
 }
 
 /// One question of a conversation and what was answered.
@@ -206,7 +209,7 @@ fn markdown(content: &Content, meta: &Meta) -> String {
                 out.push_str(&table_markdown(&relations(graph)));
             }
         }
-        Content::Flows(flows) => out.push_str(&flows_markdown(flows)),
+        Content::Flows(flows) => out.push_str(&flows_markdown(flows, &meta.aside)),
         Content::Comparison(diff) => out.push_str(&redact_secrets(&diff.render_markdown())),
         Content::Findings(report) => {
             let filtered = meta.filtered;
@@ -318,6 +321,12 @@ fn json_of(content: &Content, meta: &Meta) -> Result<String, String> {
         Content::Flows(flows) => {
             out["title"] = json!(flows.title);
             out["flows"] = json!(flows.flows);
+            for (at, words) in &meta.aside.here {
+                out["flows"][*at]["setAside"] = json!(words);
+            }
+            if meta.aside != Aside::default() {
+                out["setAside"] = json!({"here": meta.aside.here.len(), "leftOut": meta.aside.left_out});
+            }
         }
         Content::Findings(report) => {
             let mut findings = json!(report.findings);

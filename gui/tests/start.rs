@@ -210,6 +210,34 @@ fn a_declined_atom_is_not_a_failure_and_is_offered_again() {
 }
 
 #[test]
+fn only_an_atom_that_is_being_made_is_said_to_be_made() {
+    use chennai::app::{BgStatus, BgTaskInfo};
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = start(State::default());
+    let folder = dir.path().to_path_buf();
+    rt.state.jobs.handle().unwrap().update(move |s, tx| {
+        s.hub.open_with(&folder, move |_, host| {
+            host.confirm("Go on?");
+            Err("given up".to_string())
+        });
+        s.switch_project(0, tx);
+        s.start.begin(folder);
+    });
+    wait(&mut rt, |rt| has(rt, "answer-yes"));
+    // The question takes the title, but not the words about the atom.
+    for (name, status, made) in [
+        ("cdxgen", BgStatus::Running, false),
+        ("golem", BgStatus::Running, false),
+        ("atom", BgStatus::Running, true),
+        ("atom", BgStatus::Done, false),
+    ] {
+        rt.state.jobs.handle().unwrap().update(move |s, _| s.start.tasks(&[BgTaskInfo { name: name.into(), status }]));
+        settle(&mut rt);
+        assert_eq!(has(&rt, "being-made"), made, "{name}: {}", tree(&rt));
+    }
+}
+
+#[test]
 fn a_code_that_could_not_be_analyzed_is_said_so_and_shows_no_findings() {
     use chennai::app::{BgStatus, BgTaskInfo};
     let dir = tempfile::tempdir().unwrap();

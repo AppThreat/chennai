@@ -199,8 +199,9 @@ impl State {
 
     pub fn copy_steps(&mut self, tx: &mut Tx) {
         if let Some(shown) = self.explore.flows() {
+            let aside = shown.chosen_index().is_some_and(|i| shown.work.aside(i).is_some());
             tx.copy(shown.steps_csv());
-            self.toast("Copied the steps as CSV", tx);
+            self.toast(if aside { "Copied the steps as CSV. The flow is set aside" } else { "Copied the steps as CSV" }, tx);
         }
     }
 }

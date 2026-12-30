@@ -317,7 +317,11 @@ impl State {
                     Data::Flows(shown) if !shown.set.flows.is_empty() => {
                         let (all, listed) = (shown.set.flows.len(), shown.listed.len());
                         let formats = [Markdown, Json, GraphMl];
-                        let mut groups = vec![group(format!("All {}", count(all, "flow")), Source::Result, false, &formats)];
+                        let aside = match shown.work.count_aside() {
+                            0 => String::new(),
+                            some => format!(", {some} of them set aside"),
+                        };
+                        let mut groups = vec![group(format!("All {}{aside}", count(all, "flow")), Source::Result, false, &formats)];
                         if listed != all {
                             let title = format!("The {} listed", count(listed, "flow"));
                             groups.push(group(title, Source::Result, true, &formats));
@@ -369,6 +373,7 @@ impl State {
             query: String::new(),
             time: export::now(),
             filtered: None,
+            aside: Default::default(),
         };
         let what = match offer.source {
             Source::Comparison => {
@@ -421,6 +426,9 @@ impl State {
                             set.total -= (all - listed.len()) as i64;
                             meta.filtered = Some((listed.len(), all));
                             set.flows = listed;
+                            meta.aside = shown.work.aside_among(shown.listed.iter().copied());
+                        } else {
+                            meta.aside = shown.work.aside_among(0..set.flows.len());
                         }
                         What::Ready(Content::Flows(set))
                     }

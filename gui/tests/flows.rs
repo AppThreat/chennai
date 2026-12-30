@@ -20,7 +20,7 @@ fn flow(id: i64, source: &str, sink: &str, steps: Vec<FlowStep>) -> Flow {
 /// Three flows of `app.go`: the first is that of a finding of the scan, the last has a check.
 fn flows() -> FlowSet {
     let flows = vec![
-        flow(1, "host", "exec.Command", vec![step("source", 4, "r.URL.Query().Get(\"host\")"), step("sink", 20, "exec.Command(cmd)")]),
+        flow(1, "host", "exec.Command", vec![step("source", 4, "r.URL.Query().Get(\"host\")"), step("sink", 20, "exec.Command(\"sh\", \"-c\", cmd)")]),
         flow(2, "name", "eval", vec![step("source", 7, "call_7(x)"), step("propagation", 8, "call_8(x)"), step("sink", 9, "call_9(x)")]),
         flow(3, "path", "open", vec![step("source", 10, "call_10(x)"), step("check", 11, "call_11(x)"), step("sink", 12, "call_12(x)")]),
     ];
@@ -219,4 +219,54 @@ fn ticked_flows_are_given_to_the_agent_as_one_task() {
     text(&mut rt, "i");
     assert_eq!(rt.state.section, Section::Agent);
     assert!(tree(&rt).contains("Investigate 3 data flows together: app.go:4 to app.go:20"), "{}", tree(&rt));
+}
+
+/// Choose the node of a line in the graph.
+fn node(rt: &mut Runtime<State>, line: u32) {
+    let view = rt.state.graph().and_then(|g| g.view.clone()).expect("a graph");
+    let at = view.items.iter().position(|i| i.line == line).expect("the node");
+    act(rt, move |s, tx| s.press_node(at, tx));
+}
+
+#[test]
+fn the_flow_of_a_chosen_node_is_the_one_that_is_named_explained_and_dismissed() {
+    let (_dir, mut rt) = explore();
+    act(&mut rt, |s, tx| {
+        let mut set = flows();
+        // The third flow passes the source of the second one.
+        set.flows[2].steps[0] = set.flows[1].steps[0].clone();
+        s.explore.add_flows("dataflows", set);
+        s.choose_flow(0, tx);
+        // A tick is not seen in the graph, so it counts for nothing there.
+        s.tick_flow(0);
+        s.explaining = Some(true);
+    });
+    text(&mut rt, "g");
+    laid(&mut rt);
+    let explained = |rt: &Runtime<State>| match &rt.state.explained().unwrap().subject {
+        chennai::agent::explain_flow::Subject::Flow(flow) => flow.id,
+        _ => panic!("not a flow"),
+    };
+    node(&mut rt, 12);
+    let told = tree(&rt);
+    assert!(told.contains("Chosen: Flow 3 of 3: path \u{2192} open"), "{told}");
+    assert_eq!((explained(&rt), rt.state.explore.flows().unwrap().chosen().unwrap().id), (3, 3));
+    // The chosen flow stays on a node that it shares, and that is said.
+    node(&mut rt, 7);
+    assert!(tree(&rt).contains("Chosen: Flow 3 of 3: path \u{2192} open, one of 2 through this node"), "{}", tree(&rt));
+    node(&mut rt, 9);
+    node(&mut rt, 7);
+    assert!(tree(&rt).contains("Chosen: Flow 2 of 3: name \u{2192} eval, one of 2 through this node"), "{}", tree(&rt));
+    assert_eq!(explained(&rt), 2);
+    text(&mut rt, "x");
+    assert!(tree(&rt).contains("Dismiss the flow name \u{2192} eval"), "{}", tree(&rt));
+    text(&mut rt, "no");
+    press(&mut rt, Key::Enter, Mods::default());
+    laid(&mut rt);
+    assert_eq!(listed(&rt).0, [1, 3]);
+    act(&mut rt, |s, _| s.app_mut().unwrap().enable_agent());
+    node(&mut rt, 12);
+    text(&mut rt, "i");
+    let told = tree(&rt);
+    assert!(rt.state.section == Section::Agent && told.contains("app.go:12") && !told.contains("app.go:20"), "{told}");
 }
