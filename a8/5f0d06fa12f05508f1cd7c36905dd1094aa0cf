@@ -1,0 +1,41 @@
+tui/src/agent/fingerprint.rs
+  s_0f33bf7bd9852c::t_a3bd1019512c62 74
+tui/src/agent/triage.rs
+  s_0f33bf7bd9852c::t_50ac37823c0896 7,72-73,75,77,79-80,225-244
+tui/src/app.rs
+  s_0f33bf7bd9852c::t_fbcaf3a516a7ce 36,59,300-301,494
+tui/src/app/command_line.rs
+  s_0f33bf7bd9852c::t_15b6305504ccd7 541-547,549-552,555
+tui/src/app/flow_set.rs
+  s_0f33bf7bd9852c::t_165725a68ad16e 1-222
+tui/src/findings.rs
+  s_0f33bf7bd9852c::t_57aeeca97b15cc 20,160-162
+tui/src/findings/decide.rs
+  s_0f33bf7bd9852c::t_5b6858e20aec8e 49-53,152,203-231
+tui/src/findings/list.rs
+  s_0f33bf7bd9852c::t_888f273ad9202f 158-168,209
+tui/src/flows/ask.rs
+  s_0f33bf7bd9852c::t_f3abcea4c4430a 1-143
+tui/src/flows/decide.rs
+  s_0f33bf7bd9852c::t_39c3bd98b3aa92 1-330
+tui/src/flows/decide/tests.rs
+  s_0f33bf7bd9852c::t_03c342dba6008b 1
+tui/src/flows/mod.rs
+  s_0f33bf7bd9852c::t_b82800695b6717 3-4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a85f0d06fa12f05508f1cd7c36905dd1094aa0cf",
+  "prompts": {},
+  "sessions": {
+    "s_0f33bf7bd9852c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24138b17-40ef-4d85-88ba-847259d59d5a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
