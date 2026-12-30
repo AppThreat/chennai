@@ -70,7 +70,7 @@ fn without_a_model_the_page_says_how_to_configure_one() {
     let (_dir, rt) = agent(None);
     let tree = tree(&rt);
     assert!(has(&rt, "agent-off") && !has(&rt, "question"));
-    for part in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CHENNAI_MODEL", "config.toml", "never asks for a key"] {
+    for part in ["The agent has no model", "ANTHROPIC_API_KEY", "CHENNAI_BASE_URL", "config.toml", "never asks for a key", "open it again"] {
         assert!(tree.contains(part), "no {part:?}");
     }
 }

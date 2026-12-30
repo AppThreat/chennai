@@ -66,6 +66,8 @@ pub struct Toast {
     until: f64,
     /// Whether it offers to show the file that was saved.
     pub file: bool,
+    /// Whether it offers the settings of the model.
+    pub model: bool,
 }
 
 /// How long a toast stays.
@@ -396,8 +398,9 @@ impl State {
             return;
         }
         if app.engine.is_none() && app.backend.is_none() && !app.non_atom {
-            // The terminal names its key for the reason, which the list of steps gives here.
-            let why = chennai::agent::markdown::visible(app.status.trim_end_matches("; f shows why"));
+            // The terminal names its key for the reason, which is given here.
+            let why = app.start_problem().unwrap_or_else(|| app.status.trim_end_matches("; f shows why").to_string());
+            let why = chennai::agent::markdown::visible(&why);
             self.hub.fail(at, why.clone());
             self.start.failed(why);
             return;
@@ -504,7 +507,7 @@ impl State {
             false => format!("{}:{}", from.file(), from.line()),
         };
         self.toasts.retain(|t| t.text != text && t.kind != kind);
-        self.toasts.push(Toast { id: self.next_toast, kind, text, until, file: false });
+        self.toasts.push(Toast { id: self.next_toast, kind, text, until, file: false, model: false });
         self.toasts.drain(..self.toasts.len().saturating_sub(2));
         tx.wake_at(until);
     }
@@ -514,6 +517,16 @@ impl State {
         self.toast(text, tx);
         if let Some(toast) = self.toasts.last_mut() {
             toast.file = true;
+            toast.until += TOAST_SECONDS;
+            tx.wake_at(toast.until);
+        }
+    }
+
+    /// A message about the agent without a model, which stays longer and offers its settings.
+    pub fn toast_model(&mut self, text: String, tx: &mut Tx) {
+        self.toast(text, tx);
+        if let Some(toast) = self.toasts.last_mut() {
+            toast.model = true;
             toast.until += TOAST_SECONDS;
             tx.wake_at(toast.until);
         }

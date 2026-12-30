@@ -100,6 +100,15 @@ pub fn open_given(s: &mut State, paths: &[PathBuf]) {
 
 /// Open `path` beside the projects that are open, or show it when it is one of them.
 pub fn open(s: &mut State, path: PathBuf) {
+    open_with(s, path, false);
+}
+
+/// Open `path`, and make its atom without asking when it has none.
+pub fn open_and_analyze(s: &mut State, path: PathBuf) {
+    open_with(s, path, true);
+}
+
+fn open_with(s: &mut State, path: PathBuf, make_atom: bool) {
     let Some(handle) = s.jobs.handle() else { return };
     let path = crate::args::absolute(&path);
     if let Some(at) = s.session_of(&path) {
@@ -135,7 +144,7 @@ pub fn open(s: &mut State, path: PathBuf) {
                 s.hub.set_program(chennai);
             }
         });
-        let options = args.options(wanted, waker);
+        let options = Options { make_atom, ..args.options(wanted, waker) };
         let window = Window { handle: answers, session, asks };
         // A fault in the core ends this start and not the window.
         catch_unwind(AssertUnwindSafe(|| start(options, &window)))

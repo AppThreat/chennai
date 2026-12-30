@@ -81,6 +81,38 @@ fn the_page_changes_the_file_and_keeps_what_is_in_it() {
     assert!(rt.state.preferences.is_none());
 }
 
+/// Whether the element with `key` is inside the visible part of the page.
+fn is_in_sight(rt: &Runtime<State>, key: &str) -> bool {
+    let (page, there) = (rect(rt, "settings-body"), rect(rt, key));
+    there[1] + 1.0 >= page[1] && there[1] + there[3] <= page[1] + page[3] + 1.0
+}
+
+#[test]
+fn a_page_without_a_model_leads_to_the_field_of_the_model() {
+    let config = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = window(config.path());
+    open(&mut rt, scanned(dir.path()));
+    change(&mut rt, |s, _| s.go(chennai_gui::state::Section::Agent));
+    click(&mut rt, "model-settings");
+    wait(&mut rt, |rt| has(rt, "model") && is_in_sight(rt, "model") && is_in_sight(rt, "model-end"));
+    // It has the focus, so what is typed is the model.
+    text(&mut rt, "made-up");
+    press(&mut rt, Key::Enter, Mods::default());
+    wait(&mut rt, |_| file(config.path()).contains("model = \"made-up\""));
+
+    // The message about the agent leads there too.
+    change(&mut rt, |s, tx| {
+        s.preferences = None;
+        s.go(chennai_gui::state::Section::Findings);
+        s.ask_agent(tx);
+    });
+    let toast = rt.state.toasts.last().unwrap();
+    assert!(toast.model && toast.text.contains("no model"), "{}", toast.text);
+    change(&mut rt, State::open_model_settings);
+    wait(&mut rt, |rt| has(rt, "model") && is_in_sight(rt, "model"));
+}
+
 #[test]
 fn open_projects_follow_what_applies_at_once() {
     let config = tempfile::tempdir().unwrap();
