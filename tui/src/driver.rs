@@ -66,6 +66,7 @@ impl Driver {
         crate::shared::keep_screen_clean();
         let mut app = app;
         app.chat.kept.kept = config.conversations;
+        app.explanations.model = config.model.clone();
         Driver {
             app,
             config,
@@ -156,6 +157,7 @@ impl Driver {
         changed |= self.app.poll_fix();
         changed |= self.app.poll_compare();
         changed |= self.app.poll_review();
+        changed |= self.explain();
         changed |= self.app.run_waiting();
         if self.app.init_phase == InitPhase::Ready {
             changed |= self.app.poll_analysis(self.source_root.as_deref(), &self.reports_dir);
@@ -222,6 +224,21 @@ impl Driver {
             self.app.chat.ticket = None;
         }
         changed
+    }
+
+    /// Take what a model has written about a flow or a method, and send the request that was asked for.
+    fn explain(&mut self) -> bool {
+        let changed = self.app.explanations.poll();
+        if !self.app.explanations.waits() {
+            return changed;
+        }
+        if self.provider.is_none() && self.config.enabled {
+            self.provider = agent::create_provider(&self.config).ok();
+        }
+        let provider = self.provider.clone().ok_or_else(|| "No model is configured.".to_string());
+        let app = &mut self.app;
+        app.explanations.start(provider, self.source_root.as_deref(), &app.context, app.waker.clone());
+        true
     }
 
     /// When `tick` is to be called although nothing woke the interface.
@@ -545,5 +562,7 @@ fn labels(questions: &[StarterQuestion]) -> Vec<(String, String)> {
 pub(crate) mod question_tests;
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod explain_tests;
 #[cfg(test)]
 mod tests;

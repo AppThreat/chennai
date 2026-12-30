@@ -11,6 +11,9 @@ mod failure;
 pub mod findings;
 mod fix;
 mod flows;
+mod flow_words;
+#[cfg(test)]
+pub(crate) use flows::tests::flow_app as flows_app;
 pub mod help;
 mod markdown;
 pub mod palette;
@@ -275,6 +278,15 @@ mod tests {
             app.focus_flow_pane(pane);
             app
         };
+        let explained = || {
+            let mut app = flows(FlowPane::List);
+            for flow in app.flows.iter_mut().flat_map(|f| &mut f.flows) {
+                (flow.source, flow.sink) = (odd.clone(), odd.clone());
+            }
+            app.focus = Panel::Output;
+            app.toggle_flow_words();
+            app
+        };
         let found = || {
             let mut app = bare();
             let file = odd.clone();
@@ -354,7 +366,7 @@ mod tests {
             app
         };
         let mut screens = [
-            start(), flows(FlowPane::List), flows(FlowPane::Steps), found(), answered(), help(), triage(false),
+            start(), flows(FlowPane::List), flows(FlowPane::Steps), explained(), found(), answered(), help(), triage(false),
             triage(true), fix(false), fix(true), compared(), reviewed(false), reviewed(true),
         ];
         let widths = [1, 2, 3, 5, 8, 13, 20, 33, 49, 80, 120];

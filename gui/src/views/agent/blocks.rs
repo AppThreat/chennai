@@ -60,11 +60,21 @@ fn markdown(look: &Rc<Look>, links: &Links, src: Markdown, key: String, streamin
         .render(&look.prose)
 }
 
-fn answer(s: &State, at: usize, answer: &Answer, from: usize, live: bool) -> El {
-    let links = Links {
+fn links(s: &State) -> Links {
+    Links {
         files: s.explore.files.clone(),
         findings: Arc::new(s.app().map_or_else(Vec::new, |a| a.findings.all.iter().map(|f| f.id.clone()).collect())),
-    };
+    }
+}
+
+/// Words of a model outside the conversation, drawn as its answers are. `streaming` says that
+/// there is more to come.
+pub fn prose(s: &State, key: &str, words: &str, streaming: bool) -> El {
+    markdown(&s.look.last(), &links(s), Markdown::new(words.to_string()), key.to_string(), streaming)
+}
+
+fn answer(s: &State, at: usize, answer: &Answer, from: usize, live: bool) -> El {
+    let links = links(s);
     let look = s.look.last();
     // The room between the parts is that between two paragraphs.
     let mut out = col().key(format!("answer-{at}")).w_full().gap(12.0);

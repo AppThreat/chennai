@@ -3,6 +3,8 @@
 
 mod blocks;
 
+pub(super) use blocks::prose;
+
 use crate::state::scrolls::Watched;
 use crate::state::State;
 use crate::state::agent::{Block, SHOWN};

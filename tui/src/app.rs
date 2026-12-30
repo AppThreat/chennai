@@ -32,6 +32,7 @@ pub use analysis::Checking;
 mod command_line;
 mod completion;
 mod failure;
+mod explain;
 mod flows;
 mod conversation;
 pub(crate) use conversation::FOLDER as CONVERSATIONS;
@@ -55,6 +56,7 @@ use waiting::Waiting;
 
 pub use completion::{Completing, Question, completion_words};
 pub use failure::Failure;
+pub use explain::{FlowWords, Words};
 pub use flows::{FlowPane, StepRow, step_rows_of};
 pub use history::History;
 pub use command_line::looks_like_dsl_or_command;
@@ -293,6 +295,10 @@ pub struct App {
     /// `(file, line)` groups expanded in the detail pane (consecutive same-line steps collapse by
     /// default; clicking a group header expands it).
     pub expanded_lines: HashSet<(String, i64)>,
+    /// What a model has said about flows and methods, and what it is asked now.
+    pub explanations: crate::agent::explain_flow::Explanations,
+    /// The pane that explains the chosen flow.
+    pub flow_words: explain::FlowWords,
     /// The flow id whose detail is currently shown, so `expanded_lines` resets on flow change.
     pub flow_detail_id: Option<i64>,
 
@@ -304,6 +310,8 @@ pub struct App {
     pub flow_rows_area: Option<Rect>,
     /// The area of the steps of a flow, for clicks and the wheel.
     pub flow_detail_area: Option<Rect>,
+    /// The area of the explanation of a flow, for clicks and the wheel.
+    pub flow_words_area: Option<Rect>,
     /// Screen rectangle of the agent transcript content area, for mouse scroll hit-testing.
     pub agent_transcript_area: Option<Rect>,
     /// Header-cell rects of the Output table, for click-to-sort hit-testing.
@@ -488,12 +496,15 @@ impl App {
             flow_cancel: None,
             result_rx: None,
             expanded_lines: HashSet::new(),
+            explanations: Default::default(),
+            flow_words: Default::default(),
             flow_detail_id: None,
             should_quit: false,
             status: String::new(),
             summary_rows_area: None,
             flow_rows_area: None,
             flow_detail_area: None,
+            flow_words_area: None,
             agent_transcript_area: None,
             table_header_cells: Vec::new(),
             panel_rects: Vec::new(),

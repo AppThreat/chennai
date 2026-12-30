@@ -5,6 +5,7 @@
 //! back and forward come to it again, also after the agent has taken the core's output.
 
 mod console;
+mod explainer;
 mod flows;
 mod table;
 
@@ -19,6 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 pub use console::Suggestions;
+pub use explainer::{Explained, ROOMY};
 pub use flows::FlowsShown;
 use super::graph::GraphShown;
 pub use table::TableShown;
@@ -83,6 +85,7 @@ pub struct ExploreState {
     /// itself.
     pub restored: Option<Restored>,
     pub places: Places,
+    explainer: explainer::Explainer,
     /// The tab whose command the engine works on.
     pub(super) asked_in: Option<u64>,
 }
@@ -336,6 +339,7 @@ impl State {
         if explore.table().is_some_and(|t| t.ordering) {
             explore.reorder(&self.jobs);
         }
+        self.follow_explained();
     }
 
     /// Put the shown result into a tab of its own too.
@@ -388,6 +392,7 @@ impl State {
             self.explore.show(spot, &project, &self.jobs);
             self.explore.doc.center(tx);
         }
+        self.follow_explained();
     }
 
     /// Give up the request that the engine works on.

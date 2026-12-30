@@ -109,6 +109,11 @@ impl App {
             self.sort_by_column(i);
         }
 
+        // The keys go to the explanation of a flow after a click on it, and back after one beside it.
+        if self.flow_words.open {
+            self.flow_words.focused = self.flow_words_area.is_some_and(|a| contains(&a, col, row));
+        }
+
         // A click on a step chooses it, and on a group also opens or closes it.
         if let Some(area) = self.flow_detail_area
             && contains(&area, col, row)
@@ -272,6 +277,10 @@ impl App {
                 }
                 return;
             }
+        if self.screen() == Screen::Flows && self.flow_words_area.is_some_and(|a| contains(&a, col, row)) {
+            self.scroll_flow_words(if down { 3 } else { -3 });
+            return;
+        }
         // The steps of a flow, where the wheel moves the chosen one.
         if let Some(area) = self.flow_detail_area
             && contains(&area, col, row) {

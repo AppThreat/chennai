@@ -144,6 +144,8 @@ pub struct State {
     pub findings: findings::FindingsState,
     pub files: files::FilesState,
     pub explore: explore::ExploreState,
+    /// Whether the panel that explains a flow is open, once the user has opened or closed it.
+    pub explaining: Option<bool>,
     pub components: components::ComponentsState,
     pub agent: agent::AgentState,
     pub workflows: workflows::WorkflowsState,
@@ -227,6 +229,7 @@ impl Default for State {
             findings: Default::default(),
             files: Default::default(),
             explore: Default::default(),
+            explaining: None,
             components: Default::default(),
             agent: Default::default(),
             workflows: Default::default(),
@@ -559,6 +562,7 @@ impl State {
     /// Tell the sections that the core changed.
     pub fn refresh(&mut self) {
         self.each_section(|section, project, jobs| section.refresh(project, jobs));
+        self.follow_explained();
     }
 
     /// Remember where the user is, for back and forward.
