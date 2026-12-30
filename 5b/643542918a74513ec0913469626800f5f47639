@@ -1,0 +1,95 @@
+docs/agent.md
+  s_0f33bf7bd9852c::t_384f256801685f 48-55
+docs/desktop.md
+  s_0f33bf7bd9852c::t_443e88e26ba817 201-217
+docs/terminal.md
+  s_0f33bf7bd9852c::t_3cfd14252109ab 143-144,310,314-318
+gui/src/state/explore/explainer.rs
+  s_0f33bf7bd9852c::t_a27938386a7a60 1-206
+gui/src/state/explore/flows.rs
+  s_0f33bf7bd9852c::t_cc8671a25cb2d4 40,99
+gui/src/state/explore/mod.rs
+  s_0f33bf7bd9852c::t_30ff053acdcd0d 8,23,88,342,395
+gui/src/state/graph.rs
+  s_0f33bf7bd9852c::t_83007913f3e6ab 386-390,460,515-523,661,830-852
+gui/src/state/mod.rs
+  s_0f33bf7bd9852c::t_266c7e2c94ef21 146-147,231,553
+gui/src/state/palette.rs
+  s_0f33bf7bd9852c::t_b7415a53a79f3d 41,115
+gui/src/state/preferences.rs
+  s_0f33bf7bd9852c::t_315bb3cfd82f31 182-188
+gui/src/views/agent/blocks.rs
+  s_0f33bf7bd9852c::t_d4d4c21ef07c1e 63-64,67-77
+gui/src/views/agent/mod.rs
+  s_0f33bf7bd9852c::t_a117b9adaad601 6-7
+gui/src/views/dialogs.rs
+  s_0f33bf7bd9852c::t_239a174ed6b028 213-219
+gui/src/views/explore/explainer.rs
+  s_0f33bf7bd9852c::t_fe97899acc886d 1-234
+gui/src/views/explore/flows.rs
+  s_0f33bf7bd9852c::t_83cb9ab1c52a13 4,215-217,225,236-245
+gui/src/views/explore/graph.rs
+  s_0f33bf7bd9852c::t_0b111f450c7a29 5,486,500-501,557-558,564-565,572-573,579-580
+gui/src/views/explore/mod.rs
+  s_0f33bf7bd9852c::t_da41417aab3899 4,26-28,344-346
+gui/src/views/keys.rs
+  s_0f33bf7bd9852c::t_a4f26f9c2154fe 94-95
+gui/tests/explainer.rs
+  s_0f33bf7bd9852c::t_02cfb281ce8eb2 1-210
+gui/tests/shots_explainer.rs
+  s_0f33bf7bd9852c::t_b269c5f8fecbc3 1-146
+gui/tests/support/model.rs
+  s_0f33bf7bd9852c::t_1e2f704e0d9312 12-41,88
+tui/src/agent/explain.rs
+  s_0f33bf7bd9852c::t_a01fccd6d67605 181-185,187
+tui/src/agent/explain_flow.rs
+  s_0f33bf7bd9852c::t_c6ba0ae9c5032d 1-704
+tui/src/agent/explain_flow/tests.rs
+  s_0f33bf7bd9852c::t_54b7e68385e1eb 1-108
+tui/src/agent/mod.rs
+  s_0f33bf7bd9852c::t_2cd0788c3ae123 31
+tui/src/app.rs
+  s_0f33bf7bd9852c::t_27dd2ea8e22392 36,60,300-303,315-316,501-502,509
+tui/src/app/explain.rs
+  s_0f33bf7bd9852c::t_05aaaa41ae2e60 1-161
+tui/src/app/flows.rs
+  s_0f33bf7bd9852c::t_94a93f7d96b236 147
+tui/src/app/input.rs
+  s_0f33bf7bd9852c::t_0c80b9676de0b2 113-117,281-284
+tui/src/driver.rs
+  s_0f33bf7bd9852c::t_ecdbac1f5a4250 69,159,228-242,565-566
+tui/src/driver/explain_tests.rs
+  s_0f33bf7bd9852c::t_fff7156c98a905 1-188
+tui/src/flow_related.rs
+  s_0f33bf7bd9852c::t_5e5803461ac4be 1-335
+tui/src/keys.rs
+  s_0f33bf7bd9852c::t_3434717b14bd90 26-27,65,81,105,165-166,448-462,605,682,685,852-864,1055-1056
+tui/src/keys/tests.rs
+  s_0f33bf7bd9852c::t_537c96abe923f5 81-84,199-224
+tui/src/lib.rs
+  s_0f33bf7bd9852c::t_0f2345dde8c88e 27
+tui/src/ui/agent/mod.rs
+  s_0f33bf7bd9852c::t_2bee390ab6cdd7 108-114
+tui/src/ui/flow_words.rs
+  s_0f33bf7bd9852c::t_be57409024b1c2 1-188
+tui/src/ui/flows.rs
+  s_0f33bf7bd9852c::t_5e3219db3c71e5 4,17,19,22,26-27,83,118-124,146,155,174
+tui/src/ui/mod.rs
+  s_0f33bf7bd9852c::t_1765875774d466 14-16,284-292,372
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5b643542918a74513ec0913469626800f5f47639",
+  "prompts": {},
+  "sessions": {
+    "s_0f33bf7bd9852c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24138b17-40ef-4d85-88ba-847259d59d5a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
