@@ -1,7 +1,7 @@
 //! Data flows as a list, with the chain of steps of the chosen one beside the code that the steps
 //! are marked in.
 
-use super::{CODE, button, open_in_files};
+use super::{CODE, button, explainer, open_in_files};
 use crate::state::scrolls::Watched;
 use crate::state::State;
 use crate::state::explore::FlowsShown;
@@ -216,8 +216,9 @@ fn bar(s: &State, k: &Kit, shown: &FlowsShown) -> El {
         b.build(k).key(id.to_string())
     };
     let title = if shown.set.title.is_empty() { "Data flows" } else { &shown.set.title };
-    row()
-        .w_full()
+    // In a narrow window the buttons go on in a second line.
+    let out = if s.window.get().0 < super::NARROW { row().flex_wrap() } else { row() };
+    out.w_full()
         .gap(8.0)
         .items_center()
         .child(super::switch(s, k))
@@ -225,6 +226,7 @@ fn bar(s: &State, k: &Kit, shown: &FlowsShown) -> El {
         .child(text(count).key("flow-count").font(k.ty.small).color(k.c.text_muted).grow(1.0))
         .child(toggle("subflows", "Parts of longer flows  s", shown.show_subflows, State::toggle_subflows))
         .child(toggle("mitigated", "Hide checked  m", shown.hide_mitigated, State::toggle_mitigated))
+        .child(explainer::switch(s, k))
         .child(button("Copy steps  c", State::copy_steps).disabled(listed == 0).build(k).key("copy-steps"))
         .child(crate::views::export::button(s, k))
 }
@@ -235,7 +237,16 @@ pub fn view(s: &State, k: &Kit, shown: &FlowsShown, narrow: bool, height: f32) -
     if shown.listed.is_empty() {
         return out.child(common::empty(k, "flows", "No flow is listed", "Every flow is hidden by the two switches above."));
     }
-    let code = code_of_step(s, k, shown);
+    // Beside the code where there is room, else in its place.
+    let window = s.window.get().0;
+    let code = match (s.explains(), window >= explainer::ROOMY) {
+        (true, true) => {
+            let panel = col().w(explainer::width(window)).h_full().min_h(0.0).child(explainer::view(s, k));
+            row().grow(1.0).min_w(0.0).h_full().min_h(0.0).gap(12.0).child(code_of_step(s, k, shown)).child(panel)
+        }
+        (true, false) => explainer::view(s, k),
+        (false, _) => code_of_step(s, k, shown),
+    };
     let body = if narrow {
         let top = col().w_full().h((height * 0.2).max(92.0)).min_h(0.0).child(list(s, k, shown, 70));
         let chain = col().w(248.0).h_full().min_h(0.0).child(steps(s, k, shown).h_full());

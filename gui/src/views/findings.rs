@@ -212,7 +212,11 @@ fn nothing(s: &State, k: &Kit) -> El {
         Progress::Done if !findings.complete => ("No findings, but the scan is not complete", "That does not show that the code is safe.".to_string()),
         Progress::Done => ("No findings", "The rules reported nothing. That does not show that the code is safe.".to_string()),
     };
-    common::empty(k, "findings", title, &what)
+    let out = common::empty(k, "findings", title, &what);
+    match findings.progress {
+        Progress::Failed(_) => out.child(common::analyze_again(k, "analyze-again")),
+        _ => out,
+    }
 }
 
 fn list(s: &State, k: &Kit, width: f32) -> El {

@@ -38,7 +38,7 @@ impl FlowsShown {
         shown
     }
 
-    fn relist(&mut self) {
+    pub(super) fn relist(&mut self) {
         self.listed = self
             .set
             .flows
@@ -110,6 +110,7 @@ impl State {
         let spot = self.explore.flows().and_then(FlowsShown::spot);
         self.explore.show(spot, &project, &self.jobs);
         self.explore.doc.center(tx);
+        self.follow_explained();
     }
 
     pub fn choose_flow(&mut self, flow: usize, tx: &mut Tx) {

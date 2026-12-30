@@ -45,6 +45,15 @@ enum Step {
     Done(Result<(Outcome, Vec<String>), String>),
 }
 
+/// What is said above findings of a project whose main part was not analyzed.
+fn of_the_rest(missed: &[String]) -> String {
+    let missed = match missed {
+        [] => "The main part of this project".into(),
+        missed => format!("The code in {}", one_line(&missed.join(", "))),
+    };
+    format!("{missed} was not analyzed. These findings are from the rest of the project and from earlier runs.")
+}
+
 /// The findings of a scan as they are shown: without those that are out of scope.
 fn shown(
     findings: FindingSet,
@@ -267,7 +276,15 @@ impl App {
                 }
                 crate::findings::merge_into(&mut outcome.findings, &earlier);
                 self.findings.whole = true;
-                self.analysis.note = None;
+                let analyzed = self.engine.is_some() || self.backend.is_some();
+                if !analyzed && outcome.findings.is_empty() {
+                    // Nothing was found in the rest, which says nothing about the main part: the reason
+                    // why it was not analyzed stays.
+                    self.findings.left_out = outcome.left_out;
+                    self.findings.missed = missed;
+                    return self.look_again_when_due();
+                }
+                self.analysis.note = (!analyzed).then(|| of_the_rest(&missed));
                 if matches!(self.findings.progress, Progress::Done) {
                     self.findings.renew(outcome);
                 } else {
@@ -289,7 +306,11 @@ impl App {
                 self.status = note;
             }
         }
-        // Another analysis came while the scan ran, so it is not over.
+        self.look_again_when_due();
+    }
+
+    /// Another analysis can come while the scan runs, which is then not over.
+    fn look_again_when_due(&mut self) {
         if self.whole.due {
             self.still_to_be_looked_at();
         }

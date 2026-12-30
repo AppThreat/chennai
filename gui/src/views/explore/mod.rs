@@ -1,6 +1,7 @@
 //! The Explore section: the command line with completion and history, the quick views and the
 //! result, with what failed and what is still running.
 
+mod explainer;
 mod flows;
 mod graph;
 mod table;
@@ -22,6 +23,9 @@ pub const CODE: &str = "explore-code";
 const INPUT: &str = "explore-line";
 /// In a narrower window the details go under the result.
 pub const NARROW: f32 = 1040.0;
+/// From this width on a graph has both its code and the explanation beside it. In a narrower
+/// window the explanation takes the place of the code.
+pub const BOTH: f32 = 1700.0;
 
 /// A small button with its key.
 pub(super) fn button(label: impl Into<String>, act: impl Fn(&mut State, &mut Tx) + 'static) -> Button {
@@ -337,6 +341,9 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
         }
         Key::Text(t) if t == "C" => s.copy_table(tx),
+        Key::Text(t) if t == "E" && s.can_explain() => s.toggle_explainer(tx),
+        Key::Text(t) if t == "r" && s.can_explain() => s.ask_explainer(tx),
+        Key::Text(t) if t == "b" && s.can_explain() => s.explained_before(tx),
         Key::Text(t) if t == "s" && s.explore.flows().is_some() => s.toggle_subflows(tx),
         Key::Text(t) if t == "m" && s.explore.flows().is_some() => s.toggle_mitigated(tx),
         Key::Text(t) if t == "e" => open_in_files(s),

@@ -1,7 +1,7 @@
 //! Data flows: the list of them, the steps of the chosen one and the code around the chosen step.
 
 use super::draw::{self, Framed, cut, cut_start, width_of};
-use super::{code, render_scrollbar, shorten, theme::Theme};
+use super::{code, flow_words, render_scrollbar, shorten, theme::Theme};
 use crate::app::{App, FlowPane, StepRow};
 use crate::flows::scope::Listed;
 use crate::marks::Role;
@@ -17,15 +17,17 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 /// From this width on, the list, the steps and the code are next to each other.
-const THREE: u16 = 150;
+pub(super) const THREE: u16 = 150;
 /// From this width on, the list is beside the steps and the code.
-const TWO: u16 = 100;
+pub(super) const TWO: u16 = 100;
 
 #[derive(Clone, Copy)]
-enum Part {
+pub(super) enum Part {
     List,
     Steps,
     Code,
+    /// The explanation, in place of the code.
+    Words,
 }
 
 /// Where the parts are. Neighbours share a line.
@@ -80,7 +82,7 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
         notes.push("flows with a check hidden".to_string());
     }
     let notes = notes.join(" \u{b7} ");
-    (app.flow_rows_area, app.flow_detail_area) = (None, None);
+    (app.flow_rows_area, app.flow_detail_area, app.flow_words_area) = (None, None, None);
     app.flow_step_rows.clear();
     let title = format!(" Flows {count} ");
     // What does not fit beside the title is cut.
@@ -115,9 +117,13 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
         return;
     }
 
-    let inside = focused && app.flow_pane == FlowPane::Steps;
-    let list = focused && app.flow_pane == FlowPane::List;
-    let parts = parts(area, app.flow_pane, shown);
+    let here = focused && !app.in_flow_words();
+    let inside = here && app.flow_pane == FlowPane::Steps;
+    let list = here && app.flow_pane == FlowPane::List;
+    let parts = match app.flow_words.open {
+        true => flow_words::parts(area),
+        false => parts(area, app.flow_pane, shown),
+    };
     let rows = app.step_rows();
     let place_of = app.chosen_step().map(|s| (s.file.clone(), s.line));
     let panels: Vec<Framed> = parts
@@ -140,6 +146,7 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
                 });
                 Framed::new(at, title, false)
             }
+            Part::Words => Framed::new(at, " Explanation ", focused && app.flow_words.focused),
         })
         .collect();
     draw::frame_panels(frame, theme, &panels);
@@ -148,6 +155,7 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
             Part::List => render_master(frame, app, theme, at, panel.inner(), list),
             Part::Steps => render_steps(frame, app, theme, at, panel.inner(), inside),
             Part::Code => render_code(frame, app, theme, at, panel.inner()),
+            Part::Words => flow_words::render(frame, app, theme, at, panel.inner()),
         }
     }
     if places::collecting() {
@@ -166,6 +174,7 @@ fn link(frame: &mut Frame, app: &App, parts: &[(Part, Rect)]) {
     for &(part, at) in parts {
         let row = |y| Rect { y, height: 1, ..at };
         match part {
+            Part::Words => {}
             Part::Code => {
                 if let Some(step) = app.chosen_step() {
                     place(buffer, row(at.y), step);

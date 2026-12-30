@@ -39,6 +39,7 @@ pub enum Own {
     Find,
     Tree,
     Code,
+    Explain,
     TerminalInterface,
     Compare,
     Review,
@@ -113,6 +114,7 @@ fn own_items() -> Vec<(Own, String, &'static str)> {
         (Own::Find, "Find a node in the graph (f)".to_string(), "Go to a node by its label or file"),
         (Own::Tree, "Call tree as a graph (t)".to_string(), "The calls below the chosen method"),
         (Own::Code, "Show or hide the code of the graph (v)".to_string(), "Room for the graph or its code"),
+        (Own::Explain, "Explain the flow or the node (E)".to_string(), "What happens in words, and related flows"),
     ]);
     items
 }

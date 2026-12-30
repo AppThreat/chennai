@@ -6,6 +6,7 @@
 
 pub mod agent;
 pub mod components;
+pub mod dependencies;
 pub mod diff;
 pub mod explore;
 pub mod export;
@@ -66,6 +67,8 @@ pub struct Toast {
     until: f64,
     /// Whether it offers to show the file that was saved.
     pub file: bool,
+    /// Whether it offers the settings of the model.
+    pub model: bool,
 }
 
 /// How long a toast stays.
@@ -142,6 +145,8 @@ pub struct State {
     pub findings: findings::FindingsState,
     pub files: files::FilesState,
     pub explore: explore::ExploreState,
+    /// Whether the panel that explains a flow is open, once the user has opened or closed it.
+    pub explaining: Option<bool>,
     pub components: components::ComponentsState,
     pub agent: agent::AgentState,
     pub workflows: workflows::WorkflowsState,
@@ -225,6 +230,7 @@ impl Default for State {
             findings: Default::default(),
             files: Default::default(),
             explore: Default::default(),
+            explaining: None,
             components: Default::default(),
             agent: Default::default(),
             workflows: Default::default(),
@@ -396,8 +402,9 @@ impl State {
             return;
         }
         if app.engine.is_none() && app.backend.is_none() && !app.non_atom {
-            // The terminal names its key for the reason, which the list of steps gives here.
-            let why = chennai::agent::markdown::visible(app.status.trim_end_matches("; f shows why"));
+            // The terminal names its key for the reason, which is given here.
+            let why = app.start_problem().unwrap_or_else(|| app.status.trim_end_matches("; f shows why").to_string());
+            let why = chennai::agent::markdown::visible(&why);
             self.hub.fail(at, why.clone());
             self.start.failed(why);
             return;
@@ -504,7 +511,7 @@ impl State {
             false => format!("{}:{}", from.file(), from.line()),
         };
         self.toasts.retain(|t| t.text != text && t.kind != kind);
-        self.toasts.push(Toast { id: self.next_toast, kind, text, until, file: false });
+        self.toasts.push(Toast { id: self.next_toast, kind, text, until, file: false, model: false });
         self.toasts.drain(..self.toasts.len().saturating_sub(2));
         tx.wake_at(until);
     }
@@ -514,6 +521,16 @@ impl State {
         self.toast(text, tx);
         if let Some(toast) = self.toasts.last_mut() {
             toast.file = true;
+            toast.until += TOAST_SECONDS;
+            tx.wake_at(toast.until);
+        }
+    }
+
+    /// A message about the agent without a model, which stays longer and offers its settings.
+    pub fn toast_model(&mut self, text: String, tx: &mut Tx) {
+        self.toast(text, tx);
+        if let Some(toast) = self.toasts.last_mut() {
+            toast.model = true;
             toast.until += TOAST_SECONDS;
             tx.wake_at(toast.until);
         }
@@ -546,6 +563,7 @@ impl State {
     /// Tell the sections that the core changed.
     pub fn refresh(&mut self) {
         self.each_section(|section, project, jobs| section.refresh(project, jobs));
+        self.follow_explained();
     }
 
     /// Remember where the user is, for back and forward.

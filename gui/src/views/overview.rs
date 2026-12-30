@@ -143,7 +143,8 @@ fn top(s: &State, k: &Kit) -> El {
                 .role("status")
                 .label(format!("{title}. {what}"))
                 .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
-                .child(muted(k, what)),
+                .child(muted(k, what))
+                .children(matches!(facts.progress, Progress::Failed(_)).then(|| row().pt(6.0).child(common::analyze_again(k, "overview-analyze")))),
         );
     }
     if facts.progress == Progress::Done {

@@ -43,8 +43,19 @@ enum Step {
     Fresh(Box<Fresh>),
 }
 
-/// The work of the thread. `forced` analyzes again whatever the comparison says.
-fn check(spec: &Spec, forced: bool, reopen: bool, say: &dyn Fn(Step)) {
+/// How a check is done.
+#[derive(Clone, Copy, Default)]
+struct How {
+    /// Analyze again whatever the comparison says.
+    forced: bool,
+    reopen: bool,
+    /// There is no analysis on the screen that the new one takes the place of.
+    first: bool,
+}
+
+/// The work of the thread.
+fn check(spec: &Spec, how: How, say: &dyn Fn(Step)) {
+    let How { forced, reopen, first } = how;
     // A file that the user named elsewhere is not compared, which would read the folder around it.
     if let Some(note) = spec.named_elsewhere() {
         return say(Step::Note(Some(note)));
@@ -72,9 +83,16 @@ fn check(spec: &Spec, forced: bool, reopen: bool, say: &dyn Fn(Step)) {
         return say(Step::Note(Some(format!("Nothing was analyzed, because {barrier}."))));
     }
     let before = before.map(|b| format!("{b} ")).unwrap_or_default();
-    say(Step::Note(Some(format!("{before}The code is being analyzed again; what is shown is from before."))));
+    say(Step::Note(Some(match first {
+        true => "The code is being analyzed. Findings come after that.".into(),
+        false => format!("{before}The code is being analyzed again; what is shown is from before."),
+    })));
     match renew(&subject, forced) {
         Ok(fresh) => say(Step::Fresh(Box::new(fresh))),
+        Err(why) if first => say(Step::Note(Some(format!(
+            "The code could not be analyzed: {}.",
+            visible(&why).trim_end_matches('.')
+        )))),
         Err(why) => say(Step::Note(Some(format!(
             "{before}Analyzing the code again failed: {}. What is shown is from before.",
             visible(&why).trim_end_matches('.')
@@ -96,12 +114,13 @@ impl App {
     fn check_analysis(&mut self, spec: Spec, forced: bool) {
         let (tx, rx) = mpsc::channel();
         self.analysis.job = Some(rx);
-        let reopen = std::mem::take(&mut self.analysis.reopen);
+        let first = self.engine.is_none() && self.backend.is_none() && self.findings.all.is_empty();
+        let how = How { forced, reopen: std::mem::take(&mut self.analysis.reopen), first };
         let waker = self.waker.clone();
         self.context.spawn(move || {
             let _wake = waker.on_drop();
             let tx = tx;
-            check(&spec, forced, reopen, &|step| {
+            check(&spec, how, &|step| {
                 let _ = tx.send(step);
                 waker.wake();
             });
@@ -197,7 +216,7 @@ mod tests {
 
         let opened = |reopen| {
             let fresh = std::cell::Cell::new(false);
-            check(&spec, false, reopen, &|step| fresh.set(fresh.get() || matches!(step, Step::Fresh(_))));
+            check(&spec, How { reopen, ..How::default() }, &|step| fresh.set(fresh.get() || matches!(step, Step::Fresh(_))));
             fresh.get()
         };
         assert!(!opened(false));

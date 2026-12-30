@@ -2,6 +2,7 @@
 //! overrides. Follows the convention: CLI > env > config file > defaults.
 
 pub mod file;
+pub mod model;
 
 use serde::Deserialize;
 use crate::agent::budget::{AUDIT_TOKEN_BUDGET, DEFAULT_TOKEN_BUDGET};

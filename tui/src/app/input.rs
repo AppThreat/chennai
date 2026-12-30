@@ -16,7 +16,8 @@ impl App {
                     return None;
                 }
                 match self.screen() {
-                    Screen::Failure => None,
+                    // The tree moves by its own keys.
+                    Screen::Failure | Screen::Tree => None,
                     Screen::Findings => self.findings_list(),
                     Screen::Agent => {
                         let len = self.chat.transcript.len().max(1);
@@ -75,7 +76,7 @@ impl App {
             self.focus = panel;
         }
 
-        if self.click_findings(col, row) {
+        if self.click_findings(col, row) || self.click_tree(col, row) {
             return;
         }
 
@@ -107,6 +108,11 @@ impl App {
         // Clicking an Output table column header sorts by that column.
         if let Some(i) = self.table_header_cells.iter().position(|c| contains(c, col, row)) {
             self.sort_by_column(i);
+        }
+
+        // The keys go to the explanation of a flow after a click on it, and back after one beside it.
+        if self.flow_words.open {
+            self.flow_words.focused = self.flow_words_area.is_some_and(|a| contains(&a, col, row));
         }
 
         // A click on a step chooses it, and on a group also opens or closes it.
@@ -236,7 +242,7 @@ impl App {
     /// Position-aware scroll: route a wheel event to whichever pane the pointer is over.
     /// Falls back to the keyboard-focused list when the pointer is not over a specific sub-pane.
     pub fn scroll_at(&mut self, col: u16, row: u16, down: bool) {
-        if self.scroll_findings(col, row, down) {
+        if self.scroll_findings(col, row, down) || self.scroll_tree(col, row, down) {
             return;
         }
         // Agent transcript area (takes priority when showing).
@@ -272,6 +278,10 @@ impl App {
                 }
                 return;
             }
+        if self.screen() == Screen::Flows && self.flow_words_area.is_some_and(|a| contains(&a, col, row)) {
+            self.scroll_flow_words(if down { 3 } else { -3 });
+            return;
+        }
         // The steps of a flow, where the wheel moves the chosen one.
         if let Some(area) = self.flow_detail_area
             && contains(&area, col, row) {

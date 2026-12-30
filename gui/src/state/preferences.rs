@@ -5,11 +5,12 @@
 use super::{State, projects};
 use super::terminal::{Detected, Terminals, detect};
 use chennai::config::file::{Change, text_of, write};
+use chennai::config::model::{self, Chosen, chosen};
 use chennai::config::{Config, Limits, MemoryStore, ProviderKind};
 use chennai::findings::editor::{EditorCommand, window_editor};
 use chennai::shared::environment;
 use chennai::terminals::Choice;
-use rune::TextEdit;
+use rune::{TextEdit, Tx};
 use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item, Value};
 
@@ -51,10 +52,7 @@ impl AtOnce {
 /// What the command line of this run says, which wins over the file.
 #[derive(Clone, Default)]
 struct Given {
-    provider: Option<String>,
-    model: Option<String>,
-    effort: Option<String>,
-    key: bool,
+    model: model::Given,
     terminal: Option<Choice>,
 }
 
@@ -64,15 +62,8 @@ pub struct Read {
     pub broken: Option<String>,
     pub limits: Limits,
     pub keep: bool,
-    /// The provider that is used, which may not be the one of the file.
-    pub provider: ProviderKind,
-    /// The model of the file, empty without one.
-    pub model: String,
-    pub effort: String,
-    /// What wins over the file, for the provider, the model and the effort.
-    pub wins: [Option<&'static str>; 3],
-    /// Where the key of the provider comes from, and whether it is there. Never the key.
-    pub key: String,
+    /// The provider, the model and the effort, and where the key comes from. Never the key.
+    pub chosen: Chosen,
     /// The terminal that the file names, which is `auto` without one or with an unknown word.
     pub terminal: Choice,
     /// Where facts are kept, `files` with an unknown word, and whether a variable wins over the file.
@@ -87,6 +78,8 @@ pub struct Preferences {
     pub read: Option<Read>,
     /// The model as it is typed.
     pub model: TextEdit,
+    /// Whether the model is shown when the file was read.
+    to_model: bool,
 }
 
 /// The changes that are not in the file yet. One thread writes at a time, in their order.
@@ -110,37 +103,12 @@ fn read(file: &Path, given: &Given, terminals: &dyn Terminals) -> Read {
     let detected = detect(terminals, given.terminal, &text);
     let doc = text.parse::<DocumentMut>().unwrap_or_default();
     let word = |key: &str| doc.get(key).and_then(Item::as_str).map(str::to_string);
-    // The order in which chennai asks: the command line, the environment, the file.
-    let anthropic = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"].into_iter().find(|v| set_variable(v));
-    let (provider, provider_wins) = if let Some(given) = &given.provider {
-        (Some(given.clone()), Some("--provider"))
-    } else if let Some(set) = environment::var("CHENNAI_PROVIDER").filter(|v| !v.is_empty()) {
-        (Some(set), Some("CHENNAI_PROVIDER"))
-    } else if let Some(name) = anthropic {
-        (Some("anthropic".to_string()), Some(name))
-    } else {
-        (word("provider"), None)
-    };
-    let provider: ProviderKind = provider.and_then(|p| p.parse().ok()).unwrap_or(ProviderKind::Anthropic);
-    let model_wins = match &given.model {
-        Some(_) => Some("--model"),
-        None => set_variable("CHENNAI_MODEL").then_some("CHENNAI_MODEL"),
-    };
-    let variables = provider.key_variables();
-    let key = match variables.iter().find(|v| set_variable(v)) {
-        _ if given.key => "The key was passed with --api-key.".to_string(),
-        Some(name) => format!("The key comes from the variable {name}, which is set."),
-        None => format!("No key: the variable {} is not set.", variables.join(" or ")),
-    };
+    let chosen = chosen(&text, &given.model);
     Read {
         broken,
         limits: Limits::from_text(&text),
         keep: doc.get("conversations").and_then(Item::as_bool).unwrap_or(true),
-        provider,
-        model: word("model").unwrap_or_default(),
-        effort: word("effort").unwrap_or_else(|| "medium".to_string()),
-        wins: [provider_wins, model_wins, given.effort.is_some().then_some("--effort")],
-        key,
+        chosen,
         terminal: word("terminal").and_then(|w| CHOICES.into_iter().find(|c| c.word().eq_ignore_ascii_case(w.trim()))).unwrap_or_default(),
         memory: word("memory_store").and_then(|w| MemoryStore::read(&w)).unwrap_or_default(),
         memory_wins: set_variable("CHENNAI_MEMORY_STORE").then_some("CHENNAI_MEMORY_STORE"),
@@ -179,9 +147,35 @@ impl State {
         self.read_preferences();
     }
 
+    /// Open the settings page at the model, wherever that was asked for.
+    pub fn open_model_settings(&mut self, tx: &mut Tx) {
+        if self.preferences.is_none() {
+            self.show_preferences();
+        }
+        if let Some(shown) = &mut self.preferences {
+            shown.to_model = true;
+        }
+        self.come_to_model(tx);
+    }
+
+    /// Show the model on the settings page, once the page has it.
+    fn come_to_model(&mut self, tx: &mut Tx) {
+        let Some(shown) = self.preferences.as_mut().filter(|p| p.read.is_some()) else { return };
+        if std::mem::take(&mut shown.to_model) {
+            tx.focus("model", true);
+            tx.scroll_into_view("model-end");
+        }
+    }
+
     fn given(&self) -> Given {
         let args = &self.args;
-        Given { provider: args.provider.clone(), model: args.model.clone(), effort: args.effort.clone(), key: args.api_key.is_some(), terminal: args.terminal }
+        let model = model::Given {
+            provider: args.provider.clone(),
+            model: args.model.clone(),
+            effort: args.effort.clone(),
+            key: args.api_key.is_some(),
+        };
+        Given { model, terminal: args.terminal }
     }
 
     fn read_preferences(&mut self) {
@@ -195,15 +189,18 @@ impl State {
                 }
                 read(&file, &given, &*terminals)
             },
-            |s, new, _| s.take_preferences(new),
+            |s, new, tx| {
+                s.take_preferences(new);
+                s.come_to_model(tx);
+            },
         );
     }
 
     fn take_preferences(&mut self, new: Read) {
         let Some(shown) = &mut self.preferences else { return };
         // What is being typed stays.
-        if shown.read.as_ref().is_none_or(|old| old.model == shown.model.text) {
-            shown.model = TextEdit::new(new.model.clone());
+        if shown.read.as_ref().is_none_or(|old| old.chosen.model == shown.model.text) {
+            shown.model = TextEdit::new(new.chosen.model.clone());
         }
         shown.read = Some(new);
     }
@@ -300,14 +297,14 @@ impl State {
     pub fn set_provider(&mut self, at: usize) {
         let Some((word, provider)) = PROVIDERS.into_iter().nth(at) else { return };
         let Some(read) = self.shown_read() else { return };
-        read.provider = provider;
+        read.chosen.provider = provider;
         self.change(false, "provider", Some(Value::from(word)));
     }
 
     pub fn set_effort(&mut self, at: usize) {
         let Some(&effort) = EFFORTS.get(at) else { return };
         let Some(read) = self.shown_read() else { return };
-        read.effort = effort.to_string();
+        read.chosen.effort = effort.to_string();
         self.change(false, "effort", Some(Value::from(effort)));
     }
 
@@ -315,10 +312,10 @@ impl State {
     pub fn save_model(&mut self) {
         let Some(typed) = self.preferences.as_ref().map(|p| p.model.text.trim().to_string()) else { return };
         let Some(read) = self.shown_read() else { return };
-        if read.model == typed {
+        if read.chosen.model == typed {
             return;
         }
-        read.model = typed.clone();
+        read.chosen.model = typed.clone();
         if let Some(shown) = &mut self.preferences {
             shown.model = TextEdit::new(typed.clone());
         }

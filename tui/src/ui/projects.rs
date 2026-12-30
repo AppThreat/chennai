@@ -1,10 +1,11 @@
 //! The page of all projects, which is the start page without a project or with several, and what
 //! `:projects` shows. Severity is told by its word as well as its color.
 
-use super::draw::{Framed, apart, cut, cut_start, empty_state, fit_path, frame_panels, keys, row, width_of};
+use super::draw::{Framed, apart, column, cut, cut_start, empty_state, fit_path, frame_panels, keys, row, width_of};
 use super::theme::Theme;
 use crate::agent::finding::Severity;
 use crate::projects::{Counts, Page, Project, Scan};
+use crate::startup::asking::OPENS;
 use crate::views::one_line;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -106,6 +107,20 @@ fn cut_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
         .collect()
 }
 
+/// What somebody who has no project yet can do, in lines of at most `width` columns.
+fn first_steps(width: usize) -> Vec<String> {
+    let mut lines = crate::views::wrap(
+        "chennai finds weaknesses in code and shows the way that input takes to each. `chennai PATH` opens one of these \
+         and adds it here:",
+        width,
+    );
+    lines.push(String::new());
+    for (name, what) in OPENS {
+        lines.extend(crate::views::wrap(&format!("{name}: {what}"), width));
+    }
+    lines
+}
+
 /// Draw the page over `area`. It moves the first shown project so that the chosen one is seen.
 pub fn render(frame: &mut Frame, theme: &Theme, area: Rect, page: &mut Page) {
     let area = area.intersection(frame.area());
@@ -161,11 +176,11 @@ pub fn render(frame: &mut Frame, theme: &Theme, area: Rect, page: &mut Page) {
     }
     if found.is_empty() {
         let (headline, detail) = match page.projects.is_empty() {
-            true if page.is_reading() => ("Reading the projects", ""),
-            true => ("No projects yet", "`chennai scan <folder>` or `chennai <folder>` adds one."),
-            false => ("No project fits", "Backspace removes letters."),
+            true if page.is_reading() => ("Reading the projects", vec![String::new()]),
+            true => ("No projects yet", first_steps(column(list) as usize)),
+            false => ("No project fits", vec!["Backspace removes letters.".to_string()]),
         };
-        empty_state(frame, theme, list, headline, &[detail.to_string()], &[], 0);
+        empty_state(frame, theme, list, headline, &detail, &[], 0);
         return;
     }
     let two = area.height >= TALL && width >= 40;

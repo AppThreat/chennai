@@ -12,6 +12,10 @@ use crate::{bridge, environment, menu, views};
 use rune::{App, AppSpec, Chrome, Key, KeyEvent, Tx};
 use rune_kit::PaneState;
 
+/// The frame of the window. The middle of the traffic lights is as high as that of the button beside them,
+/// which hides the sidebar.
+pub const CHROME: Chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 17.0)), drag_regions: true };
+
 /// The width of the sidebar.
 const SIDEBAR: f32 = 208.0;
 
@@ -241,7 +245,7 @@ pub fn app_sized(mut state: State, size: (f32, f32)) -> App<State> {
         // Folders dropped on the icon of chennai.app and "Open With", at the start or later. macOS
         // gives them to the window that runs. Elsewhere they are arguments.
         .on_open_files(|s, paths, _| bridge::open_given(s, paths))
-        .chrome(Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true })
+        .chrome(CHROME)
         .on_key_capture(keys);
     let app = entries.into_iter().fold(app, App::menu_item);
     jobs.connect(app.handle());
@@ -295,6 +299,8 @@ pub fn run(args: Args) -> Result<(), String> {
         handle.update(|s, _| s.read_projects());
         if let Some(path) = path.clone() {
             handle.update(move |s, _| bridge::open(s, path));
+        } else {
+            handle.update(|s, _| s.look_here());
         }
     })
     .try_run()

@@ -2,7 +2,7 @@
 //! drawn on the GPU, a small map when not all of it is in view, and the same nodes and edges in
 //! words for a screen reader.
 
-use super::{CODE, button, open_in_files};
+use super::{BOTH, CODE, button, explainer, open_in_files};
 use crate::state::State;
 use crate::state::graph::{GraphShown, Item, NODE, Over, Role, View};
 use crate::views::code::{self, Mark, MarkKind};
@@ -525,7 +525,7 @@ fn bar(s: &State, k: &Kit, shown: &GraphShown, narrow: bool) -> El {
         })
         .build(k)
         .key("graph-find")
-        .w(if narrow { 150.0 } else { 200.0 });
+        .w(if narrow { 126.0 } else { 200.0 });
     let mut out = row()
         .key("graph-bar")
         .w_full()
@@ -539,7 +539,8 @@ fn bar(s: &State, k: &Kit, shown: &GraphShown, narrow: bool) -> El {
         let found = format!("{} found", matches.len());
         out = out.child(text(found).key("graph-found").font(k.ty.small).color(k.c.text_muted));
     }
-    out.child(button("Code  v", State::toggle_graph_code).build(k).key("graph-code"))
+    out.child(explainer::switch(s, k))
+        .child(button("Code  v", State::toggle_graph_code).build(k).key("graph-code"))
         .child(button("Fit  0", State::fit_graph).build(k).key("graph-fit"))
         .child(button("\u{2212}", |s, tx| s.zoom_graph(std::f32::consts::FRAC_1_SQRT_2, tx)).help("Zoom out  -").build(k).key("graph-out"))
         .child(button("+", |s, tx| s.zoom_graph(std::f32::consts::SQRT_2, tx)).help("Zoom in  +").build(k).key("graph-in"))
@@ -590,25 +591,30 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>, shown: &GraphShown, narrow: 
     }
     let (width, _) = s.window.get();
     // A small window starts with the graph alone, a wide one with the code beside it.
-    let coded = narrow == s.explore.code_flipped;
+    let explained = s.explains();
+    let coded = narrow == s.explore.code_flipped && (!explained || width >= BOTH);
     let side = match (narrow, coded) {
         (false, true) => width - 640.0,
         _ => width - 240.0,
     };
     let below = if narrow { height * if coded { 0.3 } else { 0.55 } } else { height - 260.0 };
+    let side = if explained && !narrow { side.min(width - 240.0) - explainer::width(width) } else { side };
+    let below = if explained && narrow { height * 0.26 } else { below };
     let note = note(&view);
     let graph = pane(k, cx, shown, view, [side.max(240.0), below.max(160.0)]);
     let graph = col().grow(1.0).min_w(0.0).min_h(0.0).w_full().h_full().child(graph);
     let body = match narrow {
         true => {
             let code = coded.then(|| col().w_full().h((height * 0.24).max(100.0)).min_h(0.0).child(code_of_node(s, k, shown)));
-            col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(graph).children(code)
+            let panel = explained.then(|| col().w_full().h((height * 0.38).max(180.0)).min_h(0.0).child(explainer::view(s, k)));
+            col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(graph).children(code).children(panel)
         }
         false => {
             let code = coded.then(|| {
                 col().w((width * 0.28).clamp(300.0, 460.0)).h_full().min_h(0.0).child(code_of_node(s, k, shown))
             });
-            row().w_full().grow(1.0).min_h(0.0).gap(10.0).child(graph).children(code)
+            let panel = explained.then(|| col().w(explainer::width(width)).h_full().min_h(0.0).child(explainer::view(s, k)));
+            row().w_full().grow(1.0).min_h(0.0).gap(10.0).child(graph).children(code).children(panel)
         }
     };
     let mut out = out;

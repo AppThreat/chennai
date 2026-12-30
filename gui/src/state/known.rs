@@ -4,6 +4,7 @@ use super::State;
 use chennai::projects::{Places, Project};
 use chennai::shared::programs::RealPath;
 use rune::TextEdit;
+use std::path::PathBuf;
 
 #[derive(Default)]
 pub struct Known {
@@ -13,6 +14,8 @@ pub struct Known {
     pub search: TextEdit,
     /// The place among the projects that the search finds.
     pub chosen: usize,
+    /// The folder that the program was started in, when it is a project.
+    pub here: Option<PathBuf>,
     /// Which reading the list waits for, so that an earlier one that answers late is dropped.
     asked: u64,
 }
@@ -45,6 +48,12 @@ impl State {
                 }
             }
         });
+    }
+
+    /// Look whether the program was started in a project, to offer it on the start page.
+    pub fn look_here(&mut self) {
+        let here = || std::env::current_dir().ok().filter(|folder| chennai::projects::is_project(folder));
+        self.jobs.run_for_window(here, |s: &mut State, here, _| s.known.here = here);
     }
 
     /// The projects that the start page shows: those that were read, or until then the ones that

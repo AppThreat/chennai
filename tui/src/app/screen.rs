@@ -9,6 +9,8 @@ pub enum Screen {
     Start,
     Findings,
     Table,
+    /// The components of the SBOM as a tree.
+    Tree,
     Flows,
     /// The answer of the agent.
     Agent,
@@ -32,13 +34,14 @@ impl App {
             return Screen::Agent;
         }
         let answer = !self.chat.transcript.is_empty();
+        let table = if self.tree_page().is_some() { Screen::Tree } else { Screen::Table };
         match self.chosen {
-            Some(Screen::Table) if self.output.is_some() => Screen::Table,
+            Some(Screen::Table) if self.output.is_some() => table,
             Some(Screen::Flows) if self.flows.is_some() => Screen::Flows,
             Some(Screen::Agent) if answer => Screen::Agent,
             _ if answer && self.output.is_none() && self.flows.is_none() => Screen::Agent,
             _ if self.flows.is_some() => Screen::Flows,
-            _ if self.output.is_some() => Screen::Table,
+            _ if self.output.is_some() => table,
             _ => Screen::Start,
         }
     }

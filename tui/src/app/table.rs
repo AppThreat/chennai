@@ -178,6 +178,7 @@ impl App {
 
         self.view = None;
         self.install_table(table, None);
+        self.components = Some(Components::new(store.filtered_component_indices.clone()));
         self.status = format!("BOM: {} components, {} dependencies, {} services",
             store.total_components, store.total_dependencies, store.total_services);
         self.focus = Panel::Output;

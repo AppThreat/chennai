@@ -17,7 +17,7 @@ use crate::config::{Config, Limits};
 use crate::driver::Driver;
 use crate::engine::Engine;
 use crate::shared::run::Scope;
-use crate::startup::{Host, Notice, Options, Project};
+use crate::startup::{Host, Notice, Options, Project, asking::is_declined};
 use crate::wake::Waker;
 pub use jobs::{Past, Start, parse_command, read_past, reports, when};
 pub use workflow::{Kind, Status, Workflow};
@@ -82,6 +82,8 @@ pub enum Request {
     AgentPane,
     /// Show the list of all projects.
     Projects,
+    /// Show what depends on what among the components, as far as it matches the words.
+    DependencyTree(String),
 }
 
 enum FromOpening {
@@ -166,6 +168,7 @@ impl Session {
         let state = match &self.state {
             State::Opening => "opening".into(),
             State::Asking(..) => "asks a question".into(),
+            State::Failed(why) if is_declined(why) => "not analyzed".into(),
             State::Failed(why) => format!("failed: {why}"),
             State::Open(driver) => match working {
                 Some("agent") => {
@@ -521,6 +524,28 @@ impl Hub {
     /// The scope of the programs of the session at `at`.
     pub fn scope(&self, at: usize) -> Option<&Scope> {
         self.sessions.get(at).map(|s| &s.scope)
+    }
+
+    /// Start the session at `at` once more, in its place, when its start failed. Where it failed because
+    /// the atom was declined, that is made without the same question. Returns the new session.
+    pub fn open_again(&mut self, at: usize) -> Option<SessionId> {
+        let session = self.sessions.get(at)?;
+        let State::Failed(why) = &session.state else { return None };
+        let (template, wanted, make_atom) = (self.template.clone(), session.path.clone(), is_declined(why));
+        let old = self.sessions.remove(at);
+        let id = self.open_with(&old.path, move |waker, host| {
+            Project::open(Options { make_atom, ..template.options(&wanted, waker) })
+                .and_then(|project| project.start(host))
+                .map_err(|e| e.to_string())
+        });
+        let new = self.sessions.pop()?;
+        self.sessions.insert(at, new);
+        // The workflows of the project go on in the session that takes its place.
+        self.workflows.iter_mut().filter(|w| w.session == old.id).for_each(|w| w.session = id);
+        self.closing.push(std::thread::spawn(move || {
+            old.scope.end();
+        }));
+        Some(id)
     }
 
     /// Give up on a session that started and cannot be used, which ends its driver.

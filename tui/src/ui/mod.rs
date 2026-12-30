@@ -11,6 +11,9 @@ mod failure;
 pub mod findings;
 mod fix;
 mod flows;
+mod flow_words;
+#[cfg(test)]
+pub(crate) use flows::tests::flow_app as flows_app;
 pub mod help;
 mod markdown;
 pub mod palette;
@@ -23,6 +26,7 @@ mod summary;
 mod table;
 pub mod theme;
 pub mod theme_picker;
+mod tree;
 mod triage;
 
 use crate::app::{App, Panel, Screen};
@@ -41,6 +45,7 @@ use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
 use ratatui::Frame;
 
 pub use draw::paint;
+pub(crate) use tree::indent;
 /// The transcript of the agent alone, in a pane that follows an interface.
 pub fn render_agent_pane(frame: &mut Frame, app: &mut App, theme: &Theme) {
     let area = frame.area();
@@ -155,6 +160,7 @@ fn render_output(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
         Screen::Findings => findings::render(frame, app, theme, area),
         Screen::Agent => render_agent_transcript(frame, app, theme, area, focused),
         // A flow result takes over the Output panel as a view of its own.
+        Screen::Tree => tree::render(frame, app, theme, area),
         Screen::Flows => render_flows(frame, app, theme, area, focused),
         // With the details of a row open, the table takes two fifths and they take the rest.
         Screen::Table if app.detail.is_some() => {
@@ -275,6 +281,15 @@ mod tests {
             app.focus_flow_pane(pane);
             app
         };
+        let explained = || {
+            let mut app = flows(FlowPane::List);
+            for flow in app.flows.iter_mut().flat_map(|f| &mut f.flows) {
+                (flow.source, flow.sink) = (odd.clone(), odd.clone());
+            }
+            app.focus = Panel::Output;
+            app.toggle_flow_words();
+            app
+        };
         let found = || {
             let mut app = bare();
             let file = odd.clone();
@@ -354,7 +369,7 @@ mod tests {
             app
         };
         let mut screens = [
-            start(), flows(FlowPane::List), flows(FlowPane::Steps), found(), answered(), help(), triage(false),
+            start(), flows(FlowPane::List), flows(FlowPane::Steps), explained(), found(), answered(), help(), triage(false),
             triage(true), fix(false), fix(true), compared(), reviewed(false), reviewed(true),
         ];
         let widths = [1, 2, 3, 5, 8, 13, 20, 33, 49, 80, 120];
