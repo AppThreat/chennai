@@ -19,6 +19,12 @@ impl App {
         self.init_phase == InitPhase::Starting && self.engine.is_none() && self.backend.is_none()
     }
 
+    /// Whether the atom of a project that had none is being made, or the list of its packages before that.
+    pub fn is_making_atom(&self) -> bool {
+        self.analysis_is_coming()
+            && self.bg_progress.lock().is_ok_and(|tasks| tasks.iter().any(|t| t.name == "atom" && t.status == BgStatus::Running))
+    }
+
     /// Whether `command` has to be kept until the start has gone further. The SBOM is there
     /// sooner or later than the analysis, so `bom` asks for it alone.
     pub(crate) fn has_to_wait(&self, command: &str) -> bool {

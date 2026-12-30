@@ -6,7 +6,7 @@
 
 ## The screen
 
-The first screen shows findings. When the analysis of a project is open, the rules of `chennai scan` are applied to it in the background, without a model and without a key, and their findings appear in the output panel. Everything else can be used in the meantime. A query to an atom that is entered while the rules use the engine runs as soon as they are done.
+The first screen shows findings. When the analysis of a project is open, the rules of `chennai scan` are applied to it in the background, without a model and without a key, and their findings appear in the output panel. Everything else can be used in the meantime. A project without an atom is asked about first; while its atom is made, the output panel says so, and it shows no findings or count of them until the code was analyzed ([making the analysis](install.md)). A query to an atom that is entered while the rules use the engine runs as soon as they are done.
 
 `?` shows all keys, and Ctrl+P opens a palette in which you can search all views, commands, tools and findings by what they do or say, so you do not have to know their names.
 
@@ -149,6 +149,8 @@ Failures: When a query fails, the panel shows the whole message. A query without
 The colors are those of `auto` unless something else is chosen. With `auto` chennai asks the terminal for its background color when it starts (an OSC 11 query that waits at most 150 milliseconds, and keeps what is typed meanwhile), takes `COLORFGBG` when the terminal does not answer, and takes its dark theme when neither says anything. It does not ask on a Windows console, on a Linux console or with `TERM=dumb`.
 
 A theme is `auto`, `dark`, `light`, `no-color`, `16-color`, `ghostty` (the one that Ghostty shows), or the name of a theme: one of the eight that are built in (Catppuccin Latte and Mocha, Dracula, Nord, One Half Light, Rose Pine, Rose Pine Dawn and iTerm2 Solarized Light), a [Ghostty theme](https://ghostty.org/docs/features/theme) file in `~/.config/ghostty/themes` or `~/.config/chennai/themes`, or one of an installed Ghostty. The names are the same as in [the desktop interface](desktop.md#themes).
+
+`:settings`, or "Settings" in the palette, shows the theme, the provider, the model, the effort, whether there is a key, and the path of [config.toml](configuration.md#config-file), with how each is changed. It changes nothing itself and never shows a key. A change of the file or of a variable counts when chennai is started again. When a question needs a model and there is none, the answer names the missing variable and this command.
 
 "Choose a theme" of the palette and `:theme` open a list of themes at the right side, while the screen beside it shows the theme that is under the cursor. Type to search, move with the arrows, keep a theme with Enter and go back with Escape. Enter writes `theme` in [config.toml](configuration.md#config-file). `:theme NAME` takes a theme without the list. Four dots beside each name show the colors of critical, high, medium and low findings. When two of them are hard to tell apart, also with red-green color blindness, the list says so below; findings carry their severity as a word too.
 

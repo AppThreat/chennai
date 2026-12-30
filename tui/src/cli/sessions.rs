@@ -252,6 +252,10 @@ pub fn key(hub: &mut Hub, view: &mut View, key: KeyEvent) {
         match key.code {
             KeyCode::Char('y') => hub.answer(true),
             KeyCode::Char('n') => hub.answer(false),
+            // A start that failed or was declined, once more.
+            KeyCode::Char('r') => {
+                hub.open_again(hub.current_index());
+            }
             KeyCode::Char('q') => leave(hub, view),
             KeyCode::Char('c') if ctrl => leave(hub, view),
             // A reason or a question that is longer than the page.

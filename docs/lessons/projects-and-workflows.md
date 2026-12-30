@@ -45,10 +45,13 @@ Ctrl+T is the key that leads everything about several projects. It shows the lis
 Press Ctrl+T and then `2`. The second project has no analysis yet, so it asks before it makes one:
 
 ```
-No .atom file found in ...
-Generate one for analysis?  This will:
-  1. Run cdxgen ...
-  2. Run atom --with-data-deps ...
+... is not analyzed yet.
+
+An atom is a file with a map of the code: ...
+1. cdxgen lists the packages that the project uses.
+2. atom reads the source code.
+
+Make the atom now?
 ```
 
 Press `y`. When the analysis and the rules are done, the screen has one finding. Press Ctrl+T and `t` for

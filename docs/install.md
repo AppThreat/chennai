@@ -139,13 +139,18 @@ Atom-based languages (JavaScript, Python, Java, Scala, PHP, Ruby, C/C++). atom r
 
 ```
 $ chennai /path/to/project
-No .atom file found in /path/to/project
-Generate one for analysis?  This will:
-  1. Run cdxgen to produce a CycloneDX SBOM
-  2. Run atom --with-data-deps to build the atom file
+/path/to/project is not analyzed yet.
 
-Source: /path/to/project [Y/n]
+An atom is a file with a map of the code: its functions, their calls and the ways that values take through them. chennai looks for findings in it. Two programs on this computer make it:
+1. cdxgen lists the packages that the project uses.
+2. atom reads the source code.
+
+How long that takes depends on the size of the code. The atom is kept as /path/to/project/.chen/chennai-reports/app.atom.
+
+Make the atom now? [Y/n]
 ```
+
+A project whose atom was declined or could not be made shows no findings and no count of them, because nothing is known about them. Open it again, or type `:analyze` in the session, to make the atom.
 
 If the tools are not installed but `npm` is available, chennai offers to install them automatically before proceeding.
 

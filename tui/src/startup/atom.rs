@@ -3,7 +3,7 @@
 use crate::shared::places;
 use super::agent::provider;
 use super::reading::Read;
-use super::{existing_bom, project_of_own_atom, Host, Notice, Project, StartError};
+use super::{asking, existing_bom, project_of_own_atom, Host, Notice, Project, StartError};
 use crate::analysis::BackendCtx;
 use crate::app::{App, BgStatus, BgTaskInfo, InitPhase};
 use crate::blint::{BlintCtx, BlintReports};
@@ -142,7 +142,8 @@ pub(super) fn make_atom(project: Project, host: &dyn Host) -> Result<Driver, Sta
     if bom::atom_gen::language_for(&source_dir) == "all" {
         return Err(format!(
             "no supported source was found in {}. chennai analyzes Java, Scala, JavaScript, TypeScript, \
-             Python, PHP, Ruby, C, C++, Rust, Go, Kotlin and .NET source, and binaries, APK and IPA files",
+             Python, PHP, Ruby, C, C++, Rust, Go, Kotlin and .NET source, and packages such as a jar, \
+             binaries, APK and IPA files",
             source_dir.display()
         )
         .into());
@@ -154,15 +155,9 @@ pub(super) fn make_atom(project: Project, host: &dyn Host) -> Result<Driver, Sta
     let has_npm = bom::find_npm().is_some();
 
     if !has_atom && !has_cdxgen && has_npm {
-        let msg = format!(
-            "No .atom file found in {d}\n\
-             Required tools (cdxgen, atom) are not installed.\n\
-             Install them automatically via npm?",
-            d = path.display()
-        );
-        if !host.confirm(&msg) {
+        if !host.confirm(&asking::install_tools(&source_dir)) {
             host.notice(Notice::Tip("install manually: npm install -g @cdxgen/cdxgen @appthreat/atom@^4.0.15 @appthreat/atom-parsetools@^2.0.12".into()));
-            return Err("atom generation cancelled by user".into());
+            return Err(asking::DECLINED.into());
         }
         host.notice(Notice::Installing);
         bom::auto_install_npm()?;
@@ -176,30 +171,20 @@ pub(super) fn make_atom(project: Project, host: &dyn Host) -> Result<Driver, Sta
             "cdxgen"
         };
         return Err(format!(
-            "no .atom file in {} and {missing} is required for generation",
+            "{} is not analyzed yet, and {missing} is needed to make its atom. `chennai setup` installs both with npm",
             path.display()
         ).into());
     }
 
-    // Generation prompt.
-    let msg = format!(
-        "No .atom file found in {d}\n\
-         Generate one for analysis?  This will:\n\
-          └ 1. Run cdxgen to produce a CycloneDX SBOM\n\
-          └ 2. Run atom --with-data-deps to build the atom file\n\
-         \nSource: {src}",
-        d = path.display(),
-        src = source_dir.display()
-    );
-    if !host.confirm(&msg) {
+    // Where `chennai scan` makes it too.
+    let atom_path = spec.reports_dir.join(bom::atom_gen::ATOM_FILENAME);
+    if !options.make_atom && !host.confirm(&asking::make_atom(&source_dir, &atom_path)) {
         host.notice(Notice::Tip("generate manually: atom --with-data-deps <source_dir>".into()));
-        return Err("atom generation cancelled by user".into());
+        return Err(asking::DECLINED.into());
     }
 
     let language = bom::atom_gen::detect_language(&source_dir).map(|s| s.to_string());
     let reports_dir = options.reports_dir.unwrap_or_else(|| places::reports(Path::new(&source_dir)));
-    // Where `chennai scan` makes it too.
-    let atom_path = spec.reports_dir.join(bom::atom_gen::ATOM_FILENAME);
     let engine_cmd = Engine::resolve_command(options.engine.as_deref()).ok_or(
         "engine binary not found; build it with `sbt stage` in engine/, or set CHENNAI_ENGINE",
     )?;
