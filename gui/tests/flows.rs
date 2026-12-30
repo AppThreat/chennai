@@ -127,7 +127,7 @@ fn listed(rt: &Runtime<State>) -> (Vec<i64>, usize) {
 fn ticked_flows_are_dismissed_with_their_finding_and_opened_again() {
     let (_dir, mut rt) = explore();
     let (_, findings) = listed(&rt);
-    assert!(tree(&rt).contains("None ticked, so the chosen flow is meant"));
+    assert!(tree(&rt).contains("The chosen flow"));
     text(&mut rt, " ");
     click(&mut rt, "tick-flow-2");
     assert!(tree(&rt).contains("2 ticked"), "{}", tree(&rt));

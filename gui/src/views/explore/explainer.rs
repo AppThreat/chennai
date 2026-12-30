@@ -132,7 +132,7 @@ fn link(
         .on_press(move |s: &mut State, tx: &mut Tx| go(s, tx))
         .hover_fill(k.c.hover)
         .child(text(first).font(k.ty.ui).color(k.c.text_accent).w_full().truncate())
-        .child(second.w_full().truncate())
+        .child(second)
 }
 
 /// The related flows, or the neighbours of a node, with a title that says how many there are.
@@ -152,7 +152,11 @@ fn links(s: &State, k: &Kit, of: &Explained) -> (String, Vec<El>) {
                     let aside = s.explore.flows().is_some_and(|f| f.work.aside(to).is_some());
                     let ends = format!("{} to {}{}", ends[0], ends[1], if aside { ", set aside" } else { "" });
                     let label = visible(&format!("from source {source} to sink {sink}, {ends}"));
-                    let line = marks::ends(k, &source, &sink, false).font(k.ty.small).help(label.clone());
+                    let line = row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(marks::ends(k, &source, &sink, false).font(k.ty.small).min_w(0.0).shrink().truncate())
+                        .child(text(visible(&ends)).font(k.ty.small).color(k.c.text_muted).min_w(0.0).shrink().truncate());
                     Some(link(k, format!("related-{i}"), related.reason.clone(), line, &label, move |s, tx| s.go_to_flow(to, tx)))
                 })
                 .collect();
@@ -172,7 +176,7 @@ fn links(s: &State, k: &Kit, of: &Explained) -> (String, Vec<El>) {
                     let id = near.id.clone();
                     let place = near.place();
                     let about = if place.is_empty() { words.to_string() } else { format!("{words}, {place}") };
-                    let line = text(about.clone()).font(k.ty.small).color(k.c.text_muted);
+                    let line = text(about.clone()).font(k.ty.small).color(k.c.text_muted).w_full().truncate();
                     link(k, format!("related-{i}"), visible(&near.name), line, &about, move |s, tx| s.go_to_node(&id, tx))
                 })
                 .collect();

@@ -52,6 +52,9 @@ impl State {
 
     /// Show the code and the graph of what is listed now.
     fn listed_again(&mut self, tx: &mut Tx) {
+        if let Some(shown) = self.explore.flows() {
+            tx.scroll_into_view_in("explore-flows", format!("flow-row-{}", shown.flow));
+        }
         self.follow_step(tx);
         self.follow_choice(tx);
     }

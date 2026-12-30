@@ -11,7 +11,7 @@ pub fn bar(s: &State, k: &Kit, shown: &FlowsShown) -> El {
     let work = &shown.work;
     let ticked = work.ticked_words(&shown.listed);
     let some = ticked.is_some();
-    let words = ticked.unwrap_or_else(|| "None ticked, so the chosen flow is meant".into());
+    let words = ticked.unwrap_or_else(|| "The chosen flow".into());
     let chosen = shown.subjects();
     let aside = chosen.iter().any(|&i| work.aside(i).is_some());
     let open = chosen.iter().any(|&i| work.aside(i).is_none());

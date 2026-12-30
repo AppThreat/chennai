@@ -53,6 +53,12 @@ An explanation in prose is one request to the configured model, without tools. I
 
 The answer is kept for the flow and the model until chennai ends, and is not written to disk. Choosing another flow, closing the explanation or stopping it gives up a request that is on its way. The model is told not to rate or dismiss anything, and to keep apart what the analysis shows and what it infers. The answer can still be wrong.
 
+## Investigating several data flows
+
+`i` in the list of data flows of [the desktop interface](desktop.md#explore) and [the terminal interface](terminal.md#output-panel) gives the ticked flows, or the chosen one, to the agent as one task. The agent is asked for a verdict on each flow, with the line that shows it, and for what the flows have in common, such as a missing check that would settle several of them.
+
+The question has the steps of the flows, up to 48 KiB in all and 40 steps of each. When not all flows fit, the question and the conversation say how many are left out. Secrets that chennai recognises are removed first, and the text is marked as untrusted text of the project. The verdicts dismiss nothing: read them, and dismiss flows yourself.
+
 ## Running tools directly (`:tool`)
 
 Every agent tool can also be run by hand from the REPL, with no API key and no call to a model needed, by typing a colon, the tool name, and `key=value` arguments. This works in every mode and uses the same tools the agent calls:

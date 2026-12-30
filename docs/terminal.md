@@ -140,6 +140,8 @@ Table view: Query results are shown as a scrollable, sortable table. Columns are
 
 Flow view: Data-flow paths are displayed as master-detail groups. Each group represents a source to sink path. The title of the list says how many flows are listed and found, and the title of the steps which flow they are of, as in "Flow 3 of 41". Enter goes into the steps of a flow, where the arrow keys choose a step and Enter opens the steps on the same line. The code around the chosen step is shown with it. `●` marks a source, `◆` a sink and `?` a check in the list, the steps and the code, and also in the path and the code of a finding. Sub-flows are shown with `s` and flows with a check or change on the way, marked `?`, can be hidden with `m`. `↳` marks a sub-flow and `p` a flow that has to do with a package. The mark does not say that the check is enough.
 
+Space ticks a flow and goes to the next one, and `A` ticks all that are listed. The title counts the ticks, and Esc takes them away. What follows is about the ticked flows, or about the chosen one while none is ticked. `x` dismisses them for a reason, and first says which findings and which other flows are [dismissed with them](triage.md). They are then hidden and counted as set aside, and `H` lists them. `u` opens a chosen or ticked flow that is set aside again, and otherwise takes back the last decision about flows in this session. `i` gives the flows to the agent [as one task](agent.md#investigating-several-data-flows).
+
 `e` in the flow view opens an explanation of the chosen flow in the place of the code: a diagram, whose input the value is, why the last call matters where the analysis tells, and the related flows. Those are the longer flow or its parts, flows that start or end at the same line, and flows that share a step or a method. `n` and `p` choose one, Enter goes to it, also when the list hides it, and Backspace goes back. With a model, `r` asks for an explanation in prose, which is never asked for by itself ([what is sent and kept](agent.md#explaining-a-data-flow)). A terminal does not draw the mermaid chart of an answer and shows its text diagram. Esc goes back to the flows and leaves the explanation open beside them, and `e` closes it. Call graphs are explained in [the desktop interface](desktop.md#explore).
 
 Dependency tree: `t` on the list of components, or `bom tree`, shows [what depends on what](sbom.md#the-dependency-tree). The details of the chosen component stand beside the tree, or below it on a narrow terminal, and say what brings it in.
@@ -311,6 +313,11 @@ How much runs at once is set in the `[limits]` table of `~/.config/chennai/confi
 | Fixes | `?`, Esc or `q` | Keys, back |
 | Dismiss reason | Enter, Esc, Backspace | Dismiss, do not dismiss, delete a character |
 | Data flows | Enter, Right, `l` | Go into the steps |
+| Data flows | Space, `A` | Tick the flow and go on, tick all that are listed or none |
+| Data flows | `H` | List or hide the flows that are set aside |
+| Data flows, flow steps | `x` | Dismiss the ticked flows, or the chosen one |
+| Data flows, flow steps | `u` | Open flows again, or undo the last decision about flows |
+| Data flows, flow steps | `i` | Have the agent investigate the ticked flows, or the chosen one |
 | Data flows, flow steps | `e` | Open or close the explanation of the flow |
 | Flow steps | Up, Down, PageUp, PageDown, Home, End | Choose a step |
 | Flow steps | Enter | Open or close the steps of one line |

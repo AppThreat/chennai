@@ -66,8 +66,10 @@ fn flows() -> FlowSet {
         step("propagation", "handler.go", 16, "target := normalise(host)"),
         step("sink", "handler.go", 20, "log(err)"),
     ];
-    let flows = vec![flow(1, one, "exec.Command"), flow(2, two, "db.Query"), flow(3, three, "log")];
-    FlowSet { title: "Data flows".into(), total: 3, shown: 3, offset: 0, limit: 0, capped: false, next_offset: None, flows }
+    // The flow of a finding of the scan.
+    let four = vec![step("source", "app.go", 4, "call_4(x)"), step("sink", "app.go", 20, "call_20(x)")];
+    let flows = vec![flow(1, one, "exec.Command"), flow(2, two, "db.Query"), flow(3, three, "log"), flow(4, four, "exec.Command")];
+    FlowSet { title: "Data flows".into(), total: 4, shown: 4, offset: 0, limit: 0, capped: false, next_offset: None, flows }
 }
 
 #[test]
@@ -134,6 +136,33 @@ fn write_the_screenshots_of_flows() {
         });
         until!(|rt: &mut Runtime<State>| rt.state.explore.doc.is_some());
         shot!("list");
+        act!(|s, _| {
+            s.tick_flow(0);
+            s.tick_flow(1);
+            s.tick_flow(3);
+        });
+        shot!("ticked");
+        act!(|s, tx| s.ask_flow_reason(tx));
+        shot!("dismiss");
+        act!(|s, tx| {
+            s.explore.flow_reason.as_mut().unwrap().text = rune::TextEdit::new("only used by tests");
+            s.dismiss_flows_with_reason(tx);
+            s.toggle_aside(tx);
+            s.toasts.clear();
+        });
+        shot!("aside");
+        act!(|s, tx| {
+            s.choose_flow(2, tx);
+            s.toggle_explainer(tx);
+        });
+        shot!("explained");
+        act!(|s, tx| {
+            s.toggle_explainer(tx);
+            s.toggle_aside(tx);
+            s.app_mut().unwrap().undo_flows();
+            s.choose_flow(0, tx);
+        });
+        frames!(30);
         act!(|s, tx| s.show_as_graph(true, tx));
         until!(|rt: &mut Runtime<State>| rt.state.graph().is_some_and(|g| g.view.is_some()));
         shot!("graph");

@@ -221,6 +221,14 @@ A graph of more than 150 nodes starts with the nodes of each file, or of each me
 into a group. A click, Enter or `o` opens a group, and `o` closes it again. At most 800 nodes are drawn. The view says
 when nodes are left out, and the list stays.
 
+Each data flow in the list has a box. Space or a click ticks a flow, `A` ticks all that are listed, and Esc takes the ticks
+away. The row above the list counts them, also those that a switch hides, and its buttons are about the ticked flows, or
+about the chosen one while none is ticked. `x` or Dismiss asks for a reason, and says which findings and which other
+flows are [dismissed with them](triage.md). Those flows are then set aside: they are left out of the list and its graph,
+and counted on a button that lists them, as `H` does. `u` opens a chosen or ticked flow that is set aside again, and
+otherwise takes back the last decision about flows. `i` or Investigate gives the flows to the agent
+[as one task](agent.md#investigating-several-data-flows).
+
 `E` or Explain opens a panel that explains the chosen flow, or in a graph the chosen node. In a graph of data flows it is
 about a flow through the node, and in a call graph about the method and its calls. The panel stays open or closed until
 you change it, and is open at first in a window at least 1400 points wide. There it is beside the code of a flow. In a
