@@ -17,10 +17,12 @@ pub const TASK: &str = "dep-scan";
 pub const USAGE: &str = ":depscan shows the results. :depscan scan starts it, :depscan offline does so without the \
     network, :depscan stop ends it. :depscan vulnerabilities, memory or pqc shows one part";
 
+/// What is there after a run, and the SBOM when one was made.
+type Outcome = Result<(Option<Assessment>, Option<BomStore>), Failure>;
+
 enum Step {
     Stage(String),
-    /// What is there now, and the SBOM when one was made.
-    Done(Result<(Option<Assessment>, Option<BomStore>), Failure>),
+    Done(Box<Outcome>),
 }
 
 struct Job {
@@ -136,7 +138,7 @@ impl App {
                 let made = (!had_bom).then(|| crate::startup::existing_bom(&request.project, &request.reports)).filter(|b| b.loaded);
                 Ok((read(&request.project, &request.reports)?, made))
             });
-            let _ = tx.send(Step::Done(done));
+            let _ = tx.send(Step::Done(Box::new(done)));
         });
         Ok(())
     }
@@ -192,7 +194,7 @@ impl App {
             }
         }
         if gone && !steps.iter().any(|s| matches!(s, Step::Done(_))) {
-            steps.push(Step::Done(Err("it ended without an answer".to_string().into())));
+            steps.push(Step::Done(Box::new(Err("it ended without an answer".to_string().into()))));
         }
         for step in steps {
             changed = true;
@@ -202,7 +204,7 @@ impl App {
                         job.stage = stage;
                     }
                 }
-                Step::Done(done) => self.end_depscan(done),
+                Step::Done(done) => self.end_depscan(*done),
             }
         }
         if let Some(job) = &mut self.depscan.job {
@@ -212,7 +214,7 @@ impl App {
         changed
     }
 
-    fn end_depscan(&mut self, done: Result<(Option<Assessment>, Option<BomStore>), Failure>) {
+    fn end_depscan(&mut self, done: Outcome) {
         let stopped = self.depscan.job.take().is_some_and(|j| j.stopping);
         match done {
             Ok((found, made)) => {

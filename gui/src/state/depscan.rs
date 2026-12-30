@@ -77,7 +77,7 @@ impl State {
     pub fn start_depscan(&mut self, offline: bool, tx: &mut Tx) {
         let Some(app) = self.app_mut() else { return };
         if let Err(why) = app.start_depscan(offline) {
-            self.toast(&format!("dep-scan was not started: {why}"), tx);
+            self.toast(format!("dep-scan was not started: {why}"), tx);
         }
     }
 

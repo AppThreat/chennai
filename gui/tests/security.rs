@@ -158,7 +158,13 @@ fn write_the_screenshots_of_the_security_page() {
                 }};
             }
             frames!(5);
-            let change = |kept: &mut Kept| kept.note.remarks.push("The vulnerability database is 5 days old. A scan with the network renews it.".into());
+            let change = |kept: &mut Kept| {
+                kept.note.remarks.push("The vulnerability database is 5 days old. A scan with the network renews it.".into());
+                // The narrow window shows a part that was not looked at.
+                if size == MIN {
+                    kept.note.left_out.insert("memory-safety".into(), "dep-scan needs atom for it, which it did not find.".into());
+                }
+            };
             let project = made(dir.path(), results.then_some(&change as &dyn Fn(&mut Kept)));
             act!(move |s, tx| s.opened(project, tx));
             act!(|s, _| s.go(Section::Components));
@@ -181,6 +187,13 @@ fn write_the_screenshots_of_the_security_page() {
                 });
             });
             shot!("failed");
+            // With a program that takes its time, this shows a run.
+            if std::env::var_os("DEPSCAN_CMD").is_some() {
+                act!(|s, tx| s.start_depscan(true, tx));
+                frames!(300);
+                shot!("running");
+                act!(|s, _| s.stop_depscan());
+            }
             act!(|s, tx| {
                 s.app_mut().unwrap().depscan.failed = None;
                 s.go(Section::Overview);

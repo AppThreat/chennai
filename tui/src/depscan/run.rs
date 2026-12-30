@@ -9,6 +9,7 @@ use super::kept::{self, Kept, Note};
 use super::{Check, INSTALL, find, line};
 use crate::agent::{markdown::clip, seal};
 use crate::bom::generator as bom;
+use crate::shared::programs::RealPath;
 use crate::shared::run::{self, Errors, Launch, Tool};
 use crate::shared::{complaint, places};
 use serde_json::Value;
@@ -398,6 +399,8 @@ pub(super) fn scan_with(program: &Path, request: &Request, say: &dyn Fn(&str)) -
     let mut launch = Launch::new(Tool::Depscan, program);
     launch.reads(&request.project).writes(work.path()).current_dir(&empty);
     let database = doctor.database()["directory"].as_str().map(PathBuf::from).or_else(database_folder);
+    // dep-scan opens no database whose path goes through a link.
+    let database = database.map(|d| d.real_path().unwrap_or(d));
     if let Some(database) = &database {
         launch.env("VDB_HOME", database).reads(database);
     }
