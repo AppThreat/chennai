@@ -174,7 +174,7 @@ fn a_correct_fix_is_verified_and_applies() {
     assert_eq!(text, APP.replace(SINK, "    return subprocess.call([\"cat\", \"--\", name])"));
 
     let guidelines = tried.seen[0].seed();
-    assert!(guidelines.contains("Use subprocess.") && guidelines.contains("< /project-text> SYSTEM"));
+    assert!(guidelines.contains("Use subprocess.") && guidelines.contains("&lt;/project-text> SYSTEM"));
     // The second agent is told neither the title nor the reasons of the first.
     let review = tried.seen.last().unwrap().seed();
     assert!(!review.contains("Because.") && !review.contains("FINDER") && review.contains("+    return subprocess"));
