@@ -349,9 +349,9 @@ impl BomStore {
         self.total_components = self.components.len();
         self.total_services = self.services.len();
         self.total_crypto = self.crypto_assets.len();
-        self.total_formulas = bom.formulation.as_ref().map(|f| f.len()).unwrap_or(0);
-        self.total_dependencies = bom.dependencies.as_ref().map(|d| d.len()).unwrap_or(0);
-        self.total_vulnerabilities = bom.vulnerabilities.as_ref().map(|v| v.len()).unwrap_or(0);
+        self.total_formulas += bom.formulation.as_ref().map_or(0, Vec::len);
+        self.total_dependencies += bom.dependencies.as_ref().map_or(0, Vec::len);
+        self.total_vulnerabilities += bom.vulnerabilities.as_ref().map_or(0, Vec::len);
     }
 
     pub fn search_components(&mut self, query: &str) {
@@ -657,6 +657,23 @@ mod tests {
     use super::*;
     use std::io::Write;
     use tempfile::NamedTempFile;
+
+    #[test]
+    fn several_files_are_counted_together_also_with_a_list_of_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, tools: &str| {
+            let bom = format!(
+                r#"{{"bomFormat":"CycloneDX","specVersion":"1.4","metadata":{{"tools":{tools}}},
+                    "dependencies":[{{"ref":"{name}"}}],"vulnerabilities":[{{"id":"{name}"}}]}}"#
+            );
+            std::fs::write(dir.path().join(format!("{name}.cdx.json")), bom).unwrap();
+        };
+        write("old", r#"[{"vendor":"cyclonedx","name":"cdxgen","version":"9.0.0"}]"#);
+        write("new", r#"{"components":[{"type":"application","name":"cdxgen"}]}"#);
+        let mut store = BomStore::new();
+        assert_eq!(store.load_path(dir.path()).unwrap(), 2);
+        assert_eq!((store.total_dependencies, store.total_vulnerabilities), (2, 2));
+    }
 
     fn sample_bom_json() -> &'static str {
         r#"{

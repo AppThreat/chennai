@@ -30,7 +30,8 @@ pub struct Bom {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Metadata {
     pub timestamp: Option<String>,
-    pub tools: Option<Tools>,
+    /// An object since CycloneDX 1.5, and a list before.
+    pub tools: Option<serde_json::Value>,
     pub authors: Option<Vec<OrganizationalContact>>,
     pub component: Option<Component>,
     pub manufacture: Option<OrganizationalEntity>,
@@ -38,15 +39,6 @@ pub struct Metadata {
     pub licenses: Option<Vec<LicenseChoice>>,
     pub properties: Option<Vec<Property>>,
     pub lifecycles: Option<Vec<Lifecycle>>,
-
-    #[serde(flatten)]
-    pub extra: HashMap<String, serde_json::Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Tools {
-    pub components: Option<Vec<Component>>,
-    pub services: Option<Vec<Service>>,
 
     #[serde(flatten)]
     pub extra: HashMap<String, serde_json::Value>,
