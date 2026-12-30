@@ -37,7 +37,7 @@ pub struct Package {
     pub vulnerabilities: Vec<Vulnerable>,
 }
 
-fn safe(text: Option<&str>, most: usize) -> String {
+pub(super) fn safe(text: Option<&str>, most: usize) -> String {
     clip(&visible(text.unwrap_or_default()).replace(['\n', '\t'], " "), most)
 }
 
