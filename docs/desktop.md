@@ -59,7 +59,19 @@ model and `CHENNAI_TERMINAL` too if it has none. `chennai gui` says by name when
 A folder that is itself named `gui` is opened with `chennai ./gui`.
 
 `chennai-gui` can also be started by itself and takes the same options as `chennai gui`; `chennai-gui --help` lists them. Without a
-path it shows all projects and a button to open a folder.
+path it shows all projects and what can be opened.
+
+## Open a project
+
+The first page says what chennai can open: a folder with source code, a package such as a jar, a program, or an atom.
+"Open folder" (Cmd+O, or Ctrl+O on Linux and Windows) and "Open file" choose one, and either can be dropped on the
+window. When chennai was started in the folder of a project that is not in the list, the page offers that one.
+
+A project in a language that atom reads needs an atom, a file with a map of the code in which chennai looks for
+findings. When there is none, the page explains what it is and asks before it is made. While it is made, the page names
+the step that runs. With "No" the page says that the project is not analyzed, and "Make the atom" makes it after all.
+When the atom cannot be made, the page gives the reason and "Try again". Findings and their count are shown only for
+code that was analyzed. When only a part of a project could be, a note above the list names the languages that are missing.
 
 ## Several projects
 
@@ -110,14 +122,18 @@ one in a tab.
 
 ## Settings
 
-Cmd or Ctrl and the comma open the settings page, as do the File menu and the command palette, also while no project
-is open. It shows and changes what `~/.config/chennai/config.toml` says about how much happens at once, whether
+"Settings" at the end of the sidebar and on the first page opens the settings page, as do Cmd or Ctrl and the comma, the
+File menu and the command palette, also while no project is open. It shows and changes what `~/.config/chennai/config.toml` says about how much happens at once, whether
 conversations are kept, where [facts about a project](memory.md) are kept, and the provider, model and effort ([configuration](configuration.md)), and it has the theme
 of the window and the terminal to use ([Ghostty, Rex and tmux](terminals.md#in-the-desktop-interface)). Each line says when a change applies: conversations and workflows at once, keeping conversations
 and the place of facts apply at once, model calls and analyzers at once after chennai is started again, and provider, model and effort to
 projects and workflows that are started afterwards. Where a command-line option or an environment variable wins over
 the file, the line says which. A key of a model is never shown or written: the page names the variable that it comes
-from and says whether it is set.
+from and says whether it is set, and what to do when it is not.
+
+When the agent has no model, its page, the panel that explains a flow and the messages about it have a button that opens
+the settings at the model. A project that is open keeps the model that it was opened with, so close it and open it again after a change. A key
+that was missing is read when chennai is started again.
 
 The file is read each time the page is opened. A change keeps its comments, its order and the keys that the page does
 not show, and is written to another file that then takes its place. A file that chennai cannot read is left as it is,

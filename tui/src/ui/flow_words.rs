@@ -55,9 +55,7 @@ fn text_lines(app: &App, theme: &Theme, words: &Words, width: usize) -> Vec<Line
             say(&mut lines, &text, dim);
         }
         None => {
-            let text = "An explanation in prose needs a model, and none is configured. Set ANTHROPIC_API_KEY or \
-                        OPENAI_API_KEY and start chennai again. What is below needs no model.";
-            say(&mut lines, text, dim);
+            say(&mut lines, &format!("An explanation in prose needs a model. {} What is below needs none.", app.no_model()), dim);
         }
         Some(Answer::Waiting) => say(&mut lines, &format!("Asking {model}. c stops it."), dim),
         Some(Answer::Writing(text)) => lines.extend(agent::answer_lines(text, theme, width)),

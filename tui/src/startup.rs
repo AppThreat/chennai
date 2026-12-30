@@ -5,6 +5,7 @@
 //! [`Host`].
 
 mod agent;
+pub mod asking;
 mod atom;
 mod deferred;
 mod project;
@@ -49,6 +50,9 @@ pub struct Options {
     /// Findings below this are left out of the Markdown reports and the exports.
     pub min_severity: Option<MinSeverity>,
     pub export: Vec<ExportFormat>,
+    /// The user has asked for the atom of a project that has none, so [`Host::confirm`] is not asked whether
+    /// to make it.
+    pub make_atom: bool,
     /// Called by every background thread of the session.
     pub waker: Waker,
 }
@@ -65,6 +69,7 @@ impl Options {
             config,
             min_severity: None,
             export: Vec::new(),
+            make_atom: false,
             waker: Waker::default(),
         }
     }
@@ -276,9 +281,8 @@ impl Project {
         } else if let Some(atom) = self.atom() {
             atom::with_atom(self, atom)
         } else if crate::analysis::is_package(&self.path) {
-            let question = format!("Make an atom of {}, to analyze it?", self.path.display());
-            if !host.confirm(&question) {
-                return Err("atom generation cancelled by user".into());
+            if !self.options.make_atom && !host.confirm(&asking::make_atom_of_package(&self.path)) {
+                return Err(asking::DECLINED.into());
             }
             let atom = current::atom_of_package(&self.analysis(None))?;
             atom::with_atom(self, atom)

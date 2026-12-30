@@ -87,6 +87,12 @@ impl Start {
         self.phase = Phase::Failed(why);
     }
 
+    /// Whether the atom of the project was begun, so that its owner has agreed to it.
+    pub fn atom_was_begun(&self) -> bool {
+        let of_an_atom = [task_words("cdxgen"), task_words("atom")];
+        self.steps.iter().any(|step| of_an_atom.contains(&step.title))
+    }
+
     pub fn done(&mut self) {
         self.phase = Phase::Open;
     }

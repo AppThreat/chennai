@@ -350,6 +350,9 @@ pub fn toasts(s: &State, k: &Kit, layer: &mut Vec<El>) {
         if toast.file {
             shown = shown.action(k, "Show in folder", false, State::show_export);
         }
+        if toast.model {
+            shown = shown.action(k, "Model settings", false, State::open_model_settings);
+        }
         region.toast(shown.build(k))
     });
     layer.push(region.build(k));

@@ -86,7 +86,7 @@ impl Driver {
     }
 
     pub(crate) fn started(
-        app: App,
+        mut app: App,
         provider: Option<Provider>,
         config: Config,
         source_root: Option<String>,
@@ -94,6 +94,7 @@ impl Driver {
         custom_system_prompt: Option<String>,
         recording: Recording,
     ) -> Self {
+        app.model_in_use = Some(crate::config::model::InUse::of(&config));
         Driver {
             provider,
             custom_system_prompt,

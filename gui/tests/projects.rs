@@ -224,7 +224,7 @@ fn a_short_window_keeps_the_sections_in_view_beside_many_projects() {
         std::fs::create_dir(&root).unwrap();
         open(&mut rt, scanned(&root));
     }
-    for key in ["nav-overview", "nav-workflows", "nav-agent", "open-project"] {
+    for key in ["nav-overview", "nav-workflows", "nav-agent", "open-project", "open-settings"] {
         let [_, y, _, h] = rect(&rt, key);
         assert!(y >= 0.0 && y + h <= size.1, "{key} ends at {}", y + h);
     }

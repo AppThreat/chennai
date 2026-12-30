@@ -102,6 +102,10 @@ impl App {
             self.session_command(&t, previewed);
             return;
         }
+        if t == ":settings" {
+            self.settings_command(&t);
+            return;
+        }
         if let Some(asked) = crate::hub::parse_command(&t) {
             let status = match asked {
                 Ok(request) => {
@@ -210,7 +214,7 @@ impl App {
                     self.flows = None;
                     self.detail = None;
                 } else if !self.agent_enabled {
-                    self.repl.record(&t, "AI agent not enabled; set ANTHROPIC_API_KEY or OPENAI_API_KEY".into(), false);
+                    self.repl.record(&t, self.no_model(), false);
                 } else {
                     self.repl.record(&t, "agent already running".into(), false);
                 }
@@ -262,7 +266,7 @@ impl App {
                 self.detail = None;
                 return;
             } else if !self.agent_enabled {
-                self.repl.record(&t, "AI agent not enabled; set ANTHROPIC_API_KEY or OPENAI_API_KEY".into(), false);
+                self.repl.record(&t, self.no_model(), false);
             } else {
                 self.repl.record(&t, "agent already running".into(), false);
             }
@@ -480,9 +484,9 @@ impl App {
         // Free-text without AI: agent is disabled, so the engine's eval can't handle natural language.
         // Show a helpful message instead of making the user parse a raw Scala error.
         if !self.agent_enabled && !looks_like_dsl_or_command(&t) {
-            let msg = "AI agent not enabled; set ANTHROPIC_API_KEY or OPENAI_API_KEY for AI assistance, or use DSL commands like `atom.<query>.toJson`".into();
+            let msg = self.no_model();
             self.repl.record(&t, msg, false);
-            self.status = "agent not enabled".into();
+            self.status = "the agent has no model; :settings shows what is set and what to do".into();
             return;
         }
 
@@ -635,8 +639,8 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
         s.push_str("  /explain                     Explain how the code works\n");
         s.push_str("  /trace                       Trace a data flow end to end\n");
     } else {
-        s.push_str("  (AI agent disabled — set ANTHROPIC_API_KEY or OPENAI_API_KEY to enable\n");
-        s.push_str("   natural-language questions and /security-review, /code-review, /explain, /trace)\n");
+        s.push_str("  (The agent has no model, so questions in words and /security-review, /code-review,\n");
+        s.push_str("   /explain and /trace are not answered; :settings shows what is set and what to do)\n");
     }
     s.push_str("  /clear                       Clear the transcript & scrollback (keeps atom loaded)\n");
     s.push_str("  help                         Show this help\n");
@@ -670,6 +674,7 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
         s.push_str("                               With facts in git notes also: search <word>, import\n");
     }
     s.push_str("  :session                     What chennai keeps here (also: clear, archive, delete, then confirm)\n");
+    s.push_str("  :settings                    The theme, the provider, the model and the file that they are in\n");
     s.push_str("  :theme [name]                Choose the colors, from a list or by name\n");
     s.push_str("  :conversations               What was asked here before (:conversations N takes one up)\n");
     s.push_str("  :projects                    Every project that chennai knows, to search and open\n");
@@ -811,7 +816,7 @@ pub fn looks_like_dsl_or_command(t: &str) -> bool {
     if lower == ":memory" || lower.starts_with(":memory ") {
         return true;
     }
-    if t == ":analyze" || t == ":triage" || t == ":session" || t.starts_with(":session ") || t.starts_with(":conversations") || crate::hub::parse_command(t).is_some() {
+    if t == ":analyze" || t == ":settings" || t == ":triage" || t == ":session" || t.starts_with(":session ") || t.starts_with(":conversations") || crate::hub::parse_command(t).is_some() {
         return true;
     }
     // DSL prefix.

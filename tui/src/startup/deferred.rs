@@ -145,7 +145,10 @@ pub(crate) fn finish_start(app: &mut App, opened: Opened) {
             // An atom that was not read is not compared with the code or replaced unasked.
             app.analysis.due = false;
             // The Output panel and the findings say it in full, with what to do.
-            if let Ok(mut tasks) = app.bg_progress.lock() {
+            // Where the atom was not made, there was nothing to open, and the reason is there already.
+            if let Ok(mut tasks) = app.bg_progress.lock()
+                && !tasks.iter().any(|t| t.name == "atom" && matches!(t.status, BgStatus::Failed(_)))
+            {
                 let said = why.strip_prefix("engine ").unwrap_or(&why).to_string();
                 tasks.push(BgTaskInfo { name: "engine".into(), status: BgStatus::Failed(said) });
             }

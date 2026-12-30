@@ -47,7 +47,7 @@ fn head(name: &str, most: usize) -> String {
     }
 }
 
-/// Back and forward, the palette and the theme.
+/// Back and forward, the palette, the theme and the settings.
 fn footer(s: &State, k: &Kit, short: bool) -> El {
     let small = |label: String| Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small);
     let travel = |label: &str, key: &str, forward: bool| {
@@ -63,12 +63,22 @@ fn footer(s: &State, k: &Kit, short: bool) -> El {
         .gap(4.0)
         .children(s.ready().then(|| row().key("travel").gap(2.0).child(travel("Back", "[", false)).child(travel("Forward", "]", true))))
         .child(
-            row().key("search-row").child(
-                small(format!("Search  {}", command_key("K")))
-                    .on_press(|s: &mut State, _: &mut Tx| s.open_palette())
-                    .build(k)
-                    .key("search"),
-            ),
+            row()
+                .key("search-row")
+                .gap(2.0)
+                .child(
+                    small(format!("Search  {}", command_key("K")))
+                        .on_press(|s: &mut State, _: &mut Tx| s.open_palette())
+                        .build(k)
+                        .key("search"),
+                )
+                .child(
+                    small("Settings".to_string())
+                        .help(command_key(","))
+                        .on_press(|s: &mut State, _: &mut Tx| s.show_preferences())
+                        .build(k)
+                        .key("open-settings"),
+                ),
         )
         .child(
             row().key("theme-button").child(

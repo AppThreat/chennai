@@ -237,9 +237,12 @@ fn entries(app: &App) -> Vec<Entry> {
         entries.push(Entry::new("Dependency tree", what, Does::Run("bom tree".into())));
     }
     entries.push(Entry::new("Project memory", "Facts that were noted about the project", Does::Run(":memory list".into())));
+    entries.push(Entry::new("Settings", "The theme, the provider, the model and the file that they are in", Does::Run(":settings".into())));
     entries.push(Entry::new("Session files", "What chennai keeps in the project, and what can be removed", Does::Run(":session".into())));
     entries.push(Entry::new("Clear the session", "Remove the answers and the commands so far", Does::Run("/clear".into())));
-    if app.agent_enabled {
+    if !app.agent_enabled {
+        entries.push(Entry::new("Agent: no model is set", "Show what is missing and where it is set", Does::Run(":settings".into())));
+    } else {
         for question in &app.starter_questions {
             entries.push(Entry::new(format!("Ask: {}", question.label), &question.command, Does::Run(question.command.clone())));
         }

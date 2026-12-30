@@ -61,8 +61,8 @@ fn answer(s: &State, k: &Kit, of: &Explained) -> El {
     let quiet = |words: String| text(words).font(k.ty.small).color(k.c.text_muted).w_full().wrap();
     let out = col().key("explain-answer").w_full().gap(8.0);
     let Some(app) = s.app().filter(|a| a.agent_enabled) else {
-        let words = "An explanation in prose needs a model, and none is configured. What is below needs no model.";
-        let set = button("Set up a model", |s, _| s.open_model_settings()).build(k).key("explain-settings");
+        let words = "An explanation in prose needs a model, and the agent has none. What is below needs no model.";
+        let set = button("Set up a model", State::open_model_settings).build(k).key("explain-settings");
         return out.child(quiet(words.into())).child(row().child(set));
     };
     let model = match app.explanations.model.as_str() {

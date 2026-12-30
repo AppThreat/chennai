@@ -107,7 +107,7 @@ impl App {
     /// Ask the model to explain the chosen flow.
     pub fn ask_flow_words(&mut self) {
         if !self.agent_enabled {
-            self.status = "an explanation in prose needs a model; set ANTHROPIC_API_KEY or OPENAI_API_KEY".into();
+            self.status = format!("An explanation in prose needs a model. {}", self.no_model());
             return;
         }
         if let Some(subject) = self.flow_subject() {

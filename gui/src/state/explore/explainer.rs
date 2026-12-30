@@ -121,7 +121,7 @@ impl State {
             return self.toggle_explainer(tx);
         }
         if !self.app().is_some_and(|a| a.agent_enabled) {
-            return self.toast("An explanation in prose needs a model.", tx);
+            return self.toast_model("An explanation in prose needs a model.".into(), tx);
         }
         if let Some(explained) = self.explained() {
             let subject = explained.subject.clone();
