@@ -184,6 +184,11 @@ impl Assessment {
         self.sbom_changed.then_some("The SBOM has changed since. Scan again to have results about it.")
     }
 
+    /// Whether it looked for vulnerabilities, so that a count of none is one.
+    pub fn knows_packages(&self) -> bool {
+        self.part(PartKind::Vulnerabilities).is_some_and(|p| p.state == State::Assessed)
+    }
+
     /// How many vulnerabilities are known of the package with this purl.
     pub fn known_of(&self, purl: &str) -> usize {
         let rows = self.part(PartKind::Vulnerabilities).map_or(&[][..], |p| &p.rows);

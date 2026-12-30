@@ -233,6 +233,8 @@ fn entries(app: &App) -> Vec<Entry> {
     if app.bom_store.as_ref().is_some_and(|s| s.loaded) {
         let what = "The components of the software bill of materials";
         entries.push(Entry::new("Bill of materials", what, Does::Run("bom".into())));
+        let what = "Which component depends on which, and what brings one in";
+        entries.push(Entry::new("Dependency tree", what, Does::Run("bom tree".into())));
     }
     for (name, what, line) in [
         ("dep-scan: results", "Vulnerabilities, memory safety and post-quantum transition", ":depscan"),

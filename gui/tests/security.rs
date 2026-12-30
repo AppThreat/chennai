@@ -54,8 +54,13 @@ fn the_three_parts_are_shown_with_their_advice_and_lead_to_the_code() {
     // The packages have what was found for them.
     let flask = rt.state.components.packages.iter().find(|p| p.name == "flask").unwrap().clone();
     assert_eq!(flask.vulnerabilities[0].id, "CVE-2026-27205");
-
+    // So has the tree, which is one of the three pages of the section.
     click(&mut rt, "components-as-1");
+    assert!(rt.state.components.tree.shown && !rt.state.components.security.open);
+    let known = |rt: &Runtime<State>| rt.state.components.tree.view.as_ref().unwrap().tree.package(0).vulnerabilities.len();
+    assert_eq!(known(&rt), 1);
+
+    click(&mut rt, "components-as-2");
     let said = tree(&rt);
     for words in ["Vulnerabilities  3", "Memory safety  4", "Post-quantum transition  2", "by dep-scan 7.0.1", "reach likely", "Scan offline", "Fetches a large database"] {
         assert!(said.contains(words), "{words}: {said}");
@@ -94,7 +99,7 @@ fn a_part_that_was_not_looked_at_says_so_and_what_to_do() {
 fn without_results_it_says_what_a_scan_does_before_it_is_started() {
     let dir = tempfile::tempdir().unwrap();
     let mut rt = window(dir.path(), None);
-    click(&mut rt, "components-as-1");
+    click(&mut rt, "components-as-2");
     let said = tree(&rt);
     for words in ["has not looked at this project", "several gigabytes", "pip install owasp-depscan"] {
         assert!(said.contains(words), "{words}: {said}");

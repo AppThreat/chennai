@@ -226,6 +226,7 @@ impl App {
                 if made.is_some() {
                     self.bom_store = made;
                 }
+                self.renew_components();
                 // A list of results that is on the screen is about the last run.
                 if self.output.is_some() && self.detail_query_kind.as_deref() == Some(table::KIND) {
                     self.show_depscan(None);

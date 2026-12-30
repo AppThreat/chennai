@@ -27,11 +27,13 @@ use std::time::Instant;
 
 mod agent;
 mod chat;
+pub(crate) mod components;
 mod analysis;
 pub use analysis::Checking;
 mod command_line;
 mod completion;
 mod failure;
+mod explain;
 mod flows;
 mod conversation;
 mod depscan;
@@ -57,6 +59,7 @@ use waiting::Waiting;
 
 pub use completion::{Completing, Question, completion_words};
 pub use failure::Failure;
+pub use explain::{FlowWords, Words};
 pub use flows::{FlowPane, StepRow, step_rows_of};
 pub use history::History;
 pub use command_line::looks_like_dsl_or_command;
@@ -64,6 +67,7 @@ pub use chat::{Chat, ChatId, Progress as ChatProgress};
 pub use turns::{CONVERSATIONS_AT_ONCE, Places};
 pub use review::{About, Asking, Posting, ReviewPage, typed};
 pub use screen::Screen;
+pub use components::{Components, TreePage};
 pub use source::SourceText;
 pub use command_line::{help_text, map_atom_to_backend_tool, parse_flow_command};
 pub(crate) use command_line::parse_tool_args;
@@ -179,7 +183,7 @@ impl Panel {
 }
 
 /// Per-panel selection + scroll bookkeeping (used by the Summary and Output tables).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ListState {
     pub selected: usize,
     pub scroll: usize,
@@ -295,6 +299,10 @@ pub struct App {
     /// `(file, line)` groups expanded in the detail pane (consecutive same-line steps collapse by
     /// default; clicking a group header expands it).
     pub expanded_lines: HashSet<(String, i64)>,
+    /// What a model has said about flows and methods, and what it is asked now.
+    pub explanations: crate::agent::explain_flow::Explanations,
+    /// The pane that explains the chosen flow.
+    pub flow_words: explain::FlowWords,
     /// The flow id whose detail is currently shown, so `expanded_lines` resets on flow change.
     pub flow_detail_id: Option<i64>,
 
@@ -306,6 +314,8 @@ pub struct App {
     pub flow_rows_area: Option<Rect>,
     /// The area of the steps of a flow, for clicks and the wheel.
     pub flow_detail_area: Option<Rect>,
+    /// The area of the explanation of a flow, for clicks and the wheel.
+    pub flow_words_area: Option<Rect>,
     /// Screen rectangle of the agent transcript content area, for mouse scroll hit-testing.
     pub agent_transcript_area: Option<Rect>,
     /// Header-cell rects of the Output table, for click-to-sort hit-testing.
@@ -364,6 +374,8 @@ pub struct App {
     // BOM (CycloneDX SBOM) state.
     pub bom_store: Option<BomStore>,
     pub bom_generated: bool,
+    /// The components that `output` lists, when it lists those of the SBOM.
+    pub components: Option<Components>,
 
     // Loaded analysis backend (rusi/golem/kosi/dosai/blint).
     pub backend: Option<Box<dyn Backend>>,
@@ -490,12 +502,15 @@ impl App {
             flow_cancel: None,
             result_rx: None,
             expanded_lines: HashSet::new(),
+            explanations: Default::default(),
+            flow_words: Default::default(),
             flow_detail_id: None,
             should_quit: false,
             status: String::new(),
             summary_rows_area: None,
             flow_rows_area: None,
             flow_detail_area: None,
+            flow_words_area: None,
             agent_transcript_area: None,
             table_header_cells: Vec::new(),
             panel_rects: Vec::new(),
@@ -540,6 +555,7 @@ impl App {
             away: false,
             chat_apart: false,
             bom_store: None,
+            components: None,
             bom_generated: false,
             backend: None,
             bg_progress: Arc::new(Mutex::new(Vec::new())),

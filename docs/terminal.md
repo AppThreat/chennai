@@ -124,7 +124,7 @@ A command-line input at the bottom of the screen. Enter queries here to run them
 - Flow presets: `dataflows`, `reachables`, `cryptos`. Arguments such as `take=200` are for an atom only
 - Custom flow DSL: expressions containing `reachableByFlows` or `.df(` (atom mode only)
 - DSL prefix with `=`: forces raw eval mode (atom mode only)
-- BOM commands: `bom` or `bom <query>` for dependency display
+- BOM commands: `bom` or `bom <query>` for dependency display, `bom tree` or `bom tree <query>` for [what depends on what](sbom.md#the-dependency-tree)
 - Tool commands: `:<tool_name> key=value …` runs any agent tool directly (see [running tools directly](agent.md#running-tools-directly-tool))
 - Natural language: any free text is routed to the AI agent when the agent is enabled
 
@@ -139,6 +139,10 @@ Shows the findings until there is another result. The other results have these d
 Table view: Query results are shown as a scrollable, sortable table. Columns are sorted by pressing 1 through 9 or with a click on the heading. Filter rows with /. Press Enter to open a detail pane for a row. The detail pane shows node properties, a child table (arguments, parameters, locals), and source code side by side.
 
 Flow view: Data-flow paths are displayed as master-detail groups. Each group represents a source to sink path. Enter goes into the steps of a flow, where the arrow keys choose a step and Enter opens the steps on the same line. The code around the chosen step is shown with it. Sub-flows are shown with `s` and flows with a check or change on the way, marked `?`, can be hidden with `m`. The mark does not say that the check is enough.
+
+`e` in the flow view opens an explanation of the chosen flow in the place of the code: a diagram, whose input the value is, why the last call matters where the analysis tells, and the related flows. Those are the longer flow or its parts, flows that start or end at the same line, and flows that share a step or a method. `n` and `p` choose one, Enter goes to it, also when the list hides it, and Backspace goes back. With a model, `r` asks for an explanation in prose, which is never asked for by itself ([what is sent and kept](agent.md#explaining-a-data-flow)). A terminal does not draw the mermaid chart of an answer and shows its text diagram. Esc goes back to the flows and leaves the explanation open beside them, and `e` closes it. Call graphs are explained in [the desktop interface](desktop.md#explore).
+
+Dependency tree: `t` on the list of components, or `bom tree`, shows [what depends on what](sbom.md#the-dependency-tree). The details of the chosen component stand beside the tree, or below it on a narrow terminal, and say what brings it in.
 
 Agent view: The answer of the AI agent appears as it is written, in a transcript with thinking blocks, tool calls, and results. Tool results that return flow data can be installed into the flow view for further exploration.
 
@@ -305,11 +309,26 @@ How much runs at once is set in the `[limits]` table of `~/.config/chennai/confi
 | Fixes | `?`, Esc or `q` | Keys, back |
 | Dismiss reason | Enter, Esc, Backspace | Dismiss, do not dismiss, delete a character |
 | Data flows | Enter, Right, `l` | Go into the steps |
+| Data flows, flow steps | `e` | Open or close the explanation of the flow |
 | Flow steps | Up, Down, PageUp, PageDown, Home, End | Choose a step |
 | Flow steps | Enter | Open or close the steps of one line |
 | Flow steps | Left, `h`, Esc | Back to the list of flows |
+| Explanation | `r` | Ask the model to explain the flow, or to do it again |
+| Explanation | `n`, `p`, Enter | Choose the next or previous related flow, go to it |
+| Explanation | Backspace | Back to the flow that you came from |
+| Explanation | Up or `k`, Down or `j`, PageUp or `b`, PageDown or Space, Home or `g`, End or `G` | Scroll |
+| Explanation | Left, `h`, Esc, `e` | Back to the flows, close |
 | Tables | `/` | Filter the rows; Enter keeps the filter, Esc removes it |
 | Tables | `1` to `9` | Sort by that column, again to turn the order round |
+| Components | `t` | Show the components as a tree of what depends on what |
+| Dependency tree | Right or `l` | Unfold, then go into it, and into the details at the end |
+| Dependency tree | Left or `h` | Fold, then go to the component above |
+| Dependency tree | Enter | Unfold or fold, or go to where the component is unfolded |
+| Dependency tree | `+`, `-` | Unfold everything up to 5000 rows, fold everything |
+| Dependency tree | `/` | Search; Enter keeps it, Esc removes it |
+| Dependency tree | `i`, `t` | Go into the details, back to the list |
+| Beside the tree | Up or `k`, Down or `j`, PageUp or `b`, PageDown or Space, Home or `g`, End or `G` | Scroll the details |
+| Beside the tree | Left, `h`, `i`, Esc | Back to the tree |
 | Details | Right or `l`, Left or `h`, Esc | Enter the pane, return to the table, close |
 | Failure message | Up, Down, PageUp, PageDown, Esc | Scroll, close |
 | Agent | `c` | Stop the agent |

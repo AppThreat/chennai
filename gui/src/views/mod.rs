@@ -5,6 +5,7 @@ pub mod common;
 pub mod code;
 pub mod components;
 pub mod depscan;
+mod dependencies;
 mod detail;
 mod history;
 pub mod dialogs;

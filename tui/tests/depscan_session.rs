@@ -110,6 +110,19 @@ fn a_run_is_started_shown_stopped_and_found_again() {
     assert_eq!(components.columns.last().unwrap(), "Vulnerabilities");
     assert_eq!(components.rows[0].last().unwrap().v, "1");
 
+    // The list and the tree that are on the screen while it runs learn of what it found.
+    for command in ["bom", "bom tree"] {
+        session.app.depscan.found = None;
+        session.app.execute(command);
+        session.app.start_depscan(true).unwrap();
+        until(&mut session, |a| !a.depscan.is_running());
+        match session.app.tree_page() {
+            Some(page) => assert_eq!(page.view.tree.package(0).vulnerabilities[0].id, "CVE-2026-27205"),
+            None => assert_eq!(session.app.output.as_ref().unwrap().rows[0].last().unwrap().v, "1"),
+        }
+        assert_eq!(session.app.tree_page().is_some(), command == "bom tree");
+    }
+
     // A run that fails or is stopped leaves the results that are there.
     std::fs::write(tools.join("broken"), "").unwrap();
     session.app.execute(":depscan offline");

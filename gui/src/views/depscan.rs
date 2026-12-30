@@ -16,10 +16,16 @@ const DETAIL: f32 = 340.0;
 /// The most places that are listed of one row.
 const MOST_PLACES: usize = 30;
 
-/// The section with the switch between the packages and what dep-scan found.
+/// The section with the switch between the list of the components, their tree and what dep-scan found.
 pub fn page(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
     let open = s.components.security.open;
-    let switch = common::tabs(k, "components-as", "Show", &["Packages", "Security"], usize::from(open), |s, i, _| s.show_security(i == 1));
+    let at = if open { 2 } else { usize::from(s.components.tree.shown) };
+    let switch = common::tabs(k, "components-as", "Show the components as", &["List", "Tree", "Security"], at, |s, i, tx| {
+        s.show_security(i == 2);
+        if i < 2 {
+            s.show_as_tree(i == 1, tx);
+        }
+    });
     let shown = if open { view(s, k, cx) } else { components::view(s, k, cx) };
     col()
         .key("components-section")
@@ -366,6 +372,10 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Enter => s.open_security_row(tx),
         // A row that has the focus takes Enter for itself.
         Key::Text(t) if t == "o" => s.open_security_row(tx),
+        Key::Text(t) if t == "t" => {
+            s.show_security(false);
+            s.show_as_tree(true, tx);
+        }
         Key::Text(t) if t == "k" => s.move_result(-1, tx),
         Key::Text(t) if t == "j" => s.move_result(1, tx),
         _ => return false,

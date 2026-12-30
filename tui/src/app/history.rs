@@ -34,6 +34,7 @@ enum Content {
         visible: Vec<usize>,
         selected: (usize, usize),
         detail: Option<Box<(NodeDetail, Option<SourceText>)>>,
+        components: Option<Components>,
     },
     Flows {
         flows: FlowSet,
@@ -84,7 +85,9 @@ impl App {
     /// The view that is shown, as far as it can be come back to.
     fn identity(&self) -> Option<(Screen, u64)> {
         match self.screen() {
-            screen @ (Screen::Table | Screen::Flows) => Some((screen, self.result)),
+            // The list and the tree of the components are one place.
+            Screen::Table | Screen::Tree => Some((Screen::Table, self.result)),
+            Screen::Flows => Some((Screen::Flows, self.result)),
             screen @ (Screen::Findings | Screen::Agent) => Some((screen, 0)),
             Screen::Start | Screen::Failure => None,
         }
@@ -120,7 +123,7 @@ impl App {
         let mut content = match screen {
             Screen::Findings => Content::Findings { selected: 0, pane: Pane::List },
             Screen::Agent => Content::Agent { scroll: 0, follow: true },
-            Screen::Table => Content::Table {
+            Screen::Table | Screen::Tree => Content::Table {
                 table: self.output.clone()?,
                 kind: self.detail_query_kind.clone(),
                 view: self.view,
@@ -129,6 +132,7 @@ impl App {
                 visible: Vec::new(),
                 selected: (0, 0),
                 detail: None,
+                components: None,
             },
             Screen::Flows => Content::Flows {
                 flows: self.flows.clone()?,
@@ -153,7 +157,8 @@ impl App {
                 (*selected, *pane) = (self.findings.list.selected, self.findings.pane);
             }
             Content::Agent { scroll, follow } => (*scroll, *follow) = (self.chat.scroll, self.chat.auto_scroll),
-            Content::Table { filter, sort, visible, selected, detail, .. } => {
+            Content::Table { filter, sort, visible, selected, detail, components, .. } => {
+                components.clone_from(&self.components);
                 if visible.is_empty() || *filter != self.table_filter || *sort != self.table_sort {
                     visible.clone_from(&self.table_visible);
                 }
@@ -223,8 +228,9 @@ impl App {
             Content::Agent { scroll, follow } => {
                 (self.chat.scroll, self.chat.auto_scroll) = (*scroll, *follow);
             }
-            Content::Table { table, kind, view, filter, sort, visible, selected, detail } => {
+            Content::Table { table, kind, view, filter, sort, visible, selected, detail, components } => {
                 self.output = Some(table.clone());
+                self.components.clone_from(components);
                 self.detail_query_kind.clone_from(kind);
                 self.view = *view;
                 self.table_filter.clone_from(filter);

@@ -198,11 +198,38 @@ A graph of more than 150 nodes starts with the nodes of each file, or of each me
 into a group. A click, Enter or `o` opens a group, and `o` closes it again. At most 800 nodes are drawn. The view says
 when nodes are left out, and the list stays.
 
+`E` or Explain opens a panel that explains the chosen flow, or in a graph the chosen node. In a graph of data flows it is
+about a flow through the node, and in a call graph about the method and its calls. The panel stays open or closed until
+you change it, and is open at first in a window at least 1400 points wide. There it is beside the code of a flow. In a
+narrower window it takes the place of the code, and in a small one with a graph it is below the graph. `v` brings the
+code back.
+
+Without a model the panel has a diagram of the places, whose input the value is, why the last call matters where the
+analysis tells, whether there is a check on the way, and the related flows. With a model, `r` or Ask the model asks for
+an explanation in prose, with a diagram and a chart when the way is not a straight line. The answer says apart what the
+analysis shows and what the model infers. It gives no verdict and can be wrong. [What is sent and
+kept](agent.md#explaining-a-data-flow) is described with the agent.
+
+The related flows are found by comparing places, without a model: the longer flow or its parts, flows that start or end
+at the same line, and flows that share a step or a method. Each says why it is listed, and a click goes to it. A related
+flow that the list hides is listed again, which the window says. `b` or Back returns to the flow before. For a method the
+panel links to its callers and the methods that it calls.
+
 ### Components
 
 Components lists the software bill of materials with licences, package URLs, the vulnerabilities that the BOM names and the
 places in the code that use a component. The places are matched by package name, so an empty list does not
 show that a component is unused.
+
+The switch beside the search, or `t`, shows the components as a tree of what depends on what, when the BOM records it.
+A component is unfolded in one place only. Elsewhere it says "shown elsewhere", or "depends on itself, shown above" when
+it is part of a circle, and Enter goes to the place where it is unfolded. Right and Left unfold and fold, `+`
+unfolds everything up to 5000 rows and `-` folds it. A search leaves the components that match with the ways that lead
+to them. Components for which the BOM records no relation are listed apart at the end.
+
+In both views "What brings it in" says whether the project depends on the component directly or through others, and
+lists the shortest ways from the project to it. When the BOM records no dependencies, the tree says so and names the
+command that makes a BOM with them.
 
 ### Workflows
 

@@ -162,8 +162,11 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
                         let failure = Failure { what: "a command".into(), message: "it failed".into(), scroll: 0 };
                         s.app_mut().unwrap().failure = Some(failure);
                     }
-                    // Some keys are of the results of dep-scan.
-                    Section::Components => s.components.security.open = matches!(key, Key::Left | Key::Right | Key::Enter) || key == Key::Text("o".into()),
+                    // The keys of the list, of the tree and of the results of dep-scan.
+                    Section::Components => {
+                        s.show_security(key == Key::Text("o".into()));
+                        s.show_as_tree(!matches!(&key, Key::Text(t) if matches!(t.as_str(), "s" | "d")), tx);
+                    }
                     Section::Agent => s.app_mut().unwrap().chat.active = true,
                     // A patch is open, whose files and lines have keys.
                     // And an earlier run that was partial is chosen, for its coverage.

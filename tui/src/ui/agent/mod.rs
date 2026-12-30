@@ -105,6 +105,13 @@ fn render_nothing_yet(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
     }
 }
 
+/// Markdown of a model as lines, for a panel of `width` columns.
+pub(super) fn answer_lines(text: &str, theme: &Theme, width: usize) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    entries::markdown_lines(&mut lines, text, theme, width);
+    lines
+}
+
 /// How much of `text`, which starts outside a code block, reads the same whatever follows: up to
 /// the last whole line after which no code block and no table is open.
 fn settled(text: &str) -> usize {

@@ -144,6 +144,7 @@ impl App {
     /// Start at the last step, the dangerous call, when another flow was chosen, and read the
     /// file of the chosen step.
     pub fn follow_flow(&mut self) {
+        self.follow_flow_words();
         let Some(id) = self.selected_flow().map(|f| f.id) else {
             self.flow_pane = FlowPane::List;
             return;

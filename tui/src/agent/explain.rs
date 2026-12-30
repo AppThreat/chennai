@@ -178,9 +178,13 @@ pub fn happens(stop: &Stop<'_>, before: &Stop<'_>, code: &str) -> String {
 
 /// Why the weakness is dangerous.
 pub fn danger(f: &Finding) -> &'static str {
-    let cwe = f.cwe.as_deref().unwrap_or("");
+    danger_of(f.cwe.as_deref().unwrap_or("")).unwrap_or(impact(f.cwe.as_deref()))
+}
+
+/// Why a weakness of this CWE is dangerous, when there is a text about it.
+pub fn danger_of(cwe: &str) -> Option<&'static str> {
     let family = cwe_family(cwe);
-    DANGER.iter().find(|(k, _)| *k == cwe || *k == family).map_or(impact(f.cwe.as_deref()), |d| d.1)
+    DANGER.iter().find(|(k, _)| *k == cwe || *k == family).map(|d| d.1)
 }
 
 /// An example of the usual repair in the language of the file.

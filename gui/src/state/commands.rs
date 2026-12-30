@@ -21,6 +21,7 @@ impl State {
                     self.command(tx, |app| app.jump_to_finding(&finding));
                 }
             }
+            Request::DependencyTree(query) => self.find_in_tree(&query, tx),
             other => match self.hub.act(other) {
                 Some(Request::Workflows) => self.go(Section::Workflows),
                 Some(Request::Open) => crate::views::start::choose_folder(tx),

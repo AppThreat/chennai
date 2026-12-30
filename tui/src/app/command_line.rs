@@ -288,9 +288,15 @@ impl App {
         if lower == "bom" || lower == ":bom" || lower.starts_with("bom ") || lower.starts_with(":bom ") {
             let filter = t.split_once(' ').map(|(_, rest)| rest.trim().to_string())
                 .filter(|s| !s.is_empty());
+            let tree = filter.as_deref().and_then(|f| f.strip_prefix("tree")).filter(|q| q.is_empty() || q.starts_with(' '));
+            if let Some(query) = tree {
+                self.repl.record(&t, "dependency tree".into(), self.bom_store.is_some());
+                self.show_dependency_tree(query.trim());
+                return;
+            }
             self.repl.record(&t, "BOM components loaded".into(), true);
             self.show_bom_table(filter.as_deref());
-            self.status = format!("BOM: {} components", self.bom_store.as_ref().map(|s| s.total_components).unwrap_or(0));
+            self.status = format!("BOM: {} components, t shows what depends on what", self.bom_store.as_ref().map(|s| s.total_components).unwrap_or(0));
             return;
         }
 
@@ -662,6 +668,7 @@ pub fn help_text(agent_enabled: bool, backend_name: Option<&str>) -> String {
 
     s.push_str("\nOther:\n");
     s.push_str("  bom [filter]                 Show the CycloneDX SBOM components\n");
+    s.push_str("  bom tree [words]             What depends on what, and what brings a component in\n");
     s.push_str("  :memory list                 List per-project facts (also: show <n>, forget <n>, save [<n>], prune)\n");
     if crate::config::Config::memory_store().0 == crate::config::MemoryStore::GitNotes {
         s.push_str("                               With facts in git notes also: search <word>, import\n");

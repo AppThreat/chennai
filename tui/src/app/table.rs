@@ -148,10 +148,6 @@ impl App {
 
     pub(crate) fn show_bom_store_table(&mut self, store: &BomStore) {
         let mut rows = Vec::new();
-        // dep-scan says what is known of a package when it has looked at them.
-        let looked = self.depscan.found.clone().filter(|f| f.parts.iter().any(|p| {
-            p.kind == crate::depscan::PartKind::Vulnerabilities && p.state == crate::depscan::State::Assessed
-        }));
         for idx in &store.filtered_component_indices {
             if let Some(row) = store.components.get(*idx) {
                 rows.push(vec![
@@ -161,20 +157,16 @@ impl App {
                     crate::model::Cell { v: row.purl_display().to_string(), k: String::new() },
                     crate::model::Cell { v: row.license_display().to_string(), k: String::new() },
                 ]);
-                if let (Some(found), Some(cells)) = (&looked, rows.last_mut()) {
-                    cells.push(crate::model::Cell { v: found.known_of(row.purl_display()).to_string(), k: "num".into() });
-                }
             }
         }
 
-        let mut columns: Vec<String> = vec![
+        let columns = vec![
             "Type".into(),
             "Name".into(),
             "Version".into(),
             "PURL".into(),
             "License".into(),
         ];
-        columns.extend(looked.map(|_| "Vulnerabilities".to_string()));
 
         let table = ResultTable {
             title: format!("BOM Components ({})", store.total_components),
@@ -186,6 +178,8 @@ impl App {
 
         self.view = None;
         self.install_table(table, None);
+        self.components = Some(Components::new(store.filtered_component_indices.clone()));
+        self.count_vulnerabilities();
         self.status = format!("BOM: {} components, {} dependencies, {} services",
             store.total_components, store.total_dependencies, store.total_services);
         self.focus = Panel::Output;
