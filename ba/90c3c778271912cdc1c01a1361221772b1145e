@@ -1,0 +1,103 @@
+docs/desktop.md
+  s_0f33bf7bd9852c::t_4fc2d4b72f20b3 254-255
+docs/project-files.md
+  s_0f33bf7bd9852c::t_d7f46435bdc633 5
+docs/sbom.md
+  s_0f33bf7bd9852c::t_87229399ecc8f7 47,49,51-55
+docs/terminal.md
+  s_0f33bf7bd9852c::t_8ed8c87249dc1e 128,148
+gui/src/state/components.rs
+  s_d9484b000d276e::t_904d1f15b3af52 16-18,41-42
+gui/src/state/depscan.rs
+  s_d9484b000d276e::t_505dd192d6111b 76-77,79
+gui/src/views/components.rs
+  s_d9484b000d276e::t_63c4da15c91a02 257-258
+gui/src/views/depscan.rs
+  s_d9484b000d276e::t_2735cd13c9a1ab 61-62,97-114,161-166,281,302,320-321,328,366
+gui/tests/security.rs
+  s_d9484b000d276e::t_b92b345dc96622 25,28,65,98-132,167,198-201,204,216-220,237
+tui/src/agent/audit.rs
+  s_d9484b000d276e::t_6bce6b0b6ff4fc 632,866
+tui/src/agent/change.rs
+  s_d9484b000d276e::t_a3e1bdd8be6132 147
+tui/src/agent/explain_flow.rs
+  s_d9484b000d276e::t_f92ced984bd08d 216
+tui/src/agent/fence.rs
+  s_d9484b000d276e::t_78150256afe468 1-49
+tui/src/agent/mod.rs
+  s_d9484b000d276e::t_08e245b3e00e51 31
+tui/src/agent/patch/mod.rs
+  s_d9484b000d276e::t_dc4ba6d882229c 392,429
+tui/src/agent/patch/tests.rs
+  s_d9484b000d276e::t_72ee5a38a5c6cf 177
+tui/src/agent/review.rs
+  s_d9484b000d276e::t_1131de1ea12435 487,561
+tui/src/app.rs
+  s_0f33bf7bd9852c::t_78796936af31de 378-379,563
+tui/src/app/components.rs
+  s_d9484b000d276e::t_8d48f2b1b6ea59 20-23,96-97,153,155,159,163-190,400,472-529
+tui/src/app/depscan.rs
+  s_d9484b000d276e::t_695295cbde9733 18-21,24,51-52,54,78-79,81-82,93-117,150-151,166,168-171,196-197,204-210,247-249,252,256-257,308-309,342,344-347
+tui/src/app/history.rs
+  s_0f33bf7bd9852c::t_89cfbabe58b3ad 233-234
+tui/src/app/table.rs
+  s_0f33bf7bd9852c::t_6e0e39a78f47ff 147-149,184
+tui/src/bom/generator.rs
+  s_0f33bf7bd9852c::t_13232c14705f77 2,260-261,269-270,275,328
+tui/src/bom/made.rs
+  s_0f33bf7bd9852c::t_9566ffbf62cd15 1-110
+tui/src/bom/mod.rs
+  s_0f33bf7bd9852c::t_7b54878e7057c4 4
+tui/src/bom/tree/view.rs
+  s_0f33bf7bd9852c::t_eaa09fbd00d7d3 175,192-195
+tui/src/depscan/assess.rs
+  s_d9484b000d276e::t_5b77601c2cffd6 127-130,133-136,138,140,143-145,150-151,162-168,170,184-185,207-219,231-243,433-437,440-445,449,452-453,457,463,473-491,494-495,507,509-522,525,534,543-558,560,563-564,568,571-572,587-589,598
+tui/src/depscan/kept.rs
+  s_0f33bf7bd9852c::t_13f417a3098c6e 37,39-42,69,75-82,129-133,149-155
+tui/src/depscan/table.rs
+  s_d9484b000d276e::t_ffb6b09cb6f143 30-31,60
+tui/src/depscan/tests.rs
+  s_d9484b000d276e::t_20059753edbb30 8,58-69,100,117,127,161,173-174,181-275
+tui/src/evidence/mod.rs
+  s_0f33bf7bd9852c::t_059589496bf334 151,166-168,174-180,182-186,190,194-195
+tui/src/evidence/results.rs
+  s_0f33bf7bd9852c::t_b351fdeb8412da 132-136
+tui/src/hub/jobs.rs
+  s_0f33bf7bd9852c::t_f3aca172ccaea0 504
+tui/src/palette.rs
+  s_0f33bf7bd9852c::t_3053332173a59a 243
+tui/src/reviews/model.rs
+  s_d9484b000d276e::t_0544821049b4b5 152
+tui/src/session/layout.rs
+  s_0f33bf7bd9852c::t_7a6594f84f747b 180,365-366
+tui/src/startup/deferred.rs
+  s_0f33bf7bd9852c::t_d75c53013c9741 137,159
+tui/tests/depscan_real.rs
+  s_d9484b000d276e::t_ace4e815478e4f 21
+tui/tests/depscan_session.rs
+  s_d9484b000d276e::t_7eedae6e79fa17 29-34,100,104,111-113,125,134-164
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ba90c3c778271912cdc1c01a1361221772b1145e",
+  "prompts": {},
+  "sessions": {
+    "s_0f33bf7bd9852c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24138b17-40ef-4d85-88ba-847259d59d5a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    },
+    "s_d9484b000d276e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b0f0680a-0f29-43a1-9d7d-1ef4caf423c6",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
