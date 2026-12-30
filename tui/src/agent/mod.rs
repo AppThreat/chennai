@@ -28,6 +28,7 @@ pub mod budget;
 pub mod coverage;
 pub mod diff;
 pub mod explain;
+pub mod explain_flow;
 pub mod export;
 pub mod ground;
 pub mod group;

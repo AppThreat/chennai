@@ -210,6 +210,13 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
             Own::Tree if s.has_call_tree() => s.show_call_tree(tx),
             Own::Tree => s.toast("Choose a method that calls others, in a table of methods.", tx),
             Own::Code => s.toggle_graph_code(tx),
+            Own::Explain => {
+                s.go(crate::state::Section::Explore);
+                match s.can_explain() {
+                    true => s.toggle_explainer(tx),
+                    false => s.toast("Explore shows no data flow and no graph.", tx),
+                }
+            }
             Own::Fit => s.fit_graph(tx),
             Own::Find => {
                 if let Some(shown) = s.graph_shown_mut() {

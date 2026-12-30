@@ -91,6 +91,8 @@ pub const KEYS: &[Line] = &[
     line(EXPLORE, "e", "Show the code in Files", &["e"]),
     line(EXPLORE, "Up  Down  Left  Right", "Choose a flow and its step", &["Up", "Down", "Left", "Right"]),
     line(EXPLORE, "s  m", "Parts of flows, flows with a check", &["s", "m"]),
+    line(EXPLORE, "E", "Explain the flow or the node, or close the explanation", &["E"]),
+    line(EXPLORE, "r  b", "In the explanation: ask the model, go back to the flow before", &["r", "b"]),
     line(EXPLORE, "Esc", "Close what failed or the row, cancel a request", &["Escape"]),
     line(EXPLORE, "g", "Show a result as a graph, or as its list", &["g"]),
     line(EXPLORE, "Up  Down  Left  Right", "In a graph: follow edges or step aside, Shift pans", &[]),

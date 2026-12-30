@@ -78,6 +78,10 @@ fn app_in(context: Context) -> App {
             app.flows = Some(FlowSet::default());
             app.flow_pane = if context == Context::Flows { FlowPane::List } else { FlowPane::Steps };
         }
+        Context::FlowWords => {
+            app = crate::ui::flows_app();
+            app.toggle_flow_words();
+        }
         Context::Agent => app.chat.transcript.push(AgentEntry::Text("answer".into())),
         Context::Failure => app.failure = Some(crate::app::Failure { what: String::new(), message: "no".into(), scroll: 0 }),
         Context::Repl | Context::EmptyRepl => app.focus = Panel::Repl,
@@ -190,6 +194,32 @@ fn a_question_mark_after_text_is_text() {
     }
     assert_eq!(app.repl.text(), "why?");
     assert!(app.help.is_none());
+}
+
+#[test]
+fn the_explanation_of_a_flow_leads_to_related_flows_and_back() {
+    let mut app = app_in(Context::Flows);
+    app.flows = crate::ui::flows_app().flows;
+    app.new_flows();
+    app.show_subflows = false;
+    app.recompute_flow_visible();
+    assert_eq!(app.flow_visible, [0]);
+    press(&mut app, KeyCode::Char('e'));
+    assert!(contexts(&app).contains(&Context::FlowWords));
+    // The part of the flow is hidden until it is gone to.
+    press(&mut app, KeyCode::Enter);
+    assert_eq!((app.flow_visible.len(), app.flow_state.selected), (2, 1));
+    assert!(app.status.contains("Parts of longer flows are listed now"), "{}", app.status);
+    assert!(screen(&mut app, 140, 40).contains("The longer flow that this one is a part of"));
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(app.flow_state.selected, 0);
+    // The keys go back to the list, and the pane follows it.
+    press(&mut app, KeyCode::Esc);
+    assert!(app.flow_words.open && contexts(&app).contains(&Context::Flows));
+    press(&mut app, KeyCode::Down);
+    assert!(app.words_of_flow().unwrap().related.list[0].reason.starts_with("The longer flow"));
+    press(&mut app, KeyCode::Char('e'));
+    assert!(!app.flow_words.open);
 }
 
 #[test]
