@@ -238,13 +238,13 @@ fn file(s: &State, k: &Kit, width: f32) -> El {
                 .filter_map(|(i, h)| {
                     let line = h.line?;
                     let kind = if Some(line) == s.files.line { MarkKind::Chosen } else { MarkKind::Other };
-                    Some(Mark { line, kind, label: (i + 1).to_string() })
+                    Some(Mark { line, kind, role: Default::default(), label: (i + 1).to_string() })
                 })
                 .chain(
                     s.files
                         .line
                         .filter(|line| !here.iter().any(|h| h.line == Some(*line)))
-                        .map(|line| Mark { line, kind: MarkKind::Chosen, label: String::new() }),
+                        .map(|line| Mark { line, kind: MarkKind::Chosen, role: Default::default(), label: String::new() }),
                 )
                 .collect();
             code::pressable(s, CODE, doc.clone(), marks, Some(State::open_finding_at))

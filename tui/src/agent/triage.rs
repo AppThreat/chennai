@@ -4,7 +4,7 @@
 //! looked at: the statements of its path and of its other sources. When one of them changes, the
 //! decision no longer counts and the finding is back. Decisions lie sealed in `.chen/triage.json`,
 //! so a project cannot come with its own findings dismissed. A baseline file counts only when the
-//! user names it.
+//! user names it. The decisions about data flows that belong to no finding lie in the same file.
 
 use crate::shared::places;
 use super::AgentCtx;
@@ -69,15 +69,23 @@ impl Triage {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Decision {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Decision {
     #[serde(flatten)]
-    triage: Triage,
+    pub(crate) triage: Triage,
     /// [`code_digest`] of the finding when it was decided.
-    code: String,
+    pub(crate) code: String,
     /// For whoever reads the file. Nothing depends on it.
-    title: String,
-    place: String,
+    pub(crate) title: String,
+    pub(crate) place: String,
+}
+
+/// A change of one entry of the file, from what it is expected to be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Swap {
+    pub(crate) key: String,
+    pub(crate) from: Option<Decision>,
+    pub(crate) to: Option<Decision>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -162,26 +170,61 @@ impl Decisions {
     /// Write what was decided here into the file of the project. What others decided in the
     /// meantime stays.
     pub fn save(&self, root: &Path) -> Result<(), String> {
+        Self::change(root, |decisions| {
+            for key in &self.changed {
+                decisions.put(key, self.kept.get(key).cloned());
+            }
+        })
+    }
+
+    /// Put each entry of `swaps` in the place of the one that it expects. One that is no longer there,
+    /// because someone else decided since, stays. Returns the entries that were found.
+    pub(crate) fn swap(root: &Path, swaps: &[Swap]) -> Result<Vec<Option<Decision>>, String> {
+        if swaps.is_empty() {
+            return Ok(Vec::new());
+        }
+        Self::change(root, |decisions| {
+            let mut found = Vec::new();
+            for swap in swaps {
+                let there = decisions.kept.get(&swap.key).cloned();
+                if there == swap.from && swap.from != swap.to {
+                    decisions.put(&swap.key, swap.to.clone());
+                }
+                found.push(there);
+            }
+            found
+        })
+    }
+
+    /// Change the file of the project, which nobody else does at the same time. Without a change it is
+    /// not written.
+    fn change<T>(root: &Path, act: impl FnOnce(&mut Self) -> T) -> Result<T, String> {
         let path = Self::path(root);
         seal::refuse_links(&path)?;
         std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| format!("{}: {e}", path.display()))?;
         crate::session::layout::ignore(root);
         let _one_change = seal::lock(&path);
         let mut decisions = Self::load(root)?;
-        for fingerprint in &self.changed {
-            match self.kept.get(fingerprint) {
-                Some(decision) => decisions.kept.insert(fingerprint.clone(), decision.clone()),
-                None => decisions.kept.remove(fingerprint),
-            };
+        let done = act(&mut decisions);
+        if decisions.changed.is_empty() {
+            return Ok(done);
         }
         seal::write(&path, &decisions.to_text()?)?;
         #[cfg(test)]
         WRITES.with(|writes| writes.set(writes.get() + 1));
-        seal::read(&path).map(drop).ok_or_else(|| {
+        seal::read(&path).map(|_| done).ok_or_else(|| {
             "there is no key to seal the decisions with, so they will not be used: the home directory \
              cannot be written"
                 .into()
         })
+    }
+
+    fn put(&mut self, key: &str, decision: Option<Decision>) {
+        self.changed.insert(key.to_string());
+        match decision {
+            Some(decision) => self.kept.insert(key.to_string(), decision),
+            None => self.kept.remove(key),
+        };
     }
 
     /// Write the decisions as a file that `--baseline` takes.
@@ -220,6 +263,16 @@ impl Decisions {
     pub fn clear(&mut self, finding: &Finding) -> bool {
         self.changed.insert(finding.fingerprint.clone());
         self.kept.remove(&finding.fingerprint).is_some()
+    }
+
+    /// The entry of a finding, by its fingerprint, or of a data flow, whose keys are made by
+    /// [`crate::flows::decide`]. Those begin with `flow:`, which no fingerprint does.
+    pub(crate) fn entry(&self, key: &str) -> Option<&Decision> {
+        self.kept.get(key)
+    }
+
+    pub(crate) fn has_flows(&self) -> bool {
+        self.kept.keys().any(|key| key.starts_with("flow:"))
     }
 
     /// Record as known every finding without another decision that reports would show, and those
@@ -288,7 +341,7 @@ pub fn apply_to(ctx: &AgentCtx) -> Applied {
 
 /// The reason that a finding has when a file named with `--baseline` lists it. The decision is not in
 /// the project then, and nobody can take it back there.
-const FROM_FILE: &str = "listed in the file of --baseline";
+pub(crate) const FROM_FILE: &str = "listed in the file of --baseline";
 
 /// Attach the decisions to the findings of a run. The first of `all` that has one wins.
 pub fn apply(findings: &mut FindingSet, all: &[&Decisions], root: Option<&str>) -> Applied {

@@ -104,6 +104,14 @@ impl ComponentRow {
         self.component.description.as_deref().unwrap_or("-")
     }
 
+    /// What tells the component from others when several SBOMs name it.
+    pub(super) fn identity(&self) -> String {
+        let known = self.component.purl.as_ref().or(self.component.bom_ref.as_ref());
+        known.cloned().unwrap_or_else(|| {
+            format!("{}:{}:{}", self.component.component_type, self.name_display(), self.version_display())
+        })
+    }
+
     pub fn crypto_algorithm(&self) -> Option<String> {
         self.component
             .crypto_properties
@@ -285,19 +293,7 @@ impl BomStore {
         let mut old_to_new: HashMap<usize, usize> = HashMap::new();
 
         for (i, comp) in self.components.iter().enumerate() {
-            let key = comp
-                .component
-                .purl
-                .clone()
-                .or_else(|| comp.component.bom_ref.clone())
-                .unwrap_or_else(|| {
-                    format!(
-                        "{}:{}:{}",
-                        comp.component.component_type,
-                        comp.name_display(),
-                        comp.version_display()
-                    )
-                });
+            let key = comp.identity();
 
             if let Some(&existing_idx) = seen.get(&key) {
                 let existing: &mut ComponentRow = &mut merged[existing_idx];
@@ -353,9 +349,9 @@ impl BomStore {
         self.total_components = self.components.len();
         self.total_services = self.services.len();
         self.total_crypto = self.crypto_assets.len();
-        self.total_formulas = bom.formulation.as_ref().map(|f| f.len()).unwrap_or(0);
-        self.total_dependencies = bom.dependencies.as_ref().map(|d| d.len()).unwrap_or(0);
-        self.total_vulnerabilities = bom.vulnerabilities.as_ref().map(|v| v.len()).unwrap_or(0);
+        self.total_formulas += bom.formulation.as_ref().map_or(0, Vec::len);
+        self.total_dependencies += bom.dependencies.as_ref().map_or(0, Vec::len);
+        self.total_vulnerabilities += bom.vulnerabilities.as_ref().map_or(0, Vec::len);
     }
 
     pub fn search_components(&mut self, query: &str) {
@@ -512,62 +508,6 @@ impl BomStore {
     }
 
     #[cfg(test)]
-    pub fn resolve_ref(&self, ref_field: &str) -> String {
-        for row in &self.components {
-            if row.component.bom_ref.as_deref() == Some(ref_field) {
-                return format!("{} {}", row.name_display(), row.version_display());
-            }
-        }
-        for row in &self.services {
-            if row.service.bom_ref.as_deref() == Some(ref_field) {
-                return row.name_display().to_string();
-            }
-        }
-        if ref_field.len() > 80 {
-            format!("{}…", &ref_field[..77])
-        } else {
-            ref_field.to_string()
-        }
-    }
-
-    #[cfg(test)]
-    pub fn dependency_roots(&self) -> Vec<String> {
-        let mut roots = Vec::new();
-        let dep_children: std::collections::HashSet<String> = self
-            .bom_files
-            .iter()
-            .flat_map(|bf| bf.bom.dependencies.as_deref().unwrap_or_default())
-            .flat_map(|d| d.depends_on.as_deref().unwrap_or_default())
-            .cloned()
-            .collect();
-
-        for bf in &self.bom_files {
-            if let Some(ref deps) = bf.bom.dependencies {
-                for d in deps {
-                    if !dep_children.contains(&d.ref_field) {
-                        roots.push(d.ref_field.clone());
-                    }
-                }
-            }
-        }
-        roots
-    }
-
-    #[cfg(test)]
-    pub fn dependency_children(&self, ref_field: &str) -> Vec<String> {
-        for bf in &self.bom_files {
-            if let Some(ref deps) = bf.bom.dependencies {
-                for d in deps {
-                    if d.ref_field == ref_field {
-                        return d.depends_on.clone().unwrap_or_default();
-                    }
-                }
-            }
-        }
-        Vec::new()
-    }
-
-    #[cfg(test)]
     pub fn get_component_by_ref(&self, ref_field: &str) -> Option<(usize, &ComponentRow)> {
         self.components
             .iter()
@@ -600,23 +540,6 @@ impl BomStore {
         }
 
         parts.join(" · ")
-    }
-
-    #[cfg(test)]
-    pub fn dependency_tree(&self, ref_field: &str) -> Vec<(String, u32)> {
-        let mut result = Vec::new();
-        let mut stack = vec![(ref_field.to_string(), 0u32)];
-        let mut seen = std::collections::HashSet::new();
-        while let Some((current_ref, depth)) = stack.pop() {
-            if !seen.insert(current_ref.clone()) {
-                continue;
-            }
-            result.push((current_ref.clone(), depth));
-            for child in self.dependency_children(&current_ref) {
-                stack.push((child, depth + 1));
-            }
-        }
-        result
     }
 }
 
@@ -734,6 +657,23 @@ mod tests {
     use super::*;
     use std::io::Write;
     use tempfile::NamedTempFile;
+
+    #[test]
+    fn several_files_are_counted_together_also_with_a_list_of_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, tools: &str| {
+            let bom = format!(
+                r#"{{"bomFormat":"CycloneDX","specVersion":"1.4","metadata":{{"tools":{tools}}},
+                    "dependencies":[{{"ref":"{name}"}}],"vulnerabilities":[{{"id":"{name}"}}]}}"#
+            );
+            std::fs::write(dir.path().join(format!("{name}.cdx.json")), bom).unwrap();
+        };
+        write("old", r#"[{"vendor":"cyclonedx","name":"cdxgen","version":"9.0.0"}]"#);
+        write("new", r#"{"components":[{"type":"application","name":"cdxgen"}]}"#);
+        let mut store = BomStore::new();
+        assert_eq!(store.load_path(dir.path()).unwrap(), 2);
+        assert_eq!((store.total_dependencies, store.total_vulnerabilities), (2, 2));
+    }
 
     fn sample_bom_json() -> &'static str {
         r#"{
@@ -990,40 +930,6 @@ mod tests {
     }
 
     #[test]
-    fn test_dependency_roots_and_children() {
-        let mut tmp = NamedTempFile::new().unwrap();
-        tmp.write_all(sample_bom_json().as_bytes()).unwrap();
-
-        let mut store = BomStore::new();
-        store.load_path(tmp.path()).unwrap();
-
-        let roots = store.dependency_roots();
-        assert!(!roots.is_empty());
-        let crypto_root = roots.iter().find(|r| r.contains("crypto:openssl-aes"));
-        assert!(crypto_root.is_some());
-
-        let children = store.dependency_children("crypto:openssl-aes");
-        assert!(!children.is_empty());
-        assert!(children.contains(&"pkg:npm/express@4.18.0".to_string()));
-    }
-
-    #[test]
-    fn test_resolve_ref() {
-        let mut tmp = NamedTempFile::new().unwrap();
-        tmp.write_all(sample_bom_json().as_bytes()).unwrap();
-
-        let mut store = BomStore::new();
-        store.load_path(tmp.path()).unwrap();
-
-        let resolved = store.resolve_ref("pkg:npm/express@4.18.0");
-        assert!(resolved.contains("express"));
-        assert!(resolved.contains("4.18.0"));
-
-        let resolved = store.resolve_ref("svc:api");
-        assert!(resolved.contains("api-gateway"));
-    }
-
-    #[test]
     fn test_summary() {
         let mut tmp = NamedTempFile::new().unwrap();
         tmp.write_all(sample_bom_json().as_bytes()).unwrap();
@@ -1116,17 +1022,5 @@ mod tests {
 
         store.search_components("LIBRARY");
         assert_eq!(store.filtered_components_count(), 1);
-    }
-
-    #[test]
-    fn test_dependency_tree() {
-        let mut tmp = NamedTempFile::new().unwrap();
-        tmp.write_all(sample_bom_json().as_bytes()).unwrap();
-
-        let mut store = BomStore::new();
-        store.load_path(tmp.path()).unwrap();
-
-        let tree = store.dependency_tree("crypto:openssl-aes");
-        assert!(tree.iter().any(|(r, _)| r == "pkg:npm/express@4.18.0"));
     }
 }

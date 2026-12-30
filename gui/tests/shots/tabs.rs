@@ -2,12 +2,8 @@
 //! are only made when asked for:
 //!
 //! ```text
-//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test tabs_shots -- --ignored
+//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots tabs:: -- --ignored
 //! ```
-
-mod support;
-#[path = "support/model.rs"]
-mod model;
 
 use chennai::config::Config;
 use chennai_gui::app::{MIN, SIZE, app_sized};
@@ -15,10 +11,10 @@ use chennai_gui::state::settings::Theme;
 use chennai_gui::state::agent::Mark;
 use chennai_gui::state::explore::Restored;
 use chennai_gui::state::{Section, State};
-use model::server;
+use crate::model::server;
 use rune::Tx;
 use std::path::PathBuf;
-use support::*;
+use crate::support::*;
 
 macro_rules! frames {
     ($stepper:ident) => {

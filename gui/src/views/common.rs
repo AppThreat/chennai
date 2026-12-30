@@ -4,7 +4,7 @@ use chennai::agent::finding::Severity;
 use chennai::agent::markdown::visible;
 use crate::state::State;
 use rune::{Color, El, Tx, col, row, text};
-use rune_kit::Kit;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 /// A page that has nothing to show, with what that means.
 pub fn empty(k: &Kit, key: &str, title: &str, what: &str) -> El {
@@ -18,6 +18,16 @@ pub fn empty(k: &Kit, key: &str, title: &str, what: &str) -> El {
         .padding(24.0)
         .child(text(title.to_string()).font(k.ty.body_medium).color(k.c.text_base))
         .child(text(what.to_string()).font(k.ty.ui).color(k.c.text_muted).wrap().max_w(440.0))
+}
+
+/// The way to try again where the code could not be analyzed.
+pub fn analyze_again(k: &Kit, key: &str) -> El {
+    Button::new("Analyze again")
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .on_press(State::analyze_again)
+        .build(k)
+        .key(key.to_string())
 }
 
 /// The colour of a severity. The word is always shown with it.

@@ -134,7 +134,7 @@ pub(crate) fn finish_start(app: &mut App, opened: Opened) {
             } else {
                 if bom_store.loaded {
                     app.status = format!("BOM loaded ({} components) — type 'bom' to view", bom_store.total_components);
-                    app.bom_store = Some(bom_store);
+                    app.set_bom(bom_store);
                 } else {
                     app.status = bom_tip.unwrap_or_else(|| "Atom ready. No BOM found.".into());
                 }
@@ -145,7 +145,10 @@ pub(crate) fn finish_start(app: &mut App, opened: Opened) {
             // An atom that was not read is not compared with the code or replaced unasked.
             app.analysis.due = false;
             // The Output panel and the findings say it in full, with what to do.
-            if let Ok(mut tasks) = app.bg_progress.lock() {
+            // Where the atom was not made, there was nothing to open, and the reason is there already.
+            if let Ok(mut tasks) = app.bg_progress.lock()
+                && !tasks.iter().any(|t| t.name == "atom" && matches!(t.status, BgStatus::Failed(_)))
+            {
                 let said = why.strip_prefix("engine ").unwrap_or(&why).to_string();
                 tasks.push(BgTaskInfo { name: "engine".into(), status: BgStatus::Failed(said) });
             }
@@ -153,7 +156,7 @@ pub(crate) fn finish_start(app: &mut App, opened: Opened) {
         }
         Opened::WithoutAtom { bom_store, backend } => {
             if bom_store.loaded {
-                app.bom_store = Some(*bom_store);
+                app.set_bom(*bom_store);
             }
             if app.backend.is_none() {
                 app.backend = backend;

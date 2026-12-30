@@ -155,6 +155,17 @@ impl Findings {
         self.chosen = None;
     }
 
+    /// Say that the findings or the decisions are others than before.
+    pub(crate) fn touch(&mut self) {
+        static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        self.revision = LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    }
+
+    /// The number of the state of the findings and decisions, see [`Findings::touch`].
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Note where the list put the choice, to tell it from a choice made by hand.
     pub(super) fn landed(&mut self) {
         self.put = self.selected().map(|f| f.id.clone());
@@ -195,6 +206,7 @@ impl Findings {
         if let Some(id) = wanted {
             self.choose(&id);
         }
+        self.touch();
     }
 
     /// Make the list for findings that a test put into `all`.

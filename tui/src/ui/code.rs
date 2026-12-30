@@ -3,7 +3,8 @@
 use super::draw;
 use super::theme::Theme;
 use crate::highlight::{Kind, Mark};
-use ratatui::style::{Modifier, Style};
+use crate::marks::Role;
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 pub fn style_of(kind: Kind, theme: &Theme) -> Style {
@@ -51,11 +52,46 @@ pub fn numbered(
     width: usize,
     bar: Option<Style>,
 ) -> Line<'static> {
+    row(theme, None, number, digits, code, width, bar)
+}
+
+/// [`numbered`] for the code around a path, with a column before the number for the mark of the
+/// step that is on the line.
+pub fn on_path(
+    theme: &Theme,
+    mark: Span<'static>,
+    number: usize,
+    digits: usize,
+    code: Vec<Span<'static>>,
+    width: usize,
+    bar: Option<Style>,
+) -> Line<'static> {
+    row(theme, Some(mark), number, digits, code, width, bar)
+}
+
+/// The mark of the steps that are on one line: that of the one that matters most, or a space.
+pub fn mark_of(theme: &Theme, roles: impl Iterator<Item = Role>, sink: Color) -> Span<'static> {
+    match roles.max().unwrap_or_default() {
+        Role::Other => Span::raw(" "),
+        role => draw::role_mark(theme, role, sink),
+    }
+}
+
+fn row(
+    theme: &Theme,
+    mark: Option<Span<'static>>,
+    number: usize,
+    digits: usize,
+    code: Vec<Span<'static>>,
+    width: usize,
+    bar: Option<Style>,
+) -> Line<'static> {
     let (style, number_style) = match bar {
         Some(_) => (theme.chosen_line(), Style::default().fg(theme.text).add_modifier(Modifier::BOLD)),
         None => (Style::default(), Style::default().fg(theme.faint)),
     };
-    let mut spans = vec![Span::styled(format!("{number:digits$} "), number_style)];
+    let mut spans: Vec<Span> = mark.into_iter().collect();
+    spans.push(Span::styled(format!("{number:digits$} "), number_style));
     spans.extend(code);
     draw::filled(spans, width, style, bar)
 }

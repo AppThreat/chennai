@@ -148,13 +148,26 @@ fn render_nothing_asked(frame: &mut Frame, app: &App, theme: &Theme, area: Rect)
     let (headline, detail, keys): (String, &str, &[(&str, &str)]) = if running {
         let asked = one_line(&app.asked);
         (format!("{turning} Running {asked}"), "The answer is shown here.", &[("Tab", "next panel")])
+    } else if app.is_making_atom() {
+        (
+            format!("{turning} Making the atom of the code"),
+            "This project is not analyzed yet. Findings come when the atom is made. The bar at the top shows what \
+             runs: cdxgen lists the packages, then atom reads the code. Queries can be typed already and wait for it.",
+            &[("^P", "search"), ("?", "keys")],
+        )
     } else if app.init_phase == InitPhase::Starting {
         (format!("{turning} Getting the project ready"), "Queries can be typed already.", &[("^P", "search")])
+    } else if app.non_atom {
+        (
+            "Nothing was asked yet".to_string(),
+            "The findings of the rules and the views need no model. For questions in words, :settings shows what is missing.",
+            &[("f", "findings"), ("v", "views"), ("^P", "search"), ("?", "keys")],
+        )
     } else {
         (
             "Nothing was asked yet".to_string(),
-            "Open a row of the summary or type a query in the REPL.",
-            &[("Enter", "open row"), ("d", "data flows"), ("^P", "search")],
+            "Open a row of the summary, or type a query below. :settings shows the model and the theme.",
+            &[("f", "findings"), ("v", "views"), ("d", "data flows"), ("^P", "search"), ("?", "keys")],
         )
     };
     let detail = crate::views::wrap(detail, width);
@@ -167,8 +180,8 @@ pub(super) fn render_output_table(frame: &mut Frame, app: &mut App, theme: &Them
     let inner = Framed::new(area, "", focused).inner();
 
     let Some(table) = app.output.as_ref() else {
-        let show_questions = app.non_atom
-            || (!app.starter_questions.is_empty() && app.agent_enabled);
+        // Without a model there is nobody to ask, and before the atom is made nothing to ask about.
+        let show_questions = app.agent_enabled && !app.is_making_atom() && (app.non_atom || !app.starter_questions.is_empty());
         if show_questions {
             super::agent::render_starters(frame, app, theme, inner, app.focus == Panel::Output);
         } else {

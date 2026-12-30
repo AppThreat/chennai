@@ -27,7 +27,7 @@ fn the_code_of_a_finding_is_highlighted() {
         app.open_findings(dir.path(), vec![finding("One", ("a.go", 2), Severity::High, &[("a.go", 2, "run(1)")])]);
         let screen = drawn(&mut app, &theme, width, height);
         let lines = lines_of(&screen);
-        let row = lines.iter().position(|l| l.contains("\u{258c}2     return run(1)")).unwrap_or_else(|| {
+        let row = lines.iter().position(|l| l.contains("\u{258c} 2     return run(1)")).unwrap_or_else(|| {
             panic!("{width}x{height}:\n{}", lines.join("\n"))
         });
         let column = lines[row].find("return").map(|at| lines[row][..at].chars().count()).unwrap();

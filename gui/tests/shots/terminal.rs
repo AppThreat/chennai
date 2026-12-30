@@ -2,7 +2,7 @@
 //! are only made when asked for, and nothing is opened or written outside of a temporary folder:
 //!
 //! ```text
-//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots_terminal -- --ignored
+//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots terminal:: -- --ignored
 //! ```
 
 use chennai_gui::app::{MIN, SIZE, app_sized};

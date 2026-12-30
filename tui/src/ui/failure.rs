@@ -84,6 +84,7 @@ pub fn render_start_problem(frame: &mut Frame, app: &mut App, theme: &Theme, are
     lines.push(Line::styled("What to do next", bold));
     let folder = app.source_root.as_deref().unwrap_or("<folder>");
     for step in [
+        "Type :analyze to try again, or press S outside the input.".to_string(),
         format!("chennai doctor {folder}  says which analyzer or program is missing."),
         format!("chennai analyze {folder}  makes the analysis and shows all messages."),
         "Start chennai again with --debug to see what it runs.".to_string(),
@@ -94,7 +95,7 @@ pub fn render_start_problem(frame: &mut Frame, app: &mut App, theme: &Theme, are
         title: " Start ".to_string(),
         headline: "There is no analysis of the code",
         lines,
-        keys: &[("^P", "search")],
+        keys: &[("Tab", "to the input"), ("^P", "search")],
         // The keys and the wheel that move in the Output panel scroll the reason.
         scroll: app.output_state.selected,
     };

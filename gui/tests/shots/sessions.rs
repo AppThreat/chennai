@@ -4,15 +4,13 @@
 //! ```text
 //! CHENNAI_GUI_PROJECTS=/copy/one:/copy/two:/copy/three:/copy/four \
 //!     CHENNAI_GUI_SHOTS=/path/for/the/pictures \
-//!     cargo test --test session_shots -- --ignored --nocapture
+//!     cargo test --test shots sessions:: -- --ignored --nocapture
 //! ```
 //!
 //! The projects are opened as the program opens them, which writes their analysis into them. The
 //! workflows are those of a script, so that no model is asked anything.
 
 #![cfg(unix)]
-
-mod support;
 
 use chennai::hub::{Start, Status};
 use chennai_gui::app::{MIN, SIZE, app_sized};

@@ -40,6 +40,7 @@ pub fn items(recent: &[PathBuf]) -> Vec<MenuItem<State>> {
     });
     let mut items = vec![
         file(key(MenuItem::new("Open folder...", |_, tx| views::start::choose_folder(tx)), "mod+o")),
+        file(MenuItem::new("Open file...", |_, tx| views::start::choose_file(tx))),
         file(MenuItem::submenu("Open recent", projects).enabled(!recent.is_empty())),
         file(key(open_only("New tab", |s, tx| s.new_tab(tx)), "mod+t")),
         // It takes the chord of the system's entry, and does the same without a tab to close.

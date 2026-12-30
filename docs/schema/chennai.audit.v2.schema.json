@@ -1288,7 +1288,8 @@
             "service",
             "ai",
             "package",
-            "host"
+            "host",
+            "memory"
           ]
         },
         "assessed": {

@@ -2,6 +2,8 @@
 
 use super::super::State;
 use chennai::app::{StepRow, step_rows_of};
+use chennai::flows::decide::Work;
+use chennai::flows::scope::{Listed, Scope};
 use chennai::model::{Flow, FlowSet, FlowStep};
 use chennai::present::{Spot, csv_field};
 use rune::Tx;
@@ -20,6 +22,8 @@ pub struct FlowsShown {
     pub hide_mitigated: bool,
     /// The lines whose steps are all listed.
     pub open: HashSet<(String, i64)>,
+    /// The ticked flows, and which are set aside.
+    pub work: Work,
 }
 
 impl FlowsShown {
@@ -32,21 +36,48 @@ impl FlowsShown {
             show_subflows: false,
             hide_mitigated: false,
             open: HashSet::new(),
+            work: Work::default(),
         };
         shown.relist();
         shown
     }
 
-    fn relist(&mut self) {
+    pub(super) fn relist(&mut self) {
         self.listed = self
             .set
             .flows
             .iter()
             .enumerate()
+            .filter(|(i, _)| !self.work.hides(*i))
             .filter(|(_, f)| (self.show_subflows || f.sub_flow_of.is_none()) && !(self.hide_mitigated && f.has_check()))
             .map(|(i, _)| i)
             .collect();
         self.choose(0);
+    }
+
+    /// List the flows again. The chosen flow and its step stay while the flow is listed, and else the
+    /// flow that takes its place is chosen.
+    pub(super) fn relist_around(&mut self) {
+        let (flow, step, open) = (self.chosen_index(), self.step, self.open.clone());
+        let at = self.flow;
+        self.relist();
+        match self.listed.iter().position(|i| Some(*i) == flow) {
+            Some(at) => (self.flow, self.step, self.open) = (at, step, open),
+            None => self.choose(at),
+        }
+    }
+
+    /// Which flows are listed and which of them is chosen, for the words that say it.
+    pub fn counts(&self) -> Listed {
+        Listed::of_work(&self.set, self.flow, self.listed.len(), &self.work)
+    }
+
+    /// The flows that a graph of this scope shows, as indexes into the set.
+    pub fn in_scope(&self, scope: Scope) -> Vec<usize> {
+        match scope {
+            Scope::One => self.listed.get(self.flow).copied().into_iter().collect(),
+            Scope::All => self.listed.clone(),
+        }
     }
 
     pub fn chosen(&self) -> Option<&Flow> {
@@ -91,19 +122,33 @@ impl FlowsShown {
 
 impl State {
     /// Read and centre the code of the chosen step.
-    fn follow_step(&mut self, tx: &mut Tx) {
+    pub(super) fn follow_step(&mut self, tx: &mut Tx) {
         let Some(project) = self.hub.project(self.shown) else { return };
         let spot = self.explore.flows().and_then(FlowsShown::spot);
         self.explore.show(spot, &project, &self.jobs);
         self.explore.doc.center(tx);
+        self.follow_explained();
     }
 
     pub fn choose_flow(&mut self, flow: usize, tx: &mut Tx) {
         let Some(shown) = self.explore.flows_mut() else { return };
         shown.choose(flow);
         let at = shown.flow;
-        tx.scroll_into_view_in("explore-flows", format!("flow-{at}"));
+        tx.scroll_into_view_in("explore-flows", format!("flow-row-{at}"));
         self.follow_step(tx);
+        self.follow_choice(tx);
+    }
+
+    /// Show only the chosen flow as a graph, or all that are listed.
+    pub fn toggle_flow_scope(&mut self, tx: &mut Tx) {
+        self.set_flow_scope(self.explore.flow_scope.other(), tx);
+    }
+
+    pub fn set_flow_scope(&mut self, scope: Scope, tx: &mut Tx) {
+        if self.explore.flow_scope != scope {
+            self.explore.flow_scope = scope;
+            self.follow_flows(tx);
+        }
     }
 
     pub fn move_flow(&mut self, by: isize, tx: &mut Tx) {
@@ -154,8 +199,9 @@ impl State {
 
     pub fn copy_steps(&mut self, tx: &mut Tx) {
         if let Some(shown) = self.explore.flows() {
+            let aside = shown.chosen_index().is_some_and(|i| shown.work.aside(i).is_some());
             tx.copy(shown.steps_csv());
-            self.toast("Copied the steps as CSV", tx);
+            self.toast(if aside { "Copied the steps as CSV. The flow is set aside" } else { "Copied the steps as CSV" }, tx);
         }
     }
 }

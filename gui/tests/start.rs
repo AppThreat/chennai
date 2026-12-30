@@ -171,3 +171,96 @@ fn the_chosen_project_stays_chosen_when_the_sorted_list_arrives() {
     wait(&mut rt, |rt| rt.state.known.read);
     assert_eq!(rt.state.listed_projects()[rt.state.known.chosen].path, api);
 }
+
+/// Begin a start that ends as `why`.
+fn ends_with(rt: &mut rune::Runtime<State>, folder: &std::path::Path, why: &'static str) {
+    let folder = folder.to_path_buf();
+    rt.state.jobs.handle().unwrap().update(move |s, tx| {
+        s.hub.open_with(&folder, move |_, _| Err(why.to_string()));
+        s.switch_project(0, tx);
+        s.start.begin(folder);
+        s.tick(tx);
+    });
+    wait(rt, |rt| matches!(rt.state.start.phase, Phase::Failed(_)));
+}
+
+#[test]
+fn the_welcome_page_says_what_can_be_opened() {
+    let rt = start(State::default());
+    assert!(has(&rt, "open-folder") && has(&rt, "open-file") && has(&rt, "open-settings") && has(&rt, "guide"));
+    let said = tree(&rt);
+    for words in ["A source folder", "Kotlin", "A package", "A program", "An atom"] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+}
+
+#[test]
+fn a_declined_atom_is_not_a_failure_and_is_offered_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = start(State::default());
+    ends_with(&mut rt, dir.path(), chennai::startup::asking::DECLINED);
+    let said = tree(&rt);
+    for words in ["is not analyzed", "Make the atom", "An atom is a file with a map of the code"] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+    assert!(!said.contains("cancelled") && !said.contains("No findings") && !has(&rt, "nav-findings"), "{said}");
+    // The atom is agreed to with the button, so the start is begun again. It can be over already, as
+    // the folder has no code.
+    click(&mut rt, "retry");
+    let declined = matches!(&rt.state.start.phase, Phase::Failed(why) if chennai::startup::asking::is_declined(why));
+    assert!(!declined && rt.state.start.phase != Phase::Welcome, "{:?}", rt.state.start.phase);
+}
+
+#[test]
+fn only_an_atom_that_is_being_made_is_said_to_be_made() {
+    use chennai::app::{BgStatus, BgTaskInfo};
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = start(State::default());
+    let folder = dir.path().to_path_buf();
+    rt.state.jobs.handle().unwrap().update(move |s, tx| {
+        s.hub.open_with(&folder, move |_, host| {
+            host.confirm("Go on?");
+            Err("given up".to_string())
+        });
+        s.switch_project(0, tx);
+        s.start.begin(folder);
+    });
+    wait(&mut rt, |rt| has(rt, "answer-yes"));
+    // The question takes the title, but not the words about the atom.
+    for (name, status, made) in [
+        ("cdxgen", BgStatus::Running, false),
+        ("golem", BgStatus::Running, false),
+        ("atom", BgStatus::Running, true),
+        ("atom", BgStatus::Done, false),
+    ] {
+        rt.state.jobs.handle().unwrap().update(move |s, _| s.start.tasks(&[BgTaskInfo { name: name.into(), status }]));
+        settle(&mut rt);
+        assert_eq!(has(&rt, "being-made"), made, "{name}: {}", tree(&rt));
+    }
+}
+
+#[test]
+fn a_code_that_could_not_be_analyzed_is_said_so_and_shows_no_findings() {
+    use chennai::app::{BgStatus, BgTaskInfo};
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = start(State::default());
+    let folder = dir.path().to_path_buf();
+    rt.state.jobs.handle().unwrap().update(move |s, tx| {
+        s.hub.open_with(&folder, move |_, host| {
+            host.confirm("Make it?");
+            Err("atom failed: java was not found".to_string())
+        });
+        s.switch_project(0, tx);
+        s.start.begin(folder);
+        s.start.tasks(&[BgTaskInfo { name: "atom".into(), status: BgStatus::Running }]);
+    });
+    wait(&mut rt, |rt| has(rt, "answer-yes"));
+    assert!(has(&rt, "being-made"));
+    click(&mut rt, "answer-yes");
+    wait(&mut rt, |rt| matches!(rt.state.start.phase, Phase::Failed(_)));
+    let said = tree(&rt);
+    for words in ["could not be analyzed", "java was not found", "nothing is known about its findings", "Try again"] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+    assert!(!has(&rt, "nav-findings") && !said.contains("No findings"));
+}

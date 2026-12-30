@@ -3,12 +3,12 @@
 //! The places are worked out on a thread.
 
 use super::State;
-use super::explore::Data;
+use super::explore::{Data, FlowsShown};
 use super::export::Job;
 use chennai::layout::{self, Input};
 use chennai::agent::markdown::visible;
 use chennai::graph::{Graph, Node};
-use chennai::model::FlowSet;
+use chennai::model::{Flow, FlowSet};
 use chennai::present::Spot;
 use rune::{TextEdit, Tx};
 use rune_kit::ZoomPan;
@@ -30,36 +30,7 @@ const READABLE: f32 = 0.75;
 /// The most characters of a label.
 const LABEL: usize = 120;
 
-/// What a node is, as far as it is told apart on screen.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Role {
-    #[default]
-    Other,
-    Check,
-    Source,
-    Sink,
-}
-
-impl Role {
-    fn of(kind: &str) -> Role {
-        match kind {
-            "source" => Role::Source,
-            "sink" => Role::Sink,
-            "sanitizer" | "check" | "validation" => Role::Check,
-            _ => Role::Other,
-        }
-    }
-
-    /// The word that says it, with the colour.
-    pub fn word(self) -> Option<&'static str> {
-        match self {
-            Role::Source => Some("source"),
-            Role::Sink => Some("sink"),
-            Role::Check => Some("check"),
-            Role::Other => None,
-        }
-    }
-}
+pub use chennai::marks::Role;
 
 /// Where the graph of a result comes from.
 #[derive(Clone)]
@@ -74,8 +45,15 @@ pub enum Source {
 fn of_listed(set: &FlowSet, listed: &[usize]) -> Graph {
     let flows = listed.iter().filter_map(|&i| set.flows.get(i)).cloned().collect();
     let mut graph = Graph::of_flows(&FlowSet { title: set.title.clone(), flows, ..set.clone() });
-    graph.cut = set.capped;
+    // That the search stopped at a limit says nothing about a flow that it found.
+    graph.cut = set.capped && listed.len() > 1;
     graph
+}
+
+/// The place of the chosen step, by which its node is found.
+fn step_of(flows: &FlowsShown) -> Option<(String, u32, String)> {
+    let step = flows.chosen_step()?;
+    Some((step.file.clone(), u32::try_from(step.line).unwrap_or(0), step.code.clone()))
 }
 
 /// The node at this line of a graph of flows, the one with this code when the line has several.
@@ -84,6 +62,11 @@ fn node_at(graph: &Graph, (file, line, code): &(String, u32, String)) -> Option<
     let first = here.next()?;
     let same = std::iter::once(first).chain(here).find(|n| n.label == *code);
     Some(same.unwrap_or(first).id.clone())
+}
+
+/// The first step of a flow that is drawn as this node.
+fn step_at(flow: &Flow, node: &Node) -> Option<usize> {
+    flow.steps.iter().position(|s| s.file == node.file && s.line == i64::from(node.line) && s.code == node.label)
 }
 
 /// A node as it is drawn: one of the graph, or several as one.
@@ -383,6 +366,11 @@ impl GraphShown {
         }
     }
 
+    /// The graph, once its source gave it.
+    pub fn graph(&self) -> Option<&Arc<Graph>> {
+        self.graph.as_ref()
+    }
+
     /// Whether no node is chosen whose code can be shown: none at all, or one in a closed group.
     fn code_hidden(&self) -> bool {
         let chosen = self.view.as_ref().zip(self.chosen_item());
@@ -452,6 +440,7 @@ impl State {
             if let Some(outcome) = self.explore.results.get_mut(at) {
                 outcome.as_graph = false;
             }
+            self.follow_explained();
             return;
         }
         if !self.has_graph() || self.graph().is_some_and(|g| !g.tree) {
@@ -459,15 +448,13 @@ impl State {
         }
         // The call tree of a method gives way to the graph of the result.
         let kept = self.explore.results.get(at).and_then(|o| o.graph.as_deref()).is_some_and(|g| !g.tree);
+        let scope = self.explore.flow_scope;
         let source = match self.explore.flows() {
             _ if kept => None,
-            Some(f) => Some(Source::Flows(f.set.clone(), f.listed.clone())),
+            Some(f) => Some(Source::Flows(f.set.clone(), f.in_scope(scope))),
             None => self.graph_job().map(|job| Source::Asked(Box::new(job))),
         };
-        let at_step = self.explore.flows().and_then(|f| f.chosen_step()).map(|s| {
-            let line = u32::try_from(s.line).unwrap_or(0);
-            (s.file.clone(), line, s.code.clone())
-        });
+        let at_step = self.explore.flows().and_then(step_of);
         let Some(outcome) = self.explore.results.get_mut(at) else { return };
         if !kept {
             let Some(source) = source else { return };
@@ -506,6 +493,15 @@ impl State {
 
     /// Show or hide the code beside the graph.
     pub fn toggle_graph_code(&mut self, _: &mut Tx) {
+        // The explanation gives its place to the code.
+        let (width, _) = self.window.get();
+        let covered = self.explains() && width < crate::views::explore::BOTH;
+        if covered {
+            self.explaining = Some(false);
+            self.explore.code_flipped = width < crate::views::explore::NARROW;
+            self.follow_explained();
+            return;
+        }
         self.explore.code_flipped = !self.explore.code_flipped;
     }
 
@@ -549,13 +545,32 @@ impl State {
         let Some(outcome) = self.explore.results.get_mut(self.explore.at) else { return };
         let (Data::Flows(f), Some(graph)) = (&outcome.data, outcome.graph.as_deref_mut()) else { return };
         if matches!(graph.source, Source::Flows(..)) {
-            graph.source = Source::Flows(f.set.clone(), f.listed.clone());
-            // The nodes are numbered anew, so none of them is chosen.
-            (graph.graph, graph.view, graph.chosen, graph.at_step) = (None, None, None, None);
+            graph.source = Source::Flows(f.set.clone(), f.in_scope(self.explore.flow_scope));
+            // The nodes are numbered anew, so the chosen one is found again by its step.
+            (graph.graph, graph.view, graph.chosen, graph.at_step) = (None, None, None, step_of(f));
             if outcome.as_graph {
                 self.lay_out_graph();
-                tx.focus(crate::views::explore::GRAPH, false);
+                // A decision that was made on another page leaves the focus there.
+                if self.section == super::Section::Explore {
+                    tx.focus(crate::views::explore::GRAPH, false);
+                }
             }
+        }
+    }
+
+    /// Another flow was chosen: a graph of one flow shows that one, and in a graph of all flows its
+    /// step is chosen.
+    pub(super) fn follow_choice(&mut self, tx: &mut Tx) {
+        let Some(outcome) = self.explore.results.get_mut(self.explore.at) else { return };
+        let (Data::Flows(f), Some(graph)) = (&outcome.data, outcome.graph.as_deref_mut()) else { return };
+        let Source::Flows(_, shown) = &graph.source else { return };
+        if *shown != f.in_scope(self.explore.flow_scope) {
+            return self.follow_flows(tx);
+        }
+        graph.at_step = step_of(f);
+        graph.chosen = graph.graph.as_ref().zip(graph.at_step.as_ref()).and_then(|(g, at)| node_at(g, at));
+        if outcome.as_graph {
+            self.reveal_chosen(tx);
         }
     }
 
@@ -643,6 +658,7 @@ impl State {
 
     /// Show the code of the chosen node beside the graph.
     fn follow_node(&mut self, tx: &mut Tx) {
+        self.follow_explained();
         let Some(shown) = self.graph() else { return };
         let item = shown.chosen_item().and_then(|i| shown.view.as_ref().map(|v| &v.items[i]));
         let spot = item.filter(|i| i.members == 0).map(|i| (i.file.clone(), i.line));
@@ -653,11 +669,39 @@ impl State {
         self.explore.doc.center(tx);
     }
 
-    /// Choose the item at `at`, or none.
+    /// Where the chosen node is on each listed flow that passes it: the place of the flow in the list
+    /// and that of the step in the flow. Empty when the graph is not one of flows.
+    pub fn flows_through_node(&self) -> Vec<(usize, usize)> {
+        let (Some(flows), Some(graph)) = (self.explore.flows(), self.graph()) else { return Vec::new() };
+        let node = graph.chosen.as_ref().zip(graph.graph()).and_then(|(id, g)| g.nodes.iter().find(|n| n.id == *id));
+        let Some(node) = node.filter(|_| matches!(graph.source, Source::Flows(..))) else { return Vec::new() };
+        let step = |i: usize| step_at(flows.set.flows.get(i)?, node);
+        flows.listed.iter().enumerate().filter_map(|(row, &i)| Some((row, step(i)?))).collect()
+    }
+
+    /// Choose a flow through the chosen node, so that what is explained and what the commands are about
+    /// is on it. The chosen flow stays when it passes the node.
+    fn flow_follows_node(&mut self) {
+        let through = self.flows_through_node();
+        let Some(shown) = self.explore.flows_mut() else { return };
+        let own = through.iter().find(|(row, _)| *row == shown.flow);
+        let Some(&(row, step)) = own.or(through.first()) else { return };
+        if row != shown.flow {
+            shown.open.clear();
+        }
+        (shown.flow, shown.step) = (row, step);
+        let at = step_of(shown);
+        if let Some(graph) = self.graph_shown_mut() {
+            graph.at_step = at;
+        }
+    }
+
+    /// Choose the item at `at`, or none. In a graph of flows this chooses a flow through it too.
     pub fn choose_node(&mut self, at: Option<usize>, tx: &mut Tx) {
         let Some(shown) = self.graph_shown_mut() else { return };
         let id = at.and_then(|at| shown.view.as_ref()?.items.get(at)).map(|i| i.id.clone());
         shown.chosen = id;
+        self.flow_follows_node();
         self.follow_node(tx);
         self.reveal_chosen(tx);
     }
@@ -802,7 +846,6 @@ impl State {
         let Some(shown) = self.graph_shown_mut() else { return };
         let matches = shown.matches();
         let Some(graph) = shown.graph.clone() else { return };
-        let Some(view) = shown.view.clone() else { return };
         if matches.is_empty() {
             return;
         }
@@ -812,7 +855,29 @@ impl State {
             Some(a) => matches.iter().position(|&m| m > a).unwrap_or(0),
             None => 0,
         };
-        let node = &graph.nodes[matches[shown.found]];
+        let id = graph.nodes[matches[shown.found]].id.clone();
+        self.show_node(&id, tx);
+    }
+
+    /// Choose the step of the list of flows in their graph.
+    pub(super) fn show_step_in_graph(&mut self, tx: &mut Tx) {
+        let step = self.explore.flows().and_then(|f| f.chosen_step());
+        let at = step.map(|s| (s.file.clone(), u32::try_from(s.line).unwrap_or(0), s.code.clone()));
+        let Some(shown) = self.graph_shown_mut() else { return };
+        shown.at_step = at;
+        // A graph that is still made finds it when it has come.
+        let node = shown.graph.as_ref().zip(shown.at_step.as_ref()).and_then(|(g, at)| node_at(g, at));
+        if let Some(id) = node {
+            self.show_node(&id, tx);
+        }
+    }
+
+    /// Choose the node with this id, opening its group when it is in a closed one.
+    pub(super) fn show_node(&mut self, id: &str, tx: &mut Tx) {
+        let Some(shown) = self.graph_shown_mut() else { return };
+        let Some(graph) = shown.graph.clone() else { return };
+        let Some(view) = shown.view.clone() else { return };
+        let Some(node) = graph.nodes.iter().find(|n| n.id == id) else { return };
         if view.items.iter().any(|i| i.id == node.id) {
             shown.chosen = Some(node.id.clone());
             self.follow_node(tx);

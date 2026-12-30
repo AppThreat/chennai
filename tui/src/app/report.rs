@@ -3,6 +3,7 @@
 use super::*;
 use crate::agent::markdown::{code_span, fence, inline, visible};
 use crate::config::{Config, MemoryStore};
+use crate::flows::decide::Aside;
 use crate::memory::command::{self, About, Filter};
 use crate::memory::notes::Place;
 use crate::memory::record::Origin;
@@ -93,7 +94,7 @@ impl App {
         } else if let Some(table) = &self.output {
             body.push_str(&table_markdown(table));
         } else if let Some(flows) = &self.flows {
-            body.push_str(&flows_markdown(flows));
+            body.push_str(&flows_markdown(flows, &self.aside_of(flows)));
         }
 
         body
@@ -121,7 +122,8 @@ impl App {
             Screen::Findings => self.listed_findings_markdown(),
             Screen::Agent => transcript_markdown(&self.chat.transcript),
             Screen::Table => self.output.as_deref().map(table_markdown).unwrap_or_default(),
-            Screen::Flows => self.flows.as_ref().map(flows_markdown).unwrap_or_default(),
+            Screen::Tree => self.tree_page().map(|p| p.view.markdown()).unwrap_or_default(),
+            Screen::Flows => self.flows.as_ref().map(|f| flows_markdown(f, &self.aside_of(f))).unwrap_or_default(),
             Screen::Start | Screen::Failure => String::new(),
         };
         if content.is_empty() {
@@ -129,6 +131,11 @@ impl App {
             return;
         }
         self.write_report(reports_dir, &content);
+    }
+
+    /// Which of the shown flows are set aside. All of them are written, also those that are not listed.
+    fn aside_of(&self, flows: &FlowSet) -> Aside {
+        self.flow_work.work.aside_among(0..flows.flows.len())
     }
 
     /// Write the answer of the agent, whatever is shown now. This is done once for each answer.
@@ -291,12 +298,16 @@ pub(crate) fn table_markdown(table: &ResultTable) -> String {
     out
 }
 
-pub(crate) fn flows_markdown(flows: &FlowSet) -> String {
+pub(crate) fn flows_markdown(flows: &FlowSet, aside: &Aside) -> String {
     let mut out = format!("## {}\n\n_Total: {} flow(s)_\n\n", inline(&flows.title), flows.total);
-    for flow in &flows.flows {
+    out.extend(aside.words().map(|words| format!("_{words}_\n\n")));
+    for (at, flow) in flows.flows.iter().enumerate() {
         out.push_str(&format!("### Flow {}: {} to {}\n\n", flow.id, code_span(&flow.source), code_span(&flow.sink)));
         if flow.has_check() {
             out.push_str("A check or a change of the value is on this flow. Whether it is enough was not judged.\n\n");
+        }
+        if let Some(words) = aside.here.get(&at) {
+            out.push_str(&format!("Set aside, {}.\n\n", inline(words)));
         }
         for step in &flow.steps {
             let place = code_span(&format!("{}:{}", step.file, step.line));

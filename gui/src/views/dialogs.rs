@@ -207,9 +207,30 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
                 None => s.toast("No file is shown in Files", tx),
             },
             Own::Graph => s.palette_graph(tx),
+            Own::FlowScope if s.graph().is_some() && s.explore.flows().is_some() => s.toggle_flow_scope(tx),
+            Own::FlowScope => s.toast("Show data flows as a graph first, with g.", tx),
+            Own::FlowDismiss | Own::FlowInvestigate | Own::FlowRestore | Own::FlowAside => {
+                if s.explore.flows().is_none() {
+                    return s.toast("Explore shows no data flows.", tx);
+                }
+                s.go(Section::Explore);
+                match own {
+                    Own::FlowDismiss => s.ask_flow_reason(tx),
+                    Own::FlowInvestigate => s.investigate_flows(tx),
+                    Own::FlowRestore => s.restore_flows(tx),
+                    _ => s.toggle_aside(tx),
+                }
+            }
             Own::Tree if s.has_call_tree() => s.show_call_tree(tx),
             Own::Tree => s.toast("Choose a method that calls others, in a table of methods.", tx),
             Own::Code => s.toggle_graph_code(tx),
+            Own::Explain => {
+                s.go(crate::state::Section::Explore);
+                match s.can_explain() {
+                    true => s.toggle_explainer(tx),
+                    false => s.toast("Explore shows no data flow and no graph.", tx),
+                }
+            }
             Own::Fit => s.fit_graph(tx),
             Own::Find => {
                 if let Some(shown) = s.graph_shown_mut() {
@@ -342,6 +363,9 @@ pub fn toasts(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .on_close(move |s: &mut State| s.toasts.retain(|t| t.id != id));
         if toast.file {
             shown = shown.action(k, "Show in folder", false, State::show_export);
+        }
+        if toast.model {
+            shown = shown.action(k, "Model settings", false, State::open_model_settings);
         }
         region.toast(shown.build(k))
     });
@@ -482,11 +506,12 @@ struct Floating {
 
 /// Everything that is modal, the last one on top. What is above the page is drawn from here only,
 /// so what the keys are told about is what is seen. [`super::view`] checks that in debug builds.
-const FLOATING: [Floating; 18] = [
+const FLOATING: [Floating; 19] = [
     Floating { open: more_open, draw: |s, k, layer| super::detail::more_menu(s).build_overlay(k, layer) },
     Floating { open: super::export::menu_open, draw: |s, k, layer| super::export::menu(s).build_overlay(k, layer) },
     Floating { open: |s| s.export.again.is_some(), draw: super::export::again },
     Floating { open: |s| s.findings.reason.is_some(), draw: reason },
+    Floating { open: |s| s.explore.flow_reason.is_some(), draw: super::explore::flow_reason },
     Floating { open: |s| s.link.is_some(), draw: link },
     Floating { open: |s| s.keys_shown, draw: keys },
     Floating { open: |s| s.palette.open.is_some(), draw: palette },

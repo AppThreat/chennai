@@ -1,7 +1,7 @@
 //! The palette: one searchable list of the actions, views, commands and tools that there are for
 //! the open analysis, each with a description in plain words.
 
-use crate::app::{App, Panel};
+use crate::app::{App, Panel, Screen};
 use crate::commands::COMMANDS;
 use crate::findings::{severity_name, short_title};
 use crate::agent::finding::Finding;
@@ -54,6 +54,11 @@ impl Entry {
             Does::Act(_, action) => Some(*action),
             _ => None,
         }
+    }
+
+    /// Whether it is about the data flows that the terminal interface shows.
+    pub fn of_flows(&self) -> bool {
+        matches!(&self.does, Does::Act(Context::Flows, _))
     }
 
     /// The name without the key of the terminal.
@@ -218,10 +223,13 @@ fn entries(app: &App) -> Vec<Entry> {
         if decides && (!app.showing_findings() || app.round.is_some()) {
             continue;
         }
+        if binding.context == Context::Flows && app.screen() != Screen::Flows {
+            continue;
+        }
         if binding.action == Action::Triage && (app.findings.all.is_empty() || app.round.is_some()) {
             continue;
         }
-        let name = format!("{} ({})", action_name(binding.action), binding.shown());
+        let name = format!("{} ({})", name_of(binding.context, binding.action), binding.shown());
         entries.push(Entry::new(name, binding.what, Does::Act(binding.context, binding.action)));
     }
     if app.engine.is_some() {
@@ -233,11 +241,29 @@ fn entries(app: &App) -> Vec<Entry> {
     if app.bom_store.as_ref().is_some_and(|s| s.loaded) {
         let what = "The components of the software bill of materials";
         entries.push(Entry::new("Bill of materials", what, Does::Run("bom".into())));
+        let what = "Which component depends on which, and what brings one in";
+        entries.push(Entry::new("Dependency tree", what, Does::Run("bom tree".into())));
+    }
+    for (name, what, line) in [
+        ("dep-scan: results", "Vulnerabilities, memory safety and post-quantum transition", ":depscan"),
+        ("dep-scan: scan the project", crate::depscan::NETWORK_SHORT, ":depscan scan"),
+        ("dep-scan: scan without the network", "With the vulnerability database that is there", ":depscan offline"),
+        ("dep-scan: scan with a fresh SBOM", "Made with cdxgen first, in place of one that came with the project", ":depscan fresh"),
+        ("dep-scan: stop", "End the scan and keep the results from before", ":depscan stop"),
+    ] {
+        // Starting and stopping are offered in turn.
+        let fits = line == ":depscan" || (line == ":depscan stop") == app.depscan.is_running();
+        if fits {
+            entries.push(Entry::new(name, what, Does::Run(line.into())));
+        }
     }
     entries.push(Entry::new("Project memory", "Facts that were noted about the project", Does::Run(":memory list".into())));
+    entries.push(Entry::new("Settings", "The theme, the provider, the model and the file that they are in", Does::Run(":settings".into())));
     entries.push(Entry::new("Session files", "What chennai keeps in the project, and what can be removed", Does::Run(":session".into())));
     entries.push(Entry::new("Clear the session", "Remove the answers and the commands so far", Does::Run("/clear".into())));
-    if app.agent_enabled {
+    if !app.agent_enabled {
+        entries.push(Entry::new("Agent: no model is set", "Show what is missing and where it is set", Does::Run(":settings".into())));
+    } else {
         for question in &app.starter_questions {
             entries.push(Entry::new(format!("Ask: {}", question.label), &question.command, Does::Run(question.command.clone())));
         }
@@ -327,6 +353,14 @@ fn tool_words(name: &str) -> Option<&'static str> {
     })
 }
 
+fn name_of(context: Context, action: Action) -> &'static str {
+    match (context, action) {
+        (Context::Flows, Action::Dismiss) => "Dismiss the flows",
+        (Context::Flows, Action::Undo) => "Open flows again, or undo",
+        _ => action_name(action),
+    }
+}
+
 fn action_name(action: Action) -> &'static str {
     match action {
         Action::Help => "Keys",
@@ -340,6 +374,10 @@ fn action_name(action: Action) -> &'static str {
         Action::Explain => "Explain the finding",
         Action::Accept => "Accept the finding",
         Action::Dismiss => "Dismiss the finding",
+        Action::Tick => "Tick the flow",
+        Action::TickAll => "Tick all listed flows",
+        Action::Investigate => "Investigate the flows",
+        Action::SetAside => "Flows that are set aside",
         Action::Postpone => "Postpone the finding",
         Action::Undo => "Undo a decision",
         Action::Filter => "Search the findings",

@@ -63,9 +63,24 @@ fn app_in(context: Context) -> App {
                 app.detail_focused = context == Context::InsideDetail;
             }
         }
+        Context::Components => {
+            app = crate::app::components::tests::with_bom(true);
+            app.execute("bom");
+        }
+        Context::Tree | Context::TreeDetail => {
+            app = crate::app::components::tests::with_bom(true);
+            app.execute("bom tree");
+            if context == Context::TreeDetail {
+                app.tree_key(Action::Words);
+            }
+        }
         Context::Flows | Context::FlowSteps => {
             app.flows = Some(FlowSet::default());
             app.flow_pane = if context == Context::Flows { FlowPane::List } else { FlowPane::Steps };
+        }
+        Context::FlowWords => {
+            app = crate::ui::flows_app();
+            app.toggle_flow_words();
         }
         Context::Agent => app.chat.transcript.push(AgentEntry::Text("answer".into())),
         Context::Failure => app.failure = Some(crate::app::Failure { what: String::new(), message: "no".into(), scroll: 0 }),
@@ -179,6 +194,32 @@ fn a_question_mark_after_text_is_text() {
     }
     assert_eq!(app.repl.text(), "why?");
     assert!(app.help.is_none());
+}
+
+#[test]
+fn the_explanation_of_a_flow_leads_to_related_flows_and_back() {
+    let mut app = app_in(Context::Flows);
+    app.flows = crate::ui::flows_app().flows;
+    app.new_flows();
+    app.show_subflows = false;
+    app.recompute_flow_visible();
+    assert_eq!(app.flow_visible, [0]);
+    press(&mut app, KeyCode::Char('e'));
+    assert!(contexts(&app).contains(&Context::FlowWords));
+    // The part of the flow is hidden until it is gone to.
+    press(&mut app, KeyCode::Enter);
+    assert_eq!((app.flow_visible.len(), app.flow_state.selected), (2, 1));
+    assert!(app.status.contains("Parts of longer flows are listed now"), "{}", app.status);
+    assert!(screen(&mut app, 140, 40).contains("The longer flow that this one is a part of"));
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(app.flow_state.selected, 0);
+    // The keys go back to the list, and the pane follows it.
+    press(&mut app, KeyCode::Esc);
+    assert!(app.flow_words.open && contexts(&app).contains(&Context::Flows));
+    press(&mut app, KeyCode::Down);
+    assert!(app.words_of_flow().unwrap().related.list[0].reason.starts_with("The longer flow"));
+    press(&mut app, KeyCode::Char('e'));
+    assert!(!app.flow_words.open);
 }
 
 #[test]
@@ -603,4 +644,92 @@ fn with_no_finding_the_last_line_names_keys_that_do_something() {
         let words = last.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(words.contains("v next view") && !words.contains("explain") && !words.contains("atom"), "{last}");
     }
+}
+
+/// Three flows, of which the first is the one of the finding `One`.
+fn with_flows(root: &std::path::Path) -> App {
+    let step = |file: &str, line, code: &str| crate::model::FlowStep { file: file.into(), line, code: code.into(), ..Default::default() };
+    let flow = |id, steps| crate::model::Flow { id, source: "query".into(), sink: format!("sink{id}"), steps, length: 2, ..Default::default() };
+    let flows = vec![
+        flow(1, vec![step("a.go", 1, "in"), step("a.go", 3, "out")]),
+        flow(2, vec![step("c.go", 1, "in"), step("c.go", 7, "log")]),
+        flow(3, vec![step("c.go", 2, "in"), step("c.go", 9, "save")]),
+    ];
+    let mut app = with_findings();
+    let mut found = crate::agent::finding::FindingSet::default();
+    std::mem::take(&mut app.findings.all).into_iter().for_each(|f| drop(found.add(f)));
+    crate::agent::triage::apply(&mut found, &[], root.to_str());
+    app.open_findings(root, found.findings);
+    app.settle(crate::app::Outcome::Flows(FlowSet { title: "Data flows".into(), total: 3, shown: 3, flows, ..Default::default() }));
+    app.focus = Panel::Output;
+    app
+}
+
+#[test]
+fn several_flows_are_ticked_and_dismissed_and_come_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = with_flows(dir.path());
+    let text = screen(&mut app, 120, 30);
+    assert!(text.contains("Flows 3 ") && text.matches("[ ] ").count() == 3, "{text}");
+    press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Char(' '));
+    let text = screen(&mut app, 120, 30);
+    assert!(text.contains("2 ticked") && text.matches("[x] ").count() == 2, "{text}");
+    press(&mut app, KeyCode::Char('x'));
+    for c in "tests u".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    for (width, height) in [(180, 40), (120, 30), (80, 24)] {
+        let text = screen(&mut app, width, height);
+        for part in ["Dismiss 2 flows. Why?", "tests u_", "This dismisses 1 finding too"] {
+            assert!(text.contains(part), "{part} at {width}\n{text}");
+        }
+    }
+    press(&mut app, KeyCode::Enter);
+    let text = screen(&mut app, 120, 30);
+    assert!(text.contains("Flows 1 of 3") && text.contains("2 set aside") && text.contains("sink3"), "{text}");
+    assert_eq!(app.status, "dismissed: 2 flows and 1 finding; u undoes");
+    assert_eq!(app.findings.open_count(), 1);
+
+    press(&mut app, KeyCode::Char('H'));
+    let text = screen(&mut app, 120, 30);
+    assert!(text.contains("2 set aside, listed") && text.matches("[ ] -   \u{25cf} query").count() == 2, "{text}");
+    press(&mut app, KeyCode::Home);
+    let text = screen(&mut app, 120, 30);
+    assert!(text.contains("dismissed: tests u"), "{text}");
+    // The chosen one alone is opened again, then that is undone, then all.
+    press(&mut app, KeyCode::Char('u'));
+    assert_eq!((app.status.as_str(), app.findings.open_count()), ("open again: 1 flow and 1 finding; u undoes", 2));
+    press(&mut app, KeyCode::Char('u'));
+    assert_eq!(app.findings.open_count(), 1);
+    press(&mut app, KeyCode::Char('H'));
+    press(&mut app, KeyCode::Char('u'));
+    assert_eq!((app.flow_visible.len(), app.findings.open_count()), (3, 2), "{}", app.status);
+
+    // Esc unticks, and a decision about the finding reaches the list.
+    press(&mut app, KeyCode::Char('A'));
+    assert_eq!(app.status, "3 ticked");
+    press(&mut app, KeyCode::Esc);
+    assert!(app.flow_work.work.ticked.is_empty() && app.screen() == Screen::Flows);
+    let one = app.findings.all.iter().find(|f| f.title == "One").unwrap().id.clone();
+    app.decide_findings(&[one], crate::findings::Choice::Dismiss("no".into()));
+    assert!(app.follow_flow_decisions());
+    assert_eq!(app.flow_visible, [1, 2]);
+}
+
+#[test]
+fn ticked_flows_go_to_the_agent_as_one_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = with_flows(dir.path());
+    press(&mut app, KeyCode::Char('A'));
+    press(&mut app, KeyCode::Char('i'));
+    assert!(app.status.contains("The agent has no model") && !app.chat.active, "{}", app.status);
+    app.enable_agent();
+    press(&mut app, KeyCode::Char('i'));
+    assert!(app.chat.active && app.chat.query_text.contains("<project-text>") && app.chat.query_text.contains("c.go:9"));
+    let shown = "Investigate 3 data flows together: a.go:1 to a.go:3, c.go:1 to c.go:7, c.go:2 to c.go:9.";
+    assert!(matches!(app.chat.transcript.as_slice(), [AgentEntry::UserQuery(q)] if q == shown));
+    app.chat.active = false;
+    app.go_through_history(true);
+    assert_eq!((app.screen(), app.flow_work.work.ticked.len()), (Screen::Flows, 3), "the ticks stay");
 }

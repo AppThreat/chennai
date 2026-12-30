@@ -59,7 +59,19 @@ model and `CHENNAI_TERMINAL` too if it has none. `chennai gui` says by name when
 A folder that is itself named `gui` is opened with `chennai ./gui`.
 
 `chennai-gui` can also be started by itself and takes the same options as `chennai gui`; `chennai-gui --help` lists them. Without a
-path it shows all projects and a button to open a folder.
+path it shows all projects and what can be opened.
+
+## Open a project
+
+The first page says what chennai can open: a folder with source code, a package such as a jar, a program, or an atom.
+"Open folder" (Cmd+O, or Ctrl+O on Linux and Windows) and "Open file" choose one, and either can be dropped on the
+window. When chennai was started in the folder of a project that is not in the list, the page offers that one.
+
+A project in a language that atom reads needs an atom, a file with a map of the code in which chennai looks for
+findings. When there is none, the page explains what it is and asks before it is made. While it is made, the page names
+the step that runs. With "No" the page says that the project is not analyzed, and "Make the atom" makes it after all.
+When the atom cannot be made, the page gives the reason and "Try again". Findings and their count are shown only for
+code that was analyzed. When only a part of a project could be, a note above the list names the languages that are missing.
 
 ## Several projects
 
@@ -110,14 +122,18 @@ one in a tab.
 
 ## Settings
 
-Cmd or Ctrl and the comma open the settings page, as do the File menu and the command palette, also while no project
-is open. It shows and changes what `~/.config/chennai/config.toml` says about how much happens at once, whether
+"Settings" at the end of the sidebar and on the first page opens the settings page, as do Cmd or Ctrl and the comma, the
+File menu and the command palette, also while no project is open. It shows and changes what `~/.config/chennai/config.toml` says about how much happens at once, whether
 conversations are kept, where [facts about a project](memory.md) are kept, and the provider, model and effort ([configuration](configuration.md)), and it has the theme
 of the window and the terminal to use ([Ghostty, Rex and tmux](terminals.md#in-the-desktop-interface)). Each line says when a change applies: conversations and workflows at once, keeping conversations
 and the place of facts apply at once, model calls and analyzers at once after chennai is started again, and provider, model and effort to
 projects and workflows that are started afterwards. Where a command-line option or an environment variable wins over
 the file, the line says which. A key of a model is never shown or written: the page names the variable that it comes
-from and says whether it is set.
+from and says whether it is set, and what to do when it is not.
+
+When the agent has no model, its page, the panel that explains a flow and the messages about it have a button that opens
+the settings at the model. A project that is open keeps the model that it was opened with, so close it and open it again after a change. A key
+that was missing is read when chennai is started again.
 
 The file is read each time the page is opened. A change keeps its comments, its order and the keys that the page does
 not show, and is written to another file that then takes its place. A file that chennai cannot read is left as it is,
@@ -176,7 +192,9 @@ ignores and the folders of dependencies are not listed.
 ### Explore
 
 Explore runs the commands and views of the REPL. Tables can be filtered (`word` or `column:word`), sorted, resized and
-copied as CSV. Data flows are shown as steps beside the code. Back and forward return to earlier results.
+copied as CSV. Data flows are shown as steps beside the code.
+`●` marks a source, `◆` a sink and `?` a check in the list, the steps, the code, the graph and the path of a finding, as
+in the terminal interface. The marks of the chosen flow are in its row, its steps and the open file. Back and forward return to earlier results.
 
 ![A data flow with its steps marked in the code](images/desktop-flows.png)
 
@@ -184,7 +202,14 @@ A result that has a graph can be shown as one with the switch beside its title o
 callees, dominators and the nodes of a query or of a CPGQL expression, which are asked of the engine when the switch is
 used. When the engine no longer has the result of an expression, the window asks before it evaluates the expression
 again. The call tree of the chosen method is shown with `t`. Each node has its label, its kind and its `file:line`.
-Sources, sinks and checks are named and differ in colour and shape.
+Sources, sinks and checks are named and differ in their mark, colour and shape.
+
+Above a graph of data flows it says which of them are drawn, as in "Flow 3 of 41" with its source and sink or "All 41
+listed flows", and how many are hidden or were not read. "This flow" and "All flows" switch between the two, also with
+`a`, and the choice stays when the list is shown in between. `n` and `N` go to the next and the previous flow. A
+click on a node in a graph of several flows chooses a flow that passes it. The line above the graph names that flow and
+says how many pass the node. It is the flow that Explain is about and that `x`, `u` and `i` act on, whatever is ticked
+in the list. Other graphs say whether they show the whole result, and a call tree how deep it was followed.
 
 ![Data flows as a graph, with the code of the chosen step](images/desktop-graph.png)
 
@@ -198,11 +223,54 @@ A graph of more than 150 nodes starts with the nodes of each file, or of each me
 into a group. A click, Enter or `o` opens a group, and `o` closes it again. At most 800 nodes are drawn. The view says
 when nodes are left out, and the list stays.
 
+Each data flow in the list has a box. Space or a click ticks a flow, `A` ticks all that are listed, and Esc takes the ticks
+away. The row above the list counts them, also those that a switch hides, and its buttons are about the ticked flows, or
+about the chosen one while none is ticked. `x` or Dismiss asks for a reason, and says which findings and which other
+flows are [dismissed with them](triage.md). Those flows are then set aside: they are left out of the list and its graph,
+and counted on a button that lists them, as `H` does. `u` opens a chosen or ticked flow that is set aside again, and
+otherwise takes back the last decision about flows. `i` or Investigate gives the flows to the agent
+[as one task](agent.md#investigating-several-data-flows).
+
+`E` or Explain opens a panel that explains the chosen flow, or in a graph the chosen node. In a graph of data flows it is
+about the chosen flow, and in a call graph about the method and its calls. The panel stays open or closed until
+you change it, and is open at first in a window at least 1400 points wide. There it is beside the code of a flow. In a
+narrower window it takes the place of the code, and in a small one with a graph it is below the graph. `v` brings the
+code back.
+
+Without a model the panel has a diagram of the places, whose input the value is, why the last call matters where the
+analysis tells, whether there is a check on the way, and the related flows. With a model, `r` or Ask the model asks for
+an explanation in prose, with a diagram and a chart when the way is not a straight line. The answer says apart what the
+analysis shows and what the model infers. It gives no verdict and can be wrong. [What is sent and
+kept](agent.md#explaining-a-data-flow) is described with the agent.
+
+The related flows are found by comparing places, without a model: the longer flow or its parts, flows that start or end
+at the same line, and flows that share a step or a method. Each says why it is listed, and a click goes to it. A related
+flow that the list hides is listed again, which the window says. `b` or Back returns to the flow before. For a method the
+panel links to its callers and the methods that it calls.
+
 ### Components
 
-Components lists the software bill of materials with licences, package URLs, the vulnerabilities that the BOM names and the
+Components lists the software bill of materials with licences, package URLs, the vulnerabilities that the BOM or dep-scan names and the
 places in the code that use a component. The places are matched by package name, so an empty list does not
 show that a component is unused.
+
+The switch at the top has List, Tree and Security. Tree, or `t`, shows the components as a tree of what depends on what, when the BOM records it.
+A component is unfolded in one place only. Elsewhere it says "shown elsewhere", or "depends on itself, shown above" when
+it is part of a circle, and Enter goes to the place where it is unfolded. Right and Left unfold and fold, `+`
+unfolds everything up to 5000 rows and `-` folds it. A search leaves the components that match with the ways that lead
+to them. Components for which the BOM records no relation are listed apart at the end.
+
+In both views "What brings it in" says whether the project depends on the component directly or through others, and
+lists the shortest ways from the project to it. When the BOM records no dependencies, the tree says so and names the
+command that makes a BOM with them.
+
+Security, or `a`, shows what [dep-scan](sbom.md#vulnerabilities-memory-safety-and-post-quantum-cryptography) found, in
+three parts: Vulnerabilities, Memory safety and Post-quantum transition. Each row has its severity, or the year by which
+cryptography has to change, with the advice and whether the code reaches it. Left and Right change the part, `j` and `k`
+the row, and Enter or `o` opens the code of a row that has a place. "Scan with dep-scan" and "Scan offline" start a scan
+in the background, and "Stop" ends it. When the SBOM came with the project, the page says so and offers "Scan with a fresh
+SBOM". A part that was not looked at says "not assessed" with the reason. Overview has
+a card with the three counts.
 
 ### Workflows
 
@@ -278,6 +346,9 @@ A conversation is saved as its questions and answers only: tool calls, what they
 reasoning are left out, and what looks like a secret is replaced. Findings have secrets replaced too.
 Tables, data flows and graphs are saved with the code as it is in the project, so a password in the code is also in the
 file.
+
+A file of data flows says how many of them, or of those left out, are [set aside](triage.md). Markdown and JSON also
+have the decision with each flow, as `setAside` in JSON, and GraphML has `set_aside` on the graph.
 
 All rows of a result are saved. While a filter is set, the menu also offers the rows that are listed. Every format says
 when a limit left rows out: JSON has `"cut": true`, Markdown and CSV end with a line that says so (remove that last line

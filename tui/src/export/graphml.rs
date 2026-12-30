@@ -93,6 +93,10 @@ pub(super) fn graphml(graph: &Graph, meta: &Meta) -> String {
     for name in ["title", "project", "query", "exported", "chennai"] {
         out.push_str(&key(&format!("g_{name}"), "graph", name, "string"));
     }
+    let aside = meta.aside.words();
+    if aside.is_some() {
+        out.push_str(&key("g_aside", "graph", "set_aside", "string"));
+    }
     out.push_str(&key("g_cut", "graph", "cut", "boolean"));
     out.push_str(&key("label", "node", "label", "string"));
     out.push_str(&key("kind", "node", "kind", "string"));
@@ -112,6 +116,9 @@ pub(super) fn graphml(graph: &Graph, meta: &Meta) -> String {
     data(&mut out, "    ", "g_query", &crate::agent::redact::redact_secrets(&meta.query));
     data(&mut out, "    ", "g_exported", &meta.time.to_rfc3339());
     data(&mut out, "    ", "g_chennai", env!("CARGO_PKG_VERSION"));
+    if let Some(words) = &aside {
+        data(&mut out, "    ", "g_aside", words);
+    }
     data(&mut out, "    ", "g_cut", if graph.cut { "true" } else { "false" });
 
     // The ids of a result can be any text, so the file has ids of its own.

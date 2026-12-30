@@ -9,7 +9,7 @@ fn repository(root: &Path) -> Option<PathBuf> {
 
 /// `word` as one argument of a shell. Names with control characters or characters that are not
 /// seen are refused, because what is pasted has to be what is read.
-fn quoted(word: &str, windows: bool) -> Result<String, String> {
+pub(crate) fn quoted(word: &str, windows: bool) -> Result<String, String> {
     if crate::agent::markdown::visible(word) != word || word.chars().any(char::is_control) {
         return Err("A path has characters that are not seen, so no command is written for it.".into());
     }

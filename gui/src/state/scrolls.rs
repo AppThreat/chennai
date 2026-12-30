@@ -43,11 +43,12 @@ impl Scrolls {
         })
     }
 
-    /// Fade the edges of `el`, which scrolls, where content goes on beyond them.
+    /// Fade the edges of `el`, which scrolls, where content goes on beyond them. A row that is
+    /// scrolled to stops clear of the faded part.
     pub fn fade(&self, el: El) -> El {
         match self.plain.load(Ordering::Relaxed) {
             true => el,
-            false => el.scroll_edge_fade(FADE),
+            false => el.scroll_edge_fade(FADE).scroll_margin(FADE),
         }
     }
 

@@ -2,14 +2,12 @@
 //! made-up projects, a model that is a server on this machine and a script in place of chennai:
 //!
 //! ```text
-//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots_look -- --ignored
+//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots look:: -- --ignored
 //! ```
 //!
 //! The Ghostty themes are those of this computer.
 
 #![cfg(unix)]
-
-mod support;
 
 use chennai::agent::finding::Severity;
 use chennai::config::Config;
@@ -23,7 +21,7 @@ use chennai_gui::state::{Section, State};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use support::*;
+use crate::support::*;
 
 const SCRIPT: &str = r#"#!/bin/sh
 what=other

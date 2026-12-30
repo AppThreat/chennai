@@ -116,7 +116,8 @@ fn start(tool: Tool, root: &Path) {
                 let _ = crate::agent::patch::run_tests(&work, "copy", command, limit, &cancel);
             }
         }
-        Tool::Npm | Tool::Container | Tool::GitHub => {}
+        // dep-scan is found and asked for its version first, which a stand-in cannot answer.
+        Tool::Depscan | Tool::DepscanDatabase | Tool::Npm | Tool::Container | Tool::GitHub => {}
     }
 }
 

@@ -87,6 +87,7 @@ folders below your home are granted one by one.
 | atom | the project, its SBOM, the JDK, Maven and Gradle libraries, Python packages | the project's `.chen` or what [takes its place](project-files.md#read-only-projects-and-work-folders), its own [cache](project-files.md), the output folder, Maven's lock folder | readable | empty | yes |
 | cdxgen | the project, the JDK, Maven and Gradle libraries, Python and NuGet packages, .NET | the project's `.chen` or its stand-in, the output folder, Maven's lock folder | readable | empty | yes |
 | cdx-audit | the BOMs that were gathered | the reports folder | listed | empty | yes |
+| dep-scan | the project, the JDK, Python packages, the vulnerability database | a folder of its own in the temp folder, from which chennai takes the results | readable | empty | yes |
 | golem | the project, the Go installation and module cache | the reports folder, a Go build cache of chennai's | readable | empty | yes |
 | rusi | the project, the rustup toolchains, Cargo's programs, registry, git checkouts and settings without credentials | the reports folder, `Cargo.lock` of the project or a temp folder in place of it, Cargo's lock files | listed | empty | yes |
 | rusi with `--allow-build` | the same as rusi | the same as rusi, and `target` or the build folder in place of it | readable | empty | yes |
@@ -109,6 +110,7 @@ is printed and does not mark a report.
 | Program | Why |
 | --- | --- |
 | `npm`, for `chennai setup` | it installs from the registry, which needs the network and write access to where programs are installed; it runs no script of a package |
+| `depscan vdb download`, for a scan with the network | it fetches the vulnerability database when you start such a scan; it is not given the project and starts in an empty folder |
 | `gh`, for `chennai review` | it needs the network and your login on GitHub, which no other program gets |
 | docker or podman | access to its socket is access to the machine, and `reproduce` isolates its containers itself |
 

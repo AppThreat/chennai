@@ -525,7 +525,7 @@ pub fn grants(host: &Host, request: &Request) -> Result<Grants, String> {
         grants.set.insert("CARGO_TARGET_DIR".into(), target.clone().into_os_string());
         grants.writes.insert(resolved(target));
     }
-    if tools.fresh_astgen && matches!(profile.tool, Some(Tool::Atom | Tool::Cdxgen)) {
+    if tools.fresh_astgen && matches!(profile.tool, Some(Tool::Atom | Tool::Cdxgen | Tool::Depscan)) {
         grants.pass.extend(["CHEN_ASTGEN_OUT", "JAVA_TOOL_OPTIONS"].map(String::from));
     }
     let asked = profile.env.iter().map(|name| name.to_string()).filter(|name| host.vars.contains_key(name));

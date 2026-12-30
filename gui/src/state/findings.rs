@@ -420,11 +420,17 @@ impl State {
         }
     }
 
+    /// Analyze the code again, where that did not work before.
+    pub fn analyze_again(&mut self, tx: &mut Tx) {
+        self.command(tx, |app| app.execute(":analyze"));
+    }
+
     /// Put the question about the chosen finding to the agent.
     pub fn ask_agent(&mut self, tx: &mut Tx) {
         let Some(app) = self.app() else { return };
         if !app.agent_enabled {
-            self.toast("The agent has no model. Set an API key, such as ANTHROPIC_API_KEY, and open the project again.", tx);
+            let why = app.provider_and_key().1;
+            self.toast_model(format!("The agent has no model. {why}"), tx);
             return;
         }
         let Some(finding) = app.selected_finding() else { return };

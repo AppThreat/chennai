@@ -120,7 +120,7 @@ fn ended(w: &Workflow) -> Option<String> {
 fn failed(app: &App) -> bool {
     let task = app.bg_progress.lock().is_ok_and(|tasks| {
         let failed = |t: &chennai::app::BgTaskInfo| matches!(t.status, chennai::app::BgStatus::Failed(_));
-        tasks.iter().any(|t| t.name != "cdxgen" && failed(t))
+        tasks.iter().any(|t| !["cdxgen", chennai::app::DEPSCAN].contains(&t.name.as_str()) && failed(t))
     });
     let again = app.analysis.note.as_deref().is_some_and(|n| n.contains("failed") || n.contains("could not be opened"));
     task || again || matches!(app.findings.progress, Progress::Failed(_))

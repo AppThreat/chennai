@@ -623,7 +623,11 @@ jobs:
       - name: Test
         env:
           CHENNAI_GUI_SHOTS: ${{ runner.temp }}
-        run: cargo test --no-fail-fast --locked --manifest-path gui/Cargo.toml --target "${TARGETS%% *}"
+        run: |
+          # The disk of the Mac does not hold all programs of tests at once.
+          if [ "$RUNNER_OS" = macOS ]; then ci/test_gui.sh "${TARGETS%% *}"; else
+            cargo test --no-fail-fast --locked --manifest-path gui/Cargo.toml --target "${TARGETS%% *}"
+          fi
       - name: Keep the pictures that differ
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

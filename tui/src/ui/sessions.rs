@@ -10,6 +10,7 @@ use super::theme::Theme;
 use crate::hub::workflow::{Record, Status};
 use crate::hub::{Hub, Row, State};
 use crate::reviews::github::Open;
+use crate::startup::asking::{ATOM, is_declined};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -394,10 +395,15 @@ pub fn render_page(frame: &mut Frame, hub: &Hub, theme: &Theme, area: Rect, scro
             detail: text(question),
             keys: &[("y", "yes"), ("n", "no"), ("q", "leave")],
         },
+        State::Failed(why) if is_declined(why) => Page {
+            headline: format!("{name} is not analyzed"),
+            detail: text(&format!("{why}\n\n{ATOM}\n\nPress r to make the atom of this project now.")),
+            keys: &[("r", "make the atom"), ("Ctrl+T w", "close"), ("Ctrl+T t", "projects"), ("q", "leave")],
+        },
         State::Failed(why) => Page {
             headline: format!("{name} could not be opened"),
             detail: text(why),
-            keys: &[("Ctrl+T w", "close"), ("Ctrl+T t", "projects"), ("q", "leave")],
+            keys: &[("r", "try again"), ("Ctrl+T w", "close"), ("Ctrl+T t", "projects"), ("q", "leave")],
         },
         State::Open(_) => return,
     };

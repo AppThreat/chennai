@@ -2,14 +2,10 @@
 //! asked for, and nothing is written outside of temporary folders:
 //!
 //! ```text
-//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots_review -- --ignored
+//! CHENNAI_GUI_SHOTS=/path/for/the/pictures cargo test --test shots review:: -- --ignored
 //! ```
 
 #![cfg(unix)]
-
-#[path = "support/made_review.rs"]
-mod made;
-mod support;
 
 use chennai::reviews::Posted;
 use chennai::reviews::github::Open;
@@ -19,7 +15,7 @@ use chennai_gui::state::{Section, State};
 use rune::{Key, KeyEvent, Mods, Tx};
 use std::path::PathBuf;
 use std::sync::Arc;
-use support::*;
+use crate::support::*;
 
 // The type of the stepper has no public name, so these are macros.
 macro_rules! frames {
@@ -81,7 +77,7 @@ fn write_the_screenshots_of_a_review() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("run.sh");
-        support::program::write(&program, made::SCRIPT);
+        crate::support::program::write(&program, crate::made::SCRIPT);
         let root = dir.path().join("shop");
         std::fs::create_dir(&root).unwrap();
         let mut state = State::default();
@@ -112,7 +108,7 @@ fn write_the_screenshots_of_a_review() {
         until!(stepper, |s: &State| s.workflow(1).is_some_and(|w| w.status.is_over()));
         write!(stepper, shots.join(format!("review-run-{tag}.png")));
         let folder = stepper.runtime_mut().state.workflow(1).unwrap().folder.clone();
-        made::review().save(&folder).unwrap();
+        crate::made::review().save(&folder).unwrap();
         press!(stepper, Key::Enter);
         until!(stepper, |s: &State| s.workflows.review.as_ref().is_some_and(|r| r.page.is_some()));
         write!(stepper, shots.join(format!("review-{tag}.png")));

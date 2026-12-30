@@ -6,7 +6,7 @@
 
 ## The screen
 
-The first screen shows findings. When the analysis of a project is open, the rules of `chennai scan` are applied to it in the background, without a model and without a key, and their findings appear in the output panel. Everything else can be used in the meantime. A query to an atom that is entered while the rules use the engine runs as soon as they are done.
+The first screen shows findings. When the analysis of a project is open, the rules of `chennai scan` are applied to it in the background, without a model and without a key, and their findings appear in the output panel. Everything else can be used in the meantime. A project without an atom is asked about first; while its atom is made, the output panel says so, and it shows no findings or count of them until the code was analyzed ([making the analysis](install.md)). A query to an atom that is entered while the rules use the engine runs as soon as they are done.
 
 `?` shows all keys, and Ctrl+P opens a palette in which you can search all views, commands, tools and findings by what they do or say, so you do not have to know their names.
 
@@ -124,7 +124,8 @@ A command-line input at the bottom of the screen. Enter queries here to run them
 - Flow presets: `dataflows`, `reachables`, `cryptos`. Arguments such as `take=200` are for an atom only
 - Custom flow DSL: expressions containing `reachableByFlows` or `.df(` (atom mode only)
 - DSL prefix with `=`: forces raw eval mode (atom mode only)
-- BOM commands: `bom` or `bom <query>` for dependency display
+- BOM commands: `bom` or `bom <query>` for dependency display, `bom tree` or `bom tree <query>` for [what depends on what](sbom.md#the-dependency-tree)
+- dep-scan: `:depscan` for its results, `:depscan vulnerabilities`, `:depscan memory` or `:depscan pqc` for one part, `:depscan scan`, `:depscan offline`, `:depscan fresh` with an SBOM made for it, and `:depscan stop`
 - Tool commands: `:<tool_name> key=value …` runs any agent tool directly (see [running tools directly](agent.md#running-tools-directly-tool))
 - Natural language: any free text is routed to the AI agent when the agent is enabled
 
@@ -136,9 +137,17 @@ The tools of the other analyzers, such as `rusi_summary`, `rusi_query` and `rusi
 
 Shows the findings until there is another result. The other results have these display modes:
 
-Table view: Query results are shown as a scrollable, sortable table. Columns are sorted by pressing 1 through 9 or with a click on the heading. Filter rows with /. Press Enter to open a detail pane for a row. The detail pane shows node properties, a child table (arguments, parameters, locals), and source code side by side.
+Table view: Query results are shown as a scrollable, sortable table. Columns are sorted by pressing 1 through 9 or with a click on the heading. Filter rows with /. Press Enter to open a detail pane for a row. The detail pane shows node properties, a child table (arguments, parameters, locals), and source code side by side. For a method it shows the tree of its calls, and says how many there are and where the tree was cut off.
 
-Flow view: Data-flow paths are displayed as master-detail groups. Each group represents a source to sink path. Enter goes into the steps of a flow, where the arrow keys choose a step and Enter opens the steps on the same line. The code around the chosen step is shown with it. Sub-flows are shown with `s` and flows with a check or change on the way, marked `?`, can be hidden with `m`. The mark does not say that the check is enough.
+Flow view: Data-flow paths are displayed as master-detail groups. Each group represents a source to sink path. The title of the list says how many flows are listed and found, and the title of the steps which flow they are of, as in "Flow 3 of 41". Enter goes into the steps of a flow, where the arrow keys choose a step and Enter opens the steps on the same line. The code around the chosen step is shown with it. `●` marks a source, `◆` a sink and `?` a check in the list, the steps and the code, and also in the path and the code of a finding. Sub-flows are shown with `s` and flows with a check or change on the way, marked `?`, can be hidden with `m`. `↳` marks a sub-flow and `p` a flow that has to do with a package. The mark does not say that the check is enough.
+
+Space ticks a flow and goes to the next one, and `A` ticks all that are listed. The title counts the ticks, and Esc takes them away. What follows is about the ticked flows, or about the chosen one while none is ticked. `x` dismisses them for a reason, and first says which findings and which other flows are [dismissed with them](triage.md). They are then hidden and counted as set aside, and `H` lists them, marked `-`. `u` opens a chosen or ticked flow that is set aside again, and otherwise takes back the last decision about flows in this session. `i` gives the flows to the agent [as one task](agent.md#investigating-several-data-flows).
+
+`e` in the flow view opens an explanation of the chosen flow in the place of the code: a diagram, whose input the value is, why the last call matters where the analysis tells, and the related flows. Those are the longer flow or its parts, flows that start or end at the same line, and flows that share a step or a method. `n` and `p` choose one, Enter goes to it, also when the list hides it, and Backspace goes back. With a model, `r` asks for an explanation in prose, which is never asked for by itself ([what is sent and kept](agent.md#explaining-a-data-flow)). A terminal does not draw the mermaid chart of an answer and shows its text diagram. Esc goes back to the flows and leaves the explanation open beside them, and `e` closes it. Call graphs are explained in [the desktop interface](desktop.md#explore).
+
+Dependency tree: `t` on the list of components, or `bom tree`, shows [what depends on what](sbom.md#the-dependency-tree). The details of the chosen component stand beside the tree, or below it on a narrow terminal, and say what brings it in.
+
+dep-scan: `:depscan scan` looks for [vulnerabilities, unsafe use of memory and cryptography that has to change](sbom.md#vulnerabilities-memory-safety-and-post-quantum-cryptography) in the background, and the bar shows its step. `:depscan` lists the results, with the severity, the package or place, whether the code reaches it and the advice. Enter opens the code of a row that has a place. The list and tree of components then show how many vulnerabilities it knows of. A component without a number has none that are known, or was not checked.
 
 Agent view: The answer of the AI agent appears as it is written, in a transcript with thinking blocks, tool calls, and results. Tool results that return flow data can be installed into the flow view for further exploration.
 
@@ -149,6 +158,8 @@ Failures: When a query fails, the panel shows the whole message. A query without
 The colors are those of `auto` unless something else is chosen. With `auto` chennai asks the terminal for its background color when it starts (an OSC 11 query that waits at most 150 milliseconds, and keeps what is typed meanwhile), takes `COLORFGBG` when the terminal does not answer, and takes its dark theme when neither says anything. It does not ask on a Windows console, on a Linux console or with `TERM=dumb`.
 
 A theme is `auto`, `dark`, `light`, `no-color`, `16-color`, `ghostty` (the one that Ghostty shows), or the name of a theme: one of the eight that are built in (Catppuccin Latte and Mocha, Dracula, Nord, One Half Light, Rose Pine, Rose Pine Dawn and iTerm2 Solarized Light), a [Ghostty theme](https://ghostty.org/docs/features/theme) file in `~/.config/ghostty/themes` or `~/.config/chennai/themes`, or one of an installed Ghostty. The names are the same as in [the desktop interface](desktop.md#themes).
+
+`:settings`, or "Settings" in the palette, shows the theme, the provider, the model, the effort, whether there is a key, and the path of [config.toml](configuration.md#config-file), with how each is changed. It changes nothing itself and never shows a key. A change of the file or of a variable counts when chennai is started again. When a question needs a model and there is none, the answer names the missing variable and this command.
 
 "Choose a theme" of the palette and `:theme` open a list of themes at the right side, while the screen beside it shows the theme that is under the cursor. Type to search, move with the arrows, keep a theme with Enter and go back with Escape. Enter writes `theme` in [config.toml](configuration.md#config-file). `:theme NAME` takes a theme without the list. Four dots beside each name show the colors of critical, high, medium and low findings. When two of them are hard to tell apart, also with red-green color blindness, the list says so below; findings carry their severity as a word too.
 
@@ -305,11 +316,31 @@ How much runs at once is set in the `[limits]` table of `~/.config/chennai/confi
 | Fixes | `?`, Esc or `q` | Keys, back |
 | Dismiss reason | Enter, Esc, Backspace | Dismiss, do not dismiss, delete a character |
 | Data flows | Enter, Right, `l` | Go into the steps |
+| Data flows | Space, `A` | Tick the flow and go on, tick all that are listed or none |
+| Data flows | `H` | List or hide the flows that are set aside |
+| Data flows, flow steps | `x` | Dismiss the ticked flows, or the chosen one |
+| Data flows, flow steps | `u` | Open flows again, or undo the last decision about flows |
+| Data flows, flow steps | `i` | Have the agent investigate the ticked flows, or the chosen one |
+| Data flows, flow steps | `e` | Open or close the explanation of the flow |
 | Flow steps | Up, Down, PageUp, PageDown, Home, End | Choose a step |
 | Flow steps | Enter | Open or close the steps of one line |
 | Flow steps | Left, `h`, Esc | Back to the list of flows |
+| Explanation | `r` | Ask the model to explain the flow, or to do it again |
+| Explanation | `n`, `p`, Enter | Choose the next or previous related flow, go to it |
+| Explanation | Backspace | Back to the flow that you came from |
+| Explanation | Up or `k`, Down or `j`, PageUp or `b`, PageDown or Space, Home or `g`, End or `G` | Scroll |
+| Explanation | Left, `h`, Esc, `e` | Back to the flows, close |
 | Tables | `/` | Filter the rows; Enter keeps the filter, Esc removes it |
 | Tables | `1` to `9` | Sort by that column, again to turn the order round |
+| Components | `t` | Show the components as a tree of what depends on what |
+| Dependency tree | Right or `l` | Unfold, then go into it, and into the details at the end |
+| Dependency tree | Left or `h` | Fold, then go to the component above |
+| Dependency tree | Enter | Unfold or fold, or go to where the component is unfolded |
+| Dependency tree | `+`, `-` | Unfold everything up to 5000 rows, fold everything |
+| Dependency tree | `/` | Search; Enter keeps it, Esc removes it |
+| Dependency tree | `i`, `t` | Go into the details, back to the list |
+| Beside the tree | Up or `k`, Down or `j`, PageUp or `b`, PageDown or Space, Home or `g`, End or `G` | Scroll the details |
+| Beside the tree | Left, `h`, `i`, Esc | Back to the tree |
 | Details | Right or `l`, Left or `h`, Esc | Enter the pane, return to the table, close |
 | Failure message | Up, Down, PageUp, PageDown, Esc | Scroll, close |
 | Agent | `c` | Stop the agent |

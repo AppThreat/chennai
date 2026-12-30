@@ -3,10 +3,15 @@
 
 mod blocks;
 
+pub(super) use blocks::prose;
+
 use crate::state::scrolls::Watched;
 use crate::state::State;
 use crate::state::agent::{Block, SHOWN};
 use chennai::agent::markdown::visible;
+use chennai::config::ProviderKind;
+use chennai::config::model::key_help;
+use crate::views::settings::FROM_THE_DESKTOP;
 use chennai::app::ChatProgress;
 use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
@@ -19,43 +24,44 @@ fn small(label: impl Into<String>) -> Button {
     Button::new(label.into()).variant(ButtonVariant::Outline).control_size(ControlSize::Small)
 }
 
-/// What to set when there is no model, without ever asking for a key.
-fn no_model(k: &Kit) -> El {
-    let line = |words: &str| {
-        text(words.to_string()).font(k.ty.ui).color(k.c.text_base).w_full().wrap().selectable(true)
-    };
-    let code = |words: &str| {
-        text(words.to_string())
-            .font(k.ty.mono)
-            .color(k.c.text_base)
-            .w_full()
-            .padding(8.0)
-            .radius(k.radius.md)
-            .fill(k.c.layer_01)
-            .wrap()
-            .selectable(true)
-    };
+/// Why there is no model and what to set, with the way there and without ever asking for a key.
+fn no_model(s: &State, k: &Kit) -> El {
+    let line = |words: String| text(words).font(k.ty.ui).color(k.c.text_base).w_full().wrap().selectable(true);
+    let heading = |words: &str| text(words.to_string()).font(k.ty.ui_medium).color(k.c.text_base).role("heading").pt(6.0);
+    let Some((provider, key)) = s.app().map(|app| app.provider_and_key()) else { return col() };
     let page = col()
         .key("no-model")
         .role("document")
-        .label("No model is configured")
+        .label("The agent has no model")
         .w_full()
         .max_w(600.0)
-        .gap(10.0)
-        .child(text("No model is configured").font(k.ty.body_medium).color(k.c.text_base))
+        .gap(8.0)
+        .child(text("The agent has no model").font(k.ty.body_medium).color(k.c.text_base))
+        .child(line("The agent asks a language model about the code. Everything else in this window works without one.".into()))
+        .child(line(format!("This project was opened with {} as the provider. {key}", match provider {
+            ProviderKind::Anthropic => "Anthropic",
+            _ => "OpenAI",
+        })).key("no-key"))
+        .child(heading("1. The provider and the model"))
         .child(line(
-            "The agent asks a language model about the code. Everything else in this window works without one.",
+            "The settings have the provider and the name of the model. A project that is open keeps what it was opened with, so \
+             close it and open it again after a change."
+                .into(),
         ))
+        .child(
+            row().child(
+                Button::new("Open the model settings")
+                    .variant(ButtonVariant::Submit)
+                    .on_press(State::open_model_settings)
+                    .build(k)
+                    .key("model-settings"),
+            ),
+        )
+        .child(heading("2. The key"))
+        .child(line(key_help(&provider)))
+        .children(cfg!(unix).then(|| line(FROM_THE_DESKTOP.into())))
         .child(line(
-            "Set the variable that your provider uses, with your own key as its value, in the shell that starts \
-             chennai-gui. Then open the project again from that shell:",
-        ))
-        .child(code("ANTHROPIC_API_KEY    for Anthropic\nOPENAI_API_KEY       for OpenAI and compatible servers"))
-        .child(line("The provider, the model and the address of a server can be set too:"))
-        .child(code("CHENNAI_PROVIDER     anthropic or openai\nCHENNAI_MODEL        the name of the model\nCHENNAI_BASE_URL     such as a server on this machine"))
-        .child(line(
-            "The same three can stand in ~/.config/chennai/config.toml as provider, model and base_url. \
-             chennai-gui never asks for a key and never shows one.",
+            "A server of your own, such as one on this machine, is named with base_url in config.toml or with CHENNAI_BASE_URL.".into(),
         ));
     col()
         .key("agent-off")
@@ -331,7 +337,7 @@ fn composer(s: &State, k: &Kit) -> El {
 /// The section's page.
 pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
     if !s.app().is_some_and(|a| a.agent_enabled) {
-        return no_model(k);
+        return no_model(s, k);
     }
     let mut page = col()
         .key("agent")

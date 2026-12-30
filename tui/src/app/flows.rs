@@ -81,7 +81,7 @@ impl App {
                 if !self.show_subflows && f.sub_flow_of.is_some() {
                     continue;
                 }
-                if self.hide_mitigated && f.has_check() {
+                if self.hide_mitigated && f.has_check() || self.flow_work.work.hides(i) {
                     continue;
                 }
                 self.flow_visible.push(i);
@@ -144,6 +144,7 @@ impl App {
     /// Start at the last step, the dangerous call, when another flow was chosen, and read the
     /// file of the chosen step.
     pub fn follow_flow(&mut self) {
+        self.follow_flow_words();
         let Some(id) = self.selected_flow().map(|f| f.id) else {
             self.flow_pane = FlowPane::List;
             return;
@@ -174,6 +175,7 @@ impl App {
         self.flow_detail_id = None;
         self.flow_pane = FlowPane::List;
         self.flow_code = None;
+        self.new_flow_work(Default::default(), self.flow_work.work.show_aside);
         self.recompute_flow_visible();
         self.follow_flow();
     }

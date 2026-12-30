@@ -144,6 +144,9 @@ impl App {
             cloned.search_components(q);
         }
         self.show_bom_store_table(&cloned);
+        if let Some(components) = &mut self.components {
+            components.asked = filter.map(String::from);
+        }
     }
 
     pub(crate) fn show_bom_store_table(&mut self, store: &BomStore) {
@@ -178,6 +181,8 @@ impl App {
 
         self.view = None;
         self.install_table(table, None);
+        self.components = Some(Components::new(store.filtered_component_indices.clone(), self.bom_made));
+        self.count_vulnerabilities();
         self.status = format!("BOM: {} components, {} dependencies, {} services",
             store.total_components, store.total_dependencies, store.total_services);
         self.focus = Panel::Output;

@@ -6,10 +6,13 @@ use crate::state::State;
 use crate::state::settings::Notifications;
 use chennai::agent::markdown::visible;
 use chennai::config::MemoryStore;
+use chennai::config::model::key_help;
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Dialog, Kit, TextInput};
 
 const NOW: &str = "Applies at once.";
+/// Where the key comes from in a window that no shell started.
+pub const FROM_THE_DESKTOP: &str = "Started from the Finder or the desktop, chennai takes the variable from your login shell.";
 const RESTART: &str = "Applies after chennai is started again.";
 
 fn heading(k: &Kit, words: &str) -> El {
@@ -106,14 +109,27 @@ fn memory_row(k: &Kit, read: &Read) -> El {
     line(k, "memory", "Facts about a project", about, tabs)
 }
 
+/// Whether there is a key, and without one what is to be done.
+fn key_row(k: &Kit, read: &Read) -> El {
+    let there = read.chosen.key_is_there;
+    let tone = if there { k.c.text_muted } else { k.c.warning.fg };
+    col()
+        .key("model-end")
+        .w_full()
+        .gap(2.0)
+        .child(text(read.chosen.key.clone()).font(k.ty.small_medium).color(tone).w_full().wrap())
+        .children((!there).then(|| note(k, key_help(&read.chosen.provider))))
+        .children((!there && cfg!(unix)).then(|| note(k, FROM_THE_DESKTOP)))
+}
+
 fn settings_of_the_file(k: &Kit, read: &Read, typed: &rune::TextEdit) -> Vec<El> {
-    let wins = |at: usize| match read.wins[at] {
+    let wins = |at: usize| match read.chosen.wins[at] {
         Some(what) => format!("{what} is set and wins over the file."),
         None => String::new(),
     };
     let about = |at: usize, words: &str| format!("{} {words}", wins(at)).trim().to_string();
-    let provider = PROVIDERS.iter().position(|(_, p)| *p == read.provider).unwrap_or(0);
-    let effort = EFFORTS.iter().position(|e| *e == read.effort).unwrap_or(usize::MAX);
+    let provider = PROVIDERS.iter().position(|(_, p)| *p == read.chosen.provider).unwrap_or(0);
+    let effort = EFFORTS.iter().position(|e| *e == read.chosen.effort).unwrap_or(usize::MAX);
     let field = TextInput::new(typed)
         .label("Model")
         .placeholder("The default of chennai")
@@ -122,7 +138,7 @@ fn settings_of_the_file(k: &Kit, read: &Read, typed: &rune::TextEdit) -> Vec<El>
         .build(k)
         .key("model")
         .w(240.0);
-    let unsaved = typed.text.trim() != read.model;
+    let unsaved = typed.text.trim() != read.chosen.model;
     let model = row()
         .gap(8.0)
         .items_center()
@@ -146,11 +162,15 @@ fn settings_of_the_file(k: &Kit, read: &Read, typed: &rune::TextEdit) -> Vec<El>
         heading(k, "Terminal"),
         terminal_row(k, read),
         heading(k, "Model"),
-        note(k, "These apply to projects and workflows that are started from now on."),
+        note(
+            k,
+            "A change applies to projects that are opened and workflows that are started from now on. A project that is open keeps \
+             its model until it is closed and opened again.",
+        ),
         line(k, "provider", "Provider", about(0, ""), common::tabs(k, "provider", "Provider", &["Anthropic", "OpenAI"], provider, |s, at, _| s.set_provider(at))),
         line(k, "model", "Model", about(1, "Enter saves."), model),
         line(k, "effort", "Effort", about(2, ""), common::tabs(k, "effort", "Effort", &EFFORTS, effort, |s, at, _| s.set_effort(at))),
-        note(k, read.key.clone()),
+        key_row(k, read),
     ]
 }
 

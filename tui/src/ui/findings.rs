@@ -12,6 +12,7 @@ use super::{code, render_scrollbar, theme::Theme};
 use crate::agent::finding::{Finding, Severity};
 use crate::app::{App, Panel};
 use crate::highlight::Cache;
+use crate::marks::Role;
 use crate::outside::places;
 use crate::findings::{
     Findings, Grouping, Pane, Place, Progress, explained_lines, has_path, name_of, notes_lines, set_aside,
@@ -196,13 +197,17 @@ pub(super) fn render_reason(frame: &mut Frame, findings: &Findings, theme: &Them
     let panel = Framed::new(line, title, focused);
     let inner = panel.inner();
     draw::frame_panels(frame, theme, &[panel]);
-    let typed = cut_start(&one_line(reason), (inner.width as usize).saturating_sub(4));
-    let text = Line::from(vec![
+    frame.render_widget(Paragraph::new(typed(theme, reason, inner.width)), inner);
+    rest
+}
+
+/// The end of what is typed as a reason.
+pub(super) fn typed(theme: &Theme, reason: &str, width: u16) -> Line<'static> {
+    let typed = cut_start(&one_line(reason), (width as usize).saturating_sub(4));
+    Line::from(vec![
         Span::styled(" \u{203a} ", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
         Span::styled(format!("{typed}_"), Style::default().fg(theme.text)),
-    ]);
-    frame.render_widget(Paragraph::new(text), inner);
-    rest
+    ])
 }
 
 /// Whether the list has the keys.
@@ -663,10 +668,11 @@ pub(super) fn render_path(frame: &mut Frame, findings: &mut Findings, theme: &Th
         findings.path_rows.push((row, i));
         let selected = i == findings.places.selected;
         let bold = Style::default().add_modifier(Modifier::BOLD);
-        let (mark, name) = match place.role {
-            "sink" => (bold.fg(severity), bold.fg(severity)),
-            "source" => (bold.fg(theme.accent), bold.fg(theme.text)),
-            _ => (dim, dim),
+        let mark = draw::role_mark(theme, Role::of(place.role), severity);
+        let name = match place.role {
+            "sink" => mark.style,
+            "source" => bold.fg(theme.text),
+            _ => dim,
         };
         let at = cut_start(&shown_at(place), place_width);
         let padding = " ".repeat(place_width.saturating_sub(width_of(&at)));
@@ -681,7 +687,7 @@ pub(super) fn render_path(frame: &mut Frame, findings: &mut Findings, theme: &Th
             (false, _) => Vec::new(),
         };
         let stop = draw::Stop {
-            mark: Span::styled(format!("{} ", draw::step_glyph(place.role)), mark),
+            mark: Span::styled(format!("{} ", mark.content), mark.style),
             role,
             at: vec![Span::styled(at, dim), Span::raw(padding)],
             beside,
@@ -726,6 +732,11 @@ pub(super) fn render_code(
     area: Rect,
 ) {
     let severity = findings.selected().map_or(Severity::High, |f| f.severity.clone());
+    let places = findings.places_of_selected();
+    let mark = |number: usize| {
+        let here = places.iter().filter(|p| p.file == place.file && p.line == u32::try_from(number).ok());
+        code::mark_of(theme, here.map(|p| Role::of(p.role)), theme.severity(&severity))
+    };
     let Some(code) = findings.code.as_ref().filter(|c| c.file == place.file) else { return };
     let lines = match &code.lines {
         Ok(lines) => lines,
@@ -747,7 +758,7 @@ pub(super) fn render_code(
     let top = top as usize;
     let shown = &lines[top.min(lines.len())..(top + viewport).min(lines.len())];
     let digits = (top + shown.len()).to_string().len();
-    let width = (inner.width as usize).saturating_sub(digits + 2);
+    let width = (inner.width as usize).saturating_sub(digits + 3);
     let longest = shown.iter().map(|l| l.chars().count()).max().unwrap_or(0);
     findings.code_column = findings.code_column.min(longest.saturating_sub(width));
     let column = findings.code_column;
@@ -760,7 +771,8 @@ pub(super) fn render_code(
             let marked = marks.get(number).map(Vec::as_slice).unwrap_or_default();
             let spans = scrolled(code::spans(line, marked, 0, theme), column).collect();
             let bar = Style::default().fg(theme.severity(&severity));
-            code::numbered(theme, number + 1, digits, spans, inner.width as usize, here.then_some(bar))
+            let (width, here) = (inner.width as usize, here.then_some(bar));
+            code::on_path(theme, mark(number + 1), number + 1, digits, spans, width, here)
         })
         .collect();
     frame.render_widget(Paragraph::new(text), inner);

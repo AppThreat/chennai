@@ -11,7 +11,7 @@ use crate::views::one_line;
 use std::path::{MAIN_SEPARATOR, Path};
 
 /// The most characters of a reason.
-const MAX_REASON: usize = 500;
+pub(crate) const MAX_REASON: usize = 500;
 /// The most decisions that can be taken back.
 const MAX_UNDO: usize = 100;
 
@@ -44,6 +44,11 @@ impl Findings {
     pub fn last_decided(&self) -> Option<&str> {
         self.undo.last().map(|u| u.id.as_str())
     }
+}
+
+/// A reason as it is recorded.
+pub(crate) fn cut_reason(reason: &str) -> String {
+    reason.trim().chars().take(MAX_REASON).collect()
 }
 
 /// The finding in a few words: where it is, which is what a short line keeps, and its title.
@@ -144,7 +149,7 @@ impl App {
         let triage = match choice {
             Choice::Accept => Triage { state: TriageState::Accepted, reason: None, until: None },
             Choice::Dismiss(reason) => {
-                let reason: String = reason.trim().chars().take(MAX_REASON).collect();
+                let reason = cut_reason(&reason);
                 if reason.is_empty() {
                     self.status = "a reason is needed, so that others can follow the decision".into();
                     return;
@@ -193,6 +198,27 @@ impl App {
             Some(why) => format!("{done} of {} recorded: {why}", ids.len()),
             None => format!("{words}: {done} finding(s); u undoes"),
         });
+    }
+
+    /// Show the decisions that the file of the project has now for some findings, by their ids. The
+    /// steps of `u` about them are over.
+    pub(crate) fn show_decisions(&mut self, now: &[(String, Option<Triage>)]) {
+        for (id, triage) in now {
+            let Some(finding) = self.findings.all.iter_mut().find(|f| f.id == *id) else { continue };
+            finding.set_triage(triage.clone());
+            let undo = &mut self.findings.undo;
+            if let Some(step) = undo.iter().rposition(|u| u.id == *id) {
+                let first = !undo.remove(step).together;
+                // What was decided with it has no step before it any more.
+                if let Some(next) = undo.get_mut(step).filter(|_| first) {
+                    next.together = false;
+                }
+            }
+        }
+        if !now.is_empty() {
+            self.findings.arrange();
+            self.findings.sync();
+        }
     }
 
     /// Take back the last decision of this session, with those that were made in one step with it,

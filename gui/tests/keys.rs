@@ -89,7 +89,7 @@ fn taken_by_a_graph(rt: &mut Runtime<State>) -> Vec<String> {
     wait(rt, |rt| rt.state.graph().is_some_and(|g| g.view.is_some()));
     let (tx_taken, taken) = std::sync::mpsc::channel();
     rt.state.jobs.handle().unwrap().update(move |s, tx| {
-        for key in ["+", "-", "0", "f", "o", "g", "v"].map(|k| Key::Text(k.into())).into_iter().chain([Key::Enter]) {
+        for key in ["+", "-", "0", "f", "o", "g", "v", "a", "n", "N"].map(|k| Key::Text(k.into())).into_iter().chain([Key::Enter]) {
             s.go(Section::Explore);
             s.show_as_graph(true, tx);
             s.choose_node(Some(0), tx);
@@ -161,6 +161,11 @@ fn the_list_of_keys_and_what_the_sections_take_agree() {
                         s.explore.add_flows("flows", FlowSet { title: "Flows".into(), total: 0, shown: 0, offset: 0, limit: 0, capped: false, next_offset: Default::default(), flows: Vec::new() });
                         let failure = Failure { what: "a command".into(), message: "it failed".into(), scroll: 0 };
                         s.app_mut().unwrap().failure = Some(failure);
+                    }
+                    // The keys of the list, of the tree and of the results of dep-scan.
+                    Section::Components => {
+                        s.show_security(key == Key::Text("o".into()));
+                        s.show_as_tree(!matches!(&key, Key::Text(t) if matches!(t.as_str(), "s" | "d")), tx);
                     }
                     Section::Agent => s.app_mut().unwrap().chat.active = true,
                     // A patch is open, whose files and lines have keys.

@@ -6,6 +6,7 @@ use super::draw::{self, Framed, width_of};
 use super::table::Grid;
 use super::{code, render_scrollbar, shorten, theme::Theme};
 use crate::app::{App, Panel};
+use crate::flows::scope;
 use crate::views::one_line;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -22,9 +23,10 @@ pub(super) fn detail_panels(app: &App, area: Rect) -> Vec<Framed> {
         true => detail.child_rows.len(),
         false => detail.call_tree.len(),
     };
-    let note = match detail.child_title.is_empty() {
-        true => String::new(),
-        false => format!(" {} {children} ", one_line(&detail.child_title)),
+    let note = match (detail.call_tree.is_empty(), detail.child_title.is_empty()) {
+        (false, _) => format!(" {} ", draw::cut(&scope::of_call_tree(&detail.call_tree), usize::from(area.width).saturating_sub(14))),
+        (true, true) => String::new(),
+        (true, false) => format!(" {} {children} ", one_line(&detail.child_title)),
     };
     if app.detail_source.is_none() {
         return vec![Framed::new(area, " Detail ", focused).note(note)];

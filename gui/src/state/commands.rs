@@ -21,6 +21,7 @@ impl State {
                     self.command(tx, |app| app.jump_to_finding(&finding));
                 }
             }
+            Request::DependencyTree(query) => self.find_in_tree(&query, tx),
             other => match self.hub.act(other) {
                 Some(Request::Workflows) => self.go(Section::Workflows),
                 Some(Request::Open) => crate::views::start::choose_folder(tx),
@@ -81,6 +82,7 @@ impl State {
         }
         self.tick(tx);
         self.refresh();
+        self.renew_flows(tx);
         // The word of the core for it says nothing here.
         let says = says.filter(|_| asked.is_none());
         if let Some(says) = says {

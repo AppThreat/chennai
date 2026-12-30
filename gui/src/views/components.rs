@@ -1,7 +1,7 @@
 //! The Components section: the packages of the BOM as a table, and what is known about the chosen
 //! one.
 
-use super::common;
+use super::{common, dependencies};
 use crate::state::scrolls::Watched;
 use crate::state::State;
 use chennai::agent::markdown::visible;
@@ -115,6 +115,10 @@ fn table(s: &State, k: &Kit, width: f32) -> El {
         .build(k)
         .key("component-search")
         .w_full();
+    let pane = col().key("table-pane").grow(1.0).min_w(0.0).min_h(0.0).padding(8.0).gap(6.0).child(search);
+    if s.components.tree.shown {
+        return pane.children(dependencies::tree(s, k, width));
+    }
     let columns = columns(width, s.components.packages.iter().any(|p| !p.vulnerabilities.is_empty()));
     let listed = s.components.listed.clone();
     let body = if listed.is_empty() {
@@ -130,15 +134,7 @@ fn table(s: &State, k: &Kit, width: f32) -> El {
         )
     };
     let count = format!("{} of {} components", listed.len(), s.components.packages.len());
-    col()
-        .key("table-pane")
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .padding(8.0)
-        .gap(6.0)
-        .child(search)
-        .child(header(s, k, &columns))
+    pane.child(header(s, k, &columns))
         .child(
             col()
                 .key("components")
@@ -234,6 +230,7 @@ fn detail(s: &State, k: &Kit) -> El {
     if !package.description.is_empty() {
         body.push(muted(k, package.description.clone()));
     }
+    body.push(dependencies::why(s, k, title, muted));
     body.push(title(k, "Package URL"));
     if package.purl.is_empty() {
         body.push(muted(k, "It has no purl."));
@@ -257,7 +254,8 @@ fn detail(s: &State, k: &Kit) -> El {
     });
     body.push(title(k, "Vulnerabilities"));
     if package.vulnerabilities.is_empty() {
-        body.push(muted(k, "The BOM lists none for it. That does not show that it has none."));
+        let found = s.components.security.found.as_deref();
+        body.push(muted(k, chennai::depscan::Assessment::none_known(found, !package.version.is_empty())));
     }
     for (i, v) in package.vulnerabilities.iter().enumerate() {
         let head = format!("{} {}", v.id, v.severity);
@@ -321,6 +319,9 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
         return false;
     }
+    if s.components.tree.shown && dependencies::key(s, ev, tx) {
+        return true;
+    }
     match &ev.key {
         Key::Up => s.move_component(-1, tx),
         Key::Down => s.move_component(1, tx),
@@ -328,6 +329,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "k" => s.move_component(-1, tx),
             "j" => s.move_component(1, tx),
             "c" => s.copy_purl(tx),
+            "t" => s.show_as_tree(!s.components.tree.shown, tx),
             "s" => {
                 let next = match s.components.column {
                     Column::Name => Column::Version,

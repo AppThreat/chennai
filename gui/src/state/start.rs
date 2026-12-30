@@ -87,6 +87,21 @@ impl Start {
         self.phase = Phase::Failed(why);
     }
 
+    fn atom_step(&self) -> Option<&Step> {
+        let words = task_words("atom");
+        self.steps.iter().find(|step| step.title == words)
+    }
+
+    /// Whether the atom of the project was begun, so that its owner has agreed to it.
+    pub fn atom_was_begun(&self) -> bool {
+        self.atom_step().is_some()
+    }
+
+    /// Whether the atom is being made now. A project can have its dependencies listed without one.
+    pub fn is_making_atom(&self) -> bool {
+        self.atom_step().is_some_and(|step| step.state == StepState::Running)
+    }
+
     pub fn done(&mut self) {
         self.phase = Phase::Open;
     }
