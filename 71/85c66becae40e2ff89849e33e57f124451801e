@@ -1,0 +1,79 @@
+docs/schema/chennai.audit.v2.schema.json
+  s_0f33bf7bd9852c::t_5276ad4eb71fe8 1291-1292
+tui/src/app.rs
+  s_0f33bf7bd9852c::t_af474c743928db 37-38,448-449,571
+tui/src/app/command_line.rs
+  s_0f33bf7bd9852c::t_1fef4bed7410ef 97-100,669-670,813
+tui/src/app/depscan.rs
+  s_0f33bf7bd9852c::t_4fec7207b788a4 1-320
+tui/src/app/input.rs
+  s_0f33bf7bd9852c::t_be2235437cca62 159-161
+tui/src/app/source.rs
+  s_0f33bf7bd9852c::t_699547777fdb60 20-21,28
+tui/src/app/table.rs
+  s_0f33bf7bd9852c::t_4901dc8f152749 151-154,164-166,170,177
+tui/src/depscan/assess.rs
+  s_0f33bf7bd9852c::t_136283ba930c67 1-507
+tui/src/depscan/fixtures/depscan-7.0.1.crypto-plan.json
+  s_0f33bf7bd9852c::t_5968e4a1007e1e 1-78
+tui/src/depscan/fixtures/depscan-7.0.1.findings.json
+  s_0f33bf7bd9852c::t_671e27dbfe54d9 1-674
+tui/src/depscan/fixtures/depscan-7.0.1.manifest.json
+  s_0f33bf7bd9852c::t_e80586959dd611 1-266
+tui/src/depscan/kept.rs
+  s_0f33bf7bd9852c::t_116389c1facf74 1-138
+tui/src/depscan/mod.rs
+  s_0f33bf7bd9852c::t_16df5ba2e0a2af 1-83
+tui/src/depscan/run.rs
+  s_0f33bf7bd9852c::t_d9062004686a74 1-473
+tui/src/depscan/table.rs
+  s_0f33bf7bd9852c::t_cf00b7da6a81cf 1-111
+tui/src/depscan/tests.rs
+  s_0f33bf7bd9852c::t_1ea4d3baa5b065 1-334
+tui/src/driver.rs
+  s_0f33bf7bd9852c::t_6f2b2e03e33f7f 162
+tui/src/evidence/mod.rs
+  s_0f33bf7bd9852c::t_0002f13035fbe1 40-41,45,150-152,166-186,339
+tui/src/evidence/results.rs
+  s_0f33bf7bd9852c::t_f8997f78219d66 61-62
+tui/src/hub/mod.rs
+  s_0f33bf7bd9852c::t_c768baaabbd71f 221,256-257
+tui/src/lib.rs
+  s_0f33bf7bd9852c::t_adeba550001c64 18
+tui/src/palette.rs
+  s_0f33bf7bd9852c::t_b08051afe72ef0 237-248
+tui/src/scan/doctor.rs
+  s_0f33bf7bd9852c::t_1bb342d309dc17 30,200,204-205
+tui/src/session/layout.rs
+  s_0f33bf7bd9852c::t_41c6af7bda6e7e 8,153-157
+tui/src/shared/run.rs
+  s_0f33bf7bd9852c::t_0baa20c9eaa2c5 486-489,804,807,826,848,856-857
+tui/src/shared/sandbox/grants.rs
+  s_0f33bf7bd9852c::t_a19ef5498a0f35 528
+tui/src/shared/sandbox/hostile.rs
+  s_0f33bf7bd9852c::t_8632f3a33bdeee 119-120
+tui/src/shared/sandbox/profiles.rs
+  s_0f33bf7bd9852c::t_9ee57c89ea418e 234-256
+tui/src/shared/sandbox/tests.rs
+  s_0f33bf7bd9852c::t_a2ec8d79255354 12,20,22
+tui/src/ui/bar.rs
+  s_0f33bf7bd9852c::t_76d4c07e315d31 80-83
+tui/tests/depscan_session.rs
+  s_0f33bf7bd9852c::t_82bc442be5cf19 1-134
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7185c66becae40e2ff89849e33e57f124451801e",
+  "prompts": {},
+  "sessions": {
+    "s_0f33bf7bd9852c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24138b17-40ef-4d85-88ba-847259d59d5a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
