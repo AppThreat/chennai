@@ -1,0 +1,23 @@
+docs/desktop.md
+  s_0f33bf7bd9852c::t_d65702859c2b5c 224-233
+docs/sbom.md
+  s_0f33bf7bd9852c::t_cb42c87340ff77 21-22,26-33
+docs/terminal.md
+  s_0f33bf7bd9852c::t_09e416eb16c9d0 127,145-146,323-331
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "706c7571adeb0c9c23075ba1f9e00b0c14b7c3f4",
+  "prompts": {},
+  "sessions": {
+    "s_0f33bf7bd9852c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24138b17-40ef-4d85-88ba-847259d59d5a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
