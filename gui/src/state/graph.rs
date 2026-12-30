@@ -383,6 +383,11 @@ impl GraphShown {
         }
     }
 
+    /// The graph, once its source gave it.
+    pub fn graph(&self) -> Option<&Arc<Graph>> {
+        self.graph.as_ref()
+    }
+
     /// Whether no node is chosen whose code can be shown: none at all, or one in a closed group.
     fn code_hidden(&self) -> bool {
         let chosen = self.view.as_ref().zip(self.chosen_item());
@@ -452,6 +457,7 @@ impl State {
             if let Some(outcome) = self.explore.results.get_mut(at) {
                 outcome.as_graph = false;
             }
+            self.follow_explained();
             return;
         }
         if !self.has_graph() || self.graph().is_some_and(|g| !g.tree) {
@@ -506,6 +512,15 @@ impl State {
 
     /// Show or hide the code beside the graph.
     pub fn toggle_graph_code(&mut self, _: &mut Tx) {
+        // The explanation gives its place to the code.
+        let (width, _) = self.window.get();
+        let covered = self.explains() && width < crate::views::explore::BOTH;
+        if covered {
+            self.explaining = Some(false);
+            self.explore.code_flipped = width < crate::views::explore::NARROW;
+            self.follow_explained();
+            return;
+        }
         self.explore.code_flipped = !self.explore.code_flipped;
     }
 
@@ -643,6 +658,7 @@ impl State {
 
     /// Show the code of the chosen node beside the graph.
     fn follow_node(&mut self, tx: &mut Tx) {
+        self.follow_explained();
         let Some(shown) = self.graph() else { return };
         let item = shown.chosen_item().and_then(|i| shown.view.as_ref().map(|v| &v.items[i]));
         let spot = item.filter(|i| i.members == 0).map(|i| (i.file.clone(), i.line));
@@ -802,7 +818,6 @@ impl State {
         let Some(shown) = self.graph_shown_mut() else { return };
         let matches = shown.matches();
         let Some(graph) = shown.graph.clone() else { return };
-        let Some(view) = shown.view.clone() else { return };
         if matches.is_empty() {
             return;
         }
@@ -812,7 +827,29 @@ impl State {
             Some(a) => matches.iter().position(|&m| m > a).unwrap_or(0),
             None => 0,
         };
-        let node = &graph.nodes[matches[shown.found]];
+        let id = graph.nodes[matches[shown.found]].id.clone();
+        self.show_node(&id, tx);
+    }
+
+    /// Choose the step of the list of flows in their graph.
+    pub(super) fn show_step_in_graph(&mut self, tx: &mut Tx) {
+        let step = self.explore.flows().and_then(|f| f.chosen_step());
+        let at = step.map(|s| (s.file.clone(), u32::try_from(s.line).unwrap_or(0), s.code.clone()));
+        let Some(shown) = self.graph_shown_mut() else { return };
+        shown.at_step = at;
+        // A graph that is still made finds it when it has come.
+        let node = shown.graph.as_ref().zip(shown.at_step.as_ref()).and_then(|(g, at)| node_at(g, at));
+        if let Some(id) = node {
+            self.show_node(&id, tx);
+        }
+    }
+
+    /// Choose the node with this id, opening its group when it is in a closed one.
+    pub(super) fn show_node(&mut self, id: &str, tx: &mut Tx) {
+        let Some(shown) = self.graph_shown_mut() else { return };
+        let Some(graph) = shown.graph.clone() else { return };
+        let Some(view) = shown.view.clone() else { return };
+        let Some(node) = graph.nodes.iter().find(|n| n.id == id) else { return };
         if view.items.iter().any(|i| i.id == node.id) {
             shown.chosen = Some(node.id.clone());
             self.follow_node(tx);

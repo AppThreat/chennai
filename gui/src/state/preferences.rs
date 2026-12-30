@@ -179,6 +179,13 @@ impl State {
         self.read_preferences();
     }
 
+    /// Show the settings page, where the model is configured.
+    pub fn open_model_settings(&mut self) {
+        if self.preferences.is_none() {
+            self.show_preferences();
+        }
+    }
+
     fn given(&self) -> Given {
         let args = &self.args;
         Given { provider: args.provider.clone(), model: args.model.clone(), effort: args.effort.clone(), key: args.api_key.is_some(), terminal: args.terminal }
