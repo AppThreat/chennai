@@ -4,7 +4,7 @@ use crate::findings::tests::finding;
 use crate::model::{CallTreeNode, Flow, FlowStep};
 
 fn meta(query: &str) -> Meta {
-    Meta { project: "demo".into(), query: query.into(), time: Local::now(), filtered: None }
+    Meta { project: "demo".into(), query: query.into(), time: Local::now(), filtered: None, aside: Default::default() }
 }
 
 fn table(columns: &[&str], rows: &[&[&str]]) -> ResultTable {
@@ -76,6 +76,23 @@ fn the_relations_of_tables_and_of_a_call_tree_are_edges() {
     let graph = Graph::of_call_tree("Call tree", &tree);
     assert_eq!(graph.nodes.len(), 4);
     assert_eq!(edges(&graph), ["r call a", "a call b", "r call c", "c call b"]);
+}
+
+#[test]
+fn a_file_of_flows_says_which_of_them_are_set_aside_or_left_out() {
+    let mut meta = meta("dataflows");
+    let write = |meta: &Meta, format| render(&Content::Flows(flows()), format, meta).unwrap();
+    for format in [Format::Markdown, Format::Json, Format::GraphMl] {
+        assert!(!write(&meta, format).to_lowercase().contains("aside"));
+    }
+    meta.aside = Aside { here: [(0, "dismissed: <b>only for tests".to_string())].into(), left_out: 2 };
+    let words = "1 flow here is set aside by a decision. 2 flows that are set aside by a decision were left out.";
+    let told = write(&meta, Format::Markdown);
+    assert!(told.contains(words) && told.contains("Set aside, dismissed: ") && !told.contains("<b>"), "{told}");
+    assert!(write(&meta, Format::GraphMl).contains(&format!("<data key=\"g_aside\">{words}</data>")));
+    let told: Value = serde_json::from_str(&write(&meta, Format::Json)).unwrap();
+    assert_eq!(told["flows"][0]["setAside"], "dismissed: <b>only for tests");
+    assert_eq!(told["setAside"], json!({"here": 1, "leftOut": 2}));
 }
 
 #[test]

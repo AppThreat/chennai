@@ -301,6 +301,17 @@ fn undo_leaves_what_another_process_decided_since_and_takes_back_the_rest() {
 }
 
 #[test]
+fn the_report_of_the_terminal_has_the_flows_that_are_set_aside_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, set) = (opened(dir.path()), set());
+    dismiss(&mut app, &set, vec![2]);
+    app.settle(crate::app::Outcome::Flows(set));
+    app.save_report(dir.path());
+    let told = std::fs::read_to_string(app.chat.report_path.as_ref().unwrap()).unwrap();
+    assert!(told.contains("1 flow here is set aside by a decision.") && told.contains("Set aside, dismissed: only for tests"), "{told}");
+}
+
+#[test]
 fn the_question_about_one_flow_names_its_ends() {
     let dir = tempfile::tempdir().unwrap();
     let (app, set) = (opened(dir.path()), set());
