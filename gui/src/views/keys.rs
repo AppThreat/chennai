@@ -101,6 +101,8 @@ pub const KEYS: &[Line] = &[
     line(COMPONENTS, "Up  Down  j  k", "Choose a component", &["Up", "Down", "j", "k"]),
     line(COMPONENTS, "s  d", "Sort by the next column, turn the order around", &["s", "d"]),
     line(COMPONENTS, "c  /", "Copy the purl, search", &["c", "/"]),
+    line(COMPONENTS, "a", "Show the packages, or what dep-scan found", &["a"]),
+    line(COMPONENTS, "Left  Right  Enter  o", "In what dep-scan found: another part, the code", &["Left", "Right", "Enter", "o"]),
     line(OVERVIEW, "f  b", "Show the findings, the components", &["f", "b"]),
     line(WORKFLOWS, "Up  Down  j  k", "Choose a run", &["Up", "Down", "j", "k"]),
     line(WORKFLOWS, "s  a  p  q  b  e", "Scan, audit, patch, question, SBOM, review", &["s", "a", "p", "q", "b", "e"]),

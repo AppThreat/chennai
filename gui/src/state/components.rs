@@ -27,18 +27,25 @@ pub struct ComponentsState {
     read: bool,
     /// Where the chosen package is used.
     pub used: Arc<Vec<Use>>,
+    /// What dep-scan found.
+    pub security: super::depscan::Security,
 }
 
 impl ComponentsState {
     fn update(&mut self, project: &Open) {
         let store = project.driver.app.bom_store.as_ref().filter(|b| b.loaded);
         let made = store.map(|b| (b.total_components, b.total_vulnerabilities));
-        if made == self.made {
+        let looked = self.security.update(project);
+        if made == self.made && !looked {
             return;
         }
         self.made = made;
         self.loaded = store.is_some();
-        self.packages = Arc::new(store.map(rows::packages).unwrap_or_default());
+        let mut packages = store.map(rows::packages).unwrap_or_default();
+        if let Some(found) = &self.security.found {
+            found.add_to(&mut packages);
+        }
+        self.packages = Arc::new(packages);
         self.chosen = None;
         self.read = false;
         self.list();

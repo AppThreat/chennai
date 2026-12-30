@@ -303,7 +303,7 @@ pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
     let two = width >= TWO_COLUMNS;
     let most = (((if two { width / 2.0 } else { width }) - 170.0) / 7.0) as usize;
     let left: Vec<El> = [kinds(s, k), left_out(s, k)].into_iter().flatten().collect();
-    let right: Vec<El> = [files(s, k, most), Some(analysis(s, k)), tasks(s, k)].into_iter().flatten().collect();
+    let right: Vec<El> = [files(s, k, most), Some(analysis(s, k)), Some(card(k, "depscan", "Security of the packages and the code").children(super::depscan::summary(s, k))), tasks(s, k)].into_iter().flatten().collect();
     let half = ((width - 44.0) / 2.0).floor();
     let column = |cards: Vec<El>| col().w(half).gap(12.0).children(cards);
     let over_time = (s.overview.facts.progress == Progress::Done).then(|| super::history::card(s, k, width - 32.0));

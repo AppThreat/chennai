@@ -257,7 +257,7 @@ fn detail(s: &State, k: &Kit) -> El {
     });
     body.push(title(k, "Vulnerabilities"));
     if package.vulnerabilities.is_empty() {
-        body.push(muted(k, "The BOM lists none for it. That does not show that it has none."));
+        body.push(muted(k, "The BOM lists none for it, and neither does dep-scan if it has looked. That does not show that it has none."));
     }
     for (i, v) in package.vulnerabilities.iter().enumerate() {
         let head = format!("{} {}", v.id, v.severity);

@@ -4,6 +4,7 @@ pub mod agent;
 pub mod common;
 pub mod code;
 pub mod components;
+pub mod depscan;
 mod detail;
 mod history;
 pub mod dialogs;
@@ -63,7 +64,7 @@ fn page(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
         Section::Findings => findings::view(s, k, cx),
         Section::Files => files::view(s, k, cx),
         Section::Explore => explore::view(s, k, cx),
-        Section::Components => components::view(s, k, cx),
+        Section::Components => depscan::page(s, k, cx),
         Section::Workflows => workflows::view(s, k, cx),
         Section::Agent => agent::view(s, k, cx),
     }
@@ -76,7 +77,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Section::Findings => findings::key(s, ev, tx),
         Section::Files => files::key(s, ev, tx),
         Section::Explore => explore::key(s, ev, tx),
-        Section::Components => components::key(s, ev, tx),
+        Section::Components => depscan::key(s, ev, tx),
         Section::Workflows => workflows::key(s, ev, tx),
         Section::Agent => agent::key(s, ev, tx),
     }
