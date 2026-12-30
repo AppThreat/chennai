@@ -1,0 +1,27 @@
+docs/terminal.md
+  s_0f33bf7bd9852c::t_ef1369638d8208 143
+gui/tests/shots_flows.rs
+  s_0f33bf7bd9852c::t_379cb743d5acc7 163
+tui/src/app/history.rs
+  s_0f33bf7bd9852c::t_849aebf3df318e 175-176
+tui/src/keys/tests.rs
+  s_0f33bf7bd9852c::t_3d31cd947db04b 696
+tui/src/ui/flows.rs
+  s_0f33bf7bd9852c::t_fda8688da047a7 311-312
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b7ba3bccda95e81bd7ecd760eb6940ba4fa6b67b",
+  "prompts": {},
+  "sessions": {
+    "s_0f33bf7bd9852c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24138b17-40ef-4d85-88ba-847259d59d5a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
