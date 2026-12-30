@@ -1,0 +1,266 @@
+{
+ "layoutVersion": "3.2",
+ "depscanVersion": "7.0.1",
+ "startUtc": "2026-12-30T16:48:58.729450Z",
+ "endUtc": "2026-12-30T16:49:09.635063Z",
+ "stages": [
+  {
+   "name": "setup",
+   "status": "completed",
+   "capabilities": []
+  },
+  {
+   "name": "database",
+   "status": "completed",
+   "capabilities": [
+    "vulnerabilities"
+   ]
+  },
+  {
+   "name": "inventory",
+   "status": "completed",
+   "capabilities": [],
+   "projectType": "bom"
+  },
+  {
+   "name": "licenses",
+   "status": "skipped",
+   "capabilities": [
+    "license"
+   ],
+   "projectType": "bom",
+   "analyzer": "license",
+   "reason": "license analysis was not requested; add license to --checks, or use --profile research"
+  },
+  {
+   "name": "risk",
+   "status": "completed",
+   "capabilities": [
+    "crypto"
+   ],
+   "projectType": "bom",
+   "analyzer": "cdx-audit"
+  },
+  {
+   "name": "enrichment",
+   "status": "completed",
+   "capabilities": [
+    "reachability"
+   ],
+   "projectType": "bom",
+   "analyzers": [
+    {
+     "name": "atom",
+     "capability": "reachability",
+     "status": "completed",
+     "caveats": [
+      {
+       "kind": "record-skipped",
+       "detail": "50 atom usage records name no package in the BOM's evinse evidence at their lines and were left unattributed rather than joined by module name, in app.py, audit.py, helpers.py"
+      },
+      {
+       "kind": "record-skipped",
+       "detail": "39 atom usage records name no module that exactly one component of their project carries and stayed unattributed, in app.py, audit.py, helpers.py"
+      }
+     ]
+    },
+    {
+     "name": "rusi",
+     "capability": "reachability:rust",
+     "status": "not-assessed",
+     "reason": "no rusi report was found in the BOM directory (looked for rust-semantics.slices.json, analysis/rusi/rusi.json)"
+    },
+    {
+     "name": "golem",
+     "capability": "reachability:go",
+     "status": "not-assessed",
+     "reason": "no golem report was found in the BOM directory (looked for go-semantics.slices.json, analysis/golem/golem.json)"
+    },
+    {
+     "name": "kosi",
+     "capability": "reachability:kotlin",
+     "status": "not-assessed",
+     "reason": "no kosi report was found in the BOM directory (looked for kotlin-semantics.slices.json, analysis/kosi/kosi.json)"
+    },
+    {
+     "name": "dosai",
+     "capability": "reachability:dotnet",
+     "status": "not-assessed",
+     "reason": "no dosai report was found in the BOM directory (looked for analysis/dosai/dotnet-dataflows.json, analysis/dosai/dotnet-methods.json, dotnet-semantics.slices.json, csharp-data-flow.slices.json)"
+    }
+   ]
+  },
+  {
+   "name": "crypto",
+   "status": "completed",
+   "capabilities": [
+    "crypto"
+   ],
+   "projectType": "bom",
+   "analyzer": "crypto"
+  },
+  {
+   "name": "memory-safety",
+   "status": "completed",
+   "capabilities": [
+    "memory-safety"
+   ],
+   "projectType": "bom",
+   "analyzer": "memory-safety"
+  },
+  {
+   "name": "matching",
+   "status": "completed",
+   "capabilities": [
+    "vulnerabilities"
+   ],
+   "projectType": "bom",
+   "analyzer": "vdb"
+  },
+  {
+   "name": "vdr",
+   "status": "completed",
+   "capabilities": [],
+   "projectType": "bom"
+  },
+  {
+   "name": "explain",
+   "status": "skipped",
+   "capabilities": [],
+   "projectType": "bom",
+   "reason": "the explanation was not requested; pass --explain"
+  },
+  {
+   "name": "render",
+   "status": "completed",
+   "capabilities": []
+  },
+  {
+   "name": "sarif",
+   "status": "completed",
+   "capabilities": []
+  }
+ ],
+ "database": {
+  "vulnerabilityDatabase": {
+   "present": true,
+   "directory": "~/Library/Application Support/vdb",
+   "image": "ghcr.io/appthreat/vdb7-full:v7.0.x-xz",
+   "flavor": "full",
+   "shards": {
+    "enabled": false,
+    "present": []
+   },
+   "createdUtc": "2026-12-25T13:24:05+00:00",
+   "ageHours": 123.4,
+   "stale": true,
+   "maxAgeHours": 48,
+   "cveDataCount": 11333641,
+   "cveIndexCount": 11333641,
+   "extendedMetadataPresent": false,
+   "cveMetadataRows": 0
+  },
+  "flavorUsed": "full",
+  "shardsUsed": [],
+  "coverage": {
+   "uncoveredTypes": [],
+   "staleShards": [],
+   "shardsConnected": false,
+   "flavor": "full",
+   "buildDate": "2026-12-25T13:24:05+00:00",
+   "metadataTablesPresent": false,
+   "versionlessComponents": [
+    "pkg:npm/lodash"
+   ]
+  }
+ },
+ "analyzers": [
+  {
+   "name": "cdx-audit",
+   "status": "completed",
+   "capability": "crypto",
+   "projectType": "bom",
+   "findingCount": 1
+  },
+  {
+   "name": "atom",
+   "status": "completed",
+   "capability": "reachability",
+   "projectType": "bom",
+   "caveats": [
+    {
+     "kind": "record-skipped",
+     "detail": "50 atom usage records name no package in the BOM's evinse evidence at their lines and were left unattributed rather than joined by module name, in app.py, audit.py, helpers.py"
+    },
+    {
+     "kind": "record-skipped",
+     "detail": "39 atom usage records name no module that exactly one component of their project carries and stayed unattributed, in app.py, audit.py, helpers.py"
+    }
+   ],
+   "recordCount": 98
+  },
+  {
+   "name": "rusi",
+   "status": "not-assessed",
+   "capability": "reachability:rust",
+   "projectType": "bom",
+   "reason": "no rusi report was found in the BOM directory (looked for rust-semantics.slices.json, analysis/rusi/rusi.json)"
+  },
+  {
+   "name": "golem",
+   "status": "not-assessed",
+   "capability": "reachability:go",
+   "projectType": "bom",
+   "reason": "no golem report was found in the BOM directory (looked for go-semantics.slices.json, analysis/golem/golem.json)"
+  },
+  {
+   "name": "kosi",
+   "status": "not-assessed",
+   "capability": "reachability:kotlin",
+   "projectType": "bom",
+   "reason": "no kosi report was found in the BOM directory (looked for kotlin-semantics.slices.json, analysis/kosi/kosi.json)"
+  },
+  {
+   "name": "dosai",
+   "status": "not-assessed",
+   "capability": "reachability:dotnet",
+   "projectType": "bom",
+   "reason": "no dosai report was found in the BOM directory (looked for analysis/dosai/dotnet-dataflows.json, analysis/dosai/dotnet-methods.json, dotnet-semantics.slices.json, csharp-data-flow.slices.json)"
+  },
+  {
+   "name": "cdxgen",
+   "status": "completed",
+   "projectType": "bom",
+   "caveats": [
+    {
+     "kind": "record-skipped",
+     "detail": "3 evidence.occurrences entries name the manifest that declares the component, not a use, and became no record"
+    }
+   ],
+   "recordCount": 17
+  },
+  {
+   "name": "crypto",
+   "status": "completed",
+   "capability": "crypto",
+   "projectType": "bom",
+   "findingCount": 1,
+   "cbom": "depscan.cbom.json"
+  },
+  {
+   "name": "memory-safety",
+   "status": "completed",
+   "capability": "memory-safety",
+   "projectType": "bom",
+   "findingCount": 4,
+   "recordCount": 4
+  },
+  {
+   "name": "vdb",
+   "status": "completed",
+   "capability": "vulnerabilities",
+   "projectType": "bom",
+   "findingCount": 3
+  }
+ ]
+}

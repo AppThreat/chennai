@@ -27,6 +27,7 @@ const TOOLS: &[Known] = &[
     ("dosai", dosai::runner::find_dosai, "C# and Visual Basic"),
     ("blint", blint::runner::find_blint, "binaries and app packages, not needed for source code"),
     ("cdxgen", bom::generator::find_cdxgen, "the BOM that `chennai analyze` makes, not needed for a scan"),
+    ("dep-scan", crate::depscan::find, "vulnerabilities, memory safety and post-quantum cryptography, not needed for a scan"),
 ];
 
 /// A program that an analyzer starts for one language, why, and where it comes from.
@@ -196,10 +197,12 @@ fn version(name: &str, path: &Path) -> State {
         "rusi" => Program::Rusi,
         "dosai" => Program::Dosai,
         "blint" => Program::Blint,
+        "dep-scan" => Program::Depscan,
         _ => Program::Kosi,
     };
     let mut command = if name == "kosi" { kosi::runner::command(path) } else { Launch::new(tool, path) };
-    let output = command.unchecked().arg("--version").current_dir(std::env::temp_dir()).stdin(std::process::Stdio::null()).output();
+    let asked = if name == "dep-scan" { "version" } else { "--version" };
+    let output = command.unchecked().arg(asked).current_dir(std::env::temp_dir()).stdin(std::process::Stdio::null()).output();
     match output {
         Err(e) => State::Broken(short(&e.to_string())),
         Ok(o) if o.status.success() => State::Ready { version: number(&String::from_utf8_lossy(&o.stdout)) },

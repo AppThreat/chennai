@@ -234,6 +234,18 @@ fn entries(app: &App) -> Vec<Entry> {
         let what = "The components of the software bill of materials";
         entries.push(Entry::new("Bill of materials", what, Does::Run("bom".into())));
     }
+    for (name, what, line) in [
+        ("dep-scan: results", "Vulnerabilities, memory safety and post-quantum transition", ":depscan"),
+        ("dep-scan: scan the project", crate::depscan::NETWORK_SHORT, ":depscan scan"),
+        ("dep-scan: scan without the network", "With the vulnerability database that is there", ":depscan offline"),
+        ("dep-scan: stop", "End the scan and keep the results from before", ":depscan stop"),
+    ] {
+        // Starting and stopping are offered in turn.
+        let fits = line == ":depscan" || (line == ":depscan stop") == app.depscan.is_running();
+        if fits {
+            entries.push(Entry::new(name, what, Does::Run(line.into())));
+        }
+    }
     entries.push(Entry::new("Project memory", "Facts that were noted about the project", Does::Run(":memory list".into())));
     entries.push(Entry::new("Session files", "What chennai keeps in the project, and what can be removed", Does::Run(":session".into())));
     entries.push(Entry::new("Clear the session", "Remove the answers and the commands so far", Does::Run("/clear".into())));

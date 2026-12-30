@@ -1,0 +1,674 @@
+{
+ "findings": [
+  {
+   "id": "dsf1:d38e5e3db1457dffa0ac88cfa725dbbf04bf035271d93250da692922fc88595f",
+   "category": "vulnerability",
+   "rule": "CVE-2026-27205",
+   "title": "CVE-2026-27205 affects pkg:pypi/flask@2.0.1",
+   "severity": "low",
+   "coverage": {
+    "state": "assessed"
+   },
+   "producer": {
+    "name": "dep-scan",
+    "version": "7.0.1"
+   },
+   "cwes": [
+    524
+   ],
+   "components": [
+    "pkg:pypi/flask@2.0.1"
+   ],
+   "matched_by": "pkg:pypi/flask@2.0.1",
+   "purl_prefixes": [
+    "pkg:pypi/flask"
+   ],
+   "match_via": [
+    "direct"
+   ],
+   "evidence": [
+    "ev-00d539c3d27f0115",
+    "ev-4aa142b1bd3ee27a"
+   ],
+   "exploitability": {
+    "axes": {
+     "presence": "proven",
+     "reach": "likely",
+     "exposure": "not_assessed",
+     "barrier": "not_assessed"
+    },
+    "grade": "moderate",
+    "rule": "reached",
+    "unassessed": [
+     "exposure",
+     "barrier"
+    ],
+    "sources": {
+     "reach": [
+      "atom"
+     ],
+     "presence": [
+      "vdb",
+      "cdxgen",
+      "atom"
+     ]
+    },
+    "witness": "ev-4aa142b1bd3ee27a"
+   },
+   "fix": {
+    "fixed_versions": [
+     "3.1.3"
+    ],
+    "recommendation": "Upgrade pypi/flask from 2.0.1 to 3.1.3 to resolve 2 findings."
+   },
+   "references": [
+    {
+     "url": "https://github.com/pallets/flask/security/advisories/GHSA-68rp-wp8r-4726",
+     "type": "advisory"
+    }
+   ],
+   "properties": [
+    {
+     "name": "depscan:prioritized",
+     "value": "false"
+    },
+    {
+     "name": "depscan:insights",
+     "value": "Reachable"
+    },
+    {
+     "name": "depscan:usage_data",
+     "value": "true"
+    },
+    {
+     "name": "depscan:direct",
+     "value": "false"
+    },
+    {
+     "name": "depscan:exploitability:grade",
+     "value": "moderate"
+    },
+    {
+     "name": "depscan:exploitability:rule",
+     "value": "reached"
+    },
+    {
+     "name": "depscan:exploitability:axis:presence",
+     "value": "proven"
+    },
+    {
+     "name": "depscan:exploitability:axis:reach",
+     "value": "likely"
+    },
+    {
+     "name": "depscan:exploitability:axis:exposure",
+     "value": "not_assessed"
+    },
+    {
+     "name": "depscan:exploitability:axis:barrier",
+     "value": "not_assessed"
+    }
+   ],
+   "component_handles": [
+    "cmp-27545defdb48"
+   ]
+  },
+  {
+   "id": "dsf1:767cb2d397af163f11c07a945b9e64af28f7ae1efed3edfa1fa6470d809d9e4f",
+   "category": "vulnerability",
+   "rule": "CVE-2020-1747",
+   "title": "CVE-2020-1747 affects pkg:pypi/pyyaml@5.3",
+   "severity": "critical",
+   "coverage": {
+    "state": "assessed"
+   },
+   "producer": {
+    "name": "dep-scan",
+    "version": "7.0.1"
+   },
+   "cwes": [
+    20
+   ],
+   "components": [
+    "pkg:pypi/pyyaml@5.3"
+   ],
+   "matched_by": "pkg:pypi/pyyaml@5.3",
+   "purl_prefixes": [
+    "pkg:pypi/pyyaml"
+   ],
+   "match_via": [
+    "direct"
+   ],
+   "evidence": [
+    "ev-afdb85a4ac32e8af"
+   ],
+   "exploitability": {
+    "axes": {
+     "presence": "proven",
+     "reach": "unknown",
+     "exposure": "not_assessed",
+     "barrier": "not_assessed"
+    },
+    "grade": "low",
+    "rule": "not-observed",
+    "unassessed": [
+     "exposure",
+     "barrier"
+    ],
+    "sources": {
+     "reach": [
+      "atom"
+     ],
+     "presence": [
+      "vdb",
+      "cdxgen"
+     ]
+    }
+   },
+   "fix": {
+    "fixed_versions": [
+     "5.4",
+     "5.3.1"
+    ],
+    "recommendation": "Upgrade pypi/pyyaml from 5.3 to 5.4 to resolve 2 findings."
+   },
+   "references": [
+    {
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2020-1747",
+     "type": "advisory"
+    }
+   ],
+   "properties": [
+    {
+     "name": "depscan:prioritized",
+     "value": "true"
+    },
+    {
+     "name": "depscan:insights",
+     "value": "Used in 1 locations"
+    },
+    {
+     "name": "depscan:usage_data",
+     "value": "true"
+    },
+    {
+     "name": "depscan:direct",
+     "value": "true"
+    },
+    {
+     "name": "depscan:exploitability:grade",
+     "value": "low"
+    },
+    {
+     "name": "depscan:exploitability:rule",
+     "value": "not-observed"
+    },
+    {
+     "name": "depscan:exploitability:axis:presence",
+     "value": "proven"
+    },
+    {
+     "name": "depscan:exploitability:axis:reach",
+     "value": "unknown"
+    },
+    {
+     "name": "depscan:exploitability:axis:exposure",
+     "value": "not_assessed"
+    },
+    {
+     "name": "depscan:exploitability:axis:barrier",
+     "value": "not_assessed"
+    }
+   ],
+   "component_handles": [
+    "cmp-bfb56ab2f74b"
+   ]
+  },
+  {
+   "id": "dsf1:b52820a9a9ec30cf791a37e40dc05af44241f5ef719aa4e50a3b8cac3e8bcfdd",
+   "category": "vulnerability",
+   "rule": "CVE-2018-18074",
+   "title": "CVE-2018-18074 affects pkg:pypi/requests@2.19.0",
+   "severity": "high",
+   "coverage": {
+    "state": "assessed"
+   },
+   "producer": {
+    "name": "dep-scan",
+    "version": "7.0.1"
+   },
+   "cwes": [
+    522
+   ],
+   "components": [
+    "pkg:pypi/requests@2.19.0"
+   ],
+   "matched_by": "pkg:pypi/requests@2.19.0",
+   "purl_prefixes": [
+    "pkg:pypi/requests"
+   ],
+   "match_via": [
+    "direct"
+   ],
+   "evidence": [
+    "ev-af60aefb03786d61",
+    "ev-83613f18992128fb",
+    "ev-3a27cda13bff7702"
+   ],
+   "exploitability": {
+    "axes": {
+     "presence": "proven",
+     "reach": "likely",
+     "exposure": "not_assessed",
+     "barrier": "not_assessed"
+    },
+    "grade": "moderate",
+    "rule": "reached",
+    "unassessed": [
+     "exposure",
+     "barrier"
+    ],
+    "sources": {
+     "reach": [
+      "atom"
+     ],
+     "presence": [
+      "vdb",
+      "cdxgen",
+      "atom"
+     ]
+    },
+    "witness": "ev-3a27cda13bff7702"
+   },
+   "fix": {
+    "fixed_versions": [
+     "2.33.0",
+     "2.20.0"
+    ],
+    "recommendation": "Upgrade pypi/requests from 2.19.0 to 2.33.0 to resolve 5 findings."
+   },
+   "references": [
+    {
+     "url": "https://nvd.nist.gov/vuln/detail/CVE-2018-18074",
+     "type": "advisory"
+    }
+   ],
+   "properties": [
+    {
+     "name": "depscan:prioritized",
+     "value": "false"
+    },
+    {
+     "name": "depscan:insights",
+     "value": "Reachable\\nUsed in 1 locations"
+    },
+    {
+     "name": "depscan:usage_data",
+     "value": "true"
+    },
+    {
+     "name": "depscan:direct",
+     "value": "true"
+    },
+    {
+     "name": "depscan:exploitability:grade",
+     "value": "moderate"
+    },
+    {
+     "name": "depscan:exploitability:rule",
+     "value": "reached"
+    },
+    {
+     "name": "depscan:exploitability:axis:presence",
+     "value": "proven"
+    },
+    {
+     "name": "depscan:exploitability:axis:reach",
+     "value": "likely"
+    },
+    {
+     "name": "depscan:exploitability:axis:exposure",
+     "value": "not_assessed"
+    },
+    {
+     "name": "depscan:exploitability:axis:barrier",
+     "value": "not_assessed"
+    }
+   ],
+   "component_handles": [
+    "cmp-330ad5782a13"
+   ]
+  },
+  {
+   "id": "dsf1:12864276573e4d7e21aceeeda4351e80aa355cb4ac2bcbb021a48962548b6fd3",
+   "category": "crypto",
+   "rule": "CBS-001",
+   "title": "Weak/Deprecated Cryptographic Algorithm",
+   "severity": "high",
+   "coverage": {
+    "state": "assessed",
+    "reasons": [
+     {
+      "capability": "crypto",
+      "reason": "coverage-gap",
+      "detail": "the audit ran offline and made no upstream requests"
+     },
+     {
+      "capability": "crypto",
+      "reason": "coverage-gap",
+      "detail": "cdx-audit did not look up registry metadata because the audit ran offline and made no registry request, so its rules that read it (deprecated npm packages, yanked releases, missing versions, package age and native binaries) did not assess 3 npm, PyPI or Cargo component(s)"
+     }
+    ]
+   },
+   "producer": {
+    "name": "cdx-audit",
+    "version": "13.12.0"
+   },
+   "assets": [
+    {
+     "ref": "crypto/algorithm/MD5@1.2.840.113549.2.5",
+     "type": "crypto-asset",
+     "identity": "oid=1.2.840.113549.2.5"
+    }
+   ],
+   "locations": [
+    {
+     "file": "keys.js"
+    }
+   ],
+   "evidence": [
+    "{\"algorithmFamily\": \"MD5\", \"oid\": \"1.2.840.113549.2.5\", \"primitive\": \"hash\"}"
+   ],
+   "properties": [
+    {
+     "name": "crypto.kind",
+     "value": "misuse"
+    },
+    {
+     "name": "crypto:rule-source",
+     "value": "CBS-001"
+    },
+    {
+     "name": "crypto:mitigation",
+     "value": "Migrate to secure alternatives like SHA-256, SHA-3, or AES-GCM. Re-issue certificates signed with a weak-digest signature scheme under a SHA-256 or stronger signature algorithm."
+    },
+    {
+     "name": "crypto:primitive",
+     "value": "hash"
+    },
+    {
+     "name": "crypto:algorithm",
+     "value": "MD5"
+    },
+    {
+     "name": "crypto:cnsa-status",
+     "value": "outside-cnsa"
+    },
+    {
+     "name": "crypto:agility",
+     "value": "literal"
+    },
+    {
+     "name": "cdx-audit:category",
+     "value": "cbom-security"
+    },
+    {
+     "name": "cdx-audit:auditMode",
+     "value": "direct"
+    },
+    {
+     "name": "cdx-audit:message",
+     "value": "Weak/Deprecated cryptographic algorithm 'MD5' detected in component 'MD5'"
+    },
+    {
+     "name": "cdx-audit:description",
+     "value": "Usage of weak or deprecated cryptographic algorithms such as MD5, SHA-1, RC4, DES, 3DES, or Blowfish exposes data to decryption or collision attacks. DSA is reported because FIPS 186-5 no longer approves it for signature generation. A composite signature whose digest is weak (sha1WithRSAEncryption, md5WithRSAEncryption, dsa-with-sha1, ecdsa-with-SHA1) is reported as well, whether the BOM names it by OID or only pairs the digest with a signature scheme in the name."
+    },
+    {
+     "name": "crypto:standards",
+     "value": "nist-800-53 (SC-13 Cryptographic Protection); iso-27001 (A.8.24 Use of cryptography)"
+    },
+    {
+     "name": "crypto:standards-map",
+     "value": "{\"nist-800-53\": [\"SC-13 Cryptographic Protection\"], \"iso-27001\": [\"A.8.24 Use of cryptography\"]}"
+    }
+   ],
+   "exploitability": {
+    "axes": {
+     "presence": "proven",
+     "reach": "not_assessed",
+     "exposure": "not_assessed",
+     "barrier": "not_assessed"
+    },
+    "grade": "moderate",
+    "rule": "assessed",
+    "unassessed": [
+     "reach",
+     "exposure",
+     "barrier"
+    ],
+    "sources": {
+     "presence": [
+      "cdx-audit"
+     ]
+    }
+   }
+  },
+  {
+   "id": "dsf1:bd49c83562cd81537f3d7bd35f0369e091a6e8e829a21429edd5ac1f7aacc67a",
+   "category": "memory-safety",
+   "rule": "MS-BOUND-006",
+   "title": "input: a write or copy overruns a fixed buffer's declared capacity - a constant length past the extent, an unbounded string copy into it, or a loop bounded by an unvalidated count",
+   "severity": "high",
+   "coverage": {
+    "state": "assessed"
+   },
+   "producer": {
+    "name": "atom",
+    "version": "4.0.13"
+   },
+   "confidence": "medium",
+   "cwes": [
+    121
+   ],
+   "locations": [
+    {
+     "file": "copy.c",
+     "line": 7,
+     "function": "handle"
+    }
+   ],
+   "evidence": [
+    "atom/memorySafety/v1=627357e346fc67ad47692520dc59761ce1a7e41ebc244f3084f3df6afa81cb74"
+   ],
+   "properties": [
+    {
+     "name": "atom:kind",
+     "value": "fixed-extent-overrun"
+    }
+   ],
+   "exploitability": {
+    "axes": {
+     "presence": "unknown",
+     "reach": "not_assessed",
+     "exposure": "not_assessed",
+     "barrier": "not_assessed"
+    },
+    "grade": "low",
+    "rule": "memory-safety-uncertain",
+    "unassessed": [
+     "reach",
+     "exposure",
+     "barrier"
+    ],
+    "sources": {
+     "presence": [
+      "atom"
+     ]
+    }
+   }
+  },
+  {
+   "id": "dsf1:1b866e971d3ebef6e68e31c78995fe933b5006757c24acd9b26859918255c6ab",
+   "category": "memory-safety",
+   "rule": "MS-ALLOC-001",
+   "title": "block: a pointer already freed on some path reaching this point is freed again - the free-and-reset idiom (p = NULL) is what makes the second free safe",
+   "severity": "high",
+   "coverage": {
+    "state": "assessed"
+   },
+   "producer": {
+    "name": "atom",
+    "version": "4.0.13"
+   },
+   "confidence": "high",
+   "cwes": [
+    415
+   ],
+   "locations": [
+    {
+     "file": "copy.c",
+     "line": 14,
+     "function": "main"
+    }
+   ],
+   "evidence": [
+    "atom/memorySafety/v1=3c5648a488e1e7bd4b5425fd6af4a33574e166f72c6efc7361f4d28fdbb086b3"
+   ],
+   "properties": [
+    {
+     "name": "atom:kind",
+     "value": "double-free"
+    }
+   ],
+   "exploitability": {
+    "axes": {
+     "presence": "likely",
+     "reach": "not_assessed",
+     "exposure": "not_assessed",
+     "barrier": "not_assessed"
+    },
+    "grade": "moderate",
+    "rule": "assessed",
+    "unassessed": [
+     "reach",
+     "exposure",
+     "barrier"
+    ],
+    "sources": {
+     "presence": [
+      "atom"
+     ]
+    }
+   }
+  },
+  {
+   "id": "dsf1:57ec500ec2a7deb216e82288978d13c3b2c8c96cb7a1ce8e9d282053a5f7587e",
+   "category": "memory-safety",
+   "rule": "MS-ALLOC-002",
+   "title": "block: a pointer that is already freed on some path reaching this point is read or written - freed memory must not be used before it is replaced",
+   "severity": "high",
+   "coverage": {
+    "state": "assessed"
+   },
+   "producer": {
+    "name": "atom",
+    "version": "4.0.13"
+   },
+   "confidence": "high",
+   "cwes": [
+    416
+   ],
+   "locations": [
+    {
+     "file": "copy.c",
+     "line": 15,
+     "function": "main"
+    }
+   ],
+   "evidence": [
+    "atom/memorySafety/v1=0068908f6f1906e98462f809399c68cba1a5d6d883dcf0cc4d1ff2d0207e055d"
+   ],
+   "properties": [
+    {
+     "name": "atom:kind",
+     "value": "use-after-free"
+    }
+   ],
+   "exploitability": {
+    "axes": {
+     "presence": "likely",
+     "reach": "not_assessed",
+     "exposure": "not_assessed",
+     "barrier": "not_assessed"
+    },
+    "grade": "moderate",
+    "rule": "assessed",
+    "unassessed": [
+     "reach",
+     "exposure",
+     "barrier"
+    ],
+    "sources": {
+     "presence": [
+      "atom"
+     ]
+    }
+   }
+  },
+  {
+   "id": "dsf1:75f1412d8fa684f03db9797c526dde7fe2556640cb65ef4ad490c605a2c7dcda",
+   "category": "memory-safety",
+   "rule": "MS-ALLOC-001",
+   "title": "block: a pointer already freed on some path reaching this point is freed again - the free-and-reset idiom (p = NULL) is what makes the second free safe",
+   "severity": "high",
+   "coverage": {
+    "state": "assessed"
+   },
+   "producer": {
+    "name": "atom",
+    "version": "4.0.13"
+   },
+   "confidence": "high",
+   "cwes": [
+    415
+   ],
+   "locations": [
+    {
+     "file": "copy.c",
+     "line": 16,
+     "function": "main"
+    }
+   ],
+   "evidence": [
+    "atom/memorySafety/v1=640a94275d8c7fb30e92afc79298642025e9b383f0edea862716fc6edfbc79f0"
+   ],
+   "properties": [
+    {
+     "name": "atom:kind",
+     "value": "double-free"
+    }
+   ],
+   "exploitability": {
+    "axes": {
+     "presence": "likely",
+     "reach": "not_assessed",
+     "exposure": "not_assessed",
+     "barrier": "not_assessed"
+    },
+    "grade": "moderate",
+    "rule": "assessed",
+    "unassessed": [
+     "reach",
+     "exposure",
+     "barrier"
+    ],
+    "sources": {
+     "presence": [
+      "atom"
+     ]
+    }
+   }
+  }
+ ]
+}

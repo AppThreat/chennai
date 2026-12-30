@@ -5,6 +5,7 @@ use crate::agent::{export::advisory, report, seal};
 use crate::blint::runner as blint;
 use crate::bom::atom_gen::ATOM_FILENAME;
 use crate::bom::LIFECYCLES;
+use crate::depscan;
 use crate::dosai::runner as dosai;
 use crate::evidence::produce;
 use crate::golem::runner as golem;
@@ -149,6 +150,11 @@ fn in_reports(parts: &[&str]) -> Option<Class> {
     match parts {
         [name] => report_file(settled(name)),
         ["parts" | FILES, _, rest @ ..] => in_reports(rest),
+        [depscan::kept::FOLDER, name] => {
+            let name = settled(name);
+            let own = [depscan::kept::FINDINGS, depscan::kept::MANIFEST, depscan::kept::PLAN, depscan::kept::NOTE];
+            own.contains(&name.strip_suffix(".seal").unwrap_or(name)).then_some(Class::Result)
+        }
         // The folder of a workflow holds what a reports folder does, and what the run said.
         ["runs", _, "events.jsonl" | "output.log" | "chosen.json"] => Some(Class::Result),
         ["runs", _, "session.atom" | "session.parse.json"] => Some(Class::Cache),

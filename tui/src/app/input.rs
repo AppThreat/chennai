@@ -156,6 +156,9 @@ impl App {
     /// Ask the engine for the details of a row of a table of `kind`. Returns whether it was asked:
     /// rows of some kinds have none.
     pub fn open_detail_of(&mut self, kind: &str, row: &[crate::model::Cell]) -> bool {
+        if kind == crate::depscan::table::KIND {
+            return self.open_depscan_row(row);
+        }
         let (key, file, line): (String, Option<String>, Option<i64>) = match kind {
             "files" => {
                 let key = row.first().map(|c| c.v.clone()).unwrap_or_default();

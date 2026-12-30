@@ -37,10 +37,12 @@ pub enum Kind {
     Ai,
     Package,
     Host,
+    /// The memory safety of native code.
+    Memory,
 }
 
 impl Kind {
-    pub const NAMES: [&str; 5] = ["crypto", "service", "ai", "package", "host"];
+    pub const NAMES: [&str; 6] = ["crypto", "service", "ai", "package", "host", "memory"];
 
     pub fn name(self) -> &'static str {
         Self::NAMES[self as usize]
@@ -145,6 +147,9 @@ impl Evidence {
         {
             evidence.read(project, true);
         }
+        if let Some(reports) = reports {
+            evidence.read_kept(reports);
+        }
         evidence.finish();
         evidence
     }
@@ -156,6 +161,27 @@ impl Evidence {
             self.read_analyzer(&reports.join(name), directory);
         }
         self.finish();
+    }
+
+    /// Read what dep-scan found when it was last started from an interface.
+    fn read_kept(&mut self, reports: &Path) {
+        let kept = match crate::depscan::kept::open(reports) {
+            Ok(Some(kept)) => kept,
+            Ok(None) => return,
+            Err(why) => return self.problems.push(clean(&why, 300)),
+        };
+        if let Ok(findings) = serde_json::from_str::<Value>(&kept.findings) {
+            results::read_depscan(self, &findings, false);
+        }
+        // Kinds that it looked at without finding anything.
+        for (part, kind) in [
+            (crate::depscan::PartKind::MemorySafety, Kind::Memory),
+            (crate::depscan::PartKind::PostQuantum, Kind::Crypto),
+        ] {
+            if crate::depscan::assess::looked_at(&kept, part) {
+                self.looked_for(kind, "dep-scan");
+            }
+        }
     }
 
     fn read_analyzer(&mut self, path: &Path, directory: &str) {
@@ -310,7 +336,7 @@ impl Evidence {
     }
 
     pub fn sources(&self) -> Vec<Source> {
-        [Kind::Crypto, Kind::Service, Kind::Ai, Kind::Package, Kind::Host]
+        [Kind::Crypto, Kind::Service, Kind::Ai, Kind::Package, Kind::Host, Kind::Memory]
             .into_iter()
             .map(|kind| Source {
                 kind,

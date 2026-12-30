@@ -1,0 +1,78 @@
+{
+ "policy": "nist-ir-8547",
+ "project": "mix",
+ "outcome": "steps",
+ "inventory": {
+  "assets": 5,
+  "dependencies": 0,
+  "keptInInventoryOnly": 0
+ },
+ "steps": [
+  {
+   "id": "step-001",
+   "kind": "change-code",
+   "title": "Replace RSA-2048 with ML-KEM-768 (key establishment) or ML-DSA-65 (signatures)",
+   "detail": "the call sites of RSA-2048 move to ML-KEM-768 (key establishment) or ML-DSA-65 (signatures)",
+   "assets": [
+    {
+     "identity": "oid=1.2.840.113549.1.1.1;params=2048",
+     "name": "RSA-2048",
+     "kind": "algorithm",
+     "actions": [
+      "inventory"
+     ],
+     "locations": [
+      {
+       "file": "keys.js",
+       "line": 2
+      }
+     ]
+    },
+    {
+     "identity": "kind=private-key;name=path-085077acc542",
+     "name": "private-key@keys.js:2:13",
+     "kind": "private-key",
+     "actions": [
+      "inventory",
+      "resign"
+     ],
+     "locations": [
+      {
+       "file": "keys.js",
+       "line": 2
+      }
+     ]
+    },
+    {
+     "identity": "kind=public-key;name=path-085077acc542",
+     "name": "public-key@keys.js:2:13",
+     "kind": "public-key",
+     "actions": [
+      "inventory",
+      "resign"
+     ],
+     "locations": [
+      {
+       "file": "keys.js",
+       "line": 2
+      }
+     ]
+    }
+   ],
+   "resolves": [],
+   "fact": "cdx:crypto:pqc:replacement=ML-KEM-768 (key establishment) or ML-DSA-65 (signatures)",
+   "source": "cdxgen property cdx:crypto:pqc:replacement (cdxgen#4958) on RSA-2048",
+   "command": "replace RSA-2048 with ML-KEM-768 (key establishment) or ML-DSA-65 (signatures); uses at keys.js:2",
+   "closes": 0,
+   "effort": "hard-coded (the algorithm name is a literal in the code); 1 call site(s); the runtime's crypto provider can be replaced without code changes",
+   "deadline": "2035"
+  }
+ ],
+ "conflicts": [],
+ "notAssessed": [],
+ "misuseFindings": {
+  "count": 1,
+  "note": "misuse findings are graded findings, not migration steps; their recommendation rides on the finding, and the view ranks them"
+ },
+ "scanDir": "run1"
+}

@@ -77,7 +77,10 @@ fn work(app: &App, theme: &Theme) -> Vec<Span<'static>> {
                 BgStatus::Done => (theme.ok, "\u{2713}"),
                 BgStatus::Failed(_) => (theme.critical, "\u{2717}"),
             };
-            spans.push(Span::styled(format!("  {icon} {}", task.name), Style::default().fg(color)));
+            // It takes minutes, so it says what it is at.
+            let at = app.depscan.progress().filter(|_| task.name == crate::app::DEPSCAN);
+            let name = at.map_or_else(|| task.name.clone(), |at| at.text());
+            spans.push(Span::styled(format!("  {icon} {name}"), Style::default().fg(color)));
         }
     }
     if app.scan_is_running() {
