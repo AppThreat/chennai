@@ -1,0 +1,21 @@
+.github/workflows/release.yml
+  s_0f33bf7bd9852c::t_4ecff610fcabe4 626-630
+ci/test_gui.sh
+  s_0f33bf7bd9852c::t_e1e7920192c4a5 1-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ed995c430c30c2eefd4841d0bec851e5c4db19eb",
+  "prompts": {},
+  "sessions": {
+    "s_0f33bf7bd9852c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24138b17-40ef-4d85-88ba-847259d59d5a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
