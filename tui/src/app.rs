@@ -379,6 +379,8 @@ pub struct App {
 
     // BOM (CycloneDX SBOM) state.
     pub bom_store: Option<BomStore>,
+    /// Another number for each SBOM that was put in the place of one.
+    pub bom_made: u64,
     pub bom_generated: bool,
     /// The components that `output` lists, when it lists those of the SBOM.
     pub components: Option<Components>,
@@ -563,6 +565,7 @@ impl App {
             away: false,
             chat_apart: false,
             bom_store: None,
+            bom_made: 0,
             components: None,
             bom_generated: false,
             backend: None,

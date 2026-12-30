@@ -149,7 +149,7 @@ fn parts(files: &[File]) -> (Vec<String>, Vec<String>) {
 }
 
 fn data(text: &str) -> String {
-    text.replace("</project-text", "< /project-text")
+    crate::agent::fence::inside(crate::agent::fence::PROJECT_TEXT, text)
 }
 
 fn severity(input: &Value) -> Result<Severity, String> {

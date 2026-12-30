@@ -124,21 +124,31 @@ pub struct Part {
     pub rows: Vec<Row>,
     /// What limits the result, in sentences.
     pub notes: Vec<String>,
+    /// Whether some of what it is about was not checked, as the notes say.
+    pub in_part: bool,
+    /// Whether it is about an SBOM that chennai cannot show to have made.
+    pub own_sbom: bool,
 }
 
+/// What it means that a scan read an SBOM that came with the project.
+pub const OWN_SBOM: &str = "The packages are from an SBOM that came with the project, or that chennai has no record of \
+    making. What it leaves out was not checked.";
+
 impl Part {
-    /// How much there is, in a word or two.
+    /// How much there is, in a few words.
     pub fn count(&self) -> String {
+        let part = if self.in_part { ", checked in part" } else { "" };
         match (&self.state, self.rows.len()) {
             (State::NotAssessed { .. }, _) => "not assessed".into(),
-            (State::Assessed, 0) => "none found".into(),
-            (State::Assessed, n) => n.to_string(),
+            (State::Assessed, 0) if self.own_sbom => format!("none in the project's own SBOM{part}"),
+            (State::Assessed, 0) => format!("none found{part}"),
+            (State::Assessed, n) => format!("{n}{part}"),
         }
     }
 
     /// What an empty list of the part means.
-    pub fn nothing(&self) -> &'static str {
-        match self.kind {
+    pub fn nothing(&self) -> String {
+        let what = match self.kind {
             PartKind::Vulnerabilities => {
                 "The database knows no vulnerability of the packages in the SBOM. That does not show that they have none."
             }
@@ -149,7 +159,15 @@ impl Part {
                 "There is no step to take for the cryptography that the SBOM lists. An SBOM made without cryptography \
                  lists none, whatever the code does."
             }
+        };
+        let mut said = vec![what.to_string()];
+        if self.own_sbom {
+            said.push(OWN_SBOM.into());
         }
+        if self.in_part {
+            said.push("Not all of it was checked.".into());
+        }
+        said.join(" ")
     }
 }
 
@@ -163,6 +181,8 @@ pub struct Assessment {
     pub database: Option<String>,
     /// Whether the SBOM is another one by now.
     pub sbom_changed: bool,
+    /// Whether the SBOM is one that chennai cannot show to have made.
+    pub own_sbom: bool,
     pub remarks: Vec<String>,
     /// In the order of [`PartKind::ALL`].
     pub parts: Vec<Part>,
@@ -184,7 +204,19 @@ impl Assessment {
         self.sbom_changed.then_some("The SBOM has changed since. Scan again to have results about it.")
     }
 
-    /// Whether it looked for vulnerabilities, so that a count of none is one.
+    /// What to say beside the counts when the project chose what was checked.
+    pub fn about_sbom(&self) -> Option<&'static str> {
+        self.own_sbom.then_some(OWN_SBOM)
+    }
+
+    /// The count of each part in one line, with whose SBOM they are from.
+    pub fn counts(&self) -> String {
+        let counts: Vec<String> = self.parts.iter().map(|p| format!("{} {}", p.kind.title().to_lowercase(), p.count())).collect();
+        let from = if self.own_sbom { " (packages from the project's own SBOM)" } else { "" };
+        format!("{}{from}", counts.join("; "))
+    }
+
+    /// Whether it looked for vulnerabilities.
     pub fn knows_packages(&self) -> bool {
         self.part(PartKind::Vulnerabilities).is_some_and(|p| p.state == State::Assessed)
     }
@@ -194,6 +226,19 @@ impl Assessment {
         let rows = self.part(PartKind::Vulnerabilities).map_or(&[][..], |p| &p.rows);
         let purl = without_qualifiers(purl);
         rows.iter().filter(|r| !purl.is_empty() && without_qualifiers(&r.purl) == purl).count()
+    }
+
+    /// What it means that nothing is known of a package. `found` is what there is of dep-scan.
+    pub fn none_known(found: Option<&Assessment>, versioned: bool) -> String {
+        let looked = found.filter(|f| f.knows_packages());
+        let dep_scan = match looked {
+            None => "dep-scan has not looked at it.",
+            Some(f) if f.sbom_changed => "the results of dep-scan are about another SBOM.",
+            Some(_) if !versioned => "dep-scan checks no package without a version.",
+            Some(_) => "dep-scan found none for it. That does not show that it has none.",
+        };
+        let whose = looked.and_then(|f| f.about_sbom()).map(|s| format!(" {s}")).unwrap_or_default();
+        format!("The BOM lists none for it, and {dep_scan}{whose}")
     }
 
     /// Give each package the vulnerabilities that were found for it, besides those of the SBOM.
@@ -385,32 +430,37 @@ fn state(kept: &Kept, manifest: &Value, kind: PartKind) -> State {
     State::NotAssessed { why, remedy: String::new() }
 }
 
-/// Whether the run looked at a part.
-pub(crate) fn looked_at(kept: &Kept, kind: PartKind) -> bool {
-    let manifest = serde_json::from_str(&kept.manifest).unwrap_or_default();
-    state(kept, &manifest, kind) == State::Assessed
-}
-
-/// What the analyzers of a part leave open although they did their work.
-fn caveats(manifest: &Value, analyzer: &str, notes: &mut Vec<String>) {
+/// What the analyzers of a part leave open although they did their work. Returns whether one of them
+/// did not.
+fn caveats(manifest: &Value, analyzer: &str, notes: &mut Vec<String>) -> bool {
+    let before = notes.len();
+    let mut in_part = false;
     for entry in list(manifest, "analyzers").filter(|a| text(a, "name") == analyzer) {
         if text(entry, "status") != "completed" {
-            notes.push(format!("Part of it was not looked at: {}.", safe(entry, "reason")));
+            in_part = true;
+            let why = match safe(entry, "reason") {
+                why if why.is_empty() => words(text(entry, "status")),
+                why => why,
+            };
+            notes.insert(before, format!("Part of it was not looked at: {why}."));
         }
         notes.extend(list(entry, "caveats").map(|c| safe(c, "detail")).filter(|d| !d.is_empty()));
     }
+    in_part
 }
 
-fn vulnerabilities(findings: &Value, manifest: &Value, notes: &mut Vec<String>) -> Vec<Row> {
-    caveats(manifest, "vdb", notes);
+fn vulnerabilities(findings: &Value, manifest: &Value, notes: &mut Vec<String>) -> (Vec<Row>, bool) {
+    let mut in_part = caveats(manifest, "vdb", notes);
     let coverage = &manifest["database"]["coverage"];
     let bare = list(coverage, "versionlessComponents").filter_map(Value::as_str).map(package_name).collect::<Vec<_>>();
     if !bare.is_empty() {
+        in_part = true;
         let named = bare.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
         notes.push(format!("{} package(s) have no version in the SBOM and were not checked: {named}.", bare.len()));
     }
     let uncovered: Vec<String> = list(coverage, "uncoveredTypes").filter_map(Value::as_str).map(line).collect();
     if !uncovered.is_empty() {
+        in_part = true;
         notes.push(format!("The database has nothing about packages of these types: {}.", uncovered.join(", ")));
     }
     let rows: Vec<Row> = list(findings, "findings").filter(|f| text(f, "category") == "vulnerability").map(row_of).collect();
@@ -420,10 +470,29 @@ fn vulnerabilities(findings: &Value, manifest: &Value, notes: &mut Vec<String>) 
         let why = why.unwrap_or_else(|| "no analyzer looked for uses in the code".into());
         notes.push(format!("Whether the code reaches them was not assessed: {why}."));
     }
-    rows
+    (rows, in_part)
 }
 
-fn post_quantum(kept: &Kept, findings: &Value, manifest: &Value, notes: &mut Vec<String>) -> Result<Vec<Row>, String> {
+/// The findings about cryptography that is weak today. It is no step of the transition, and is not to be
+/// lost either.
+fn weak_today(findings: &Value) -> Vec<Row> {
+    let misused = list(findings, "findings").filter(|f| {
+        text(f, "category") == "crypto"
+            && !list(f, "properties").any(|p| text(p, "name") == "crypto.kind" && text(p, "value") == "migration")
+    });
+    misused
+        .map(|f| {
+            let mut row = row_of(f);
+            let algorithm = list(f, "properties").find(|p| text(p, "name") == "crypto:algorithm");
+            row.subject = algorithm.map(|p| safe(p, "value")).unwrap_or_default();
+            row.title = format!("Weak today: {}", row.title);
+            row
+        })
+        .collect()
+}
+
+/// The steps of the plan, or why there are none.
+fn planned(kept: &Kept, notes: &mut Vec<String>) -> Result<(Vec<Row>, bool), String> {
     let plan = kept.plan.as_deref().and_then(|p| serde_json::from_str::<Value>(p).ok());
     let plan = plan.ok_or("dep-scan made no plan for it.")?;
     let open: Vec<String> = list(&plan, "notAssessed")
@@ -435,33 +504,34 @@ fn post_quantum(kept: &Kept, findings: &Value, manifest: &Value, notes: &mut Vec
             false => open.join(" "),
         });
     }
+    let in_part = !open.is_empty();
     notes.extend(open.into_iter().map(|o| format!("Not assessed: {o}")));
+    Ok((list(&plan, "steps").map(step).collect(), in_part))
+}
+
+fn post_quantum(kept: &Kept, findings: &Value, manifest: &Value, notes: &mut Vec<String>) -> Result<(Vec<Row>, bool), String> {
+    let weak = weak_today(findings);
+    let (mut steps, mut in_part) = match planned(kept, notes) {
+        Err(why) if weak.is_empty() => return Err(why),
+        Err(why) => {
+            notes.push(format!("The transition was not planned: {why}"));
+            (Vec::new(), true)
+        }
+        Ok(planned) => planned,
+    };
+    in_part |= caveats(manifest, "crypto", notes);
     let audits: Vec<&Value> = list(manifest, "analyzers").filter(|a| text(a, "name") == "cdx-audit").collect();
     if !audits.iter().any(|a| text(a, "status") == "completed") {
+        in_part = true;
         let why = audits.iter().map(|a| safe(a, "reason")).find(|r| !r.is_empty());
         let why = why.unwrap_or_else(|| "cdx-audit did not run".into());
         notes.push(format!("Cryptography that is weak today was not looked for: {why}."));
     }
-    let misused = list(findings, "findings").filter(|f| {
-        text(f, "category") == "crypto"
-            && !list(f, "properties").any(|p| text(p, "name") == "crypto.kind" && text(p, "value") == "migration")
-    });
-    // Cryptography that is weak today is no step of the transition, and is not to be lost either.
-    let mut steps: Vec<Row> = list(&plan, "steps").map(step).collect();
-    let weak: Vec<Row> = misused
-        .map(|f| {
-            let mut row = row_of(f);
-            let algorithm = list(f, "properties").find(|p| text(p, "name") == "crypto:algorithm");
-            row.subject = algorithm.map(|p| safe(p, "value")).unwrap_or_default();
-            row.title = format!("Weak today: {}", row.title);
-            row
-        })
-        .collect();
     if !weak.is_empty() {
         notes.push(format!("{} of these are about cryptography that is weak today, besides the transition.", weak.len()));
     }
     steps.extend(weak);
-    Ok(steps)
+    Ok((steps, in_part))
 }
 
 /// What the kept results say. `boms` is the digest of the SBOMs as they are now.
@@ -470,19 +540,36 @@ pub fn assess(kept: &Kept, boms: &str) -> Assessment {
     let (findings, manifest) = (parsed(&kept.findings), parsed(&kept.manifest));
     let part = |kind: PartKind| {
         let mut state = state(kept, &manifest, kind);
-        let (mut rows, mut notes) = (Vec::new(), Vec::new());
+        let (mut rows, mut notes, mut in_part) = (Vec::new(), Vec::new(), false);
+        let category = match kind {
+            PartKind::Vulnerabilities => "vulnerability",
+            PartKind::MemorySafety => "memory-safety",
+            PartKind::PostQuantum => "crypto",
+        };
+        // What an analyzer found before it failed is not lost with it.
+        let asked = !kept.note.left_out.contains_key(kind.analyzer().1.name());
+        if asked
+            && let State::NotAssessed { why, .. } = &state
+            && list(&findings, "findings").any(|f| text(f, "category") == category)
+        {
+            notes.push(why.clone());
+            in_part = true;
+            state = State::Assessed;
+        }
         if state == State::Assessed {
-            rows = match kind {
+            let (found, open) = match kind {
                 PartKind::Vulnerabilities => vulnerabilities(&findings, &manifest, &mut notes),
                 PartKind::MemorySafety => {
-                    caveats(&manifest, "memory-safety", &mut notes);
-                    list(&findings, "findings").filter(|f| text(f, "category") == "memory-safety").map(row_of).collect()
+                    let open = caveats(&manifest, "memory-safety", &mut notes);
+                    (list(&findings, "findings").filter(|f| text(f, "category") == category).map(row_of).collect(), open)
                 }
                 PartKind::PostQuantum => post_quantum(kept, &findings, &manifest, &mut notes).unwrap_or_else(|why| {
                     state = State::NotAssessed { why, remedy: String::new() };
-                    Vec::new()
+                    (Vec::new(), false)
                 }),
             };
+            rows = found;
+            in_part |= open;
             // Two SBOMs can list the same package.
             let mut seen = std::collections::HashSet::new();
             rows.retain(|r| r.rule.is_empty() || seen.insert((r.rule.clone(), r.purl.clone(), r.title.clone(), r.place_text())));
@@ -497,7 +584,9 @@ pub fn assess(kept: &Kept, boms: &str) -> Assessment {
             notes.push(format!("Only the first {MOST} of {} are listed.", rows.len()));
             rows.truncate(MOST);
         }
-        Part { kind, state, rows, notes }
+        // The memory safety is about the code itself.
+        let own_sbom = !kept.note.made && kind != PartKind::MemorySafety;
+        Part { kind, state, rows, notes, in_part, own_sbom }
     };
     let database = &manifest["database"];
     let made = [&database["vulnerabilityDatabase"]["createdUtc"], &database["coverage"]["buildDate"]];
@@ -506,6 +595,7 @@ pub fn assess(kept: &Kept, boms: &str) -> Assessment {
         version: line(&kept.note.version),
         database: made.into_iter().find_map(Value::as_str).map(|t| line(t).chars().take(10).collect()),
         sbom_changed: kept.note.boms != boms,
+        own_sbom: !kept.note.made,
         remarks: kept.note.remarks.iter().map(|r| line(r)).collect(),
         parts: PartKind::ALL.into_iter().map(part).collect(),
     }

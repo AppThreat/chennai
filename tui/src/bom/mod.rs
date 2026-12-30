@@ -1,6 +1,7 @@
 pub mod atom_cache;
 pub mod atom_gen;
 pub mod generator;
+pub mod made;
 pub mod rows;
 pub mod schema;
 pub mod store;

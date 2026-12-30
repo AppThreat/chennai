@@ -129,6 +129,11 @@ pub fn read_audit(evidence: &mut Evidence, report: &Value, from_project: bool) -
 
 pub fn read_depscan(evidence: &mut Evidence, report: &Value, from_project: bool) -> bool {
     evidence.looked_for(Kind::Package, "dep-scan");
+    read_findings(evidence, report, from_project)
+}
+
+/// The findings alone, without the word that dep-scan looked at all packages.
+pub fn read_findings(evidence: &mut Evidence, report: &Value, from_project: bool) -> bool {
     for finding in report["findings"].as_array().into_iter().flatten() {
         if is_settled(text(&finding["triage"], "state"), from_project) {
             continue;

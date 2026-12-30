@@ -18,7 +18,7 @@ fn a_real_run_keeps_results_that_can_be_read() {
     chennai::shared::context::ProjectContext::open(&project).enter();
     let reports = project.join(".chen/chennai-reports");
     let start = Instant::now();
-    let request = run::Request { project: project.clone(), reports: reports.clone(), offline: true };
+    let request = run::Request { project: project.clone(), reports: reports.clone(), boms: Vec::new(), fresh: false, offline: true };
     run::scan(&request, &|stage| println!("{:5.1} s  {stage}", start.elapsed().as_secs_f32())).unwrap();
     println!("{:5.1} s  done", start.elapsed().as_secs_f32());
 

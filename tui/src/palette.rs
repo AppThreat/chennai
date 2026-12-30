@@ -248,6 +248,7 @@ fn entries(app: &App) -> Vec<Entry> {
         ("dep-scan: results", "Vulnerabilities, memory safety and post-quantum transition", ":depscan"),
         ("dep-scan: scan the project", crate::depscan::NETWORK_SHORT, ":depscan scan"),
         ("dep-scan: scan without the network", "With the vulnerability database that is there", ":depscan offline"),
+        ("dep-scan: scan with a fresh SBOM", "Made with cdxgen first, in place of one that came with the project", ":depscan fresh"),
         ("dep-scan: stop", "End the scan and keep the results from before", ":depscan stop"),
     ] {
         // Starting and stopping are offered in turn.

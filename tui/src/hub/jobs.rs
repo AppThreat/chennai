@@ -501,7 +501,7 @@ impl Hub {
                 "bom" => {
                     let store = crate::bom::find_existing_boms(&folder);
                     if store.loaded {
-                        driver.app.bom_store = Some(store);
+                        driver.app.set_bom(store);
                         format!("{words}; type bom to see it")
                     } else {
                         words.clone()

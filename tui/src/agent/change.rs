@@ -144,7 +144,7 @@ impl Change {
         while !self.text.is_char_boundary(end) {
             end -= 1;
         }
-        let shown = redact_secrets(&self.text[..end]).replace("</project-text", "< /project-text");
+        let shown = super::fence::inside(super::fence::PROJECT_TEXT, &redact_secrets(&self.text[..end]));
         let cut = if end < self.text.len() { "\n(cut; read the other files with a tool)" } else { "" };
         format!(
             "\n\n## The change under audit\n{} files changed since commit {}. Only weaknesses that touch \

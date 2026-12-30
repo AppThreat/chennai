@@ -22,10 +22,10 @@ fn made(root: &Path, change: Option<&dyn Fn(&mut Kept)>) -> Project {
     let reports = project.driver.reports_dir().to_path_buf();
     std::fs::create_dir_all(&reports).unwrap();
     std::fs::write(reports.join("sbom-x.cdx.json"), BOM).unwrap();
-    project.driver.app.bom_store = Some(chennai::startup::existing_bom(root, &reports));
+    project.driver.app.set_bom(chennai::startup::existing_bom(root, &reports));
     if let Some(change) = change {
         let boms = kept::digest_of(&kept::current_boms(root, &reports));
-        let note = Note { ended: "2026-12-29T16:49:10Z".into(), version: "7.0.1".into(), boms, ..Default::default() };
+        let note = Note { ended: "2026-12-29T16:49:10Z".into(), version: "7.0.1".into(), boms, made: true, ..Default::default() };
         let mut results = Kept {
             note,
             findings: include_str!("../../tui/src/depscan/fixtures/depscan-7.0.1.findings.json").into(),
@@ -62,7 +62,7 @@ fn the_three_parts_are_shown_with_their_advice_and_lead_to_the_code() {
 
     click(&mut rt, "components-as-2");
     let said = tree(&rt);
-    for words in ["Vulnerabilities  3", "Memory safety  4", "Post-quantum transition  2", "by dep-scan 7.0.1", "reach likely", "Scan offline", "Fetches a large database"] {
+    for words in ["Vulnerabilities  3, checked in part", "Memory safety  4", "Post-quantum transition  2", "by dep-scan 7.0.1", "reach likely", "Scan offline", "Fetches a large database"] {
         assert!(said.contains(words), "{words}: {said}");
     }
     press(&mut rt, Key::Right, Mods::default());
@@ -93,6 +93,52 @@ fn a_part_that_was_not_looked_at_says_so_and_what_to_do() {
     click(&mut rt, "security-part-1");
     assert!(has(&rt, "not-assessed-empty"));
     assert!(tree(&rt).contains("npm install -g @appthreat/atom"));
+}
+
+#[test]
+fn an_sbom_of_the_project_is_said_wherever_there_are_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let foreign = |kept: &mut Kept| {
+        kept.note.made = false;
+        kept.findings = r#"{"findings":[]}"#.into();
+    };
+    let mut rt = window(dir.path(), Some(&foreign));
+    // Also where one component has none.
+    assert!(tree(&rt).contains("dep-scan found none for it") && tree(&rt).contains("came with the project"));
+    click(&mut rt, "components-as-2");
+    let said = tree(&rt);
+    assert!(said.contains("Vulnerabilities  none in the project's own SBOM, checked in part"), "{said}");
+    assert!(has(&rt, "depscan-own-sbom") && said.contains("Nothing found, checked in part"));
+    assert_eq!(has(&rt, "depscan-fresh"), rt.state.app().unwrap().depscan.can_renew);
+    click(&mut rt, "nav-overview");
+    assert!(tree(&rt).contains("came with the project"));
+}
+
+#[test]
+fn another_sbom_with_as_many_components_is_another_list() {
+    let dir = tempfile::tempdir().unwrap();
+    // Without results of dep-scan, which would have the list made again too.
+    let mut rt = window(dir.path(), None);
+    let run = dir.path().join("run");
+    std::fs::create_dir(&run).unwrap();
+    std::fs::write(run.join("bom.json"), BOM.replace("flask", "other")).unwrap();
+    rt.state.app_mut().unwrap().set_bom(chennai::bom::find_existing_boms(&run));
+    // As the end of a workflow does.
+    rt.state.refresh();
+    wait(&mut rt, |rt| rt.state.components.packages[0].name == "other");
+}
+
+#[test]
+fn results_about_the_sbom_before_are_said_to_be_outdated() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = window(dir.path(), Some(&|_| {}));
+    let run = dir.path().join("run");
+    std::fs::create_dir(&run).unwrap();
+    std::fs::write(run.join("bom.json"), BOM.replace("flask", "other")).unwrap();
+    rt.state.app_mut().unwrap().set_bom(chennai::bom::find_existing_boms(&run));
+    wait(&mut rt, |rt| rt.state.components.security.found.as_ref().is_some_and(|f| f.sbom_changed));
+    click(&mut rt, "components-as-2");
+    assert!(has(&rt, "depscan-outdated"));
 }
 
 #[test]
@@ -129,7 +175,7 @@ fn write_the_screenshots_of_the_security_page() {
     let shots = PathBuf::from(std::env::var_os("CHENNAI_GUI_SHOTS").expect("CHENNAI_GUI_SHOTS"));
     std::fs::create_dir_all(&shots).unwrap();
     for (theme, size, tag) in [(Theme::Light, SIZE, "light"), (Theme::Dark, SIZE, "dark"), (Theme::Light, MIN, "light-small"), (Theme::Dark, MIN, "dark-small")] {
-        for results in [true, false] {
+        for (results, none) in [(true, false), (true, true), (false, false)] {
             let dir = tempfile::tempdir().unwrap();
             let mut state = State::default();
             state.settings.theme = theme;
@@ -160,8 +206,13 @@ fn write_the_screenshots_of_the_security_page() {
             frames!(5);
             let change = |kept: &mut Kept| {
                 kept.note.remarks.push("The vulnerability database is 5 days old. A scan with the network renews it.".into());
+                if none {
+                    kept.note.made = false;
+                    kept.findings = r#"{"findings":[]}"#.into();
+                }
                 // The narrow window shows a part that was not looked at.
                 if size == MIN {
+                    kept.note.made = false;
                     kept.note.left_out.insert("memory-safety".into(), "dep-scan needs atom for it, which it did not find.".into());
                 }
             };
@@ -171,6 +222,11 @@ fn write_the_screenshots_of_the_security_page() {
             if !results {
                 act!(|s, _| s.show_security(true));
                 shot!("nothing");
+                continue;
+            }
+            if none {
+                act!(|s, _| s.show_security(true));
+                shot!("none-found");
                 continue;
             }
             shot!("packages");
@@ -189,7 +245,7 @@ fn write_the_screenshots_of_the_security_page() {
             shot!("failed");
             // With a program that takes its time, this shows a run.
             if std::env::var_os("DEPSCAN_CMD").is_some() {
-                act!(|s, tx| s.start_depscan(true, tx));
+                act!(|s, tx| s.start_depscan(true, false, tx));
                 frames!(300);
                 shot!("running");
                 act!(|s, _| s.stop_depscan());

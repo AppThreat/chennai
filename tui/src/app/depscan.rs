@@ -15,10 +15,13 @@ use std::time::{Duration, Instant};
 pub const TASK: &str = "dep-scan";
 
 pub const USAGE: &str = ":depscan shows the results. :depscan scan starts it, :depscan offline does so without the \
-    network, :depscan stop ends it. :depscan vulnerabilities, memory or pqc shows one part";
+    network, :depscan fresh makes an SBOM for it, :depscan stop ends it. :depscan vulnerabilities, memory or pqc shows one part";
+
+/// What is kept, and whether cdxgen is there to make an SBOM.
+type Read = Result<(Option<Assessment>, bool), String>;
 
 /// What is there after a run, and the SBOM when one was made.
-type Outcome = Result<(Option<Assessment>, Option<BomStore>), Failure>;
+type Outcome = Result<(Option<Assessment>, bool, Option<BomStore>), Failure>;
 
 enum Step {
     Stage(String),
@@ -45,8 +48,10 @@ pub struct Depscan {
     pub refused: Option<String>,
     /// Why the last run of this session has no results.
     pub failed: Option<Failure>,
+    /// Whether an SBOM can be made for a scan.
+    pub can_renew: bool,
     job: Option<Job>,
-    reading: Option<mpsc::Receiver<Result<Option<Assessment>, String>>>,
+    reading: Option<mpsc::Receiver<Read>>,
     /// The project and its reports, once the session is ready.
     place: Option<(PathBuf, PathBuf)>,
 }
@@ -70,10 +75,11 @@ impl Depscan {
     }
 }
 
-/// What is kept in `reports`, compared with the SBOM as it is.
-fn read(project: &Path, reports: &Path) -> Result<Option<Assessment>, String> {
+/// What is kept in `reports`, compared with the SBOM of the files that are shown.
+fn read(boms: &[PathBuf], project: &Path, reports: &Path) -> Read {
     let kept = kept::open(reports)?;
-    Ok(kept.map(|kept| assess::assess(&kept, &kept::digest_of(&kept::current_boms(project, reports)))))
+    let found = kept.map(|kept| assess::assess(&kept, &kept::digest_of(&kept::shown_boms(boms, project, reports))));
+    Ok((found, crate::bom::find_cdxgen().is_ok()))
 }
 
 impl App {
@@ -84,8 +90,31 @@ impl App {
         }
     }
 
-    /// Start dep-scan over the project. `offline` keeps it from the network.
-    pub fn start_depscan(&mut self, offline: bool) -> Result<(), String> {
+    /// The files of the SBOM that is shown.
+    fn bom_files(&self) -> Vec<PathBuf> {
+        self.bom_store.iter().flat_map(|b| &b.bom_files).map(|f| PathBuf::from(&f.path)).collect()
+    }
+
+    /// Read the results that are kept, and compare them with the SBOM that is shown now.
+    pub(super) fn read_depscan(&mut self) {
+        let Some((project, reports)) = self.depscan.place.clone() else { return };
+        // Most projects have none, and then no thread is wanted.
+        if reports.join(kept::FOLDER).symlink_metadata().is_err() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let (waker, boms) = (self.waker.clone(), self.bom_files());
+        self.context.spawn(move || {
+            let _wake = waker.on_drop();
+            let tx = tx;
+            let _ = tx.send(read(&boms, &project, &reports));
+        });
+        self.depscan.reading = Some(rx);
+    }
+
+    /// Start dep-scan over the project. `offline` keeps it from the network, and `fresh` has an SBOM made
+    /// for it in the place of the one that is there.
+    pub fn start_depscan(&mut self, offline: bool, fresh: bool) -> Result<(), String> {
         if self.depscan.job.is_some() {
             return Err("dep-scan is running already".into());
         }
@@ -118,7 +147,8 @@ impl App {
             }
         });
         let waker = self.waker.clone();
-        let had_bom = self.bom_store.as_ref().is_some_and(|b| b.loaded);
+        let renews = fresh || !self.bom_store.as_ref().is_some_and(|b| b.loaded);
+        let boms = self.bom_files();
         self.context.spawn(move || {
             struct Over(Arc<AtomicBool>);
             impl Drop for Over {
@@ -133,10 +163,12 @@ impl App {
                 let _ = tx.send(Step::Stage(stage.to_string()));
                 waker.wake();
             };
-            let request = Request { project, reports, offline };
+            let request = Request { project, reports, boms, fresh, offline };
             let done = scope.run(|| run::scan(&request, &say)).and_then(|()| {
-                let made = (!had_bom).then(|| crate::startup::existing_bom(&request.project, &request.reports)).filter(|b| b.loaded);
-                Ok((read(&request.project, &request.reports)?, made))
+                let made = renews.then(|| crate::startup::existing_bom(&request.project, &request.reports)).filter(|b| b.loaded);
+                let boms = if made.is_some() { &[] } else { &request.boms[..] };
+                let (found, can_renew) = read(boms, &request.project, &request.reports)?;
+                Ok((found, can_renew, made))
             });
             let _ = tx.send(Step::Done(Box::new(done)));
         });
@@ -161,26 +193,21 @@ impl App {
         if self.depscan.place.is_none()
             && let Some(project) = source_root.map(PathBuf::from).filter(|p| p.is_dir())
         {
-            self.depscan.place = Some((project.clone(), reports.to_path_buf()));
-            // Most projects have none, and then no thread is wanted.
-            if reports.join(kept::FOLDER).symlink_metadata().is_ok() {
-                let (tx, rx) = mpsc::channel();
-                let (waker, reports) = (self.waker.clone(), reports.to_path_buf());
-                self.context.spawn(move || {
-                    let _wake = waker.on_drop();
-                    let tx = tx;
-                    let _ = tx.send(read(&project, &reports));
-                });
-                self.depscan.reading = Some(rx);
-            }
+            self.depscan.place = Some((project, reports.to_path_buf()));
+            self.read_depscan();
         }
         let mut changed = false;
         if let Some(read) = self.depscan.reading.as_ref().and_then(|r| r.try_recv().ok()) {
             self.depscan.reading = None;
             changed = true;
             match read {
-                Ok(found) => self.depscan.found = found.map(Arc::new),
-                Err(why) => self.depscan.refused = Some(why),
+                Ok((found, can_renew)) => {
+                    self.depscan.found = found.map(Arc::new);
+                    self.depscan.refused = None;
+                    self.depscan.can_renew = can_renew;
+                    self.renew_components();
+                }
+                Err(why) => (self.depscan.found, self.depscan.refused) = (None, Some(why)),
             }
         }
         let mut steps = Vec::new();
@@ -217,16 +244,17 @@ impl App {
     fn end_depscan(&mut self, done: Outcome) {
         let stopped = self.depscan.job.take().is_some_and(|j| j.stopping);
         match done {
-            Ok((found, made)) => {
+            Ok((found, can_renew, made)) => {
+                self.depscan.reading = None;
+                self.depscan.can_renew = can_renew;
                 self.note_depscan(Some(BgStatus::Done));
                 if let Some(found) = found {
-                    let counts = found.parts.iter().map(|p| format!("{}: {}", p.kind.title(), p.count()));
-                    self.status = format!("dep-scan has looked at the project. {}", counts.collect::<Vec<_>>().join(", "));
+                    self.status = format!("dep-scan has looked at the project: {}", found.counts());
                     self.depscan.found = Some(Arc::new(found));
                     self.depscan.refused = None;
                 }
-                if made.is_some() {
-                    self.bom_store = made;
+                if let Some(made) = made {
+                    self.put_bom(made);
                 }
                 self.renew_components();
                 // A list of results that is on the screen is about the last run.
@@ -277,8 +305,8 @@ impl App {
         let asked = line.trim_start_matches(":depscan").trim();
         let part = PartKind::ALL.into_iter().find(|p| p.command() == asked);
         let (status, ok) = match asked {
-            "scan" | "offline" => match self.start_depscan(asked == "offline") {
-                Ok(()) if asked == "offline" => ("dep-scan runs beside the session, without the network. `:depscan stop` ends it".to_string(), true),
+            "scan" | "offline" | "fresh" | "fresh offline" => match self.start_depscan(asked.ends_with("offline"), asked.starts_with("fresh")) {
+                Ok(()) if asked.ends_with("offline") => ("dep-scan runs beside the session, without the network. `:depscan stop` ends it".to_string(), true),
                 Ok(()) => (format!("dep-scan runs beside the session. {NETWORK} `:depscan stop` ends it"), true),
                 Err(why) => (why, false),
             },
@@ -311,8 +339,12 @@ impl App {
             said.extend(failure.said.iter().cloned());
         }
         if let Some(found) = &self.depscan.found {
-            said.push(found.origin());
+            said.push(format!("{} Found: {}.", found.origin(), found.counts()));
             said.extend(found.outdated().map(String::from));
+            said.extend(found.about_sbom().map(|s| match self.depscan.can_renew {
+                true => format!("{s} `:depscan fresh` makes a new one first."),
+                false => s.to_string(),
+            }));
             said.extend(found.remarks.iter().cloned());
             said.extend(found.parts.iter().flat_map(|p| p.notes.iter().map(|n| format!("{}: {n}", p.kind.title()))));
         } else {

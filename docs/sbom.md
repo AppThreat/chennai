@@ -44,11 +44,15 @@ Start it with "Scan with dep-scan" in the [desktop interface](desktop.md#compone
 
 A scan uses the network to fetch the vulnerability database when there is none or it is older than two days. That can be several gigabytes. "Scan offline" and `:depscan offline` use the database that is there and say how old it is. The scan itself always runs without the network.
 
-chennai gives dep-scan a copy of the SBOM that the project already has, and makes one with cdxgen when there is none. dep-scan starts in an empty folder, so that settings and decisions in the project do not apply. Memory safety needs atom, and the parsers of atom then read the project's code. [The sandbox](sandbox.md) wraps the scan when it is on.
+chennai gives dep-scan a copy of the SBOM that is shown, and makes one with cdxgen when there is none. dep-scan starts in an empty folder, so that settings and decisions in the project do not apply. Memory safety needs atom, and the parsers of atom then read the project's code. [The sandbox](sandbox.md) wraps the scan when it is on.
 
-The results are kept in `depscan/` of the reports folder once a scan has ended well. A scan that fails or is stopped leaves the earlier results as they were. The results say when they were made and with which database, and say so when the SBOM has changed since.
+An SBOM that came with the project can leave packages out, and then nothing is found in them. chennai notes the digests of the SBOMs and slices that it has made in the sealed file `sbom-made.json` beside them. For any other SBOM, which includes those that chennai made before it kept this note, the results say next to the counts whose SBOM they are from, and slices are not used. "Scan with a fresh SBOM" and `:depscan fresh` make a new one with cdxgen first and read that one alone.
 
-A part that dep-scan could not look at is "not assessed", with the reason and what to do about it. That is not the same as nothing found. A package without a version in the SBOM is not checked either, and is named.
+The results are kept in `depscan/` of the reports folder once a scan has ended well. A scan that fails or is stopped leaves the earlier results as they were. The results say when they were made and with which database. When another SBOM takes the place of the one that they are about, they say so.
+
+A part that dep-scan could not look at is "not assessed", with the reason and what to do about it. That is not the same as nothing found. "Checked in part" stands beside a count when packages have no version or are of a type that the database does not cover, or when an analyzer ended early, and the notes name what is missing.
+
+`chennai scan` and `chennai audit` read results that are kept in the reports folder, as long as they are about the SBOM that is there. Unsafe use of memory at a line of code is then a finding, which counts for `--fail-on`. Results about another SBOM are left out, and the report says so.
 
 ## Where packages are used
 

@@ -8,7 +8,7 @@
 use super::kept::{self, Kept, Note};
 use super::{Check, INSTALL, find, line};
 use crate::agent::{markdown::clip, seal};
-use crate::bom::generator as bom;
+use crate::bom::{generator as bom, made};
 use crate::shared::programs::RealPath;
 use crate::shared::run::{self, Errors, Launch, Tool};
 use crate::shared::{complaint, places};
@@ -70,6 +70,10 @@ impl From<String> for Failure {
 pub struct Request {
     pub project: PathBuf,
     pub reports: PathBuf,
+    /// The files of the SBOM that is shown. Without any it is looked for.
+    pub boms: Vec<PathBuf>,
+    /// With an SBOM that is made for it, whatever is there.
+    pub fresh: bool,
     /// Without the network, with the database that is there.
     pub offline: bool,
 }
@@ -265,24 +269,43 @@ fn stopped() -> Result<(), String> {
     if run::scope_is_over() { Err("it was stopped".into()) } else { Ok(()) }
 }
 
-/// Copy the SBOMs into `target`, with the slices that lie beside them, from which dep-scan learns what
-/// the code uses.
-fn gather(boms: &[PathBuf], target: &Path) -> Result<(), String> {
-    let copy = |from: &Path| -> Result<(), String> {
+/// Copy the SBOMs into `target`. Beside those that chennai had made are slices, from which dep-scan
+/// learns what the code uses, and which are copied when they were made with it. Returns whether
+/// chennai had made all of the SBOMs.
+fn gather(boms: &[PathBuf], target: &Path) -> Result<bool, String> {
+    // The copy is what is looked at, so that the file cannot be another one by then.
+    let copy = |from: &Path, only_own: bool| -> Result<bool, String> {
         let small = from.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= MOST_COPIED);
-        let Some(name) = from.file_name().filter(|_| small) else { return Ok(()) };
-        std::fs::copy(from, target.join(name)).map(drop).map_err(|e| format!("{}: {e}", from.display()))
+        let (Some(name), Some(folder), true) = (from.file_name(), from.parent(), small) else { return Ok(false) };
+        let to = target.join(name);
+        let failed = |e: std::io::Error| format!("{}: {e}", from.display());
+        std::fs::copy(from, &to).map_err(failed)?;
+        let own = made::is_own(&made::read(folder), &name.to_string_lossy(), &std::fs::read(&to).map_err(failed)?);
+        if only_own && !own {
+            std::fs::remove_file(&to).map_err(failed)?;
+        }
+        Ok(own)
     };
-    boms.iter().try_for_each(|b| copy(b))?;
-    let folder = boms.first().and_then(|b| b.parent());
-    let beside = folder.and_then(|f| std::fs::read_dir(f).ok()).into_iter().flatten().flatten();
-    beside.filter(|e| e.file_name().to_string_lossy().ends_with(".slices.json")).try_for_each(|e| copy(&e.path()))
+    let mut all = true;
+    let mut folders = std::collections::BTreeSet::new();
+    for bom in boms {
+        match copy(bom, false)? {
+            true => folders.extend(bom.parent()),
+            false => all = false,
+        }
+    }
+    for entry in folders.into_iter().filter_map(|f| std::fs::read_dir(f).ok()).flatten().flatten() {
+        if entry.file_name().to_string_lossy().ends_with(".slices.json") {
+            copy(&entry.path(), true)?;
+        }
+    }
+    Ok(all)
 }
 
-/// The SBOMs of the project, made with cdxgen when there are none.
+/// The SBOMs to read: those that are shown, or new ones where there are none or fresh ones are wanted.
 fn boms(request: &Request, say: &dyn Fn(&str)) -> Result<Vec<PathBuf>, String> {
-    let there = kept::current_boms(&request.project, &request.reports);
-    if !there.is_empty() {
+    let there = kept::shown_boms(&request.boms, &request.project, &request.reports);
+    if !there.is_empty() && !request.fresh {
         return Ok(there);
     }
     say("making an SBOM with cdxgen");
@@ -291,14 +314,27 @@ fn boms(request: &Request, say: &dyn Fn(&str)) -> Result<Vec<PathBuf>, String> {
     for lifecycle in bom::LIFECYCLES {
         stopped()?;
         match bom::generate_bom(&request.project, &request.reports, lifecycle, Some(&language)) {
-            Ok(_) => return Ok(kept::boms_in(&request.reports)).and_then(|made| match made.is_empty() {
-                true => Err("cdxgen wrote no SBOM, and dep-scan needs one".into()),
-                false => Ok(made),
-            }),
+            Ok(_) => {
+                let (all, own) = (kept::boms_in(&request.reports), made::read(&request.reports));
+                let is_own = |p: &PathBuf| {
+                    let name = p.file_name().unwrap_or_default().to_string_lossy();
+                    std::fs::read(p).is_ok_and(|content| made::is_own(&own, &name, &content))
+                };
+                let fresh: Vec<PathBuf> = all.iter().filter(|p| is_own(p)).cloned().collect();
+                return match (fresh.is_empty(), all.is_empty()) {
+                    (false, _) => Ok(fresh),
+                    // Without a key there is nothing to know them by.
+                    (true, false) => Ok(all),
+                    (true, true) => Err("cdxgen wrote no SBOM, and dep-scan needs one".into()),
+                };
+            }
             Err(e) => why = e,
         }
     }
-    Err(format!("there is no SBOM for dep-scan to read, and none could be made: {why}"))
+    Err(match there.is_empty() {
+        true => format!("there is no SBOM for dep-scan to read, and none could be made: {why}"),
+        false => format!("no fresh SBOM could be made: {why}"),
+    })
 }
 
 /// Fetch the database when there is none or it is old. What to say about it when that is not done.
@@ -392,8 +428,10 @@ pub(super) fn scan_with(program: &Path, request: &Request, say: &dyn Fn(&str)) -
     }
     stopped()?;
     let boms = boms(request, say)?;
-    let boms_digest = kept::digest_of(&boms);
-    gather(&boms, &input)?;
+    let made = gather(&boms, &input)?;
+    // A fresh one is read alone, and stands beside what else is there.
+    let there = if request.fresh { kept::current_boms(&request.project, reports) } else { boms };
+    let boms_digest = kept::digest_of(&there);
 
     say("starting dep-scan");
     let mut launch = Launch::new(Tool::Depscan, program);
@@ -445,6 +483,7 @@ pub(super) fn scan_with(program: &Path, request: &Request, say: &dyn Fn(&str)) -
         left_out,
         remarks,
         boms: boms_digest,
+        made,
         files: Default::default(),
     };
     Ok(kept::keep(reports, &mut Kept { note, findings, manifest, plan })?)

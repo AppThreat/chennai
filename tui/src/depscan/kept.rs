@@ -34,8 +34,12 @@ pub struct Note {
     /// What else there is to say about the run.
     #[serde(default)]
     pub remarks: Vec<String>,
-    /// The digest of the SBOMs that it was about.
+    /// The digest of the SBOMs that were there.
     pub boms: String,
+    /// Whether chennai had made the SBOMs that it read. Those that come with a project can leave packages
+    /// out.
+    #[serde(default)]
+    pub made: bool,
     /// The digest of each file of the results.
     pub files: BTreeMap<String, String>,
 }
@@ -60,14 +64,20 @@ pub fn boms_in(reports: &Path) -> Vec<PathBuf> {
         .into_iter()
         .flatten()
         .flatten()
-        // A link could name any file of the computer.
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && e.file_name() != evidence::produce::AI_BOM)
         .map(|e| e.path())
-        .filter(|p| evidence::is_evidence(p) && evidence::is_bom(p))
         .collect();
+    boms.retain(|p| is_sbom(p));
     boms.sort();
     boms.truncate(MOST_BOMS);
     boms
+}
+
+/// Whether a file is an SBOM of a whole project. A link could name any file of the computer.
+fn is_sbom(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_file())
+        && path.file_name().is_some_and(|n| n != evidence::produce::AI_BOM)
+        && evidence::is_evidence(path)
+        && evidence::is_bom(path)
 }
 
 /// One digest for the content of all `boms`.
@@ -116,6 +126,11 @@ pub fn open(reports: &Path) -> Result<Option<Kept>, String> {
             folder.display()
         )
     };
+    // Behind a link are the results of another project, which have a seal too.
+    let linked = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink());
+    if linked(&folder) || seal::refuse_links(&folder.join(NOTE)).is_err() {
+        return Err(format!("{} is behind a link, so its results are not shown. Scan again to replace them.", folder.display()));
+    }
     let note = seal::read(&folder.join(NOTE)).ok_or_else(foreign)?;
     let note: Note = serde_json::from_str(&note).map_err(|_| foreign())?;
     let read = |name: &str| {
@@ -131,7 +146,13 @@ pub fn open(reports: &Path) -> Result<Option<Kept>, String> {
     Ok(Some(Kept { note, findings, manifest, plan }))
 }
 
-/// The SBOMs that the interfaces show: those of the reports, or else those of the project.
+/// The SBOMs of the files that an interface shows, or else [`current_boms`].
+pub fn shown_boms(files: &[PathBuf], project: &Path, reports: &Path) -> Vec<PathBuf> {
+    let shown: Vec<PathBuf> = files.iter().filter(|p| is_sbom(p)).take(MOST_BOMS).cloned().collect();
+    if shown.is_empty() { current_boms(project, reports) } else { shown }
+}
+
+/// The SBOMs that are there without another choice: those of the reports, or else those of the project.
 pub fn current_boms(project: &Path, reports: &Path) -> Vec<PathBuf> {
     let own = boms_in(reports);
     if own.is_empty() { boms_in(project) } else { own }

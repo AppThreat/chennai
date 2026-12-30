@@ -13,8 +13,9 @@ pub struct ComponentsState {
     pub packages: Arc<Vec<Package>>,
     /// Whether a BOM was read.
     pub loaded: bool,
-    /// How many components, vulnerabilities and dependencies the BOM had when the packages were made.
-    made: Option<(usize, usize, usize)>,
+    /// Which BOM the packages were made of, and how many components, vulnerabilities and dependencies it
+    /// had.
+    made: Option<(u64, usize, usize, usize)>,
     pub query: TextEdit,
     pub column: Column,
     pub descending: bool,
@@ -37,7 +38,8 @@ pub struct ComponentsState {
 impl ComponentsState {
     fn update(&mut self, project: &Open) {
         let store = project.driver.app.bom_store.as_ref().filter(|b| b.loaded);
-        let made = store.map(|b| (b.total_components, b.total_vulnerabilities, b.total_dependencies));
+        let number = project.driver.app.bom_made;
+        let made = store.map(|b| (number, b.total_components, b.total_vulnerabilities, b.total_dependencies));
         let looked = self.security.update(project);
         if made == self.made && !looked {
             return;

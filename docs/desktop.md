@@ -266,7 +266,8 @@ Security, or `a`, shows what [dep-scan](sbom.md#vulnerabilities-memory-safety-an
 three parts: Vulnerabilities, Memory safety and Post-quantum transition. Each row has its severity, or the year by which
 cryptography has to change, with the advice and whether the code reaches it. Left and Right change the part, `j` and `k`
 the row, and Enter or `o` opens the code of a row that has a place. "Scan with dep-scan" and "Scan offline" start a scan
-in the background, and "Stop" ends it. A part that was not looked at says "not assessed" with the reason. Overview has
+in the background, and "Stop" ends it. When the SBOM came with the project, the page says so and offers "Scan with a fresh
+SBOM". A part that was not looked at says "not assessed" with the reason. Overview has
 a card with the three counts.
 
 ### Workflows

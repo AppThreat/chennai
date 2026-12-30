@@ -58,8 +58,8 @@ pub fn controls(s: &State, k: &Kit) -> El {
             .child(text(progress.text()).font(k.ty.ui).color(k.c.text_base))
             .child(button(k, "depscan-stop", "Stop", |s, _| s.stop_depscan())),
         None => out
-            .child(button(k, "depscan-scan", "Scan with dep-scan", |s, tx| s.start_depscan(false, tx)))
-            .child(button(k, "depscan-offline", "Scan offline", |s, tx| s.start_depscan(true, tx))),
+            .child(button(k, "depscan-scan", "Scan with dep-scan", |s, tx| s.start_depscan(false, false, tx)))
+            .child(button(k, "depscan-offline", "Scan offline", |s, tx| s.start_depscan(true, false, tx))),
     }
 }
 
@@ -93,6 +93,24 @@ fn notices(s: &State, k: &Kit) -> Vec<El> {
     }
     if let Some(outdated) = s.components.security.found.as_ref().and_then(|f| f.outdated()) {
         out.push(notice(k, "depscan-outdated", outdated, Vec::new()));
+    }
+    if let Some(about) = s.components.security.found.as_ref().and_then(|f| f.about_sbom()) {
+        let mut told = row()
+            .key("depscan-own-sbom")
+            .w_full()
+            .px(10.0)
+            .py(6.0)
+            .gap(8.0)
+            .items_center()
+            .radius(k.radius.md)
+            .fill(k.c.warning.fg.alpha(0.12))
+            .role("status")
+            .label(about)
+            .child(text(about).font(k.ty.small).color(k.c.text_base).wrap().grow(1.0).min_w(0.0).selectable(true));
+        if app.depscan.can_renew && !app.depscan.is_running() {
+            told = told.child(button(k, "depscan-fresh", "Scan with a fresh SBOM", |s, tx| s.start_depscan(false, true, tx)));
+        }
+        out.push(told);
     }
     out
 }
@@ -140,7 +158,12 @@ fn rows(s: &State, k: &Kit, part: &Part) -> El {
         Looked::NotAssessed { why, remedy } => {
             common::empty(k, "not-assessed", "Not assessed", &format!("{why} {remedy} So nothing is known about it.").replace("  ", " "))
         }
-        Looked::Assessed if part.rows.is_empty() => common::empty(k, "none-found", "Nothing found", part.nothing()),
+        Looked::Assessed if part.rows.is_empty() => common::empty(k, "none-found", if part.in_part { "Nothing found, checked in part" } else { "Nothing found" }, &part.nothing())
+            // Its first line stays in sight where there is little room.
+            .justify_start()
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .faded(&s.scrolls),
         Looked::Assessed => {
             let kit = k.clone();
             col()
@@ -255,7 +278,7 @@ fn nothing(s: &State, k: &Kit) -> El {
     )
 }
 
-fn top(s: &State, k: &Kit, found: &Assessment) -> El {
+fn top(s: &State, k: &Kit, found: &Assessment, width: f32) -> El {
     let names: Vec<String> = found.parts.iter().map(|p| format!("{}  {}", p.kind.title(), p.count())).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let mut said = vec![found.origin()];
@@ -276,7 +299,7 @@ fn top(s: &State, k: &Kit, found: &Assessment) -> El {
         )
         .child(small(k, said.join(" ")).key("depscan-origin"))
         .children(notices(s, k))
-        .child(row().child(common::tabs(k, "security-part", "Part", &names, s.components.security.part, State::show_part)))
+        .child(row().w_full().min_w(0.0).child(common::tabs(k, "security-part", "Part", &names, s.components.security.part, State::show_part).flex_wrap().max_w(width - 24.0)))
 }
 
 fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
@@ -294,14 +317,15 @@ fn view(s: &State, k: &Kit, cx: &mut Cx<State>) -> El {
         col()
             .child(col().w_full().grow(1.0).min_h(0.0).px(8.0).child(list))
             .child(col().w_full().h(1.0).fill(k.c.border_weak))
-            .child(col().w_full().h((height * 0.34).round()).min_h(0.0).child(detail(s, k, part)))
+            // What is said above the list takes room, and the list keeps some.
+            .child(col().w_full().h((height * if notices(s, k).len() > 1 || part.rows.is_empty() { 0.24 } else { 0.34 }).round()).min_h(0.0).child(detail(s, k, part)))
     };
     col()
         .key("security-page")
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(top(s, k, found))
+        .child(top(s, k, found, width))
         .child(body.w_full().grow(1.0).min_h(0.0))
 }
 
@@ -339,6 +363,7 @@ pub fn summary(s: &State, k: &Kit) -> Vec<El> {
             }
             out.push(small(k, found.origin()));
             out.extend(found.outdated().map(|o| small(k, o)));
+            out.extend(found.about_sbom().map(|o| small(k, o)));
         }
         None => out.push(muted(k, app.depscan.nothing())),
     }

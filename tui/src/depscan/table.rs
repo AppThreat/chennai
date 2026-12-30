@@ -27,7 +27,8 @@ pub fn table(assessment: &Assessment, only: Option<PartKind>) -> ResultTable {
         if part.rows.is_empty() && shown {
             let advice = match &part.state {
                 State::NotAssessed { why, remedy } => format!("{why} {remedy}"),
-                State::Assessed => part.nothing().to_string(),
+                State::Assessed if part.in_part => format!("{} {}", part.nothing(), part.notes.join(" ")),
+                State::Assessed => part.nothing(),
             };
             rows.push(vec![
                 cell("num", ""),
@@ -55,10 +56,8 @@ pub fn table(assessment: &Assessment, only: Option<PartKind>) -> ResultTable {
             ]);
         }
     }
-    let counts: Vec<String> =
-        assessment.parts.iter().map(|p| format!("{} {}", p.kind.title().to_lowercase(), p.count())).collect();
     ResultTable {
-        title: format!("dep-scan, {}: {}", crate::projects::when(assessment.ended), counts.join(", ")),
+        title: format!("dep-scan, {}: {}", crate::projects::when(assessment.ended), assessment.counts()),
         columns: columns.map(String::from).to_vec(),
         total: rows.len() as i64,
         rows,

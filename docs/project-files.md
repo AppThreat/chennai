@@ -2,7 +2,7 @@
 
 chennai writes into the `.chen` folder of a project: atoms, caches, reports, audit state, decisions, remembered facts and saved conversations. A project that cannot be written, or one for which you name a work folder, keeps all of that [outside of the project](#read-only-projects-and-work-folders). Where this page and the others say `.chen`, the folder that takes its place is meant then.
 
-The results of [dep-scan](sbom.md#vulnerabilities-memory-safety-and-post-quantum-cryptography) are in `depscan/` of the reports folder: its findings, its manifest, the plan for the post-quantum transition and `run.json`, a sealed note of when and with what they were made. Results that were changed since are refused.
+The results of [dep-scan](sbom.md#vulnerabilities-memory-safety-and-post-quantum-cryptography) are in `depscan/` of the reports folder: its findings, its manifest, the plan for the post-quantum transition and `run.json`, a sealed note of when and with what they were made. Results that were changed since, or that lie behind a link, are refused. `sbom-made.json` in the reports folder is a sealed list of the SBOMs and slices that chennai had made.
 
 ## Read-only projects and work folders
 
