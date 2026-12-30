@@ -395,6 +395,9 @@ fn graph_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(t) if t == "0" => s.fit_graph(tx),
         Key::Text(t) if t == "g" => s.show_as_graph(false, tx),
         Key::Text(t) if t == "v" => s.toggle_graph_code(tx),
+        Key::Text(t) if t == "a" && s.explore.flows().is_some() => s.toggle_flow_scope(tx),
+        Key::Text(t) if t == "n" && s.explore.flows().is_some() => s.move_flow(1, tx),
+        Key::Text(t) if t == "N" && s.explore.flows().is_some() => s.move_flow(-1, tx),
         Key::Text(t) if t == "f" => {
             if let Some(shown) = s.graph_shown_mut() {
                 shown.find.focused = true;

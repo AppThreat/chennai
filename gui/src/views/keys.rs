@@ -97,6 +97,7 @@ pub const KEYS: &[Line] = &[
     line(EXPLORE, "t", "Show the call tree of the chosen method as a graph", &[]),
     line(EXPLORE, "v", "In a graph: show or hide the code", &["v"]),
     line(EXPLORE, "+  -  0", "In a graph: zoom in, out, fit", &["+", "-", "0"]),
+    line(EXPLORE, "a  n  N", "In a graph of flows: this flow or all, next and previous flow", &["a", "n", "N"]),
     line(EXPLORE, "f  o  Enter", "In a graph: find a node, open or close a group, open the code", &["f", "o", "Enter"]),
     line(COMPONENTS, "Up  Down  j  k", "Choose a component", &["Up", "Down", "j", "k"]),
     line(COMPONENTS, "s  d", "Sort by the next column, turn the order around", &["s", "d"]),

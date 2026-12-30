@@ -24,6 +24,7 @@ pub mod evidence;
 pub mod export;
 pub mod findings;
 pub mod fix;
+pub mod flows;
 pub mod highlight;
 pub mod hub;
 mod golem;

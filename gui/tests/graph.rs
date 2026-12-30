@@ -313,6 +313,7 @@ fn callers_and_the_call_tree_of_a_method_are_graphs() {
     text(&mut rt, "g");
     laid(&mut rt);
     assert!(items(&rt) == 2 && tree(&rt).contains("Comes from main"));
+    assert!(tree(&rt).contains("The whole result"));
     text(&mut rt, "g");
     add(&mut rt, |s, _| {
         s.explore.add_table("methods", table("Methods", ["Name", "File"], ["run", "app.go"]), None);
@@ -323,6 +324,7 @@ fn callers_and_the_call_tree_of_a_method_are_graphs() {
     text(&mut rt, "t");
     laid(&mut rt);
     assert!(items(&rt) == 3 && rt.state.graph().unwrap().tree);
+    assert!(tree(&rt).contains("2 calls below the method"));
     text(&mut rt, "g");
     assert!(rt.state.graph().is_none() && has(&rt, "table-title"));
 }

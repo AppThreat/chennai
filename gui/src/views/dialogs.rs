@@ -207,6 +207,8 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
                 None => s.toast("No file is shown in Files", tx),
             },
             Own::Graph => s.palette_graph(tx),
+            Own::FlowScope if s.graph().is_some() && s.explore.flows().is_some() => s.toggle_flow_scope(tx),
+            Own::FlowScope => s.toast("Show data flows as a graph first, with g.", tx),
             Own::Tree if s.has_call_tree() => s.show_call_tree(tx),
             Own::Tree => s.toast("Choose a method that calls others, in a table of methods.", tx),
             Own::Code => s.toggle_graph_code(tx),

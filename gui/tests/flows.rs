@@ -3,9 +3,10 @@
 
 mod support;
 
+use chennai::flows::scope::Scope;
 use chennai::model::{Flow, FlowSet, FlowStep};
 use chennai_gui::state::State;
-use rune::Runtime;
+use rune::{Key, Mods, Runtime};
 use support::*;
 
 fn step(kind: &str, line: i64, code: &str) -> FlowStep {
@@ -59,4 +60,58 @@ fn a_source_a_sink_and_a_check_have_the_marks_of_the_terminal_and_are_named() {
     for words in ["Step 1, source, app.go:10", "Step 2, check, app.go:11", "Step 3, sink, app.go:12", "Go to line 11, check, step 2"] {
         assert!(told.contains(words), "{words}: {told}");
     }
+}
+
+fn laid(rt: &mut Runtime<State>) {
+    wait(rt, |rt| rt.state.graph().is_some_and(|g| g.view.is_some()));
+}
+
+/// The lines of the nodes that the graph has, in order.
+fn drawn(rt: &Runtime<State>) -> Vec<u32> {
+    let view = rt.state.graph().and_then(|g| g.view.clone()).expect("a graph");
+    let mut lines: Vec<u32> = view.items.iter().map(|i| i.line).collect();
+    lines.sort_unstable();
+    lines
+}
+
+#[test]
+fn a_graph_says_which_flows_it_shows_and_goes_from_one_to_the_next() {
+    let (_dir, mut rt) = explore();
+    text(&mut rt, "g");
+    laid(&mut rt);
+    assert!(tree(&rt).contains("All 3 listed flows"), "{}", tree(&rt));
+    assert_eq!(drawn(&rt).len(), 8);
+    text(&mut rt, "a");
+    laid(&mut rt);
+    let told = tree(&rt);
+    assert!(told.contains("Flow 1 of 3: host \u{2192} exec.Command"), "{told}");
+    assert_eq!(drawn(&rt), [4, 20]);
+    text(&mut rt, "n");
+    laid(&mut rt);
+    assert!(tree(&rt).contains("Flow 2 of 3: name \u{2192} eval"));
+    assert_eq!(drawn(&rt), [7, 8, 9]);
+    // Its sink is the chosen node.
+    let shown = rt.state.graph().unwrap();
+    assert_eq!(shown.view.as_ref().unwrap().items[shown.chosen_item().unwrap()].line, 9);
+    // The choice stays while the list is shown, where another flow is chosen.
+    text(&mut rt, "g");
+    press(&mut rt, Key::Down, Mods::default());
+    text(&mut rt, "g");
+    laid(&mut rt);
+    assert_eq!((rt.state.explore.flow_scope, drawn(&rt)), (Scope::One, vec![10, 11, 12]));
+    // A hidden flow is counted, and the flows end where the list does.
+    text(&mut rt, "m");
+    laid(&mut rt);
+    assert!(tree(&rt).contains("Flow 1 of 2") && tree(&rt).contains("1 hidden"), "{}", tree(&rt));
+    text(&mut rt, "N");
+    laid(&mut rt);
+    assert_eq!(drawn(&rt), [4, 20]);
+    click(&mut rt, "scope-1");
+    laid(&mut rt);
+    assert!(tree(&rt).contains("All 2 listed flows"));
+    assert_eq!(drawn(&rt), [4, 7, 8, 9, 20]);
+    // In a graph of all flows the next one is chosen in it.
+    text(&mut rt, "n");
+    let shown = rt.state.graph().unwrap();
+    assert_eq!(shown.view.as_ref().unwrap().items[shown.chosen_item().unwrap()].line, 9);
 }

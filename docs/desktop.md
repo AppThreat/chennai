@@ -188,6 +188,11 @@ used. When the engine no longer has the result of an expression, the window asks
 again. The call tree of the chosen method is shown with `t`. Each node has its label, its kind and its `file:line`.
 Sources, sinks and checks are named and differ in their mark, colour and shape.
 
+Above a graph of data flows it says which of them are drawn, as in "Flow 3 of 41" with its source and sink or "All 41
+listed flows", and how many are hidden or were not read. "This flow" and "All flows" switch between the two, also with
+`a`, and the choice stays when the list is shown in between. `n` and `N` go to the next and the previous flow. Other
+graphs say whether they show the whole result, and a call tree how deep it was followed.
+
 ![Data flows as a graph, with the code of the chosen step](images/desktop-graph.png)
 
 The code of the chosen node is beside the graph, its neighbours are marked, and Enter opens it in Files. A small window

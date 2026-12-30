@@ -11,6 +11,7 @@ mod table;
 use super::source::CodePane;
 use super::tabs::{Places, Tabs};
 use super::{Jobs, Open, SectionState, State, Tabbed};
+use chennai::flows::scope::Scope;
 use chennai::model::{FlowSet, ResultTable};
 use chennai::present::{FileIndex, Spot};
 use chennai::views::View;
@@ -67,6 +68,8 @@ pub struct ExploreState {
     pub at: usize,
     /// Set once the code of a graph was shown in a small window, or hidden in a wide one.
     pub code_flipped: bool,
+    /// Whether a graph of flows shows only the chosen one.
+    pub flow_scope: Scope,
     /// The file that the chosen row or step is in.
     pub spot: Option<Spot>,
     pub doc: CodePane,

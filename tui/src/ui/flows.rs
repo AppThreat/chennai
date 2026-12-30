@@ -3,9 +3,11 @@
 use super::draw::{self, Framed, cut, cut_start, width_of};
 use super::{code, render_scrollbar, shorten, theme::Theme};
 use crate::app::{App, FlowPane, StepRow};
+use crate::flows::scope::Listed;
 use crate::marks::Role;
 use crate::model::{Flow, FlowStep};
 use crate::outside::places;
+use crate::reviews::counted;
 use std::path::Path;
 use crate::views::one_line;
 use ratatui::Frame;
@@ -67,11 +69,10 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
     let Some(fs) = app.flows.as_ref() else { return };
     let shown = app.flow_visible.len();
     let total = usize::try_from(fs.total).unwrap_or(0);
-    let count = match shown == total {
-        true => format!("{total}"),
-        false => format!("{shown} / {total}"),
-    };
+    let listed = Listed::new(fs, app.flow_state.selected, shown);
+    let count = listed.count();
     let mut notes = vec![one_line(&fs.title)];
+    notes.extend(fs.capped.then(|| "the search stopped at a limit".to_string()));
     if !app.show_subflows {
         notes.push("sub-flows hidden".to_string());
     }
@@ -125,9 +126,10 @@ pub(super) fn render_flows(frame: &mut Frame, app: &mut App, theme: &Theme, area
             Part::List => Framed::new(at, title.clone(), list).note(note(at.width)),
             Part::Steps => {
                 let chosen = app.flow_row.min(rows.len().saturating_sub(1));
+                // The list can be out of sight, so the title says which flow the steps are of.
                 let title = match inside {
-                    true => format!(" Steps {}/{} ", chosen + 1, rows.len()),
-                    false => format!(" Steps {} ", rows.len()),
+                    true => format!(" {} \u{b7} step {} of {} ", listed.place(), chosen + 1, rows.len()),
+                    false => format!(" {} \u{b7} {} ", listed.place(), counted(rows.len(), "step")),
                 };
                 Framed::new(at, title, inside)
             }
@@ -556,7 +558,8 @@ pub(super) mod tests {
         // Sub-flows hidden by default: only the main flow is visible.
         assert_eq!(app.flow_visible.len(), 1);
         let text = rendered_text(&mut app);
-        assert!(text.contains("Flows"));
+        assert!(text.contains("Flows 1 of 2 "));
+        assert!(text.contains("Flow 1 of 1 \u{b7} 1 step "), "{text}");
         assert!(text.contains("request"));
         assert!(text.contains("execute(q)"));
         // Detail caption + tags + mitigation banner.
@@ -667,6 +670,7 @@ pub(super) mod tests {
             let all = lines.join("\n");
             assert!(all.contains("\u{258c}\u{25c6}10 value10 = read(10)"), "{width}x{height}:\n{all}");
             assert!(all.contains("views.py:10"));
+            assert!(all.contains("Flow 1 of 1 \u{b7} step 1 of 1"), "{all}");
             // Every row of the steps can be clicked.
             let mut clickable: Vec<usize> = app.flow_step_rows.iter().map(|(_, at)| *at).collect();
             clickable.dedup();

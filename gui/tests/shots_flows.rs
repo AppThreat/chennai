@@ -137,5 +137,8 @@ fn write_the_screenshots_of_flows() {
         act!(|s, tx| s.show_as_graph(true, tx));
         until!(|rt: &mut Runtime<State>| rt.state.graph().is_some_and(|g| g.view.is_some()));
         shot!("graph");
+        act!(|s, tx| s.toggle_flow_scope(tx));
+        until!(|rt: &mut Runtime<State>| rt.state.graph().is_some_and(|g| g.view.is_some()));
+        shot!("graph-one");
     }
 }
