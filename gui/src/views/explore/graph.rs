@@ -7,9 +7,11 @@ use crate::state::State;
 use crate::state::graph::{GraphShown, Item, NODE, Over, Role, View};
 use crate::views::code::{self, Mark, MarkKind};
 use crate::views::common::{self, tail};
+use crate::views::marks;
 use chennai::agent::markdown::visible;
+use chennai::flows::scope::{self, Scope};
 use rune::{
-    Color, Cursor, Cx, Drag, El, MagnifyEvent, Phase, PointerEvent, Shape, Tx, WheelEvent, canvas, col, el, row, text,
+    Cursor, Cx, Drag, El, MagnifyEvent, Phase, PointerEvent, Shape, Tx, WheelEvent, canvas, col, el, row, text,
 };
 use rune_kit::{Kit, TextInput, WheelMode};
 use std::collections::HashSet;
@@ -25,15 +27,6 @@ const MAX_SCALE: f32 = 2.0;
 const MAP: [f32; 2] = [156.0, 108.0];
 /// The straight pieces that each part of an edge is drawn with.
 const PIECES: usize = 10;
-
-fn role_color(k: &Kit, role: Role) -> Color {
-    match role {
-        Role::Source => k.c.text_accent,
-        Role::Sink => k.c.danger.fg,
-        Role::Check => k.c.success.fg,
-        Role::Other => k.c.border_strong,
-    }
-}
 
 /// The points that an edge passes from one node to the other, in the places of the graph. It
 /// leaves and enters along the direction of the layers, as a curve.
@@ -165,7 +158,7 @@ fn drawing(k: &Kit, shown: &GraphShown, view: &View, size: [f32; 2], boxes: bool
             if !seen(&[at, [at[0] + rect[2], at[1] + rect[3]]]) {
                 continue;
             }
-            let mut color = role_color(k, item.role);
+            let mut color = marks::color(k, item.role);
             if chosen == Some(i) {
                 color = k.c.text_base;
             }
@@ -215,14 +208,7 @@ fn node(k: &Kit, view: &View, at: usize, chosen: Option<usize>, dim: bool) -> El
     let item = &view.items[at];
     let is_chosen = chosen == Some(at);
     let near = chosen.is_some_and(|c| c != at && (item.next.contains(&c) || item.before.contains(&c)));
-    let role = role_color(k, item.role);
-    // A source is round, a sink is square and heavily edged, and a check is in between.
-    let radius = match item.role {
-        Role::Source => NODE[1] / 2.0,
-        Role::Sink => 2.0,
-        Role::Check => 14.0,
-        Role::Other => 8.0,
-    };
+    let role = marks::color(k, item.role);
     let (border, color) = match (is_chosen, near) {
         (true, _) => (3.0, k.c.text_base),
         (false, true) => (2.0, k.c.text_accent),
@@ -236,7 +222,11 @@ fn node(k: &Kit, view: &View, at: usize, chosen: Option<usize>, dim: bool) -> El
     let inset = if item.role == Role::Source { 22.0 } else { 12.0 };
     let title = text(item.title.clone()).font(k.ty.mono).color(k.c.text_base).w_full().truncate();
     let under_color = if item.role == Role::Other { k.c.text_muted } else { role };
-    let under = text(item.under.clone()).font(k.ty.small).color(under_color).w_full().truncate();
+    let under = match item.role {
+        Role::Other => item.under.clone(),
+        role => format!("{} {}", role.glyph(), item.under),
+    };
+    let under = text(under).font(k.ty.small).color(under_color).w_full().truncate();
     let mut out = col()
         .key(format!("gn-{at}"))
         .absolute(item.at[0], item.at[1])
@@ -244,7 +234,7 @@ fn node(k: &Kit, view: &View, at: usize, chosen: Option<usize>, dim: bool) -> El
         .px(inset)
         .justify_center()
         .gap(1.0)
-        .radius(radius)
+        .radius(marks::radius(item.role))
         .fill(fill)
         .border(border, color)
         .role("option")
@@ -312,7 +302,7 @@ fn map(k: &Kit, shown: &GraphShown, view: &View, size: [f32; 2]) -> El {
     for item in &view.items {
         let at = [0, 1].map(|a| origin[a] + item.at[a] * fit);
         let rect = [at[0], at[1], (NODE[0] * fit).max(2.0), (NODE[1] * fit).max(2.0)];
-        shape = shape.rect(rect, role_color(k, item.role));
+        shape = shape.rect(rect, marks::color(k, item.role));
     }
     // The part of the graph that the place shows, kept inside the map.
     let from = shown.camera.screen_to_world([0.0, 0.0]);
@@ -447,6 +437,58 @@ fn note(view: &View) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
+/// What a graph covers that is not one of flows.
+fn scope_of(s: &State, shown: &GraphShown) -> Option<String> {
+    let table = s.explore.table()?;
+    if shown.tree {
+        return Some(scope::of_call_tree(&table.detail.as_ref()?.call_tree));
+    }
+    if shown.view.as_ref().is_some_and(|v| v.cut) {
+        return Some("Part of the result, cut off at a limit".into());
+    }
+    let filtered = !table.filter.text.trim().is_empty();
+    Some(if filtered { "The whole result, without the filter of the list" } else { "The whole result" }.into())
+}
+
+/// What the graph covers. For flows this has the switch between one and all of them, and the way
+/// to the flows beside the chosen one.
+fn scope_bar(s: &State, k: &Kit, graph: &GraphShown, narrow: bool) -> Option<El> {
+    let Some(shown) = s.explore.flows() else {
+        let words = text(scope_of(s, graph)?).key("graph-scope").font(k.ty.ui).color(k.c.text_muted);
+        return Some(row().key("scope-bar").w_full().child(words.role("status").w_full().truncate()));
+    };
+    let counts = shown.counts();
+    let one = s.explore.flow_scope == Scope::One;
+    let which = match shown.chosen().filter(|_| one) {
+        Some(flow) => row()
+            .gap(8.0)
+            .items_center()
+            .label(counts.one(flow))
+            .child(text(format!("{}:", counts.place())).font(k.ty.ui_medium).color(k.c.text_base))
+            .child(marks::ends(k, &visible(&flow.source), &visible(&flow.sink), true).shrink().min_w(0.0).truncate()),
+        None => row().child(text(counts.all()).font(k.ty.ui_medium).color(k.c.text_base)),
+    };
+    let left_out = counts.left_out().map(|words| text(words).key("scope-left-out").font(k.ty.small).color(k.c.text_muted).shrink().truncate());
+    let step = |id: &str, label: &str, by: isize, end: bool| {
+        button(label, move |s, tx| s.move_flow(by, tx)).disabled(end).build(k).key(id.to_string())
+    };
+    let names = if narrow { ["This flow", "All  a"] } else { ["This flow", "All flows  a"] };
+    let pick = |s: &mut State, i: usize, tx: &mut Tx| s.set_flow_scope(if i == 0 { Scope::One } else { Scope::All }, tx);
+    Some(
+        row()
+            .key("scope-bar")
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(common::tabs(k, "scope", "Flows in the graph", &names, usize::from(!one), pick))
+            .child(which.key("graph-scope").role("status").shrink().min_w(0.0))
+            .children(left_out)
+            .child(col().grow(1.0))
+            .child(step("flow-before", "Previous flow  N", -1, shown.flow == 0))
+            .child(step("flow-after", "Next flow  n", 1, shown.flow + 1 >= shown.listed.len())),
+    )
+}
+
 fn bar(s: &State, k: &Kit, shown: &GraphShown, narrow: bool) -> El {
     let view = shown.view.as_deref();
     let title = view.map_or("", |v| v.title.as_str());
@@ -520,13 +562,8 @@ fn code_of_node(s: &State, k: &Kit, shown: &GraphShown) -> El {
         .map(|(chosen, item)| Mark {
             line: item.line,
             kind: if chosen { MarkKind::Chosen } else { MarkKind::Other },
-            label: match item.role {
-                Role::Source => "src",
-                Role::Check => "san",
-                Role::Sink => "sink",
-                Role::Other => "",
-            }
-            .to_string(),
+            role: item.role,
+            label: String::new(),
         })
         .collect();
     let place = visible(&format!("{}:{}", spot.file, spot.line.unwrap_or_default()));
@@ -544,7 +581,7 @@ fn code_of_node(s: &State, k: &Kit, shown: &GraphShown) -> El {
 }
 
 pub fn view(s: &State, k: &Kit, cx: &mut Cx<State>, shown: &GraphShown, narrow: bool, height: f32) -> El {
-    let out = col().key("graph-view").w_full().grow(1.0).min_h(0.0).gap(8.0).child(bar(s, k, shown, narrow));
+    let out = col().key("graph-view").w_full().grow(1.0).min_h(0.0).gap(8.0).child(bar(s, k, shown, narrow)).children(scope_bar(s, k, shown, narrow));
     let Some(view) = shown.view.clone() else {
         let working = common::empty(k, "graph-working", "Drawing the graph", "The nodes are being read and placed.");
         return out.child(row().w_full().justify_center().child(crate::views::running(k))).child(working);

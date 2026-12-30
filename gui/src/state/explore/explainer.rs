@@ -187,12 +187,13 @@ impl State {
     /// Choose a flow by its place in the set. When a switch hides it, that is changed and said.
     fn show_flow(&mut self, flow: usize, tx: &mut Tx) {
         let Some(shown) = self.explore.flows_mut() else { return };
-        let Some(hidden) = shown.set.flows.get(flow).map(|f| hidden_by(f, shown.show_subflows, shown.hide_mitigated)) else {
+        let Some(hidden) = shown.set.flows.get(flow).map(|f| hidden_by(f, shown.show_subflows, shown.hide_mitigated, shown.work.hides(flow))) else {
             return;
         };
         if let Some(said) = revealed(hidden) {
-            shown.show_subflows |= hidden.0;
-            shown.hide_mitigated &= !hidden.1;
+            shown.show_subflows |= hidden.part;
+            shown.hide_mitigated &= !hidden.checked;
+            shown.work.show_aside |= hidden.aside;
             shown.relist();
             self.follow_flows(tx);
             self.toast(said, tx);

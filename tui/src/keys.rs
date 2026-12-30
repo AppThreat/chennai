@@ -104,7 +104,7 @@ impl Context {
             Context::FlowSteps => "Data flows, in the steps of a flow",
             Context::FlowWords => "Data flows, in the explanation",
             Context::Failure => "Over the message of something that failed",
-            Context::Reason => "While the reason for dismissing a finding is typed",
+            Context::Reason => "While the reason for dismissing findings or flows is typed",
             Context::Triage => "Triage, one finding at a time",
             Context::TriageEnd => "At the end of a round of triage",
             Context::Fix => "Fixes of a finding",
@@ -166,6 +166,11 @@ pub enum Action {
     CameFrom,
     Accept,
     Dismiss,
+    Tick,
+    TickAll,
+    Investigate,
+    /// What a decision sets aside, listed or hidden.
+    SetAside,
     Postpone,
     Undo,
     Filter,
@@ -420,8 +425,8 @@ pub const BINDINGS: &[Binding] = &[
     bind(Context::ReviewWords, &[DELETE], Action::EraseNext, "Delete the character after the cursor"),
     bind(Context::ReviewPost, &[on('y')], Action::Enter, "Post them"),
     bind(Context::ReviewPost, &[on('n'), ESC], Action::Leave, "Do not post them"),
-    bind(Context::Reason, &[ENTER], Action::Enter, "Dismiss the finding for this reason"),
-    bind(Context::Reason, &[ESC], Action::Leave, "Do not dismiss the finding"),
+    bind(Context::Reason, &[ENTER], Action::Enter, "Dismiss for this reason"),
+    bind(Context::Reason, &[ESC], Action::Leave, "Do not dismiss"),
     bind(Context::Reason, &[BACKSPACE], Action::Erase, "Delete the last character"),
     bind(Context::InsideFinding, &[LEFT, on('h'), ESC], Action::Back, "Scroll the code back to the left, then go towards the list"),
     // Failures
@@ -437,6 +442,15 @@ pub const BINDINGS: &[Binding] = &[
     offer(Context::Panels, &[on(']')], Action::HistoryForward, "Go forward again"),
     // Data flows
     bind(Context::Flows, &[ENTER, RIGHT, on('l')], Action::Into, "Go into the steps of the flow"),
+    offer(Context::Flows, &[on(' ')], Action::Tick, "Tick the flow, or take its tick away, and go to the next one"),
+    offer(Context::Flows, &[on('A')], Action::TickAll, "Tick all the flows that are listed, or none"),
+    offer(Context::Flows, &[on('x')], Action::Dismiss, "Dismiss the ticked flows, or the chosen one, for a reason that is asked for"),
+    offer(Context::Flows, &[on('u')], Action::Undo, "Open flows that are set aside again, else undo the last decision about flows"),
+    offer(Context::Flows, &[on('i')], Action::Investigate, "Have the agent investigate the ticked flows, or the chosen one, as one task"),
+    offer(Context::Flows, &[on('H')], Action::SetAside, "List the flows that are set aside too, or hide them"),
+    bind(Context::FlowSteps, &[on('x')], Action::Dismiss, "Dismiss the ticked flows, or this one, for a reason that is asked for"),
+    bind(Context::FlowSteps, &[on('u')], Action::Undo, "Open a flow that is set aside again, else undo the last decision about flows"),
+    bind(Context::FlowSteps, &[on('i')], Action::Investigate, "Have the agent investigate the ticked flows, or this one, as one task"),
     bind(Context::FlowSteps, &[UP, on('k')], Action::Up, "Choose the step before"),
     bind(Context::FlowSteps, &[DOWN, on('j')], Action::Down, "Choose the next step"),
     bind(Context::FlowSteps, &[PAGE_UP, on('b')], Action::PageUp, "Move up by a page"),
@@ -602,6 +616,10 @@ pub fn contexts(app: &App) -> Vec<Context> {
                 now.push(Context::Findings);
             }
             Screen::Agent => now.push(Context::Agent),
+            Screen::Flows if app.flow_work.asking.is_some() => {
+                now.push(Context::Reason);
+                return now;
+            }
             Screen::Flows if app.in_flow_words() => now.push(Context::FlowWords),
             Screen::Flows => now.push(match app.flow_pane {
                 FlowPane::List => Context::Flows,
@@ -677,6 +695,9 @@ pub fn hints(app: &App) -> (&'static str, Vec<(String, &'static str)>) {
         Context::ReviewWords => ("Remark", [(context, Enter, "keep"), (context, Leave, "drop"), (context, Erase, "delete")]),
         Context::ReviewPost => ("Post", [(context, Enter, "post"), (context, Leave, "do not"), (Context::Anywhere, Interrupt, "leave")]),
         Context::Failure => ("Message", [(context, Down, "scroll"), (context, Leave, "close"), (Context::Panels, NextPanel, "next panel")]),
+        Context::Flows if !app.flow_work.work.ticked.is_empty() => {
+            ("Flows", [(context, Investigate, "investigate"), (context, Dismiss, "dismiss"), (Context::Panels, Leave, "clear")])
+        }
         Context::Flows => (
             "Flows",
             [(context, Into, "steps"), (context, Explain, "explain"), (Context::Panels, SubFlows, "sub-flows")],
@@ -762,6 +783,7 @@ fn type_text(app: &mut App, key: &KeyEvent) {
         Some(Context::Filter) if app.showing_findings() => app.type_finding_filter(c),
         Some(Context::Filter) if app.searches_tree() => app.type_tree_search(c),
         Some(Context::Filter) => app.table_filter_input(c),
+        Some(Context::Reason) if app.flow_work.asking.is_some() => app.type_flow_reason(c),
         Some(Context::Reason) => app.type_reason(c),
         Some(Context::ReviewWords) => drop(app.type_in_review(c.encode_utf8(&mut [0; 4]))),
         Some(Context::Repl) => {
@@ -780,6 +802,7 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
     }
     if context != Context::Reason {
         app.findings.asking = None;
+        app.flow_work.asking = None;
     }
     if !matches!(action, Action::Quit | Action::Interrupt) {
         app.quit_asked = false;
@@ -922,6 +945,19 @@ pub fn apply(app: &mut App, context: Context, action: Action, code: KeyCode, rep
         (Context::Findings, Action::Filter) => app.start_finding_filter(),
         (_, Action::Group) => app.cycle_grouping(),
         (_, Action::Editor) => app.open_in_editor(),
+        (Context::Reason, Action::Enter) if app.flow_work.asking.is_some() => app.dismiss_asked_flows(),
+        (Context::Reason, action) if app.flow_work.asking.is_some() => match (action, &mut app.flow_work.asking) {
+            (Action::Erase, Some(asked)) => drop(asked.reason.pop()),
+            _ => app.flow_work.asking = None,
+        },
+        (Context::Flows, Action::Tick) => app.tick_flow(),
+        (Context::Flows, Action::TickAll) => app.tick_all_flows(),
+        (Context::Flows, Action::SetAside) => app.toggle_aside_flows(),
+        (Context::Flows | Context::FlowSteps, Action::Dismiss) => app.ask_flow_reason(),
+        (Context::Flows | Context::FlowSteps, Action::Undo) => app.restore_chosen_flows(),
+        (Context::Flows | Context::FlowSteps, Action::Investigate) => app.investigate_chosen_flows(),
+        // Bound only where the arms above take them.
+        (_, Action::Tick | Action::TickAll | Action::SetAside | Action::Investigate) => {}
         (Context::Reason, Action::Enter) if app.round.is_some() => app.triage_dismiss(),
         (Context::Reason, Action::Enter) => app.dismiss_finding(),
         (Context::Reason, Action::Erase) => {
@@ -1027,6 +1063,8 @@ fn go_back(app: &mut App) {
         } else {
             app.repl.clear();
         }
+    } else if app.screen() == Screen::Flows && !app.flow_work.work.ticked.is_empty() {
+        app.flow_work.work.ticked.clear();
     } else if app.showing_findings() && !app.findings.filter.is_empty() {
         app.clear_finding_filter();
     } else if app.tree_is_searched() {
@@ -1132,6 +1170,9 @@ fn mouse_here(app: &mut App, event: MouseEvent) {
             Some(palette) => palette.act(action, PAGE),
             None => app.scroll_help(action),
         }
+        return;
+    }
+    if app.screen() == Screen::Flows && app.flow_work.asking.is_some() {
         return;
     }
     match down {

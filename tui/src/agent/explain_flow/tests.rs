@@ -51,7 +51,7 @@ fn a_flow_is_drawn_place_by_place_and_a_long_one_is_cut_in_the_middle() {
     let subject = Subject::Flow(Box::new(flow()));
     assert!(subject.is_straight());
     let drawn = subject.diagram();
-    let expected = "[source] app.go:4  in handler\n   host := query()\n   |\n   v\n[step] app.go:9\n   f(a)\n   |\n   v\n[sink] app.go:20\n   db.Query(q)";
+    let expected = "[\u{25cf} source] app.go:4  in handler\n   host := query()\n   |\n   v\n[step] app.go:9\n   f(a)\n   |\n   v\n[\u{25c6} sink] app.go:20\n   db.Query(q)";
     assert_eq!(drawn, expected);
     let steps = (1..=50).map(|i| step("", i, "x")).collect();
     let drawn = Subject::Flow(Box::new(Flow { steps, ..flow() })).diagram();

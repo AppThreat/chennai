@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::findings::Pane;
+use std::collections::BTreeSet;
 use std::thread;
 
 /// The most views that are kept.
@@ -45,6 +46,8 @@ enum Content {
         pane: FlowPane,
         row: usize,
         expanded: HashSet<(String, i64)>,
+        /// The ticked flows, and whether those that are set aside are listed.
+        work: (BTreeSet<usize>, bool),
     },
     Agent { scroll: usize, follow: bool },
 }
@@ -143,6 +146,7 @@ impl App {
                 pane: FlowPane::List,
                 row: 0,
                 expanded: HashSet::new(),
+                work: Default::default(),
             },
             Screen::Start | Screen::Failure => return None,
         };
@@ -167,7 +171,9 @@ impl App {
                 *selected = (self.output_state.selected, self.output_state.scroll);
                 *detail = self.detail.clone().map(|d| Box::new((d, self.detail_source.clone())));
             }
-            Content::Flows { subflows, hide_mitigated, selected, pane, row, expanded, .. } => {
+            Content::Flows { subflows, hide_mitigated, selected, pane, row, expanded, work, .. } => {
+                work.0.clone_from(&self.flow_work.work.ticked);
+                work.1 = self.flow_work.work.show_aside;
                 (*subflows, *hide_mitigated) = (self.show_subflows, self.hide_mitigated);
                 *selected = (self.flow_state.selected, self.flow_state.scroll);
                 (*pane, *row) = (self.flow_pane, self.flow_row);
@@ -245,8 +251,9 @@ impl App {
                     self.detail_source.clone_from(source);
                 }
             }
-            Content::Flows { flows, view, subflows, hide_mitigated, selected, pane, row, expanded } => {
+            Content::Flows { flows, view, subflows, hide_mitigated, selected, pane, row, expanded, work } => {
                 self.flows = Some(flows.clone());
+                self.new_flow_work(work.0.clone(), work.1);
                 self.view = *view;
                 (self.show_subflows, self.hide_mitigated) = (*subflows, *hide_mitigated);
                 (self.flow_state.selected, self.flow_state.scroll) = *selected;

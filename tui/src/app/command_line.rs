@@ -552,10 +552,21 @@ impl App {
         }
     }
 
+    /// Put `full` to the agent, which the conversation shows as `shown`.
+    pub(crate) fn question_as(&mut self, shown: &str, full: &str) {
+        self.failure = None;
+        self.asked = shown.to_string();
+        self.ask_agent_as(shown, full);
+    }
+
     fn ask_agent(&mut self, t: &str) {
+        self.ask_agent_as(t, t);
+    }
+
+    fn ask_agent_as(&mut self, t: &str, full: &str) {
         // The query is shown in the agent transcript, not the REPL scrollback.
         self.status = "agent thinking...".into();
-        self.chat.query_text = self.chat.kept.with_summary(t);
+        self.chat.query_text = self.chat.kept.with_summary(full);
         self.chat.begin();
         self.clear_transcript();
         self.chat.transcript.push(AgentEntry::UserQuery(t.to_string()));

@@ -15,6 +15,7 @@ pub mod files;
 pub mod findings;
 pub mod keys;
 pub mod look;
+pub mod marks;
 pub mod rich;
 pub mod overview;
 mod projects;

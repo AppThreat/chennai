@@ -25,6 +25,7 @@ pub mod evidence;
 pub mod export;
 pub mod findings;
 pub mod fix;
+pub mod flows;
 pub mod flow_related;
 pub mod highlight;
 pub mod hub;
@@ -35,6 +36,7 @@ pub mod keys;
 mod kosi;
 pub mod lsp;
 mod machine;
+pub mod marks;
 pub mod memory;
 #[cfg(test)]
 mod many_sessions_tests;

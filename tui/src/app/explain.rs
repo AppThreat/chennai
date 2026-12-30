@@ -37,7 +37,7 @@ pub struct Words {
 
 impl App {
     /// The chosen flow, by its place in the set.
-    fn flow_at(&self) -> Option<usize> {
+    pub(crate) fn flow_at(&self) -> Option<usize> {
         self.flow_visible.get(self.flow_state.selected).copied()
     }
 
@@ -146,12 +146,13 @@ impl App {
     /// Choose the flow at `at` of the set. When a switch hides it, that is changed and said.
     fn show_flow(&mut self, at: usize) {
         let Some(flow) = self.flows.as_ref().and_then(|f| f.flows.get(at)) else { return };
-        let hidden = hidden_by(flow, self.show_subflows, self.hide_mitigated);
+        let hidden = hidden_by(flow, self.show_subflows, self.hide_mitigated, self.flow_work.work.hides(at));
         if let Some(said) = revealed(hidden) {
-            self.show_subflows |= hidden.0;
-            self.hide_mitigated &= !hidden.1;
+            self.show_subflows |= hidden.part;
+            self.hide_mitigated &= !hidden.checked;
+            self.flow_work.work.show_aside |= hidden.aside;
             self.recompute_flow_visible();
-            self.status = said.into();
+            self.status = said;
         }
         if let Some(row) = self.flow_visible.iter().position(|&i| i == at) {
             self.flow_state.select(row, self.flow_visible.len());

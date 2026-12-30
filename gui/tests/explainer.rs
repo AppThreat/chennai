@@ -91,7 +91,7 @@ fn without_a_model_the_panel_says_what_is_known_and_leads_to_the_settings() {
     // The panel takes the place of the code.
     gone(&mut rt, "code-path");
     let seen = tree(&rt);
-    for part in ["needs a model", "Where the value comes from", "shows no check between the two", "[source] app.go:4", "Related flows, 2"] {
+    for part in ["needs a model", "Where the value comes from", "shows no check between the two", "[\u{25cf} source] app.go:4", "Related flows, 2"] {
         assert!(seen.contains(part), "no {part:?}");
     }
     assert!(!has(&rt, "explain-ask"));

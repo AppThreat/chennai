@@ -165,6 +165,7 @@ impl Driver {
             changed |= self.app.poll_depscan(self.source_root.as_deref(), &self.reports_dir);
             changed |= self.app.poll_findings(self.source_root.as_deref(), &self.reports_dir);
         }
+        changed |= self.app.follow_flow_decisions();
 
         // A run that waited for the engine would otherwise wait for a wake that does not come,
         // when the last one was for the result that was just taken.

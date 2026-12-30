@@ -8,6 +8,7 @@ use super::agent::SPINNER_FRAMES;
 use super::theme::Theme;
 use crate::agent::finding::Severity;
 use crate::findings::severity_mark;
+use crate::marks::Role;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -190,14 +191,17 @@ pub fn spinner(tick: usize) -> &'static str {
     SPINNER_FRAMES[tick % SPINNER_FRAMES.len()]
 }
 
-/// The mark of a place on a path, by its role. The line between two places is [`STEM`].
-pub fn step_glyph(role: &str) -> &'static str {
-    match role {
-        "source" => "\u{25cf}",
-        "sink" => "\u{25c6}",
-        "check" | "sanitizer" => "?",
-        _ => "\u{25cb}",
-    }
+/// The mark of a place on a path with its color, in bold where the role has a word. `sink` is the color of a
+/// sink, which is that of the severity in a finding. The line between two places is [`STEM`].
+pub fn role_mark(theme: &Theme, role: Role, sink: Color) -> Span<'static> {
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let style = match role {
+        Role::Source => bold.fg(theme.accent),
+        Role::Sink => bold.fg(sink),
+        Role::Check => bold.fg(theme.ok),
+        Role::Other => Style::default().fg(theme.dim),
+    };
+    Span::styled(role.glyph(), style)
 }
 
 /// The line of a path from one place to the next.

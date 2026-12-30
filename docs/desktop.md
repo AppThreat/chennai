@@ -192,7 +192,9 @@ ignores and the folders of dependencies are not listed.
 ### Explore
 
 Explore runs the commands and views of the REPL. Tables can be filtered (`word` or `column:word`), sorted, resized and
-copied as CSV. Data flows are shown as steps beside the code. Back and forward return to earlier results.
+copied as CSV. Data flows are shown as steps beside the code.
+`●` marks a source, `◆` a sink and `?` a check in the list, the steps, the code, the graph and the path of a finding, as
+in the terminal interface. The marks of the chosen flow are in its row, its steps and the open file. Back and forward return to earlier results.
 
 ![A data flow with its steps marked in the code](images/desktop-flows.png)
 
@@ -200,7 +202,12 @@ A result that has a graph can be shown as one with the switch beside its title o
 callees, dominators and the nodes of a query or of a CPGQL expression, which are asked of the engine when the switch is
 used. When the engine no longer has the result of an expression, the window asks before it evaluates the expression
 again. The call tree of the chosen method is shown with `t`. Each node has its label, its kind and its `file:line`.
-Sources, sinks and checks are named and differ in colour and shape.
+Sources, sinks and checks are named and differ in their mark, colour and shape.
+
+Above a graph of data flows it says which of them are drawn, as in "Flow 3 of 41" with its source and sink or "All 41
+listed flows", and how many are hidden or were not read. "This flow" and "All flows" switch between the two, also with
+`a`, and the choice stays when the list is shown in between. `n` and `N` go to the next and the previous flow. Other
+graphs say whether they show the whole result, and a call tree how deep it was followed.
 
 ![Data flows as a graph, with the code of the chosen step](images/desktop-graph.png)
 
@@ -213,6 +220,14 @@ connected with it. A graph too large to be read when fitted opens at its start, 
 A graph of more than 150 nodes starts with the nodes of each file, or of each method when there is one file, closed
 into a group. A click, Enter or `o` opens a group, and `o` closes it again. At most 800 nodes are drawn. The view says
 when nodes are left out, and the list stays.
+
+Each data flow in the list has a box. Space or a click ticks a flow, `A` ticks all that are listed, and Esc takes the ticks
+away. The row above the list counts them, also those that a switch hides, and its buttons are about the ticked flows, or
+about the chosen one while none is ticked. `x` or Dismiss asks for a reason, and says which findings and which other
+flows are [dismissed with them](triage.md). Those flows are then set aside: they are left out of the list and its graph,
+and counted on a button that lists them, as `H` does. `u` opens a chosen or ticked flow that is set aside again, and
+otherwise takes back the last decision about flows. `i` or Investigate gives the flows to the agent
+[as one task](agent.md#investigating-several-data-flows).
 
 `E` or Explain opens a panel that explains the chosen flow, or in a graph the chosen node. In a graph of data flows it is
 about a flow through the node, and in a call graph about the method and its calls. The panel stays open or closed until

@@ -26,6 +26,12 @@ changes or input arrives from another place. A change elsewhere, such as in a ch
 does not end it. Decisions are kept in `.chen/triage.json` with a seal made from a key in your home directory,
 so a project cannot dismiss its own findings, and the file does not work for another user.
 
+A data flow can be dismissed in [the desktop](desktop.md#explore) and [the terminal](terminal.md#output-panel)
+interface. When it starts and ends where a finding does, it belongs to that finding: dismissing it dismisses the finding,
+and with it every other flow of the finding, which the question for the reason says. Any other flow gets a decision of
+its own in the same file. That decision ends when the code of one of its steps changes, and stays when lines only move.
+Reports and `chennai triage` list findings, so they do not show it. A model never dismisses a flow.
+
 To start with a project that has many findings, record them as known and look only at new ones:
 
 ```bash

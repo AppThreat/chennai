@@ -14,6 +14,7 @@ use super::markdown::{clip, visible};
 use super::provider::{AgentEvent, ContentBlock, EventSink, LlmProvider, Message, TurnOutcome, TurnRequest, turn_outcome};
 use super::record::StageStatus;
 use super::redact::redact_secrets;
+use crate::marks::Role;
 use crate::findings::read_code;
 use crate::flow_related::place_name;
 use crate::graph::Graph;
@@ -187,7 +188,7 @@ impl Subject {
         }
     }
 
-    /// Its places from the first to the last, drawn with plain characters.
+    /// Its places from the first to the last, drawn with characters, where the ends and the checks have the marks of [`Role`].
     pub fn diagram(&self) -> String {
         match self {
             Subject::Flow(flow) => draw_flow(flow),
@@ -313,7 +314,11 @@ fn draw_flow(flow: &Flow) -> String {
         let step = if first.kind == "source" { first } else { last };
         let moved = if last.method != method && !last.method.is_empty() { format!("  in {}", clip(&one_line(&last.method), 40)) } else { String::new() };
         method = &last.method;
-        out.push_str(&format!("[{}] {}{moved}\n", one_line(kind_of(step)), place_name(step)));
+        let mark = match Role::of(&step.kind) {
+            Role::Other => String::new(),
+            role => format!("{} ", role.glyph()),
+        };
+        out.push_str(&format!("[{mark}{}] {}{moved}\n", one_line(kind_of(step)), place_name(step)));
         let code = one_line(step.code.trim());
         if !code.is_empty() {
             out.push_str(&format!("   {}\n", clip(&code, 64)));

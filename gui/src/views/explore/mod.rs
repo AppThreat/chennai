@@ -2,6 +2,7 @@
 //! result, with what failed and what is still running.
 
 mod explainer;
+mod flow_set;
 mod flows;
 mod graph;
 mod table;
@@ -16,6 +17,7 @@ use chennai::views::View;
 use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 
+pub use flow_set::reason as flow_reason;
 pub use graph::GRAPH;
 
 /// The key of the code beside a row or a step.
@@ -346,6 +348,13 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(t) if t == "b" && s.can_explain() => s.explained_before(tx),
         Key::Text(t) if t == "s" && s.explore.flows().is_some() => s.toggle_subflows(tx),
         Key::Text(t) if t == "m" && s.explore.flows().is_some() => s.toggle_mitigated(tx),
+        Key::Text(t) if t == "x" && s.explore.flows().is_some() => s.ask_flow_reason(tx),
+        Key::Text(t) if t == "u" && s.explore.flows().is_some() => s.restore_flows(tx),
+        Key::Text(t) if t == "i" && s.explore.flows().is_some() => s.investigate_flows(tx),
+        // The boxes and what is set aside are seen in the list only.
+        Key::Text(t) if t == " " && s.lists_flows() => s.tick_chosen_flow(),
+        Key::Text(t) if t == "A" && s.lists_flows() => s.tick_all_flows(),
+        Key::Text(t) if t == "H" && s.lists_flows() => s.toggle_aside(tx),
         Key::Text(t) if t == "e" => open_in_files(s),
         Key::Text(t) if t == "p" && !s.explore.results.is_empty() => s.pin_result(),
         Key::Text(t) if t == "o" && !s.explore.results.is_empty() => s.result_in_new_tab(tx),
@@ -359,6 +368,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
         }
         Key::Escape if s.app().is_some_and(|a| a.pending.is_some()) => s.cancel_running(tx),
+        Key::Escape if s.lists_flows() && s.untick_flows() => {}
         Key::Escape => match s.explore.table_mut().filter(|t| t.chosen.is_some()) {
             Some(table) => {
                 table.chosen = None;
@@ -402,6 +412,9 @@ fn graph_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(t) if t == "0" => s.fit_graph(tx),
         Key::Text(t) if t == "g" => s.show_as_graph(false, tx),
         Key::Text(t) if t == "v" => s.toggle_graph_code(tx),
+        Key::Text(t) if t == "a" && s.explore.flows().is_some() => s.toggle_flow_scope(tx),
+        Key::Text(t) if t == "n" && s.explore.flows().is_some() => s.move_flow(1, tx),
+        Key::Text(t) if t == "N" && s.explore.flows().is_some() => s.move_flow(-1, tx),
         Key::Text(t) if t == "f" => {
             if let Some(shown) = s.graph_shown_mut() {
                 shown.find.focused = true;

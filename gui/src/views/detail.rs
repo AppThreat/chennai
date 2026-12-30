@@ -2,6 +2,7 @@
 //! and what it rests on.
 
 use super::code::{self, Mark, MarkKind};
+use super::marks;
 use super::common;
 use super::findings::severity_badge;
 use super::rich as views;
@@ -13,6 +14,7 @@ use chennai::agent::explain::Kind;
 use chennai::agent::finding::Finding;
 use chennai::agent::markdown::{reproduction_words, review_words, visible};
 use chennai::findings::{Choice, Place, found_by_audit};
+use chennai::marks::Role;
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Markdown, Menu, MenuItem};
 
@@ -123,7 +125,12 @@ fn step(k: &Kit, i: usize, place: &Place, chosen: bool, compact: bool) -> El {
     let line = line_of(place.line);
     let method = visible(&place.method);
     let snippet = visible(place.code.lines().next().unwrap_or_default().trim());
-    let tone = if place.role == "sink" || place.role == "place" { k.c.danger.fg } else { k.c.text_muted };
+    let which = Role::of(place.role);
+    let tone = match which {
+        Role::Other if place.role != "place" => k.c.text_muted,
+        Role::Other => k.c.danger.fg,
+        role => marks::color(k, role),
+    };
     let number = text((i + 1).to_string()).font(k.ty.small_medium).color(k.c.text_faint).w(14.0);
     let role = text(place.role).font(k.ty.small_medium).color(tone);
     let at = text(common::tail(&format!("{file}{line}"), if compact { 24 } else { 22 }))
@@ -133,12 +140,12 @@ fn step(k: &Kit, i: usize, place: &Place, chosen: bool, compact: bool) -> El {
         .truncate();
     let code = text(snippet.clone()).font(k.ty.mono).color(k.c.text_base);
     let lines = if compact {
-        row().w_full().gap(8.0).items_center().child(number).child(role).child(at).child(code.grow(1.0).min_w(0.0).truncate())
+        row().w_full().gap(8.0).items_center().child(number).child(marks::mark(k, which)).child(role).child(at).child(code.grow(1.0).min_w(0.0).truncate())
     } else {
         col()
             .w_full()
             .gap(3.0)
-            .child(row().w_full().gap(8.0).items_center().child(number).child(role).child(at))
+            .child(row().w_full().gap(8.0).items_center().child(number).child(marks::mark(k, which)).child(role).child(at))
             .child(code.pl(22.0).w_full().truncate())
     };
     let mut out = col()
@@ -177,7 +184,7 @@ pub fn path_and_code(s: &State, k: &Kit, space: Room) -> El {
         .filter(|(_, p)| p.file == place.file)
         .filter_map(|(i, p)| {
             let kind = if i == chosen { MarkKind::Chosen } else { MarkKind::Other };
-            p.line.map(|line| Mark { line, kind, label: (i + 1).to_string() })
+            p.line.map(|line| Mark { line, kind, role: Role::of(p.role), label: (i + 1).to_string() })
         })
         .collect();
     let steps = places.iter().enumerate().map(|(i, p)| step(k, i, p, i == chosen, space.compact()));

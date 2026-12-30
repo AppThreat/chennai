@@ -71,7 +71,7 @@ fn source_line(root: &str, file: &str, line: u32) -> Option<String> {
     Some(String::from_utf8_lossy(text).into_owned())
 }
 
-fn collapse_whitespace(code: &str) -> String {
+pub(crate) fn collapse_whitespace(code: &str) -> String {
     code.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

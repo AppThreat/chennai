@@ -228,20 +228,35 @@ impl Index {
     }
 }
 
-/// Which of the two switches of the list hide `flow`: that parts of longer flows are not listed,
-/// and that flows with a check are hidden.
-pub fn hidden_by(flow: &Flow, parts_listed: bool, checked_hidden: bool) -> (bool, bool) {
-    (flow.sub_flow_of.is_some() && !parts_listed, checked_hidden && flow.has_check())
+/// Which of the switches of the list hide a flow.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Hidden {
+    /// Parts of longer flows are not listed.
+    pub part: bool,
+    /// Flows with a check are hidden.
+    pub checked: bool,
+    /// Flows that a decision sets aside are hidden.
+    pub aside: bool,
+}
+
+/// What hides `flow`. `aside` is whether it is left out because it is set aside, see
+/// [`crate::flows::decide::Work::hides`].
+pub fn hidden_by(flow: &Flow, parts_listed: bool, checked_hidden: bool, aside: bool) -> Hidden {
+    Hidden { part: flow.sub_flow_of.is_some() && !parts_listed, checked: checked_hidden && flow.has_check(), aside }
 }
 
 /// What is said when a flow that a switch hid is gone to.
-pub fn revealed(by: (bool, bool)) -> Option<&'static str> {
-    match by {
-        (true, true) => Some("The flow was hidden. Parts of longer flows and flows with a check are listed now."),
-        (true, false) => Some("The flow was hidden. Parts of longer flows are listed now."),
-        (false, true) => Some("The flow was hidden. Flows with a check are listed now."),
-        (false, false) => None,
-    }
+pub fn revealed(by: Hidden) -> Option<String> {
+    let kinds = [
+        (by.part, "parts of longer flows"),
+        (by.checked, "flows with a check"),
+        (by.aside, "flows that are set aside"),
+    ];
+    let kinds: Vec<&str> = kinds.into_iter().filter(|(hidden, _)| *hidden).map(|(_, what)| what).collect();
+    let (last, others) = kinds.split_last()?;
+    let listed = if others.is_empty() { last.to_string() } else { format!("{} and {last}", others.join(", ")) };
+    let (first, rest) = listed.split_at(1);
+    Some(format!("The flow was hidden. {}{rest} are listed now.", first.to_uppercase()))
 }
 
 #[cfg(test)]
@@ -331,5 +346,16 @@ mod tests {
         eprintln!("the index took {made:?}, all {all:?}");
         // A slow machine and a build without optimisation are allowed for.
         assert!(all < std::time::Duration::from_secs(3), "{all:?}");
+    }
+
+    #[test]
+    fn what_hid_a_flow_is_told_with_every_switch() {
+        let mut part = flow(1, &[1, 2]);
+        part.sub_flow_of = Some(2);
+        assert_eq!(revealed(hidden_by(&part, true, true, false)), None);
+        let all = revealed(Hidden { part: true, checked: true, aside: true }).unwrap();
+        let expected = "The flow was hidden. Parts of longer flows, flows with a check and flows that are set aside are listed now.";
+        assert_eq!(all, expected);
+        assert!(revealed(hidden_by(&part, true, false, true)).unwrap().ends_with("Flows that are set aside are listed now."));
     }
 }

@@ -1,7 +1,7 @@
 //! The palette: one searchable list of the actions, views, commands and tools that there are for
 //! the open analysis, each with a description in plain words.
 
-use crate::app::{App, Panel};
+use crate::app::{App, Panel, Screen};
 use crate::commands::COMMANDS;
 use crate::findings::{severity_name, short_title};
 use crate::agent::finding::Finding;
@@ -54,6 +54,11 @@ impl Entry {
             Does::Act(_, action) => Some(*action),
             _ => None,
         }
+    }
+
+    /// Whether it is about the data flows that the terminal interface shows.
+    pub fn of_flows(&self) -> bool {
+        matches!(&self.does, Does::Act(Context::Flows, _))
     }
 
     /// The name without the key of the terminal.
@@ -218,10 +223,13 @@ fn entries(app: &App) -> Vec<Entry> {
         if decides && (!app.showing_findings() || app.round.is_some()) {
             continue;
         }
+        if binding.context == Context::Flows && app.screen() != Screen::Flows {
+            continue;
+        }
         if binding.action == Action::Triage && (app.findings.all.is_empty() || app.round.is_some()) {
             continue;
         }
-        let name = format!("{} ({})", action_name(binding.action), binding.shown());
+        let name = format!("{} ({})", name_of(binding.context, binding.action), binding.shown());
         entries.push(Entry::new(name, binding.what, Does::Act(binding.context, binding.action)));
     }
     if app.engine.is_some() {
@@ -344,6 +352,14 @@ fn tool_words(name: &str) -> Option<&'static str> {
     })
 }
 
+fn name_of(context: Context, action: Action) -> &'static str {
+    match (context, action) {
+        (Context::Flows, Action::Dismiss) => "Dismiss the flows",
+        (Context::Flows, Action::Undo) => "Open flows again, or undo",
+        _ => action_name(action),
+    }
+}
+
 fn action_name(action: Action) -> &'static str {
     match action {
         Action::Help => "Keys",
@@ -357,6 +373,10 @@ fn action_name(action: Action) -> &'static str {
         Action::Explain => "Explain the finding",
         Action::Accept => "Accept the finding",
         Action::Dismiss => "Dismiss the finding",
+        Action::Tick => "Tick the flow",
+        Action::TickAll => "Tick all listed flows",
+        Action::Investigate => "Investigate the flows",
+        Action::SetAside => "Flows that are set aside",
         Action::Postpone => "Postpone the finding",
         Action::Undo => "Undo a decision",
         Action::Filter => "Search the findings",

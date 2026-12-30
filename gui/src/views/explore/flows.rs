@@ -1,17 +1,19 @@
 //! Data flows as a list, with the chain of steps of the chosen one beside the code that the steps
 //! are marked in.
 
-use super::{CODE, button, explainer, open_in_files};
+use super::{CODE, button, explainer, flow_set, open_in_files};
 use crate::state::scrolls::Watched;
 use crate::state::State;
 use crate::state::explore::FlowsShown;
 use crate::views::code::{self, Mark, MarkKind};
 use crate::views::common::{self, tail};
+use crate::views::marks;
 use chennai::agent::markdown::visible;
 use chennai::app::StepRow;
+use chennai::marks::Role;
 use chennai::model::{Flow, FlowStep};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
-use rune_kit::Kit;
+use rune_kit::{Checkbox, Kit};
 use std::borrow::Cow;
 
 const ROW: f32 = 44.0;
@@ -28,7 +30,10 @@ fn end(step: Option<&FlowStep>, otherwise: &str) -> String {
     }
 }
 
-fn flow_row(k: &Kit, i: usize, flow: &Flow, chosen: bool, wide: usize) -> El {
+/// The row `i` of the list, for the flow at `at` of the set.
+fn flow_row(k: &Kit, i: usize, at: usize, shown: &FlowsShown, flow: &Flow, wide: usize) -> El {
+    let chosen = i == shown.flow;
+    let aside = shown.work.aside(at).map(|t| visible(&t.words()));
     let source = visible(&flow.source);
     let sink = visible(&flow.sink);
     let from = end(flow.steps.first(), &source);
@@ -37,27 +42,55 @@ fn flow_row(k: &Kit, i: usize, flow: &Flow, chosen: bool, wide: usize) -> El {
     if flow.has_check() {
         notes.push_str(", has a check to read");
     }
-    let mut out = col()
+    let places = tail(&visible(&format!("{from} to {to}")), wide);
+    let second = match &aside {
+        Some(words) => words.clone(),
+        None => format!("{places}  \u{b7}  {notes}"),
+    };
+    if let Some(words) = &aside {
+        notes.push_str(&format!(", {words}"));
+    }
+    let mut lines = col()
         .key(format!("flow-{i}"))
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
         .h(ROW)
-        .px(8.0)
         .justify_center()
         .gap(2.0)
         .radius(k.radius.md)
         .role("option")
         .a11y_selected(chosen)
-        .label(format!("Flow {}, from {source} at {from} to {sink} at {to}, {notes}", i + 1))
+        .label(format!("Flow {}, from source {source} at {from} to sink {sink} at {to}, {notes}", i + 1))
         .on_press(move |s: &mut State, tx: &mut Tx| s.choose_flow(i, tx))
-        .hover_fill(k.c.hover)
-        .child(text(format!("{source} \u{2192} {sink}")).font(k.ty.mono).color(k.c.text_base).w_full().truncate())
+        .child(marks::ends(k, &source, &sink, chosen).w_full().truncate())
         .child(
-            text(format!("{}  \u{b7}  {notes}", tail(&visible(&format!("{from} to {to}")), wide)))
+            text(second)
                 .font(k.ty.small)
                 .color(k.c.text_muted)
                 .w_full()
                 .truncate(),
         );
+    if aside.is_some() {
+        lines = lines.opacity(0.6);
+    }
+    let mut out = row()
+        .key(format!("flow-row-{i}"))
+        .w_full()
+        .h(ROW)
+        .px(8.0)
+        .gap(8.0)
+        .items_center()
+        .radius(k.radius.md)
+        .hover_fill(k.c.hover)
+        .child(
+            Checkbox::new(shown.work.ticked.contains(&at))
+                .label(format!("Tick flow {}", i + 1))
+                .hide_label()
+                .on_toggle(move |s: &mut State| s.tick_flow(at))
+                .build(k)
+                .key(format!("tick-flow-{i}")),
+        )
+        .child(lines);
     if chosen {
         out = out.fill(k.selection());
     }
@@ -66,17 +99,17 @@ fn flow_row(k: &Kit, i: usize, flow: &Flow, chosen: bool, wide: usize) -> El {
 
 /// The list of flows, where each row has room for `wide` characters of its places.
 fn list(s: &State, k: &Kit, shown: &FlowsShown, wide: usize) -> El {
-    let set = shown.set.clone();
-    let listed = shown.listed.clone();
-    let chosen = shown.flow;
     let kit = k.clone();
     let rows = col().key("flow-rows").w_full().growth(GrowthSpec::default()).virtual_rows(
-        listed.len(),
+        shown.listed.len(),
         ROW,
-        |_: &State, i| Cow::Owned(format!("flow-{i}")),
-        move |_: &State, i| match set.flows.get(listed[i]) {
-            Some(flow) => flow_row(&kit, i, flow, i == chosen, wide),
-            None => col(),
+        |_: &State, i| Cow::Owned(format!("flow-row-{i}")),
+        move |s: &State, i| {
+            let row = s.explore.flows().and_then(|shown| {
+                let at = *shown.listed.get(i)?;
+                Some(flow_row(&kit, i, at, shown, shown.set.flows.get(at)?, wide))
+            });
+            row.unwrap_or_else(col)
         },
     );
     col()
@@ -99,12 +132,14 @@ fn step_row(k: &Kit, i: usize, step: &FlowStep, chosen: bool, inset: bool, more:
         "sanitizer" => "check".to_string(),
         kind => visible(kind),
     };
-    let tone = if kind == "sink" { k.c.danger.fg } else { k.c.text_muted };
+    let role = Role::of(&step.kind);
+    let tone = if role == Role::Other { k.c.text_muted } else { marks::color(k, role) };
     let mut top = row()
         .w_full()
         .gap(8.0)
         .items_center()
         .child(text((i + 1).to_string()).font(k.ty.small_medium).color(k.c.text_faint).w(22.0))
+        .child(marks::mark(k, role))
         .child(text(kind.clone()).font(k.ty.small_medium).color(tone))
         .child(text(tail(&visible(&place), 26)).font(k.ty.small).color(k.c.text_muted).shrink().truncate());
     if let Some((count, open, first)) = more {
@@ -179,7 +214,7 @@ fn code_of_step(s: &State, k: &Kit, shown: &FlowsShown) -> El {
         .filter_map(|(i, step)| {
             let line = u32::try_from(step.line).ok()?;
             let kind = if i == shown.step { MarkKind::Chosen } else { MarkKind::Other };
-            Some(Mark { line, kind, label: (i + 1).to_string() })
+            Some(Mark { line, kind, role: Role::of(&step.kind), label: (i + 1).to_string() })
         })
         .collect();
     let place = visible(&format!("{}:{}", spot.file, spot.line.unwrap_or_default()));
@@ -229,9 +264,9 @@ fn bar(s: &State, k: &Kit, shown: &FlowsShown) -> El {
 
 pub fn view(s: &State, k: &Kit, shown: &FlowsShown, narrow: bool, height: f32) -> El {
     let hint = text("Up and Down choose a flow, Left and Right a step.").font(k.ty.small).color(k.c.text_faint);
-    let out = col().key("flows-view").w_full().grow(1.0).min_h(0.0).gap(8.0).child(bar(s, k, shown).key("flows-bar"));
+    let out = col().key("flows-view").w_full().grow(1.0).min_h(0.0).gap(8.0).child(bar(s, k, shown).key("flows-bar")).child(flow_set::bar(s, k, shown));
     if shown.listed.is_empty() {
-        return out.child(common::empty(k, "flows", "No flow is listed", "Every flow is hidden by the two switches above."));
+        return out.child(common::empty(k, "flows", "No flow is listed", "Every flow is hidden: by the switches above, or because it is set aside."));
     }
     // Beside the code where there is room, else in its place.
     let window = s.window.get().0;

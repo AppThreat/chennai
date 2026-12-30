@@ -6,12 +6,14 @@
 
 mod console;
 mod explainer;
+mod flow_set;
 mod flows;
 mod table;
 
 use super::source::CodePane;
 use super::tabs::{Places, Tabs};
 use super::{Jobs, Open, SectionState, State, Tabbed};
+use chennai::flows::scope::Scope;
 use chennai::model::{FlowSet, ResultTable};
 use chennai::present::{FileIndex, Spot};
 use chennai::views::View;
@@ -21,6 +23,7 @@ use std::sync::atomic::AtomicU64;
 
 pub use console::Suggestions;
 pub use explainer::{Explained, ROOMY};
+pub use flow_set::FlowReason;
 pub use flows::FlowsShown;
 use super::graph::GraphShown;
 pub use table::TableShown;
@@ -69,6 +72,10 @@ pub struct ExploreState {
     pub at: usize,
     /// Set once the code of a graph was shown in a small window, or hidden in a wide one.
     pub code_flipped: bool,
+    /// Whether a graph of flows shows only the chosen one.
+    pub flow_scope: Scope,
+    /// The question why flows are dismissed, while it is open.
+    pub flow_reason: Option<FlowReason>,
     /// The file that the chosen row or step is in.
     pub spot: Option<Spot>,
     pub doc: CodePane,
@@ -185,7 +192,9 @@ impl ExploreState {
             return false;
         }
         let data = if let Some(flows) = &app.flows {
-            Data::Flows(FlowsShown::new(flows.clone()))
+            let mut shown = FlowsShown::new(flows.clone());
+            shown.renew(app);
+            Data::Flows(shown)
         } else if let Some(table) = &app.output {
             Data::Table(Box::new(TableShown::new(table.clone(), app.detail_query_kind.clone())))
         } else {
@@ -339,6 +348,7 @@ impl State {
         if explore.table().is_some_and(|t| t.ordering) {
             explore.reorder(&self.jobs);
         }
+        self.renew_flows(tx);
         self.follow_explained();
     }
 
@@ -361,6 +371,7 @@ impl State {
         if self.explore.table().is_some_and(|t| !t.filter.text.is_empty() || t.sort.is_some()) {
             self.explore.reorder(&self.jobs);
         }
+        self.renew_flows(tx);
     }
 
     /// Run the query that the tab had before the program was last left.
@@ -392,6 +403,7 @@ impl State {
             self.explore.show(spot, &project, &self.jobs);
             self.explore.doc.center(tx);
         }
+        self.renew_flows(tx);
         self.follow_explained();
     }
 

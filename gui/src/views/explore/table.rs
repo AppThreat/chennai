@@ -253,7 +253,7 @@ fn code_of_row(s: &State, k: &Kit, shown: &TableShown) -> Option<El> {
         match s.explore.doc.as_ref().filter(|d| d.file == spot.file) {
             None => return Some(column(head(place, false), code::message(k, "code-reading", "Reading the file..."))),
             Some(doc) if doc.lines.is_ok() => {
-                let marks = spot.line.map(|line| Mark { line, kind: MarkKind::Chosen, label: String::new() });
+                let marks = spot.line.map(|line| Mark { line, kind: MarkKind::Chosen, role: Default::default(), label: String::new() });
                 let body = code::view(s, CODE, doc.clone(), marks.into_iter().collect());
                 return Some(column(head(place, true), body));
             }

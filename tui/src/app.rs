@@ -35,6 +35,7 @@ mod completion;
 mod failure;
 mod explain;
 mod flows;
+mod flow_set;
 mod conversation;
 mod depscan;
 pub use depscan::{Depscan, TASK as DEPSCAN};
@@ -59,6 +60,7 @@ use waiting::Waiting;
 
 pub use completion::{Completing, Question, completion_words};
 pub use failure::Failure;
+pub use flow_set::FlowWork;
 pub use explain::{FlowWords, Words};
 pub use flows::{FlowPane, StepRow, step_rows_of};
 pub use history::History;
@@ -305,6 +307,8 @@ pub struct App {
     pub flow_words: explain::FlowWords,
     /// The flow id whose detail is currently shown, so `expanded_lines` resets on flow change.
     pub flow_detail_id: Option<i64>,
+    /// What is ticked, dismissed and asked about the flows that are shown.
+    pub flow_work: FlowWork,
 
     pub should_quit: bool,
     pub status: String,
@@ -507,6 +511,7 @@ impl App {
             explanations: Default::default(),
             flow_words: Default::default(),
             flow_detail_id: None,
+            flow_work: FlowWork::default(),
             should_quit: false,
             status: String::new(),
             summary_rows_area: None,
