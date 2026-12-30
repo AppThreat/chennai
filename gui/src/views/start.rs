@@ -283,12 +283,12 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 fn steps(s: &State, k: &Kit) -> Vec<El> {
     let path = s.start.path.as_ref().map(|p| visible(&p.display().to_string())).unwrap_or_default();
     let name = s.start.path.as_deref().map(|p| visible(&name_of(p))).unwrap_or_default();
-    let making = s.start.atom_was_begun();
     let failure = match &s.start.phase {
         Phase::Failed(why) => Some(why.as_str()),
         _ => None,
     };
     let declined = failure.is_some_and(is_declined);
+    let making = if failure.is_some() { s.start.atom_was_begun() } else { s.start.is_making_atom() };
     let title = match (failure, making) {
         _ if declined => format!("{name} is not analyzed"),
         _ if s.question().is_some() => "A question before the analysis".to_string(),
