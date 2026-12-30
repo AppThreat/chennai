@@ -25,6 +25,11 @@ const RECORD: &str = "run.json";
 const LOCK: &str = "lock";
 const CONTAINERS: &str = "containers.json";
 const LABEL: &str = "chennai.run";
+/// The extension of the file in which a program writes its number before it runs.
+const PROCESS: &str = "process";
+/// How long after its note a program can have started, in seconds.
+#[cfg(unix)]
+const STARTED_WITHIN: i64 = 10;
 /// How long a program has to end after it is asked to.
 const GRACE: Duration = Duration::from_secs(2);
 /// How long a removal waits for a file that is still locked.
@@ -319,7 +324,12 @@ pub fn remove_leftover(leftover: &Leftover) -> io::Result<()> {
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
             let content = name.ends_with(".json").then(|| seal::read(&e.path())).flatten()?;
-            Some((name, serde_json::from_str(&content).ok()?))
+            let mut note: Value = serde_json::from_str(&content).ok()?;
+            // Who a program is stands beside the note that was made before it was started.
+            if let Ok(process) = seal::read_plain(&e.path().with_extension(PROCESS)) {
+                note["process"] = process.trim().into();
+            }
+            Some((name, note))
         })
         .collect();
     let groups = || notes.iter().filter(|(n, _)| n.starts_with("group-")).map(|(_, v)| v);
@@ -366,8 +376,8 @@ pub fn sweep() {
 fn end_orphans<'a>(notes: impl Iterator<Item = &'a Value>) {
     #[cfg(unix)]
     {
-        let groups: Vec<u32> = notes.filter_map(orphan).collect();
-        sys::end_groups(&groups);
+        let groups: std::collections::BTreeSet<u32> = notes.filter_map(orphan).collect();
+        sys::end_groups(&groups.into_iter().collect::<Vec<_>>());
     }
     // A job ends with the process that holds it.
     #[cfg(not(unix))]
@@ -376,12 +386,28 @@ fn end_orphans<'a>(notes: impl Iterator<Item = &'a Value>) {
 
 #[cfg(unix)]
 fn orphan(note: &Value) -> Option<u32> {
+    if note["group"].is_null() {
+        return begun_orphan(note);
+    }
     let group = u32::try_from(note["group"].as_u64()?).ok()?;
     let (start, command) = sys::identity(group)?;
     let tail = note["args"].as_str().unwrap_or_default();
     // An interpreter can have replaced itself, which keeps the arguments and the time of the start.
     let same_program = note["command"] == command.as_str() || (!tail.is_empty() && command.ends_with(&format!(" {tail}")));
     (note["start"] == start.as_str() && same_program).then_some(group)
+}
+
+/// The group of a program whose run was killed before it could note who leads the group. The number
+/// that the program wrote is not sealed, so it only says where to look: the process has to have the
+/// arguments of the sealed note, and to have started right after that was made.
+#[cfg(unix)]
+fn begun_orphan(note: &Value) -> Option<u32> {
+    let group = note["process"].as_str()?.parse().ok()?;
+    let args = note["args"].as_str().filter(|args| !args.is_empty())?;
+    let (start, command) = sys::identity(group)?;
+    // The start is known to the second, and can be computed a second too early.
+    let after = sys::seconds(&start)? - note["begun"].as_i64()?;
+    ((-2..=STARTED_WITHIN).contains(&after) && command.ends_with(&format!(" {args}"))).then_some(group)
 }
 
 // ---------------------------------------------------------------------------
@@ -705,6 +731,72 @@ impl Launch {
         self.spawn()?.wait_with_output()
     }
 
+    /// [`Launch::output`] of a program that has at most `limit` to end and may print at most `most`
+    /// bytes, since what it reads can come from a hostile project or server. `input` is given to it.
+    /// The error is of the kind `TimedOut` or `FileTooLarge` then. Of the errors only the start is kept.
+    pub(crate) fn output_within(&mut self, input: Option<Vec<u8>>, limit: Duration, most: usize) -> io::Result<Output> {
+        const ERRORS: u64 = 64 * 1024;
+        /// How long to wait for the end of a stream that something left behind may hold open.
+        const LATE: Duration = Duration::from_secs(2);
+        self.stdout = Some(Stdio::piped());
+        self.stderr = Some(Errors::Piped);
+        if input.is_some() {
+            self.stdin = Some(Stdio::piped());
+        }
+        let start = Instant::now();
+        let mut running = self.spawn()?;
+        if let Some((input, mut stdin)) = input.zip(running.take_stdin()) {
+            // The program can end before it has read all, which its status tells.
+            std::thread::spawn(move || io::Write::write_all(&mut stdin, &input));
+        }
+        let read = |from: Option<Box<dyn Read + Send>>, most: u64| {
+            let (send, receive) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut kept = Vec::new();
+                let Some(mut from) = from else { return drop(send.send(Ok(kept))) };
+                let read = from.by_ref().take(most).read_to_end(&mut kept).map(|_| kept);
+                let _ = send.send(read);
+                let _ = io::copy(&mut from, &mut io::sink());
+            });
+            receive
+        };
+        let errors = running.take_stderr();
+        let errors = read(errors, ERRORS);
+        let stdout = running.take_stdout().map(|out| Box::new(out) as Box<dyn Read + Send>);
+        let printed = read(stdout, most as u64 + 1);
+        let mut out: Option<Vec<u8>> = None;
+        let status = loop {
+            match &out {
+                None => match printed.recv_timeout(Duration::from_millis(5)) {
+                    Ok(read) => out = Some(read?),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(_) => return Err(io::Error::other("cannot read the output")),
+                },
+                Some(_) => std::thread::sleep(Duration::from_millis(1)),
+            }
+            if out.as_ref().is_some_and(|out| out.len() > most) {
+                running.kill();
+                return Err(io::Error::new(io::ErrorKind::FileTooLarge, "it printed too much"));
+            }
+            if let Some(status) = running.try_wait()? {
+                break status;
+            }
+            if start.elapsed() > limit {
+                running.kill();
+                return Err(io::Error::new(io::ErrorKind::TimedOut, format!("it did not end within {} s", limit.as_secs())));
+            }
+        };
+        let stdout = match out {
+            Some(out) => out,
+            None => printed.recv_timeout(LATE).map_err(|_| io::Error::other("cannot read the output"))??,
+        };
+        if stdout.len() > most {
+            return Err(io::Error::new(io::ErrorKind::FileTooLarge, "it printed too much"));
+        }
+        let stderr = errors.recv_timeout(LATE).ok().and_then(Result::ok).unwrap_or_default();
+        Ok(Output { status, stdout, stderr })
+    }
+
     /// atom and cdxgen leave temp files behind when they are ended, so theirs lie in the folder of
     /// the run.
     fn keep_temp_files(&mut self) {
@@ -840,7 +932,7 @@ impl Launch {
         );
         // The program can write a part of a file before this run says who leads the group, and this
         // run can be killed in between.
-        let begun = Begun::note(&self.unfinished);
+        let begun = Begun::note(command, &self.unfinished);
         let mut children = held(&CHILDREN);
         // The process can have begun to end while this thread waited.
         if stopping() {
@@ -975,26 +1067,39 @@ fn forward_errors(mut from: Box<dyn Read + Send>, to: Errors) -> std::thread::Jo
     })
 }
 
-/// The note of the files that a program is about to begin, which goes when the program has ended or
-/// was not started.
+/// The note of a program that is about to be started and of the files that it will begin. It goes
+/// when the program has ended or was not started.
 struct Begun(Option<PathBuf>);
 
 impl Begun {
-    fn note(unfinished: &[PathBuf]) -> Begun {
+    fn note(command: &mut Command, unfinished: &[PathBuf]) -> Begun {
         static NUMBER: AtomicU64 = AtomicU64::new(0);
-        if unfinished.is_empty() {
+        // A job ends what was started, so there only the files are of use.
+        if cfg!(not(unix)) && unfinished.is_empty() {
             return Begun(None);
         }
         let name = format!("group-begun-{}.json", NUMBER.fetch_add(1, Ordering::Relaxed));
-        let note = json!({ "unfinished": unfinished }).to_string();
+        let note = json!({
+            "unfinished": unfinished, "args": arguments(command), "begun": chrono::Utc::now().timestamp(),
+        });
         let path = folder().ok().map(|folder| folder.join(name));
-        Begun(path.filter(|path| seal::write(path, &note).is_ok()))
+        let begun = Begun(path.filter(|path| seal::write(path, &note.to_string()).is_ok()));
+        #[cfg(unix)]
+        if let Some(file) = begun.0.as_ref().and_then(|path| File::create(path.with_extension(PROCESS)).ok()) {
+            sys::write_number_before_it_runs(command, file);
+        }
+        begun
     }
+}
+
+fn arguments(command: &Command) -> String {
+    command.get_args().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" ")
 }
 
 impl Drop for Begun {
     fn drop(&mut self) {
         if let Some(path) = &self.0 {
+            let _ = std::fs::remove_file(path.with_extension(PROCESS));
             let _ = seal::remove(path);
         }
     }
@@ -1004,9 +1109,8 @@ impl Drop for Begun {
 #[cfg(unix)]
 fn note(command: &Command, group: u32) -> Option<PathBuf> {
     let (start, leader) = sys::identity(group)?;
-    let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
     let note = json!({
-        "group": group, "start": start, "command": leader, "args": args.join(" "),
+        "group": group, "start": start, "command": leader, "args": arguments(command),
     });
     let path = folder().ok()?.join(format!("group-{group}.json"));
     seal::write(&path, &note.to_string()).ok()?;
@@ -1504,6 +1608,47 @@ mod sys {
         wait(&mut left, Duration::from_secs(1));
     }
 
+    /// Let the program of `command` write its number to `file` before it runs. So it is known also
+    /// when chennai is killed as soon as it has started the program.
+    pub fn write_number_before_it_runs(command: &mut std::process::Command, file: std::fs::File) {
+        use std::io::Write;
+        let write = move || {
+            // Between fork and exec nothing may allocate or take a lock.
+            let mut digits = [0; 10];
+            let mut from = digits.len();
+            let mut number = std::process::id();
+            while number > 0 {
+                from -= 1;
+                digits[from] = b'0' + (number % 10) as u8;
+                number /= 10;
+            }
+            // Without the number the program can run too.
+            let _ = (&file).write(&digits[from..]);
+            Ok(())
+        };
+        // SAFETY: the closure only asks for the process number and writes to an open file.
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(command, write);
+        }
+    }
+
+    /// The start that [`identity`] gives, in seconds since 1970.
+    #[cfg(target_os = "linux")]
+    pub fn seconds(start: &str) -> Option<i64> {
+        // The kernel tells programs 100 ticks for each second on every architecture.
+        let ticks: f64 = start.rsplit_once(' ')?.1.parse().ok()?;
+        let up = std::fs::read_to_string("/proc/uptime").ok()?;
+        let up: f64 = up.split_whitespace().next()?.parse().ok()?;
+        Some(chrono::Utc::now().timestamp() - (up - ticks / 100.0).round() as i64)
+    }
+
+    /// The start that [`identity`] gives, in seconds since 1970.
+    #[cfg(not(target_os = "linux"))]
+    pub fn seconds(start: &str) -> Option<i64> {
+        let start = chrono::NaiveDateTime::parse_from_str(start, "%a %b %e %H:%M:%S %Y").ok()?;
+        Some(start.and_utc().timestamp())
+    }
+
     /// When the process started and its command line, or `None` when it runs no more.
     #[cfg(target_os = "linux")]
     pub fn identity(process: u32) -> Option<(String, String)> {
@@ -1928,6 +2073,41 @@ mod tests {
         }
         end_orphans(std::iter::once(&note));
         assert!(gone_soon(&grandchild));
+    }
+
+    /// The run is killed after its program has started and before the leader of the group is noted.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_had_only_begun_goes_with_the_leftover() {
+        let dir = tempfile::tempdir().unwrap();
+        let (running, grandchild) = family(dir.path());
+        let begun = running._begun.0.clone().unwrap();
+        let note: Value = serde_json::from_str(&seal::read(&begun).unwrap()).unwrap();
+        let process = std::fs::read_to_string(begun.with_extension(PROCESS)).unwrap();
+        assert_eq!(process, running.id().to_string());
+
+        let sweep = |change: &dyn Fn(&mut Value)| {
+            let temp = tempfile::tempdir().unwrap();
+            let dead = left_over(temp.path());
+            let mut note = note.clone();
+            change(&mut note);
+            let path = dead.join(begun.file_name().unwrap());
+            seal::write(&path, &note.to_string()).unwrap();
+            std::fs::write(path.with_extension(PROCESS), &process).unwrap();
+            remove_leftover(&leftovers_in(temp.path())[0]).unwrap();
+            assert!(!dead.exists());
+        };
+        // Another program that has the number by now is left alone.
+        let time = note["begun"].as_i64().unwrap();
+        sweep(&|note| note["args"] = "other arguments".into());
+        sweep(&|note| note["args"] = "".into());
+        sweep(&|note| note["begun"] = (time - 60).into());
+        sweep(&|note| note["begun"] = (time + 60).into());
+        assert!(runs(&grandchild));
+        sweep(&|_| ());
+        assert!(gone_soon(&grandchild));
+        drop(running);
+        assert!(!begun.exists() && !begun.with_extension(PROCESS).exists());
     }
 
     #[cfg(unix)]

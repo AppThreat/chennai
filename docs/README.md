@@ -29,6 +29,7 @@ Each lesson has one goal and is meant to be done along the way, on a [small samp
 | [Triage](triage.md) | Decisions, baselines and SARIF suppressions |
 | [Audits](audit.md) | Audits with a model, orchestration, the refuter and reproducer, patches |
 | [Your coding agent](agents.md) | Connect Claude Code, Codex, Cursor, Gemini CLI, Kiro, OpenCode or ZCode, and what to ask |
+| [What chennai remembers](memory.md) | Facts about a project, in files or in git notes, and sharing them with others |
 | [The agent](agent.md) | Slash commands, tools, `:tool`, MCP, prompts, offline use |
 
 ## Reference

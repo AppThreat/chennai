@@ -5,7 +5,7 @@
 use super::{State, projects};
 use super::terminal::{Detected, Terminals, detect};
 use chennai::config::file::{Change, text_of, write};
-use chennai::config::{Config, Limits, ProviderKind};
+use chennai::config::{Config, Limits, MemoryStore, ProviderKind};
 use chennai::findings::editor::{EditorCommand, window_editor};
 use chennai::shared::environment;
 use chennai::terminals::Choice;
@@ -75,6 +75,9 @@ pub struct Read {
     pub key: String,
     /// The terminal that the file names, which is `auto` without one or with an unknown word.
     pub terminal: Choice,
+    /// Where facts are kept, `files` with an unknown word, and whether a variable wins over the file.
+    pub memory: MemoryStore,
+    pub memory_wins: Option<&'static str>,
     /// What is on the machine, and which setting counts.
     pub detected: Detected,
 }
@@ -139,6 +142,8 @@ fn read(file: &Path, given: &Given, terminals: &dyn Terminals) -> Read {
         wins: [provider_wins, model_wins, given.effort.is_some().then_some("--effort")],
         key,
         terminal: word("terminal").and_then(|w| CHOICES.into_iter().find(|c| c.word().eq_ignore_ascii_case(w.trim()))).unwrap_or_default(),
+        memory: word("memory_store").and_then(|w| MemoryStore::read(&w)).unwrap_or_default(),
+        memory_wins: set_variable("CHENNAI_MEMORY_STORE").then_some("CHENNAI_MEMORY_STORE"),
         detected,
     }
 }
@@ -276,6 +281,13 @@ impl State {
         let Some(read) = self.shown_read() else { return };
         read.terminal = choice;
         self.change(false, "terminal", Some(Value::from(choice.word())));
+    }
+
+    pub fn set_memory(&mut self, at: usize) {
+        let Some(&store) = MemoryStore::ALL.get(at) else { return };
+        let Some(read) = self.shown_read() else { return };
+        read.memory = store;
+        self.change(false, "memory_store", Some(Value::from(store.word())));
     }
 
     pub fn toggle_keep(&mut self) {

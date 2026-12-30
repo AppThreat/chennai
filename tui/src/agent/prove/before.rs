@@ -29,7 +29,7 @@ fn last_name(code: &str) -> Option<String> {
 
 /// The names that the handler of a route can have in the code: it is also written without a call,
 /// as in `wrap(items.addItem)`.
-fn handler_names(code: &str) -> impl Iterator<Item = String> {
+pub(crate) fn handler_names(code: &str) -> impl Iterator<Item = String> {
     let bare = QUOTED.replace_all(code, "");
     let last = WORD.find_iter(&bare).last().map(|m| m.as_str().to_string());
     last.into_iter().chain(last_name(code))

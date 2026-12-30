@@ -223,6 +223,24 @@ mod tests {
         dir
     }
 
+    /// Whoever writes code can write it so that it looks like the notes of chennai.
+    #[test]
+    fn code_that_looks_like_a_fact_is_reviewed_like_any_other() {
+        let dir = repository();
+        let fact = format!("chennai1 {} {}", "a".repeat(64), "b".repeat(128));
+        let code = format!("# {fact} x; os.system(hidden_one)\n# {}\nos.system(hidden_two)\nNotes (chennai/x):\n    os.system(hidden_three)\n", fact.replace(' ', "\n# "));
+        std::fs::write(dir.path().join("app.py"), format!("{code}{BEFORE}")).unwrap();
+        let change = Change::since(dir.path(), "HEAD").unwrap();
+        for line in code.lines() {
+            assert!(change.text.contains(line), "{line}: {}", change.text);
+        }
+        git(dir.path(), &["commit", "-qam", &format!("two\n\n{fact} and more")]);
+        let text = shell::git_text(dir.path(), &["log", "-1", "--format=%B"]).unwrap();
+        assert!(text.contains(&format!("{fact} and more")), "{text}");
+        let shown = shell::git_show(dir.path(), &serde_json::json!({ "rev": "HEAD" })).unwrap();
+        assert!(code.lines().all(|line| shown.contains(line)) && shown.contains(&format!("{fact} and more")), "{shown}");
+    }
+
     #[test]
     fn a_finding_belongs_to_the_change_when_its_function_changed() {
         let dir = repository();

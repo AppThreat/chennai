@@ -359,8 +359,8 @@ impl Driver {
             return true;
         }
         if let Some(preparing) = &self.app.chat.preparing {
-            let ctx = match preparing.try_recv() {
-                Ok(ctx) => ctx,
+            let (ctx, notices) = match preparing.try_recv() {
+                Ok(made) => made,
                 Err(mpsc::TryRecvError::Empty) => return false,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.app.chat.preparing = None;
@@ -370,6 +370,11 @@ impl Driver {
                 }
             };
             self.app.chat.preparing = None;
+            if !notices.is_empty() {
+                // The model does not get these, since they can hold words that somebody else chose.
+                let text = format!("Note of chennai, which the agent does not see: {}\n\n", notices.join(". "));
+                self.app.chat.transcript.push(AgentEntry::Text(text));
+            }
             self.run(ctx);
             return true;
         }
@@ -441,6 +446,7 @@ impl Driver {
             app.chat.run_state.file(Path::new(root), "process_note.json")
         });
         let ctx = AgentCtx { note, ..ctx };
+        let first = app.chat.history.is_empty();
         let waker = app.waker.clone();
         let (tx, rx) = mpsc::channel();
         app.chat.preparing = Some(rx);
@@ -476,7 +482,8 @@ impl Driver {
                     ),
                 }
             };
-            tx.send(AgentCtx { engine, backend, system_prompt, ..ctx }).ok();
+            let notices = if first { crate::memory::store::notices(source_root.as_deref()) } else { Vec::new() };
+            tx.send((AgentCtx { engine, backend, system_prompt, ..ctx }, notices)).ok();
         });
     }
 

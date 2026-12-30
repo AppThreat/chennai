@@ -1,9 +1,68 @@
 //! What is shown, written to a file.
 
 use super::*;
-use crate::agent::markdown::{code_span, fence, inline};
+use crate::agent::markdown::{code_span, fence, inline, visible};
+use crate::config::{Config, MemoryStore};
+use crate::memory::command::{self, About, Filter};
+use crate::memory::notes::Place;
+use crate::memory::record::Origin;
+use crate::memory::store::{self, Opened, Store};
 
 impl App {
+    /// Run `:memory <sub>` on facts in git notes. When they are kept in files, the error is what the
+    /// user should know about that.
+    pub(crate) fn memory_in_notes(&self, sub: &str) -> Result<(String, bool), Option<String>> {
+        let (chosen, problem) = Config::memory_store();
+        if chosen == MemoryStore::Files {
+            return Err(problem);
+        }
+        let notes = match store::open(self.source_root.as_deref()) {
+            Some(Opened { store: Store::Notes(notes), .. }) => notes,
+            opened => return Err(opened.and_then(|opened| opened.notice)),
+        };
+        let (action, rest) = sub.split_once(char::is_whitespace).map_or((sub, ""), |(action, rest)| (action, rest.trim()));
+        let needs_name = matches!(action, "show" | "forget" | "search") && rest.is_empty();
+        let done = match action {
+            _ if needs_name => return Ok((format!(":memory {action} needs a name or a word"), false)),
+            "" | "list" => command::select(&notes, &Filter::default()).and_then(|found| {
+                let files = command::in_files(&command::not_imported(&notes)?);
+                Ok([Some(command::list(&notes, &found)), files].into_iter().flatten().collect::<Vec<_>>().join("\n"))
+            }),
+            "search" => {
+                let filter = Filter { query: Some(rest.into()), ..Filter::default() };
+                command::select(&notes, &filter).map(|found| command::list(&notes, &found))
+            }
+            "show" => command::show(&notes, rest),
+            "forget" => command::forget(&notes, rest),
+            "prune" => command::prune(&notes),
+            "import" => command::import(&notes).map(|came| command::imported(&came)),
+            "save" => {
+                // Without a text it is what is on the screen, which the user did not word.
+                let (name, body, origin) = match rest.split_once("-- ") {
+                    Some((name, body)) => (name.trim(), body.trim().to_string(), Origin::User),
+                    None => (rest, self.build_memory_body(), Origin::Agent),
+                };
+                let name = match name {
+                    "" => chrono::Utc::now().format("memory-%Y-%m-%d-%H%M%S").to_string(),
+                    name => name.to_string(),
+                };
+                command::save(&notes, &name, body, About::default(), Place::Same, origin)
+            }
+            "authors" | "trust" | "distrust" | "share" | "unshare" | "push" | "pull" | "purge" | "update" => {
+                return Ok((format!("run `chennai memory {action}` in a shell of this project for that"), false));
+            }
+            _ => {
+                let known = "list, search <word>, show <name>, save [<name>], forget <name>, prune, import";
+                return Ok((format!("unknown :memory subcommand '{action}'; try {known}"), false));
+            }
+        };
+        let (mut text, ok) = done.map_or_else(|why| (why.to_string(), false), |text| (text, true));
+        for notice in store::of_notes(&notes) {
+            text.push_str(&format!("\nnote: {notice}"));
+        }
+        Ok((visible(&text), ok))
+    }
+
     /// Build a body for `:memory save` from the last command and its output.
     pub(crate) fn build_memory_body(&self) -> String {
         let mut body = String::new();
@@ -251,6 +310,38 @@ pub(crate) fn flows_markdown(flows: &FlowSet) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn facts_of_the_interface_say_who_worded_them_and_where_they_are() {
+        crate::config::STORE_OF_TEST.set(MemoryStore::GitNotes);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
+        app.source_root = Some(dir.path().to_string_lossy().into_owned());
+        let mut run = |line: &str| {
+            app.execute(line);
+            app.status.clone()
+        };
+        // Without a repository they are kept in files, and every answer says so.
+        for line in [":memory save in-file -- typed", ":memory list", ":memory show in-file", ":memory push origin"] {
+            assert!(run(line).contains("kept in files and not in git notes"), "{line}");
+        }
+        let git = |args: &[&str]| {
+            let person = ["-c", "user.name=a", "-c", "user.email=a@example.org", "-c", "commit.gpgSign=false"];
+            let mut git = std::process::Command::new("git");
+            assert!(git.args(person).args(args).current_dir(dir.path()).status().unwrap().success());
+        };
+        git(&["init", "-q", "--template="]);
+        git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        let list = run(":memory list");
+        assert!(list.contains("only in files and not used: in-file") && !list.contains("kept in files and"), "{list}");
+        run(":memory save typed -- in the words of the user");
+        run(":memory save shown");
+        assert!(run(":memory show typed").contains("worded by a person"));
+        let shown = run(":memory show shown");
+        assert!(shown.contains("worded by an agent") && !shown.contains("grounded_by"), "{shown}");
+        crate::config::STORE_OF_TEST.set(MemoryStore::Files);
+    }
+
 
     fn table(value: &str) -> ResultTable {
         serde_json::from_value(serde_json::json!({

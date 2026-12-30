@@ -44,7 +44,9 @@ Open `.chen/chennai-reports/report.md`. Check three things:
   as incomplete;
 - the state of each proof. Only `proven` means that the analyzer reproduced the claim
   ([states](../audit.md#findings-and-their-proofs));
-- the findings the refuter rejected, in `report.detailed.md`, with its reasons. The refuter is a model too.
+- the findings the refuter rejected, with its reasons. The refuter is a model too, so chennai checks what it says.
+  Those it could verify are only in `report.detailed.md`. The others stay in the report with the words "not verified",
+  and you decide about them ([grounds](../audit.md#checking-the-findings)).
 
 If a run stopped, `--resume` skips the stages that were completed:
 

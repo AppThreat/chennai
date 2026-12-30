@@ -267,6 +267,7 @@ mod tests {
             ground: None,
             reason: "not reachable".into(),
             citations: Vec::new(),
+            check: Some(crate::agent::record::GroundCheck::verified("shown")),
         });
         let carried = || {
             let mut shown = vec![rules.clone()];

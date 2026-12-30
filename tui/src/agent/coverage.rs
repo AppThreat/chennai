@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Coverage {
-    /// Every stage of the run completed, an analyzer was loaded and none of its checks failed.
+    /// Every stage of the run completed, an analyzer was loaded, none of its checks failed and the
+    /// project left out no role.
     pub complete: bool,
     pub languages: Vec<String>,
     pub analyzers: Vec<Analyzer>,
@@ -43,6 +44,8 @@ pub struct Run<'a> {
     pub languages: Vec<String>,
     pub findings: &'a [Finding],
     pub threat_model: Option<&'a ThreatModelInfo>,
+    /// The roles that the project keeps from the orchestrator, in a sentence.
+    pub roles_left_out: Option<&'a str>,
 }
 
 pub fn assess(run: Run<'_>) -> Coverage {
@@ -85,6 +88,7 @@ pub fn assess(run: Run<'_>) -> Coverage {
     let unanswered = count(&|f| {
         f.review.as_ref().is_some_and(|r| r.verdict == Verdict::NotAssessed)
     });
+    let disputed = count(&Finding::disputed);
     let unreviewed = count(&|f| f.asserted && f.review.is_none());
     let unreproduced = count(&|f| {
         f.asserted
@@ -99,6 +103,7 @@ pub fn assess(run: Run<'_>) -> Coverage {
         (failed, "claim(s) could not be checked because the analyzer failed."),
         (unchecked, "claim(s) were not checked by an analyzer."),
         (unanswered, "review(s) did not reach an answer."),
+        (disputed, "refutation(s) could not be verified, so their findings stay."),
         (unreviewed, "asserted finding(s) were not reviewed by a refuter."),
         (unreproduced, "asserted finding(s) were not tested by running a reproducer."),
     ] {
@@ -110,6 +115,8 @@ pub fn assess(run: Run<'_>) -> Coverage {
         not_assessed.push(format!("Part of the threat model was not applied: {warning}"));
     }
 
+    not_assessed.extend(run.roles_left_out.map(String::from));
+
     let mut entry_points: Vec<String> =
         run.analyzers.iter().flat_map(|a| a.roots.iter().cloned()).collect();
     entry_points.sort();
@@ -119,7 +126,8 @@ pub fn assess(run: Run<'_>) -> Coverage {
         complete: !stages.is_empty()
             && stages.iter().all(|s| s.status.is_completed())
             && !run.analyzers.is_empty()
-            && failed == 0,
+            && failed == 0
+            && run.roles_left_out.is_none(),
         languages: run.languages,
         analyzers: run.analyzers.to_vec(),
         entry_points,
@@ -162,7 +170,29 @@ mod tests {
             languages: vec![],
             findings: &[],
             threat_model: None,
+            roles_left_out: None,
         })
+    }
+
+    #[test]
+    fn a_run_without_some_roles_is_not_complete() {
+        let atom = [Analyzer { name: "atom".into(), version: None, roots: vec![] }];
+        let assessed = |roles_left_out| {
+            assess(Run {
+                pipeline: &[],
+                stages: vec![stage("orchestrator", StageStatus::Completed)],
+                default_stages: &[],
+                analyzers: &atom,
+                languages: vec![],
+                findings: &[],
+                threat_model: None,
+                roles_left_out,
+            })
+        };
+        assert!(assessed(None).complete);
+        let short = assessed(Some("crypto was left out."));
+        assert!(!short.complete);
+        assert_eq!(short.not_assessed, ["crypto was left out."]);
     }
 
     #[test]

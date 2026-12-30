@@ -19,6 +19,6 @@ Call `get_findings` with the id you were given. Read the code at the source, the
 - `duplicate`: another recorded finding is the same weakness at the same place. Cite the sink of that one.
 - `out_of_scope`: the project's threat model excludes it.
 
-Call `review_finding` once. A refutation needs the ground and the file and line of the code that shows it. Use `upheld` when you looked and found nothing against the claim, and `not_assessed` when the code does not settle it.
+Call `review_finding` once. A refutation needs the ground and the file and line of the code that shows it. Chennai then checks the ground itself, and the answer says when it could not verify it: the finding stays, so say that too. Use `upheld` when you looked and found nothing against the claim, and `not_assessed` when the code does not settle it.
 
 Answer with the verdict, the reason in two or three sentences, and the places you read.

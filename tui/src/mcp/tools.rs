@@ -597,7 +597,10 @@ pub fn asserted(project: &Project) -> String {
 }
 
 fn row(f: &Finding) -> String {
-    let review = f.review.as_ref().map_or("not reviewed".into(), |r| format!("review: {:?}", r.verdict));
+    let review = f.review.as_ref().map_or("not reviewed".into(), |r| {
+        let unverified = if f.disputed() { " (not verified)" } else { "" };
+        format!("review: {:?}{unverified}", r.verdict)
+    });
     format!(
         "{} {:?} {} {}: {}, {}, {review}",
         f.id,

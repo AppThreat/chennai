@@ -93,8 +93,9 @@ pub struct Chat {
     pub orchestrate_objective: Option<String>,
     /// Where the conversation keeps the state of its runs.
     pub(crate) run_state: RunState,
-    /// The context of the next run of the agent, which a thread is making.
-    pub(crate) preparing: Option<mpsc::Receiver<AgentCtx>>,
+    /// The context of the next run of the agent, which a thread is making, and what the user should
+    /// know about the facts that are in it.
+    pub(crate) preparing: Option<mpsc::Receiver<(AgentCtx, Vec<String>)>>,
     /// The number of the question, which is its place in the line for a turn.
     pub(crate) asked: u64,
     pub(crate) ticket: Option<Ticket>,

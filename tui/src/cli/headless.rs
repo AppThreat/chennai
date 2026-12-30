@@ -135,6 +135,7 @@ fn run(
 ) -> Result<(), Box<dyn std::error::Error>> {
     chennai::debug_eprintln!(config.debug, "Asking: {question}");
     shared::run::stop_softly(&ctx.cancel);
+    chennai::startup::say_about_memory(ctx.source_root.as_deref());
     let result = agent::run_headless(ctx, question, Some(reports_dir), json.is_some())?;
     print_headless_result(ctx, config, json, path, &result)
 }

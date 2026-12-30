@@ -4,6 +4,7 @@ use super::draw::{border, cut, popup, row, title_style, width_of};
 use super::palette::marked;
 use super::theme::Theme;
 use crate::app::{App, Panel};
+use crate::views::one_line;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -123,7 +124,7 @@ pub(super) fn render_repl(frame: &mut Frame, app: &mut App, theme: &Theme, area:
                 Span::styled(mark, Style::default().fg(color)),
                 Span::styled(input, Style::default().fg(theme.dim)),
                 Span::raw("  "),
-                Span::styled(e.status.clone(), Style::default().fg(theme.faint)),
+                Span::styled(one_line(&e.status), Style::default().fg(theme.faint)),
             ])
         })
         .collect();
@@ -230,6 +231,15 @@ mod tests {
         app.repl.record("atom.file", "Files: 8 of 8 row(s)".into(), true);
         let text = rendered_text(&mut app);
         assert!(text.contains("atom.file"));
+    }
+
+    #[test]
+    fn an_answer_of_several_lines_keeps_its_words_apart() {
+        let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
+        app.repl.record(":memory save tn", "fact 'tn' saved\nnote: kept".into(), true);
+        app.status = String::new();
+        let text = rendered_text(&mut app);
+        assert!(text.contains("fact 'tn' saved note: kept"), "{text}");
     }
 
     /// The box is three rows while nothing is typed, and grows with the text up to five.

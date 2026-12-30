@@ -15,6 +15,7 @@ mod tests;
 mod toolchains;
 mod wrap;
 
+pub use grants::{OwnRepository, own_repository};
 pub use profiles::profile;
 pub use rt::{Level, SaferExec, global_modules, make_startable, package_to_install};
 pub use wrap::{After, Plain, wrap};

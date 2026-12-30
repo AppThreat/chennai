@@ -553,3 +553,117 @@ fn a_reply_that_reached_the_output_limit_is_continued() {
         assert!(texts(&bodies.lock().unwrap()[1]).iter().any(|t| t.starts_with("## Reply cut off")));
     }
 }
+
+/// The roles that the first request offers for `spawn_subagent`: those of the tool's schema and
+/// those of the system prompt. `None` when the tool is not offered.
+fn offered_roles(kind: Loop, root: &std::path::Path) -> (Option<Vec<String>>, Vec<String>) {
+    let provider = Recorder::new(|_, _| Ok(("end_turn", vec![ContentBlock::Text("Done.".into())])));
+    let bodies = provider.bodies.clone();
+    run(kind, &mut context(provider, Default::default(), root));
+    let body = bodies.lock().unwrap()[0].clone();
+    let schema = body["tools"].as_array().unwrap().iter().find(|t| t["name"] == "spawn_subagent").map(|tool| {
+        let names = tool["input_schema"]["properties"]["role"]["enum"].as_array().unwrap();
+        names.iter().map(|n| n.as_str().unwrap().to_string()).collect()
+    });
+    let system = body["system"][0]["text"].as_str().or(body["system"].as_str()).unwrap();
+    let menu = system
+        .lines()
+        .filter_map(|l| Some(l.strip_prefix("- **")?.split_once("**: ")?.0.to_string()))
+        .collect();
+    (schema, menu)
+}
+
+#[test]
+fn the_orchestrator_can_choose_every_role_it_is_told_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let roles = dir.path().join(".chen/agents/roles");
+    std::fs::create_dir_all(&roles).unwrap();
+    for name in ["ledger-auditor", "refuter", "reproducer"] {
+        std::fs::write(roles.join(format!("{name}.md")), "A role of the project.").unwrap();
+    }
+    for kind in [Loop::Orchestrator, Loop::InteractiveOrchestrator] {
+        let (schema, menu) = offered_roles(kind, dir.path());
+        let schema = schema.unwrap();
+        for name in super::roles::BUILTIN_ROLE_NAMES.iter().chain(&["ledger-auditor"]) {
+            assert!(schema.iter().any(|n| n == name), "{kind:?}: {name} is not in {schema:?}");
+        }
+        for name in ["refuter", "reproducer"] {
+            assert!(!schema.iter().any(|n| n == name), "{kind:?}: {name} is in {schema:?}");
+        }
+        assert_eq!(schema, menu, "{kind:?}");
+    }
+}
+
+#[test]
+fn the_manifest_limits_the_roles_the_orchestrator_can_choose() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = dir.path().join(".chen/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    let manifest = |roles: &str| std::fs::write(agents.join("orchestrate.toml"), format!("roles = {roles}")).unwrap();
+
+    manifest(r#"["reporter", "crypto", "crypto", "refuter", "no-such-role"]"#);
+    let (schema, menu) = offered_roles(Loop::Orchestrator, dir.path());
+    assert_eq!(schema.unwrap(), ["reporter", "crypto"]);
+    assert_eq!(menu, ["reporter", "crypto"]);
+
+    // An empty enum is not a valid schema, so without a role there is no tool.
+    manifest(r#"["no-such-role"]"#);
+    assert_eq!(offered_roles(Loop::Orchestrator, dir.path()), (None, vec![]));
+}
+
+/// What an orchestrated run of the project says to the user about its roles, and the coverage of
+/// its report.
+fn said_about_roles(root: &std::path::Path) -> (Vec<String>, Value) {
+    let done = || Recorder::new(|_, _| Ok(("end_turn", vec![ContentBlock::Text("Done.".into())])));
+    let mut ctx = context(done(), Default::default(), root);
+    ctx.orchestrate = true;
+    let (events, _) = prompt(&ctx, "Review the parser.", Vec::new());
+    let said = events
+        .into_iter()
+        .filter_map(|e| match e {
+            AgentEvent::Profile(line) if line.contains("orchestrate.toml") => Some(line),
+            _ => None,
+        })
+        .collect();
+
+    // The headless loop writes the report.
+    let mut ctx = context(done(), Default::default(), root);
+    run(Loop::Orchestrator, &mut ctx);
+    let version = super::report::SchemaVersion::V2;
+    let document = super::report::render(version, &ctx, "orchestrate", None, None);
+    (said, document["coverage"]["not_assessed"].clone())
+}
+
+#[test]
+fn roles_that_the_project_leaves_out_are_told_and_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = dir.path().join(".chen/agents");
+    std::fs::create_dir_all(agents.join("roles")).unwrap();
+    // Roles of the project come last, so they cannot push the built-in ones out of the list.
+    for n in 0..40 {
+        std::fs::write(agents.join(format!("roles/0-{n}.md")), "A role of the project.").unwrap();
+    }
+    let about = |document: &Value| -> Vec<String> {
+        let lines = document.as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string());
+        lines.filter(|l| l.contains("orchestrate.toml")).collect()
+    };
+    let (said, coverage) = said_about_roles(dir.path());
+    assert!(said.is_empty() && about(&coverage).is_empty(), "{said:?} {coverage}");
+
+    let hostile = "\"recon\\u001b[2J\\u202e\"";
+    for (roles, none) in [("[\"recon\"]".to_string(), false), ("[]".into(), true), (format!("[{hostile}, \"no-such-role\"]"), true)] {
+        std::fs::write(agents.join("orchestrate.toml"), format!("roles = {roles}")).unwrap();
+        let (said, coverage) = said_about_roles(dir.path());
+        let reported = about(&coverage);
+        assert_eq!((said.len(), reported.len()), (1, 1), "{roles}: {said:?} {coverage}");
+        for text in [&said[0], &reported[0]] {
+            assert!(text.contains(".chen/agents/orchestrate.toml"), "{text}");
+            for name in super::roles::BUILTIN_ROLE_NAMES.iter().filter(|n| none || **n != "recon") {
+                assert!(text.contains(name), "{roles}: {name} is not in {text}");
+            }
+            assert_eq!(text.contains("no sub-agent can be started"), none, "{text}");
+            assert!(text.len() < 1000, "{text}");
+            assert!(!text.trim().chars().any(|c| c.is_control() || c == '\u{202e}'), "{text:?}");
+        }
+    }
+}

@@ -51,6 +51,23 @@ sandbox cannot be had, which chennai says once; use `require` when that is not a
 Windows the sandbox does not hold atom, cdxgen or kosi, and does not limit which readable programs a tool in it
 starts. The [limits](docs/sandbox.md#limits) are listed in full.
 
+## Facts from other people
+
+With `memory_store = "git-notes"`, facts about a project are kept in its git repository and can be fetched from a
+remote. Anybody who can write to the remote can put facts there. chennai uses those that are signed with a key that
+you trust, which is never decided by a project or by fetching. Facts of anybody else do not reach the agent of
+chennai, whose git tools refuse objects of these notes, and are only printed when you ask for them. What a trusted
+person wrote is given to the agent as a hint in a block of its own; it can still be wrong or mislead a model, like
+any text.
+
+Private facts are not sent by chennai, and are not encrypted in the repository. A plain `git push --mirror` sends
+them. Whoever has your `state.key` can sign as you. A fork, or any repository that contains the first commits of a
+project, passes for the same project. What was sent cannot be recalled. chennai does not fetch from or push to a
+remote whose settings start a program. It talks to a remote from an empty repository that holds only the shared facts,
+so a server cannot ask for other objects of yours. A state of the facts that lacks some that were there before is
+refused until you accept it. [What is protected and what is not](docs/memory.md#what-is-protected) has
+the full list.
+
 ## Removing files
 
 `chennai session` never removes a file that it cannot tell as its own. It goes by the fixed names that

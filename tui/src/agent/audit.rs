@@ -27,7 +27,7 @@ use super::reproduce;
 use super::review::{self, StageRun};
 use super::threat_model::ThreatModel;
 use super::{group, rate};
-use super::roles::{discover_roles, is_valid_role_name, resolve_role};
+use super::roles::{discover_roles, is_valid_role_name, resolve_role, VERIFICATION_STAGES};
 use super::AgentCtx;
 use serde::Deserialize;
 use std::path::Path;
@@ -51,9 +51,6 @@ pub const CHANGE_PIPELINE: &[&str] = &["change-reviewer", "reporter"];
 /// Why a `bypass-hunter` stage does not run.
 const NO_CHECKED_PATHS: &str =
     "No path with a check by the project's own code was found, so there was nothing to check.";
-
-/// The stages that run from code after the pipeline. A pipeline cannot name them.
-const VERIFICATION_STAGES: [&str; 2] = ["refuter", "reproducer"];
 
 /// What happens to the findings after the pipeline.
 #[derive(Debug, Clone)]
@@ -1336,7 +1333,7 @@ mod tests {
     }
 
     #[test]
-    fn a_custom_pipeline_is_refuted_rated_grouped_and_resumable() {
+    fn a_custom_pipeline_is_reviewed_rated_grouped_and_resumable() {
         let dir = project();
         let (ctx, seen) = scripted(Some(dir.path()), Box::new(auditor) as Script);
         let outcome = audit(&ctx, dir.path(), false, &Verification::default());
@@ -1351,7 +1348,8 @@ mod tests {
             assert_eq!(findings.findings.len(), 2);
             for f in &findings.findings {
                 let dead = f.sink.file == "src/dead.py";
-                assert_eq!(f.asserted, !dead, "{f:?}");
+                // Without an atom nothing confirms that the code is dead.
+                assert!(f.asserted && f.disputed() == dead, "{f:?}");
                 assert!(f.rating.is_some());
             }
         }
@@ -1365,7 +1363,7 @@ mod tests {
         assert!(seen.lock().unwrap().is_empty());
         let findings = again.findings.lock().unwrap();
         assert_eq!(
-            findings.findings.iter().filter(|f| f.refuted()).count(),
+            findings.findings.iter().filter(|f| f.asserted && f.disputed()).count(),
             1,
             "{:?}",
             findings.findings

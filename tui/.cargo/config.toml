@@ -1,0 +1,4 @@
+# Without optimization, the parser of the command line needs almost the 2 MiB of stack that a test
+# gets. This gives the tests as much as the program has (see build.rs).
+[env]
+RUST_MIN_STACK = "8388608"

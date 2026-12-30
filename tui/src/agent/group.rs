@@ -168,6 +168,7 @@ mod tests {
             ground: Some(RefutationGround::DeadCode),
             reason: "r".into(),
             citations: vec![],
+            check: Some(crate::agent::record::GroundCheck::verified("shown")),
         });
         assert_eq!(group(&mut findings)[0].findings.len(), 2);
     }
@@ -186,6 +187,7 @@ mod tests {
                 ground: None,
                 reason: "r".into(),
                 citations: vec![Location { file: "src/live.py".into(), line: Some(1), tag: None }],
+                check: None,
             });
         }
         let groups = group(&mut findings);

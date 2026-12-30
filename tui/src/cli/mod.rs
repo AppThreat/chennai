@@ -6,6 +6,7 @@ mod audit;
 pub mod commands;
 pub mod gui;
 pub mod headless;
+mod memory;
 pub mod projects;
 mod review;
 mod scan_many;

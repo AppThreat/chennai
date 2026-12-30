@@ -171,8 +171,15 @@ fn a_claim_is_checked_reviewed_and_reported() {
             "citations": [{"file": "run.go", "line": line}]})
     };
     refused(&mut server, "review_finding", review("refuted", 4000));
-    ok(&mut server, "review_finding", review("refuted", 3));
-    assert!(ok(&mut server, "report_finding", claim("CWE-78", 17)).contains("was refuted"));
+    // Only an atom can tell whether a value is checked, so the finding stays.
+    let answer = ok(&mut server, "review_finding", review("refuted", 3));
+    assert!(answer.contains("stays") && answer.contains("this project has no atom"), "{answer}");
+    assert!(!ok(&mut server, "report_finding", claim("CWE-78", 17)).contains("was refuted"));
+    assert!(ok(&mut server, "get_findings", json!({})).contains("(not verified)"));
+    let report: Value =
+        serde_json::from_str(&ok(&mut server, "get_report", json!({"format": "json"}))).unwrap();
+    let kept = report["findings"].as_array().unwrap().iter().find(|f| f["cwe"] == "CWE-78").unwrap();
+    assert_eq!((&kept["asserted"], &kept["review"]["check"]["state"]), (&json!(true), &json!("unverified")));
     for format in ["markdown", "detailed", "sarif", "vdr"] {
         ok(&mut server, "get_report", json!({"format": format}));
     }

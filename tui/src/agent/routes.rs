@@ -189,6 +189,46 @@ fn signs_the_caller_in(p: &Protection) -> bool {
         && (named(p, &SIGNS_IN) || (p.identity == Some(true) && p.refuses == Some(true)))
 }
 
+/// Whether a protection refuses callers without a certain right, and not only those who are not signed
+/// in. A name proves nothing, so its code has to compare the right, unless it is one of a library.
+pub fn limits_to_a_role(p: &Protection) -> bool {
+    static BY_LIBRARY: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?x)\b(?:PreAuthorize|Secured)\b.*(?:hasRole|hasAuthority|hasAnyRole|hasAnyAuthority|ROLE_) |
+              \b(?:RolesAllowed|DenyAll)\b | \b(?:permission|staff_member)_required\b",
+        )
+    });
+    static FOR_ANYONE: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)permitAll|anonymous|\bor\b|\|\||\{\s*\}"));
+    static ANY_USER: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)['\x22](?:ROLE_)?(?:user|member|guest)['\x22]"));
+    static NAMED_RIGHT: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)(?:\b|_)(?:is|has|can)_?\w*(?:admin|role|permission|staff|superuser|owner|authorit)")
+    });
+    static DECIDES: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(?:if|elif|unless|assert|require|return)\b"));
+    let compares = |line: &str| {
+        let about = ABOUT_A_ROLE.is_match(line) && COMPARES.is_match(&WITH_NOTHING.replace_all(line, ""));
+        let comment = line.trim_start().starts_with(['#', '*']) || line.trim_start().starts_with("//");
+        !comment && !ANY_USER.is_match(line) && (about || NAMED_RIGHT.is_match(line))
+    };
+    if access_of(p) != Access::Yes {
+        return false;
+    }
+    if p.how.as_deref() == Some("body") {
+        return p.refuses == Some(true) && compares(p.code.as_deref().unwrap_or(&p.name));
+    }
+    let Some(code) = p.definition["code"].as_str() else {
+        let java = p.file.as_deref().is_some_and(|f| [".java", ".kt", ".scala"].iter().any(|e| f.ends_with(e)));
+        let django = p.library.as_deref().is_some_and(|l| l.starts_with("django."));
+        return (java || django) && named(p, &BY_LIBRARY) && !named(p, &FOR_ANYONE) && !named(p, &ANY_USER);
+    };
+    if p.refuses != Some(true) || p.identity != Some(true) {
+        return false;
+    }
+    let own = p.definition["name"].as_str().filter(|n| !n.is_empty()).map(|n| regex(&format!(r"\b{}\b", regex::escape(n))));
+    let code = own.map_or_else(|| code.into(), |own| own.replace_all(code, "_"));
+    code.lines().any(|line| DECIDES.is_match(line) && compares(line))
+}
+
 fn about_a_role(p: &Protection) -> bool {
     named(p, &ABOUT_A_ROLE) || p.definition["code"].as_str().is_some_and(|c| ABOUT_A_ROLE.is_match(c))
 }

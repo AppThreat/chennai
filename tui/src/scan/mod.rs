@@ -701,6 +701,21 @@ fn judge(
     }
 }
 
+/// Whether the value of a flow of the engine enters an SQL call as a bound value: through an argument
+/// that no rule counts as the text of the statement.
+pub(crate) fn is_bound_value(flow: &Value) -> bool {
+    let tag = "sql";
+    let ends = candidate(flow, tag, false).ends;
+    let file = flow["steps"].as_array().and_then(|s| s.last()).and_then(|s| s["file"].as_str()).unwrap_or_default();
+    let sinks = || {
+        rules::RULES.iter().filter(|r| r.id == "sql-injection").flat_map(|r| r.sinks).filter(|s| {
+            s.is("atom", tag, &ends.call) && s.is_in(file)
+        })
+    };
+    let tagged = flow["sinkTags"].as_array().is_some_and(|tags| tags.iter().any(|t| t == tag));
+    tagged && ends.argument.is_some() && sinks().next().is_some() && sinks().all(|s| !s.takes(ends.argument.as_ref()))
+}
+
 fn whole_object(call: &str) -> String {
     format!("the value only goes into the whole object, and `{call}` does not name it")
 }

@@ -95,6 +95,7 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
         CliCommand::DumpSystemPrompt { path, source, engine, output } => {
             let prompt = if let Some(p) = path {
                 begin(source.as_deref().map_or(p, Path::new));
+                chennai::startup::say_about_memory(source.as_deref().or(p.to_str()));
                 build_dump_prompt(p, source.as_deref(), engine.as_deref())?
             } else {
                 build_template_prompt()
@@ -295,6 +296,10 @@ pub fn run_subcommand(cmd: &CliCommand, work_dir: Option<&Path>, flag: Option<Ch
         CliCommand::Triage { action, path, report } => {
             let text = run_triage(action.as_ref(), path, report.as_deref()).unwrap_or_else(|e| exit_unreadable(&e));
             println!("{text}");
+            Ok(())
+        }
+        CliCommand::Memory(MemoryOptions { action, path, json }) => {
+            super::memory::run(action.as_ref(), path, *json).unwrap_or_else(|e| exit_unreadable(&e));
             Ok(())
         }
         CliCommand::TestRules { samples, rules, engine } => {
@@ -570,6 +575,17 @@ fn run_explain(id: &str, path: &Path, report: Option<&Path>) -> Result<String, S
     Ok(agent::explain::explain(agent::triage::find(&report, id)?, root.to_str()))
 }
 
+/// What a baseline says about the findings that it leaves out.
+fn disputed_words(report: &Report) -> String {
+    match agent::triage::left_out(report) {
+        0 => String::new(),
+        n => format!(
+            " {n} finding(s) are left out, because their refutation is not verified. Decide about them with \
+             `chennai triage accept` or `chennai triage dismiss`."
+        ),
+    }
+}
+
 /// `chennai triage`. Returns the text for stdout.
 fn run_triage(action: Option<&TriageCommand>, path: &Path, report: Option<&Path>) -> Result<String, String> {
     use agent::triage::{self, Decisions, POSTPONE_DAYS, Triage, TriageState};
@@ -598,12 +614,12 @@ fn run_triage(action: Option<&TriageCommand>, path: &Path, report: Option<&Path>
             let mut baseline = Decisions::default();
             let count = baseline.add_baseline(&report)?;
             baseline.write_baseline(file)?;
-            return Ok(format!("{count} finding(s) are in {}.", file.display()));
+            return Ok(format!("{count} finding(s) are in {}.{}", file.display(), disputed_words(&report)));
         }
         TriageCommand::Baseline { output: None } => {
             let count = decisions.add_baseline(&report)?;
             decisions.save(&root)?;
-            return Ok(format!("{count} finding(s) are known now. The next run leaves them out."));
+            return Ok(format!("{count} finding(s) are known now. The next run leaves them out.{}", disputed_words(&report)));
         }
     };
     let finding = triage::find(&report, id)?;

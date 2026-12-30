@@ -8,6 +8,8 @@
 //! count as facts (see [`super::seal`]), since the project can put its own files there.
 
 use super::seal;
+use crate::memory::store::{self, Store};
+use crate::memory::tool;
 use serde::{Deserialize, Serialize};
 use crate::shared::backend::backend_command;
 use crate::shared::run::{Launch, Tool};
@@ -130,6 +132,8 @@ struct FactMetadata {
 
 /// Persistent, file-based store for project facts under `.chen/facts-memory/`.
 pub struct FactStore {
+    /// The project, in which the source references are looked up. The facts may lie outside of it.
+    project: PathBuf,
     dir: PathBuf,
     commit: Option<String>,
 }
@@ -150,7 +154,7 @@ impl FactStore {
 
         let commit = Self::read_git_head_short(base);
 
-        let store = FactStore { dir, commit };
+        let store = FactStore { project: base.to_path_buf(), dir, commit };
         // Open-time pass: evict to budget only (non-destructive, no staleness
         // demotion — that is reserved for the explicit `:memory prune` command).
         store.evict_to_budget(&PruneBudget::default());
@@ -163,7 +167,8 @@ impl FactStore {
             .reads(base)
             .args(["rev-parse", "--short=8", "HEAD"])
             .current_dir(base)
-            .output()
+            // A pipe in the folder of git would hold up everything that opens the store.
+            .output_within(None, std::time::Duration::from_secs(2), 1024)
             .ok()?;
         if output.status.success() {
             let hash = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -174,7 +179,7 @@ impl FactStore {
     }
 
     /// Return the filesystem-safe slug for a fact name.
-    fn slugify(name: &str) -> String {
+    pub(crate) fn slugify(name: &str) -> String {
         let slug: String = name
             .to_ascii_lowercase()
             .chars()
@@ -197,7 +202,7 @@ impl FactStore {
     }
 
     /// Validate that `name` (raw or slug) contains no path separators or `..`.
-    fn validate_name(name: &str) -> Result<(), String> {
+    pub(crate) fn validate_name(name: &str) -> Result<(), String> {
         if name.is_empty() {
             return Err("fact name cannot be empty".into());
         }
@@ -248,6 +253,11 @@ impl FactStore {
     pub fn trust(&self, name: &str) -> Result<(), String> {
         Self::validate_name(name)?;
         seal::accept(&self.dir.join(format!("{name}.md")))
+    }
+
+    /// Whether the file that `path` or `path:line` names is there.
+    pub fn has_file(&self, source_ref: &str) -> bool {
+        self.project.join(strip_line_suffix(source_ref)).exists()
     }
 
     /// Load a full fact (frontmatter + body) by name.
@@ -393,13 +403,7 @@ impl FactStore {
                 let Some(full) = self.load(&fact.name) else { continue };
                 // Only demote when EVERY source_ref file is missing (not just any).
                 let all_missing = !full.source_refs.is_empty()
-                    && full.source_refs.iter().all(|r| {
-                        let file_path = strip_line_suffix(r);
-                        let p = self.dir.parent()
-                            .and_then(|d| d.parent())
-                            .map(|base| base.join(&file_path));
-                        p.is_none_or(|p| !p.exists())
-                    });
+                    && full.source_refs.iter().all(|r| !self.project.join(strip_line_suffix(r)).exists());
                 if all_missing {
                     let new_body = format!(
                         "> STALE: source refs missing as of {}\n\n{}",
@@ -535,7 +539,7 @@ impl FactStore {
 
     /// Format a fact file with YAML frontmatter (serde-serialized, safe) + body.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn format_fact_file(
+    pub fn format_fact_file(
         slug: &str, description: &str, fact_type: FactType,
         grounded_by: Option<&str>, confidence: Option<&str>,
         source_refs: &[String], created: &str, updated: &str,
@@ -584,8 +588,15 @@ pub fn memory_dispatch(
     call_id: &str,
     input: &Value,
 ) -> super::ToolExecResult {
-    let store = match FactStore::open(source_root) {
-        Some(s) => s,
+    let action = input.get("action").and_then(Value::as_str).unwrap_or("");
+    let store = match store::open(source_root).map(|opened| opened.store) {
+        Some(Store::Files(files)) => files,
+        Some(Store::Notes(notes)) => {
+            let name = input.get("name").and_then(Value::as_str).unwrap_or("");
+            let refused = (action == "save" && !name.is_empty()).then(|| refuse_ungrounded(name, input)).flatten();
+            let (content, is_error) = refused.map_or_else(|| tool::run(&notes, action, input), |why| (why, true));
+            return super::ToolExecResult { call_id: call_id.into(), content, is_error };
+        }
         None => {
             return super::ToolExecResult {
                 call_id: call_id.into(),
@@ -595,7 +606,6 @@ pub fn memory_dispatch(
         }
     };
 
-    let action = input.get("action").and_then(Value::as_str).unwrap_or("");
     let result = match action {
         "recall" => action_recall(&store, input),
         "search" => action_search(&store, input),
@@ -647,6 +657,18 @@ fn action_search(store: &FactStore, input: &Value) -> (String, bool) {
     (lines.join("\n"), false)
 }
 
+/// Reject facts not grounded in a custom analysis tool. The only tools that
+/// produce structural evidence worth remembering are atom_*, blint_*, rusi_*,
+/// golem_*, kosi_*, dosai_*, and bom_*. Generic tools (ripgrep, read_file, git, text)
+/// or missing grounded_by are rejected outright.
+fn refuse_ungrounded(name: &str, input: &Value) -> Option<String> {
+    match input.get("grounded_by").and_then(Value::as_str) {
+        Some(g) if g.starts_with("atom_") || backend_command(g).is_some() || g == "bom_query" => None,
+        Some(g) => Some(format!("Fact '{name}' rejected: facts grounded in '{g}' are not stored. Use a custom analysis tool (atom_*, blint_*, rusi_*, golem_*, kosi_*, dosai_*, bom_*) instead.")),
+        None => Some(format!("Fact '{name}' rejected: 'grounded_by' is required. Specify which custom analysis tool produced the evidence (atom_*, blint_*, rusi_*, golem_*, kosi_*, dosai_*, bom_*).")),
+    }
+}
+
 fn action_save(store: &FactStore, input: &Value) -> (String, bool) {
     let name = input.get("name").and_then(Value::as_str).unwrap_or("");
     if name.is_empty() {
@@ -664,18 +686,8 @@ fn action_save(store: &FactStore, input: &Value) -> (String, bool) {
 
     let fact_type = FactType::parse(type_str).unwrap_or(FactType::Project);
 
-    // Reject facts not grounded in a custom analysis tool. The only tools that
-    // produce structural evidence worth remembering are atom_*, blint_*, rusi_*,
-    // golem_*, kosi_*, dosai_*, and bom_*. Generic tools (ripgrep, read_file, git, text)
-    // or missing grounded_by are rejected outright.
-    match grounded_by {
-        Some(g) if !(g.starts_with("atom_") || backend_command(g).is_some() || g == "bom_query") => {
-            return (format!("Fact '{}' rejected: facts grounded in '{g}' are not stored. Use a custom analysis tool (atom_*, blint_*, rusi_*, golem_*, kosi_*, dosai_*, bom_*) instead.", name), true);
-        }
-        None => {
-            return (format!("Fact '{}' rejected: 'grounded_by' is required. Specify which custom analysis tool produced the evidence (atom_*, blint_*, rusi_*, golem_*, kosi_*, dosai_*, bom_*).", name), true);
-        }
-        _ => {}
+    if let Some(why) = refuse_ungrounded(name, input) {
+        return (why, true);
     }
     let final_confidence = confidence.map(|c| c.to_string());
     let final_grounded_by = grounded_by.map(|g| g.to_string());
@@ -961,6 +973,21 @@ mod tests {
         assert_eq!(results.len(), 0, "source_refs should not match");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_the_folder_of_git_does_not_hold_up_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |program: &str, args: &[&str]| {
+            assert!(std::process::Command::new(program).args(args).current_dir(dir.path()).status().unwrap().success());
+        };
+        run("git", &["init", "-q"]);
+        std::fs::remove_file(dir.path().join(".git/HEAD")).unwrap();
+        run("mkfifo", &[".git/HEAD"]);
+        let start = std::time::Instant::now();
+        assert!(FactStore::open(dir.path().to_str()).is_some());
+        assert!(start.elapsed() < std::time::Duration::from_secs(20));
+    }
+
     #[test]
     fn slugify_handles_special_chars() {
         assert_eq!(FactStore::slugify("Hello World"), "hello-world");
@@ -1072,6 +1099,25 @@ mod tests {
 
         let facts = store.list();
         assert_eq!(facts.len(), 1);
+    }
+
+    #[test]
+    fn prune_looks_for_sources_in_the_project_when_the_state_is_elsewhere() {
+        let (project, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(project.path().join("here.py"), "x = 1\n").unwrap();
+        let dir = work.path().join("project-0123").join("facts-memory");
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = FactStore { project: project.path().to_path_buf(), dir, commit: Some("11111111".into()) };
+        for (name, source) in [("kept", "here.py:1"), ("gone", "missing.py:1")] {
+            let content = FactStore::format_fact_file(
+                name, "a fact", FactType::Project, Some("atom_flows"), Some("high"), &[source.to_string()],
+                "2026-01-01", "2026-01-01", Some("00000000"), "Body.",
+            );
+            seal::write(&store.dir.join(format!("{name}.md")), &content).unwrap();
+        }
+        assert_eq!(store.prune(&PruneBudget::default()).demoted, 1);
+        assert_eq!(store.load("kept").unwrap().confidence.as_deref(), Some("high"));
+        assert_eq!(store.load("gone").unwrap().confidence.as_deref(), Some("low"));
     }
 
     #[test]

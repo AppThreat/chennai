@@ -525,6 +525,6 @@ pub fn for_client(ctx: &AgentCtx, name: &str, input: &Value, image: Option<&str>
     .to_string())
 }
 
-mod before;
+pub(super) mod before;
 #[cfg(test)]
 mod tests;

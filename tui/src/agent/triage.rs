@@ -223,12 +223,13 @@ impl Decisions {
     }
 
     /// Record as known every finding without another decision that reports would show, and those
-    /// that a baseline had already.
+    /// that a baseline had already. A finding with a refutation that is not verified is an open
+    /// question, which a baseline would hide, so it is left for a person to decide.
     pub fn add_baseline(&mut self, report: &Report) -> Result<usize, String> {
         let new: Vec<&Finding> =
             report.findings.iter().filter(|f| match &f.triage {
                 Some(triage) => triage.state == TriageState::Baseline && f.set_aside(),
-                None => f.asserted,
+                None => f.asserted && !f.disputed(),
             }).collect();
         for finding in &new {
             self.decide(finding, Triage { state: TriageState::Baseline, reason: None, until: None })?;
@@ -245,6 +246,11 @@ impl Decisions {
             Some(d) => Known::Decided(d.triage.clone()),
         }
     }
+}
+
+/// How many findings a baseline leaves for a person to decide about, see [`Decisions::add_baseline`].
+pub fn left_out(report: &Report) -> usize {
+    report.findings.iter().filter(|f| f.triage.is_none() && f.asserted && f.disputed()).count()
 }
 
 enum Known {
@@ -485,6 +491,31 @@ mod tests {
         assert_eq!(apply(&mut set, &[&own, &baseline()], root).hidden, 0);
         assert!(set.findings[0].asserted);
         assert_eq!(set.findings[0].triage.as_ref().unwrap().words(), "accepted: checked elsewhere");
+    }
+
+    #[test]
+    fn a_baseline_leaves_out_a_finding_whose_refutation_is_not_verified() {
+        use crate::agent::record::{GroundCheck, RefutationGround, Review, Verdict};
+        let (dir, mut set) = project(CODE);
+        apply(&mut set, &[], dir.path().to_str());
+        let mut review = Review {
+            verdict: Verdict::Refuted,
+            ground: Some(RefutationGround::DeadCode),
+            reason: "nothing calls it".into(),
+            citations: vec![],
+            check: Some(GroundCheck::unverified("`run` is called at `b.py:3`")),
+        };
+        set.findings[0].apply_review(review.clone());
+        let report = Report::of_findings(set.findings.clone());
+        assert!(report.findings[0].asserted);
+        assert_eq!(left_out(&report), 1);
+        assert_eq!(Decisions::default().add_baseline(&report).unwrap(), 0);
+
+        // An earlier chennai kept no check, and nothing shows that one was made.
+        review.check = None;
+        set.findings[0].apply_review(review);
+        let report = Report::of_findings(set.findings.clone());
+        assert_eq!((report.findings[0].asserted, Decisions::default().add_baseline(&report).unwrap()), (true, 0));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! The LLM sees these schemas and can request tool calls. [`dispatch_tool`] routes each call to
 //! either the engine (NDJSON) or a local shell command, enforcing access controls and timeouts.
 
+use crate::config::{Config, MemoryStore};
 use serde_json::{json, Value};
 
 /// The tools a session offers: atom's when an atom is open, the loaded backend's, and the shared
@@ -115,7 +116,8 @@ pub fn review_finding_tool() -> Value {
     json!({
         "name": "review_finding",
         "description": "Give your verdict on the finding under review. A refutation needs a ground and at \
-least one citation of a file and line that exist in the source root.",
+least one citation of a file and line that exist in the source root. The ground is then checked in code, \
+and the finding stays when that does not confirm it.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -835,6 +837,22 @@ fn evidence_query() -> Value {
 /// The index of known facts is injected into the system prompt; this tool is
 /// used to read full bodies, search, save new facts, or update existing ones.
 fn project_memory() -> Value {
+    let mut tool = facts_tool();
+    if Config::memory_store().0 == MemoryStore::GitNotes {
+        tool["input_schema"]["properties"]["scope"] = json!({
+            "type": "string",
+            "description": "What a saved fact is about: project (all versions, the default) or commit (only the code \
+that is checked out now and what is built on it)",
+            "enum": ["project", "commit"]
+        });
+        tool["input_schema"]["properties"]["name"]["description"] = json!(
+            "Fact slug (required for recall, save, delete). name@key is a fact of another person, which can only be read"
+        );
+    }
+    tool
+}
+
+fn facts_tool() -> Value {
     json!({
         "name": "project_memory",
         "description": "Persistent per-project memory of durable facts (architecture, entrypoints, \
@@ -1029,8 +1047,9 @@ line numbers: a path that only starts or ends somewhere nearby does not count.",
 }
 
 /// Tool definition for `spawn_subagent` — used by the orchestrator only.
-/// Not included in the normal tool definitions; the orchestrator injects it itself.
-pub fn spawn_subagent_tool() -> Value {
+/// Not included in the normal tool definitions; the orchestrator injects it itself, with the roles
+/// of [`super::roles::spawnable_roles`].
+pub fn spawn_subagent_tool(roles: &[String]) -> Value {
     json!({
         "name": "spawn_subagent",
         "description": "Dispatch a focused sub-agent with its own toolset and context, \
@@ -1041,7 +1060,7 @@ returning its plain-text summary. The sub-agent shares the same findings pool an
                 "role": {
                     "type": "string",
                     "description": "Which sub-agent role to spawn",
-                    "enum": ["recon", "sink-hunter", "taint-prover", "auth-boundary", "bypass-hunter", "supply-chain", "reporter"]
+                    "enum": roles
                 },
                 "objective": {
                     "type": "string",
@@ -1067,10 +1086,10 @@ mod tests {
 
     #[test]
     fn spawn_subagent_tool_has_correct_schema() {
-        let def = spawn_subagent_tool();
+        let def = spawn_subagent_tool(&["recon".into(), "ledger-auditor".into()]);
         assert_eq!(def["name"], "spawn_subagent");
         let props = &def["input_schema"]["properties"];
-        assert!(props["role"].is_object());
+        assert_eq!(props["role"]["enum"], serde_json::json!(["recon", "ledger-auditor"]));
         assert!(props["objective"].is_object());
         assert!(props["max_turns"].is_object());
         let required = def["input_schema"]["required"].as_array().unwrap();
