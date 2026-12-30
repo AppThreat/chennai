@@ -147,9 +147,9 @@ impl DependencyTree {
         let count = why.ways.len();
         let from = if self.is_from_project(why) { "from the project" } else { "from what nothing depends on" };
         match (count, why.more) {
-            (1, false) => format!("1 way {from}"),
-            (_, false) => format!("{count} ways {from}"),
-            (_, true) => format!("The {count} shortest ways {from}. There may be others."),
+            (1, false) => format!("1 way {from}:"),
+            (_, false) => format!("{count} ways {from}:"),
+            (_, true) => format!("The {count} shortest ways {from}, there may be others:"),
         }
     }
 

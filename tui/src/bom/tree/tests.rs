@@ -226,8 +226,14 @@ fn an_sbom_without_dependencies_says_so_and_how_to_get_them() {
         assert!(!tree.is_recorded());
         assert_eq!(tree.relation(id(&tree, "a")), Relation::Unrecorded);
     }
-    let [_, how] = how_to_record(Some("/my project"), Path::new("/r"));
-    assert!(how.contains("cdxgen -o /r/sbom-tree.cdx.json \"/my project\" and"), "{how}");
+    let [.., command] = how_to_record(Some("/my project"), Path::new("/r"));
+    assert!(command.starts_with("cdxgen -o") && command.contains("sbom-tree.cdx.json"), "{command}");
+    if cfg!(unix) {
+        assert_eq!(command, "cdxgen -o /r/sbom-tree.cdx.json '/my project'");
+        // A folder can have a name that a shell would run.
+        let [.., command] = how_to_record(Some("/a$(id)"), Path::new("/r"));
+        assert!(command.ends_with(" '/a$(id)'"), "{command}");
+    }
 }
 
 #[test]
@@ -268,10 +274,13 @@ fn ten_thousand_components_are_quick() {
     let packages = Arc::new(packages(&store));
     let start = Instant::now();
     let mut view = TreeView::new(Arc::new(DependencyTree::new(&store, packages)));
+    println!("the tree is made after {:?}", start.elapsed());
     assert!(view.unfold_all().contains("5000"));
+    println!("it is unfolded after {:?}", start.elapsed());
     assert!(view.rows.len() <= MOST_ROWS && view.rows.len() > MOST_ROWS / 2, "{}", view.rows.len());
     search(&mut view, "p99");
     assert_eq!(view.found(), Some(111));
+    println!("it is searched after {:?}", start.elapsed());
     search(&mut view, "");
     for id in (0..10_000).step_by(100) {
         let why = view.tree.why(id);
@@ -280,6 +289,7 @@ fn ten_thousand_components_are_quick() {
         view.go_to(id);
         assert_eq!(view.chosen(), Some(id));
     }
+    println!("the ways to a hundred components are found after {:?}", start.elapsed());
     assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
 }
 
@@ -318,7 +328,12 @@ fn a_real_sbom_is_read() {
     println!("{}: {} rows in {:?}", view.unfold_all(), view.rows.len(), start.elapsed());
     let start = Instant::now();
     let most = (0..tree.below.len()).max_by_key(|&id| tree.above[id].len()).unwrap();
-    let slowest = (0..tree.below.len()).map(|id| (Instant::now(), tree.why(id)).0.elapsed()).max().unwrap();
+    let took = |id| {
+        let start = Instant::now();
+        tree.why(id);
+        start.elapsed()
+    };
+    let slowest = (0..tree.below.len()).map(took).max().unwrap();
     println!("the ways to all in {:?}, the slowest {slowest:?}", start.elapsed());
     let why = tree.why(most);
     println!("{}: {}\n{}", tree.name(most), why.said, tree.ways_title(&why));

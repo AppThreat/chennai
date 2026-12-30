@@ -65,7 +65,7 @@ fn line(s: &State, k: &Kit, at: usize, width: f32) -> El {
     let strong = matches!(row_at.item, Item::Component(_)) && (view.found().is_none() || row_at.found);
     let indent = (row_at.depth as f32 * INDENT).min((width * 0.4).floor());
     let mut out = row()
-        .key(row_key(&row_at))
+        .key(format!("at-{at}"))
         .w_full()
         .h(ROW)
         .pl(indent)
@@ -107,19 +107,21 @@ fn small(k: &Kit, label: &str, key: &str, act: fn(&mut State, &mut Tx)) -> El {
 fn not_recorded(s: &State, k: &Kit) -> El {
     let source = s.app().and_then(|a| a.source_root.clone());
     let reports = s.driver().map(|d| d.reports_dir().to_path_buf()).unwrap_or_default();
-    let words = how_to_record(source.as_deref(), &reports);
+    let [why, how, command] = how_to_record(source.as_deref(), &reports);
     col()
         .key("no-dependencies")
         .w_full()
         .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
         .items_center()
-        .justify_center()
         .gap(8.0)
         .padding(24.0)
         .child(text(NOT_RECORDED).font(k.ty.body_medium).color(k.c.text_base).role("heading"))
-        .children(words.into_iter().map(|w| {
+        .children([why, how].into_iter().map(|w| {
             text(w).font(k.ty.ui).color(k.c.text_muted).wrap().w_full().max_w(480.0).selectable(true)
         }))
+        .child(text(command).key("how-command").font(k.ty.mono).color(k.c.text_base).wrap().w_full().max_w(480.0).selectable(true))
 }
 
 /// The tree under the search, in the place of the table.
@@ -133,7 +135,7 @@ pub fn tree(s: &State, k: &Kit, width: f32) -> Vec<El> {
         col().key("dependency-rows").w_full().growth(GrowthSpec::default()).virtual_rows(
             rows.len(),
             ROW,
-            move |_: &State, i| Cow::Owned(format!("at-{}", row_key(&keys[i]))),
+            move |_: &State, i| Cow::Owned(row_key(&keys[i])),
             move |s: &State, i| line(s, &kit, i, width),
         )
     };
@@ -192,7 +194,7 @@ pub fn why(s: &State, k: &Kit, title: fn(&Kit, &str) -> El, words: fn(&Kit, Stri
     out.push(title(k, "What brings it in"));
     out.push(words(k, why.said.clone()));
     if !why.ways.is_empty() {
-        out.push(words(k, format!("{}:", view.tree.ways_title(why))));
+        out.push(words(k, view.tree.ways_title(why)));
         let few = if dependencies.all_ways { why.ways.len() } else { FEW_WAYS };
         out.extend(why.ways.iter().take(few).enumerate().map(|(i, way)| {
             let way = view.tree.way_words(way);

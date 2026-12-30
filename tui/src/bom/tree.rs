@@ -428,26 +428,20 @@ impl DependencyTree {
 /// Said where there is no tree.
 pub const NOT_RECORDED: &str = "The SBOM records no dependencies";
 
-/// Why there is no tree and how to get one, in paragraphs. `reports` is the folder that chennai
-/// reads SBOMs from.
-pub fn how_to_record(source: Option<&str>, reports: &Path) -> [String; 2] {
-    let quoted = |path: &str| match path.contains(char::is_whitespace) {
-        true => format!("\"{path}\""),
-        false => path.to_string(),
-    };
+/// Why there is no tree, how to get one, and the command for it, which can be pasted into a shell.
+/// `reports` is the folder that chennai reads SBOMs from.
+pub fn how_to_record(source: Option<&str>, reports: &Path) -> [String; 3] {
+    let quoted = |path: &str| crate::fix::command::quoted(path, cfg!(windows));
     let output = quoted(&reports.join("sbom-tree.cdx.json").to_string_lossy());
+    let command = output.and_then(|output| Ok(format!("cdxgen -o {output} {}", quoted(source.unwrap_or("."))?)));
     [
         "It lists the components but not which of them depends on which. cdxgen records that for packages that it can \
          resolve, from a lock file or from what is installed. chennai lets it install nothing."
             .into(),
-        safe(
-            Some(&format!(
-                "To get a tree, add a lock file or install the packages of the project, run cdxgen -o {output} {} and \
-                 open the project again. Run by hand, cdxgen may install packages, which can run their scripts.",
-                quoted(source.unwrap_or("."))
-            )),
-            2000,
-        ),
+        "To get a tree, add a lock file or install the packages of the project, run the command below and open the \
+         project again. Run by hand, cdxgen may install packages, which can run their scripts."
+            .into(),
+        command.unwrap_or_else(|why| why),
     ]
 }
 

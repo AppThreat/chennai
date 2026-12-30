@@ -91,7 +91,7 @@ fn details(page: &TreePage, theme: &Theme, width: usize) -> Vec<Line<'static>> {
     title(&mut out, "What brings it in");
     say(&mut out, &why.said, text);
     if !why.ways.is_empty() {
-        say(&mut out, &format!("{}:", tree.ways_title(why)), dim);
+        say(&mut out, &tree.ways_title(why), dim);
         for way in &why.ways {
             // A way goes on indented, so that each can be told from the next.
             for (i, line) in wrap(&tree.way_words(way), width.saturating_sub(2)).into_iter().enumerate() {
