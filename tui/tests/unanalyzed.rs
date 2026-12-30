@@ -18,7 +18,10 @@ use std::time::{Duration, Instant};
 mod program;
 
 /// Makes the atom of JavaScript, and of Python only while there is a file `works` in the home folder.
+/// It does not begin while there is a file `hold`, for ten seconds at most.
 const ATOM: &str = r#"#!/bin/sh
+n=0
+while [ -e "$HOME/hold" ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n + 1)); done
 case "$*" in *"js "*) js=1 ;; esac
 while [ $# -gt 0 ]; do case "$1" in --output|-o) out=$2 ;; esac; shift; done
 [ -n "$js" ] && { echo 'H:2,made up' > "$out"; exit 0; }
@@ -169,10 +172,12 @@ fn an_atom_that_fails_leaves_no_word_about_findings_and_can_be_tried_again() {
     let Some(home) = home("an_atom_that_fails_leaves_no_word_about_findings_and_can_be_tried_again") else { return };
     // The rest of the project is analyzed, and has no findings either.
     let project = project(&home, true);
+    std::fs::write(home.join("hold"), "").unwrap();
     let mut driver = start(&home, &project, &Says(true, RefCell::default())).unwrap();
     assert!(driver.app.is_making_atom());
     let making = screen(&mut driver.app);
     assert!(making.contains("Making the atom of the code") && making.contains("not analyzed yet"), "{making}");
+    std::fs::remove_file(home.join("hold")).unwrap();
     drive(&mut driver, is_over);
     let app = &mut driver.app;
     assert!(matches!(&app.findings.progress, Progress::Failed(why) if why.contains("atom failed")), "{:?}", app.findings.progress);
