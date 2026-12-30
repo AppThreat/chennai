@@ -33,6 +33,7 @@ mod command_line;
 mod completion;
 mod failure;
 mod flows;
+mod flow_set;
 mod conversation;
 pub(crate) use conversation::FOLDER as CONVERSATIONS;
 pub use conversation::{Opened, Saved, read_conversation, saved_conversations};
@@ -55,6 +56,7 @@ use waiting::Waiting;
 
 pub use completion::{Completing, Question, completion_words};
 pub use failure::Failure;
+pub use flow_set::FlowWork;
 pub use flows::{FlowPane, StepRow, step_rows_of};
 pub use history::History;
 pub use command_line::looks_like_dsl_or_command;
@@ -295,6 +297,8 @@ pub struct App {
     pub expanded_lines: HashSet<(String, i64)>,
     /// The flow id whose detail is currently shown, so `expanded_lines` resets on flow change.
     pub flow_detail_id: Option<i64>,
+    /// What is ticked, dismissed and asked about the flows that are shown.
+    pub flow_work: FlowWork,
 
     pub should_quit: bool,
     pub status: String,
@@ -487,6 +491,7 @@ impl App {
             result_rx: None,
             expanded_lines: HashSet::new(),
             flow_detail_id: None,
+            flow_work: FlowWork::default(),
             should_quit: false,
             status: String::new(),
             summary_rows_area: None,

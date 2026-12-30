@@ -4,7 +4,7 @@
 //! looked at: the statements of its path and of its other sources. When one of them changes, the
 //! decision no longer counts and the finding is back. Decisions lie sealed in `.chen/triage.json`,
 //! so a project cannot come with its own findings dismissed. A baseline file counts only when the
-//! user names it.
+//! user names it. The decisions about data flows that belong to no finding lie in the same file.
 
 use crate::shared::places;
 use super::AgentCtx;
@@ -69,15 +69,15 @@ impl Triage {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Decision {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Decision {
     #[serde(flatten)]
-    triage: Triage,
+    pub(crate) triage: Triage,
     /// [`code_digest`] of the finding when it was decided.
-    code: String,
+    pub(crate) code: String,
     /// For whoever reads the file. Nothing depends on it.
-    title: String,
-    place: String,
+    pub(crate) title: String,
+    pub(crate) place: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -220,6 +220,26 @@ impl Decisions {
     pub fn clear(&mut self, finding: &Finding) -> bool {
         self.changed.insert(finding.fingerprint.clone());
         self.kept.remove(&finding.fingerprint).is_some()
+    }
+
+    /// Put a decision about a data flow, or none, in the place of the one that is kept, which is
+    /// returned. The keys are made by [`crate::flows::decide`]. They begin with `flow:`, which no
+    /// fingerprint of a finding does.
+    pub(crate) fn put_flow(&mut self, key: &str, decision: Option<Decision>) -> Option<Decision> {
+        self.changed.insert(key.to_string());
+        match decision {
+            Some(decision) => self.kept.insert(key.to_string(), decision),
+            None => self.kept.remove(key),
+        }
+    }
+
+    /// The decision about a data flow, with the digest of the code that it was about.
+    pub(crate) fn flow(&self, key: &str) -> Option<(&Triage, &str)> {
+        self.kept.get(key).map(|d| (&d.triage, d.code.as_str()))
+    }
+
+    pub(crate) fn has_flows(&self) -> bool {
+        self.kept.keys().any(|key| key.starts_with("flow:"))
     }
 
     /// Record as known every finding without another decision that reports would show, and those

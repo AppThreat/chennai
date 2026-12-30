@@ -17,7 +17,7 @@ mod text;
 
 pub use code::{has_path, read_code};
 pub use decide::{Choice, Undo, name_of};
-pub(crate) use decide::record_one;
+pub(crate) use decide::{cut_reason, record_one};
 pub use kept::found_by_audit;
 pub(crate) use kept::{Looked, as_recorded, still_counts};
 pub use list::Grouping;
@@ -157,6 +157,9 @@ pub struct Findings {
     /// The names of the tabs on the screen.
     pub tab_areas: Vec<(Rect, Pane)>,
     root: Option<PathBuf>,
+    /// Another number each time that the findings or the decisions about them change, so that what
+    /// was made from them can tell.
+    revision: u64,
     /// Where the BOMs and reports of the project are.
     reports: Option<PathBuf>,
     result: Option<mpsc::Receiver<Result<Outcome, String>>>,
