@@ -348,6 +348,8 @@ pub struct App {
 
     // Agent state.
     pub agent_enabled: bool,
+    /// The model that the session was started with, for what is said about it.
+    pub model_in_use: Option<crate::config::model::InUse>,
     /// The conversation that is current: what questions go to and what is shown of the agent.
     pub chat: Chat,
     /// The other conversations of the session. Their runs go on.
@@ -531,6 +533,7 @@ impl App {
             starter_cancel: None,
             starter_deadline: None,
             agent_enabled: false,
+            model_in_use: None,
             chat: Chat::default(),
             parked: Vec::new(),
             away: false,
