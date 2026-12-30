@@ -134,7 +134,7 @@ pub(crate) fn finish_start(app: &mut App, opened: Opened) {
             } else {
                 if bom_store.loaded {
                     app.status = format!("BOM loaded ({} components) — type 'bom' to view", bom_store.total_components);
-                    app.bom_store = Some(bom_store);
+                    app.set_bom(bom_store);
                 } else {
                     app.status = bom_tip.unwrap_or_else(|| "Atom ready. No BOM found.".into());
                 }
@@ -156,7 +156,7 @@ pub(crate) fn finish_start(app: &mut App, opened: Opened) {
         }
         Opened::WithoutAtom { bom_store, backend } => {
             if bom_store.loaded {
-                app.bom_store = Some(*bom_store);
+                app.set_bom(*bom_store);
             }
             if app.backend.is_none() {
                 app.backend = backend;

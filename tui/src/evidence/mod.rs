@@ -148,7 +148,7 @@ impl Evidence {
             evidence.read(project, true);
         }
         if let Some(reports) = reports {
-            evidence.read_kept(reports);
+            evidence.read_kept(project, reports);
         }
         evidence.finish();
         evidence
@@ -163,22 +163,36 @@ impl Evidence {
         self.finish();
     }
 
-    /// Read what dep-scan found when it was last started from an interface.
-    fn read_kept(&mut self, reports: &Path) {
+    /// Read what dep-scan found when it was last started from an interface. Results about another SBOM
+    /// than the one that is there say nothing about the project as it is, and are left out.
+    fn read_kept(&mut self, project: Option<&Path>, reports: &Path) {
         let kept = match crate::depscan::kept::open(reports) {
             Ok(Some(kept)) => kept,
             Ok(None) => return,
             Err(why) => return self.problems.push(clean(&why, 300)),
         };
+        let boms = crate::depscan::kept::current_boms(project.unwrap_or(reports), reports);
+        let found = crate::depscan::assess::assess(&kept, &crate::depscan::kept::digest_of(&boms));
+        if found.sbom_changed {
+            let why = "the results of dep-scan are about another SBOM than the one that is there now. Scan with dep-scan again";
+            return self.problems.push(why.into());
+        }
+        let before = self.records.len();
         if let Ok(findings) = serde_json::from_str::<Value>(&kept.findings) {
-            results::read_depscan(self, &findings, false);
+            results::read_findings(self, &findings, false);
+        }
+        // What an SBOM of the project says is the word of the project. The memory safety is about the code.
+        for record in &mut self.records[before..] {
+            record.from_project = found.own_sbom && record.kind != Kind::Memory;
         }
         // Kinds that it looked at without finding anything.
         for (part, kind) in [
+            (crate::depscan::PartKind::Vulnerabilities, Kind::Package),
             (crate::depscan::PartKind::MemorySafety, Kind::Memory),
             (crate::depscan::PartKind::PostQuantum, Kind::Crypto),
         ] {
-            if crate::depscan::assess::looked_at(&kept, part) {
+            let whole = |p: &crate::depscan::Part| p.state == crate::depscan::State::Assessed && !p.in_part && !p.own_sbom;
+            if found.part(part).is_some_and(whole) {
                 self.looked_for(kind, "dep-scan");
             }
         }

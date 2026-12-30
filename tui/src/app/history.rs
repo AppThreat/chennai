@@ -230,7 +230,8 @@ impl App {
             }
             Content::Table { table, kind, view, filter, sort, visible, selected, detail, components } => {
                 self.output = Some(table.clone());
-                self.components.clone_from(components);
+                // Those of an SBOM that is gone have nothing to show.
+                self.components = components.clone().filter(|c| c.of == self.bom_made);
                 self.detail_query_kind.clone_from(kind);
                 self.view = *view;
                 self.table_filter.clone_from(filter);

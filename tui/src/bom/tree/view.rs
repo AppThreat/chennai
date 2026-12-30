@@ -172,7 +172,7 @@ impl TreeView {
             return;
         };
         let count = found.iter().filter(|f| **f).count();
-        let still = chosen.is_some_and(|id| found[id]);
+        let still = chosen.is_some_and(|id| found.get(id) == Some(&true));
         self.search = Some(Search { found: Arc::new(self.tree.ways_to(found)), count, open: Arc::default() });
         self.list();
         if !still || self.chosen() != chosen {
@@ -189,6 +189,10 @@ impl TreeView {
     /// Choose the row under which `id` is unfolded, and unfold what is above it. This ends a
     /// search that does not show it.
     pub fn go_to(&mut self, id: Id) {
+        // It can be from another SBOM.
+        if id >= self.tree.under.len() {
+            return;
+        }
         let place = |rows: &[Row], tree: &DependencyTree| {
             rows.iter().position(|r| r.item == Item::Component(id) && r.parent == tree.under[id])
         };

@@ -17,6 +17,10 @@ pub struct Components {
     pub tree: Option<Box<TreePage>>,
     /// Whether the tree is shown and not the list.
     pub as_tree: bool,
+    /// The SBOM that they are of.
+    pub(super) of: u64,
+    /// What the list was asked for.
+    pub(super) asked: Option<String>,
 }
 
 #[derive(Clone)]
@@ -89,8 +93,8 @@ impl TreePage {
 }
 
 impl Components {
-    pub(crate) fn new(listed: Vec<usize>) -> Components {
-        Components { listed: Arc::new(listed), tree: None, as_tree: false }
+    pub(crate) fn new(listed: Vec<usize>, of: u64) -> Components {
+        Components { listed: Arc::new(listed), tree: None, as_tree: false, of, asked: None }
     }
 }
 
@@ -146,12 +150,42 @@ impl App {
             table.columns.push(COLUMN.into());
         }
         for (row, &id) in table.rows.iter_mut().zip(components.listed.iter()) {
+            // Nothing found can also mean that the component was not checked.
             let known = store.components.get(id).map_or(0, |c| found.known_of(c.purl_display()));
+            let known = if known == 0 { String::new() } else { known.to_string() };
             if again {
                 row.pop();
             }
-            row.push(crate::model::Cell { v: known.to_string(), k: "num".into() });
+            row.push(crate::model::Cell { v: known, k: "num".into() });
         }
+    }
+
+    /// Put an SBOM in the place of the one that is there. A list or tree of its components that is on the
+    /// screen is made again, and what dep-scan found is compared with the new one.
+    pub fn set_bom(&mut self, store: BomStore) {
+        self.put_bom(store);
+        self.read_depscan();
+    }
+
+    pub(super) fn put_bom(&mut self, store: BomStore) {
+        static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.bom_store = Some(store);
+        self.bom_made = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(old) = self.components.take().filter(|_| self.output.is_some()) else { return };
+        let (filter, focus, status) = (self.table_filter.clone(), self.focus, self.status.clone());
+        self.show_bom_table(old.asked.as_deref());
+        let (Some(components), Some(store)) = (&mut self.components, &self.bom_store) else { return };
+        if let Some(tree) = old.tree.filter(|_| old.as_tree) {
+            let mut page = TreePage::new(store, self.depscan.found.as_deref());
+            page.query = tree.query;
+            page.search();
+            page.follow();
+            components.tree = Some(Box::new(page));
+            components.as_tree = true;
+        }
+        self.table_filter = filter;
+        self.recompute_table_view();
+        (self.focus, self.status) = (focus, status);
     }
 
     /// Show what dep-scan has found in the components on the screen, at the same place.
@@ -363,7 +397,7 @@ pub(crate) mod tests {
         let mut app = App::new(None, "x.atom".into(), Summary::default(), None);
         let mut store = BomStore::new();
         store.load_path(dir.path()).unwrap();
-        app.bom_store = Some(store);
+        app.set_bom(store);
         app
     }
 
@@ -434,5 +468,63 @@ pub(crate) mod tests {
         let file = std::fs::read_dir(folder.path()).unwrap().flatten().next().unwrap().path();
         let text = std::fs::read_to_string(file).unwrap();
         assert!(text.contains("- `shop 1.0`\n  - `debug 2.6.9`\n    - `ms 2.0.0`"), "{text}");
+    }
+
+    /// A store with the packages of these names.
+    fn store_of(names: &[&str]) -> BomStore {
+        let all: Vec<Value> = names
+            .iter()
+            .map(|n| serde_json::json!({"type": "library", "name": n, "version": "1", "bom-ref": n, "purl": format!("pkg:npm/{n}@1")}))
+            .collect();
+        let needs = serde_json::json!([{"ref": names[0], "dependsOn": names[1..]}]);
+        let dir = tempfile::tempdir().unwrap();
+        let bom = serde_json::json!({"bomFormat": "CycloneDX", "components": all, "dependencies": needs});
+        std::fs::write(dir.path().join("bom.json"), bom.to_string()).unwrap();
+        crate::bom::find_existing_boms(dir.path())
+    }
+
+    #[test]
+    fn another_sbom_replaces_what_the_screen_shows_of_the_old_one() {
+        let mut app = with_bom(true);
+        app.execute("bom");
+        app.output_state.select(3, 4);
+        app.record_place();
+        app.set_bom(store_of(&["one", "two"]));
+        assert_eq!(app.output.as_ref().unwrap().rows.len(), 2);
+        app.output_state.select(1, 2);
+        app.switch_components();
+        assert_eq!(chosen(&app), "two 1");
+        app.set_bom(store_of(&["three", "four"]));
+        assert_eq!(names(&app), ["three", "four"]);
+
+        // A list of an SBOM that is gone is come back to as a plain table.
+        app.execute("bom");
+        app.record_place();
+        app.settle(Outcome::Table(ResultTable::default(), None));
+        app.record_place();
+        app.set_bom(store_of(&["five"]));
+        app.go_through_history(true);
+        assert!(!app.lists_components() && app.output.as_ref().unwrap().rows.len() == 2);
+        app.switch_components();
+        assert_eq!(app.screen(), Screen::Table);
+    }
+
+    #[test]
+    fn a_component_that_the_tree_does_not_have_is_not_gone_to() {
+        let mut app = with_bom(true);
+        app.execute("bom tree");
+        let before = chosen(&app);
+        app.tree_page_mut().unwrap().go_to(4000);
+        assert_eq!(chosen(&app), before);
+    }
+
+    #[test]
+    fn a_component_without_known_vulnerabilities_has_no_number() {
+        let mut app = with_bom(true);
+        app.depscan.found = Some(Arc::new(crate::depscan::assess::assess(&crate::depscan::tests::fixture(), "")));
+        app.execute("bom");
+        let table = app.output.clone().unwrap();
+        assert_eq!(table.columns.last().unwrap(), "Vulnerabilities");
+        assert!(table.rows.iter().all(|r| r.last().unwrap().v.is_empty()));
     }
 }

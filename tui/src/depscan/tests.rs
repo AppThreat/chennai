@@ -5,6 +5,7 @@ use super::kept::{self, Kept, Note};
 use super::run::{Failure, Request, scan_with};
 use super::{Assessment, table};
 use crate::agent::finding::Severity;
+use crate::bom::made::Before;
 use crate::evidence::{Claim, Evidence, Kind};
 use crate::shared::run::Scope;
 use std::cell::RefCell;
@@ -54,6 +55,18 @@ pub(crate) fn doctor(present: bool, stale: bool, atom: bool) -> String {
 
 impl Standin {
     pub fn new() -> Standin {
+        let standin = Standin::with_foreign_sbom();
+        let reports = standin.request(true).reports;
+        let texts = ["sbom-py-build.cdx.json", "python-reachables.slices.json"].map(|n| (n, std::fs::read_to_string(reports.join(n)).unwrap()));
+        texts.iter().for_each(|(name, _)| std::fs::remove_file(reports.join(name)).unwrap());
+        let before = Before::of(&reports);
+        texts.iter().for_each(|(name, text)| std::fs::write(reports.join(name), text).unwrap());
+        before.note(&reports);
+        standin
+    }
+
+    /// With an SBOM and slices that came with the project.
+    pub fn with_foreign_sbom() -> Standin {
         let standin = Standin { folder: tempfile::tempdir().unwrap() };
         crate::test_program::write(standin.program(), STANDIN);
         let place = standin.folder.path();
@@ -84,7 +97,7 @@ impl Standin {
 
     fn request(&self, offline: bool) -> Request {
         let project = self.folder.path().join("project");
-        Request { reports: project.join(".chen/chennai-reports"), project, offline }
+        Request { reports: project.join(".chen/chennai-reports"), project, boms: Vec::new(), fresh: false, offline }
     }
 
     fn scan(&self, offline: bool) -> Result<Vec<String>, Failure> {
@@ -101,7 +114,7 @@ impl Standin {
 }
 
 pub(crate) fn fixture() -> Kept {
-    let note = Note { ended: "2026-12-30T16:49:10Z".into(), version: "7.0.1".into(), ..Default::default() };
+    let note = Note { ended: "2026-12-30T16:49:10Z".into(), version: "7.0.1".into(), made: true, ..Default::default() };
     Kept { note, findings: FINDINGS.into(), manifest: MANIFEST.into(), plan: Some(PLAN.into()) }
 }
 
@@ -111,7 +124,7 @@ fn the_three_parts_are_read_from_what_dep_scan_wrote() {
     let part = |kind| found.part(kind).unwrap();
 
     let known = part(PartKind::Vulnerabilities);
-    assert_eq!(known.count(), "3");
+    assert_eq!(known.count(), "3, checked in part");
     let worst = &known.rows[0];
     assert_eq!((worst.rule.as_str(), worst.subject.as_str(), &worst.severity), ("CVE-2020-1747", "pyyaml 5.3", &Some(Severity::Critical)));
     let flask = known.rows.iter().find(|r| r.subject.starts_with("flask")).unwrap();
@@ -145,7 +158,7 @@ fn what_was_not_looked_at_is_not_nothing_found() {
     kept.plan = None;
     let found = assess(&kept, "");
     let counts: Vec<String> = found.parts.iter().map(|p| p.count()).collect();
-    assert_eq!(counts, ["none found", "not assessed", "not assessed"]);
+    assert_eq!(counts, ["none found, checked in part", "not assessed", "not assessed"]);
     let State::NotAssessed { why, remedy } = &found.parts[1].state else { panic!("assessed") };
     assert!(why.contains("atom") && remedy.contains("npm install -g @appthreat/atom"));
 
@@ -157,14 +170,109 @@ fn what_was_not_looked_at_is_not_nothing_found() {
         analyzer["status"] = "failed".into();
         analyzer["reason"] = "atom ended early".into();
     }
-    let found = assess(&Kept { manifest: manifest.to_string(), ..fixture() }, "");
+    let failed = Kept { manifest: manifest.to_string(), findings: r#"{"findings":[]}"#.into(), ..fixture() };
+    let found = assess(&failed, "");
     let State::NotAssessed { why, .. } = &found.parts[1].state else { panic!("assessed") };
     assert_eq!(why, "dep-scan failed at it: atom ended early.");
     assert!(matches!(found.parts[2].state, State::NotAssessed { .. }));
 
     let table = table::table(&found, None);
     let said: Vec<&str> = table.rows.iter().filter(|r| r[0].v.is_empty()).map(|r| r[2].v.as_str()).collect();
-    assert_eq!(said, ["not assessed", "not assessed"]);
+    assert_eq!(said, ["none found, checked in part", "not assessed", "not assessed"]);
+
+    // What was found before it failed is there, and not all.
+    let found = assess(&Kept { findings: FINDINGS.into(), ..failed }, "");
+    assert_eq!(found.parts[1].count(), "4, checked in part");
+    assert!(found.parts[1].notes.iter().any(|n| n.contains("atom ended early")));
+}
+
+#[test]
+fn weak_cryptography_is_shown_without_a_plan() {
+    let unplanned = r#"{"outcome":"not-assessed","notAssessed":["no clock"],"steps":[]}"#;
+    for plan in [None, Some(unplanned.to_string())] {
+        let found = assess(&Kept { plan, ..fixture() }, "");
+        let part = found.part(PartKind::PostQuantum).unwrap();
+        assert_eq!((part.count().as_str(), part.rows[0].subject.as_str()), ("1, checked in part", "MD5"));
+        assert!(part.notes.iter().any(|n| n.starts_with("The transition was not planned: ")), "{:?}", part.notes);
+    }
+}
+
+#[test]
+fn none_found_says_when_not_all_was_checked() {
+    let none = || Kept { findings: r#"{"findings":[]}"#.into(), ..fixture() };
+    let with = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+        manifest["database"]["coverage"]["versionlessComponents"] = serde_json::json!([]);
+        change(&mut manifest);
+        assess(&Kept { manifest: manifest.to_string(), ..none() }, "")
+    };
+    assert_eq!(with(&|_| {}).parts[0].count(), "none found");
+    let uncovered = with(&|m| m["database"]["coverage"]["uncoveredTypes"] = serde_json::json!(["generic"]));
+    assert_eq!(uncovered.parts[0].count(), "none found, checked in part");
+    assert!(table::table(&uncovered, None).rows[0][6].v.contains("generic") && uncovered.counts().contains("vulnerabilities none found, checked in part"));
+    let failed = with(&|m| {
+        let half = serde_json::json!({"name": "memory-safety", "status": "failed", "reason": "atom ended early"});
+        m["analyzers"].as_array_mut().unwrap().push(half);
+    });
+    assert_eq!(failed.parts[1].count(), "none found, checked in part");
+    let audit = with(&|m| m["analyzers"].as_array_mut().unwrap().retain(|a| a["name"] != "cdx-audit"));
+    assert_eq!(audit.parts[2].count(), "1, checked in part");
+}
+
+#[test]
+fn an_sbom_of_the_project_is_used_and_said_everywhere() {
+    let standin = Standin::with_foreign_sbom();
+    standin.scan(true).unwrap();
+    // Its slices are not, since they would say what the code reaches.
+    assert_eq!(standin.read("given"), "sbom-py-build.cdx.json\n");
+    let found = standin.found();
+    assert!(found.about_sbom().is_some() && found.counts().contains("the project's own SBOM"));
+    assert!(table::table(&found, None).title.contains("the project's own SBOM"));
+
+    // Nor is its silence an all-clear.
+    standin.put("results/depscan.findings.json", r#"{"findings":[]}"#);
+    standin.scan(true).unwrap();
+    let found = standin.found();
+    assert_eq!(found.parts[0].count(), "none in the project's own SBOM, checked in part");
+    assert_eq!(found.parts[1].count(), "none found");
+    assert!(found.parts[0].nothing().contains("came with the project"));
+    assert!(Assessment::none_known(Some(&found), true).contains("came with the project"));
+    let request = standin.request(true);
+    assert!(!Evidence::load(Some(&request.project), Some(&request.reports), &[]).packages_are_settled());
+}
+
+#[test]
+fn what_an_sbom_of_the_project_says_is_the_word_of_the_project() {
+    let standin = Standin::with_foreign_sbom();
+    standin.scan(true).unwrap();
+    let request = standin.request(true);
+    let evidence = Evidence::load(Some(&request.project), Some(&request.reports), &[]);
+    let kept = || evidence.records.iter().filter(|r| r.producer.starts_with("dep-scan"));
+    assert!(kept().any(|r| r.kind == Kind::Package) && kept().any(|r| r.kind == Kind::Memory));
+    assert!(kept().all(|r| r.from_project == (r.kind != Kind::Memory)));
+}
+
+#[test]
+fn results_about_another_sbom_are_no_evidence() {
+    let standin = Standin::new();
+    standin.scan(true).unwrap();
+    let request = standin.request(true);
+    let load = || Evidence::load(Some(&request.project), Some(&request.reports), &[]);
+    assert!(load().assessed(Kind::Memory));
+    std::fs::write(request.reports.join("sbom-py-build.cdx.json"), SBOM.replace("2.0.1", "3.0.0")).unwrap();
+    let evidence = load();
+    assert!(!evidence.assessed(Kind::Memory) && !evidence.packages_are_settled());
+    assert!(!evidence.records.iter().any(|r| r.producer.starts_with("dep-scan")));
+    assert!(evidence.gaps().iter().any(|g| g.contains("another SBOM")), "{:?}", evidence.gaps());
+}
+
+#[test]
+fn results_behind_a_link_are_those_of_another_project() {
+    let (theirs, ours) = (Standin::new(), Standin::new());
+    theirs.scan(true).unwrap();
+    let (from, to) = (theirs.request(true).reports.join(kept::FOLDER), ours.request(true).reports.join(kept::FOLDER));
+    std::os::unix::fs::symlink(from, to).unwrap();
+    assert!(kept::open(&ours.request(true).reports).unwrap_err().contains("behind a link"));
 }
 
 #[test]
@@ -178,13 +286,14 @@ fn text_of_the_project_cannot_control_the_screen() {
 #[test]
 fn a_run_keeps_results_that_the_evidence_has_too() {
     let standin = Standin::new();
+    standin.put("project/.chen/chennai-reports/planted.slices.json", "{}");
     let stages = standin.scan(true).unwrap();
     assert!(stages.iter().any(|s| s == "looking at the memory safety"), "{stages:?}");
     let found = standin.found();
     assert_eq!(found.parts.iter().map(|p| p.rows.len()).collect::<Vec<_>>(), [3, 4, 2]);
     assert!(!found.sbom_changed);
 
-    // It got copies of the SBOM and the slices, in a folder that is not of the project.
+    // It got copies of the SBOM and the slices that were made with it, in a folder that is not of the project.
     assert_eq!(standin.read("given"), "python-reachables.slices.json\nsbom-py-build.cdx.json\n");
     let calls = standin.read("calls");
     let project = standin.folder.path().join("project");
