@@ -9,6 +9,36 @@ fn piece(delta: serde_json::Value, finish: Option<&str>) -> String {
     format!("data: {chunk}\n\n")
 }
 
+/// What it says about a data flow.
+const EXPLAINED: &str = "## What happens
+
+The handler reads `host` from the address of the request at app.go:4. It joins the name to a command line, \
+and at app.go:20 a shell runs that line.
+
+## Diagram
+
+```text
+request --> host --> cmd --> exec.Command
+                 \\--> log
+```
+
+```mermaid
+flowchart TD
+  A[\"host, app.go:4\"] --> B[\"cmd\"]
+  B --> C[\"exec.Command, app.go:20\"]
+  B --> D[\"log\"]
+```
+
+## What the analysis shows
+
+- The value enters at app.go:4.
+- It reaches `exec.Command` at app.go:20.
+
+## What is inferred
+
+- The command looks like a ping, judging by its text.
+";
+
 /// What the model would not be trusted with.
 fn hostile() -> String {
     let long = "x".repeat(30_000);
@@ -55,6 +85,7 @@ fn answer(body: &str, stream: &mut TcpStream) -> std::io::Result<()> {
         }
     }
     let text = match () {
+        () if asked.contains("Explain a data flow") => EXPLAINED.into(),
         () if asked.contains("megabyte") => "A sentence of an answer that goes on. ".repeat(20) + "\n\n",
         () if asked.contains("hostile") => hostile(),
         () if asked.contains("show code") => "Two blocks.\n\n```go\nfmt.Println(1)\n```\n\n```mermaid\nnot a diagram at all\n```\n".into(),
