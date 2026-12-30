@@ -5,33 +5,35 @@
 
 use super::*;
 use crate::agent::finding::Finding;
-use crate::agent::triage::{Triage, TriageState};
+use crate::agent::triage::{Decisions, FROM_FILE, Swap, Triage, TriageState};
 use crate::findings::Choice;
 use crate::flows::ask::{self, Question};
-use crate::flows::decide::{self, Asked, Kept, Plan, Work};
+use crate::flows::decide::{self, Asked, Plan, Work};
 use crate::model::FlowSet;
 use crate::reviews::counted;
+use crate::shared::programs::RealPath;
 use crate::views::one_line;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The most steps that can be taken back.
 const MAX_UNDO: usize = 100;
 
 /// A decision about flows that can be taken back.
 struct Undo {
-    /// The decisions that the flows had of their own before.
-    own: Kept,
+    /// The entries of the flows that have one of their own, as they were changed.
+    own: Vec<Swap>,
     findings: Vec<Changed>,
 }
 
 /// A finding whose decision was changed with its flow.
 struct Changed {
     id: String,
+    /// What the interface showed before.
     before: Option<Triage>,
-    now: Option<Triage>,
     /// The digest of the code that the decision was about.
     code: Option<String>,
+    entry: Swap,
 }
 
 /// The flows of the terminal interface and what was decided in this session.
@@ -55,9 +57,48 @@ fn what(flows: usize, findings: usize) -> String {
     }
 }
 
+/// `1 flow was` or `2 flows were`.
+fn were(count: usize, name: &str) -> String {
+    format!("{} {}", counted(count, name), if count == 1 { "was" } else { "were" })
+}
+
+fn are(count: usize, name: &str) -> String {
+    format!("{} {}", counted(count, name), if count == 1 { "is" } else { "are" })
+}
+
+impl Undo {
+    /// The step that puts back what was there before this one.
+    fn back(&self) -> Undo {
+        let turn = |swap: &Swap| Swap { key: swap.key.clone(), from: swap.to.clone(), to: swap.from.clone() };
+        let findings = self.findings.iter().map(|f| Changed {
+            id: f.id.clone(),
+            before: f.before.clone(),
+            code: f.code.clone(),
+            entry: turn(&f.entry),
+        });
+        Undo { own: self.own.iter().map(turn).collect(), findings: findings.collect() }
+    }
+
+    /// Write the entries, and keep only those that were changed. Says how many were not, because
+    /// they are others than expected by now.
+    fn make(&mut self, root: &Path) -> Result<Option<String>, String> {
+        let all: Vec<Swap> = self.own.iter().chain(self.findings.iter().map(|f| &f.entry)).cloned().collect();
+        let found = Decisions::swap(root, &all)?;
+        // One that has the wanted entry already needs nothing.
+        let mut fits = all.iter().zip(&found).map(|(swap, there)| *there == swap.from || *there == swap.to);
+        let (flows, findings) = (self.own.len(), self.findings.len());
+        self.own.retain(|_| fits.next() == Some(true));
+        self.findings.retain(|_| fits.next() == Some(true));
+        let others = [(flows - self.own.len(), "flow"), (findings - self.findings.len(), "finding")];
+        let others: Vec<String> = others.iter().filter(|(n, _)| *n > 0).map(|(n, name)| were(*n, name)).collect();
+        Ok((!others.is_empty()).then(|| format!("{} decided about since then", others.join(" and "))))
+    }
+}
+
 impl App {
     fn flow_root(&self) -> Option<PathBuf> {
-        self.findings.root().map(PathBuf::from).or_else(|| self.source_root.as_ref().map(PathBuf::from))
+        let root = self.findings.root().map(PathBuf::from).or_else(|| self.source_root.as_ref().map(PathBuf::from))?;
+        Some(root.real_path().unwrap_or(root))
     }
 
     /// Look again which flows of `set` are set aside, when the findings or the decisions are others
@@ -91,33 +132,46 @@ impl App {
             return false;
         };
         let triage = Triage { state: TriageState::Dismissed, reason: Some(reason.clone()), until: None };
+        let stored = Decisions::stored(&root);
+        let entry = |key: &str| stored.entry(key).cloned();
         let wanted = decide::decisions_of(&root, set, plan, &triage);
-        let own = match decide::put(&root, &wanted) {
-            Ok(before) => before,
+        let own = wanted.into_iter().map(|(key, to)| Swap { from: entry(&key), to: Some(to), key }).collect();
+        let mut step = Undo { own, findings: Vec::new() };
+        let since = match step.make(&root) {
+            Ok(since) => since,
             Err(why) => {
                 self.status = one_line(&format!("not recorded: {why}"));
                 return false;
             }
         };
-        let had: Vec<_> = plan.findings.iter().filter_map(|id| Some((id, finding(self, id)?.triage.clone()))).collect();
+        let mut findings: Vec<Changed> = plan
+            .findings
+            .iter()
+            .filter_map(|id| finding(self, id))
+            .map(|f| {
+                let key = f.fingerprint.clone();
+                let entry = Swap { from: entry(&key), to: None, key };
+                Changed { id: f.id.clone(), before: f.triage.clone(), code: f.code_digest.clone(), entry }
+            })
+            .collect();
         let mut said = None;
         if !plan.findings.is_empty() {
             self.decide_findings(&plan.findings, Choice::Dismiss(reason));
             said = Some(std::mem::take(&mut self.status));
+            let stored = Decisions::stored(&root);
+            findings.retain_mut(|f| {
+                f.entry.to = stored.entry(&f.entry.key).cloned();
+                finding(self, &f.id).is_some_and(|now| now.triage.as_ref() == Some(&triage))
+            });
         }
-        let done = |(id, before): (&String, Option<Triage>)| {
-            let now = finding(self, id)?;
-            (now.triage.as_ref() == Some(&triage))
-                .then(|| Changed { id: id.clone(), before, now: now.triage.clone(), code: now.code_digest.clone() })
-        };
-        let findings: Vec<Changed> = had.into_iter().filter_map(done).collect();
         let (count, all) = (findings.len(), findings.len() == plan.findings.len());
-        if own.is_empty() && findings.is_empty() {
+        if step.own.is_empty() && findings.is_empty() {
             self.status = said.unwrap_or_default();
             return false;
         }
-        self.keep_undo(Undo { own, findings });
-        self.status = one_line(&match said.filter(|_| !all) {
+        step.findings = findings;
+        self.keep_undo(step);
+        self.status = one_line(&match since.or(said.filter(|_| !all)) {
             Some(why) => format!("not all was dismissed: {why}"),
             None => format!("dismissed: {}; u undoes", what(plan.flows.len(), count)),
         });
@@ -148,69 +202,81 @@ impl App {
         let mut ids: Vec<&String> = aside.iter().flat_map(|&i| &work.marks[i].findings).collect();
         ids.sort();
         ids.dedup();
-        let mut findings: Vec<Changed> = ids
-            .into_iter()
-            .filter_map(|id| finding(self, id))
-            .map(|f| Changed { id: f.id.clone(), before: f.triage.clone(), now: None, code: f.code_digest.clone() })
+        let stored = Decisions::stored(&root);
+        let open = |key: &str| Swap { key: key.to_string(), from: stored.entry(key).cloned(), to: None };
+        let own: Vec<Swap> = decide::keys_of(&root, set, &work.marks, &aside).iter().map(|key| open(key)).collect();
+        let with = ids.into_iter().filter_map(|id| finding(self, id));
+        let findings: Vec<Changed> = with
+            .map(|f| Changed {
+                id: f.id.clone(),
+                before: f.triage.clone(),
+                code: f.code_digest.clone(),
+                entry: open(&f.fingerprint),
+            })
             .collect();
-        let wanted: Vec<_> = findings.iter().map(|f| (f.id.clone(), None)).collect();
-        let keys: Kept = decide::keys_of(set, &work.marks, &aside).into_iter().map(|key| (key, None)).collect();
-        let (mut own, mut failed) = (Kept::new(), None);
-        match decide::put(&root, &keys) {
-            Ok(before) => own = before,
-            Err(why) => failed = Some(why),
-        }
-        if failed.is_none() && !wanted.is_empty() {
-            failed = self.put_decisions(&wanted).err();
-        }
-        let open: Vec<bool> = findings.iter().map(|f| finding(self, &f.id).is_some_and(|f| f.triage.is_none())).collect();
-        let mut open = open.into_iter();
-        findings.retain(|_| open.next() == Some(true));
-        let count = findings.len();
-        let changed = !own.is_empty() || count > 0;
+        // What only a file of --baseline says is not in the project.
+        let (findings, elsewhere): (Vec<_>, Vec<_>) =
+            findings.into_iter().partition(|f| f.before.as_ref().is_none_or(|t| t.reason.as_deref() != Some(FROM_FILE)));
+        let elsewhere = elsewhere.len();
+        let mut step = Undo { own, findings };
+        let since = match step.make(&root) {
+            Ok(since) => since,
+            Err(why) => {
+                self.status = one_line(&format!("not open again: {why}"));
+                return false;
+            }
+        };
+        self.show_decisions(&step.findings.iter().map(|f| (f.id.clone(), None)).collect::<Vec<_>>());
+        let count = step.findings.len();
+        let changed = !step.own.is_empty() || count > 0;
         if changed {
-            self.keep_undo(Undo { own, findings });
+            self.keep_undo(step);
         }
-        self.status = one_line(&match failed {
-            Some(why) if changed => format!("not all is open again: {why}"),
-            Some(why) => format!("not open again: {why}"),
-            None => format!("open again: {}; u undoes", what(aside.len(), count)),
-        });
+        let mut left = Vec::new();
+        if elsewhere > 0 {
+            left.push(format!("{} in the file of --baseline, which is not changed here", are(elsewhere, "finding")));
+        }
+        left.extend(since);
+        self.status = match (left.is_empty(), changed) {
+            (true, _) => format!("open again: {}; u undoes", what(aside.len(), count)),
+            (false, true) => format!("not all is open again: {}; u undoes the rest", left.join("; ")),
+            (false, false) => format!("not open again: {}", left.join("; ")),
+        };
         changed
     }
 
-    /// Take back the last decision about flows. A finding that was decided about since then keeps
-    /// the later decision.
+    /// Take back the last decision about flows. What was decided about since then, here or by
+    /// another process, keeps the later decision.
     pub fn undo_flows(&mut self) -> bool {
-        while let Some(step) = self.flow_work.undo.pop() {
-            let same = |f: &&Changed| {
-                finding(self, &f.id).is_some_and(|now| now.triage == f.now && now.code_digest == f.code)
-            };
-            let wanted: Vec<_> = step.findings.iter().filter(same).map(|f| (f.id.clone(), f.before.clone())).collect();
-            if step.own.is_empty() && wanted.is_empty() {
-                continue;
-            }
-            let Some(root) = self.flow_root() else { return false };
-            if let Err(why) = decide::put(&root, &step.own) {
+        let Some(step) = self.flow_work.undo.pop() else {
+            self.status = "no decision about flows was made in this session; choose one that is set aside to open it again".into();
+            return false;
+        };
+        let Some(root) = self.flow_root() else {
+            self.flow_work.undo.push(step);
+            return false;
+        };
+        let mut back = step.back();
+        let since = match back.make(&root) {
+            Ok(since) => since,
+            Err(why) => {
                 self.status = one_line(&format!("not undone: {why}"));
                 self.flow_work.undo.push(step);
                 return false;
             }
-            let failed = if wanted.is_empty() { None } else { self.put_decisions(&wanted).err() };
-            self.findings.touch();
-            let left = step.findings.len() - wanted.len();
-            self.status = one_line(&match failed {
-                Some(why) => format!("not all is undone: {why}"),
-                None if left > 0 => format!("undone, but {} decided about since then", match left {
-                    1 => "1 finding was".to_string(),
-                    _ => format!("{left} findings were"),
-                }),
-                None => "undone: the last decision about flows".into(),
-            });
-            return true;
-        }
-        self.status = "no decision about flows was made in this session; choose one that is set aside to open it again".into();
-        false
+        };
+        // A decision about code that has changed since counts for nothing.
+        let same = |f: &Changed| finding(self, &f.id).is_some_and(|now| now.code_digest == f.code);
+        let now: Vec<_> = back.findings.iter().map(|f| (f.id.clone(), f.before.clone().filter(|_| same(f)))).collect();
+        self.show_decisions(&now);
+        self.findings.touch();
+        let done = !back.own.is_empty() || !back.findings.is_empty();
+        self.status = match since {
+            Some(since) if done => format!("undone, but {since}"),
+            Some(since) => format!("not undone: {since}"),
+            None => "undone: the last decision about flows".into(),
+        };
+        done
     }
 
     /// Give the agent some flows as one task. Returns whether it took them.

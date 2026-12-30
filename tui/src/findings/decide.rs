@@ -200,21 +200,14 @@ impl App {
         });
     }
 
-    /// Give findings back the decisions that they had before, or none, by their ids. The steps of
-    /// `u` about them are over. Returns how many were changed.
-    pub(crate) fn put_decisions(&mut self, wanted: &[(String, Option<Triage>)]) -> Result<usize, String> {
-        let at = |id: &String| self.findings.all.iter().position(|f| f.id == *id);
-        let found: Vec<_> = wanted.iter().filter_map(|(id, before)| Some((at(id)?, before.clone()))).collect();
-        let changes: Vec<_> = found
-            .iter()
-            .map(|(at, before)| (&self.findings.all[*at], before.clone().filter(|t| t.state != TriageState::Baseline)))
-            .collect();
-        let (done, failed) = record(self.findings.root.as_deref(), &changes, false)?;
-        for (at, before) in found.into_iter().take(done) {
-            let finding = &mut self.findings.all[at];
-            finding.set_triage(before);
+    /// Show the decisions that the file of the project has now for some findings, by their ids. The
+    /// steps of `u` about them are over.
+    pub(crate) fn show_decisions(&mut self, now: &[(String, Option<Triage>)]) {
+        for (id, triage) in now {
+            let Some(finding) = self.findings.all.iter_mut().find(|f| f.id == *id) else { continue };
+            finding.set_triage(triage.clone());
             let undo = &mut self.findings.undo;
-            if let Some(step) = undo.iter().rposition(|u| u.id == finding.id) {
+            if let Some(step) = undo.iter().rposition(|u| u.id == *id) {
                 let first = !undo.remove(step).together;
                 // What was decided with it has no step before it any more.
                 if let Some(next) = undo.get_mut(step).filter(|_| first) {
@@ -222,11 +215,10 @@ impl App {
                 }
             }
         }
-        if done > 0 {
+        if !now.is_empty() {
             self.findings.arrange();
             self.findings.sync();
         }
-        failed.map_or(Ok(done), Err)
     }
 
     /// Take back the last decision of this session, with those that were made in one step with it,

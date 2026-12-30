@@ -20,7 +20,7 @@ fn flow(id: i64, source: &str, sink: &str, steps: Vec<FlowStep>) -> Flow {
 /// Three flows of `app.go`: the first is that of a finding of the scan, the last has a check.
 fn flows() -> FlowSet {
     let flows = vec![
-        flow(1, "host", "exec.Command", vec![step("source", 4, "r.URL.Query().Get(\"host\")"), step("sink", 20, "exec.Command(cmd)")]),
+        flow(1, "host", "exec.Command", vec![step("source", 4, "r.URL.Query().Get(\"host\")"), step("sink", 20, "exec.Command(\"sh\", \"-c\", cmd)")]),
         flow(2, "name", "eval", vec![step("source", 7, "call_7(x)"), step("propagation", 8, "call_8(x)"), step("sink", 9, "call_9(x)")]),
         flow(3, "path", "open", vec![step("source", 10, "call_10(x)"), step("check", 11, "call_11(x)"), step("sink", 12, "call_12(x)")]),
     ];

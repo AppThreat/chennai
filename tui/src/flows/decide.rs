@@ -3,22 +3,25 @@
 //! A flow that ends where a finding is, and begins where that finding has its input, belongs to
 //! the finding: what was decided about the finding counts for the flow, and to dismiss the flow is
 //! to dismiss the finding. Any other flow has a decision of its own, which lies with those about
-//! findings in `.chen/triage.json`. It is kept by the code of the steps, with a digest of their
-//! statements, so it ends when one of them changes.
+//! findings in `.chen/triage.json`. Its key is made of the statements of the steps, so it ends when
+//! one of them changes. Where it is not certain that a decision is about a flow, the flow is listed.
 
-use crate::agent::finding::Finding;
-use crate::agent::fingerprint::collapse_whitespace;
-use crate::agent::proof::same_file;
+use crate::agent::finding::{Finding, Location};
+use crate::agent::fingerprint::{collapse_whitespace, relative_file};
+use crate::agent::proof::FlowStep as Proven;
 use crate::agent::triage::{Decision, Decisions, Triage};
 use crate::findings::name_of;
 use crate::model::{Flow, FlowSet, FlowStep};
 use crate::reviews::counted;
 use crate::scan::source::Sources;
 use crate::shared::programs::RealPath;
+use crate::views::one_line;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
+/// The most of a source or a sink in the title of a question.
+const MAX_END: usize = 22;
 /// The most findings that a question names.
 const NAMED: usize = 3;
 
@@ -31,51 +34,124 @@ pub struct Mark {
     pub findings: Vec<String>,
 }
 
-fn hex(digest: impl AsRef<[u8]>) -> String {
-    digest.as_ref().iter().take(16).map(|b| format!("{b:02x}")).collect()
+/// What names the decisions about flows.
+#[derive(Default)]
+struct Names {
+    /// The place of a line by its file and number.
+    lines: HashMap<(String, u32), String>,
 }
 
-/// The name of the decision about a flow: its steps without their lines, so that code which only
-/// moved keeps it.
-fn key_of(flow: &Flow) -> String {
-    let mut digest = Sha256::new();
-    for step in &flow.steps {
-        for part in [&step.file, &step.method, &collapse_whitespace(&step.code)] {
-            digest.update(part.as_bytes());
-            digest.update([0]);
+impl Names {
+    /// The key of the decision about a flow, over its steps with their whole statements and what
+    /// tells their lines from others in the file. Line numbers take no part where the file can be read,
+    /// so code that only moved keeps it, and code that changed has another.
+    fn key_of(&mut self, flow: &Flow, sources: &mut Sources) -> String {
+        let mut digest = Sha256::new();
+        for step in &flow.steps {
+            let place = match line_of(step) {
+                Some(line) => {
+                    let of = (step.file.clone(), line);
+                    self.lines.entry(of).or_insert_with(|| place_in(sources, &step.file, line)).clone()
+                }
+                None => String::new(),
+            };
+            for part in [&step.file, &step.method, &collapse_whitespace(&step.code), &place] {
+                digest.update(part.as_bytes());
+                digest.update([0]);
+            }
+        }
+        let hex: String = digest.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect();
+        format!("flow:v1:{hex}")
+    }
+}
+
+/// The statement on a line, the lines that it is nested in by their indentation, such as the names of
+/// its function and class, and which of the equal lines of the file it is. Without the file it is the
+/// number of the line.
+fn place_in(sources: &mut Sources, file: &str, line: u32) -> String {
+    let lines = sources.content(file).0;
+    let at = line as usize - 1;
+    let Some(own) = lines.get(at).filter(|l| !l.trim().is_empty()) else { return format!("line {line}") };
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let mut around = indent(own);
+    let mut out = collapse_whitespace(&sources.exact_statement(file, line));
+    for outer in lines[..at].iter().rev().filter(|l| !l.trim().is_empty()) {
+        if around == 0 {
+            break;
+        }
+        if indent(outer) < around {
+            around = indent(outer);
+            out.push('\n');
+            out.push_str(outer.trim());
         }
     }
-    format!("flow:v1:{}", hex(digest.finalize()))
+    let same = |lines: &[String]| lines.iter().filter(|l| l.trim() == own.trim()).count();
+    format!("{out}\n{} of {}", same(&lines[..at]), same(&lines))
+}
+
+/// Whether two flows of one set take the same steps, so that one decision is about both.
+fn same_steps(a: &Flow, b: &Flow) -> bool {
+    let of = |s: &FlowStep| (s.file.clone(), s.line, s.method.clone(), collapse_whitespace(&s.code));
+    a.steps.len() == b.steps.len() && a.steps.iter().zip(&b.steps).all(|(a, b)| of(a) == of(b))
 }
 
 fn line_of(step: &FlowStep) -> Option<u32> {
     u32::try_from(step.line).ok().filter(|l| *l > 0)
 }
 
-/// A digest over the whole statements of the steps.
-fn code_of(flow: &Flow, sources: &mut Sources) -> String {
-    let mut digest = Sha256::new();
-    for step in &flow.steps {
-        let text = line_of(step).map(|l| sources.exact_statement(&step.file, l)).filter(|t| !t.trim().is_empty());
-        let text = text.unwrap_or_else(|| step.code.clone());
-        digest.update(collapse_whitespace(&text).as_bytes());
-        digest.update([0]);
+/// The names of files relative to the folder of the project.
+struct Files<'a> {
+    root: Option<&'a str>,
+    known: HashMap<String, String>,
+}
+
+impl Files<'_> {
+    fn name(&mut self, file: &str) -> &str {
+        let root = self.root;
+        self.known.entry(file.to_string()).or_insert_with(|| relative_file(root, file))
     }
-    hex(digest.finalize())
+
+    fn same(&mut self, a: &str, b: &str) -> bool {
+        let a = self.name(a).to_string();
+        !a.is_empty() && a == self.name(b)
+    }
+}
+
+/// A file, a line in it, and the tag that a finding names there.
+type Tagged<'a> = (&'a str, Option<u32>, Option<&'a str>);
+
+fn place_of(location: &Location) -> Tagged<'_> {
+    (&location.file, location.line, location.tag.as_deref())
+}
+
+/// One end of a finding: its places, and the step of the proof.
+type End<'a> = (Vec<Tagged<'a>>, Option<&'a Proven>);
+
+/// Whether `step`, an end of a flow, is an end of a finding. A line can hold several calls, so the
+/// step has to be the same call as that of the proof, or to have the tag that the finding names.
+/// What cannot be told is no match.
+fn is_end(step: Option<&FlowStep>, tags: &[String], (places, proven): End, files: &mut Files) -> bool {
+    let Some((step, line)) = step.and_then(|s| Some((s, line_of(s)?))) else { return false };
+    let mut here = |file: &str, at: Option<u32>| at == Some(line) && files.same(&step.file, file);
+    if let Some(proven) = proven.filter(|p| here(&p.file, p.line)) {
+        let [own, other] = [&step.code, &proven.code].map(|c| collapse_whitespace(c));
+        if !own.is_empty() && !other.is_empty() {
+            return own == other;
+        }
+    }
+    let tags = if tags.is_empty() { &step.tags } else { tags };
+    let tagged = |tag: Option<&str>| tag.is_some_and(|t| t.split_whitespace().any(|t| tags.iter().any(|own| own == t)));
+    places.into_iter().any(|(file, at, tag)| tagged(tag) && here(file, at))
 }
 
 /// Whether the flow is a path that `finding` is about.
-fn belongs(flow: &Flow, finding: &Finding) -> bool {
+fn belongs(flow: &Flow, finding: &Finding, files: &mut Files) -> bool {
     let steps = finding.proof.witness.as_ref().map(|w| w.steps.as_slice()).unwrap_or_default();
-    let at = |step: Option<&FlowStep>, file: &str, line: Option<u32>| {
-        step.is_some_and(|s| line.is_some() && line_of(s) == line && same_file(&s.file, file))
-    };
-    let (first, last) = (flow.steps.first(), flow.steps.last());
-    let others = finding.other_sinks.iter().map(|l| (l.file.as_str(), l.line));
-    let sinks = std::iter::once((finding.sink.file.as_str(), finding.sink.line)).chain(others);
-    let sources = std::iter::once(&finding.source).chain(&finding.other_sources).map(|l| (l.file.as_str(), l.line));
-    sinks.chain(steps.last().map(|s| (s.file.as_str(), s.line))).any(|(file, line)| at(last, file, line))
-        && sources.chain(steps.first().map(|s| (s.file.as_str(), s.line))).any(|(file, line)| at(first, file, line))
+    let others = finding.other_sinks.iter().map(|l| (l.file.as_str(), l.line, l.tag.as_deref()));
+    let sinks = std::iter::once(&finding.sink).map(place_of).chain(others).collect();
+    let sources = std::iter::once(&finding.source).chain(&finding.other_sources).map(place_of).collect();
+    is_end(flow.steps.last(), &flow.sink_tags, (sinks, steps.last()), files)
+        && is_end(flow.steps.first(), &flow.source_tags, (sources, steps.first()), files)
 }
 
 fn sets_aside(finding: &Finding) -> bool {
@@ -96,18 +172,18 @@ pub fn marks_of(set: &FlowSet, findings: &[Finding], root: Option<&Path>) -> Vec
     let root = root.and_then(|r| r.real_path().ok());
     let decisions = root.as_deref().map(Decisions::stored).filter(Decisions::has_flows);
     let text = root.as_ref().map(|r| r.to_string_lossy().into_owned());
-    let mut sources = Sources::new(text.as_deref());
+    let (mut sources, mut names) = (Sources::new(text.as_deref()), Names::default());
+    let mut files = Files { root: text.as_deref(), known: HashMap::new() };
     let mut mark = |flow: &Flow| {
         let here = flow.steps.last().and_then(line_of).and_then(|line| ending.get(&line));
-        let own: Vec<&&Finding> = here.into_iter().flatten().filter(|f| belongs(flow, f)).collect();
+        let own: Vec<&&Finding> = here.into_iter().flatten().filter(|f| belongs(flow, f, &mut files)).collect();
         if !own.is_empty() {
             // One finding that is open keeps the flow in the list.
             let all = own.iter().all(|f| sets_aside(f));
             let aside = own.first().and_then(|f| f.triage.clone()).filter(|_| all);
             return Mark { aside, findings: own.iter().map(|f| f.id.clone()).collect() };
         }
-        let kept = decisions.as_ref().and_then(|d| d.flow(&key_of(flow)));
-        let aside = kept.filter(|(_, code)| *code == code_of(flow, &mut sources)).map(|(triage, _)| triage.clone());
+        let aside = decisions.as_ref().and_then(|d| d.entry(&names.key_of(flow, &mut sources))).map(|d| d.triage.clone());
         Mark { aside, findings: Vec::new() }
     };
     set.flows.iter().map(&mut mark).collect()
@@ -138,9 +214,8 @@ impl Plan {
                 with.push(id.clone());
             }
         }
-        let keys: BTreeSet<String> = own.iter().map(|&i| key_of(&set.flows[i])).collect();
         let goes = |i: &usize| match marks[*i].findings.as_slice() {
-            [] => !keys.is_empty() && keys.contains(&key_of(&set.flows[*i])),
+            [] => own.iter().any(|&own| same_steps(&set.flows[own], &set.flows[*i])),
             ids => ids.iter().all(|id| with.contains(id) || decided.contains(id.as_str())),
         };
         let also = (0..marks.len().min(set.flows.len())).filter(|i| open(i) && !flows.contains(i) && goes(i)).count();
@@ -177,46 +252,31 @@ impl Plan {
     }
 }
 
-/// Some decisions about flows by their keys, where none stands for an open flow.
-pub(crate) type Kept = Vec<(String, Option<Decision>)>;
+/// The keys of the decisions that the flows at `chosen` have of their own, without repetition.
+pub(crate) fn keys_of(root: &Path, set: &FlowSet, marks: &[Mark], chosen: &[usize]) -> Vec<String> {
+    let own = |i: &&usize| marks.get(**i).is_some_and(|m| m.findings.is_empty());
+    let flows = chosen.iter().filter(own).filter_map(|&i| set.flows.get(i));
+    named(root, flows).into_iter().map(|(key, _)| key).collect()
+}
 
-/// The decisions that `plan` makes about flows that have one of their own.
-pub(crate) fn decisions_of(root: &Path, set: &FlowSet, plan: &Plan, triage: &Triage) -> Kept {
+fn named<'a>(root: &Path, flows: impl Iterator<Item = &'a Flow>) -> Vec<(String, &'a Flow)> {
     let root = root.real_path().unwrap_or_else(|_| root.to_path_buf());
     let text = root.to_string_lossy().into_owned();
-    let mut sources = Sources::new(Some(&text));
-    let mut out = Kept::new();
-    for flow in plan.own.iter().filter_map(|&i| set.flows.get(i)) {
-        let decision = Decision {
-            triage: triage.clone(),
-            code: code_of(flow, &mut sources),
-            title: format!("Data flow from {} to {}", flow.source, flow.sink),
-            place: flow.steps.last().map(|s| format!("{}:{}", s.file, s.line)).unwrap_or_default(),
-        };
-        out.push((key_of(flow), Some(decision)));
-    }
-    out
+    let (mut sources, mut names) = (Sources::new(Some(&text)), Names::default());
+    let mut seen = BTreeSet::new();
+    flows.map(|f| (names.key_of(f, &mut sources), f)).filter(|(key, _)| seen.insert(key.clone())).collect()
 }
 
-/// Keep `wanted` in the file of the project. Returns what was there before.
-pub(crate) fn put(root: &Path, wanted: &Kept) -> Result<Kept, String> {
-    if wanted.is_empty() {
-        return Ok(Kept::new());
-    }
-    let root = root.real_path().map_err(|e| e.to_string())?;
-    let mut decisions = Decisions::load(&root)?;
-    // The last one comes first, so that a key that is there twice gets back what it had at first.
-    let mut before: Kept =
-        wanted.iter().map(|(key, decision)| (key.clone(), decisions.put_flow(key, decision.clone()))).collect();
-    before.reverse();
-    decisions.save(&root)?;
-    Ok(before)
-}
-
-/// The keys of the decisions that the flows at `chosen` have of their own.
-pub(crate) fn keys_of(set: &FlowSet, marks: &[Mark], chosen: &[usize]) -> Vec<String> {
-    let own = |i: &&usize| marks.get(**i).is_some_and(|m| m.aside.is_some() && m.findings.is_empty());
-    chosen.iter().filter(own).filter_map(|&i| set.flows.get(i)).map(key_of).collect()
+/// The decisions that `plan` makes about flows that have one of their own, by their keys.
+pub(crate) fn decisions_of(root: &Path, set: &FlowSet, plan: &Plan, triage: &Triage) -> Vec<(String, Decision)> {
+    let decision = |flow: &Flow, key: &str| Decision {
+        triage: triage.clone(),
+        code: key.rsplit(':').next().unwrap_or_default().to_string(),
+        title: format!("Data flow from {} to {}", flow.source, flow.sink),
+        place: flow.steps.last().map(|s| format!("{}:{}", s.file, s.line)).unwrap_or_default(),
+    };
+    let own = named(root, plan.own.iter().filter_map(|&i| set.flows.get(i)));
+    own.into_iter().map(|(key, flow)| (key.clone(), decision(flow, &key))).collect()
 }
 
 /// What a person does with the flows of one result: which are ticked, and which are set aside.
@@ -263,6 +323,13 @@ impl Work {
         }
     }
 
+    /// What is set aside among `flows`, which are those that are written.
+    pub fn aside_among(&self, flows: impl IntoIterator<Item = usize>) -> Aside {
+        let words = |(place, flow)| Some((place, self.aside(flow)?.words()));
+        let here: BTreeMap<_, _> = flows.into_iter().enumerate().filter_map(words).collect();
+        Aside { left_out: self.count_aside().saturating_sub(here.len()), here }
+    }
+
     /// The flows that a command is about: the ticked ones, or else the chosen one.
     pub fn subjects(&self, chosen: Option<usize>) -> Vec<usize> {
         match self.ticked.is_empty() {
@@ -282,6 +349,28 @@ impl Work {
     }
 }
 
+/// The flows of a file or a report that a decision sets aside.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Aside {
+    /// The decisions in words, by the place of the flow among those that are written.
+    pub here: BTreeMap<usize, String>,
+    /// How many are not written.
+    pub left_out: usize,
+}
+
+impl Aside {
+    /// That some flows are set aside, or nothing when none is.
+    pub fn words(&self) -> Option<String> {
+        let are = |count| if count == 1 { "is" } else { "are" };
+        let here = (!self.here.is_empty())
+            .then(|| format!("{} here {} set aside by a decision.", counted(self.here.len(), "flow"), are(self.here.len())));
+        let gone = (self.left_out > 0)
+            .then(|| format!("{} that {} set aside by a decision {} left out.", counted(self.left_out, "flow"), are(self.left_out), if self.left_out == 1 { "was" } else { "were" }));
+        let all: Vec<String> = here.into_iter().chain(gone).collect();
+        (!all.is_empty()).then(|| all.join(" "))
+    }
+}
+
 /// How many of `flows` are not listed.
 fn hidden_of(flows: &[usize], listed: &[usize]) -> usize {
     let listed: BTreeSet<&usize> = listed.iter().collect();
@@ -298,6 +387,8 @@ pub struct Asked {
     pub hidden: usize,
     /// What a line of a terminal has typed so far.
     pub reason: String,
+    /// The source and the sink, when it is about one flow.
+    pub ends: Option<String>,
 }
 
 impl Asked {
@@ -311,17 +402,36 @@ impl Asked {
                 _ => "the ticked flows are set aside already".into(),
             });
         }
-        Ok(Asked { hidden: hidden_of(&plan.flows, listed), chosen, plan, reason: String::new() })
+        let ends = match plan.flows[..] {
+            [one] => set.flows.get(one).map(|f| {
+                let [source, sink] = [&f.source, &f.sink].map(|end| crate::ui::draw::cut(&one_line(end), MAX_END));
+                format!("{source} \u{2192} {sink}")
+            }),
+            _ => None,
+        };
+        Ok(Asked { hidden: hidden_of(&plan.flows, listed), ends, chosen, plan, reason: String::new() })
     }
 
+    /// What is asked about, with the source and the sink of one flow.
     pub fn title(&self) -> String {
-        let what = match self.plan.flows.len() {
-            1 => "Dismiss the flow".to_string(),
-            count => format!("Dismiss {count} flows"),
-        };
+        match &self.ends {
+            Some(ends) => self.about(&format!("the flow {ends}")),
+            None => self.short_title(),
+        }
+    }
+
+    /// The same without the ends of the flow, for a place that shows them by themselves.
+    pub fn short_title(&self) -> String {
+        match self.plan.flows.len() {
+            1 => self.about("the flow"),
+            count => self.about(&counted(count, "flow")),
+        }
+    }
+
+    fn about(&self, what: &str) -> String {
         match self.hidden {
-            0 => what,
-            hidden => format!("{what}, {hidden} not in the list"),
+            0 => format!("Dismiss {what}"),
+            hidden => format!("Dismiss {what}, {hidden} not in the list"),
         }
     }
 }
