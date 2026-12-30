@@ -7,8 +7,10 @@ use crate::state::State;
 use crate::state::explore::FlowsShown;
 use crate::views::code::{self, Mark, MarkKind};
 use crate::views::common::{self, tail};
+use crate::views::marks;
 use chennai::agent::markdown::visible;
 use chennai::app::StepRow;
+use chennai::marks::Role;
 use chennai::model::{Flow, FlowStep};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
 use rune_kit::Kit;
@@ -47,10 +49,10 @@ fn flow_row(k: &Kit, i: usize, flow: &Flow, chosen: bool, wide: usize) -> El {
         .radius(k.radius.md)
         .role("option")
         .a11y_selected(chosen)
-        .label(format!("Flow {}, from {source} at {from} to {sink} at {to}, {notes}", i + 1))
+        .label(format!("Flow {}, from source {source} at {from} to sink {sink} at {to}, {notes}", i + 1))
         .on_press(move |s: &mut State, tx: &mut Tx| s.choose_flow(i, tx))
         .hover_fill(k.c.hover)
-        .child(text(format!("{source} \u{2192} {sink}")).font(k.ty.mono).color(k.c.text_base).w_full().truncate())
+        .child(marks::ends(k, &source, &sink, chosen).w_full().truncate())
         .child(
             text(format!("{}  \u{b7}  {notes}", tail(&visible(&format!("{from} to {to}")), wide)))
                 .font(k.ty.small)
@@ -99,12 +101,14 @@ fn step_row(k: &Kit, i: usize, step: &FlowStep, chosen: bool, inset: bool, more:
         "sanitizer" => "check".to_string(),
         kind => visible(kind),
     };
-    let tone = if kind == "sink" { k.c.danger.fg } else { k.c.text_muted };
+    let role = Role::of(&step.kind);
+    let tone = if role == Role::Other { k.c.text_muted } else { marks::color(k, role) };
     let mut top = row()
         .w_full()
         .gap(8.0)
         .items_center()
         .child(text((i + 1).to_string()).font(k.ty.small_medium).color(k.c.text_faint).w(22.0))
+        .child(marks::mark(k, role))
         .child(text(kind.clone()).font(k.ty.small_medium).color(tone))
         .child(text(tail(&visible(&place), 26)).font(k.ty.small).color(k.c.text_muted).shrink().truncate());
     if let Some((count, open, first)) = more {
@@ -179,7 +183,7 @@ fn code_of_step(s: &State, k: &Kit, shown: &FlowsShown) -> El {
         .filter_map(|(i, step)| {
             let line = u32::try_from(step.line).ok()?;
             let kind = if i == shown.step { MarkKind::Chosen } else { MarkKind::Other };
-            Some(Mark { line, kind, label: (i + 1).to_string() })
+            Some(Mark { line, kind, role: Role::of(&step.kind), label: (i + 1).to_string() })
         })
         .collect();
     let place = visible(&format!("{}:{}", spot.file, spot.line.unwrap_or_default()));

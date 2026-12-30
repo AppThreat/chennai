@@ -30,36 +30,7 @@ const READABLE: f32 = 0.75;
 /// The most characters of a label.
 const LABEL: usize = 120;
 
-/// What a node is, as far as it is told apart on screen.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Role {
-    #[default]
-    Other,
-    Check,
-    Source,
-    Sink,
-}
-
-impl Role {
-    fn of(kind: &str) -> Role {
-        match kind {
-            "source" => Role::Source,
-            "sink" => Role::Sink,
-            "sanitizer" | "check" | "validation" => Role::Check,
-            _ => Role::Other,
-        }
-    }
-
-    /// The word that says it, with the colour.
-    pub fn word(self) -> Option<&'static str> {
-        match self {
-            Role::Source => Some("source"),
-            Role::Sink => Some("sink"),
-            Role::Check => Some("check"),
-            Role::Other => None,
-        }
-    }
-}
+pub use chennai::marks::Role;
 
 /// Where the graph of a result comes from.
 #[derive(Clone)]

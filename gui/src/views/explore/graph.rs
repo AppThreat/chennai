@@ -7,9 +7,10 @@ use crate::state::State;
 use crate::state::graph::{GraphShown, Item, NODE, Over, Role, View};
 use crate::views::code::{self, Mark, MarkKind};
 use crate::views::common::{self, tail};
+use crate::views::marks;
 use chennai::agent::markdown::visible;
 use rune::{
-    Color, Cursor, Cx, Drag, El, MagnifyEvent, Phase, PointerEvent, Shape, Tx, WheelEvent, canvas, col, el, row, text,
+    Cursor, Cx, Drag, El, MagnifyEvent, Phase, PointerEvent, Shape, Tx, WheelEvent, canvas, col, el, row, text,
 };
 use rune_kit::{Kit, TextInput, WheelMode};
 use std::collections::HashSet;
@@ -25,15 +26,6 @@ const MAX_SCALE: f32 = 2.0;
 const MAP: [f32; 2] = [156.0, 108.0];
 /// The straight pieces that each part of an edge is drawn with.
 const PIECES: usize = 10;
-
-fn role_color(k: &Kit, role: Role) -> Color {
-    match role {
-        Role::Source => k.c.text_accent,
-        Role::Sink => k.c.danger.fg,
-        Role::Check => k.c.success.fg,
-        Role::Other => k.c.border_strong,
-    }
-}
 
 /// The points that an edge passes from one node to the other, in the places of the graph. It
 /// leaves and enters along the direction of the layers, as a curve.
@@ -165,7 +157,7 @@ fn drawing(k: &Kit, shown: &GraphShown, view: &View, size: [f32; 2], boxes: bool
             if !seen(&[at, [at[0] + rect[2], at[1] + rect[3]]]) {
                 continue;
             }
-            let mut color = role_color(k, item.role);
+            let mut color = marks::color(k, item.role);
             if chosen == Some(i) {
                 color = k.c.text_base;
             }
@@ -215,14 +207,7 @@ fn node(k: &Kit, view: &View, at: usize, chosen: Option<usize>, dim: bool) -> El
     let item = &view.items[at];
     let is_chosen = chosen == Some(at);
     let near = chosen.is_some_and(|c| c != at && (item.next.contains(&c) || item.before.contains(&c)));
-    let role = role_color(k, item.role);
-    // A source is round, a sink is square and heavily edged, and a check is in between.
-    let radius = match item.role {
-        Role::Source => NODE[1] / 2.0,
-        Role::Sink => 2.0,
-        Role::Check => 14.0,
-        Role::Other => 8.0,
-    };
+    let role = marks::color(k, item.role);
     let (border, color) = match (is_chosen, near) {
         (true, _) => (3.0, k.c.text_base),
         (false, true) => (2.0, k.c.text_accent),
@@ -236,7 +221,11 @@ fn node(k: &Kit, view: &View, at: usize, chosen: Option<usize>, dim: bool) -> El
     let inset = if item.role == Role::Source { 22.0 } else { 12.0 };
     let title = text(item.title.clone()).font(k.ty.mono).color(k.c.text_base).w_full().truncate();
     let under_color = if item.role == Role::Other { k.c.text_muted } else { role };
-    let under = text(item.under.clone()).font(k.ty.small).color(under_color).w_full().truncate();
+    let under = match item.role {
+        Role::Other => item.under.clone(),
+        role => format!("{} {}", role.glyph(), item.under),
+    };
+    let under = text(under).font(k.ty.small).color(under_color).w_full().truncate();
     let mut out = col()
         .key(format!("gn-{at}"))
         .absolute(item.at[0], item.at[1])
@@ -244,7 +233,7 @@ fn node(k: &Kit, view: &View, at: usize, chosen: Option<usize>, dim: bool) -> El
         .px(inset)
         .justify_center()
         .gap(1.0)
-        .radius(radius)
+        .radius(marks::radius(item.role))
         .fill(fill)
         .border(border, color)
         .role("option")
@@ -312,7 +301,7 @@ fn map(k: &Kit, shown: &GraphShown, view: &View, size: [f32; 2]) -> El {
     for item in &view.items {
         let at = [0, 1].map(|a| origin[a] + item.at[a] * fit);
         let rect = [at[0], at[1], (NODE[0] * fit).max(2.0), (NODE[1] * fit).max(2.0)];
-        shape = shape.rect(rect, role_color(k, item.role));
+        shape = shape.rect(rect, marks::color(k, item.role));
     }
     // The part of the graph that the place shows, kept inside the map.
     let from = shown.camera.screen_to_world([0.0, 0.0]);
@@ -519,13 +508,8 @@ fn code_of_node(s: &State, k: &Kit, shown: &GraphShown) -> El {
         .map(|(chosen, item)| Mark {
             line: item.line,
             kind: if chosen { MarkKind::Chosen } else { MarkKind::Other },
-            label: match item.role {
-                Role::Source => "src",
-                Role::Check => "san",
-                Role::Sink => "sink",
-                Role::Other => "",
-            }
-            .to_string(),
+            role: item.role,
+            label: String::new(),
         })
         .collect();
     let place = visible(&format!("{}:{}", spot.file, spot.line.unwrap_or_default()));

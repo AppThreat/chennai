@@ -3,6 +3,7 @@
 use super::draw::{self, Framed, cut, cut_start, width_of};
 use super::{code, render_scrollbar, shorten, theme::Theme};
 use crate::app::{App, FlowPane, StepRow};
+use crate::marks::Role;
 use crate::model::{Flow, FlowStep};
 use crate::outside::places;
 use std::path::Path;
@@ -217,8 +218,8 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, in
         false => 0,
     };
     let right = lengths + if places > 0 { places + 2 } else { 0 } + 1;
-    // The bar, three marks, the arrow and the space before the columns at the right.
-    let budget = width.saturating_sub(right + 4 + 7);
+    // The bar, three marks, the marks of the ends, the arrow and the space before the columns at the right.
+    let budget = width.saturating_sub(right + 4 + 7 + 4);
 
     let lines: Vec<Line> = shown
         .iter()
@@ -232,14 +233,25 @@ fn render_master(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, in
             let source_room = budget.saturating_sub(width_of(&sink).min(half)).max(half);
             let source = shorten(&source, source_room);
             let sink = shorten(&sink, budget.saturating_sub(width_of(&source)));
+            let end = |role| {
+                let mark = draw::role_mark(theme, role, theme.high);
+                Span::styled(format!("{} ", mark.content), mark.style)
+            };
+            // Both ends of the chosen flow stand out.
+            let first = match scroll + i == selected {
+                true => Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
+                false => Style::default().fg(theme.text),
+            };
             let left = vec![
                 mark(f.sub_flow_of.is_some(), "\u{21b3}", dim),
                 mark(f.has_check(), "?", Style::default().fg(theme.ok).add_modifier(Modifier::BOLD)),
                 // A flow that can be laid to a package is reachable.
-                mark(f.has_purl, "\u{25c6}", Style::default().fg(theme.accent)),
+                mark(f.has_purl, "p", Style::default().fg(theme.accent)),
                 Span::raw(" "),
-                Span::styled(source, Style::default().fg(theme.text)),
+                end(Role::Source),
+                Span::styled(source, first),
                 Span::styled(" \u{2192} ", Style::default().fg(theme.faint)),
+                end(Role::Sink),
                 Span::styled(sink, Style::default().fg(theme.text).add_modifier(Modifier::BOLD)),
             ];
             let mut end = vec![Span::styled(format!("{:>lengths$}", f.length), dim)];
@@ -270,11 +282,8 @@ fn place(step: &FlowStep) -> String {
 /// The word for the role of a step, where it is more than a step on the way.
 fn role(kind: &str) -> &'static str {
     match kind {
-        "source" => "source",
-        "sink" => "sink",
-        "check" | "sanitizer" => "check",
         "external" => "external",
-        _ => "",
+        _ => Role::of(kind).word().unwrap_or_default(),
     }
 }
 
@@ -293,12 +302,8 @@ fn stop(theme: &Theme, on: &OnPath, label: usize, place_width: usize, tall: bool
     let bold = Style::default().add_modifier(Modifier::BOLD);
     let dim = Style::default().fg(theme.dim);
     let kind = role(&step.kind);
-    let (mark, name) = match kind {
-        "sink" => (bold.fg(theme.high), bold.fg(theme.high)),
-        "source" => (bold.fg(theme.accent), bold.fg(theme.text)),
-        "check" => (bold.fg(theme.ok), bold.fg(theme.ok)),
-        _ => (dim, dim),
-    };
+    let mark = draw::role_mark(theme, Role::of(&step.kind), theme.high);
+    let name = if kind == "source" { bold.fg(theme.text) } else { mark.style };
     let at = cut_start(&place(step), place_width);
     let padding = " ".repeat(place_width.saturating_sub(width_of(&at)));
     let mut beside = Vec::new();
@@ -326,7 +331,7 @@ fn stop(theme: &Theme, on: &OnPath, label: usize, place_width: usize, tall: bool
     code.push(Span::styled(one_line(&step.code), Style::default().fg(theme.text)));
     let role = (label > 0).then(|| Span::styled(format!("{kind:label$} "), name));
     draw::Stop {
-        mark: Span::styled(format!("{} ", draw::step_glyph(&step.kind)), mark),
+        mark: Span::styled(format!("{} ", mark.content), mark.style),
         role,
         // The steps of an opened group stand a little to the right.
         at: vec![Span::raw(if on.indent { "  " } else { "" }), Span::styled(at, dim), Span::raw(padding)],
@@ -364,8 +369,10 @@ fn fit(stop: &mut draw::Stop, tall: bool, width: usize) {
 /// What the flow goes from and to, and what is to be said about a check on the way.
 fn head_of(theme: &Theme, flow: &Flow, width: usize) -> Vec<Line<'static>> {
     let dim = Style::default().fg(theme.dim);
-    let end = |name: &str, what: &str, tags: &[String]| {
+    let end = |role, name: &str, what: &str, tags: &[String]| {
         let mut spans = vec![
+            Span::raw(" "),
+            draw::role_mark(theme, role, theme.high),
             Span::styled(format!(" {name:8}"), dim),
             Span::styled(shorten(&one_line(what), 50), Style::default().fg(theme.text).add_modifier(Modifier::BOLD)),
         ];
@@ -376,7 +383,7 @@ fn head_of(theme: &Theme, flow: &Flow, width: usize) -> Vec<Line<'static>> {
         Line::from(spans)
     };
     let mut lines =
-        vec![end("Source", &flow.source, &flow.source_tags), end("Sink", &flow.sink, &flow.sink_tags)];
+        vec![end(Role::Source, "Source", &flow.source, &flow.source_tags), end(Role::Sink, "Sink", &flow.sink, &flow.sink_tags)];
     if flow.has_check() {
         let said = "? Check or change on the way, it may not be enough.";
         let style = Style::default().fg(theme.ok).add_modifier(Modifier::BOLD);
@@ -467,6 +474,11 @@ fn render_code(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, inne
     let shared = shown.iter().filter(|l| !l.trim().is_empty()).map(indent).min().unwrap_or(0);
     let digits = (top + shown.len()).to_string().len();
     let bar = Style::default().fg(theme.high);
+    let steps = app.selected_flow().map(|f| f.steps.as_slice()).unwrap_or_default();
+    let mark = |number: usize| {
+        let here = steps.iter().filter(|s| s.file == file && usize::try_from(s.line) == Ok(number));
+        code::mark_of(theme, here.map(|s| Role::of(&s.kind)), theme.high)
+    };
     let text: Vec<Line> = shown
         .iter()
         .zip(marks.iter().skip(top))
@@ -474,7 +486,8 @@ fn render_code(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, inne
         .map(|(i, (text, marks))| {
             let here = (top + i == step && line > 0).then_some(bar);
             let spans = code::spans(text, marks, shared, theme);
-            code::numbered(theme, top + i + 1, digits, spans, inner.width as usize, here)
+            let number = top + i + 1;
+            code::on_path(theme, mark(number), number, digits, spans, inner.width as usize, here)
         })
         .collect();
     frame.render_widget(Paragraph::new(text), inner);
@@ -553,6 +566,36 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_source_the_sink_and_a_check_have_the_same_marks_in_the_list_the_steps_and_the_code() {
+        use crate::marks::Role;
+        use crate::ui::testing::{drawn, lines_of};
+        use crate::ui::theme::Theme;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("views.py"), "line\n".repeat(40)).unwrap();
+        for theme in [Theme::dark(), Theme::no_color()] {
+            let mut app = flow_app();
+            app.source_root = Some(dir.path().to_string_lossy().into_owned());
+            for (step, line) in app.flows.as_mut().unwrap().flows[0].steps.iter_mut().zip([8, 9, 12]) {
+                step.line = line;
+            }
+            app.follow_flow();
+            let screen = lines_of(&drawn(&mut app, &theme, 200, 60)).join("\n");
+            let [source, sink, check] = [Role::Source, Role::Sink, Role::Check].map(Role::glyph);
+            for expected in [
+                format!("?p {source} request \u{2192} {sink} execute(q)"),
+                format!("{source} source views.py:8"),
+                format!("{check} check  views.py:9"),
+                format!("{sink} sink   views.py:12"),
+                format!("{source} 8 line"),
+                format!("{check} 9 line"),
+                format!("{sink}12 line"),
+            ] {
+                assert!(screen.contains(&expected), "{expected}:\n{screen}");
+            }
+        }
+    }
+
+    #[test]
     fn detail_collapses_repeating_lines_and_expands_on_click() {
         use crate::model::{Flow, FlowSet, FlowStep};
         let step = |kind: &str, line: i64, code: &str| FlowStep {
@@ -622,7 +665,7 @@ pub(super) mod tests {
             let theme = Theme::dark();
             let lines = lines_of(&drawn(&mut app, &theme, width, height));
             let all = lines.join("\n");
-            assert!(all.contains("\u{258c}10 value10 = read(10)"), "{width}x{height}:\n{all}");
+            assert!(all.contains("\u{258c}\u{25c6}10 value10 = read(10)"), "{width}x{height}:\n{all}");
             assert!(all.contains("views.py:10"));
             // Every row of the steps can be clicked.
             let mut clickable: Vec<usize> = app.flow_step_rows.iter().map(|(_, at)| *at).collect();

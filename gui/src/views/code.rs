@@ -2,8 +2,10 @@
 //! are built, so the size of the file does not matter.
 
 use super::look::{CHOSEN, Look, OTHER};
+use super::marks;
 use crate::state::State;
 use crate::state::source::{Doc, Line, TAB};
+use chennai::marks::Role;
 use rune::{El, GrowthSpec, ScrollSpec, Tx, VirtualDocumentCopyRange, col, row, text};
 use rune_kit::Kit;
 use std::borrow::Cow;
@@ -13,7 +15,7 @@ use std::sync::Arc;
 /// The key of the code view of the findings, which is scrolled to the chosen step.
 pub const KEY: &str = "code";
 /// The bar of a mark and the room for its label, left of the line numbers.
-const LABEL: f32 = 3.0 + 24.0;
+const LABEL: f32 = 3.0 + 30.0;
 /// The room between the line numbers and the code.
 const GAP: f32 = 16.0;
 
@@ -30,7 +32,20 @@ pub enum MarkKind {
 pub struct Mark {
     pub line: u32,
     pub kind: MarkKind,
+    /// What the place is on a flow, which is drawn as its mark.
+    pub role: Role,
     pub label: String,
+}
+
+impl Mark {
+    /// The mark in words.
+    fn words(&self) -> String {
+        match (self.role.word(), self.label.as_str()) {
+            (Some(role), "") => role.to_string(),
+            (Some(role), label) => format!("{role}, step {label}"),
+            (None, label) => format!("mark {label}"),
+        }
+    }
 }
 
 /// What pressing a marked line does, with the number of the line.
@@ -57,9 +72,18 @@ struct Lines {
     press: Option<Press>,
 }
 
-/// The mark of a line, the chosen one before others.
+/// The mark of a line: the chosen one before others, and then the one whose role matters most.
 fn mark_of(marks: &[Mark], line: u32) -> Option<&Mark> {
-    marks.iter().filter(|m| m.line == line).min_by_key(|m| if m.kind == MarkKind::Chosen { 0 } else { 1 })
+    let here = marks.iter().filter(|m| m.line == line);
+    here.min_by_key(|m| (m.kind != MarkKind::Chosen, std::cmp::Reverse(m.role)))
+}
+
+/// The colour of the bar and the label of a mark. Its role has a colour of its own.
+fn tone(k: &Kit, mark: &Mark) -> rune::Color {
+    match mark.role {
+        Role::Other => accent(k, mark.kind),
+        role => marks::color(k, role),
+    }
 }
 
 fn accent(k: &Kit, kind: MarkKind) -> rune::Color {
@@ -76,18 +100,24 @@ fn one(of: &Lines, at: usize) -> El {
     let line = doc.lines.as_ref().ok().and_then(|l| l.get(at));
     let (content, paints) = line.map_or_else(|| ("", Vec::new()), |l| l.shifted(*shift));
     let accent = mark.map(|m| accent(k, m.kind));
-    let label = mark.map(|m| m.label.clone()).unwrap_or_default();
+    let tone = mark.map(|m| tone(k, m));
+    let label = mark.map(|m| match m.role {
+        Role::Other => m.label.clone(),
+        role => format!("{}{}", role.glyph(), m.label),
+    });
+    let mut label = text(label.unwrap_or_default()).font(k.ty.small_medium).color(tone.unwrap_or(k.c.text_muted));
+    if let Some(mark) = mark.filter(|m| m.role != Role::Other) {
+        label = label.label(mark.words());
+    }
     // What is in the gutter stays at the first row of a wrapped line.
     let mut out = row()
         .w_full()
         .min_w(of.width)
         .min_h(look.line)
         .items_start()
-        .child(col().w(3.0).h_full().min_h(look.line).fill(accent.unwrap_or(k.c.bg_base.alpha(0.0))))
+        .child(col().w(3.0).h_full().min_h(look.line).fill(tone.unwrap_or(k.c.bg_base.alpha(0.0))))
         .child(
-            row().w(LABEL - 3.0).h(look.line).items_center().justify_center().child(
-                text(label).font(k.ty.small_medium).color(accent.unwrap_or(k.c.text_muted)),
-            ),
+            row().w(LABEL - 3.0).h(look.line).items_center().justify_center().child(label),
         )
         .child(
             row().w(*number).h(look.line).items_center().justify_end().child(
@@ -123,7 +153,7 @@ fn one(of: &Lines, at: usize) -> El {
     if let (Some(press), Some(mark)) = (of.press, mark) {
         out = out
             .role("button")
-            .label(format!("Line {number_of}, mark {}: {}", mark.label, chennai::agent::markdown::visible(content)))
+            .label(format!("Line {number_of}, {}: {}", mark.words(), chennai::agent::markdown::visible(content)))
             .focusable(true)
             .press_on_return()
             .on_press(move |s: &mut State, tx: &mut Tx| press(s, number_of, tx));
@@ -171,9 +201,9 @@ fn overview(k: &Kit, key: &'static str, marks: &[Mark], count: usize) -> El {
                 .w_full()
                 .h(5.0)
                 .radius(2.0)
-                .fill(accent(k, mark.kind))
+                .fill(tone(k, mark))
                 .role("button")
-                .label(format!("Go to line {line}, mark {}", mark.label))
+                .label(format!("Go to line {line}, {}", mark.words()))
                 .help(format!("Line {line}"))
                 .focusable(true)
                 .press_on_return()

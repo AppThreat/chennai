@@ -138,7 +138,7 @@ Shows the findings until there is another result. The other results have these d
 
 Table view: Query results are shown as a scrollable, sortable table. Columns are sorted by pressing 1 through 9 or with a click on the heading. Filter rows with /. Press Enter to open a detail pane for a row. The detail pane shows node properties, a child table (arguments, parameters, locals), and source code side by side.
 
-Flow view: Data-flow paths are displayed as master-detail groups. Each group represents a source to sink path. Enter goes into the steps of a flow, where the arrow keys choose a step and Enter opens the steps on the same line. The code around the chosen step is shown with it. Sub-flows are shown with `s` and flows with a check or change on the way, marked `?`, can be hidden with `m`. The mark does not say that the check is enough.
+Flow view: Data-flow paths are displayed as master-detail groups. Each group represents a source to sink path. Enter goes into the steps of a flow, where the arrow keys choose a step and Enter opens the steps on the same line. The code around the chosen step is shown with it. `●` marks a source, `◆` a sink and `?` a check in the list, the steps and the code, and also in the path and the code of a finding. Sub-flows are shown with `s` and flows with a check or change on the way, marked `?`, can be hidden with `m`. `↳` marks a sub-flow and `p` a flow that has to do with a package. The mark does not say that the check is enough.
 
 Agent view: The answer of the AI agent appears as it is written, in a transcript with thinking blocks, tool calls, and results. Tool results that return flow data can be installed into the flow view for further exploration.
 

@@ -176,7 +176,9 @@ ignores and the folders of dependencies are not listed.
 ### Explore
 
 Explore runs the commands and views of the REPL. Tables can be filtered (`word` or `column:word`), sorted, resized and
-copied as CSV. Data flows are shown as steps beside the code. Back and forward return to earlier results.
+copied as CSV. Data flows are shown as steps beside the code.
+`●` marks a source, `◆` a sink and `?` a check in the list, the steps, the code, the graph and the path of a finding, as
+in the terminal interface. The marks of the chosen flow are in its row, its steps and the open file. Back and forward return to earlier results.
 
 ![A data flow with its steps marked in the code](images/desktop-flows.png)
 
@@ -184,7 +186,7 @@ A result that has a graph can be shown as one with the switch beside its title o
 callees, dominators and the nodes of a query or of a CPGQL expression, which are asked of the engine when the switch is
 used. When the engine no longer has the result of an expression, the window asks before it evaluates the expression
 again. The call tree of the chosen method is shown with `t`. Each node has its label, its kind and its `file:line`.
-Sources, sinks and checks are named and differ in colour and shape.
+Sources, sinks and checks are named and differ in their mark, colour and shape.
 
 ![Data flows as a graph, with the code of the chosen step](images/desktop-graph.png)
 

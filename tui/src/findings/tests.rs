@@ -142,7 +142,7 @@ fn findings_are_grouped_by_call_with_the_path_and_the_code() {
     app.findings.set_grouping(Grouping::Call);
     for (width, height) in [(120, 40), (200, 60)] {
         let text = screen(&mut app, width, height);
-        shows(&text, &["Findings 3", "not reviewed", "path found", "app.go:20  exec(cmd)", "2 sources", "\u{258c}20     call_20(x);"]);
+        shows(&text, &["Findings 3", "not reviewed", "path found", "app.go:20  exec(cmd)", "2 sources", "\u{258c}\u{25c6}20     call_20(x);"]);
         shows(&words(&text), &[
             "HIGH \u{2192} a shell command 2 sources CWE-78 :20",
             "source app.go:4 handler",
@@ -154,7 +154,7 @@ fn findings_are_grouped_by_call_with_the_path_and_the_code() {
     }
     // A narrow screen has the list and one tab, which is the code until another is chosen.
     let text = screen(&mut app, 80, 24);
-    shows(&text, &["app.go:20  exec(cmd)", "Path 2/3 ", "In words", "\u{258c}20     call_20(x);"]);
+    shows(&text, &["app.go:20  exec(cmd)", "Path 2/3 ", "In words", "\u{258c}\u{25c6}20     call_20(x);"]);
     assert_eq!(chosen_tab(&mut app, 80, 24), "Code");
     assert!(!words(&text).contains("source app.go:4 handler"), "{text}");
     app.next_pane();
@@ -173,10 +173,10 @@ fn the_code_follows_the_chosen_step() {
     app.next_pane();
     assert_eq!(app.findings.pane, Pane::Path);
     app.move_step(false);
-    shows(&screen(&mut app, 100, 40), &["Path 1/3", "\u{258c} 4     call_4(x);"]);
+    shows(&screen(&mut app, 100, 40), &["Path 1/3", "\u{258c}\u{25cf} 4     call_4(x);"]);
     app.move_step(true);
     app.move_step(true);
-    shows(&screen(&mut app, 100, 40), &["also from app.go:33", "\u{258c}33     call_33(x);"]);
+    shows(&screen(&mut app, 100, 40), &["also from app.go:33", "\u{258c}\u{25cf}33     call_33(x);"]);
     app.next_pane();
     app.scroll_code(-500);
     shows(&screen(&mut app, 100, 40), &["  1     call_1(x);"]);
@@ -189,7 +189,7 @@ fn the_code_follows_the_chosen_step() {
     app.findings_list().unwrap().0.down(3);
     app.sync_findings();
     let text = screen(&mut app, 100, 40);
-    shows(&text, &["\u{258c}30     call_30(x);", "Path 2/2"]);
+    shows(&text, &["\u{258c}\u{25c6}30     call_30(x);", "Path 2/2"]);
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn long_lines_of_code_scroll_to_the_side_and_keep_their_indentation() {
         app.findings.pane = Pane::List;
         app.findings.code_column = 0;
         let text = screen(&mut app, width, height);
-        shows(&text, &["\u{258c}2     start();"]);
+        shows(&text, &["\u{258c} 2     start();"]);
         assert!(!text.contains("end_of_line"), "{text}");
         app.next_pane();
         app.next_pane();

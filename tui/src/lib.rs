@@ -33,6 +33,7 @@ pub mod keys;
 mod kosi;
 pub mod lsp;
 mod machine;
+pub mod marks;
 pub mod memory;
 #[cfg(test)]
 mod many_sessions_tests;
