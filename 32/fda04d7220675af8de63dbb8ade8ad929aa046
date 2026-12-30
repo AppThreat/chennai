@@ -1,0 +1,27 @@
+gui/src/state/depscan.rs
+  s_0f33bf7bd9852c::t_0d237ee136180a 80
+gui/tests/security.rs
+  s_0f33bf7bd9852c::t_7201cc03251a9b 161-167,190-196
+tui/src/app/depscan.rs
+  s_0f33bf7bd9852c::t_081044052a9f82 20-22,25,141,197,207,217
+tui/src/depscan/run.rs
+  s_0f33bf7bd9852c::t_b18e421eeb7540 12,402-403
+tui/tests/depscan_real.rs
+  s_0f33bf7bd9852c::t_9765dc838da02f 1-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "32fda04d7220675af8de63dbb8ade8ad929aa046",
+  "prompts": {},
+  "sessions": {
+    "s_0f33bf7bd9852c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24138b17-40ef-4d85-88ba-847259d59d5a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Team AppThreat <cloud@appthreat.com>"
+    }
+  }
+}
