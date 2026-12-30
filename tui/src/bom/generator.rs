@@ -1,4 +1,5 @@
 use crate::shared::places;
+use crate::bom::made;
 use crate::bom::store::BomStore;
 use crate::shared::offline;
 use crate::shared::programs;
@@ -256,6 +257,8 @@ pub fn generate_bom(
     // Check if cdxgen is available
     let cdxgen = find_cdxgen()?;
 
+    let before = made::Before::of(output_dir);
+
     // In a sandbox cdxgen is not given the project itself to write to, so what belongs in its root
     // is made elsewhere and copied there.
     let absolute_output = std::path::absolute(output_dir).map_err(|e| e.to_string())?;
@@ -263,11 +266,13 @@ pub fn generate_bom(
         let work = run::temp_dir("cdxgen").map_err(|e| format!("no folder for cdxgen: {e}"))?;
         generate_bom(source_dir, work.path(), lifecycle, language)?;
         for entry in std::fs::read_dir(work.path()).map_err(|e| e.to_string())?.flatten() {
-            if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            let noted = entry.file_name().to_string_lossy().starts_with(made::RECORD);
+            if !noted && entry.file_type().is_ok_and(|kind| kind.is_file()) {
                 let to = output_dir.join(entry.file_name());
                 run::copy_over(&entry.path(), &to).map_err(|e| format!("{}: {e}", to.display()))?;
             }
         }
+        before.note(output_dir);
         return Ok(output_path);
     }
 
@@ -320,6 +325,7 @@ pub fn generate_bom(
     {
         sandbox::refused(Tool::Cdxgen, "it wrote no data-flow slices".into());
     }
+    before.note(output_dir);
 
     Ok(output_path)
 }
