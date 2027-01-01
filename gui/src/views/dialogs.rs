@@ -163,6 +163,7 @@ pub fn run_item(s: &mut State, at: usize, tx: &mut Tx) {
                 s.visit(Section::Workflows, tx);
                 s.ask_review(tx);
             }
+            Own::Fuzz => s.visit_fuzz(tx),
             Own::CodeSize(step) => s.size_code(step, tx),
             Own::Wrap => s.toggle_wrap(tx),
             Own::Keys => s.keys_shown = true,
@@ -506,7 +507,7 @@ struct Floating {
 
 /// Everything that is modal, the last one on top. What is above the page is drawn from here only,
 /// so what the keys are told about is what is seen. [`super::view`] checks that in debug builds.
-const FLOATING: [Floating; 19] = [
+const FLOATING: [Floating; 20] = [
     Floating { open: more_open, draw: |s, k, layer| super::detail::more_menu(s).build_overlay(k, layer) },
     Floating { open: super::export::menu_open, draw: |s, k, layer| super::export::menu(s).build_overlay(k, layer) },
     Floating { open: |s| s.export.again.is_some(), draw: super::export::again },
@@ -520,6 +521,7 @@ const FLOATING: [Floating; 19] = [
     Floating { open: |s| s.workflows.ask.is_some(), draw: super::workflows::ask },
     Floating { open: |s| s.workflows.ask_review.is_some(), draw: super::review::ask },
     Floating { open: super::review::confirming, draw: super::review::confirm },
+    Floating { open: super::fuzz::asking, draw: super::fuzz::confirm },
     Floating { open: super::comparison::picking, draw: super::comparison::picker },
     Floating { open: |s| s.closing.is_some(), draw: super::projects::close_question },
     Floating { open: |s| s.agent.closing.is_some(), draw: close_conversation },

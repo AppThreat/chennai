@@ -13,6 +13,7 @@ pub mod explore;
 pub mod export;
 pub mod files;
 pub mod findings;
+pub mod fuzz;
 pub mod keys;
 pub mod look;
 pub mod marks;
