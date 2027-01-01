@@ -242,9 +242,12 @@ impl Data {
         for (at, run) in self.runs.iter().enumerate().take(RUNS) {
             rows.push(Row::Run(at));
             // The results of an older run are those of the latest or repaired, and are shown in its detail.
+            // Until a run has judged what failed, those of the one before it stay.
             if !seen.contains(&run.target.as_str()) {
                 rows.extend((0..run.results.len()).map(|n| Row::Result(at, n)));
-                seen.push(&run.target);
+                if !run.results.is_empty() || matches!(run.state, State::Done | State::Stopped) {
+                    seen.push(&run.target);
+                }
             }
         }
         if !self.runs.is_empty() {
@@ -269,6 +272,12 @@ impl Data {
             Row::Result(at, n) => self.result(at, n).map(|(r, f)| format!("result {} {}", r.id, f.id)),
             _ => None,
         }
+    }
+
+    /// The run that `before` did not have, if there is one.
+    pub fn new_run(&self, before: &Data) -> Option<Row> {
+        let known = |run: &Run| before.runs.iter().any(|r| r.id == run.id);
+        self.runs.iter().take(RUNS).position(|run| !known(run)).map(Row::Run)
     }
 
     pub fn can_choose(row: Row) -> bool {
@@ -500,6 +509,13 @@ mod tests {
         let rows = data.rows();
         let results = rows.iter().filter(|r| matches!(r, Row::Result(..))).count();
         assert_eq!(results, 2, "only the latest run of a target has its results below it");
+        // A run that has not judged anything yet does not hide those of the run before it.
+        let mut started = data.clone();
+        started.runs[0].results.clear();
+        assert!(started.rows().contains(&Row::Result(1, 0)));
+        let mut before = data.clone();
+        before.runs.remove(0);
+        assert_eq!((data.new_run(&before), data.new_run(&data)), (Some(Row::Run(0)), None));
         assert!(rows.contains(&Row::Said(words::NOT_SAFE)));
         assert_eq!(data.acts(Row::Target(1)), [Act::Write, Act::Template]);
         assert_eq!(data.acts(Row::Run(0)), [Act::Pause, Act::Stop]);

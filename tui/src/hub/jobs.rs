@@ -526,6 +526,10 @@ impl Hub {
             self.with(i, |driver| driver.app.status = said);
             return;
         }
+        let message = match workflow.status {
+            Status::Done if !workflow.record.message.is_empty() => Some(workflow.record.message.clone()),
+            _ => None,
+        };
         let said = self.with(i, |driver| {
             let context = driver.app.context.clone();
             context.run(|| match kind {
@@ -534,7 +538,7 @@ impl Hub {
                         let (added, updated) = driver.app.merge_findings(report.findings);
                         format!("{words}: {added} new and {updated} updated findings")
                     }
-                    Err(_) if kind == "fuzz" => format!("{words}; :fuzz shows it"),
+                    Err(_) if kind == "fuzz" => message.unwrap_or_else(|| format!("{words}; :fuzz shows it")),
                     Err(_) => words.clone(),
                 },
                 "bom" => {

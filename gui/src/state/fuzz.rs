@@ -18,6 +18,8 @@ pub struct Fuzzing {
     chosen: Option<String>,
     /// Everything about the chosen line.
     pub detail: String,
+    /// A run was started here, and is to be chosen when it is listed.
+    started: bool,
     /// What is asked before code of the project runs.
     pub asking: Option<(Job, Question)>,
 }
@@ -43,6 +45,10 @@ impl Fuzzing {
         // What is known is worth more than a reading that failed later.
         if data.is_err() && self.known().is_some() {
             return;
+        }
+        let new = data.as_ref().ok().zip(self.known()).filter(|_| self.started).and_then(|(data, before)| data.key(data.new_run(before)?));
+        if new.is_some() {
+            (self.chosen, self.started) = (new, false);
         }
         self.data = Some(data);
         self.describe();
@@ -71,6 +77,7 @@ impl State {
             data: None,
             chosen: None,
             detail: String::new(),
+            started: false,
             asking: None,
         });
     }
@@ -136,7 +143,10 @@ impl State {
         let Some(open) = &mut self.workflows.fuzz else { return };
         let Some((job, question)) = open.asking.take() else { return };
         match page::agree(&open.project, &job, &question) {
-            Ok(()) => self.start_fuzz(job, true, tx),
+            Ok(()) => {
+                open.started = matches!(job, Job::Run { .. });
+                self.start_fuzz(job, true, tx);
+            }
             Err(why) => self.toast(why, tx),
         }
     }

@@ -22,6 +22,8 @@ pub struct FuzzPage {
     /// Everything about the chosen line, and the first line of it that is shown.
     pub detail: String,
     pub detail_top: usize,
+    /// A run was started here, and is to be chosen when it is listed.
+    started: bool,
     /// What is asked before code of the project runs.
     pub asking: Option<(Job, Question)>,
     /// Where the lines and the actions are on the screen, for clicks.
@@ -39,6 +41,7 @@ impl FuzzPage {
             top: 0,
             detail: String::new(),
             detail_top: 0,
+            started: false,
             asking: None,
             rows: Vec::new(),
             acts: Vec::new(),
@@ -72,7 +75,9 @@ impl FuzzPage {
         if data.is_err() && self.known().is_some() {
             return;
         }
-        let before = self.known().zip(self.chosen()).and_then(|(data, row)| data.key(row));
+        let new = data.as_ref().ok().zip(self.known()).filter(|_| self.started).and_then(|(data, before)| data.key(data.new_run(before)?));
+        self.started &= new.is_none();
+        let before = new.or_else(|| self.known().zip(self.chosen()).and_then(|(data, row)| data.key(row)));
         self.data = Some(data);
         let Some(data) = self.known() else { return };
         let rows = data.rows();
@@ -185,7 +190,10 @@ impl App {
         let Some(open) = &mut self.fuzz else { return };
         let Some((job, question)) = open.asking.take() else { return };
         match page::agree(&open.project, &job, &question) {
-            Ok(()) => self.requested = Some(Request::Start(Start::Fuzz { job, allowed: true })),
+            Ok(()) => {
+                open.started = matches!(job, Job::Run { .. });
+                self.requested = Some(Request::Start(Start::Fuzz { job, allowed: true }));
+            }
             Err(why) => self.status = crate::views::one_line(&why).to_string(),
         }
     }

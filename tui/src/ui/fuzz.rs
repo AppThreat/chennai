@@ -91,27 +91,39 @@ fn render_list(frame: &mut Frame, theme: &Theme, open: &mut FuzzPage, area: Rect
     }
     let Some(data) = open.known() else { return };
     let rows = data.rows();
+    // What is said between the rows takes as many lines as it needs, because none of it may be lost.
+    let all: Vec<(usize, Line)> = rows
+        .iter()
+        .enumerate()
+        .flat_map(|(index, row)| match row {
+            Row::Said(said) => wrap(said, width.saturating_sub(2).max(1)).into_iter().map(|l| (index, Line::styled(format!("  {l}"), dim))).collect(),
+            _ => vec![(index, line_of(theme, data, *row, width, index == open.at))],
+        })
+        .collect();
+    let chosen = all.iter().position(|(index, _)| *index == open.at).unwrap_or(0);
     let viewport = at.height as usize;
     let mut top = open.top;
-    if open.at < top {
-        top = open.at;
-    } else if viewport > 0 && open.at >= top + viewport {
-        top = open.at + 1 - viewport;
+    if chosen < top {
+        top = chosen;
+    } else if viewport > 0 && chosen >= top + viewport {
+        top = chosen + 1 - viewport;
     }
     // With the first line that can be chosen, the heading above it is shown.
-    if rows.iter().position(|row| Data::can_choose(*row)).is_some_and(|first| open.at == first && first < viewport) {
+    if rows.iter().position(|row| Data::can_choose(*row)) == Some(open.at) && chosen < viewport {
         top = 0;
     }
-    top = top.min(rows.len().saturating_sub(viewport));
-    let mut lines = Vec::new();
-    let mut places = Vec::new();
-    for (y, (index, row)) in rows.iter().enumerate().skip(top).take(viewport).enumerate() {
-        lines.push(line_of(theme, data, *row, width, index == open.at));
-        places.push((Rect { y: at.y + y as u16, height: 1, ..at }, index));
-    }
+    top = top.min(all.len().saturating_sub(viewport));
+    let count = all.len();
+    let (places, lines): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .skip(top)
+        .take(viewport)
+        .enumerate()
+        .map(|(y, (index, line))| ((Rect { y: at.y + y as u16, height: 1, ..at }, index), line))
+        .unzip();
     (open.top, open.rows) = (top, places);
     frame.render_widget(Paragraph::new(lines), at);
-    render_scrollbar(frame, area, theme, rows.len(), top, viewport);
+    render_scrollbar(frame, area, theme, count, top, viewport);
 }
 
 fn line_of(theme: &Theme, data: &Data, row: Row, width: usize, chosen: bool) -> Line<'static> {
@@ -120,7 +132,7 @@ fn line_of(theme: &Theme, data: &Data, row: Row, width: usize, chosen: bool) -> 
     let text = Style::default().fg(theme.text);
     let (style, indent) = match row {
         Row::Head(_) => return Line::styled(cut(&left, width), text.add_modifier(Modifier::BOLD)),
-        Row::Said(_) => return Line::styled(cut(&format!("  {left}"), width), dim),
+        Row::Said(_) => return Line::default(),
         Row::Result(at, n) => match data.result(at, n) {
             Some((_, found)) if found.verdict == Verdict::Confirmed => (Style::default().fg(theme.high), "  "),
             _ => (dim, "  "),
@@ -145,7 +157,7 @@ fn render_detail(frame: &mut Frame, theme: &Theme, open: &mut FuzzPage, area: Re
     let lines: Vec<String> = open
         .detail
         .lines()
-        .flat_map(|line| if line.is_empty() { vec![String::new()] } else { wrap(line, width) })
+        .flat_map(|line| indented(line, width))
         .collect();
     let viewport = at.height as usize;
     open.detail_top = open.detail_top.min(lines.len().saturating_sub(viewport));
@@ -153,6 +165,16 @@ fn render_detail(frame: &mut Frame, theme: &Theme, open: &mut FuzzPage, area: Re
     let shown: Vec<Line> = lines.iter().skip(open.detail_top).take(viewport).map(|l| Line::styled(l.clone(), style)).collect();
     frame.render_widget(Paragraph::new(shown), at);
     render_scrollbar(frame, area, theme, lines.len(), open.detail_top, viewport);
+}
+
+/// A line in as many as it needs, each as far in as the first.
+fn indented(line: &str, width: usize) -> Vec<String> {
+    let words = line.trim_start();
+    let far = (line.len() - words.len()).min(width / 4);
+    if words.is_empty() {
+        return vec![String::new()];
+    }
+    wrap(words, width.saturating_sub(far).max(1)).into_iter().map(|l| format!("{}{l}", " ".repeat(far))).collect()
 }
 
 /// The question before code of the project runs.
@@ -225,7 +247,7 @@ mod tests {
         for theme in [Theme::dark(), Theme::no_color()] {
             for (width, height) in SIZES {
                 let text = lines_of(&drawn(&mut app(), &theme, width, height)).join("\n");
-                for word in ["Fuzz", "Runs", "Targets", "no harness", "came", "Pause", "Stop and judge"] {
+                for word in ["Fuzz", "Runs", "Targets", "no harness", "came", "Pause", "Stop and judge", "there are none"] {
                     assert!(text.contains(word), "{width}: {word}\n{text}");
                 }
                 assert!(!text.contains('\u{1b}'));

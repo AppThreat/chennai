@@ -37,6 +37,11 @@ fn refuse(why: &str) -> ! {
     exit_unreadable(&chennai::agent::markdown::visible(why))
 }
 
+/// Say in the events what came of a command that leaves no report, for an interface that started it.
+fn told(what: &str) {
+    chennai::events::emit(chennai::events::Event::Progress { message: chennai::views::one_line(what).to_string(), percent: None });
+}
+
 fn allowed(allow: bool) {
     if allow {
         return;
@@ -429,7 +434,13 @@ fn repeat(project: &Path, what: &str, target: Option<&str>, times: u32, o: &Fuzz
             println!("The next run of {name} tries it again and then takes it off the findings.");
         }
     }
-    if failed > 0 {
+    let about = known.as_ref().map_or(name.clone(), |k| k.id.clone());
+    told(&match first {
+        Some((ran, ..)) => format!("{about} still fails, in {failed} of {} processes: {}", all.len(), ran.summary),
+        None => format!("{about} does not fail any more"),
+    });
+    // An interface is told in words. The status is for scripts, and there it would look like an error.
+    if failed > 0 && !chennai::events::enabled() {
         processes::exit(1);
     }
     Ok(())
@@ -454,6 +465,7 @@ fn minimize(project: &Path, id: &str, seconds: u64, o: &FuzzRun) -> Outcome {
     }
     let (now, before) = (found.minimized_bytes.unwrap_or(0), found.bytes);
     println!("{now} bytes, from {before}: {}", folder.join(found.best()).display());
+    told(&format!("the input of {} has {now} bytes, from {before}", found.id));
     if let Some(known) = run.results.iter_mut().find(|r| r.id == found.id) {
         *known = found;
     }

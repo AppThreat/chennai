@@ -372,7 +372,8 @@ fn detail(s: &State, k: &Kit, item: &Item) -> El {
         out = out.child(timeline(k, &record.stages));
     }
     let going = workflow.is_some_and(|w| !w.status.is_over());
-    if going && !record.message.is_empty() {
+    // A fuzz run says last what came of it.
+    if (going || record.workflow == "fuzz") && !record.message.is_empty() {
         out = out.child(text(visible(&record.message)).key("run-message").font(k.ty.small).color(k.c.text_muted).w_full().wrap().max_lines(3));
     }
     out
